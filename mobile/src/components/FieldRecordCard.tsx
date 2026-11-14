@@ -1,10 +1,10 @@
 import type { ComponentProps, PropsWithChildren } from 'react';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { I18nManager, Pressable, StyleSheet, View } from 'react-native';
+import { I18nManager, StyleSheet, View } from 'react-native';
 import { AppText as Text } from './AppText';
 
 import { useAppTheme } from '@/design/theme';
-import { EnterTransition } from './motion';
+import { EnterTransition, MotionPressable } from './motion';
 import { StatusLabel } from './StatusLabel';
 
 export function FieldRecordCard({ children, title, detail, status, statusTone = 'neutral', reserveStatus, onPress, actionLabel, selected = false, testID }: PropsWithChildren<{
@@ -21,11 +21,11 @@ export function FieldRecordCard({ children, title, detail, status, statusTone = 
   selected?: boolean;
   testID: string;
 }>) {
-  const { palette, tokens } = useAppTheme();
+  const { palette, tokens, elevation } = useAppTheme();
   const content = (
     <>
       <Text accessibilityRole="header" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.title, tokens.typography.headline, { color: palette.text }]}>{title}</Text>
-      {detail ? <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.detail, tokens.typography.callout, { color: palette.mutedText }]}>{detail}</Text> : null}
+      {detail ? <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.detail, tokens.typography.subhead, { color: palette.mutedText }]}>{detail}</Text> : null}
       {status ? <StatusLabel label={status} tone={statusTone} /> : reserveStatus ? (
         <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" pointerEvents="none" style={styles.reserved}>
           <StatusLabel label={reserveStatus} tone="neutral" />
@@ -34,24 +34,31 @@ export function FieldRecordCard({ children, title, detail, status, statusTone = 
       {children}
     </>
   );
-  const style = { backgroundColor: selected ? palette.infoBg : palette.surface, borderColor: selected ? palette.action : palette.border, borderRadius: tokens.radius.card, minHeight: tokens.size.minimumOperationalRow };
+  // Borderless white card on the gray page; the 2pt edge is transparent unless the row is selected (so selection never shifts layout).
+  const style = {
+    ...elevation.card,
+    borderColor: selected ? palette.action : 'transparent',
+    borderRadius: tokens.radius.card,
+    minHeight: tokens.size.minimumOperationalRow,
+    ...(selected ? { backgroundColor: palette.infoBg } : null),
+  };
   return (
     <EnterTransition>
       {onPress ? (
-        <Pressable accessibilityRole="button" accessibilityState={{ selected }} {...(actionLabel ? { accessibilityHint: actionLabel } : {})} onPress={onPress} style={({ pressed }) => [styles.card, styles.pressable, style, pressed && { borderColor: palette.action }]} testID={testID}>
+        <MotionPressable accessibilityRole="button" accessibilityState={{ selected }} {...(actionLabel ? { accessibilityHint: actionLabel } : {})} onPress={onPress} style={({ pressed }) => [styles.card, styles.pressable, style, pressed && { backgroundColor: palette.surfaceAlt }]} testID={testID}>
           <View style={styles.content}>{content}</View>
-          <Ionicons accessible={false} color={palette.mutedText} name={I18nManager.isRTL ? 'chevron-back' : 'chevron-forward'} size={20} />
-        </Pressable>
+          <Ionicons accessible={false} color={palette.tertiary} name={I18nManager.isRTL ? 'chevron-back' : 'chevron-forward'} size={18} />
+        </MotionPressable>
       ) : <View accessibilityRole="summary" style={[styles.card, style]} testID={testID}>{content}</View>}
     </EnterTransition>
   );
 }
 
 const styles = StyleSheet.create({
-  card: { borderWidth: 1, gap: 10, padding: 16 },
-  content: { flex: 1, gap: 10 },
+  card: { borderWidth: 2, gap: 8, padding: 14 },
+  content: { flex: 1, gap: 8 },
   pressable: { alignItems: 'center', flexDirection: 'row' },
   detail: { textAlign: 'auto', writingDirection: 'auto' },
   reserved: { opacity: 0 },
-  title: { fontWeight: '800', textAlign: 'auto', writingDirection: 'auto' },
+  title: { fontWeight: '600', textAlign: 'auto', writingDirection: 'auto' },
 });

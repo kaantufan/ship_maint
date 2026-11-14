@@ -9,6 +9,7 @@ import { useAppTheme } from '@/design/theme';
 import { resolveAccountAccessPresentation } from '@/presentation/accountAccess';
 import { safeErrorTranslationKey } from '@/presentation/errorPresentation';
 import { AccountStateFocusHeading } from './AccountStateFocusHeading';
+import { Button } from './Button';
 
 function safeSupportTarget(access: MobileAccountAccess): string | null {
   const rawUrl = access.support.url;
@@ -29,7 +30,7 @@ export function AccountAccessPanel({ access, onManageDevices, onSignOut }: {
   onSignOut(): Promise<void> | void;
 }) {
   const { t } = useTranslation();
-  const { palette, tokens } = useAppTheme();
+  const { palette, tokens, elevation } = useAppTheme();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const resolved = resolveAccountAccessPresentation(access);
@@ -49,14 +50,14 @@ export function AccountAccessPanel({ access, onManageDevices, onSignOut }: {
 
   return (
     <View
-      style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.critical }]}
+      style={[styles.card, elevation.card, { borderRadius: tokens.radius.card }]}
       testID="account-access-panel"
     >
       <View testID={`account-access-state-${resolved.id}`}>
         <AccountStateFocusHeading
           focusKey={resolved.id}
           maxFontSizeMultiplier={tokens.type.maximumScale}
-          style={[styles.title, { color: palette.text }]}
+          style={[styles.title, tokens.typography.title2, { color: palette.text }]}
         >
           {t(resolved.titleKey)}
         </AccountStateFocusHeading>
@@ -73,8 +74,9 @@ export function AccountAccessPanel({ access, onManageDevices, onSignOut }: {
           accessibilityState={{ busy, disabled: busy }}
           disabled={busy}
           onPress={() => void execute(() => Linking.openURL(supportTarget))}
-          style={[styles.secondary, {
-            borderColor: palette.border,
+          style={[styles.link, {
+            backgroundColor: palette.fill,
+            borderRadius: tokens.radius.control,
             minHeight: tokens.size.minimumTouchTarget,
             opacity: busy ? 0.55 : 1,
           }]}
@@ -86,39 +88,20 @@ export function AccountAccessPanel({ access, onManageDevices, onSignOut }: {
         </Pressable>
       ) : null}
       {onManageDevices ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityState={{ busy, disabled: busy }}
-          disabled={busy}
+        <Button
+          busy={busy}
+          label={t('field.more.manageDevices')}
           onPress={() => void execute(onManageDevices)}
-          style={[styles.secondary, {
-            borderColor: palette.border,
-            minHeight: tokens.size.minimumTouchTarget,
-            opacity: busy ? 0.55 : 1,
-          }]}
           testID="account-manage-devices"
-        >
-          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.actionLabel, { color: palette.text }]}>
-            {t('field.more.manageDevices')}
-          </Text>
-        </Pressable>
+        />
       ) : null}
-      <Pressable
-        accessibilityRole="button"
-        accessibilityState={{ busy, disabled: busy }}
-        disabled={busy}
+      <Button
+        busy={busy}
+        label={t('accountAccess.actions.useAnotherAccount')}
         onPress={() => void execute(onSignOut)}
-        style={[styles.primary, {
-          backgroundColor: palette.action,
-          minHeight: tokens.size.minimumTouchTarget,
-          opacity: busy ? 0.55 : 1,
-        }]}
         testID="account-use-another"
-      >
-        <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.actionLabel, { color: palette.onAction }]}>
-          {t('accountAccess.actions.useAnotherAccount')}
-        </Text>
-      </Pressable>
+        variant="primary"
+      />
       {failed ? (
         <Text accessibilityLiveRegion="assertive" accessibilityRole="alert" style={[styles.body, { color: palette.critical }]} testID="account-action-error">
           {t(safeErrorTranslationKey('accountActionFailed'))}
@@ -129,11 +112,11 @@ export function AccountAccessPanel({ access, onManageDevices, onSignOut }: {
 }
 
 const styles = StyleSheet.create({
-  actionLabel: { fontSize: 16, fontWeight: '800', textAlign: 'auto', writingDirection: 'auto' },
+  actionLabel: { fontSize: 17, fontWeight: '600', textAlign: 'auto', writingDirection: 'auto' },
   body: { fontSize: 16, lineHeight: 24, textAlign: 'auto', writingDirection: 'auto' },
-  card: { borderRadius: 16, borderWidth: 1, gap: 14, padding: 16 },
+  card: { gap: 14, padding: 16 },
   guidance: { fontSize: 16, fontWeight: '700', lineHeight: 24, textAlign: 'auto', writingDirection: 'auto' },
-  primary: { alignItems: 'center', borderRadius: 10, justifyContent: 'center', paddingHorizontal: 16 },
-  secondary: { alignItems: 'center', borderRadius: 10, borderWidth: 1, justifyContent: 'center', paddingHorizontal: 16 },
-  title: { fontSize: 22, fontWeight: '800', lineHeight: 28, textAlign: 'auto', writingDirection: 'auto' },
+  // The support entry stays a link (not a button) for assistive tech, so it is the one control that is not the shared Button.
+  link: { alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16 },
+  title: { fontWeight: '700', textAlign: 'auto', writingDirection: 'auto' },
 });

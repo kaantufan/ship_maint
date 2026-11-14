@@ -99,7 +99,6 @@
     "continue": "继续",
     "switchTheme": "切换主题",
     "qrPreviewUnavailable": "二维码预览不可用",
-    "qrUnavailableExplanation": "相机和资产授权将在任务 6 中提供。",
     "previewRetry": "预览重试",
     "previewReview": "预览检查",
     "cancel": "取消",
@@ -211,7 +210,15 @@
     "otherWork": "其他任务",
     "backToList": "显示已分配任务",
     "due": "截止 {{date}}",
-    "overdue": "自 {{date}} 起逾期"
+    "overdue": "自 {{date}} 起逾期",
+    "progress": "{{done}} / {{total}}",
+    "summary": {
+      "today": "今天",
+      "overdue": "已逾期",
+      "tileLabel": "{{label}}: {{count}}",
+      "filterHint": "仅显示这些工作。再次点按可显示全部。",
+      "clearHint": "筛选已开启。点按可显示所有工作。"
+    }
   },
   "workExecution": {
     "unlock": {
@@ -441,11 +448,18 @@
       "validation": {
         "workspace": "请输入至少 2 个字符的工作区。",
         "identifier": "请输入至少 2 个字符的电子邮件地址或用户名。",
-        "password": "请输入密码。"
+        "password": "请输入密码。",
+        "workspaceFormat": "工作区名称不能包含空格。",
+        "identifierFormat": "请输入完整的邮箱地址，或不含 @ 的用户名。"
       },
       "showPassword": "显示密码",
       "hidePassword": "隐藏密码",
-      "connectionFailed": "无法连接。请检查网络连接后重试。"
+      "connectionFailed": "无法连接。请检查网络连接后重试。",
+      "tagline": "维护工作尽在掌握，离线也能用。",
+      "forgotPassword": "忘记密码？",
+      "organisationAccount": "您的账户由所在组织提供。",
+      "privacy": "隐私",
+      "remembered": "已记住"
     },
     "assignedWorkUnavailable": {
       "title": "无法使用已分配工作",

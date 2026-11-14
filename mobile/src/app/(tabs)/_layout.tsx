@@ -1,8 +1,6 @@
 import { Redirect, Tabs, useRouter, useSegments } from 'expo-router';
 import {
-  Pressable,
   StyleSheet,
-  Text,
   View,
   useWindowDimensions,
 } from 'react-native';
@@ -13,6 +11,7 @@ import { LocalizedTabLabel, TabSelectionIndicator, resolveTabBarLayout, resolveT
 import { SecureUnlockGate } from '@/components/SecureUnlockGate';
 import { FacilitySelectionGate } from '@/components/FacilitySelectionGate';
 import { AppScaffold } from '@/components/AppScaffold';
+import { Button } from '@/components/Button';
 import { TabBadgeSync } from '@/components/TabBadgeSync';
 import { DeviceRecoveryPanel } from '@/components/DeviceRecoveryPanel';
 import { resolveResponsiveLayout } from '@/design/responsive';
@@ -37,15 +36,17 @@ export default function TabLayout() {
   // Width only (no height): a left rail spans the screen, a bottom bar is sized by its content.
   const tabBarStyle = railPlacement
     ? {
-        backgroundColor: palette.surface,
-        borderColor: palette.border,
+        backgroundColor: palette.chrome,
+        borderColor: palette.separator,
         paddingEnd: TAB_RAIL.edgePadding,
         paddingStart: TAB_RAIL.edgePadding,
         width: resolveTabRailWidth({ width, height, fontScale }),
       }
     : {
-        backgroundColor: palette.surface,
-        borderTopColor: palette.border,
+        // Near-opaque chrome with a 0.5pt top hairline (no blur library: expo-blur is not installed).
+        backgroundColor: palette.chrome,
+        borderTopColor: palette.separator,
+        borderTopWidth: StyleSheet.hairlineWidth,
         ...tabBarLayout,
       };
   const tabRoutes = getNativeTabRoutes();
@@ -127,7 +128,8 @@ export default function TabLayout() {
               safeAreaInsets={{ bottom: 0 }}
               screenOptions={{
                 headerShown: false,
-                tabBarActiveTintColor: palette.focus,
+                sceneStyle: { backgroundColor: palette.background },
+                tabBarActiveTintColor: palette.action,
                 tabBarIconStyle: { height: TAB_BAR_GEOMETRY.iconWrapperHeight },
                 tabBarInactiveTintColor: palette.mutedText,
                 tabBarItemStyle: {
@@ -181,42 +183,15 @@ export default function TabLayout() {
 
 function FacilityDeviceRecoveryEntry({ onPress }: Readonly<{ onPress(): void }>) {
   const { t } = useTranslation();
-  const { palette, tokens } = useAppTheme();
+  const { palette } = useAppTheme();
   return (
     <SafeAreaView edges={['bottom']} style={[styles.recoverySafeArea, { backgroundColor: palette.background }]}>
-      <Pressable
-        accessibilityRole="button"
-        onPress={onPress}
-        style={[styles.recoveryAction, {
-          backgroundColor: palette.action,
-          minHeight: tokens.size.minimumTouchTarget,
-        }]}
-        testID="facility-manage-devices"
-      >
-        <Text
-          maxFontSizeMultiplier={tokens.type.maximumScale}
-          style={[styles.recoveryLabel, { color: palette.onAction }]}
-        >
-          {t('field.more.manageDevices')}
-        </Text>
-      </Pressable>
+      <Button label={t('field.more.manageDevices')} onPress={onPress} testID="facility-manage-devices" variant="primary" />
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  recoveryAction: {
-    alignItems: 'center',
-    borderRadius: 10,
-    justifyContent: 'center',
-    paddingHorizontal: 16,
-  },
-  recoveryLabel: {
-    fontSize: 16,
-    fontWeight: '800',
-    textAlign: 'center',
-    writingDirection: 'auto',
-  },
   recoverySafeArea: { paddingHorizontal: 16, paddingTop: 8 },
   tabBoundary: { flex: 1 },
 });

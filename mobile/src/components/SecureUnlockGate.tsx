@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, Pressable, ScrollView, StyleSheet, View, type AppStateStatus } from 'react-native';
+import { AppState, ScrollView, StyleSheet, View, type AppStateStatus } from 'react-native';
 import { AppText as Text } from './AppText';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
@@ -7,6 +7,7 @@ import { useAppTheme } from '@/design/theme';
 import type { PrincipalVaultSession } from '@/db/vault';
 import { isOperationalForeground } from '@/runtime/appState';
 import { AccountStateFocusHeading } from './AccountStateFocusHeading';
+import { Button } from './Button';
 
 export type UnlockState =
   | 'LOCKED'
@@ -40,7 +41,7 @@ export function SecureUnlockGate({
   unlock(): Promise<PrincipalVaultSession>;
 }>) {
   const { t } = useTranslation();
-  const { palette, tokens } = useAppTheme();
+  const { palette, tokens, elevation } = useAppTheme();
   const [gate, setGate] = useState<{ observedInitialState: typeof initialState; state: UnlockState }>({
     observedInitialState: initialState,
     state: initialState,
@@ -185,10 +186,10 @@ export function SecureUnlockGate({
       <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
         <View
           accessibilityRole="summary"
-          style={[styles.card, { backgroundColor: palette.surface, borderColor: unavailable ? palette.critical : palette.border }]}
+          style={[styles.card, elevation.card, { borderRadius: tokens.radius.card }]}
           testID="secure-unlock-gate"
         >
-          <AccountStateFocusHeading focusKey={effectiveState} maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.title, { color: palette.text }]}>
+          <AccountStateFocusHeading focusKey={effectiveState} maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.title, tokens.typography.title2, { color: unavailable ? palette.critical : palette.text }]}>
             {t(titleKey)}
           </AccountStateFocusHeading>
           <Text
@@ -199,37 +200,22 @@ export function SecureUnlockGate({
             {t(bodyKey)}
           </Text>
           {!unavailable ? (
-            <Pressable
+            <Button
               accessibilityLabel={actionLabel}
-              accessibilityRole="button"
-              accessibilityState={{ busy: effectiveState === 'UNLOCKING', disabled: effectiveState === 'UNLOCKING' }}
-              disabled={effectiveState === 'UNLOCKING'}
+              busy={effectiveState === 'UNLOCKING'}
+              label={actionLabel}
               onPress={unlockVault}
-              style={({ pressed }) => [styles.action, {
-                backgroundColor: pressed ? palette.focus : palette.action,
-                minHeight: tokens.size.minimumTouchTarget,
-              }]}
               testID="secure-unlock-action"
-            >
-              <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.actionText, { color: palette.onAction }]}>
-                {actionLabel}
-              </Text>
-            </Pressable>
+              variant="primary"
+            />
           ) : null}
           {(biometricInvalidated || biometricRetry) && onPasswordFallback ? (
-            <Pressable
-              accessibilityRole="button"
+            <Button
+              label={t('workExecution.unlock.passwordFallback')}
               onPress={() => { void Promise.resolve().then(onPasswordFallback).catch(() => undefined); }}
-              style={({ pressed }) => [styles.action, {
-                backgroundColor: pressed ? palette.focus : palette.action,
-                minHeight: tokens.size.minimumTouchTarget,
-              }]}
               testID="secure-unlock-password-fallback"
-            >
-              <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.actionText, { color: palette.onAction }]}>
-                {t('workExecution.unlock.passwordFallback')}
-              </Text>
-            </Pressable>
+              variant="primary"
+            />
           ) : null}
         </View>
       </ScrollView>
@@ -240,9 +226,7 @@ export function SecureUnlockGate({
 const styles = StyleSheet.create({
   safeArea: { flex: 1 },
   scrollContent: { padding: 16 },
-  action: { alignItems: 'center', borderRadius: 10, justifyContent: 'center', paddingHorizontal: 16 },
-  actionText: { fontSize: 16, fontWeight: '800' },
   body: { fontSize: 16, lineHeight: 24, textAlign: 'auto', writingDirection: 'auto' },
-  card: { borderRadius: 16, borderWidth: 1, gap: 12, padding: 16 },
-  title: { fontSize: 20, fontWeight: '800', textAlign: 'auto', writingDirection: 'auto' },
+  card: { gap: 12, padding: 16 },
+  title: { fontWeight: '700', textAlign: 'auto', writingDirection: 'auto' },
 });

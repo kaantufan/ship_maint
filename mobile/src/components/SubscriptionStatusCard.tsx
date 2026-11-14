@@ -13,7 +13,7 @@ export function SubscriptionStatusCard({ access }: { access: MobileAccountAccess
   return (
     <View
       accessible={false}
-      style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.warning }]}
+      style={[styles.card, { backgroundColor: palette.warningBg, borderRadius: tokens.radius.card }]}
       testID="read-only-access-banner"
     >
       <Text accessibilityLiveRegion="polite" accessibilityRole="alert" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.title, { color: palette.text }]}>
@@ -31,7 +31,7 @@ export function SubscriptionStatusCard({ access }: { access: MobileAccountAccess
 
 const styles = StyleSheet.create({
   body: { fontSize: 16, lineHeight: 24, textAlign: 'auto', writingDirection: 'auto' },
-  card: { borderRadius: 12, borderWidth: 1, gap: 6, padding: 14 },
+  card: { gap: 6, padding: 14 },
   guidance: { fontSize: 15, fontWeight: '700', lineHeight: 22, textAlign: 'auto', writingDirection: 'auto' },
-  title: { fontSize: 18, fontWeight: '800', lineHeight: 24, textAlign: 'auto', writingDirection: 'auto' },
+  title: { fontSize: 18, fontWeight: '700', lineHeight: 24, textAlign: 'auto', writingDirection: 'auto' },
 });

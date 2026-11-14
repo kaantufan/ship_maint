@@ -1,10 +1,10 @@
 {
   "ios": {
-    "NSCameraUsageDescription": "Autorisez Neryth CMMS à capturer des preuves de maintenance privées.",
+    "NSCameraUsageDescription": "Autorisez Neryth CMMS à capturer des preuves de maintenance privées et à scanner les codes QR des équipements.",
     "NSFaceIDUsageDescription": "Autorisez Neryth CMMS à déverrouiller le travail hors ligne chiffré avec Face ID."
   },
   "android": {
-    "neryth_camera_permission_reason": "Autorisez Neryth CMMS à capturer des preuves de maintenance privées.",
+    "neryth_camera_permission_reason": "Autorisez Neryth CMMS à capturer des preuves de maintenance privées et à scanner les codes QR des équipements.",
     "neryth_biometric_permission_reason": "Autorisez Neryth CMMS à déverrouiller le travail hors ligne chiffré avec l'authentification biométrique."
   }
 }

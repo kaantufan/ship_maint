@@ -99,9 +99,10 @@ test.each([
 ])('app bar gives the facility column %s x text a %s basis so the sync pill wraps beneath it', (fontScale, basis) => {
   withWindow({ width: 402, height: 874, fontScale }, () => {
     const view = render(<OperationalContext context={appBarContext} onSyncPress={() => undefined} roleName="Technician" />);
-    // host Text -> RN Text -> AppText -> the facility column.
-    const identity = view.getByTestId('identity-context').parent!.parent!.parent!;
-    expect(StyleSheet.flatten(identity.props.style).flexBasis).toBe(basis);
+    // The (non-pressable) facility header sits directly in the facility column.
+    let column = view.getByTestId('facility-context').parent;
+    while (column && StyleSheet.flatten(column.props.style)?.flexBasis === undefined) column = column.parent;
+    expect(StyleSheet.flatten(column!.props.style).flexBasis).toBe(basis);
     expect(StyleSheet.flatten(view.getByTestId('operational-context').props.style).flexWrap).toBe('wrap');
     // Titles wrap instead of truncating.
     expect(view.getByText('MV Atlas Pioneer Long Facility Name')).not.toHaveProp('numberOfLines');

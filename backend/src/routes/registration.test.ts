@@ -114,9 +114,9 @@ describe('Registration transaction errors', () => {
         password: 'StrongPassword1',
         turnstileToken: 'turnstile-token',
         acceptedTerms: true,
-        termsVersion: '2026-08-24',
+        termsVersion: '2026-11-14',
         acceptedPrivacy: true,
-        privacyVersion: '2026-08-24',
+        privacyVersion: '2026-11-14',
         marketingConsent: false,
     };
 

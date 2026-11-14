@@ -72,7 +72,7 @@ test('build emits noindex gateways, redirects, and six bilingual legal routes', 
   assert.match(enTerms, /vessel, facility, factory, energy site, construction site/);
   assert.doesNotMatch(`${trTerms}\n${enTerms}`, /aktif gemi|active vessel|Core, Complete (?:ve|and) Fleet/i);
   const sitemap = await readFile(path.join(outDir, 'sitemap.xml'), 'utf8');
-  assert.equal((sitemap.match(/<url>/g) ?? []).length, 28);
+  assert.equal((sitemap.match(/<url>/g) ?? []).length, 30);
   assert.doesNotMatch(sitemap, /landing\.html|\.html<\/loc>/);
   assert.equal(
     await readFile(path.join(outDir, '.well-known/security.txt'), 'utf8'),
@@ -84,7 +84,7 @@ test('every canonical page identifies both founders while preserving one legal o
   const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-founders-'));
   const result = await buildLanding({ outDir, publish: false });
   const canonicalHtml = result.files.filter((file) => /^(?:tr|en)\/.+index\.html$|^(?:tr|en)\/index\.html$/.test(file));
-  assert.equal(canonicalHtml.length, 28);
+  assert.equal(canonicalHtml.length, 30);
   for (const file of canonicalHtml) {
     const html = await readFile(path.join(outDir, file), 'utf8');
     assert.match(html, /data-founding-team/);

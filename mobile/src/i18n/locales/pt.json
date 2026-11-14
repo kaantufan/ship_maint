@@ -99,7 +99,6 @@
     "continue": "Continuar",
     "switchTheme": "Alternar tema",
     "qrPreviewUnavailable": "Prévia de QR indisponível",
-    "qrUnavailableExplanation": "A câmera e a autorização de ativos chegam na Tarefa 6.",
     "previewRetry": "Prévia de nova tentativa",
     "previewReview": "Prévia de revisão",
     "cancel": "Cancelar",
@@ -211,7 +210,15 @@
     "otherWork": "Outros trabalhos",
     "backToList": "Mostrar trabalhos atribuídos",
     "due": "Prazo {{date}}",
-    "overdue": "Atrasada desde {{date}}"
+    "overdue": "Atrasada desde {{date}}",
+    "progress": "{{done}} / {{total}}",
+    "summary": {
+      "today": "Hoje",
+      "overdue": "Atrasados",
+      "tileLabel": "{{label}}: {{count}}",
+      "filterHint": "Mostra apenas estes trabalhos. Toque de novo para ver todos.",
+      "clearHint": "O filtro está ativo. Toque para ver todos os trabalhos."
+    }
   },
   "workExecution": {
     "unlock": {
@@ -441,11 +448,18 @@
       "validation": {
         "workspace": "Digite um espaço de trabalho com pelo menos 2 caracteres.",
         "identifier": "Digite um e-mail ou nome de usuário com pelo menos 2 caracteres.",
-        "password": "Digite sua senha."
+        "password": "Digite sua senha.",
+        "workspaceFormat": "O nome do espaço de trabalho não pode ter espaços.",
+        "identifierFormat": "Informe um e-mail completo ou um nome de usuário sem @."
       },
       "showPassword": "Mostrar senha",
       "hidePassword": "Ocultar senha",
-      "connectionFailed": "Não foi possível conectar. Verifique sua conexão com a internet e tente novamente."
+      "connectionFailed": "Não foi possível conectar. Verifique sua conexão com a internet e tente novamente.",
+      "tagline": "O trabalho de manutenção na sua mão, mesmo offline.",
+      "forgotPassword": "Esqueceu a senha?",
+      "organisationAccount": "A sua organização fornece a sua conta.",
+      "privacy": "Privacidade",
+      "remembered": "Lembrado"
     },
     "assignedWorkUnavailable": {
       "title": "Trabalho atribuído indisponível",

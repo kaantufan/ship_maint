@@ -201,6 +201,43 @@ describe('notification outbox processor', () => {
     }
   });
 
+  it('delivers the mobile deletion notice to the fixed operator with ids and dates only', async () => {
+    const notice = {
+      facilityId: null,
+      eventType: 'MOBILE_DELETION_REQUEST_NOTICE',
+      recipientId: null,
+      recipientEmailSnapshot: 'support.neryth@gmail.com',
+      channel: NotificationOutboxChannel.EMAIL,
+      actionUrl: '/',
+      payload: {
+        companyName: 'Acme', companyId: 'company-1', deletionRequestId: 'request-1', userId: 'user-1',
+        userRole: 'TECHNICIAN', requestedAt: '2026-08-05T02:00:00.000Z', dueAt: '2026-09-04T02:00:00.000Z',
+      },
+    };
+    const tenant = db();
+    await expect(processNotificationOutboxRow(tenant, row(notice))).resolves.toBe('sent');
+    expect(tenant.user.findFirst).not.toHaveBeenCalled();
+    expect(sendMailMock).toHaveBeenCalledWith(expect.objectContaining({
+      to: 'support.neryth@gmail.com',
+      subject: '[Neryth] Account deletion request — due 2026-09-04',
+    }), { maxAttempts: 1 });
+    sendMailMock.mockClear();
+
+    for (const overrides of [
+      { recipientEmailSnapshot: 'attacker@example.test' },
+      { actionUrl: '/admin/registrations' },
+      { recipientId: 'user-1' },
+      { channel: NotificationOutboxChannel.IN_APP },
+      { payload: { ...notice.payload, deviceId: 'device-1' } },
+      { payload: { ...notice.payload, dueAt: 'tomorrow' } },
+    ]) {
+      const bad = db();
+      await expect(processNotificationOutboxRow(bad, row({ ...notice, ...overrides }))).resolves.toBe('dead');
+      expect(bad.notificationOutbox.updateMany.mock.calls.at(-1)?.[0].data.lastError).toBe('INVALID_MOBILE_DELETION_NOTICE');
+      expect(sendMailMock).not.toHaveBeenCalled();
+    }
+  });
+
   it('keeps the database review request authoritative when operator SMTP delivery is deferred', async () => {
     sendMailMock.mockRejectedValueOnce(Object.assign(new Error('temporary failure'), {
       name: 'EmailSubmissionError', code: 'EMAIL_SUBMISSION_EXHAUSTED', retryable: true,

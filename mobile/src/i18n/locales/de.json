@@ -99,7 +99,6 @@
     "continue": "Fortfahren",
     "switchTheme": "Thema wechseln",
     "qrPreviewUnavailable": "QR-Vorschau nicht verfügbar",
-    "qrUnavailableExplanation": "Kamera- und Anlagenautorisierung folgen in Aufgabe 6.",
     "previewRetry": "Wiederholung als Vorschau",
     "previewReview": "Prüfung als Vorschau",
     "cancel": "Abbrechen",
@@ -211,7 +210,15 @@
     "otherWork": "Weitere Aufträge",
     "backToList": "Zugewiesene Aufträge anzeigen",
     "due": "Fällig {{date}}",
-    "overdue": "Überfällig seit {{date}}"
+    "overdue": "Überfällig seit {{date}}",
+    "progress": "{{done}} / {{total}}",
+    "summary": {
+      "today": "Heute",
+      "overdue": "Überfällig",
+      "tileLabel": "{{label}}: {{count}}",
+      "filterHint": "Zeigt nur diese Aufträge. Erneut tippen, um alle zu zeigen.",
+      "clearHint": "Filter ist aktiv. Tippen, um alle Aufträge zu zeigen."
+    }
   },
   "workExecution": {
     "unlock": {
@@ -441,11 +448,18 @@
       "validation": {
         "workspace": "Geben Sie einen Arbeitsbereich mit mindestens 2 Zeichen ein.",
         "identifier": "Geben Sie eine E-Mail-Adresse oder einen Benutzernamen mit mindestens 2 Zeichen ein.",
-        "password": "Geben Sie Ihr Passwort ein."
+        "password": "Geben Sie Ihr Passwort ein.",
+        "workspaceFormat": "Arbeitsbereichsnamen enthalten keine Leerzeichen.",
+        "identifierFormat": "Geben Sie eine vollständige E-Mail-Adresse oder einen Benutzernamen ohne @ ein."
       },
       "showPassword": "Passwort anzeigen",
       "hidePassword": "Passwort verbergen",
-      "connectionFailed": "Keine Verbindung. Prüfe deine Internetverbindung und versuche es erneut."
+      "connectionFailed": "Keine Verbindung. Prüfe deine Internetverbindung und versuche es erneut.",
+      "tagline": "Wartungsaufträge in Ihrer Hand – auch offline.",
+      "forgotPassword": "Passwort vergessen?",
+      "organisationAccount": "Ihr Konto wird von Ihrer Organisation bereitgestellt.",
+      "privacy": "Datenschutz",
+      "remembered": "Gemerkt"
     },
     "assignedWorkUnavailable": {
       "title": "Zugewiesene Arbeit nicht verfügbar",

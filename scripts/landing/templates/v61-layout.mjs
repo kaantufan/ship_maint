@@ -61,6 +61,7 @@ function localizeAnchors(html, locale) {
 const LEGAL_LABELS = Object.freeze({
   privacy: ['Gizlilik', 'Privacy'],
   terms: ['Kullanım koşulları', 'Terms'],
+  'account-deletion': ['Hesap silme', 'Account deletion'],
   cookies: ['Çerezler', 'Cookies'],
   refunds: ['İadeler', 'Refunds'],
   security: ['Güvenlik', 'Security'],

@@ -4,6 +4,7 @@ import { TR_LEGAL_DOCUMENTS } from './legal/tr.mjs';
 export const LEGAL_ROUTE_DEFINITIONS = Object.freeze([
   Object.freeze({ id: 'privacy', tr: '/tr/gizlilik/', en: '/en/privacy/', required: true }),
   Object.freeze({ id: 'terms', tr: '/tr/kullanim-kosullari/', en: '/en/terms/', required: true }),
+  Object.freeze({ id: 'account-deletion', tr: '/tr/hesap-silme/', en: '/en/account-deletion/', required: true }),
   Object.freeze({ id: 'cookies', tr: '/tr/cerez-politikasi/', en: '/en/cookies/', required: true }),
   Object.freeze({ id: 'refunds', tr: '/tr/iade-politikasi/', en: '/en/refunds/', required: true }),
   Object.freeze({ id: 'security', tr: '/tr/guvenlik/', en: '/en/security/', required: true }),

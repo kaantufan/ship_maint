@@ -1,13 +1,12 @@
 import Constants from 'expo-constants';
 import NetInfo from '@react-native-community/netinfo';
 import * as Linking from 'expo-linking';
-import { ActivityIndicator, AppState, Platform, Pressable, Text, View } from 'react-native';
-import { useTranslation } from 'react-i18next';
+import { AppState, Platform } from 'react-native';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type PropsWithChildren } from 'react';
 import { openOpaquePrincipalVault } from '@/db/vault';
 import { isOperationalForeground } from './appState';
 import { expoSecureSecretStore } from '@/security/secureStore';
-import { useAppTheme } from '@/design/theme';
+import { StartupView } from '@/components/StartupView';
 import { getRuntimeProviderOwner, type RuntimeProviderLease, type RuntimeProviderOwner } from './providerOwner';
 import { createProductionMobileRuntime, type ProductionMobileRuntime } from './composition';
 import { createRuntimeConnectivityArbiter } from './connectivity';
@@ -92,8 +91,6 @@ function ProcessRuntimeProvider({ children }: PropsWithChildren) {
 }
 
 function OwnedRuntimeProvider({ owner, children }: PropsWithChildren<{ owner: RuntimeProviderOwner }>) {
-  const { t } = useTranslation();
-  const { palette, tokens } = useAppTheme();
   const [attempt, setAttempt] = useState(0);
   const [binding, setBinding] = useState<{ owner: RuntimeProviderOwner; lease: RuntimeProviderLease; retryStartup: boolean } | null>(null);
   const startupRetryRequest = useRef<RuntimeProviderOwner | null>(null);
@@ -123,12 +120,7 @@ function OwnedRuntimeProvider({ owner, children }: PropsWithChildren<{ owner: Ru
     return <ConnectedRuntimeProvider runtime={owner.runtime} owner={owner} lease={binding.lease}
       retryStartup={binding.retryStartup} onStartupFailure={failStartup}>{children}</ConnectedRuntimeProvider>;
   }
-  return <View testID="runtime-attachment-pending" style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 16, backgroundColor: palette.background }}>
-    <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={{ color: palette.text, marginBottom: 16 }}>{t(failed ? 'states.unavailable.description' : 'states.loading.description')}</Text>
-    {failed ? <Pressable accessibilityRole="button" style={{ minHeight: Math.max(56, tokens.size.minimumTouchTarget), padding: 16, justifyContent: 'center', backgroundColor: palette.action, borderRadius: 10 }} testID="runtime-attachment-retry" onPress={() => { startupRetryRequest.current = owner; setFailed(false); setAttempt((value) => value + 1); }}>
-      <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={{ color: palette.onAction }}>{t('actions.retry')}</Text>
-    </Pressable> : <ActivityIndicator color={palette.action} />}
-  </View>;
+  return <StartupView failed={failed} onRetry={() => { startupRetryRequest.current = owner; setFailed(false); setAttempt((value) => value + 1); }} />;
 }
 
 function ConnectedRuntimeProvider({ runtime, owner, lease, retryStartup, onStartupFailure, children }: PropsWithChildren<{

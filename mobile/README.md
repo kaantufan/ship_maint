@@ -15,7 +15,7 @@ The production runtime is implemented; it is no longer a UI-only foundation. It 
 - Sync Center recovery actions and receipts;
 - role-gated request creation/tracking, scoped assets and contextual QR, Inbox items, supervisor approval/correction and current-principal device revocation;
 - account access, subscription presentation, privacy/deletion status and durable locale/theme/reduced-motion settings; and
-- 11 locales, logical RTL, responsive phone/tablet layouts, 200% text support, non-color state presentation and deterministic accessibility focus/live-region behavior.
+- 11 locales, logical RTL, responsive phone layouts (tablet layouts exist but are not shipped: iOS is iPhone-only for 1.0, `supportsTablet: false`), 200% text support, non-color state presentation and deterministic accessibility focus/live-region behavior.
 
 ## Honest offline boundary
 

@@ -12,5 +12,5 @@ export default function SignInRoute() {
     && (isDevelopmentPreviewEnabled(__DEV__) || !['STARTING', 'SIGNED_OUT', 'AUTHENTICATING', 'REAUTHENTICATION_REQUIRED'].includes(snapshot.phase))) {
     return <Redirect href="/(tabs)" />;
   }
-  return <AppScaffold titleKey="runtime.signIn.title" subtitleKey="runtime.signIn.description"><MobileSignIn /></AppScaffold>;
+  return <AppScaffold showBrand={false} titleKey="runtime.signIn.title" subtitleKey="runtime.signIn.description"><MobileSignIn /></AppScaffold>;
 }

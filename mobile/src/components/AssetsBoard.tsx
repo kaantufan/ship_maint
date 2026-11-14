@@ -134,7 +134,7 @@ export function AssetsBoard({ onOpen, selectedId = null }: { onOpen?: (assetId: 
           placeholder={t('field.assets.searchPlaceholder')}
           placeholderTextColor={palette.mutedText}
           returnKeyType="search"
-          style={[styles.input, { borderColor: palette.border, color: palette.text, minHeight: tokens.size.minimumTouchTarget }]}
+          style={[styles.input, { borderColor: palette.fieldBorder, borderRadius: tokens.radius.control, color: palette.text, minHeight: tokens.size.field }]}
           value={input}
         />
         <Button operational icon="search" iconOnly label={t('field.assets.search')} onPress={() => setSearch(input.trim())} testID="asset-search" />
@@ -162,7 +162,7 @@ export function AssetsBoard({ onOpen, selectedId = null }: { onOpen?: (assetId: 
 const styles = StyleSheet.create({
   body: { fontSize: 15, lineHeight: 22, textAlign: 'auto', writingDirection: 'auto' },
   camera: { alignSelf: 'center', borderRadius: 16, overflow: 'hidden' },
-  input: { borderRadius: 10, borderWidth: 1, flex: 1, fontSize: 16, minWidth: 180, paddingHorizontal: 12, textAlign: 'auto', writingDirection: 'auto' },
+  input: { borderWidth: 1, flex: 1, fontSize: 16, minWidth: 180, paddingHorizontal: 12, textAlign: 'auto', writingDirection: 'auto' },
   searchRow: { alignItems: 'stretch', flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   stack: { gap: 12 },
 });

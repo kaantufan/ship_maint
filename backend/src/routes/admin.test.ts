@@ -29,6 +29,9 @@ const {
         selfServiceEnrollment: {
             count: vi.fn().mockResolvedValue(0),
             findMany: vi.fn().mockResolvedValue([])},
+        mobileDeletionRequest: {
+            count: vi.fn().mockResolvedValue(0),
+            findMany: vi.fn().mockResolvedValue([])},
         tenantDomain: {
             findUnique: vi.fn().mockResolvedValue(null),
             findFirst: vi.fn().mockResolvedValue(null),
@@ -364,6 +367,32 @@ describe('Admin Routes', () => {
             expect(res.body.data.planDistribution).toHaveLength(3);
             expect(res.body.data.planDistribution[0]).toEqual({ plan: 'basic', count: 20 });
             expect(res.body.data.recentTenants).toHaveLength(1);
+            expect(res.body.data.openDeletionRequestCount).toBe(0);
+            expect(res.body.data.openDeletionRequests).toEqual([]);
+        });
+
+        it('lists open deletion requests for privileged admins and only counts them for support', async () => {
+            const open = [{ id: 'req-1', companyId: 'c-1', userId: 'u-1', status: 'PSEUDONYMIZATION_PENDING', requestedAt: new Date() }];
+            mockPrisma.mobileDeletionRequest.count.mockResolvedValue(1);
+            mockPrisma.mobileDeletionRequest.findMany.mockResolvedValue(open);
+
+            const privileged = createMockRes();
+            await handler(buildAdminReq({ method: 'GET' }), privileged);
+            expect(privileged.body.data.openDeletionRequestCount).toBe(1);
+            expect(privileged.body.data.openDeletionRequests).toEqual(open);
+            expect(mockPrisma.mobileDeletionRequest.findMany).toHaveBeenCalledWith(expect.objectContaining({
+                where: { status: { in: ['PSEUDONYMIZATION_PENDING', 'PROCESSING'] } },
+                orderBy: { requestedAt: 'asc' },
+            }));
+
+            mockPrisma.mobileDeletionRequest.findMany.mockClear();
+            const support = createMockRes();
+            await handler(buildAdminReq({ method: 'GET', adminUser: { ...MOCK_ADMIN_USER, role: AdminRole.PLATFORM_SUPPORT } }), support);
+            expect(support.body.data.openDeletionRequestCount).toBe(1);
+            expect(support.body.data.openDeletionRequests).toEqual([]);
+            expect(mockPrisma.mobileDeletionRequest.findMany).not.toHaveBeenCalled();
+            mockPrisma.mobileDeletionRequest.count.mockResolvedValue(0);
+            mockPrisma.mobileDeletionRequest.findMany.mockResolvedValue([]);
         });
 
         it('should return 500 when database throws', async () => {

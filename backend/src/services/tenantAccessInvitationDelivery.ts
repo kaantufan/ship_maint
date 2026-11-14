@@ -33,6 +33,8 @@ import { activateFreeSelfRegistration, markEvaluationEmailVerified } from './sub
 export const TENANT_ACCESS_INVITATION_EVENT = 'TENANT_ACCESS_INVITATION';
 export const EVALUATION_REVIEW_REQUEST_EVENT = 'EVALUATION_REVIEW_REQUEST';
 export const EVALUATION_REVIEW_RECIPIENT = 'support.neryth@gmail.com';
+// Operator notice for a mobile account-deletion request; same fixed operator recipient.
+export const MOBILE_DELETION_NOTICE_EVENT = 'MOBILE_DELETION_REQUEST_NOTICE';
 export const INVITATION_TOKEN_PURPOSE = 'tenant-access-invitation';
 export const INVITATION_TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
 export const INVITATION_RESEND_COOLDOWN_MS = 5 * 60 * 1000;

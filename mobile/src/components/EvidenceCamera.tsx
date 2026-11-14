@@ -1,9 +1,10 @@
 import { CameraView, useCameraPermissions, type CameraCapturedPicture } from 'expo-camera';
 import { useEffect, useRef, useState } from 'react';
-import { Image, Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
+import { Image, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { AppText as Text } from './AppText';
 import { useTranslation } from 'react-i18next';
 import { useAppTheme } from '@/design/theme';
+import { Button } from './Button';
 import { resolveCaptureFrame } from '@/design/responsive';
 import { deleteCapturedPlaintext } from '@/evidence/native';
 
@@ -136,7 +137,7 @@ export function EvidenceCamera({
   return (
     <View style={styles.stack} testID="camera-capture">
       {captureError ? (
-        <View accessibilityRole="alert" style={[styles.warning, { borderColor: palette.warning }]} testID={`camera-error-${captureError}`}>
+        <View accessibilityRole="alert" style={[styles.warning, { backgroundColor: palette.warningBg, borderRadius: tokens.radius.control }]} testID={`camera-error-${captureError}`}>
           <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.warningTitle, { color: palette.text }]}>
             {t(captureError === 'LOW_STORAGE' ? 'field.more.lowStorageTitle' : 'workExecution.camera.failedTitle')}
           </Text>
@@ -161,36 +162,26 @@ export function EvidenceCamera({
   );
 }
 
+// Thin adapter over the shared Button; a rejected action stays silent exactly as before.
 function Action({ label, onPress, secondary = false, disabled = false, testID }: {
   label: string; onPress(): unknown | Promise<unknown>; secondary?: boolean; disabled?: boolean; testID: string;
 }) {
-  const { palette, tokens } = useAppTheme();
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ disabled }}
+    <Button
       disabled={disabled}
+      label={label}
       onPress={() => { void Promise.resolve(onPress()).catch(() => undefined); }}
-      style={({ pressed }) => [styles.action, {
-        backgroundColor: secondary ? palette.surface : pressed ? palette.focus : palette.action,
-        borderColor: secondary ? palette.border : palette.action,
-        minHeight: tokens.size.minimumTouchTarget,
-        opacity: disabled ? 0.55 : 1,
-      }]}
       testID={testID}
-    >
-      <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.actionText, { color: secondary ? palette.text : palette.onAction }]}>{label}</Text>
-    </Pressable>
+      variant={secondary ? 'secondary' : 'primary'}
+    />
   );
 }
 
 const styles = StyleSheet.create({
-  action: { alignItems: 'center', borderRadius: 10, borderWidth: 1, justifyContent: 'center', paddingHorizontal: 16 },
-  actionText: { fontSize: 16, fontWeight: '800' },
   body: { fontSize: 16, lineHeight: 24, textAlign: 'auto', writingDirection: 'auto' },
   camera: { alignSelf: 'center', borderRadius: 16, overflow: 'hidden' },
   preview: { alignSelf: 'center', borderRadius: 16 },
   stack: { gap: 12, width: '100%' },
-  warning: { borderRadius: 10, borderWidth: 1, gap: 6, padding: 12 },
-  warningTitle: { fontSize: 16, fontWeight: '800', textAlign: 'auto', writingDirection: 'auto' },
+  warning: { gap: 6, padding: 12 },
+  warningTitle: { fontSize: 16, fontWeight: '700', textAlign: 'auto', writingDirection: 'auto' },
 });

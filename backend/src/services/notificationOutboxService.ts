@@ -16,6 +16,7 @@ import {
 import {
   EVALUATION_REVIEW_RECIPIENT,
   EVALUATION_REVIEW_REQUEST_EVENT,
+  MOBILE_DELETION_NOTICE_EVENT,
   processInvitationOutboxRow,
   TENANT_ACCESS_INVITATION_EVENT,
 } from './tenantAccessInvitationDelivery';
@@ -434,19 +435,36 @@ async function deliverEmail(row: ClaimedOutboxRow, policyType: string, correlati
   );
 }
 
-const EVALUATION_REVIEW_PAYLOAD_KEYS = new Set([
-  'companyName', 'workspaceCode', 'ownerName', 'ownerEmail', 'verifiedAt',
-]);
+// Fixed-recipient operator notices: exact payload keys (no extras), ISO timestamps.
+const OPERATOR_NOTICES = {
+  [EVALUATION_REVIEW_REQUEST_EVENT]: {
+    template: 'EVALUATION_REVIEW_REQUEST',
+    keys: ['companyName', 'workspaceCode', 'ownerName', 'ownerEmail', 'verifiedAt'],
+    isoKeys: ['verifiedAt'],
+    invalidCode: 'INVALID_EVALUATION_REVIEW_REQUEST',
+  },
+  [MOBILE_DELETION_NOTICE_EVENT]: {
+    template: 'MOBILE_DELETION_REQUEST_NOTICE',
+    keys: ['companyName', 'companyId', 'deletionRequestId', 'userId', 'userRole', 'requestedAt', 'dueAt'],
+    isoKeys: ['requestedAt', 'dueAt'],
+    invalidCode: 'INVALID_MOBILE_DELETION_NOTICE',
+  },
+} as const;
 
-function evaluationReviewPayload(payload: unknown): Record<string, string> | null {
+function operatorNoticePayload(
+  payload: unknown,
+  spec: { keys: readonly string[]; isoKeys: readonly string[] },
+): Record<string, string> | null {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
   const record = payload as Record<string, unknown>;
-  if (Object.keys(record).some((key) => !EVALUATION_REVIEW_PAYLOAD_KEYS.has(key))) return null;
-  for (const key of EVALUATION_REVIEW_PAYLOAD_KEYS) {
+  if (Object.keys(record).some((key) => !spec.keys.includes(key))) return null;
+  for (const key of spec.keys) {
     if (typeof record[key] !== 'string' || !(record[key] as string).trim()) return null;
   }
-  const verifiedAt = new Date(record.verifiedAt as string);
-  if (!Number.isFinite(verifiedAt.getTime()) || verifiedAt.toISOString() !== record.verifiedAt) return null;
+  for (const key of spec.isoKeys) {
+    const at = new Date(record[key] as string);
+    if (!Number.isFinite(at.getTime()) || at.toISOString() !== record[key]) return null;
+  }
   return record as Record<string, string>;
 }
 
@@ -460,21 +478,23 @@ function expectedEvaluationReviewUrl(): string | null {
   }
 }
 
-async function processEvaluationReviewRequest(
+async function processOperatorNotice(
   db: TenantPrismaClient,
   row: ClaimedOutboxRow,
+  spec: (typeof OPERATOR_NOTICES)[keyof typeof OPERATOR_NOTICES],
 ): Promise<'sent' | 'dead' | 'retry' | 'unknown'> {
-  const payload = evaluationReviewPayload(row.payload);
-  const expectedUrl = expectedEvaluationReviewUrl();
+  const payload = operatorNoticePayload(row.payload, spec);
+  // Only the evaluation review mail links to the admin console; the deletion notice carries no link.
+  const isReview = row.eventType === EVALUATION_REVIEW_REQUEST_EVENT;
+  const expectedUrl = isReview ? expectedEvaluationReviewUrl() : null;
   if (
     row.channel !== NotificationOutboxChannel.EMAIL
     || row.recipientId !== null
     || row.recipientEmailSnapshot !== EVALUATION_REVIEW_RECIPIENT
-    || !expectedUrl
-    || row.actionUrl !== new URL(expectedUrl).pathname
+    || (isReview ? !expectedUrl || row.actionUrl !== new URL(expectedUrl).pathname : row.actionUrl !== '/')
     || !payload
   ) {
-    return (await markDead(db, row, 'INVALID_EVALUATION_REVIEW_REQUEST')) ? 'dead' : 'retry';
+    return (await markDead(db, row, spec.invalidCode)) ? 'dead' : 'retry';
   }
   if (!(await renewNotificationOutboxLease(db, row))) return 'retry';
   const armed = await armEmailSubmission(
@@ -488,7 +508,7 @@ async function processEvaluationReviewRequest(
     where: {
       id: row.id,
       companyId: row.companyId,
-      eventType: EVALUATION_REVIEW_REQUEST_EVENT,
+      eventType: row.eventType,
       recipientId: null,
       recipientEmailSnapshot: EVALUATION_REVIEW_RECIPIENT,
       status: NotificationOutboxStatus.PROCESSING,
@@ -501,9 +521,9 @@ async function processEvaluationReviewRequest(
   });
   if (exactAttempt.count !== 1) return 'retry';
 
-  const rendered = renderEmailTemplate('EVALUATION_REVIEW_REQUEST', {
+  const rendered = renderEmailTemplate(spec.template, {
     ...payload,
-    adminReviewUrl: expectedUrl,
+    ...(expectedUrl ? { adminReviewUrl: expectedUrl } : {}),
   });
   let result;
   try {
@@ -537,7 +557,7 @@ async function processEvaluationReviewRequest(
       where: {
         id: row.id,
         companyId: row.companyId,
-        eventType: EVALUATION_REVIEW_REQUEST_EVENT,
+        eventType: row.eventType,
         recipientId: null,
         recipientEmailSnapshot: EVALUATION_REVIEW_RECIPIENT,
         status: NotificationOutboxStatus.PROCESSING,
@@ -562,7 +582,7 @@ async function processEvaluationReviewRequest(
     });
     return finalized.count === 1 ? 'sent' : 'unknown';
   } catch (error) {
-    logger.error('Accepted evaluation review email could not be durably finalized', {
+    logger.error('Accepted operator notice email could not be durably finalized', {
       companyId: row.companyId,
       outboxId: row.id,
       errorType: error instanceof Error ? error.name : typeof error,
@@ -658,8 +678,8 @@ export async function processNotificationOutboxRow(
     const invitationOutcome = await processInvitationOutboxRow(db, row as any);
     return invitationOutcome === 'lost_lease' ? 'retry' : invitationOutcome;
   }
-  if (row.eventType === EVALUATION_REVIEW_REQUEST_EVENT) {
-    return processEvaluationReviewRequest(db, row);
+  if (row.eventType === EVALUATION_REVIEW_REQUEST_EVENT || row.eventType === MOBILE_DELETION_NOTICE_EVENT) {
+    return processOperatorNotice(db, row, OPERATOR_NOTICES[row.eventType]);
   }
   const policy = getProcurementNotificationPolicy(row.eventType);
   if (!policy) {
@@ -976,7 +996,8 @@ export async function replayNotificationOutbox(
       },
     });
     if (!candidate) return false;
-    const isEvaluationReviewRequest = candidate.eventType === EVALUATION_REVIEW_REQUEST_EVENT
+    const isEvaluationReviewRequest = (candidate.eventType === EVALUATION_REVIEW_REQUEST_EVENT
+      || candidate.eventType === MOBILE_DELETION_NOTICE_EVENT)
       && candidate.recipientId === null
       && candidate.recipientEmailSnapshot === EVALUATION_REVIEW_RECIPIENT;
     const scope = isEvaluationReviewRequest

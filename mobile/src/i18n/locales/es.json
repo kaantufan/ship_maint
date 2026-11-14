@@ -99,7 +99,6 @@
     "continue": "Continuar",
     "switchTheme": "Cambiar tema",
     "qrPreviewUnavailable": "Vista previa QR no disponible",
-    "qrUnavailableExplanation": "La cámara y la autorización de activos llegan en la Tarea 6.",
     "previewRetry": "Previsualizar reintento",
     "previewReview": "Previsualizar revisión",
     "cancel": "Cancelar",
@@ -211,7 +210,15 @@
     "otherWork": "Otros trabajos",
     "backToList": "Mostrar trabajos asignados",
     "due": "Vence {{date}}",
-    "overdue": "Vencida desde {{date}}"
+    "overdue": "Vencida desde {{date}}",
+    "progress": "{{done}} / {{total}}",
+    "summary": {
+      "today": "Hoy",
+      "overdue": "Vencidos",
+      "tileLabel": "{{label}}: {{count}}",
+      "filterHint": "Muestra solo estos trabajos. Toca de nuevo para ver todos.",
+      "clearHint": "El filtro está activo. Toca para ver todos los trabajos."
+    }
   },
   "workExecution": {
     "unlock": {
@@ -441,11 +448,18 @@
       "validation": {
         "workspace": "Introduce un espacio de trabajo de al menos 2 caracteres.",
         "identifier": "Introduce un correo o usuario de al menos 2 caracteres.",
-        "password": "Introduce tu contraseña."
+        "password": "Introduce tu contraseña.",
+        "workspaceFormat": "El espacio de trabajo no puede contener espacios en blanco.",
+        "identifierFormat": "Introduce un correo completo o un nombre de usuario sin @."
       },
       "showPassword": "Mostrar contraseña",
       "hidePassword": "Ocultar contraseña",
-      "connectionFailed": "No se puede conectar. Comprueba tu conexión a internet e inténtalo de nuevo."
+      "connectionFailed": "No se puede conectar. Comprueba tu conexión a internet e inténtalo de nuevo.",
+      "tagline": "El trabajo de mantenimiento en tu mano, incluso sin conexión.",
+      "forgotPassword": "¿Olvidaste tu contraseña?",
+      "organisationAccount": "Tu organización proporciona tu cuenta.",
+      "privacy": "Privacidad",
+      "remembered": "Recordado"
     },
     "assignedWorkUnavailable": {
       "title": "Trabajo asignado no disponible",

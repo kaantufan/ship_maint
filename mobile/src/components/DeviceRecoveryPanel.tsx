@@ -1,6 +1,6 @@
 import type { MobileCurrentPrincipalDevice } from '@neryth/shared/mobile';
 import { useEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { AppText as Text } from './AppText';
 import { useTranslation } from 'react-i18next';
 
@@ -8,6 +8,7 @@ import { useAppTheme } from '@/design/theme';
 import { formatLocalizedDateTime, INVALID_LOCALIZED_VALUE } from '@/presentation/localizedFormatters';
 import { useMobileRuntime } from '@/runtime/context';
 import type { MobileDeviceLeaseState } from '@/runtime/types';
+import { Button } from './Button';
 import { FieldRecordCard } from './FieldRecordCard';
 import { StatusLabel } from './StatusLabel';
 
@@ -28,7 +29,7 @@ function safeDate(value: string | null, locale: string): string | null {
 
 export function DeviceRecoveryPanel({ onBack }: Readonly<{ onBack?(): void }>) {
   const { t, i18n } = useTranslation();
-  const { palette, tokens } = useAppTheme();
+  const { palette, tokens, elevation } = useAppTheme();
   const { runtime, snapshot } = useMobileRuntime();
   const previousListState = useRef<typeof snapshot.deviceListState | null>(null);
   const previouslyOnline = useRef(false);
@@ -89,8 +90,7 @@ export function DeviceRecoveryPanel({ onBack }: Readonly<{ onBack?(): void }>) {
   return (
     <View style={styles.stack}>
       {onBack ? (
-        <DeviceAction
-          disabled={false}
+        <Button
           label={t('actions.back')}
           onPress={onBack}
           testID="device-recovery-back"
@@ -117,18 +117,19 @@ export function DeviceRecoveryPanel({ onBack }: Readonly<{ onBack?(): void }>) {
         <View
           accessibilityLiveRegion={listState === 'LOADING' || listState === 'IDLE' ? 'polite' : 'assertive'}
           accessibilityRole="alert"
-          style={[styles.state, { backgroundColor: palette.surface, borderColor: palette.border }]}
+          style={[styles.state, elevation.card, { borderRadius: tokens.radius.card }]}
           testID={`device-list-${listState.toLowerCase()}`}
         >
           <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.text }]}>
             {stateMessage}
           </Text>
           {listState === 'ERROR' ? (
-            <DeviceAction
+            <Button
               disabled={!snapshot.online}
               label={t('devices.retry')}
               onPress={refresh}
               testID="retry-devices"
+              variant="primary"
             />
           ) : null}
         </View>
@@ -157,7 +158,7 @@ export function DeviceRecoveryPanel({ onBack }: Readonly<{ onBack?(): void }>) {
               tone={device.isCurrent ? 'active' : 'neutral'}
             />
             {armed ? (
-              <View style={[styles.confirmation, { borderColor: palette.critical }]}>
+              <View style={[styles.confirmation, { backgroundColor: palette.criticalBg, borderRadius: tokens.radius.control }]}>
                 <Text
                   accessibilityLiveRegion="assertive"
                   accessibilityRole="alert"
@@ -166,15 +167,15 @@ export function DeviceRecoveryPanel({ onBack }: Readonly<{ onBack?(): void }>) {
                 >
                   {t(device.isCurrent ? 'devices.confirmCurrent' : 'devices.confirmOther')}
                 </Text>
-                <DeviceAction
-                  critical
+                <Button
                   busy={revoking}
-                  disabled={offline || revoking}
+                  disabled={offline}
                   label={revoking ? t('devices.revoking') : t('devices.confirmRevoke')}
                   onPress={() => revoke(device)}
                   testID={`confirm-device-revoke-${device.deviceId}`}
+                  variant="danger"
                 />
-                <DeviceAction
+                <Button
                   disabled={revoking}
                   label={t('actions.cancel')}
                   onPress={() => setArmedDeviceId(null)}
@@ -182,12 +183,12 @@ export function DeviceRecoveryPanel({ onBack }: Readonly<{ onBack?(): void }>) {
                 />
               </View>
             ) : (
-              <DeviceAction
-                critical
+              <Button
                 disabled={offline || snapshot.deviceActionDeviceId !== null}
                 label={t(device.isCurrent ? 'devices.revokeCurrent' : 'devices.revokeOther')}
                 onPress={() => setArmedDeviceId(device.deviceId)}
                 testID={`arm-device-revoke-${device.deviceId}`}
+                variant="destructive"
               />
             )}
           </FieldRecordCard>
@@ -205,9 +206,8 @@ export function DeviceRecoveryPanel({ onBack }: Readonly<{ onBack?(): void }>) {
           {t('devices.actionFailed')}
         </Text>
       ) : null}
-      <DeviceAction
+      <Button
         busy={signingOut}
-        disabled={signingOut}
         label={t('field.more.signOut')}
         onPress={signOut}
         testID="device-recovery-sign-out"
@@ -216,46 +216,9 @@ export function DeviceRecoveryPanel({ onBack }: Readonly<{ onBack?(): void }>) {
   );
 }
 
-function DeviceAction({ busy = false, critical = false, disabled, label, onPress, testID }: Readonly<{
-  critical?: boolean;
-  busy?: boolean;
-  disabled: boolean;
-  label: string;
-  onPress(): void | Promise<void>;
-  testID: string;
-}>) {
-  const { palette, tokens } = useAppTheme();
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ busy, disabled }}
-      disabled={disabled}
-      onPress={() => { void Promise.resolve().then(onPress); }}
-      style={[
-        styles.button,
-        {
-          backgroundColor: critical ? palette.critical : palette.action,
-          minHeight: tokens.size.minimumTouchTarget,
-          opacity: disabled ? 0.55 : 1,
-        },
-      ]}
-      testID={testID}
-    >
-      <Text
-        maxFontSizeMultiplier={tokens.type.maximumScale}
-        style={[styles.buttonText, { color: critical ? palette.surface : palette.onAction }]}
-      >
-        {label}
-      </Text>
-    </Pressable>
-  );
-}
-
 const styles = StyleSheet.create({
   body: { fontSize: 16, lineHeight: 24, textAlign: 'auto', writingDirection: 'auto' },
-  button: { alignItems: 'center', borderRadius: 10, justifyContent: 'center', paddingHorizontal: 16, paddingVertical: 8 },
-  buttonText: { fontSize: 16, fontWeight: '800', textAlign: 'center', writingDirection: 'auto' },
-  confirmation: { borderRadius: 10, borderWidth: 1, gap: 10, padding: 12 },
+  confirmation: { gap: 10, padding: 12 },
   stack: { gap: 12 },
-  state: { borderRadius: 12, borderWidth: 1, gap: 12, padding: 16 },
+  state: { gap: 12, padding: 16 },
 });

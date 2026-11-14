@@ -23,29 +23,38 @@ export function ActionDock({
   secondaryTestID?: string | undefined;
   secondaryDisabled?: boolean;
 }) {
+  const hasSecondary = Boolean(secondaryLabel && onSecondaryPress && secondaryTestID);
+  // Back (neutral) leads and Continue fills the rest of the row; the row mirrors itself in RTL.
   return (
     <View style={styles.container} testID="action-dock">
-      <Button
-        busy={primaryBusy}
-        disabled={primaryDisabled}
-        label={primaryLabel}
-        onPress={onPrimaryPress}
-        operational
-        testID={primaryTestID}
-        variant="primary"
-      />
-      {secondaryLabel && onSecondaryPress && secondaryTestID ? (
-        <Button
-          disabled={secondaryDisabled}
-          label={secondaryLabel}
-          onPress={onSecondaryPress}
-          testID={secondaryTestID}
-        />
+      {hasSecondary ? (
+        <View style={styles.secondary}>
+          <Button
+            disabled={secondaryDisabled}
+            label={secondaryLabel!}
+            onPress={onSecondaryPress!}
+            operational
+            testID={secondaryTestID!}
+          />
+        </View>
       ) : null}
+      <View style={styles.primary}>
+        <Button
+          busy={primaryBusy}
+          disabled={primaryDisabled}
+          label={primaryLabel}
+          onPress={onPrimaryPress}
+          operational
+          testID={primaryTestID}
+          variant="primary"
+        />
+      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { gap: 8, paddingTop: 4 },
+  container: { alignItems: 'flex-start', flexDirection: 'row', gap: 12, paddingTop: 4 },
+  primary: { flex: 1 },
+  secondary: { flexShrink: 0, maxWidth: '45%', minWidth: 104 },
 });

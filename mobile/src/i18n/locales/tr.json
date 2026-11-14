@@ -35,7 +35,7 @@
   },
   "validation": {
     "title": "Vurgulanan alanı kontrol et",
-    "firstErrorMessage": "{{field}} alanı düzeltilmeli. Devam etmeden önce düzelt."
+    "firstErrorMessage": "{{field}} düzeltilmeli. Devam etmeden önce düzelt."
   },
   "context": {
     "facility": "Tesis",
@@ -99,7 +99,6 @@
     "continue": "Devam et",
     "switchTheme": "Temayı değiştir",
     "qrPreviewUnavailable": "QR önizlemesi kullanılamıyor",
-    "qrUnavailableExplanation": "Kamera ve varlık yetkilendirmesi Görev 6'da gelecek.",
     "previewRetry": "Yeniden denemeyi önizle",
     "previewReview": "İncelemeyi önizle",
     "cancel": "İptal",
@@ -211,7 +210,15 @@
     "otherWork": "Diğer işler",
     "backToList": "Atanan işleri göster",
     "due": "Termin: {{date}}",
-    "overdue": "Gecikti: {{date}}"
+    "overdue": "Gecikti: {{date}}",
+    "progress": "{{done}} / {{total}}",
+    "summary": {
+      "today": "Bugün",
+      "overdue": "Geciken",
+      "tileLabel": "{{label}}: {{count}}",
+      "filterHint": "Yalnızca bu işleri gösterir. Tümünü görmek için tekrar dokun.",
+      "clearHint": "Filtre açık. Tüm işleri göstermek için dokun."
+    }
   },
   "workExecution": {
     "unlock": {
@@ -441,11 +448,18 @@
       "validation": {
         "workspace": "En az 2 karakterli bir çalışma alanı gir.",
         "identifier": "En az 2 karakterli bir e-posta adresi veya kullanıcı adı gir.",
-        "password": "Parolanı gir."
+        "password": "Parolanı gir.",
+        "workspaceFormat": "Çalışma alanı adında boşluk olmaz.",
+        "identifierFormat": "Tam bir e-posta adresi veya @ içermeyen bir kullanıcı adı gir."
       },
       "showPassword": "Şifreyi göster",
       "hidePassword": "Şifreyi gizle",
-      "connectionFailed": "Bağlantı kurulamadı. İnternet bağlantını kontrol edip yeniden dene."
+      "connectionFailed": "Bağlantı kurulamadı. İnternet bağlantını kontrol edip yeniden dene.",
+      "tagline": "Bakım işlerin elinin altında, çevrimdışıyken bile.",
+      "forgotPassword": "Parolanı unuttun mu?",
+      "organisationAccount": "Hesabını kurumun sağlar.",
+      "privacy": "Gizlilik",
+      "remembered": "Hatırlandı"
     },
     "assignedWorkUnavailable": {
       "title": "Atanmış iş kullanılamıyor",

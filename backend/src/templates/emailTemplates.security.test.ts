@@ -11,6 +11,7 @@ const templateIds: EmailTemplateId[] = [
   'MAINTENANCE_APPROVED', 'MAINTENANCE_REJECTED', 'RUNNING_HOURS_DUE',
   'RUNNING_HOURS_OVERDUE', 'SURVEY_DUE', 'SURVEY_OVERDUE', 'SCHEDULED_REPORT',
   'COUNTER_THRESHOLD', 'SYSTEM_ALERT', 'PROCUREMENT_EVENT', 'EVALUATION_REVIEW_REQUEST',
+  'MOBILE_DELETION_REQUEST_NOTICE',
 ];
 
 const validPayload = {
@@ -126,6 +127,28 @@ describe('security email templates', () => {
     expect(rendered.html).toContain('&lt;Acme &amp; Sons&gt;');
     expect(rendered.html).toContain('https://admin.neryth.com/admin/registrations');
     expect(rendered.text).toContain('acme-workspace');
+    expect(`${rendered.html}\n${rendered.text}`).not.toContain('must-not-appear');
+  });
+
+  it('renders the operator deletion notice with ids and dates only', () => {
+    const rendered = renderEmailTemplate('MOBILE_DELETION_REQUEST_NOTICE', {
+      companyName: '<Acme & Sons>',
+      companyId: 'company-1',
+      deletionRequestId: 'request-1',
+      userId: 'user-1',
+      userRole: 'TECHNICIAN',
+      requestedAt: '2026-08-05T02:00:00.000Z',
+      dueAt: '2026-09-04T02:00:00.000Z\r\nBcc: x@example.test',
+      deviceId: 'must-not-appear',
+      ipAddress: 'must-not-appear',
+      email: 'must-not-appear',
+    });
+
+    expect(rendered.subject).toBe('[Neryth] Account deletion request — due 2026-09-04');
+    expect(rendered.html).toContain('&lt;Acme &amp; Sons&gt;');
+    for (const value of ['company-1', 'request-1', 'user-1', 'TECHNICIAN', '2026-08-05T02:00:00.000Z']) {
+      expect(rendered.text).toContain(value);
+    }
     expect(`${rendered.html}\n${rendered.text}`).not.toContain('must-not-appear');
   });
 });

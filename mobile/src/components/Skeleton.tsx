@@ -8,7 +8,7 @@ import { useMotion } from './motion';
 // skeleton is hidden from it. The shimmer is an opacity pulse; Reduce Motion (or a backgrounded app) keeps it still.
 export function Skeleton({ width = '100%', height, opacity }: { width?: DimensionValue; height: number; opacity: Animated.Value }) {
   const { palette } = useAppTheme();
-  return <Animated.View style={{ backgroundColor: palette.border, borderRadius: 6, height, opacity, width }} />;
+  return <Animated.View style={{ backgroundColor: palette.fill, borderRadius: 6, height, opacity, width }} />;
 }
 
 // Card-shaped placeholders that match the record cards they stand in for, so loading does not reflow into content.
@@ -41,7 +41,6 @@ export function SkeletonList({ rows = 3, testID }: { rows?: number; testID?: str
           key={index}
           style={[styles.card, {
             backgroundColor: palette.surface,
-            borderColor: palette.border,
             borderRadius: tokens.radius.card,
             minHeight: tokens.size.minimumOperationalRow,
           }]}
@@ -56,6 +55,6 @@ export function SkeletonList({ rows = 3, testID }: { rows?: number; testID?: str
 }
 
 const styles = StyleSheet.create({
-  card: { borderWidth: 1, gap: 10, padding: 16 },
+  card: { gap: 10, padding: 16 },
   list: { gap: 12 },
 });

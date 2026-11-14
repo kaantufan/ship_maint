@@ -1,13 +1,16 @@
 import { FOUNDING_TEAM } from '../config.mjs';
 import { escapeHtml } from '../escape-html.mjs';
 import { validateClaims, validateLegalDocuments } from '../claims-check.mjs';
+import { LEGAL_ROUTE_DEFINITIONS } from '../content/claims.mjs';
 
 function renderBody(document) {
   if (typeof document.body === 'string') return `<section><p>${escapeHtml(document.body)}</p></section>`;
   return document.sections.map((section, index) => {
     const paragraphs = Array.isArray(section.body) ? section.body : [section.body];
     const number = String(index + 1).padStart(2, '0');
-    return `<section id="section-${index + 1}"><h2><span class="n" aria-hidden="true">${number}</span>${escapeHtml(section.heading)}</h2>${paragraphs.map((paragraph) => `<p>${escapeHtml(paragraph)}</p>`).join('')}</section>`;
+    const target = section.link && LEGAL_ROUTE_DEFINITIONS.find((definition) => definition.id === section.link.route);
+    const link = target ? `<p><a href="${escapeHtml(target[document.locale])}">${escapeHtml(section.link.label)}</a></p>` : '';
+    return `<section id="section-${index + 1}"><h2><span class="n" aria-hidden="true">${number}</span>${escapeHtml(section.heading)}</h2>${paragraphs.map((paragraph) => `<p>${escapeHtml(paragraph)}</p>`).join('')}${link}</section>`;
   }).join('');
 }
 

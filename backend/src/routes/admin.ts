@@ -60,6 +60,7 @@ const resolveTxt = typeof dns.resolveTxt === 'function'
 const router = Router();
 // Every plan code with a limits row (free, evaluation, basic, team, pro, enterprise).
 const ADMIN_PLAN_CODES = Object.keys(PLAN_DEFINITIONS);
+const OPEN_DELETION_REQUESTS: Prisma.MobileDeletionRequestWhereInput = { status: { in: ['PSEUDONYMIZATION_PENDING', 'PROCESSING'] } };
 
 // Note: authenticateAdmin is applied at the mount point in routes/index.ts
 // Do NOT add it here again to avoid double-execution
@@ -86,6 +87,7 @@ router.get('/dashboard', requireAdminPermission('tenant.read'), async (req: Requ
             prisma.user.count(),
             prisma.user.count({ where: { isActive: true } }),
             prisma.company.groupBy({ by: ['plan'], _count: true }),
+            prisma.mobileDeletionRequest.count({ where: OPEN_DELETION_REQUESTS }),
         ]);
 
         const [
@@ -96,7 +98,17 @@ router.get('/dashboard', requireAdminPermission('tenant.read'), async (req: Requ
             totalUsers,
             activeUsers,
             planDistribution,
+            openDeletionRequestCount,
         ] = baseQueries;
+
+        // Same exposure rule as recentTenants: internal tenant/user ids only for privileged admins.
+        const openDeletionRequests = isPrivileged
+            ? await prisma.mobileDeletionRequest.findMany({
+                  where: OPEN_DELETION_REQUESTS,
+                  take: 25,
+                  orderBy: { requestedAt: 'asc' },
+                  select: { id: true, companyId: true, userId: true, status: true, requestedAt: true }})
+            : [];
 
         const recentTenants = isPrivileged
             ? await prisma.company.findMany({
@@ -121,7 +133,9 @@ router.get('/dashboard', requireAdminPermission('tenant.read'), async (req: Requ
                 totalUsers,
                 activeUsers,
                 planDistribution: planDistribution.map(p => ({ plan: p.plan, count: p._count })),
-                recentTenants}});
+                recentTenants,
+                openDeletionRequestCount,
+                openDeletionRequests}});
     } catch (error) {
         logger.error('Admin dashboard error', { error });
         res.status(500).json({ success: false, error: 'Failed to load dashboard' });

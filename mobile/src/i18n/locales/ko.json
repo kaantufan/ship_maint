@@ -99,7 +99,6 @@
     "continue": "계속",
     "switchTheme": "테마 전환",
     "qrPreviewUnavailable": "QR 미리보기 사용 불가",
-    "qrUnavailableExplanation": "카메라와 자산 권한은 작업 6에서 추가됩니다.",
     "previewRetry": "재시도 미리보기",
     "previewReview": "검토 미리보기",
     "cancel": "취소",
@@ -211,7 +210,15 @@
     "otherWork": "다른 작업",
     "backToList": "배정된 작업 보기",
     "due": "기한 {{date}}",
-    "overdue": "{{date}}부터 기한 초과"
+    "overdue": "{{date}}부터 기한 초과",
+    "progress": "{{done}} / {{total}}",
+    "summary": {
+      "today": "오늘",
+      "overdue": "기한 초과",
+      "tileLabel": "{{label}}: {{count}}",
+      "filterHint": "이 작업만 표시합니다. 다시 탭하면 모두 표시합니다.",
+      "clearHint": "필터가 켜져 있습니다. 탭하면 모든 작업을 표시합니다."
+    }
   },
   "workExecution": {
     "unlock": {
@@ -441,11 +448,18 @@
       "validation": {
         "workspace": "2자 이상의 작업 공간을 입력하세요.",
         "identifier": "2자 이상의 이메일 주소 또는 사용자 이름을 입력하세요.",
-        "password": "비밀번호를 입력하세요."
+        "password": "비밀번호를 입력하세요.",
+        "workspaceFormat": "워크스페이스 이름에는 공백을 넣을 수 없습니다.",
+        "identifierFormat": "전체 이메일 주소 또는 @가 없는 사용자 이름을 입력하세요."
       },
       "showPassword": "비밀번호 표시",
       "hidePassword": "비밀번호 숨기기",
-      "connectionFailed": "연결할 수 없습니다. 인터넷 연결을 확인하고 다시 시도하세요."
+      "connectionFailed": "연결할 수 없습니다. 인터넷 연결을 확인하고 다시 시도하세요.",
+      "tagline": "정비 작업을 손안에, 오프라인에서도.",
+      "forgotPassword": "비밀번호를 잊으셨나요?",
+      "organisationAccount": "계정은 소속 조직에서 제공합니다.",
+      "privacy": "개인정보",
+      "remembered": "저장됨"
     },
     "assignedWorkUnavailable": {
       "title": "할당 작업을 사용할 수 없음",

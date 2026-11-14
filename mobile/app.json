@@ -9,11 +9,11 @@
     "userInterfaceStyle": "automatic",
     "ios": {
       "bundleIdentifier": "com.neryth.cmms",
-      "buildNumber": "2",
-      "supportsTablet": true,
+      "buildNumber": "3",
+      "supportsTablet": false,
       "deploymentTarget": "16.4",
       "infoPlist": {
-        "NSCameraUsageDescription": "Allow Neryth CMMS to capture private maintenance evidence.",
+        "NSCameraUsageDescription": "Allow Neryth CMMS to capture private maintenance evidence and scan asset QR codes.",
         "NSFaceIDUsageDescription": "Allow Neryth CMMS to unlock encrypted offline work with Face ID.",
         "UIFileSharingEnabled": false,
         "LSSupportsOpeningDocumentsInPlace": false,
@@ -37,6 +37,10 @@
           {
             "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategorySystemBootTime",
             "NSPrivacyAccessedAPITypeReasons": ["35F9.1"]
+          },
+          {
+            "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryDiskSpace",
+            "NSPrivacyAccessedAPITypeReasons": ["E174.1"]
           }
         ],
         "NSPrivacyCollectedDataTypes": [
@@ -81,7 +85,7 @@
     },
     "android": {
       "package": "com.neryth.cmms",
-      "versionCode": 1,
+      "versionCode": 2,
       "permissions": [],
       "blockedPermissions": [
         "android.permission.RECORD_AUDIO",
@@ -102,7 +106,7 @@
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "monochromeImage": "./assets/monochrome-icon.png",
-        "backgroundColor": "#0F172A"
+        "backgroundColor": "#0C4A5E"
       }
     },
     "locales": {
@@ -132,7 +136,7 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Allow Neryth CMMS to capture private maintenance evidence.",
+          "cameraPermission": "Allow Neryth CMMS to capture private maintenance evidence and scan asset QR codes.",
           "microphonePermission": false,
           "recordAudioAndroid": false,
           "barcodeScannerEnabled": true
@@ -148,7 +152,7 @@
         "expo-notifications",
         {
           "icon": "./assets/monochrome-icon.png",
-          "color": "#0891B2",
+          "color": "#0E7490",
           "defaultChannel": "operational"
         }
       ],
@@ -171,10 +175,10 @@
           "image": "./assets/splash.png",
           "imageWidth": 240,
           "resizeMode": "contain",
-          "backgroundColor": "#F6F8FA",
+          "backgroundColor": "#F2F2F7",
           "dark": {
             "image": "./assets/splash-dark.png",
-            "backgroundColor": "#0B1220"
+            "backgroundColor": "#000000"
           }
         }
       ],

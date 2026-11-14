@@ -48,14 +48,17 @@ test('theme tokens provide a three-pixel, 3:1 focus and selected indicator in bo
       .toBeGreaterThanOrEqual(tokens.accessibility.minimumNonTextContrast);
     expect(contrast(tokens.color[mode].focus, tokens.color[mode].background))
       .toBeGreaterThanOrEqual(tokens.accessibility.minimumNonTextContrast);
+    // The selected tab indicator and icon use the tint.
+    expect(contrast(tokens.color[mode].action, tokens.color[mode].surface))
+      .toBeGreaterThanOrEqual(tokens.accessibility.minimumNonTextContrast);
   }
 });
 
 test('tab selection indicator outlines only the selected route', () => {
   const selected = render(<TabSelectionIndicator selected testID="selected-tab" />);
   expect(selected.getByTestId('selected-tab-indicator', { includeHiddenElements: true })).toHaveStyle({
-    backgroundColor: tokens.color.light.focus,
-    borderColor: tokens.color.light.focus,
+    backgroundColor: tokens.color.light.action,
+    borderColor: tokens.color.light.action,
     borderWidth: tokens.accessibility.focusIndicatorWidth,
   });
 

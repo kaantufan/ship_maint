@@ -75,6 +75,7 @@ test('account state headings share deterministic native accessibility focus', ()
   assert.match(privacyPanel, /accessibilityRole="alert"[^>]*testID="privacy-status-error"/);
   assert.match(privacyPanel, /accessibilityLiveRegion=\{announceResult \? 'polite' : 'none'\}/);
   assert.equal((privacyPanel.match(/accessibilityLiveRegion=/g) ?? []).length, 1);
-  assert.match(privacyPanel, /minHeight: tokens\.size\.minimumTouchTarget/);
+  // The shared Button owns the 48pt+ token-backed height.
+  assert.match(privacyPanel, /<Button[\s\S]*?testID="privacy-retry-action"[\s\S]*?<Button[\s\S]*?testID="privacy-exit-action"/);
   assert.doesNotMatch(privacyPanel, /\{(?:status|deletionRequestStatus|errorCode)\}/);
 });

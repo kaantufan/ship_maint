@@ -1,11 +1,12 @@
 import { useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { AppText as Text } from './AppText';
 import { useTranslation } from 'react-i18next';
 
 import { useAppTheme } from '@/design/theme';
 import type { MobilePrivacyStatusSession } from '@/runtime/types';
 import { AccountStateFocusHeading } from './AccountStateFocusHeading';
+import { Button } from './Button';
 
 type PrivacyCopy = Readonly<{ titleKey: string; bodyKey: string }>;
 
@@ -90,7 +91,7 @@ export function PrivacyStatusCard({
   status: MobilePrivacyStatusSession | null;
 }) {
   const { i18n, t } = useTranslation();
-  const { palette, tokens } = useAppTheme();
+  const { palette, tokens, elevation } = useAppTheme();
   const [action, setAction] = useState<'EXIT' | 'RETRY' | null>(null);
   const [actionFailed, setActionFailed] = useState(false);
   const requestState = status?.requestState ?? null;
@@ -123,14 +124,14 @@ export function PrivacyStatusCard({
 
   return (
     <View
-      style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]}
+      style={[styles.card, elevation.card, { borderRadius: tokens.radius.card }]}
       testID="privacy-access-panel"
     >
       <View testID={`privacy-deletion-status-${status?.deletionRequestStatus ?? 'NONE'}`}>
         <AccountStateFocusHeading
           focusKey="privacyStatus"
           maxFontSizeMultiplier={tokens.type.maximumScale}
-          style={[styles.title, { color: palette.text }]}
+          style={[styles.title, tokens.typography.title2, { color: palette.text }]}
         >
           {t('accountAccess.privacy.title')}
         </AccountStateFocusHeading>
@@ -179,39 +180,23 @@ export function PrivacyStatusCard({
         </Text>
       ) : null}
       {retryable ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityState={{ busy: action === 'RETRY', disabled: action !== null }}
-          disabled={action !== null}
+        <Button
+          busy={action === 'RETRY'}
+          disabled={action === 'EXIT'}
+          label={t('accountAccess.privacy.retry')}
           onPress={() => invoke('RETRY', onRetry)}
-          style={({ pressed }) => [styles.action, {
-            backgroundColor: pressed ? palette.focus : palette.action,
-            minHeight: tokens.size.minimumTouchTarget,
-            opacity: action !== null ? 0.55 : 1,
-          }]}
           testID="privacy-retry-action"
-        >
-          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.actionLabel, { color: palette.onAction }]}>
-            {t('accountAccess.privacy.retry')}
-          </Text>
-        </Pressable>
+          variant="primary"
+        />
       ) : null}
-      <Pressable
-        accessibilityRole="button"
-        accessibilityState={{ busy: action === 'EXIT', disabled: action !== null }}
-        disabled={action !== null}
+      <Button
+        busy={action === 'EXIT'}
+        disabled={action === 'RETRY'}
+        label={t('accountAccess.privacy.exit')}
         onPress={() => invoke('EXIT', onExit)}
-        style={({ pressed }) => [styles.action, {
-          backgroundColor: pressed ? palette.focus : palette.action,
-          minHeight: tokens.size.minimumTouchTarget,
-          opacity: action !== null ? 0.55 : 1,
-        }]}
         testID="privacy-exit-action"
-      >
-        <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.actionLabel, { color: palette.onAction }]}>
-          {t('accountAccess.privacy.exit')}
-        </Text>
-      </Pressable>
+        variant={retryable ? 'secondary' : 'primary'}
+      />
       {actionFailed ? (
         <Text
           accessibilityRole="alert"
@@ -227,10 +212,8 @@ export function PrivacyStatusCard({
 }
 
 const styles = StyleSheet.create({
-  action: { alignItems: 'center', borderRadius: 10, justifyContent: 'center', paddingHorizontal: 16 },
-  actionLabel: { fontSize: 16, fontWeight: '800', textAlign: 'auto', writingDirection: 'auto' },
   body: { fontSize: 16, lineHeight: 24, textAlign: 'auto', writingDirection: 'auto' },
-  card: { borderRadius: 16, borderWidth: 1, gap: 14, padding: 16 },
-  statusTitle: { fontSize: 18, fontWeight: '800', lineHeight: 24, textAlign: 'auto', writingDirection: 'auto' },
-  title: { fontSize: 22, fontWeight: '800', lineHeight: 28, textAlign: 'auto', writingDirection: 'auto' },
+  card: { gap: 14, padding: 16 },
+  statusTitle: { fontSize: 18, fontWeight: '700', lineHeight: 24, textAlign: 'auto', writingDirection: 'auto' },
+  title: { fontWeight: '700', textAlign: 'auto', writingDirection: 'auto' },
 });

@@ -10,8 +10,8 @@ test('SEO checker accepts a freshly generated bilingual public site', async () =
   const root = await mkdtemp(path.join(tmpdir(), 'neryth-landing-seo-'));
   await buildLanding({ outDir: root, publish: false });
   const result = await checkSeo(root);
-  assert.equal(result.pages, 28);
-  assert.equal(result.sitemapUrls, 28);
+  assert.equal(result.pages, 30);
+  assert.equal(result.sitemapUrls, 30);
 });
 
 test('SEO checker rejects duplicate titles and missing sitemap routes', async () => {

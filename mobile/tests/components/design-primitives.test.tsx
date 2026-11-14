@@ -1,7 +1,8 @@
 import { act, fireEvent, render } from '@testing-library/react-native';
-import { StyleSheet } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 
 import { Button } from '@/components/Button';
+import { SegmentedControl } from '@/components/SegmentedControl';
 import { FieldProjectionState } from '@/components/FieldProjectionState';
 import { FieldRecordCard } from '@/components/FieldRecordCard';
 import { FieldStatePanel } from '@/components/FieldStatePanel';
@@ -81,14 +82,28 @@ describe('Button', () => {
     expect(view.getByText('Off')).toHaveStyle({ color: tokens.color.light.disabledText });
   });
 
-  test('danger is a filled critical button, distinct from the outline destructive variant', () => {
+  test('danger is a solid critical button, distinct from the soft-red destructive variant', () => {
     const view = render(<><Button label="Delete" onPress={jest.fn()} testID="danger" variant="danger" /><Button label="Arm" onPress={jest.fn()} testID="arm" variant="destructive" /></>);
-    expect(flat(view.getByTestId('danger')).backgroundColor).toBe(tokens.color.light.critical);
+    expect(flat(view.getByTestId('danger')).backgroundColor).toBe(tokens.color.light.criticalFill);
     expect(view.getByText('Delete')).toHaveStyle({ color: tokens.color.light.onAction });
-    expect(flat(view.getByTestId('arm')).backgroundColor).toBe('transparent');
+    expect(flat(view.getByTestId('arm')).backgroundColor).toBe(tokens.color.light.criticalBg);
+    expect(view.getByText('Arm')).toHaveStyle({ color: tokens.color.light.critical });
   });
 
-  test('keeps the 48 and 56 point targets, font scaling cap and iconOnly label', () => {
+  test('primary is the tint fill with the soft shadow; secondary is the neutral fill with primary text; no variant draws a border', () => {
+    const view = render(<><Button label="Go" onPress={jest.fn()} testID="primary" variant="primary" /><Button label="Back" onPress={jest.fn()} testID="secondary" /><Button label="More" onPress={jest.fn()} testID="plain" variant="tertiary" /></>);
+    expect(flat(view.getByTestId('primary'))).toMatchObject({ backgroundColor: tokens.color.light.action, borderRadius: tokens.radius.control, minHeight: tokens.size.button });
+    expect(flat(view.getByTestId('primary')).shadowOpacity).toBe(tokens.elevation.light.raised.shadowOpacity);
+    expect(view.getByText('Go')).toHaveStyle({ color: tokens.color.light.onAction, fontWeight: '600' });
+    expect(flat(view.getByTestId('secondary')).backgroundColor).toBe(tokens.color.light.fill);
+    expect(flat(view.getByTestId('secondary')).shadowOpacity).toBeUndefined();
+    expect(view.getByText('Back')).toHaveStyle({ color: tokens.color.light.text });
+    expect(flat(view.getByTestId('plain')).backgroundColor).toBe('transparent');
+    expect(view.getByText('More')).toHaveStyle({ color: tokens.color.light.actionText });
+    for (const id of ['primary', 'secondary', 'plain']) expect(flat(view.getByTestId(id)).borderWidth).toBe(0);
+  });
+
+  test('keeps the 48 point touch target, the 54 point operational button, font scaling cap and iconOnly label', () => {
     const view = render(
       <>
         <Button label="Default" onPress={jest.fn()} testID="default" />
@@ -97,7 +112,8 @@ describe('Button', () => {
       </>,
     );
     expect(flat(view.getByTestId('default')).minHeight).toBe(48);
-    expect(flat(view.getByTestId('operational')).minHeight).toBe(56);
+    expect(flat(view.getByTestId('operational')).minHeight).toBe(tokens.size.button);
+    expect(tokens.size.button).toBe(54);
     expect(view.getByText('Default')).toHaveProp('maxFontSizeMultiplier', tokens.type.maximumScale);
     expect(view.getByTestId('icon')).toHaveProp('accessibilityLabel', 'Search');
     expect(view.queryByText('Search')).toBeNull();
@@ -146,17 +162,46 @@ describe('ListSection', () => {
     expect(JSON.stringify(view.toJSON()).match(/"accessibilityRole":"radiogroup"/g)).toHaveLength(1);
   });
 
+  test('the group is a borderless white surface; hairlines are inset to the text column and clear an icon tile', () => {
+    const view = render(
+      <ListSection testID="group">
+        <ListRow onPress={jest.fn()} testID="a" title="Alpha" />
+        <ListRow icon="settings-outline" onPress={jest.fn()} testID="b" title="Beta" />
+        <ListRow onPress={jest.fn()} testID="c" title="Gamma" />
+      </ListSection>,
+    );
+    const group = view.getByTestId('group').children[0] as unknown as { props: { style?: unknown } };
+    expect(flat(group)).toMatchObject({ backgroundColor: tokens.color.light.surface, borderRadius: tokens.radius.card });
+    expect(flat(group).borderWidth).toBeUndefined();
+    const lines = view.UNSAFE_getAllByType(View).map(flat).filter((style) => style?.height === StyleSheet.hairlineWidth);
+    expect(lines.map((style) => [style.backgroundColor, style.marginStart])).toEqual([
+      [tokens.color.light.separator, 58], // above Beta: its icon tile pushes the text column
+      [tokens.color.light.separator, 14], // above Gamma: text only
+    ]);
+  });
+
   test('a disabled row explains itself in readable muted text', () => {
     const view = render(<ListSection><ListRow disabled disabledReason="Needs a connection" onPress={jest.fn()} testID="row" title="Sync" /></ListSection>);
     expect(view.getByText('Needs a connection')).toHaveStyle({ color: tokens.color.light.mutedText });
   });
 });
 
+describe('SegmentedControl', () => {
+  test('is an iOS-style neutral track with a raised white thumb on the selected segment only', () => {
+    const view = render(<SegmentedControl onChange={jest.fn()} segments={[{ value: 'a', label: 'One' }, { value: 'b', label: 'Two' }]} testID="seg" value="a" />);
+    expect(flat(view.getByTestId('seg'))).toMatchObject({ backgroundColor: tokens.color.light.fill, borderRadius: tokens.radius.md });
+    expect(flat(view.getByTestId('seg-a'))).toMatchObject({ backgroundColor: tokens.color.light.thumb, borderRadius: tokens.radius.thumb, shadowOpacity: tokens.elevation.light.thumb.shadowOpacity });
+    expect(flat(view.getByTestId('seg-b')).backgroundColor).toBeUndefined();
+    expect(flat(view.getByTestId('seg-a')).minHeight).toBeGreaterThanOrEqual(48);
+    expect(view.getByText('One')).toHaveStyle({ fontWeight: '600' });
+  });
+});
+
 describe('StatusLabel', () => {
-  test('uses the tonal background with the primary text colour', () => {
+  test('is a soft tinted pill: the tonal background with the tone text colour', () => {
     const view = render(<StatusLabel label="Overdue" testID="chip" tone="critical" />);
-    expect(flat(view.getByTestId('chip')).backgroundColor).toBe(tokens.color.light.criticalBg);
-    expect(view.getByText('Overdue')).toHaveStyle({ color: tokens.color.light.text });
+    expect(flat(view.getByTestId('chip'))).toMatchObject({ backgroundColor: tokens.color.light.criticalBg, borderRadius: tokens.radius.pill });
+    expect(view.getByText('Overdue')).toHaveStyle({ color: tokens.color.light.critical, fontWeight: '600' });
   });
 
   test('is announced by its label and shows the tone icon unless one is given', () => {

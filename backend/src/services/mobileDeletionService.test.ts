@@ -152,6 +152,8 @@ function database() {
             updateMany: vi.fn().mockResolvedValue({ count: 1 }),
         },
         activityLog: { create: vi.fn().mockResolvedValue({}) },
+        company: { findFirst: vi.fn().mockResolvedValue({ name: 'Acme Marine' }) },
+        notificationOutbox: { create: vi.fn().mockResolvedValue({}) },
     };
     db.$transaction.mockImplementation(async (callback: (tx: DeletionTransactionClient) => Promise<unknown>) => (
         callback(db as DeletionTransactionClient)
@@ -198,6 +200,7 @@ function expectNoDeletionSideEffects(state: ReturnType<typeof database>) {
     expect(state.db.mobilePushToken.updateMany).not.toHaveBeenCalled();
     expect(state.db.user.updateMany).not.toHaveBeenCalled();
     expect(state.db.activityLog.create).not.toHaveBeenCalled();
+    expect(state.db.notificationOutbox.create).not.toHaveBeenCalled();
 }
 
 describe('mobile deletion workflow', () => {
@@ -366,6 +369,45 @@ describe('mobile deletion workflow', () => {
         expect(state.db.mobileDeletionRequest.create).toHaveBeenCalledOnce();
         expect(deletionRow(state).reason).toBe('first reason');
         expect(await service.current(auth())).toMatchObject({ deletionRequestId: deletionRow(state).id, status: 'PSEUDONYMIZATION_PENDING' });
+    });
+
+    it('enqueues exactly one operator notice with ids and times only, and not again on replay', async () => {
+        const state = database();
+        const { service } = serviceFor(state);
+        await service.create(auth(), deletionRequest(CURRENT_PASSWORD, 'private reason'), { ipAddress: '203.0.113.9' });
+        await service.create(auth(), deletionRequest(), { ipAddress: '203.0.113.9' });
+
+        expect(state.db.notificationOutbox.create).toHaveBeenCalledOnce();
+        const { data } = state.db.notificationOutbox.create.mock.calls[0][0] as { data: Prisma.NotificationOutboxUncheckedCreateInput };
+        const requestId = deletionRow(state).id;
+        expect(data).toMatchObject({
+            companyId: COMPANY_ID,
+            domainEventId: `mobile-deletion-request:${requestId}`,
+            eventType: 'MOBILE_DELETION_REQUEST_NOTICE',
+            recipientId: null,
+            recipientEmailSnapshot: 'support.neryth@gmail.com',
+            channel: 'EMAIL',
+            payload: {
+                companyName: 'Acme Marine',
+                companyId: COMPANY_ID,
+                deletionRequestId: requestId,
+                userId: USER_ID,
+                userRole: UserRole.TECHNICIAN,
+                requestedAt: NOW.toISOString(),
+                dueAt: '2026-09-04T02:00:00.000Z',
+            },
+        });
+        const serialized = JSON.stringify(data);
+        for (const forbidden of [DEVICE_ID, 'session', '203.0.113.9', 'crew@example.com', 'private reason', CURRENT_PASSWORD]) {
+            expect(serialized).not.toContain(forbidden);
+        }
+    });
+
+    it('propagates an enqueue failure out of the transaction so the request rolls back with its notice', async () => {
+        const state = database();
+        state.db.notificationOutbox.create.mockRejectedValueOnce(new Error('outbox down'));
+        const { service } = serviceFor(state);
+        await expect(service.create(auth(), deletionRequest(), { ipAddress: 'x' })).rejects.toThrow('outbox down');
     });
 
     it('does not disclose another tenant deletion request through the current endpoint', async () => {

@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { useAppTheme } from '@/design/theme';
 import { RESPONSIVE_LIMITS, type ViewportMetrics } from '@/design/responsive';
 import designTokens from '@/design/tokens.json';
+import { BounceOnActive } from './motion';
 
 export const TAB_BAR_LABEL_POSITION = 'below-icon' as const;
 export const TAB_BAR_GEOMETRY = Object.freeze({
@@ -107,10 +108,12 @@ export function TabSelectionIndicator({
       style={tabStyles.tabIconWrapper}
       testID={testID}
     >
-      <Ionicons accessible={false} name={TAB_ICONS[routeId]} size={23} color={selected ? palette.focus : palette.mutedText} />
+      <BounceOnActive active={selected}>
+        <Ionicons accessible={false} name={TAB_ICONS[routeId]} size={23} color={selected ? palette.action : palette.mutedText} />
+      </BounceOnActive>
       <View style={[tabStyles.tabIndicator, {
-        backgroundColor: selected ? palette.focus : 'transparent',
-        borderColor: selected ? palette.focus : 'transparent',
+        backgroundColor: selected ? palette.action : 'transparent',
+        borderColor: selected ? palette.action : 'transparent',
         borderWidth: selected ? tokens.accessibility.focusIndicatorWidth : 0,
       }]} testID={`${testID}-indicator`} />
     </View>
@@ -121,7 +124,7 @@ const tabStyles = StyleSheet.create({
   tabIconWrapper: { height: 28, alignItems: 'center', justifyContent: 'flex-start' },
   tabIndicator: { position: 'absolute', bottom: 0, borderRadius: 999, height: 3, width: 14 },
   tabLabel: {
-    flexShrink: 1, fontSize: 12, fontWeight: '700', includeFontPadding: false,
+    flexShrink: 1, fontSize: 11, fontWeight: '600', includeFontPadding: false,
     lineHeight: TAB_BAR_GEOMETRY.labelLineHeight, textAlign: 'center', width: '100%', writingDirection: 'auto',
   },
 });

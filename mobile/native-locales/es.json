@@ -1,10 +1,10 @@
 {
   "ios": {
-    "NSCameraUsageDescription": "Permite que Neryth CMMS capture evidencias privadas de mantenimiento.",
+    "NSCameraUsageDescription": "Permite que Neryth CMMS capture evidencias privadas de mantenimiento y escanee códigos QR de activos.",
     "NSFaceIDUsageDescription": "Permite que Neryth CMMS desbloquee el trabajo sin conexión cifrado con Face ID."
   },
   "android": {
-    "neryth_camera_permission_reason": "Permite que Neryth CMMS capture evidencias privadas de mantenimiento.",
+    "neryth_camera_permission_reason": "Permite que Neryth CMMS capture evidencias privadas de mantenimiento y escanee códigos QR de activos.",
     "neryth_biometric_permission_reason": "Permite que Neryth CMMS desbloquee el trabajo sin conexión cifrado con autenticación biométrica."
   }
 }

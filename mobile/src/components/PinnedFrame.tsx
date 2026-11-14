@@ -118,7 +118,7 @@ export function PinnedFrame({ children, footer, testID, resetKey }: {
             setFooterHeight((current) => (current === next ? current : next));
           }}
           // Without the bottom inset (tab bar below or keyboard up) keep a gap so the button doesn't touch the edge.
-          style={[styles.footer, { backgroundColor: palette.surface, borderTopColor: palette.border }, viewport?.safeBottom && keyboardOverlap === 0 ? null : { paddingBottom: 8 }]}
+          style={[styles.footer, { backgroundColor: palette.chrome, borderTopColor: palette.separator }, viewport?.safeBottom && keyboardOverlap === 0 ? null : { paddingBottom: 8 }]}
           testID="pinned-footer"
         >
           {footer}

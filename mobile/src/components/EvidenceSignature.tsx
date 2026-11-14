@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, findNodeHandle, Pressable, StyleSheet, type Text as RNText, View } from 'react-native';
+import { AccessibilityInfo, findNodeHandle, StyleSheet, type Text as RNText, View } from 'react-native';
 import { AppText as Text } from './AppText';
 import Svg, { Path } from 'react-native-svg';
 import { useTranslation } from 'react-i18next';
 import { useAppTheme } from '@/design/theme';
+import { Button } from './Button';
 
 export function EvidenceSignature({
   focusHeading = focusSignatureHeading,
@@ -30,7 +31,7 @@ export function EvidenceSignature({
 
   return (
     <View accessibilityViewIsModal importantForAccessibility="yes" style={styles.stack} testID="signature-capture">
-      <Text accessibilityRole="header" maxFontSizeMultiplier={tokens.type.maximumScale} ref={titleTarget} style={[styles.title, { color: palette.text }]} testID="signature-heading">
+      <Text accessibilityRole="header" maxFontSizeMultiplier={tokens.type.maximumScale} ref={titleTarget} style={[styles.title, tokens.typography.title2, { color: palette.text }]} testID="signature-heading">
         {t('workExecution.evidence.signatureTitle')}
       </Text>
       <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>
@@ -63,7 +64,7 @@ export function EvidenceSignature({
           setPaths((existing) => [...existing, currentPath.current]);
         }}
         ref={captureTarget}
-        style={[styles.pad, { backgroundColor: palette.surface, borderColor: palette.border }]}
+        style={[styles.pad, { backgroundColor: palette.surface, borderRadius: tokens.radius.card }]}
         testID="signature-pad"
       >
         <Svg height="100%" width="100%">
@@ -93,6 +94,7 @@ function focusSignatureHeading(target: RNText | null): void {
   if (node !== null) AccessibilityInfo.setAccessibilityFocus(node);
 }
 
+// Thin adapter over the shared Button; a rejected action stays silent exactly as before.
 function Action({ label, onPress, testID, secondary = false, disabled = false }: {
   label: string;
   onPress(): unknown | Promise<unknown>;
@@ -100,31 +102,20 @@ function Action({ label, onPress, testID, secondary = false, disabled = false }:
   secondary?: boolean;
   disabled?: boolean;
 }) {
-  const { palette, tokens } = useAppTheme();
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ disabled }}
+    <Button
       disabled={disabled}
+      label={label}
       onPress={() => { void Promise.resolve(onPress()).catch(() => undefined); }}
-      style={({ pressed }) => [styles.action, {
-        backgroundColor: secondary ? palette.surface : pressed ? palette.focus : palette.action,
-        borderColor: secondary ? palette.border : palette.action,
-        minHeight: tokens.size.minimumTouchTarget,
-        opacity: disabled ? 0.55 : 1,
-      }]}
       testID={testID}
-    >
-      <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.actionText, { color: secondary ? palette.text : palette.onAction }]}>{label}</Text>
-    </Pressable>
+      variant={secondary ? 'secondary' : 'primary'}
+    />
   );
 }
 
 const styles = StyleSheet.create({
-  action: { alignItems: 'center', borderRadius: 10, borderWidth: 1, justifyContent: 'center', paddingHorizontal: 16 },
-  actionText: { fontSize: 16, fontWeight: '800' },
   body: { fontSize: 16, lineHeight: 24, textAlign: 'auto', writingDirection: 'auto' },
-  pad: { borderRadius: 12, borderWidth: 1, height: 240, overflow: 'hidden', width: '100%' },
+  pad: { height: 240, overflow: 'hidden', width: '100%' },
   stack: { gap: 12, width: '100%' },
-  title: { fontSize: 20, fontWeight: '800', textAlign: 'auto', writingDirection: 'auto' },
+  title: { fontWeight: '700', textAlign: 'auto', writingDirection: 'auto' },
 });

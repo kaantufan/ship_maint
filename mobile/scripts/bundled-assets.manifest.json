@@ -3,57 +3,57 @@
   "assets": [
     {
       "path": "assets/adaptive-icon.png",
-      "sha256": "79c683de4ac3049ccc92544b75399842ff8097f7ed6f436c906dfba71379eee5",
+      "sha256": "7fcf11e7d75932ee705c465e99e7757b95a8e3e64a5583eb6455960b02755fcc",
       "usage": "app-config"
     },
     {
       "path": "assets/brand-mark.png",
-      "sha256": "00d39b4d46be30f0476de252646bada7ca8bcf9fe123f166d7d469dd23b247a7",
+      "sha256": "c57ee52f5f979c01364f6ce522441b3cfd815f95003cda0747ee3712bfdcc6c1",
       "usage": "static-import"
     },
     {
       "path": "assets/icon.png",
-      "sha256": "00d39b4d46be30f0476de252646bada7ca8bcf9fe123f166d7d469dd23b247a7",
+      "sha256": "c57ee52f5f979c01364f6ce522441b3cfd815f95003cda0747ee3712bfdcc6c1",
       "usage": "app-config"
     },
     {
       "path": "assets/monochrome-icon.png",
-      "sha256": "ab7de538b16908fd09bb5394c5b98de7f328e2f095f9ff483c8a2f0af2b24d6c",
+      "sha256": "385edadb6072a71579ad3db7405dd0d6c2f910eeb255682bd033bb543b6bdcd7",
       "usage": "app-config"
     },
     {
       "path": "assets/source/adaptive-icon.svg",
-      "sha256": "73a5eed7798c83d24e7979c8907ae131ba37da482b20fc3f7255781d400cee83",
+      "sha256": "53bb8269b4cbf0e2acb9ac5407ab31717f5f4cd683ce9584a7996a28910110b4",
       "usage": "source-only"
     },
     {
       "path": "assets/source/icon.svg",
-      "sha256": "d20cf46a055bb767878629b47d3b520aa5075cb1bf0f45bc766cc85bcfabb55c",
+      "sha256": "09727c33ae3ef0ebc506b418759dd1aa3cbf105294292e9946f3ad99133f4078",
       "usage": "source-only"
     },
     {
       "path": "assets/source/monochrome-icon.svg",
-      "sha256": "365ae5479c1543df08b7ff30cc1a8adf82560f08762cc99bf0c4ed53513c450c",
+      "sha256": "5762f9bc4d5fd89142dd1216ea3ba29f6b479f09bde97416ddd56fd73a3a5942",
       "usage": "source-only"
     },
     {
       "path": "assets/source/splash-dark.svg",
-      "sha256": "5caae9ad2a58c82647e82bd790b35aa1d1baaa69032f5da3f3d368a06b59dda1",
+      "sha256": "094e22ae7c89925c3d01c17bf9d839a3ba827a18dd3fc50f8d04a01b08dc9d51",
       "usage": "source-only"
     },
     {
       "path": "assets/source/splash.svg",
-      "sha256": "7214222ee01ee4e03e812838f98e18d5e5b8056b3a0c76c961f9f508d7f39beb",
+      "sha256": "8216dcc7aec3740a42951a88df299d84e8ce0f8430beb3bedc86b746ba3bd6aa",
       "usage": "source-only"
     },
     {
       "path": "assets/splash-dark.png",
-      "sha256": "74db1a7b86dabcfda17c276602de68627ece07254fbd3072ee1fbb9e53cbfcda",
+      "sha256": "678aa374b36e1be31758cdbce3a5e12e519b52aea51eefd2ed3f6b9a2c987c52",
       "usage": "app-config"
     },
     {
       "path": "assets/splash.png",
-      "sha256": "ff3dbde65f79c900ee33ebb9bbb170a6d42016f188f4e85582b094fecd86762a",
+      "sha256": "7ef7bf553d63d04aedea7738c8c00031fcd430e79c1ebfe229d3aa3614617fd9",
       "usage": "app-config"
     }
   ]

@@ -8,7 +8,7 @@ This packet prepares review copy and verification instructions. It does not atte
 
 | Surface | Evidence available for this draft | Boundary |
 |---|---|---|
-| Source configuration | `com.neryth.cmms`; Android target/compile API 36 and minimum API 29; iOS minimum 16.4 with tablet support; declared camera/Face ID purposes; tracking false; SQLCipher; production AAB and production APK profiles with commissioning validation | Configured behavior, not effective signed-manifest proof |
+| Source configuration | `com.neryth.cmms`; Android target/compile API 36 and minimum API 29; iOS minimum 16.4, iPhone-only for 1.0 (`supportsTablet: false`; tablet layouts exist but are not shipped); declared camera/Face ID purposes; tracking false; SQLCipher; production AAB and production APK profiles with commissioning validation | Configured behavior, not effective signed-manifest proof |
 | Application flows | Workspace/password sign-in; server-authorized facility; assigned work; manual inputs; photo/PDF/signature evidence; offline receipts; deletion initiation/status | Inspected source, not an observed reviewer/device session |
 | Artifact | No signed artifact supplied to this drafting task | Version/build numbers, hash, signing identity, entitlements, native dependencies and 16 KB compatibility remain unverified |
 | Physical/provider | No phone/tablet or APNs/FCM receipt supplied here | Physical unlock, permission denial, offline restart/reconnect, accessibility and delivery remain required |

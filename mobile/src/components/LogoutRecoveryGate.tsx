@@ -1,6 +1,6 @@
 import type { PropsWithChildren } from 'react';
 import { useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { AppText as Text } from './AppText';
 import { useTranslation } from 'react-i18next';
 
@@ -9,6 +9,7 @@ import type { MobileLogoutPresentationStep } from '@/runtime/types';
 import { useMobileRuntime } from '@/runtime/context';
 import { AppScaffold } from './AppScaffold';
 import { AccountStateFocusHeading } from './AccountStateFocusHeading';
+import { Button } from './Button';
 
 const STEP_KEYS: Readonly<Record<MobileLogoutPresentationStep, string>> = {
   PENDING_OPERATIONS: 'logoutRecovery.steps.pendingOperations',
@@ -22,7 +23,7 @@ const STEP_KEYS: Readonly<Record<MobileLogoutPresentationStep, string>> = {
 
 export function LogoutRecoveryGate({ children }: PropsWithChildren) {
   const { t } = useTranslation();
-  const { palette, tokens } = useAppTheme();
+  const { palette, tokens, elevation } = useAppTheme();
   const { runtime, snapshot } = useMobileRuntime();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -59,13 +60,13 @@ export function LogoutRecoveryGate({ children }: PropsWithChildren) {
     <AppScaffold titleKey="logoutRecovery.shellTitle" subtitleKey="logoutRecovery.shellDescription">
       <View
         accessibilityRole="summary"
-        style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.warning }]}
+        style={[styles.card, elevation.card, { borderRadius: tokens.radius.card }]}
         testID="logout-recovery-gate"
       >
         <AccountStateFocusHeading
           focusKey={snapshot.phase}
           maxFontSizeMultiplier={tokens.type.maximumScale}
-          style={[styles.title, { color: palette.text }]}
+          style={[styles.title, tokens.typography.title2, { color: palette.text }]}
         >
           {t(signingOut
             ? 'logoutRecovery.signingOutTitle'
@@ -91,22 +92,13 @@ export function LogoutRecoveryGate({ children }: PropsWithChildren) {
           </View>
         ) : null}
         {!signingOut ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityState={{ busy, disabled: busy }}
-            disabled={busy}
+          <Button
+            busy={busy}
+            label={t(busy ? 'logoutRecovery.retrying' : retryKey)}
             onPress={retry}
-            style={({ pressed }) => [styles.action, {
-              backgroundColor: pressed ? palette.focus : palette.action,
-              minHeight: tokens.size.minimumTouchTarget,
-              opacity: busy ? 0.55 : 1,
-            }]}
             testID="logout-recovery-action"
-          >
-            <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.actionLabel, { color: palette.onAction }]}>
-              {t(busy ? 'logoutRecovery.retrying' : retryKey)}
-            </Text>
-          </Pressable>
+            variant="primary"
+          />
         ) : null}
         {failed ? (
           <Text
@@ -125,11 +117,9 @@ export function LogoutRecoveryGate({ children }: PropsWithChildren) {
 }
 
 const styles = StyleSheet.create({
-  action: { alignItems: 'center', borderRadius: 10, justifyContent: 'center', paddingHorizontal: 16 },
-  actionLabel: { fontSize: 16, fontWeight: '800', textAlign: 'auto', writingDirection: 'auto' },
   body: { fontSize: 16, lineHeight: 24, textAlign: 'auto', writingDirection: 'auto' },
-  card: { borderRadius: 16, borderWidth: 1, gap: 14, padding: 16 },
+  card: { gap: 14, padding: 16 },
   step: { fontSize: 15, lineHeight: 22, textAlign: 'auto', writingDirection: 'auto' },
   steps: { gap: 6 },
-  title: { fontSize: 22, fontWeight: '800', lineHeight: 28, textAlign: 'auto', writingDirection: 'auto' },
+  title: { fontWeight: '700', textAlign: 'auto', writingDirection: 'auto' },
 });

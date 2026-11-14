@@ -14,12 +14,15 @@ export default defineConfig({
         (_match, asset) => `new URL(${JSON.stringify(asset)}, import.meta.url).href`);
     },
   }],
-  define: { __DEV__: 'true', 'process.env.EXPO_OS': '"web"' },
+  // Example origins only: they make the sign-in links render; the preview Linking adapter never opens them.
+  define: { __DEV__: 'true', 'process.env.EXPO_OS': '"web"', 'process.env.EXPO_PUBLIC_NERYTH_API_ORIGIN': '"https://app.example.test"', 'process.env.EXPO_PUBLIC_NERYTH_PRIVACY_URL': '"https://example.test/privacy"' },
   resolve: {
     extensions: ['.web.tsx', '.web.ts', '.web.jsx', '.web.js', '.tsx', '.ts', '.jsx', '.js', '.mjs', '.json'],
     alias: [
       { find: /^react-native-safe-area-context$/, replacement: path.join(here, 'safe-area.jsx') },
-      { find: /^react-native$/, replacement: 'react-native-web' },
+      { find: /^react-native$/, replacement: path.join(here, 'rn-web-shim.jsx') },
+      { find: /^expo-linking$/, replacement: path.join(here, 'linking.js') },
+      { find: /^@\/auth\/lastWorkspace$/, replacement: path.join(here, 'last-workspace.js') },
       { find: /^@expo\/vector-icons$/, replacement: path.join(here, 'icons.jsx') },
       { find: /^@expo\/vector-icons\/Ionicons$/, replacement: path.join(here, 'icons.jsx') },
       { find: /^@\/i18n$/, replacement: path.join(here, 'i18n.js') },

@@ -24,8 +24,8 @@ test('the recovery surface has deterministic focus, a token-backed 48pt action, 
 
   assert.match(gate, /<AccountStateFocusHeading/);
   assert.match(gate, /focusKey=\{snapshot\.phase\}/);
-  assert.match(gate, /minHeight:\s*tokens\.size\.minimumTouchTarget/);
-  assert.match(gate, /accessibilityState=\{\{ busy, disabled: busy \}\}/);
+  // The shared Button owns the 48pt+ token-backed height and the busy/disabled accessibility state.
+  assert.match(gate, /<Button\s+busy=\{busy\}[\s\S]*?testID="logout-recovery-action"/);
   assert.equal((gate.match(/<AccountStateFocusHeading/g) ?? []).length, 1);
   assert.doesNotMatch(gate, /<View\s+[\s\S]*?accessibilityLiveRegion=["']polite["'][\s\S]*?testID=["']logout-recovery-gate["']/);
   assert.match(gate, /snapshot\.logout\?\.serverStatus === 'TIMED_OUT'/);

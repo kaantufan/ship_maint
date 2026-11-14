@@ -1,6 +1,6 @@
 # Neryth presentation preview
 
-Run `npm run preview:design` from `mobile/`, then open the loopback URL printed by Vite. `/` opens assigned work; `/?screen=signin` opens sign-in. `?lang=en` or any supported locale changes the UI language. `npm run build:design-preview` builds a local review artifact.
+Run `npm run preview:design` from `mobile/`, then open the loopback URL printed by Vite. `/` opens the work home (date header, summary tiles, grouped list with an overdue row and a draft with progress, all synthetic and dated relative to now); `/?screen=guided` opens the step runner on step 3 of 6; `/?screen=signin` opens sign-in. `?lang=en` or any supported locale changes the UI language. `npm run build:design-preview` builds a local review artifact.
 
 This review harness renders the actual React Native AppScaffold, OperationalContext, AssignedWorkList, WorkExecutionRunner, MobileSignIn, NavigationTab, design tokens and locale resources through React Native Web. It uses the exact bundled brand PNG and Ionicons font/glyph map. It is outside Expo Router and the production source entry graph.
 

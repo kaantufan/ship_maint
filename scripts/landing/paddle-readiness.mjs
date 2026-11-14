@@ -123,7 +123,7 @@ function assertCheckoutDisabled(pages) {
 export async function checkPaddleDomainReadiness(rootDir) {
   if (typeof rootDir !== 'string' || rootDir.length === 0) throw new TypeError('Paddle readiness root must be a path');
   const pages = await readCanonicalPages(path.resolve(rootDir));
-  if (pages.size !== 28) throw new Error('Paddle domain readiness failed: canonical page inventory is incomplete');
+  if (pages.size !== 30) throw new Error('Paddle domain readiness failed: canonical page inventory is incomplete');
   for (const page of pages.values()) assertCanonicalAndFooter(page);
   assertOperatorAndFounders(pages);
   assertProductAndPricing(pages);

@@ -88,7 +88,7 @@ test('sitemap carries committed lastmod dates and reciprocal hreflang alternates
   const root = await built();
   const sitemap = await readFile(path.join(root, 'sitemap.xml'), 'utf8');
   const entries = [...sitemap.matchAll(/<url>([\s\S]*?)<\/url>/g)].map((match) => match[1]);
-  assert.equal(entries.length, 28);
+  assert.equal(entries.length, 30);
   assert.match(sitemap, /xmlns:xhtml="http:\/\/www\.w3\.org\/1999\/xhtml"/);
   for (const entry of entries) {
     assert.match(entry, /<lastmod>\d{4}-\d{2}-\d{2}<\/lastmod>/);
@@ -165,5 +165,5 @@ test('SEO checker rejects a drifted x-default, a stale sitemap date, and an FAQ 
   await writeFile(aboutPath, about.replace('</main>', '<img src="/assets/x.jpg" alt="Gemi"></main>'));
   await assert.rejects(() => checkSeo(root), /width and height/);
   await writeFile(aboutPath, about);
-  assert.equal((await checkSeo(root)).pages, 28);
+  assert.equal((await checkSeo(root)).pages, 30);
 });

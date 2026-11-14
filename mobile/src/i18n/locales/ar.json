@@ -99,7 +99,6 @@
     "continue": "متابعة",
     "switchTheme": "تبديل السمة",
     "qrPreviewUnavailable": "معاينة QR غير متاحة",
-    "qrUnavailableExplanation": "ستتوفر الكاميرا وتفويض الأصول في المهمة 6.",
     "previewRetry": "معاينة إعادة المحاولة",
     "previewReview": "معاينة المراجعة",
     "cancel": "إلغاء",
@@ -211,7 +210,15 @@
     "otherWork": "أعمال أخرى",
     "backToList": "إظهار الأعمال المسندة",
     "due": "الاستحقاق {{date}}",
-    "overdue": "متأخر منذ {{date}}"
+    "overdue": "متأخر منذ {{date}}",
+    "progress": "{{done}} / {{total}}",
+    "summary": {
+      "today": "اليوم",
+      "overdue": "متأخرة",
+      "tileLabel": "{{label}}: {{count}}",
+      "filterHint": "يعرض هذه الأعمال فقط. اضغط مرة أخرى لعرض الكل.",
+      "clearHint": "المرشح قيد التشغيل. اضغط لعرض كل الأعمال."
+    }
   },
   "workExecution": {
     "unlock": {
@@ -441,11 +448,18 @@
       "validation": {
         "workspace": "أدخل مساحة عمل من حرفين على الأقل.",
         "identifier": "أدخل بريدًا إلكترونيًا أو اسم مستخدم من حرفين على الأقل.",
-        "password": "أدخل كلمة المرور."
+        "password": "أدخل كلمة المرور.",
+        "workspaceFormat": "لا تحتوي أسماء مساحات العمل على مسافات.",
+        "identifierFormat": "أدخل عنوان بريد إلكتروني كاملاً أو اسم مستخدم بدون @."
       },
       "showPassword": "إظهار كلمة المرور",
       "hidePassword": "إخفاء كلمة المرور",
-      "connectionFailed": "تعذر الاتصال. تحقق من اتصالك بالإنترنت وحاول مجددًا."
+      "connectionFailed": "تعذر الاتصال. تحقق من اتصالك بالإنترنت وحاول مجددًا.",
+      "tagline": "أعمال الصيانة بين يديك، حتى بدون اتصال.",
+      "forgotPassword": "هل نسيت كلمة المرور؟",
+      "organisationAccount": "مؤسستك هي التي توفّر حسابك.",
+      "privacy": "الخصوصية",
+      "remembered": "محفوظ"
     },
     "assignedWorkUnavailable": {
       "title": "العمل المعيّن غير متاح",

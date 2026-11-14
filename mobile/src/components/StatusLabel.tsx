@@ -27,8 +27,8 @@ const TONE_ICONS: Record<StatusLabelProps['tone'], IconName> = {
 export function StatusLabel({ label, tone, icon, testID }: StatusLabelProps) {
   const { palette, tokens } = useAppTheme();
   const { color, background } = {
-    neutral: { color: palette.mutedText, background: palette.neutralBg },
-    active: { color: palette.action, background: palette.infoBg },
+    neutral: { color: palette.neutralText, background: palette.neutralBg },
+    active: { color: palette.actionPressed, background: palette.infoBg },
     warning: { color: palette.warning, background: palette.warningBg },
     critical: { color: palette.critical, background: palette.criticalBg },
     success: { color: palette.success, background: palette.successBg },
@@ -43,11 +43,11 @@ export function StatusLabel({ label, tone, icon, testID }: StatusLabelProps) {
       style={[styles.container, { backgroundColor: background, borderRadius: tokens.radius.pill }]}
       testID={testID}
     >
-      <Ionicons accessible={false} color={color} name={icon ?? TONE_ICONS[tone]} size={tone === 'neutral' && !icon ? 10 : 16} />
+      <Ionicons accessible={false} color={color} name={icon ?? TONE_ICONS[tone]} size={tone === 'neutral' && !icon ? 8 : 14} />
       <Text
         allowFontScaling
         maxFontSizeMultiplier={tokens.type.maximumScale}
-        style={[styles.label, { color: palette.text }]}
+        style={[styles.label, { color }]}
       >
         {label}
       </Text>
@@ -61,15 +61,15 @@ const styles = StyleSheet.create({
     alignSelf: 'flex-start',
     flexDirection: 'row',
     flexShrink: 1,
-    gap: 6,
+    gap: 5,
     maxWidth: '100%',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
   },
   label: {
     flexShrink: 1,
     fontSize: 13,
-    fontWeight: '700',
+    fontWeight: '600',
     lineHeight: 18,
     textAlign: 'auto',
     writingDirection: 'auto',

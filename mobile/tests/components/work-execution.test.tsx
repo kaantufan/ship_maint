@@ -653,8 +653,9 @@ test('completion review summarizes elapsed time and every protected evidence ite
   />);
 
   fireEvent.press(view.getByTestId('review-completion'));
-  expect(view.getByTestId('review-elapsed-summary')).toHaveTextContent('Elapsed: 1 h 1 min');
-  expect(view.getByTestId('review-evidence-summary')).toHaveTextContent('Protected evidence: 2');
+  // Grouped summary rows lead with an icon glyph, so the text is matched as a substring.
+  expect(view.getByTestId('review-elapsed-summary')).toHaveTextContent(/Elapsed: 1 h 1 min/);
+  expect(view.getByTestId('review-evidence-summary')).toHaveTextContent(/Protected evidence: 2/);
 });
 
 test('normalizes a locale decimal comma before persisting inventory consumption', async () => {
@@ -1121,7 +1122,8 @@ test('gives every evidence remove control a distinct accessible name', () => {
   expect(view.getByTestId('remove-evidence-1')).toHaveProp('accessibilityLabel', `Remove ${second.displayName}`);
   expect(view.getByText(first.displayName!)).toHaveProp('maxFontSizeMultiplier', 2);
   expect(view.getByTestId('remove-evidence-0').findByType(Text).props.maxFontSizeMultiplier).toBe(2);
-  expect(view.getByTestId('evidence-ready')).toHaveProp('maxFontSizeMultiplier', 2);
+  expect(view.getByTestId('evidence-ready')).toBeOnTheScreen();
+  expect(view.getByText('Evidence is encrypted and saved on this device.')).toHaveProp('maxFontSizeMultiplier', 2);
 });
 
 test('viewer mutation is disabled and receipt truth never equates accepted with applied', () => {

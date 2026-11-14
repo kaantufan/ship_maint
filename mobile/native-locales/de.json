@@ -1,10 +1,10 @@
 {
   "ios": {
-    "NSCameraUsageDescription": "Erlaube Neryth CMMS, private Wartungsnachweise aufzunehmen.",
+    "NSCameraUsageDescription": "Erlaube Neryth CMMS, private Wartungsnachweise aufzunehmen und QR-Codes von Anlagen zu scannen.",
     "NSFaceIDUsageDescription": "Erlaube Neryth CMMS, verschlüsselte Offline-Arbeiten mit Face ID zu entsperren."
   },
   "android": {
-    "neryth_camera_permission_reason": "Erlaube Neryth CMMS, private Wartungsnachweise aufzunehmen.",
+    "neryth_camera_permission_reason": "Erlaube Neryth CMMS, private Wartungsnachweise aufzunehmen und QR-Codes von Anlagen zu scannen.",
     "neryth_biometric_permission_reason": "Erlaube Neryth CMMS, verschlüsselte Offline-Arbeiten mit biometrischer Authentifizierung zu entsperren."
   }
 }
