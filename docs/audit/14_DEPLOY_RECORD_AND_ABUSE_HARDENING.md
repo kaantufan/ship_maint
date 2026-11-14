@@ -1,0 +1,51 @@
+# 14 — Deploy record (2026-11-14) and abuse-protection hardening
+
+Newest document; where it disagrees with 00–13 it wins.
+
+## 1. What was deployed
+
+| Item | Value |
+|---|---|
+| Release | PR #29 merged into `codex/security-phase0-20261028` as `4233eb21ffbf88d3253f238d645be3ba5185fc90` (merge commit; tree identical to the tested PR head `fd6f779d`) |
+| Stage 1 | 15:02–15:14Z, `deploy.sh --expected-sha 4233eb21… --branch codex/security-phase0-20261028`, `SELF_REGISTRATION_MODE=evaluation`, exit 0, no rollback |
+| Stage 2 | 15:18–15:19Z, `deploy.sh --reapply-env`, `SELF_REGISTRATION_MODE=open`, exit 0 |
+| Backups | `predeploy_20261114_150200` and `predeploy_20261114_151821`, both acknowledged by the owner Mac |
+| `.env` backups on the host | `.env.bak-20261114T150145Z-open-signup`, `.env.bak-20261114T151819Z-mode-open` |
+| Rollback images | `neryth-rollback-{backend,worker,frontend}:7c7cff491b6f` |
+
+`.env` changes (non-secret): `TENANT_ACCESS_INVITATION_TRANSPORT_PROFILE=default`, `SENDGRID_INVITATION_SMTP_ENABLED=false`, `SENDGRID_EVENT_WEBHOOK_ENABLED=false`, `EMAIL_MAILBOX_PROBE_ENABLED=true`, `SELF_REGISTRATION_MAX_PER_HOUR=30`, `SELF_REGISTRATION_MODE=open`.
+
+Verified after the deploy: `/api/health` ok; `GET /api/v1/register/config` → `open` / `free`; migrations `20261114120000_work_order_child_indexes` and `20261114130000_email_suppressions` applied; backend log "Email transport configured … smtp", zero error-level lines; all containers healthy; monitor "All checks passed" (SendGrid check skipped as disabled); landing `/en/mobile/`, `/tr/mobil/`, pricing pages 200 with the Free column; the sign-up page shows the Free-plan copy; APK at `https://neryth.com/downloads/android/neryth-cmms-1.0.0-1.apk` → 200, `application/vnd.android.package-archive`, `attachment`, range requests 206, full download SHA-256 `92d5c78a…ca0ae` (matches the build), every other `/downloads` path 404 (`/downloads/.gitkeep` 403), mount read-only.
+
+Not verified: a sign-up with a real mailbox end to end (needs the owner: password and Turnstile), the APK signing in against production on a phone, iOS (no build yet).
+
+## 2. Abuse-protection inventory (after PR #29)
+
+Already in place: correct client IP behind Cloudflare/Caddy; Cloudflare-only gate on apex/www/app/wildcard; DB-backed account lockout; Redis-backed platform-admin limits; Turnstile (fail-closed) on login, sign-up and resend; sign-up ceiling; body/depth limits; AI, upload, QR and download limits; pagination caps; SSRF guard with IP pinning; upload type checks + ClamAV; CSV formula guard; nonce CSP; rotating refresh tokens. Note: `check:raw-sql` checks tenant scope of raw SQL, it is not an injection detector; parameterisation relies on Prisma and review.
+
+## 3. Hardening on branch `hardening/abuse-protection-20261114` (NOT deployed at the time of writing)
+
+| Gap | Change | Effect on real users |
+|---|---|---|
+| Every express-rate-limit counter lived in API process memory (reset on each deploy) | `middleware/redisRateLimitStore.ts`: shared Redis counters, atomic Lua increment, 250 ms bound, in-process fallback, never fails a request. Checked against a real Redis 7. | none |
+| A crew behind one egress IP shared one budget | General API budget is per signature-verified user (IP when unauthenticated); login, select-workspace, reset-password, verify-email and set-password count only failed attempts; successful logins keep a 120 / 15 min per-IP ceiling | removes lockouts |
+| IPv6 address rotation | all IP keys use `/56` | none |
+| Mailbox bombing through forgot-password | 3 per hour per tenant and address, same body and 800 ms floor as the normal answer | none; the mails already sent stay usable |
+| Unbounded SSE streams, uncapped `limit` on `GET /certificates` | 5 streams per user (oldest evicted); `limit` ≤ 100 | none |
+| Direct-to-origin requests with a valid SNI and a foreign `Host` reached the backend through the on-demand `:443` block (reproduced locally) | that block imports `cloudflare_origin_only` | none: custom domains are off and unused in production (flag false, 0 `tenant_domains` rows) |
+| No request-body cap, 60 s header read | `request_body max_size 64MB` on the three API proxies (largest legitimate request: 5 × 10 MiB photos), `read_header 10s`; no body/write/idle timeouts | none expected |
+
+Accepted, not changed: a per-user general budget means N verified accounts get N budgets (bounded by the sign-up ceiling and Turnstile); an attacker who knows an address can use up its 3 reset mails per hour (the owner still holds valid links); the `:80` redirect listener keeps the default header timeout; if custom domains are ever enabled the `:443` gate must be replaced first (the Caddyfile comment and the ops-security contract say by what).
+
+## 4. Owner actions (not code; nothing below was changed by the audit)
+
+1. Cloudflare Access (Zero Trust, free tier) in front of `admin.neryth.com`; enrol or deactivate the platform admin without TOTP.
+2. Host firewall: allow 80/443 only from Cloudflare's published ranges (the Caddy gate is layer 7; this adds layer 4). The ranges must be refreshed when Cloudflare publishes changes.
+3. Cloudflare → Security → Events: check whether Bot Fight Mode challenges `/api/` requests from the mobile app or API-key clients; if it does, add a skip rule for `/api/v1/mobile` and `/api/external`.
+4. Cloudflare SSL/TLS → Origin Server: Authenticated Origin Pulls (optional, after 2).
+5. DMARC from `p=none` to `quarantine` once a funded mail provider with `neryth.com` authentication replaces Gmail SMTP.
+6. Postgres `statement_timeout` for the application role (suggested 30–60 s; check the longest report first).
+
+## 5. Still open in the register (abuse-related)
+
+AUTHN-05 tenant MFA, AUTHN-07 API-key expiry, AUTHN-16 sign-up pre-hijack, AUTHN-17 password policy, TEN-06 RLS, INF-02 container hardening, APP-02 PDF sandbox, APP-08 BullBoard mount, INT-19 API-key limiter per process, DEP-01 base images. AUTHN-10 and AUTHN-13 are closed by section 3 once it is deployed.
