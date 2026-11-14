@@ -3,6 +3,7 @@ import { AdminRole } from '@prisma/client';
 import { validationResult } from 'express-validator';
 import { createMockReq, createMockRes } from '../__tests__/helpers';
 import { digestOwnershipChallenge } from '../services/customDomainService';
+import { PlanService, PLAN_DEFINITIONS } from '../services/planService';
 
 // ============================================
 // Hoisted mocks — available inside vi.mock factories
@@ -10,7 +11,7 @@ import { digestOwnershipChallenge } from '../services/customDomainService';
 const {
     mockPrisma, mockBcrypt, mockJwt, mockLogger, mockResolveCname, mockResolveTxt, guardBindings,
     approveEvaluationMock, rejectEvaluationMock, setRemainingDaysMock,
-    listTenantUsersMock, changeTenantUserAccessMock,
+    listTenantUsersMock, changeTenantUserAccessMock, applyPlanChangeMock, invalidateUserCacheMock,
 } = vi.hoisted(() => {
     const mockPrisma = {
         company: {
@@ -23,6 +24,7 @@ const {
         user: {
             count: vi.fn().mockResolvedValue(0),
             findFirst: vi.fn().mockResolvedValue(null),
+            findMany: vi.fn().mockResolvedValue([]),
             create: vi.fn().mockResolvedValue({})},
         selfServiceEnrollment: {
             count: vi.fn().mockResolvedValue(0),
@@ -81,6 +83,7 @@ const {
         mockPrisma, mockBcrypt, mockJwt, mockLogger, mockResolveCname, mockResolveTxt, guardBindings,
         approveEvaluationMock: vi.fn(), rejectEvaluationMock: vi.fn(), setRemainingDaysMock: vi.fn(),
         listTenantUsersMock: vi.fn(), changeTenantUserAccessMock: vi.fn(),
+        applyPlanChangeMock: vi.fn(), invalidateUserCacheMock: vi.fn(),
     };
 });
 
@@ -128,7 +131,8 @@ vi.mock('dns', () => ({
 }));
 
 vi.mock('../middleware/auth', () => ({
-    authenticateAdmin: (req: any, _res: any, next: any) => next()}));
+    authenticateAdmin: (_req: unknown, _res: unknown, next: () => void) => next(),
+    invalidateUserCache: invalidateUserCacheMock}));
 
 vi.mock('../middleware', () => ({
     authenticateAdmin: (req: any, _res: any, next: any) => next(),
@@ -147,6 +151,7 @@ vi.mock('../middleware/adminAuthorization', () => ({
 }));
 
 vi.mock('../services/subscriptionLifecycleService', () => ({
+    applyAdminPlanChange: applyPlanChangeMock,
     approveEvaluationRequest: approveEvaluationMock,
     rejectEvaluationRequest: rejectEvaluationMock,
     setEvaluationRemainingDays: setRemainingDaysMock,
@@ -244,6 +249,8 @@ describe('Admin Routes', () => {
         mockPrisma.company.groupBy.mockResolvedValue([]);
         mockPrisma.user.count.mockResolvedValue(0);
         mockPrisma.user.findFirst.mockResolvedValue(null);
+        mockPrisma.user.findMany.mockResolvedValue([]);
+        applyPlanChangeMock.mockResolvedValue({ subscriptionId: 'subscription-1', leftTrial: false });
         mockPrisma.selfServiceEnrollment.count.mockResolvedValue(0);
         mockPrisma.selfServiceEnrollment.findMany.mockResolvedValue([]);
         mockPrisma.tenantDomain.findUnique.mockResolvedValue(null);
@@ -989,6 +996,35 @@ describe('Admin Routes', () => {
         });
     });
 
+    describe('plan validators accept the free and evaluation codes', () => {
+        it.each([
+            ['post', '/tenants', { name: 'Plan Corp' }],
+            ['patch', '/tenants/:id', {}],
+        ] as const)('%s %s validates every plan code with a limits row and rejects unknown ones', async (method, path, base) => {
+            const validate = async (plan: string) => {
+                const req = buildAdminReq({ method: method.toUpperCase(), params: { id: 't-1' }, body: { ...base, plan } });
+                await runMiddlewareChain(getHandlers(method, path).slice(0, -1), req, createMockRes());
+                return validationResult(req).isEmpty();
+            };
+            for (const plan of ['free', 'evaluation', 'basic', 'team', 'pro', 'enterprise']) {
+                expect(await validate(plan), plan).toBe(true);
+            }
+            expect(await validate('platinum')).toBe(false);
+        });
+
+        it('filters the tenant list by the free plan', async () => {
+            mockPrisma.company.findMany.mockResolvedValue([]);
+            mockPrisma.company.count.mockResolvedValue(0);
+            await getHandler('get', '/tenants')(
+                buildAdminReq({ method: 'GET', query: { plan: 'free' } }),
+                createMockRes(),
+            );
+            expect(mockPrisma.company.findMany).toHaveBeenCalledWith(
+                expect.objectContaining({ where: expect.objectContaining({ plan: 'free' }) }),
+            );
+        });
+    });
+
     // ==========================================
     // PATCH /tenants/:id
     // ==========================================
@@ -1083,6 +1119,98 @@ describe('Admin Routes', () => {
             expect(tx.adminAuditLog.create).toHaveBeenCalledOnce();
             expect(committed).toBe(false);
             expect(res.statusCode).toBe(500);
+        });
+    });
+
+    describe('PATCH /tenants/:id plan change', () => {
+        const handler = getHandler('patch', '/tenants/:id');
+
+        async function patch(body: Record<string, unknown>, currentPlan: string | null = 'free') {
+            mockPrisma.company.findUnique.mockResolvedValue(currentPlan ? { plan: currentPlan } : null);
+            mockPrisma.company.update.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({
+                id: 't-1', plan: currentPlan, status: 'active', isActive: true, ...data,
+            }));
+            const req = buildAdminReq({ method: 'PATCH', params: { id: 't-1' }, body });
+            const res = createMockRes();
+            await handler(req, res);
+            return res;
+        }
+
+        it('free -> team takes the limits from the plan table, aligns the subscription, audits old -> new and bumps caches', async () => {
+            mockPrisma.user.findMany.mockResolvedValue([{ id: 'u-1' }, { id: 'u-2' }]);
+
+            const res = await patch({ plan: 'team' });
+
+            expect(res.statusCode).toBe(200);
+            expect(applyPlanChangeMock).toHaveBeenCalledWith(mockPrisma, expect.objectContaining({
+                companyId: 't-1', adminId: 'admin-1', fromPlan: 'free', toPlan: 'team',
+            }));
+            expect(mockPrisma.company.update).toHaveBeenCalledWith({
+                where: { id: 't-1' },
+                data: { plan: 'team', maxUsers: PLAN_DEFINITIONS.team.maxUsers, maxFacilities: PLAN_DEFINITIONS.team.maxFacilities },
+            });
+            expect(mockPrisma.adminAuditLog.create).toHaveBeenCalledWith(expect.objectContaining({
+                data: expect.objectContaining({
+                    action: 'TENANT_UPDATE',
+                    beforeAfter: expect.objectContaining({
+                        before: expect.objectContaining({ plan: 'free' }),
+                        after: expect.objectContaining({ plan: 'team' }),
+                    }),
+                }),
+            }));
+            expect(invalidateUserCacheMock.mock.calls.map(([id]) => id)).toEqual(['u-1', 'u-2']);
+
+            // The tenant, at the Free ceiling (3 users / 1 facility), can now add a 4th user and a 2nd facility.
+            const row = (mockPrisma.company.update.mock.calls[0][0] as { data: Record<string, unknown> }).data;
+            const limits = await new PlanService().getEffectiveLimits('t-1', {
+                company: { findUnique: vi.fn().mockResolvedValue({
+                    plan: row.plan, maxUsers: row.maxUsers, maxFacilities: row.maxFacilities,
+                    features: null, subscriptionEndDate: null, trialEndsAt: null, status: 'active',
+                }) },
+            });
+            expect(limits.maxUsers).toBeGreaterThan(PLAN_DEFINITIONS.free.maxUsers);
+            expect(limits.maxFacilities).toBeGreaterThan(PLAN_DEFINITIONS.free.maxFacilities);
+        });
+
+        it('explicit limits in the request win per field', async () => {
+            await patch({ plan: 'pro', maxUsers: 40 });
+
+            expect(mockPrisma.company.update).toHaveBeenCalledWith({
+                where: { id: 't-1' },
+                data: { plan: 'pro', maxUsers: 40, maxFacilities: PLAN_DEFINITIONS.pro.maxFacilities },
+            });
+        });
+
+        it.each([
+            ['plan unchanged', { plan: 'free' }],
+            ['no plan in the request', { name: 'Renamed' }],
+        ])('%s: no subscription change, no limit change, no cache bump', async (_label, body) => {
+            await patch(body, 'free');
+
+            expect(applyPlanChangeMock).not.toHaveBeenCalled();
+            expect(mockPrisma.user.findMany).not.toHaveBeenCalled();
+            expect(invalidateUserCacheMock).not.toHaveBeenCalled();
+            expect(mockPrisma.company.update).toHaveBeenCalledWith({ where: { id: 't-1' }, data: body });
+        });
+
+        it('any plan -> free resets the limits to the Free table', async () => {
+            await patch({ plan: 'free' }, 'enterprise');
+
+            expect(applyPlanChangeMock).toHaveBeenCalledWith(mockPrisma, expect.objectContaining({ fromPlan: 'enterprise', toPlan: 'free' }));
+            expect(mockPrisma.company.update).toHaveBeenCalledWith({
+                where: { id: 't-1' },
+                data: { plan: 'free', maxUsers: 3, maxFacilities: 1 },
+            });
+        });
+
+        it('rolls back and does not bump caches when the subscription cannot be aligned', async () => {
+            applyPlanChangeMock.mockRejectedValue(new Error('SUBSCRIPTION_CONFLICT'));
+
+            const res = await patch({ plan: 'team' });
+
+            expect(res.statusCode).toBe(500);
+            expect(mockPrisma.company.update).not.toHaveBeenCalled();
+            expect(invalidateUserCacheMock).not.toHaveBeenCalled();
         });
     });
 

@@ -1,5 +1,14 @@
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import express from 'express';
 import { describe, it, expect } from 'vitest';
-import { sanitizeInput, enforceJsonContentType, validatePayloadStructure } from '../middleware/sanitize';
+import {
+    sanitizeInput,
+    enforceJsonContentType,
+    validatePayloadStructure,
+    JSON_BODY_LIMIT,
+    rejectOversizedJsonBody,
+} from '../middleware/sanitize';
 
 // Helper to create mock Express req/res/next
 function mockReqResNext(overrides: { body?: any; method?: string; headers?: Record<string, string> } = {}) {
@@ -156,6 +165,93 @@ describe('sanitizeInput linear-time guarantees (pre-auth DoS)', () => {
             expect(wasNextCalled()).toBe(false);
             expect(res.statusCode).toBe(400);
         }
+    });
+});
+
+describe('sanitizeInput path traversal removal is recursive and linear', () => {
+    function sanitized(value: string): string {
+        const { req, res, next } = mockReqResNext({ body: { value } });
+        sanitizeInput(req, res, next);
+        return req.body.value;
+    }
+
+    it.each([
+        ['....//etc/passwd', 'etc/passwd'],
+        ['....//....//etc', 'etc'],
+        ['..././etc', 'etc'],
+        ['....\\\\windows', 'windows'],
+        ['../../etc/passwd', 'etc/passwd'],
+        ['a/../b', 'a/b'],
+    ])('leaves no traversal sequence behind in %j', (input, expected) => {
+        const out = sanitized(input);
+        expect(out).toBe(expected);
+        expect(out).not.toMatch(/\.\.[/\\]/);
+    });
+
+    it('does not strip anything else', () => {
+        for (const value of ['v1.2..3', 'file...name', 'a/./b', 'trailing..', 'dir/..', 'C:\\temp\\x']) {
+            expect(sanitized(value)).toBe(value);
+        }
+    });
+
+    it('resolves deeply nested sequences within a small time budget (pre-auth DoS)', () => {
+        const depth = 80_000;
+        const started = Date.now();
+        expect(sanitized('..'.repeat(depth) + '/'.repeat(depth))).toBe('');
+        expect(Date.now() - started).toBeLessThan(1500);
+    });
+});
+
+describe('oversized JSON bodies', () => {
+    it('rejects a parsed body above the structural cap with the standard 413 contract', () => {
+        const { req, res, next, wasNextCalled } = mockReqResNext({ body: { blob: 'x'.repeat(500_001) } });
+        validatePayloadStructure(req, res, next);
+        expect(wasNextCalled()).toBe(false);
+        expect(res.statusCode).toBe(413);
+        expect(res.body).toEqual({ success: false, error: { code: 'PAYLOAD_TOO_LARGE', message: expect.any(String) } });
+    });
+
+    async function post(app: express.Express, body: string): Promise<{ status: number; json: unknown }> {
+        const server = http.createServer(app);
+        await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+        try {
+            const { port } = server.address() as AddressInfo;
+            const response = await fetch(`http://127.0.0.1:${port}/echo`, {
+                method: 'POST', headers: { 'content-type': 'application/json' }, body,
+            });
+            return { status: response.status, json: await response.json() };
+        } finally {
+            await new Promise((resolve) => server.close(resolve));
+        }
+    }
+
+    function appWithGlobalParser(): express.Express {
+        const app = express();
+        app.use(express.json({ limit: JSON_BODY_LIMIT }));
+        app.use(rejectOversizedJsonBody);
+        app.post('/echo', (_req, res) => res.json({ ok: true }));
+        return app;
+    }
+
+    it('caps the pre-auth parser near the 500k structural limit, not 10 MB', () => {
+        expect(JSON_BODY_LIMIT).toBe('600kb');
+    });
+
+    it('answers a body above the parser limit with the standard 413 error contract', async () => {
+        const result = await post(appWithGlobalParser(), JSON.stringify({ blob: 'x'.repeat(700_000) }));
+        expect(result.status).toBe(413);
+        expect(result.json).toEqual({ success: false, error: { code: 'PAYLOAD_TOO_LARGE', message: expect.any(String) } });
+    });
+
+    it('still accepts a body just under the limit and passes other parser errors through', async () => {
+        const ok = await post(appWithGlobalParser(), JSON.stringify({ blob: 'x'.repeat(550_000) }));
+        expect(ok.status).toBe(200);
+        const app = appWithGlobalParser();
+        app.use((_err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+            res.status(400).json({ passedThrough: true });
+        });
+        const bad = await post(app, '{not json');
+        expect(bad).toEqual({ status: 400, json: { passedThrough: true } });
     });
 });
 

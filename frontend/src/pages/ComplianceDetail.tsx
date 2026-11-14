@@ -385,6 +385,9 @@ function SectionNode({ node, level, expandedSections, onToggle, onCheckClick, se
         onClick={() => onToggle(node.id)}
       >
         <button
+          type="button"
+          aria-expanded={hasChildren ? isExpanded : undefined}
+          aria-label={`${isExpanded ? t('common.collapse') : t('common.expand')}: ${node.title}`}
           className={cn(
             'w-5 h-5 flex items-center justify-center rounded transition-colors',
             hasChildren ? 'hover:bg-[rgb(var(--n-stroke-soft))]' : 'invisible'

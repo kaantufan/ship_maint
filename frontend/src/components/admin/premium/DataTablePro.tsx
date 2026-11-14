@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
     useReactTable,
     getCoreRowModel,
@@ -30,6 +31,7 @@ const DataTablePro = <T,>({
     className = '',
     pageSize = 10,
 }: DataTableProProps<T>) => {
+    const { t } = useTranslation();
     const [sorting, setSorting] = useState<SortingState>([]);
     const [globalFilter, setGlobalFilter] = useState('');
     const [pagination, setPagination] = useState<PaginationState>({
@@ -87,7 +89,7 @@ const DataTablePro = <T,>({
                         {table.getHeaderGroups().map((headerGroup) => (
                             <tr key={headerGroup.id} className="border-b border-white/10">
                                 {headerGroup.headers.map((header) => (
-                                    <th
+                                    <th scope="col"
                                         key={header.id}
                                         className="px-4 py-3 text-left text-xs font-medium text-zinc-400 uppercase tracking-wider"
                                     >
@@ -156,16 +158,20 @@ const DataTablePro = <T,>({
                 </div>
                 <div className="flex items-center gap-2">
                     <button
+                        type="button"
                         onClick={() => table.setPageIndex(0)}
                         disabled={!table.getCanPreviousPage()}
-                        className="p-1.5 rounded-lg bg-white/5 border border-white/10 text-zinc-400 hover:bg-white/10 hover:text-zinc-200 disabled:opacity-30 disabled:cursor-not-allowed transition-all"
+                        aria-label={t('common.firstPage')}
+                        className="p-3 rounded-lg bg-white/5 border border-white/10 text-zinc-400 hover:bg-white/10 hover:text-zinc-200 disabled:opacity-30 disabled:cursor-not-allowed transition-all"
                     >
                         <ChevronsLeft className="w-4 h-4" />
                     </button>
                     <button
+                        type="button"
                         onClick={() => table.previousPage()}
                         disabled={!table.getCanPreviousPage()}
-                        className="p-1.5 rounded-lg bg-white/5 border border-white/10 text-zinc-400 hover:bg-white/10 hover:text-zinc-200 disabled:opacity-30 disabled:cursor-not-allowed transition-all"
+                        aria-label={t('common.previous')}
+                        className="p-3 rounded-lg bg-white/5 border border-white/10 text-zinc-400 hover:bg-white/10 hover:text-zinc-200 disabled:opacity-30 disabled:cursor-not-allowed transition-all"
                     >
                         <ChevronLeft className="w-4 h-4" />
                     </button>
@@ -173,16 +179,20 @@ const DataTablePro = <T,>({
                         Page {table.getState().pagination.pageIndex + 1} of {table.getPageCount()}
                     </span>
                     <button
+                        type="button"
                         onClick={() => table.nextPage()}
                         disabled={!table.getCanNextPage()}
-                        className="p-1.5 rounded-lg bg-white/5 border border-white/10 text-zinc-400 hover:bg-white/10 hover:text-zinc-200 disabled:opacity-30 disabled:cursor-not-allowed transition-all"
+                        aria-label={t('common.next')}
+                        className="p-3 rounded-lg bg-white/5 border border-white/10 text-zinc-400 hover:bg-white/10 hover:text-zinc-200 disabled:opacity-30 disabled:cursor-not-allowed transition-all"
                     >
                         <ChevronRight className="w-4 h-4" />
                     </button>
                     <button
+                        type="button"
                         onClick={() => table.setPageIndex(table.getPageCount() - 1)}
                         disabled={!table.getCanNextPage()}
-                        className="p-1.5 rounded-lg bg-white/5 border border-white/10 text-zinc-400 hover:bg-white/10 hover:text-zinc-200 disabled:opacity-30 disabled:cursor-not-allowed transition-all"
+                        aria-label={t('common.lastPage')}
+                        className="p-3 rounded-lg bg-white/5 border border-white/10 text-zinc-400 hover:bg-white/10 hover:text-zinc-200 disabled:opacity-30 disabled:cursor-not-allowed transition-all"
                     >
                         <ChevronsRight className="w-4 h-4" />
                     </button>

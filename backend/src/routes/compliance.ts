@@ -4,6 +4,7 @@ import { authenticate, requireRole } from '../middleware';
 import { UserRole } from '@prisma/client';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import logger from '../config/logger';
+import { validateDocumentUrl } from '../middleware/validators';
 import { assertFacilityAccess, assertFacilityReadAccess } from '../middleware/facilityAccess';
 import {
   listFrameworks,
@@ -223,7 +224,7 @@ router.put('/checks/:id',
   body('status').isIn(VALID_CHECK_STATUSES).withMessage('Invalid status value'),
   body('notes').optional().isString().trim().isLength({ max: 2000 }),
   body('evidence').optional().isString().trim().isLength({ max: 1000 }),
-  body('documentUrl').optional().isString().trim().isLength({ max: 500 }),
+  validateDocumentUrl(500),
   body('evidenceDocumentId').optional().isUUID(),
   body('nextReviewDate').optional().isISO8601().toDate(),
   async (req: Request, res: Response) => {

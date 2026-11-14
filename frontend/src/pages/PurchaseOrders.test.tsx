@@ -82,7 +82,6 @@ describe('PurchaseOrders list', () => {
         state.purchaseOrdersAPI.getAll.mockResolvedValue({ data: { items: [purchaseOrder], total: 1 } });
         state.purchaseOrdersAPI.cancel.mockResolvedValue({ data: purchaseOrder });
         state.suppliersAPI.getAll.mockResolvedValue({ data: [{ id: 'supplier-1', name: 'Reliable Parts' }] });
-        vi.stubGlobal('confirm', vi.fn(() => true));
     });
 
     it('shows a loading state while the list request is pending', () => {
@@ -128,7 +127,23 @@ describe('PurchaseOrders list', () => {
         const card = screen.getByText('PO-2026-001').closest('[class*="transition-colors"]') ?? screen.getByText('PO-2026-001').parentElement?.parentElement;
         const cancelButton = within(card as HTMLElement).getAllByRole('button')[0];
         await user.click(cancelButton);
+        expect(state.purchaseOrdersAPI.cancel).not.toHaveBeenCalled();
+        const confirmDialog = await screen.findByRole('dialog', { name: 'purchaseOrders.confirmCancelTitle' });
+        await user.click(within(confirmDialog).getByRole('button', { name: 'purchaseOrders.confirmCancelAction' }));
         await waitFor(() => expect(state.purchaseOrdersAPI.cancel).toHaveBeenCalledWith('po-1', { expectedVersion: 4, idempotencyKey: 'idempotency-1' }));
+    });
+
+    it('leaves a draft untouched when the list cancellation dialog is dismissed', async () => {
+        const user = userEvent.setup();
+        renderPage();
+        const card = (await screen.findByText('PO-2026-001')).closest('[class*="transition-colors"]') ?? screen.getByText('PO-2026-001').parentElement?.parentElement;
+
+        await user.click(within(card as HTMLElement).getAllByRole('button')[0]);
+        const dialog = await screen.findByRole('dialog', { name: 'purchaseOrders.confirmCancelTitle' });
+        await user.click(within(dialog).getByRole('button', { name: 'purchaseOrders.confirmCancelKeep' }));
+
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        expect(state.purchaseOrdersAPI.cancel).not.toHaveBeenCalled();
     });
 
     it('keeps list cancellation pending until the authoritative root refetch finishes', async () => {
@@ -142,6 +157,8 @@ describe('PurchaseOrders list', () => {
             ?? screen.getByText('PO-2026-001').parentElement?.parentElement;
 
         await user.click(within(card as HTMLElement).getAllByRole('button')[0]);
+        const confirmDialog = await screen.findByRole('dialog', { name: 'purchaseOrders.confirmCancelTitle' });
+        await user.click(within(confirmDialog).getByRole('button', { name: 'purchaseOrders.confirmCancelAction' }));
         await waitFor(() => expect(state.purchaseOrdersAPI.cancel).toHaveBeenCalledTimes(1));
         expect(client.isMutating()).toBe(1);
 
@@ -157,7 +174,55 @@ describe('PurchaseOrders list', () => {
         const card = await screen.findByText('PO-2026-001');
         const container = card.closest('[class*="transition-colors"]') ?? card.parentElement?.parentElement;
         const cancelButton = within(container as HTMLElement).getAllByRole('button')[0];
+        // Offline: the cancel control is disabled, so no dialog opens and nothing is sent.
+        expect(cancelButton).toBeDisabled();
         fireEvent.click(cancelButton);
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
         expect(state.purchaseOrdersAPI.cancel).not.toHaveBeenCalled();
+    });
+});
+
+describe('PurchaseOrders pagination (FUN-08)', () => {
+    const pageRow = (n: number) => ({ ...purchaseOrder, id: `po-${n}`, poNumber: `PO-${n}` });
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        state.currentFacility = { id: 'facility-1', name: 'Dock' };
+        state.isOnline = true;
+        state.canWrite = true;
+        state.canManage = true;
+        state.suppliersAPI.getAll.mockResolvedValue({ data: [] });
+    });
+
+    it('returns to page 1 when a filter changes while on a later page', async () => {
+        state.purchaseOrdersAPI.getAll.mockImplementation(async (p: { page: number; search?: string }) => (
+            p.search ? { data: { items: [pageRow(900)], total: 1 } }
+                : { data: { items: [pageRow(p.page)], total: 45 } }
+        ));
+        renderPage();
+        await screen.findByText('PO-1');
+        fireEvent.click(screen.getByRole('button', { name: 'common.next' }));
+        await screen.findByText('PO-2');
+
+        fireEvent.change(screen.getByPlaceholderText('purchaseOrders.searchPlaceholder'), { target: { value: 'pump' } });
+
+        await waitFor(() => expect(state.purchaseOrdersAPI.getAll).toHaveBeenLastCalledWith(
+            expect.objectContaining({ search: 'pump', page: 1 }),
+        ));
+        expect(await screen.findByText('PO-900')).toBeInTheDocument();
+    });
+
+    it('clamps to the last existing page when the total shrinks under the current page', async () => {
+        state.purchaseOrdersAPI.getAll.mockImplementation(async (p: { page: number }) => (
+            p.page === 1 ? { data: { items: [pageRow(1)], total: 45 } }
+                // Page 2 no longer exists once the total has shrunk to 20.
+                : { data: { items: [], total: 20 } }
+        ));
+        renderPage();
+        await screen.findByText('PO-1');
+        fireEvent.click(screen.getByRole('button', { name: 'common.next' }));
+
+        await waitFor(() => expect(state.purchaseOrdersAPI.getAll).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1 })));
+        expect(await screen.findByText('PO-1')).toBeInTheDocument();
     });
 });

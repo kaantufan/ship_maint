@@ -7,6 +7,8 @@ import test from 'node:test';
 import { buildLanding, outputPathForUrl } from './build.mjs';
 import { LEGAL_ROUTE_DEFINITIONS } from './content/claims.mjs';
 import { ROUTES } from './config.mjs';
+import { androidHref } from './mobile-app.mjs';
+import { COMMERCIAL_OFFERS } from '../../shared/commercial/catalog.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -17,7 +19,7 @@ test('route output paths reject traversal, queries, and non-root-relative URLs',
   }
 });
 
-test('build emits exactly seven bilingual commercial pairs with static localized chrome', async () => {
+test('build emits exactly eight bilingual commercial pairs with static localized chrome', async () => {
   const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-v61-build-'));
   const result = await buildLanding({ outDir, publish: false });
   for (const route of ROUTES) {
@@ -31,7 +33,7 @@ test('build emits exactly seven bilingual commercial pairs with static localized
       assert.match(html, /<nav class="nav"/);
       assert.match(html, /<footer class="foot"/);
       assert.equal((html.match(/<h1\b/g) ?? []).length, 1);
-      assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)/);
+      assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)(?![^>]*\btype="application\/ld\+json"[^>]*>)/);
     }
   }
   assert.equal(result.releaseGate.status, 'GO');
@@ -70,7 +72,7 @@ test('build emits noindex gateways, redirects, and six bilingual legal routes', 
   assert.match(enTerms, /vessel, facility, factory, energy site, construction site/);
   assert.doesNotMatch(`${trTerms}\n${enTerms}`, /aktif gemi|active vessel|Core, Complete (?:ve|and) Fleet/i);
   const sitemap = await readFile(path.join(outDir, 'sitemap.xml'), 'utf8');
-  assert.equal((sitemap.match(/<url>/g) ?? []).length, 26);
+  assert.equal((sitemap.match(/<url>/g) ?? []).length, 28);
   assert.doesNotMatch(sitemap, /landing\.html|\.html<\/loc>/);
   assert.equal(
     await readFile(path.join(outDir, '.well-known/security.txt'), 'utf8'),
@@ -82,7 +84,7 @@ test('every canonical page identifies both founders while preserving one legal o
   const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-founders-'));
   const result = await buildLanding({ outDir, publish: false });
   const canonicalHtml = result.files.filter((file) => /^(?:tr|en)\/.+index\.html$|^(?:tr|en)\/index\.html$/.test(file));
-  assert.equal(canonicalHtml.length, 26);
+  assert.equal(canonicalHtml.length, 28);
   for (const file of canonicalHtml) {
     const html = await readFile(path.join(outDir, file), 'utf8');
     assert.match(html, /data-founding-team/);
@@ -102,6 +104,11 @@ test('pricing publishes deferred paid offers and keeps proposed prices out of pu
   for (const file of ['tr/fiyatlandirma/index.html', 'en/pricing/index.html']) {
     const html = await readFile(path.join(outDir, file), 'utf8');
     assert.match(html, /30 (?:gün|days)/i);
+    assert.match(html, /<strong>Free<\/strong>/);
+    assert.match(html, /class="pricing-table__plan pricing-table__plan--free"/);
+    assert.match(html, /(?:süre sınırı yok|no time limit)/i);
+    assert.match(html, /(?:Ücretsiz başlayın|Start free)/);
+    assert.doesNotMatch(html, /(?:Evaluation|değerlendirme)[^<]{0,40}(?:yönetici onayı|administrator approval)|30[- ]?(?:day|günlük)[^<]{0,12}(?:Evaluation|evaluation|değerlendirme)/i);
     assert.match(html, /(?:Daha sonra duyurulacaktır|To be announced)/i);
     assert.match(html, /(?:Ücretli abonelikler henüz aktif değildir|Paid subscriptions are not active yet)/i);
     assert.doesNotMatch(html, /\$(?:45|100|180|15)\b|USD\s*(?:45|100|180|15)\b|EUR\s*(?:149|179|249|299)\b/i);
@@ -116,7 +123,7 @@ test('pricing publishes deferred paid offers and keeps proposed prices out of pu
     assert.match(html, /(?:gemi, tesis, fabrika veya saha|vessel, facility, factory, or field site)/i);
     assert.match(html, /https:\/\/app\.neryth\.com\/register/);
     assert.match(html, /(?:Toplam kullanıcı|Total users)/);
-    assert.match(html, /(?:E-posta doğrulamasından sonra yönetici onayı bekler|awaits administrator approval after email verification)/);
+    assert.match(html, /(?:yönetici onayı gerekmez|no administrator approval is needed)/);
     assert.doesNotMatch(html, /(?:checkout|buy)\.paddle\.com|data-price-id|paddle\.js/i);
     assert.doesNotMatch(html, /free[ -]?forever|lifetime|sınırsız|unlimited/i);
     assert.ok((html.match(/https:\/\/app\.neryth\.com\/register/g) ?? []).length >= 1);
@@ -139,6 +146,8 @@ test('every generated root-relative anchor resolves to a declared output', async
       const href = match[1];
       if (!href.startsWith('/') || href.startsWith('//')) continue;
       const pathname = new URL(href, 'https://neryth.com').pathname;
+      // The APK is served by Caddy from outside the generated tree: one explicit exemption, nothing broader.
+      if (pathname === androidHref()) continue;
       assert.ok(files.has(outputPathForUrl(pathname)), `${file} -> ${href}`);
     }
   }
@@ -199,4 +208,28 @@ test('atomic publish restores the prior tree when promotion fails', async () => 
   await assert.rejects(() => buildLanding({ outDir, fsOps }), /simulated promotion failure/);
   assert.equal(await readFile(path.join(outDir, 'legacy.txt'), 'utf8'), 'legacy\n');
   assert.deepEqual((await readdir(parent)).filter((name) => name.startsWith('.public.')), []);
+});
+
+test('register CTAs say Start free, and the Free plan limits come from the commercial catalog', async () => {
+  const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-v61-cta-'));
+  await buildLanding({ outDir, publish: false });
+  const free = COMMERCIAL_OFFERS.find(({ id }) => id === 'free');
+  assert.equal(free.durationDays, null);
+  assert.equal(free.cardRequired, false);
+  for (const id of ['home', 'product', 'solutions', 'pricing']) {
+    const route = ROUTES.find((candidate) => candidate.id === id);
+    for (const locale of ['tr', 'en']) {
+      const html = await readFile(path.join(outDir, `${(locale === 'tr' ? route.tr : route.en).slice(1)}index.html`), 'utf8');
+      const links = [...html.matchAll(/<a\b[^>]*href="https:\/\/app\.neryth\.com\/register"[^>]*>([\s\S]*?)<\/a>/g)].map((match) => match[1]);
+      assert.ok(links.length >= 1, `${id}:${locale} register link`);
+      for (const inner of links) assert.match(inner, locale === 'tr' ? /Ücretsiz başlayın/ : /Start free/, `${id}:${locale} CTA label`);
+      assert.doesNotMatch(html, /30 günlük değerlendirmeyi başlatın|Start a 30-day evaluation|Değerlendirme başvurusu|Request an evaluation|Start a request/);
+    }
+  }
+  const pricing = await readFile(path.join(outDir, 'en/pricing/index.html'), 'utf8');
+  const { operationalUsersPerActiveFacility: users, activeFacilities, protectedStorageMiB, aiAssistsPerRollingMonth } = free.entitlements;
+  assert.match(pricing, new RegExp(`<strong>Free</strong>[\\s\\S]*?<strong>${activeFacilities}</strong></td>\\s*<td><strong>\\d+</strong></td>`));
+  assert.match(pricing, new RegExp(`<td><strong>${users}</strong></td>`));
+  assert.match(pricing, new RegExp(`<td>${protectedStorageMiB} MiB</td>`));
+  assert.match(pricing, new RegExp(`${aiAssistsPerRollingMonth} per 30 days`));
 });

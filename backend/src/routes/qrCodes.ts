@@ -48,7 +48,8 @@ async function resolveEntityName(
         switch (entityType) {
             case 'facility': {
                 const f = await db.facility.findFirst({
-                    where: { id: entityId, ...facilityScope },
+                    // AND, not a spread: facilityScope carries its own `id` filter and would replace this one.
+                    where: { AND: [{ id: entityId }, facilityScope] },
                     select: { name: true },
                 });
                 return f?.name || null;
@@ -120,7 +121,7 @@ router.get('/:entityType/:entityId', authenticate, async (req: Request, res: Res
         res.set({
             'Content-Type': 'image/png',
             'Content-Disposition': `inline; filename="${entityType}-${entityId.substring(0, 8)}.png"`,
-            'Cache-Control': 'public, max-age=86400'});
+            'Cache-Control': 'private, no-store'});
         res.send(buffer);
     } catch (error) {
         logger.error('Failed to generate QR PNG', { error });
@@ -157,7 +158,7 @@ router.get('/:entityType/:entityId/svg', authenticate, async (req: Request, res:
         res.set({
             'Content-Type': 'image/svg+xml',
             'Content-Disposition': `inline; filename="${entityType}-${entityId.substring(0, 8)}.svg"`,
-            'Cache-Control': 'public, max-age=86400'});
+            'Cache-Control': 'private, no-store'});
         res.send(svg);
     } catch (error) {
         logger.error('Failed to generate QR SVG', { error });

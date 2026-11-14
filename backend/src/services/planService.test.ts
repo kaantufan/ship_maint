@@ -690,6 +690,47 @@ describe('PlanService', () => {
     // ═══════════════════════════════════════════════════════════════════════
     // ═══════════════════════════════════════════════════════════════════════
 
+    describe('free plan (open sign-up)', () => {
+        it('defines the permanent free limits and no paid features', () => {
+            expect(PLAN_DEFINITIONS.free).toEqual({
+                maxUsers: 3,
+                maxFacilities: 1,
+                maxStorageMB: 250,
+                maxAiAssists: 25,
+                features: { customDomain: false, apiAccess: false, advancedReports: false, twoFactor: false },
+            });
+        });
+
+        it('admits the 3rd user and rejects the 4th', async () => {
+            mockPrisma.company.findUnique.mockResolvedValue(mockCompany({ plan: 'free', maxUsers: 3, maxFacilities: 1 }));
+            mockPrisma.user.count.mockResolvedValue(2);
+            await expect(service.canCreateUser('company-1')).resolves.toMatchObject({ allowed: true, max: 3 });
+
+            mockPrisma.user.count.mockResolvedValue(3);
+            const rejected = await service.canCreateUser('company-1');
+            expect(rejected.allowed).toBe(false);
+            expect(rejected.reason).toContain('User limit reached (3)');
+        });
+
+        it('rejects a second facility', async () => {
+            mockPrisma.company.findUnique.mockResolvedValue(mockCompany({ plan: 'free', maxUsers: 3, maxFacilities: 1 }));
+            mockPrisma.facility.count.mockResolvedValue(0);
+            await expect(service.canCreateFacility('company-1')).resolves.toMatchObject({ allowed: true, max: 1 });
+
+            mockPrisma.facility.count.mockResolvedValue(1);
+            const rejected = await service.canCreateFacility('company-1');
+            expect(rejected.allowed).toBe(false);
+            expect(rejected.reason).toContain('Facility limit reached (1)');
+        });
+
+        it('falls back to the free plan table when the company overrides are empty and keeps API access off', async () => {
+            mockPrisma.company.findUnique.mockResolvedValue(mockCompany({ plan: 'free' }));
+            const limits = await service.getEffectiveLimits('company-1');
+            expect(limits).toMatchObject({ maxUsers: 3, maxFacilities: 1, maxStorageMB: 250, maxAiAssists: 25 });
+            expect(limits.features.apiAccess).toBe(false);
+        });
+    });
+
     describe('singleton export', () => {
         it('should export a singleton instance of PlanService', () => {
             expect(planService).toBeInstanceOf(PlanService);

@@ -1141,4 +1141,288 @@ describe('admin auth security mutation audit', () => {
             expect(res.cookie).not.toHaveBeenCalled();
         },
     );
+
+    // AUTHN-04: platform-admin sign-in leaves a durable audit record.
+    describe('sign-in audit trail', () => {
+        const PASSWORD = 'StrongPassword123!';
+        const adminRow = async (overrides: Record<string, unknown> = {}) => ({
+            id: 'admin-1', email: 'admin@example.invalid', name: 'Admin', role: 'SUPER_ADMIN',
+            securityVersion: 1, isActive: true, passwordHash: await bcrypt.hash(PASSWORD, 4),
+            totpEnabled: false, totpSecret: null, recoveryCodes: [],
+            ...overrides,
+        });
+        const auditCalls = () => mocks.audit.mock.calls.map((call) => call[0]);
+        const loginRequest = (overrides: Record<string, unknown> = {}) => request({
+            adminUser: undefined, adminSessionId: undefined, adminAuthLevel: undefined,
+            body: { email: 'admin@example.invalid', password: PASSWORD, turnstileToken: 'turnstile-token' },
+            ...overrides,
+        });
+
+        it('audits a password-only sign-in with its session and auth level', async () => {
+            mocks.tx.adminUser.findUnique.mockResolvedValueOnce(await adminRow());
+            mocks.createAdminSession.mockResolvedValueOnce({
+                session: { id: 'password-session', authLevel: 'PASSWORD' }, refreshToken: 'refresh-token',
+            });
+            const res = response();
+
+            await handler('post', '/admin/login')(loginRequest(), res);
+
+            expect(res.statusCode).toBe(200);
+            expect(auditCalls()).toContainEqual(expect.objectContaining({
+                actor: expect.objectContaining({ id: 'admin-1', email: 'admin@example.invalid', authLevel: 'PASSWORD' }),
+                sessionId: 'password-session',
+                action: 'ADMIN_LOGIN_PASSWORD',
+                request: expect.objectContaining({ path: '/admin/login', params: {}, query: {} }),
+                result: { outcome: 'success' },
+            }));
+        });
+
+        it('audits a wrong password for an existing administrator without recording the password', async () => {
+            mocks.tx.adminUser.findUnique.mockResolvedValueOnce(await adminRow());
+            const res = response();
+
+            await handler('post', '/admin/login')(loginRequest({
+                body: { email: 'admin@example.invalid', password: 'WrongPassword123!', turnstileToken: 't' },
+            }), res);
+
+            expect(res.statusCode).toBe(401);
+            expect(res.body.error.code).toBe('INVALID_CREDENTIALS');
+            expect(auditCalls()).toContainEqual(expect.objectContaining({
+                actor: expect.objectContaining({ id: 'admin-1' }),
+                action: 'ADMIN_LOGIN_PASSWORD',
+                result: { outcome: 'failure', code: 'INVALID_CREDENTIALS' },
+            }));
+            expect(JSON.stringify(auditCalls())).not.toContain('WrongPassword123!');
+        });
+
+        it('creates no audit row for an unknown email (no attacker-keyed rows)', async () => {
+            mocks.tx.adminUser.findUnique.mockResolvedValueOnce(null);
+            const res = response();
+
+            await handler('post', '/admin/login')(loginRequest({
+                body: { email: 'nobody@example.invalid', password: PASSWORD, turnstileToken: 't' },
+            }), res);
+
+            expect(res.statusCode).toBe(401);
+            expect(mocks.audit).not.toHaveBeenCalled();
+        });
+
+        it('does not audit a rate-limited refusal', async () => {
+            mocks.checkLoginLimit.mockReturnValueOnce({ allowed: false, retryAfterMs: 1000 });
+            const res = response();
+
+            await handler('post', '/admin/login')(loginRequest(), res);
+
+            expect(res.statusCode).toBe(429);
+            expect(mocks.audit).not.toHaveBeenCalled();
+        });
+
+        it('audits a trusted-device sign-in inside the session transaction', async () => {
+            mocks.tx.adminUser.findUnique.mockResolvedValueOnce(await adminRow({ totpEnabled: true, totpSecret: 'encrypted-secret' }));
+            mocks.tx.adminTrustedDevice.findUnique.mockResolvedValueOnce({
+                id: 'trusted-1', adminUserId: 'admin-1', tokenHash: 'h', securityVersionAtIssue: 1,
+                userAgent: null, userAgentHash: null, lastUsedAt: new Date(), revokedAt: null, revokeReason: null,
+                expiresAt: new Date(Date.now() + 60_000), createdAt: new Date(), updatedAt: new Date(),
+            });
+            mocks.tx.adminTrustedDevice.updateMany.mockResolvedValueOnce({ count: 1 });
+            mocks.createAdminSession.mockResolvedValueOnce({
+                session: { id: 'trusted-session', authLevel: AdminAuthLevel.PASSWORD_TOTP }, refreshToken: 'refresh-token',
+            });
+            const res = response();
+
+            await handler('post', '/admin/login')(loginRequest({
+                cookies: { admin_trusted_device: 'A'.repeat(43) },
+            }), res);
+
+            expect(res.statusCode).toBe(200);
+            expect(res.body.data.trustedDevice).toBe(true);
+            expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({
+                actor: expect.objectContaining({ id: 'admin-1', authLevel: AdminAuthLevel.PASSWORD_TOTP }),
+                sessionId: 'trusted-session',
+                action: 'ADMIN_LOGIN_TRUSTED_DEVICE',
+                result: { outcome: 'success' },
+            }), mocks.tx);
+            expect(JSON.stringify(auditCalls())).not.toContain('A'.repeat(43));
+        });
+
+        it('audits a TOTP sign-in in the session transaction without the code', async () => {
+            const admin = await adminRow({ securityVersion: 4, totpEnabled: true, totpSecret: 'encrypted-secret', totpLastUsedStep: 100 });
+            mocks.tx.adminUser.findFirst.mockResolvedValueOnce(admin);
+            mocks.createAdminSession.mockResolvedValueOnce({
+                session: { id: 'totp-session', authLevel: AdminAuthLevel.PASSWORD_TOTP }, refreshToken: 'refresh-token',
+            });
+            const res = response();
+
+            await handler('post', '/admin/login/totp')(loginRequest({
+                body: { challengeToken: issueAdminMfaChallenge(admin), totpCode: '123456' },
+            }), res);
+
+            expect(res.statusCode).toBe(200);
+            expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({
+                actor: expect.objectContaining({ id: 'admin-1', authLevel: AdminAuthLevel.PASSWORD_TOTP }),
+                sessionId: 'totp-session',
+                action: 'ADMIN_LOGIN_TOTP',
+                result: { outcome: 'success' },
+            }), mocks.tx);
+            expect(JSON.stringify(auditCalls())).not.toContain('123456');
+        });
+
+        it('audits a failed TOTP code against the administrator named by the signed challenge', async () => {
+            mocks.verifyTotp.mockReturnValueOnce({ valid: false });
+            const res = response();
+
+            await handler('post', '/admin/login/totp')(loginRequest({
+                body: { challengeToken: issueAdminMfaChallenge({ id: 'admin-1', securityVersion: 1 }), totpCode: '654321' },
+            }), res);
+
+            expect(res.statusCode).toBe(401);
+            expect(res.body.error.code).toBe('ADMIN_TOTP_INVALID');
+            expect(auditCalls()).toContainEqual(expect.objectContaining({
+                actor: expect.objectContaining({ id: 'admin-1' }),
+                action: 'ADMIN_LOGIN_TOTP',
+                result: { outcome: 'failure', code: 'ADMIN_TOTP_INVALID' },
+            }));
+            expect(JSON.stringify(auditCalls())).not.toContain('654321');
+        });
+
+        it('does not audit a TOTP attempt whose challenge token is not valid (administrator unknown)', async () => {
+            const res = response();
+
+            await handler('post', '/admin/login/totp')(loginRequest({
+                body: { challengeToken: 'invalid-mfa-token'.repeat(3), totpCode: '123456' },
+            }), res);
+
+            expect(res.statusCode).toBe(401);
+            expect(mocks.audit).not.toHaveBeenCalled();
+        });
+
+        it('keeps the TOTP failure response when the failure audit cannot be written', async () => {
+            mocks.verifyTotp.mockReturnValueOnce({ valid: false });
+            mocks.audit.mockRejectedValueOnce(new Error('audit database unavailable'));
+            const res = response();
+
+            await handler('post', '/admin/login/totp')(loginRequest({
+                body: { challengeToken: issueAdminMfaChallenge({ id: 'admin-1', securityVersion: 1 }), totpCode: '654321' },
+            }), res);
+
+            expect(res.statusCode).toBe(401);
+            expect(res.body.error.code).toBe('ADMIN_TOTP_INVALID');
+        });
+
+        it('withholds a TOTP session when its success audit cannot be persisted', async () => {
+            const admin = await adminRow({ securityVersion: 4, totpEnabled: true, totpSecret: 'encrypted-secret', totpLastUsedStep: 100 });
+            mocks.tx.adminUser.findFirst.mockResolvedValueOnce(admin);
+            mocks.createAdminSession.mockResolvedValueOnce({
+                session: { id: 'totp-session', authLevel: AdminAuthLevel.PASSWORD_TOTP }, refreshToken: 'refresh-token',
+            });
+            mocks.audit.mockRejectedValueOnce(new Error('audit database unavailable'));
+            const res = response();
+
+            await handler('post', '/admin/login/totp')(loginRequest({
+                body: { challengeToken: issueAdminMfaChallenge(admin), totpCode: '123456' },
+            }), res);
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body.error.code).toBe('ADMIN_AUDIT_FAILED');
+            expect(res.cookie).not.toHaveBeenCalled();
+            expect(mocks.recordMfaFailure).not.toHaveBeenCalled();
+        });
+
+        it('audits break-glass recovery-code use on the challenge endpoint', async () => {
+            const admin = await adminRow({ securityVersion: 4, totpEnabled: true, recoveryCodes: [{ id: 'recovery-1', codeHash: 'hash-1' }] });
+            mocks.tx.adminUser.findFirst.mockResolvedValueOnce(admin);
+            mocks.createAdminSession.mockResolvedValueOnce({
+                session: { id: 'recovery-session', authLevel: AdminAuthLevel.RECOVERY }, refreshToken: 'refresh-token',
+            });
+            const res = response();
+
+            await handler('post', '/admin/login/recovery/verify')(loginRequest({
+                body: { challengeToken: issueAdminMfaChallenge(admin), recoveryCode: 'AAAA-BBBB-CCCC-DDDD' },
+            }), res);
+
+            expect(res.statusCode).toBe(200);
+            expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({
+                actor: expect.objectContaining({ id: 'admin-1', authLevel: AdminAuthLevel.RECOVERY }),
+                sessionId: 'recovery-session',
+                action: 'ADMIN_LOGIN_RECOVERY',
+                request: expect.objectContaining({ path: '/admin/login/recovery/verify' }),
+                result: { outcome: 'success' },
+            }), mocks.tx);
+            expect(JSON.stringify(auditCalls())).not.toContain('AAAA-BBBB-CCCC-DDDD');
+        });
+
+        it('audits an invalid recovery code on the challenge endpoint', async () => {
+            const admin = await adminRow({ securityVersion: 4, totpEnabled: true, recoveryCodes: [] });
+            mocks.tx.adminUser.findFirst.mockResolvedValueOnce(admin);
+            mocks.findRecoveryCode.mockResolvedValueOnce(null);
+            const res = response();
+
+            await handler('post', '/admin/login/recovery/verify')(loginRequest({
+                body: { challengeToken: issueAdminMfaChallenge(admin), recoveryCode: 'ZZZZ-YYYY-XXXX-WWWW' },
+            }), res);
+
+            expect(res.statusCode).toBe(401);
+            expect(auditCalls()).toContainEqual(expect.objectContaining({
+                actor: expect.objectContaining({ id: 'admin-1' }),
+                action: 'ADMIN_LOGIN_RECOVERY',
+                result: { outcome: 'failure', code: 'RECOVERY_CODE_INVALID' },
+            }));
+            expect(JSON.stringify(auditCalls())).not.toContain('ZZZZ-YYYY-XXXX-WWWW');
+        });
+
+        it('audits recovery-code use and failure on the password + recovery endpoint', async () => {
+            mocks.tx.adminUser.findUnique.mockResolvedValueOnce(await adminRow({ recoveryCodes: [{ id: 'recovery-1', codeHash: 'hash-1' }] }));
+            mocks.createAdminSession.mockResolvedValueOnce({
+                session: { id: 'recovery-session', authLevel: AdminAuthLevel.RECOVERY }, refreshToken: 'refresh-token',
+            });
+            const okRes = response();
+            await handler('post', '/admin/login/recovery')(loginRequest({
+                body: { email: 'admin@example.invalid', password: PASSWORD, recoveryCode: 'CODE-ONE-TIME' },
+            }), okRes);
+
+            expect(okRes.statusCode).toBe(200);
+            expect(auditCalls()).toContainEqual(expect.objectContaining({
+                actor: expect.objectContaining({ id: 'admin-1', authLevel: AdminAuthLevel.RECOVERY }),
+                sessionId: 'recovery-session',
+                action: 'ADMIN_LOGIN_RECOVERY',
+                request: expect.objectContaining({ path: '/admin/login/recovery' }),
+                result: { outcome: 'success' },
+            }));
+
+            mocks.audit.mockClear();
+            mocks.tx.adminUser.findUnique.mockResolvedValueOnce(await adminRow());
+            mocks.findRecoveryCode.mockResolvedValueOnce(null);
+            const badRes = response();
+            await handler('post', '/admin/login/recovery')(loginRequest({
+                body: { email: 'admin@example.invalid', password: PASSWORD, recoveryCode: 'CODE-WRONG-ONE' },
+            }), badRes);
+
+            expect(badRes.statusCode).toBe(401);
+            expect(auditCalls()).toContainEqual(expect.objectContaining({
+                action: 'ADMIN_LOGIN_RECOVERY',
+                result: { outcome: 'failure', code: 'RECOVERY_CODE_INVALID' },
+            }));
+            expect(JSON.stringify(auditCalls())).not.toContain('CODE-WRONG-ONE');
+        });
+
+        it('audits a passkey sign-in', async () => {
+            mocks.createAdminSession.mockResolvedValueOnce({
+                session: { id: 'passkey-session', authLevel: AdminAuthLevel.PASSWORD_WEBAUTHN }, refreshToken: 'refresh-token',
+            });
+            const res = response();
+
+            await handler('post', '/admin/login/passkey/verify')(loginRequest({
+                body: { loginId: 'challenge-id', response: { id: 'credential' } },
+            }), res);
+
+            expect(res.statusCode).toBe(200);
+            expect(auditCalls()).toContainEqual(expect.objectContaining({
+                actor: expect.objectContaining({ id: 'admin-1', authLevel: AdminAuthLevel.PASSWORD_WEBAUTHN }),
+                sessionId: 'passkey-session',
+                action: 'ADMIN_LOGIN_PASSKEY',
+                result: { outcome: 'success' },
+            }));
+            expect(JSON.stringify(auditCalls())).not.toContain('credential');
+        });
+    });
 });

@@ -69,3 +69,55 @@ describe('report export security boundaries', () => {
     expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;');
   });
 });
+
+describe('report PDF formatting: tr-TR / TRY default, overridable (FUN-I18N-04)', () => {
+  const costReport = (): ReportResult => ({
+    reportType: 'MAINTENANCE_COST' as const,
+    title: 'Cost',
+    generatedAt: new Date('2026-08-12T10:00:00.000Z'),
+    filters: { companyId: 'company-1' },
+    summary: { workOrders: 12345 },
+    data: {
+      byEquipment: [{ name: 'Pump', woCount: 2, totalCost: 1234.5 }],
+      byMonth: [{ month: '2026-08', cost: 99 }],
+      topFailures: [{ name: 'Pump', woCount: 2, lastFailure: '2026-08-12T10:00:00.000Z' }],
+    },
+  });
+  const failureReport = (): ReportResult => ({ ...costReport(), reportType: 'EQUIPMENT_HEALTH' as const });
+  const rendered = async (report: ReportResult, options?: Parameters<typeof exportToPDF>[1]) => {
+    generatePDF.mockReset();
+    generatePDF.mockResolvedValue(Buffer.from('pdf'));
+    await exportToPDF(report, options);
+    return generatePDF.mock.calls[0] as [string, { headerText?: string; locale?: string; currency?: string }];
+  };
+
+  it('default output is identical to the pre-ab4e1779 output (tr-TR, TRY)', async () => {
+    const [html, options] = await rendered(costReport());
+    expect(html).toContain('₺1.234,50'); // cost by equipment
+    expect(html).toContain('₺99,00'); // cost by month
+    expect(html).toContain('12.345'); // integer metric, tr-TR grouping
+    expect(options.headerText).toBe(`MAINTENANCE_COST Report • ${new Date().toLocaleDateString('tr-TR')}`);
+
+    const [health] = await rendered(failureReport());
+    expect(health).toContain('12.08.2026'); // last failure, dd.mm.yyyy
+  });
+
+  it('explicit en-US / USD gives English formatting and is not forwarded to the PDF renderer', async () => {
+    const [html, options] = await rendered(costReport(), { locale: 'en-US', currency: 'USD' });
+    expect(html).toContain('$1,234.50');
+    expect(html).toContain('$99.00');
+    expect(html).toContain('12,345');
+    expect(html).not.toMatch(/₺|TRY/);
+    expect(options.headerText).toContain(new Date().toLocaleDateString('en-US'));
+    expect(options).not.toHaveProperty('locale');
+    expect(options).not.toHaveProperty('currency');
+
+    const [health] = await rendered(failureReport(), { locale: 'en-US', currency: 'USD' });
+    expect(health).toContain('8/12/2026');
+  });
+
+  it('falls back to the tr-TR / TRY default for an invalid locale or currency instead of throwing', async () => {
+    const [html] = await rendered(costReport(), { locale: 'not a locale', currency: 'EURO??' });
+    expect(html).toContain('₺1.234,50');
+  });
+});

@@ -11,11 +11,13 @@ const sha256 = value => crypto.createHash('sha256').update(value).digest('hex');
 const forge = require(path.join(mobileRoot, 'node_modules/node-forge'));
 const expo = require(path.join(mobileRoot, 'node_modules/@expo/code-signing-certificates'));
 // GHSA-86w9-cpqp-85rv (CVE-2026-85393) and the non-canonical DigestInfo report GHSA-6qrw-m8cv-hcxf are fixed
-// upstream in node-forge 1.4.1 (canonical DER DigestInfo re-encoding); 1.4.2 only restores Buffer input to pem.decode.
+// upstream in node-forge 1.4.1 (canonical DER DigestInfo re-encoding); 1.4.2 restored Buffer input to pem.decode.
+// 1.4.3 (nameConstraints, TLS, http, ed25519 hardening; fixes GHSA-6889-vf6x-f3g5, GHSA-w4xr-hqv8-ch44,
+// GHSA-6cv4-p8m7-4r25) leaves lib/rsa.js byte-identical to 1.4.2, so rsaSha256 is unchanged.
 const upstream = {
-  version: '1.4.2',
-  tarball: 'https://registry.npmjs.org/node-forge/-/node-forge-1.4.2.tgz',
-  integrity: 'sha512-rRtAR5XLJ8gCKd9du4qrKAsgCG1ObGP4gLeNJMa4vYSeq4bmBMOJk5IHkrviBV0q7uoAJlVd8HEQYQSVUb4FGQ==',
+  version: '1.4.3',
+  tarball: 'https://registry.npmjs.org/node-forge/-/node-forge-1.4.3.tgz',
+  integrity: 'sha512-P6wzfh6t70avmV8FrVEAd/36sOPJQ+hkaJVX1Laap9J/77m7M0eyozDvc8SwnDf4P7MP94gwbAAo0rg3YVXT+g==',
   rsaSha256: '6632e195295ce76f6bb9131ee770dcd6cc1ee4ffac7906302208b00faf95a87f',
 };
 // The pristine 1.4.0 lib/rsa.js is kept only as the regression reference that reproduces the original acceptance.
@@ -187,7 +189,7 @@ test('parsed certificate/CSR and actual Expo code-signing verification sinks clo
   assert.equal(current.certificate.verify(development), true);
   const signed = expo.signBufferRSASHA256AndVerify(current.keyPair.privateKey, current.certificate, Buffer.from('legitimate Expo manifest'));
   assert.equal(crypto.verify('sha256', Buffer.from('legitimate Expo manifest'), pair.publicKey, Buffer.from(signed, 'base64')), true);
-  // 1.4.2 restores Buffer input to pem.decode, which certificate PEM tooling may pass.
+  // Since 1.4.2, pem.decode accepts Buffer input, which certificate PEM tooling may pass.
   const pem = expo.convertCertificateToCertificatePEM(current.certificate);
   assert.deepEqual(forge.pem.decode(Buffer.from(pem)).map(message => message.type), ['CERTIFICATE']);
 });

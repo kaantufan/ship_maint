@@ -14,6 +14,8 @@ test('generated pricing and legal output stays inside transfer budgets with no r
   assert.ok(result.cssBrotli <= BUDGET.cssBrotli);
   assert.ok(result.jsBrotli <= BUDGET.jsBrotli);
   assert.ok(result.firstViewportRaw <= BUDGET.firstViewportRaw);
+  assert.ok(result.heroImageRaw > 0 && result.heroImageRaw <= BUDGET.heroImageRaw, 'the hero gate must measure the shipped eager image, not nothing');
+  assert.ok(result.heroImages.length > 0);
   assert.equal(result.status, 'GO');
   assert.deepEqual(result.holds, []);
 });

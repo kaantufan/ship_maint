@@ -408,7 +408,8 @@ export default function CertificateCreate() {
                   <button
                     type="button"
                     onClick={clearFile}
-                    className="p-1 rounded hover:bg-n-border/50 text-n-muted"
+                    aria-label={i18t('common.remove')}
+                    className="p-3 -m-2 rounded hover:bg-n-border/50 text-n-muted"
                   >
                     <X size={14} />
                   </button>

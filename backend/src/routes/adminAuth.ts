@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import { Router, Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
-import { AdminAuthLevel, Prisma } from '@prisma/client';
+import { AdminAuthLevel, AdminRole, Prisma } from '@prisma/client';
 import { body, validationResult } from 'express-validator';
 import QRCode from 'qrcode';
 import { config } from '../config';
@@ -193,6 +193,44 @@ function requestIp(req: Request): string {
     return req.ip || req.socket.remoteAddress || 'unknown';
 }
 
+/**
+ * Sign-in steps run before any admin is authenticated on the request, but the
+ * shared audit helpers read the actor from it. Give them an explicit actor
+ * (same Object.create pattern as redactedAuditedStepUp below). Never pass
+ * passwords, codes or tokens in the audit details.
+ */
+function signInActorRequest(
+    req: Request,
+    admin: { id: string; email?: string; role?: AdminRole },
+    session?: { id: string; authLevel: AdminAuthLevel },
+): Request {
+    const actorReq = Object.create(req) as Request;
+    Object.defineProperties(actorReq, {
+        adminUser: { value: { id: admin.id, email: admin.email, role: admin.role } },
+        adminAuthLevel: { value: session?.authLevel },
+        adminSessionId: { value: session?.id },
+    });
+    return actorReq;
+}
+
+/**
+ * Failed sign-ins keep their ordinary 401: the denial already happened, so an
+ * unwritable audit row is logged rather than turned into a different response.
+ * Only called for administrators that exist (the audit row needs their id), so
+ * unknown emails cannot create rows.
+ */
+async function auditSignInFailure(
+    req: Request,
+    admin: { id: string; email?: string; role?: AdminRole },
+    action: string,
+    safePath: string,
+    code: string,
+): Promise<void> {
+    if (!await auditAdminSecurityFailure(signInActorRequest(req, admin), { action, safePath }, code)) {
+        logger.warn('Admin sign-in failure could not be audited', { action, code, requestId: req.requestId });
+    }
+}
+
 function requestUserAgent(req: Request): string | null {
     return typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'].slice(0, 512) : null;
 }
@@ -311,6 +349,7 @@ router.post('/admin/login',
             const passwordAccepted = await adminPasswordMatches(admin, password);
             if (!admin || !passwordAccepted) {
                 await recordAdminLoginFailure(email, ipAddress);
+                if (admin) await auditSignInFailure(req, admin, 'ADMIN_LOGIN_PASSWORD', '/admin/login', 'INVALID_CREDENTIALS');
                 res.status(401).json({ success: false, error: { code: 'INVALID_CREDENTIALS', message: 'Invalid credentials.' } });
                 return;
             }
@@ -340,6 +379,11 @@ router.post('/admin/login',
                             stepUpAt: new Date(),
                         }, tx);
                         await tx.adminUser.update({ where: { id: admin.id }, data: { lastLoginAt: new Date() } });
+                        await auditAdminSecurityMutation(signInActorRequest(req, admin, created.session), {
+                            action: 'ADMIN_LOGIN_TRUSTED_DEVICE',
+                            safePath: '/admin/login',
+                            result: { outcome: 'success' },
+                        }, tx);
                         return { ...trusted, created };
                     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
                     if (trustedLogin.accepted) {
@@ -376,6 +420,12 @@ router.post('/admin/login',
                 ipAddress,
                 stepUpAt: new Date(),
             });
+            // Audited before any credential reaches the client.
+            await auditAdminSecurityMutation(signInActorRequest(req, admin, created.session), {
+                action: 'ADMIN_LOGIN_PASSWORD',
+                safePath: '/admin/login',
+                result: { outcome: 'success' },
+            });
             setSessionCookies(res, created.session.id, created.refreshToken);
             res.json({
                 success: true,
@@ -390,6 +440,10 @@ router.post('/admin/login',
             if (error instanceof AdminAuthAttemptStoreUnavailableError) {
                 logger.warn('Admin password step refused: attempt store unavailable', { requestId: req.requestId });
                 respondAdminAuthUnavailable(res);
+                return;
+            }
+            if (error instanceof AdminAuditPersistenceError) {
+                auditUnavailable(res);
                 return;
             }
             logger.error('Admin password step failed', { error: error instanceof Error ? error.message : 'unknown' });
@@ -475,6 +529,12 @@ router.post('/admin/login/totp',
                         now,
                     })
                     : null;
+                await auditAdminSecurityMutation(signInActorRequest(req, admin, created.session), {
+                    action: 'ADMIN_LOGIN_TOTP',
+                    safePath: '/admin/login/totp',
+                    metadata: { trustedDeviceIssued: Boolean(trusted) },
+                    result: { outcome: 'success' },
+                }, tx);
                 return { admin, created, trusted };
             }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 
@@ -499,10 +559,16 @@ router.post('/admin/login/totp',
                 respondAdminAuthUnavailable(res);
                 return;
             }
+            if (error instanceof AdminAuditPersistenceError) {
+                auditUnavailable(res);
+                return;
+            }
             const failure = error instanceof AdminAuthMutationError
                 ? error
                 : new AdminAuthMutationError(401, 'ADMIN_MFA_CHALLENGE_INVALID', 'Authenticator verification failed.');
             await recordMfaFailureIfApplicable(attempt, failure.code);
+            // The administrator id comes from the signed, verified challenge.
+            if (attempt) await auditSignInFailure(req, { id: attempt.adminId }, 'ADMIN_LOGIN_TOTP', '/admin/login/totp', failure.code);
             logger.warn('Admin authenticator login failed', { code: failure.code, requestId: req.requestId });
             res.status(failure.statusCode).json({ success: false, error: { code: failure.code, message: failure.safeMessage } });
         }
@@ -553,13 +619,20 @@ router.post('/admin/login/recovery/verify',
                     throw new AdminAuthMutationError(401, 'RECOVERY_CODE_REUSED', 'Recovery code is invalid or already used.');
                 }
                 await tx.adminUser.update({ where: { id: admin.id }, data: { lastLoginAt: now } });
-                return createAdminSession({
+                const session = await createAdminSession({
                     adminUserId: admin.id,
                     authLevel: AdminAuthLevel.RECOVERY,
                     userAgent: requestUserAgent(req),
                     ipAddress: requestIp(req),
                     now,
                 }, tx);
+                // Break-glass: a recovery code was spent to obtain this session.
+                await auditAdminSecurityMutation(signInActorRequest(req, admin, session.session), {
+                    action: 'ADMIN_LOGIN_RECOVERY',
+                    safePath: '/admin/login/recovery/verify',
+                    result: { outcome: 'success' },
+                }, tx);
+                return session;
             }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
             setSessionCookies(res, created.session.id, created.refreshToken);
             await bestEffort(clearAdminMfaFailures(admin.id), 'clear-mfa-failures');
@@ -578,10 +651,15 @@ router.post('/admin/login/recovery/verify',
                 respondAdminAuthUnavailable(res);
                 return;
             }
+            if (error instanceof AdminAuditPersistenceError) {
+                auditUnavailable(res);
+                return;
+            }
             const failure = error instanceof AdminAuthMutationError
                 ? error
                 : new AdminAuthMutationError(401, 'RECOVERY_LOGIN_FAILED', 'Recovery verification failed.');
             await recordMfaFailureIfApplicable(attempt, failure.code);
+            if (attempt) await auditSignInFailure(req, { id: attempt.adminId }, 'ADMIN_LOGIN_RECOVERY', '/admin/login/recovery/verify', failure.code);
             logger.warn('Admin challenge recovery failed', { code: failure.code, requestId: req.requestId });
             res.status(failure.statusCode).json({ success: false, error: { code: failure.code, message: failure.safeMessage } });
         }
@@ -612,6 +690,11 @@ router.post('/admin/login/passkey/verify', body('loginId').isUUID(), async (req:
             return;
         }
         const created = await createAdminSession({ adminUserId: admin.id, authLevel: AdminAuthLevel.PASSWORD_WEBAUTHN, userAgent: requestUserAgent(req), ipAddress: requestIp(req), stepUpAt: new Date() });
+        await auditAdminSecurityMutation(signInActorRequest(req, admin, created.session), {
+            action: 'ADMIN_LOGIN_PASSKEY',
+            safePath: '/admin/login/passkey/verify',
+            result: { outcome: 'success' },
+        });
         setSessionCookies(res, created.session.id, created.refreshToken);
         await bestEffort(clearAdminMfaFailures(admin.id), 'clear-mfa-failures');
         res.json({ success: true, data: { accessToken: issueAdminAccessToken(admin, created.session), user: publicAdmin(admin) } });
@@ -657,6 +740,7 @@ router.post('/admin/login/recovery',
             const passwordAccepted = await adminPasswordMatches(admin, password);
             if (!admin || !passwordAccepted) {
                 await recordAdminLoginFailure(email, ipAddress);
+                if (admin) await auditSignInFailure(req, admin, 'ADMIN_LOGIN_RECOVERY', '/admin/login/recovery', 'INVALID_CREDENTIALS');
                 res.status(401).json({ success: false, error: { code: 'INVALID_CREDENTIALS', message: 'Invalid credentials.' } }); return;
             }
             const mfaDecision = await checkAdminMfaAttempt({ adminId: admin.id });
@@ -668,6 +752,7 @@ router.post('/admin/login/recovery',
             if (!candidate) {
                 await recordAdminLoginFailure(email, ipAddress);
                 await bestEffort(recordAdminMfaFailure({ adminId: admin.id }), 'record-mfa-failure');
+                await auditSignInFailure(req, admin, 'ADMIN_LOGIN_RECOVERY', '/admin/login/recovery', 'RECOVERY_CODE_INVALID');
                 res.status(401).json({ success: false, error: { code: 'RECOVERY_CODE_INVALID', message: 'Recovery code is invalid or already used.' } });
                 return;
             }
@@ -675,12 +760,18 @@ router.post('/admin/login/recovery',
             if (consumed.count !== 1) {
                 await recordAdminLoginFailure(email, ipAddress);
                 await bestEffort(recordAdminMfaFailure({ adminId: admin.id }), 'record-mfa-failure');
+                await auditSignInFailure(req, admin, 'ADMIN_LOGIN_RECOVERY', '/admin/login/recovery', 'RECOVERY_CODE_REUSED');
                 res.status(401).json({ success: false, error: { code: 'RECOVERY_CODE_REUSED', message: 'Recovery code is invalid or already used.' } });
                 return;
             }
             await bestEffort(clearAdminLoginFailures(email, ipAddress), 'clear-login-failures');
             await bestEffort(clearAdminMfaFailures(admin.id), 'clear-mfa-failures');
             const created = await createAdminSession({ adminUserId: admin.id, authLevel: AdminAuthLevel.RECOVERY, userAgent: requestUserAgent(req), ipAddress });
+            await auditAdminSecurityMutation(signInActorRequest(req, admin, created.session), {
+                action: 'ADMIN_LOGIN_RECOVERY',
+                safePath: '/admin/login/recovery',
+                result: { outcome: 'success' },
+            });
             setSessionCookies(res, created.session.id, created.refreshToken);
             res.json({ success: true, data: { accessToken: issueAdminAccessToken(admin, created.session), recoveryRestricted: true, user: publicAdmin(admin) } });
         } catch (error) {

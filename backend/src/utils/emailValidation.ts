@@ -1,7 +1,6 @@
-import disposableDomains from '../data/disposableEmailDomains.json';
+import { isDisposableDomain } from './emailDeliverability';
 
 const EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
-const DOMAINS_SET = new Set(disposableDomains.domains);
 
 export interface EmailValidationResult {
   valid: boolean;
@@ -16,7 +15,7 @@ export function validateEmailSyntax(email: string): boolean {
 export function isDisposableEmail(email: string): boolean {
   const domain = email.split('@')[1]?.toLowerCase();
   if (!domain) return false;
-  return DOMAINS_SET.has(domain);
+  return isDisposableDomain(domain);
 }
 
 export async function validateEmailSMTP(email: string): Promise<boolean> {

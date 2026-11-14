@@ -164,11 +164,11 @@ export default function MaterialRequests() {
 
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
                 <div className="inline-flex rounded-btn border border-n-border p-1" role="tablist" aria-label={t('procurement.requestViews', 'Material request views')}>
-                    <button type="button" role="tab" aria-selected={view === 'my-requests'} className={`min-h-11 rounded-btn px-4 text-sm ${view === 'my-requests' ? 'bg-n-accent text-white' : 'text-n-muted hover:bg-n-panel-alt'}`} onClick={() => changeView('my-requests')}>
+                    <button type="button" role="tab" aria-selected={view === 'my-requests'} className={`min-h-11 rounded-btn px-4 text-sm ${view === 'my-requests' ? 'bg-n-accent text-[rgb(var(--n-on-accent))]' : 'text-n-muted hover:bg-n-panel-alt'}`} onClick={() => changeView('my-requests')}>
                         {t('procurement.myRequests', 'My requests')}
                     </button>
                     {canApprove && (
-                        <button type="button" role="tab" aria-selected={view === 'pending-approvals'} className={`min-h-11 rounded-btn px-4 text-sm ${view === 'pending-approvals' ? 'bg-n-accent text-white' : 'text-n-muted hover:bg-n-panel-alt'}`} onClick={() => changeView('pending-approvals')}>
+                        <button type="button" role="tab" aria-selected={view === 'pending-approvals'} className={`min-h-11 rounded-btn px-4 text-sm ${view === 'pending-approvals' ? 'bg-n-accent text-[rgb(var(--n-on-accent))]' : 'text-n-muted hover:bg-n-panel-alt'}`} onClick={() => changeView('pending-approvals')}>
                             {t('procurement.pendingApprovals', 'Pending approvals')}
                         </button>
                     )}

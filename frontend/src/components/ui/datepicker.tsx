@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { useTranslation } from 'react-i18next';
 import { cn } from '../../lib/utils';
 import { CaretLeft as ChevronLeft, CaretRight as ChevronRight } from '@phosphor-icons/react';
 
@@ -54,6 +55,7 @@ export const DatePickerCalendar = React.forwardRef<HTMLDivElement, DatePickerCal
         if (!context) throw new Error('DatePickerCalendar must be used within DatePicker');
 
         const { month, setMonth, selected, onSelect } = context;
+        const { t } = useTranslation();
 
         // Calendar logic
         const daysInMonth = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate();
@@ -111,9 +113,11 @@ export const DatePickerCalendar = React.forwardRef<HTMLDivElement, DatePickerCal
                 {/* Header */}
                 <div className="flex items-center justify-between mb-4">
                     <button
+                        type="button"
                         onClick={prevMonth}
+                        aria-label={t('common.previousMonth')}
                         className={cn(
-                            'p-1.5 rounded-lg',
+                            'p-3 -m-1.5 rounded-lg',
                             'text-[rgb(var(--n-muted))]',
                             'hover:text-[rgb(var(--n-text-0))] hover:bg-[rgb(var(--n-panel-alt))]',
                             'transition-colors'
@@ -125,9 +129,11 @@ export const DatePickerCalendar = React.forwardRef<HTMLDivElement, DatePickerCal
                         {monthNames[month.getMonth()]} {month.getFullYear()}
                     </span>
                     <button
+                        type="button"
                         onClick={nextMonth}
+                        aria-label={t('common.nextMonth')}
                         className={cn(
-                            'p-1.5 rounded-lg',
+                            'p-3 -m-1.5 rounded-lg',
                             'text-[rgb(var(--n-muted))]',
                             'hover:text-[rgb(var(--n-text-0))] hover:bg-[rgb(var(--n-panel-alt))]',
                             'transition-colors'
@@ -163,13 +169,16 @@ export const DatePickerCalendar = React.forwardRef<HTMLDivElement, DatePickerCal
                         return (
                             <button
                                 key={day}
+                                type="button"
+                                aria-label={currentDate.toLocaleDateString()}
+                                aria-pressed={!!isSelected}
                                 onClick={() => onSelect(currentDate)}
                                 className={cn(
                                     'aspect-square flex items-center justify-center',
                                     'text-sm rounded-lg',
                                     'transition-colors',
                                     isSelected
-                                        ? 'bg-[rgb(var(--n-accent))] text-white font-semibold'
+                                        ? 'bg-[rgb(var(--n-accent))] text-[rgb(var(--n-on-accent))] font-semibold'
                                         : today
                                             ? 'text-[rgb(var(--n-accent))] font-semibold bg-[rgb(var(--n-accent))]/10'
                                             : 'text-[rgb(var(--n-text-0))] hover:bg-[rgb(var(--n-panel-alt))]'

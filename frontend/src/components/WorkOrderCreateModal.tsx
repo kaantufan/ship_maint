@@ -1,4 +1,4 @@
-import { memo, useEffect, useState } from 'react';
+import { memo, useEffect, useId, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Plus, Warning as AlertTriangle, XCircle } from '@phosphor-icons/react';
@@ -75,6 +75,8 @@ function WorkOrderCreateModal({
     const { t: i18t } = useTranslation();
     const t = useTerminology();
     const queryClient = useQueryClient();
+    const uid = useId();
+    const fid = (name: string) => `${uid}-${name}`;
 
     const buildInitialForm = (): CreateForm => ({
         title: '', description: '', type: 'PLANNED', priority: 'MEDIUM',
@@ -290,9 +292,11 @@ function WorkOrderCreateModal({
             <div className="space-y-4 max-h-[70vh] overflow-y-auto pr-1">
                 {/* Title */}
                 <div>
-                    <label className="label">{i18t('workOrders.workOrderTitle')} *</label>
+                    <label className="label" htmlFor={fid('title')}>{i18t('workOrders.workOrderTitle')} <span aria-hidden="true">*</span></label>
                     <input
+                        id={fid('title')}
                         type="text"
+                        required
                         value={form.title}
                         onChange={(e) => setForm({ ...form, title: e.target.value })}
                         className="input w-full"
@@ -303,16 +307,16 @@ function WorkOrderCreateModal({
                 {/* Type + Priority */}
                 <div className="grid grid-cols-2 gap-3">
                     <div>
-                        <label className="label">{i18t('workOrders.type')}</label>
-                        <select value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value })} className="input w-full">
+                        <label className="label" htmlFor={fid('type')}>{i18t('workOrders.type')}</label>
+                        <select id={fid('type')} value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value })} className="input w-full">
                             {Object.entries(TYPE_KEYS).map(([k, v]) => (
                                 <option key={k} value={k}>{i18t(v.key)}</option>
                             ))}
                         </select>
                     </div>
                     <div>
-                        <label className="label">{i18t('workOrders.priority')}</label>
-                        <select value={form.priority} onChange={(e) => setForm({ ...form, priority: e.target.value })} className="input w-full">
+                        <label className="label" htmlFor={fid('priority')}>{i18t('workOrders.priority')}</label>
+                        <select id={fid('priority')} value={form.priority} onChange={(e) => setForm({ ...form, priority: e.target.value })} className="input w-full">
                             {Object.entries(PRIORITY_KEYS).map(([k, key]) => (
                                 <option key={k} value={k}>{i18t(key)}</option>
                             ))}
@@ -322,8 +326,9 @@ function WorkOrderCreateModal({
 
                 {/* Description */}
                 <div>
-                    <label className="label">{i18t('common.description')}</label>
+                    <label className="label" htmlFor={fid('description')}>{i18t('common.description')}</label>
                     <textarea
+                        id={fid('description')}
                         value={form.description}
                         onChange={(e) => setForm({ ...form, description: e.target.value })}
                         className="input w-full"
@@ -349,9 +354,10 @@ function WorkOrderCreateModal({
                 {/* Facility -> System -> Part cascade */}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
-                        <label className="label" htmlFor="work-order-facility">{t.facility} *</label>
+                        <label className="label" htmlFor="work-order-facility">{t.facility} <span aria-hidden="true">*</span></label>
                         <select
                             id="work-order-facility"
+                            required
                             value={form.facilityId}
                             onChange={(e) => {
                                 setForm({ ...form, facilityId: e.target.value, systemId: '', partId: '', assignedToId: '' });
@@ -435,16 +441,16 @@ function WorkOrderCreateModal({
                 {/* Dates + Hours */}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
-                        <label className="label">{i18t('workOrders.scheduledDate')}</label>
-                        <input type="date" value={form.scheduledDate} onChange={(e) => setForm({ ...form, scheduledDate: e.target.value })} className="input w-full" />
+                        <label className="label" htmlFor={fid('scheduled')}>{i18t('workOrders.scheduledDate')}</label>
+                        <input id={fid('scheduled')} type="date" value={form.scheduledDate} onChange={(e) => setForm({ ...form, scheduledDate: e.target.value })} className="input w-full" />
                     </div>
                     <div>
-                        <label className="label">{i18t('workOrders.dueDate')}</label>
-                        <input type="date" value={form.dueDate} onChange={(e) => setForm({ ...form, dueDate: e.target.value })} className="input w-full" />
+                        <label className="label" htmlFor={fid('due')}>{i18t('workOrders.dueDate')}</label>
+                        <input id={fid('due')} type="date" value={form.dueDate} onChange={(e) => setForm({ ...form, dueDate: e.target.value })} className="input w-full" />
                     </div>
                     <div>
-                        <label className="label">{i18t('workOrders.estimatedDuration')}</label>
-                        <input type="number" step="0.5" min="0" value={form.estimatedHours} onChange={(e) => setForm({ ...form, estimatedHours: e.target.value })} className="input w-full" />
+                        <label className="label" htmlFor={fid('estimated')}>{i18t('workOrders.estimatedDuration')}</label>
+                        <input id={fid('estimated')} type="number" inputMode="decimal" step="0.5" min="0" value={form.estimatedHours} onChange={(e) => setForm({ ...form, estimatedHours: e.target.value })} className="input w-full" />
                     </div>
                 </div>
 
@@ -507,16 +513,17 @@ function WorkOrderCreateModal({
 
                 {/* Checklist */}
                 <div>
-                    <label className="label">{i18t('workOrders.checklist')}</label>
+                    <label className="label" htmlFor={fid('step')}>{i18t('workOrders.checklist')}</label>
                     <div className="space-y-2">
                         {form.checklist.map((item, idx) => (
                             <div key={idx} className="flex items-center gap-2">
                                 <span className="text-xs text-n-muted w-5">{idx + 1}.</span>
                                 <span className="text-sm text-n-text-sub flex-1">{item}</span>
                                 <button
+                                    type="button"
                                     onClick={() => setForm({ ...form, checklist: form.checklist.filter((_, i) => i !== idx) })}
-                                    className="text-n-crit/60 hover:text-n-crit text-xs transition-colors duration-200 ease-maritime"
-                                    aria-label={i18t('common.delete')}
+                                    className="p-3 -m-3 text-n-crit/60 hover:text-n-crit text-xs transition-colors duration-200 ease-maritime"
+                                    aria-label={i18t('workOrders.deleteChecklistStep', { step: item })}
                                 >
                                     <XCircle size={14} />
                                 </button>
@@ -524,6 +531,7 @@ function WorkOrderCreateModal({
                         ))}
                         <div className="flex gap-2">
                             <input
+                                id={fid('step')}
                                 type="text"
                                 value={newChecklistItem}
                                 onChange={(e) => setNewChecklistItem(e.target.value)}
@@ -537,6 +545,7 @@ function WorkOrderCreateModal({
                                 placeholder={i18t('workOrders.addNewStep')}
                             />
                             <button
+                                type="button"
                                 onClick={() => {
                                     if (newChecklistItem.trim()) {
                                         setForm({ ...form, checklist: [...form.checklist, newChecklistItem.trim()] });
@@ -554,8 +563,9 @@ function WorkOrderCreateModal({
 
                 {/* Notes */}
                 <div>
-                    <label className="label">{i18t('common.notes')}</label>
+                    <label className="label" htmlFor={fid('notes')}>{i18t('common.notes')}</label>
                     <textarea
+                        id={fid('notes')}
                         value={form.notes}
                         onChange={(e) => setForm({ ...form, notes: e.target.value })}
                         className="input w-full"
@@ -565,11 +575,16 @@ function WorkOrderCreateModal({
                 </div>
             </div>
 
-            <div className="flex justify-end gap-3 mt-6 pt-4 border-t border-n-border">
-                <button onClick={onClose} className="btn-secondary">{i18t('common.cancel')}</button>
+            <div className="flex flex-wrap items-center justify-end gap-3 mt-6 pt-4 border-t border-n-border">
+                {(!form.title.trim() || !form.facilityId) && (
+                    <p id={fid('required-hint')} className="me-auto text-xs text-n-muted">{i18t('workOrders.requiredFieldsHint')}</p>
+                )}
+                <button type="button" onClick={onClose} className="btn-secondary">{i18t('common.cancel')}</button>
                 <button
+                    type="button"
                     onClick={handleCreate}
                     disabled={submitting || cascadeSubmissionBlocked || !form.title.trim() || !form.facilityId}
+                    aria-describedby={!form.title.trim() || !form.facilityId ? fid('required-hint') : undefined}
                     className="btn-primary"
                 >
                     {submitting ? i18t('workOrders.creating') : i18t('common.create')}

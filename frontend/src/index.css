@@ -62,9 +62,17 @@
     --n-warn: 146 64 14;
     /* #92400E — light warning chips üzerinde WCAG AA */
     --n-crit: 220 38 38;
+    --n-crit-text: 185 28 28; /* #B91C1C — crit as small text on its own tint: 5.54:1 (#DC2626 = 4.13) */
     --n-ok: 15 157 110;
     --n-ok-strong: 4 120 87;
     /* #047857 — AA text on the soft success tint */
+
+    /* On-colour text for solid accent/ok/crit/warn fills (WCAG 1.4.3, A11Y-04).
+       Light: white. Light ratios: accent 7.75, ok-strong 5.48, crit 4.83, warn 7.09. */
+    --n-on-accent: 255 255 255;
+    --n-on-ok: 255 255 255;
+    --n-on-crit: 255 255 255;
+    --n-on-warn: 255 255 255;
 
     --color-brand-50: 236 254 255;
     --color-brand-100: 207 250 254;
@@ -149,9 +157,16 @@
     /* #FACC15 - Yellow 400 */
     --n-crit: 251 113 133;
     /* #FB7185 - Rose 400 */
+    --n-crit-text: 251 113 133;
     --n-ok: 52 211 153;
     /* #34D399 - Emerald 400 */
     --n-ok-strong: 52 211 153;
+
+    /* Dark: ink #04222B on the bright fills. Ratios: accent 9.16, ok 8.61, crit 6.15, warn 10.81. */
+    --n-on-accent: 4 34 43;
+    --n-on-ok: 4 34 43;
+    --n-on-crit: 4 34 43;
+    --n-on-warn: 4 34 43;
 
     --color-brand-950: 207 250 254;
     --color-brand-900: 165 243 252;
@@ -324,6 +339,13 @@ select option {
    BASE LAYER
    ============================================ */
 @layer base {
+    /* A11Y-06: one visible keyboard-focus indicator (accent, 2px, offset) for every focusable element.
+       Components that deliberately suppress it via focus-visible:outline-none must draw their own full-strength ring. */
+    :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+        outline: 2px solid rgb(var(--n-accent));
+        outline-offset: 2px;
+    }
+
 
     h1,
     h2,
@@ -355,7 +377,7 @@ select option {
 
     /* ── Focus Ring — Steel-blue ── */
     .focus-ring {
-        @apply focus:outline-none focus:ring-2 focus:ring-n-accent/25 focus:ring-offset-1;
+        @apply focus:outline-none focus:ring-2 focus:ring-n-accent focus:ring-offset-1;
     }
 
     :is(.dark .focus-ring) {
@@ -516,12 +538,12 @@ select option {
 
     .btn-danger {
         @apply btn;
-        background-color: rgb(var(--n-crit) / 0.9);
-        color: #FAEAEA;
+        background-color: rgb(var(--n-crit));
+        color: rgb(var(--n-on-crit));
     }
 
     .btn-danger:hover:not(:disabled) {
-        background-color: rgb(var(--n-crit));
+        filter: brightness(0.92);
     }
 
     .btn-ghost {
@@ -536,12 +558,68 @@ select option {
 
     .btn-success {
         @apply btn;
-        background-color: rgb(var(--n-ok));
-        color: #E6FAEF;
+        /* ok-strong: same green family; reaches AA with white text in light (5.48), equals --n-ok in dark */
+        background-color: rgb(var(--n-ok-strong));
+        color: rgb(var(--n-on-ok));
     }
 
     .btn-success:hover:not(:disabled) {
-        background-color: rgb(var(--n-ok) / 0.9);
+        filter: brightness(0.92);
+    }
+
+    /* UX-12: used across admin + onboarding/reports but previously undefined. */
+    .btn-outline {
+        @apply btn;
+        background-color: transparent;
+        color: rgb(var(--n-text-1));
+        border-color: rgb(var(--n-border));
+    }
+
+    .btn-outline:hover:not(:disabled) {
+        background-color: rgb(var(--n-panel-alt));
+        border-color: rgb(var(--n-accent) / 0.4);
+    }
+
+    .btn-sm {
+        min-height: 2.5rem;
+        padding: 0.375rem 0.75rem;
+        font-size: 0.8125rem;
+    }
+
+    @media (pointer: coarse) {
+        .btn-sm {
+            min-height: 2.75rem;
+        }
+    }
+
+    /* Layout and touch-target size are real rules; colour, background, border and radius sit
+       in :where() (zero specificity) so utilities on the same element (text-n-crit, bg-*, rounded-*)
+       still win -- this class is defined after the utilities in the output. */
+    .icon-button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 2.75rem;
+        min-height: 2.75rem;
+        cursor: pointer;
+        transition: background-color 120ms ease, color 120ms ease;
+    }
+
+    :where(.icon-button) {
+        border-radius: var(--n-radius-btn);
+        border: 1px solid transparent;
+        background-color: transparent;
+        color: rgb(var(--n-muted));
+    }
+
+    :where(.icon-button:hover:not(:disabled)) {
+        background-color: rgb(var(--n-panel-alt));
+        color: rgb(var(--n-text-0));
+    }
+
+    .icon-button:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
     }
 
     /* ── Form Elements — v7.5 C dili: içe gömük dokunsal alanlar ── */
@@ -568,8 +646,9 @@ select option {
 
     .input:focus {
         outline: none;
-        border-color: rgb(var(--n-accent) / 0.5);
-        box-shadow: var(--n-inset), 0 0 0 3px rgb(var(--n-accent) / 0.13);
+        /* A11Y-06: solid accent border (>= 3:1 vs the field fill) instead of a 50% alpha border */
+        border-color: rgb(var(--n-accent));
+        box-shadow: var(--n-inset), 0 0 0 3px rgb(var(--n-accent) / 0.25);
     }
 
     .select {
@@ -767,8 +846,10 @@ select option {
    DATA TABLE — Premium, Borderless
    ============================================ */
 /* v7.5 Nordic A-language: 8px card, 1px kontur, mono uppercase heads,
-   accent-soft row hover (pilot .tablecard). */
-.table-glass {
+   accent-soft row hover (pilot .tablecard).
+   .table-card is the same surface for the admin tables (UX-12: the class was used but never defined). */
+.table-glass,
+.table-card {
     background-color: rgb(var(--n-panel));
     border: 1px solid rgb(var(--n-border));
     border-radius: var(--n-radius-card);
@@ -802,6 +883,38 @@ select option {
 }
 
 .table-glass tbody td {
+    padding: 0.75rem 0.9rem;
+    font-size: 0.8125rem;
+}
+
+/* .table-card: same look, but descendant rules have zero specificity (:where) so utilities on
+   cells (px-5 py-10 on empty rows, text-right, text-xs) are not overridden. */
+:where(.table-card) thead {
+    background-color: rgb(var(--n-bg-0));
+}
+
+:where(.table-card) thead th {
+    padding: 0.7rem 0.9rem;
+    text-align: start;
+    font-family: var(--mono);
+    font-size: 0.6rem;
+    font-weight: 600;
+    color: rgb(var(--n-muted));
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+    border-bottom: 1px solid rgb(var(--n-border));
+}
+
+:where(.table-card) tbody tr {
+    border-top: 1px solid rgb(var(--n-border));
+    transition: background-color 120ms ease-out;
+}
+
+:where(.table-card) tbody tr:hover {
+    background-color: rgb(var(--n-accent) / 0.09);
+}
+
+:where(.table-card) tbody td {
     padding: 0.75rem 0.9rem;
     font-size: 0.8125rem;
 }
@@ -1082,8 +1195,13 @@ select option {
     --n-accent-light: 8 145 178;
     --n-warn: 146 64 14;
     --n-crit: 220 38 38;
+    --n-crit-text: 185 28 28; /* #B91C1C — crit as small text on its own tint: 5.54:1 (#DC2626 = 4.13) */
     --n-ok: 15 157 110;
     --n-ok-strong: 4 120 87;
+    --n-on-accent: 255 255 255;
+    --n-on-ok: 255 255 255;
+    --n-on-crit: 255 255 255;
+    --n-on-warn: 255 255 255;
     --n-inset: inset 0 2px 5px rgba(20, 36, 56, 0.10);
     --n-stroke-soft: rgba(20, 36, 56, 0.12);
     --n-shadow-panel: none;

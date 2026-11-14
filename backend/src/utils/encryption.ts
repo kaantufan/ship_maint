@@ -19,6 +19,8 @@ import logger from '../config/logger';
  * new writes are then encrypted while old plaintext rows still work until rotated.
  */
 const PREFIX = 'enc:v1:';
+const IV_BYTES = 12;
+const AUTH_TAG_BYTES = 16;
 let warnedMissingKey = false;
 
 function getKey(): Buffer | null {
@@ -41,8 +43,8 @@ export function encryptSecret(plain: string): string {
         }
         return plain;
     }
-    const iv = crypto.randomBytes(12);
-    const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+    const iv = crypto.randomBytes(IV_BYTES);
+    const cipher = crypto.createCipheriv('aes-256-gcm', key, iv, { authTagLength: AUTH_TAG_BYTES });
     const ct = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
     const tag = cipher.getAuthTag();
     return `${PREFIX}${iv.toString('base64')}:${tag.toString('base64')}:${ct.toString('base64')}`;
@@ -55,10 +57,13 @@ export function decryptSecret(stored: string): string {
         throw new Error('SECRET_ENCRYPTION_KEY is not set but an encrypted secret was found');
     }
     const parts = stored.split(':'); // ['enc','v1', iv, tag, ct]
+    if (parts.length !== 5) throw new Error('Invalid encrypted secret format');
     const iv = Buffer.from(parts[2], 'base64');
     const tag = Buffer.from(parts[3], 'base64');
     const ct = Buffer.from(parts[4], 'base64');
-    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+    // Pin both lengths: GCM would otherwise accept any tag of 4-16 bytes.
+    if (iv.length !== IV_BYTES || tag.length !== AUTH_TAG_BYTES) throw new Error('Invalid encrypted secret format');
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv, { authTagLength: AUTH_TAG_BYTES });
     decipher.setAuthTag(tag);
     return Buffer.concat([decipher.update(ct), decipher.final()]).toString('utf8');
 }

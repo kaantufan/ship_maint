@@ -313,7 +313,7 @@ export function ConfirmSheet({
                         'transition-colors',
                         destructive
                             ? 'bg-[rgb(var(--n-crit))] text-white hover:bg-[rgb(var(--n-crit))]/90'
-                            : 'bg-[rgb(var(--n-accent))] text-white hover:bg-[rgb(var(--n-accent))]/90'
+                            : 'bg-[rgb(var(--n-accent))] text-[rgb(var(--n-on-accent))] hover:bg-[rgb(var(--n-accent))]/90'
                     )}
                 >
                     {confirmLabel}

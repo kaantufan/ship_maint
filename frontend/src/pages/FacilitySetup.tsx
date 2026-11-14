@@ -144,9 +144,9 @@ export default function FacilitySetup() {
               className={cn(
                 'w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold flex-shrink-0 transition-colors',
                 i < step
-                  ? 'bg-n-ok text-white'
+                  ? 'bg-[rgb(var(--n-ok-strong))] text-[rgb(var(--n-on-ok))]'
                   : i === step
-                    ? 'bg-n-accent text-white'
+                    ? 'bg-n-accent text-[rgb(var(--n-on-accent))]'
                     : 'bg-n-panel-alt text-n-muted border border-n-border'
               )}
             >

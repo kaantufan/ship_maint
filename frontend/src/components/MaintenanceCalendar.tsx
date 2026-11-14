@@ -121,8 +121,10 @@ export default function MaintenanceCalendar({ upcoming, overdue }: Props) {
                 </div>
                 <div className="flex items-center justify-between">
                     <button
+                        type="button"
                         onClick={() => setCurrentMonth(subMonths(currentMonth, 1))}
-                        className="p-1.5 hover:bg-n-panel-alt rounded-lg transition-colors text-n-muted hover:text-n-text"
+                        aria-label={t('common.previousMonth')}
+                        className="p-3 -m-1.5 hover:bg-n-panel-alt rounded-lg transition-colors text-n-muted hover:text-n-text"
                     >
                         <ChevronLeft className="w-4 h-4" />
                     </button>
@@ -143,8 +145,10 @@ export default function MaintenanceCalendar({ upcoming, overdue }: Props) {
                         </select>
                     </div>
                     <button
+                        type="button"
                         onClick={() => setCurrentMonth(addMonths(currentMonth, 1))}
-                        className="p-1.5 hover:bg-n-panel-alt rounded-lg transition-colors text-n-muted hover:text-n-text"
+                        aria-label={t('common.nextMonth')}
+                        className="p-3 -m-1.5 hover:bg-n-panel-alt rounded-lg transition-colors text-n-muted hover:text-n-text"
                     >
                         <ChevronRight className="w-4 h-4" />
                     </button>

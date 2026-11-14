@@ -1,6 +1,7 @@
 import { WarningCircle } from '@phosphor-icons/react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
+import { createSupportMailto } from '../config/contact';
 import { planNameKey } from '../config/subscriptionOffers';
 import { useSubscription } from '../hooks/useSubscription';
 import { formatDateTime, formatFileSize, formatNumber } from '../lib/format';
@@ -52,7 +53,9 @@ export default function Subscription() {
         );
     }
 
-    const expiryDate = summary.trialEndsAt || summary.currentPeriodEnd || summary.readOnlyEndsAt || summary.endedAt;
+    // The Free plan never expires and has no trial clock, so it gets no expiry wording at all.
+    const isFree = summary.planCode === 'free';
+    const expiryDate = isFree ? null : summary.trialEndsAt || summary.currentPeriodEnd || summary.readOnlyEndsAt || summary.endedAt;
     const storageUsage = Number(usage.usage.protectedStorageBytes);
     const storageLimit = Number(usage.limits.maxStorageBytes);
     const cards: UsageCardProps[] = [
@@ -92,8 +95,8 @@ export default function Subscription() {
                     <p className="mt-1 text-lg font-semibold text-n-text">{t(`subscription.state.${summary.status}`)}</p>
                 </div>
                 <div>
-                    <p className="text-xs font-medium uppercase tracking-wide text-n-muted">{t('subscription.expiry')}</p>
-                    <p className="mt-1 text-lg font-semibold text-n-text">{expiryDate ? formatDateTime(expiryDate) : t('subscription.notScheduled')}</p>
+                    <p className="text-xs font-medium uppercase tracking-wide text-n-muted">{t(isFree ? 'subscription.accessPeriod' : 'subscription.expiry')}</p>
+                    <p className="mt-1 text-lg font-semibold text-n-text">{isFree ? t('subscription.noTimeLimit') : expiryDate ? formatDateTime(expiryDate) : t('subscription.notScheduled')}</p>
                 </div>
             </div>
 
@@ -112,6 +115,12 @@ export default function Subscription() {
                 <div>
                     <h2 className="font-semibold text-n-text">{t('subscription.needMore')}</h2>
                     <p className="mt-1 text-sm text-n-muted">{t('subscription.contactOnly')}</p>
+                    {isFree && (
+                        <p className="mt-2 text-sm text-n-text-sub">
+                            {t('subscription.freeMoreSeats')}{' '}
+                            <a href={createSupportMailto(t('subscription.freeMoreSeatsSubject'))} className="font-medium text-n-accent hover:underline">{t('subscription.freeContact')}</a>
+                        </p>
+                    )}
                 </div>
                 <Link to="/settings/subscription/unavailable" className="btn-secondary inline-flex min-h-11 items-center">{t('subscription.manageAction')}</Link>
             </div>

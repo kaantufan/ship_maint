@@ -1,8 +1,9 @@
+import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 
 const PUBLIC_ROUTES = [
-  '/tr/', '/tr/urun/', '/tr/cozumler/', '/tr/fiyatlandirma/', '/tr/kaynaklar/', '/tr/hakkimizda/', '/tr/iletisim/',
-  '/en/', '/en/product/', '/en/solutions/', '/en/pricing/', '/en/resources/', '/en/about/', '/en/contact/',
+  '/tr/', '/tr/urun/', '/tr/cozumler/', '/tr/fiyatlandirma/', '/tr/kaynaklar/', '/tr/hakkimizda/', '/tr/iletisim/', '/tr/mobil/',
+  '/en/', '/en/product/', '/en/solutions/', '/en/pricing/', '/en/resources/', '/en/about/', '/en/contact/', '/en/mobile/',
 ] as const;
 
 test('gateways retain named 44px locale controls and visible keyboard focus', async ({ browser }) => {
@@ -71,4 +72,34 @@ test('locale controls point directly to the canonical counterpart without storag
   await expect(page.locator('footer .lang-switch a[href="/en/product/"]')).toBeVisible();
   const storage = await page.evaluate(() => ({ local: localStorage.length, session: sessionStorage.length }));
   expect(storage).toEqual({ local: 0, session: 0 });
+});
+
+test('axe finds no WCAG 2 A/AA violations on any public route', async ({ page }) => {
+  test.setTimeout(120_000);
+  // Reduced motion shows every revealed state at once, so colours are measured in their settled form.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  for (const route of PUBLIC_ROUTES) {
+    await page.goto(route, { waitUntil: 'networkidle' });
+    // .no-bg is the aria-hidden ghost sector number: decoration with no information, exempt from 1.4.3.
+    const result = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).exclude('.no-bg').analyze();
+    expect(result.violations.map((violation) => `${violation.id}: ${violation.nodes.map((node) => node.target.join(' ')).slice(0, 3).join(', ')}`), route).toEqual([]);
+  }
+});
+
+test('the primary call to action keeps AA contrast, resting and hovered', async ({ page }) => {
+  const channel = (value: number) => { const c = value / 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+  const luminance = (rgb: number[]) => 0.2126 * channel(rgb[0]) + 0.7152 * channel(rgb[1]) + 0.0722 * channel(rgb[2]);
+  const parse = (css: string) => (css.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number);
+  const ratio = (a: number[], b: number[]) => { const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05); };
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/en/', { waitUntil: 'networkidle' });
+  const button = page.locator('main .hero a.btn-accent').first();
+  await expect(button).toBeVisible();
+  const read = async () => button.evaluate((node) => ({ color: getComputedStyle(node).color, background: getComputedStyle(node).backgroundColor }));
+  const resting = await read();
+  expect(ratio(parse(resting.color), parse(resting.background))).toBeGreaterThanOrEqual(4.5);
+  await button.hover();
+  await page.waitForTimeout(500);
+  const hovered = await read();
+  expect(ratio(parse(hovered.color), parse(hovered.background))).toBeGreaterThanOrEqual(4.5);
 });

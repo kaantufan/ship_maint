@@ -851,6 +851,15 @@ const seed = read('backend/prisma/seed.ts');
 const ownerSeed = seed.slice(seed.indexOf('// GOD USER'), seed.indexOf('Demo Users:'));
 requireMatch(ownerSeed.includes('SEED_PLATFORM_OWNER_PASSWORD'), 'Platform-owner seed password must come from an explicit environment variable');
 requireMatch(!/bcrypt\.hash\(\s*['"]/.test(ownerSeed), 'Platform-owner seed must not contain a hardcoded password');
+// The seed creates accounts with well-known literal passwords: it must refuse
+// to run in production before it touches the database.
+const seedPreamble = seed.slice(0, seed.indexOf('async function main'));
+requireMatch(
+  /process\.env\.NODE_ENV\s*===\s*['"]production['"]/.test(seedPreamble) &&
+    /process\.exit\(\s*1\s*\)/.test(seedPreamble) &&
+    !/new PrismaClient\(\)/.test(seedPreamble.split(/process\.exit\(\s*1\s*\)/)[0]),
+  'Development seed must refuse to run when NODE_ENV=production, before any database client is created',
+);
 
 const monitor = read('scripts/monitor.sh');
 requireMatch(/"status".*"ok"/.test(monitor), 'Health monitor must validate the API JSON body, not only HTTP 200');
@@ -890,6 +899,66 @@ requireMatch(landingMetaMatcher.includes('/.well-known/security.txt'), 'Landing 
 const workerHandlerBlocks = [...caddy.matchAll(/@sw path \/sw\.js \/sw-network-only-v\*\.js \/workbox-\*\.js \/registerSW\.js[\s\S]*?handle @sw \{([\s\S]*?)\n\s*\}/g)].map((match) => match[1]);
 requireMatch(workerHandlerBlocks.length === 3, 'Every app, wildcard, and custom-domain block must match versioned service workers');
 requireMatch(workerHandlerBlocks.every((block) => block.includes('header Cache-Control "no-store, no-cache, must-revalidate, max-age=0"') && block.includes('header CDN-Cache-Control "no-store"')), 'Every service-worker handler must disable browser and CDN storage');
+
+// Pilot Android download (owner-approved 2026-11-14): a single APK-only route fed by a read-only
+// bind mount, served as an attachment, with no listing and no cacheable error.
+{
+  const landing = landingBlockForAssets();
+  const blockBody = (source, header) => source.match(new RegExp(`^([ \\t]*)${header} \\{([\\s\\S]*?)^\\1\\}`, 'm'))?.[2] ?? null;
+  const apkMatcher = (landing.match(/^[ \t]*@android_apk \{([^}]*)\}/m)?.[1] ?? '').split('\n').map((line) => line.trim()).filter(Boolean);
+  const apkHandle = blockBody(landing, 'handle @android_apk');
+  const presentHandle = apkHandle === null ? null : blockBody(apkHandle, 'handle @android_apk_present');
+  const missingHandle = apkHandle === null ? null : blockBody(apkHandle, 'handle');
+  const otherHandle = blockBody(landing, 'handle @downloads_other');
+  requireMatch(
+    sameLines(apkMatcher, ['method GET HEAD', 'path /downloads/android/*.apk']) &&
+      (landing.match(/^[ \t]*@android_apk \{/gm) || []).length === 1,
+    'The download route must match only GET/HEAD of /downloads/android/*.apk',
+  );
+  requireMatch(
+    apkHandle !== null && /^[ \t]*uri strip_prefix \/downloads[ \t]*$/m.test(apkHandle) &&
+      /^[ \t]*root \* \/srv\/downloads[ \t]*$/m.test(apkHandle) &&
+      /^[ \t]*@android_apk_present file[ \t]*$/m.test(apkHandle) &&
+      !/Content-Security-Policy/i.test(apkHandle),
+    'The download route must serve from the dedicated /srv/downloads root, only for files that exist, without touching the CSP',
+  );
+  requireMatch(
+    presentHandle !== null &&
+      presentHandle.includes('header Content-Type "application/vnd.android.package-archive"') &&
+      presentHandle.includes('header Content-Disposition "attachment"') &&
+      presentHandle.includes('header X-Content-Type-Options "nosniff"') &&
+      presentHandle.includes('header Cache-Control "public, max-age=86400"') &&
+      /^[ \t]*file_server[ \t]*$/m.test(presentHandle) &&
+      !/browse|try_files|index\.html/.test(presentHandle),
+    'The APK must be an attachment with its Android MIME type, nosniff and a one-day cache, and never a directory listing',
+  );
+  requireMatch(
+    uncacheable404(missingHandle) && uncacheable404(otherHandle) &&
+      /^[ \t]*@downloads_other path \/downloads \/downloads\/\*[ \t]*$/m.test(landing),
+    'A missing APK and every other /downloads path must be an uncacheable 404',
+  );
+  requireMatch(
+    !/\bbrowse\b/.test(landing) &&
+      landing.indexOf('handle @android_apk {') > landing.indexOf('handle @landing_assets_missing {') &&
+      landing.indexOf('handle @downloads_other {') > landing.indexOf('handle @android_apk {') &&
+      landing.indexOf('handle @downloads_other {') < landing.indexOf('handle @landing_html {'),
+    'The download handlers must follow the landing asset handlers, precede the HTML handler, and never enable browse',
+  );
+  const frontendBlock = productionCompose.slice(productionCompose.indexOf('  frontend:')).split(/\n\S/)[0];
+  requireMatch(
+    (frontendBlock.match(/^\s+- \.\/downloads:\/srv\/downloads:ro\s*$/gm) || []).length === 1 &&
+      (productionCompose.match(/\/srv\/downloads/g) || []).length === 1,
+    'The frontend service must mount ./downloads read-only at /srv/downloads, and nothing else may mount it',
+  );
+  const gitignoreLines = read('.gitignore').split(/\r?\n/);
+  requireMatch(
+    gitignoreLines.includes('/downloads/*') && gitignoreLines.includes('!/downloads/.gitkeep') &&
+      typeof read('downloads/.gitkeep') === 'string' &&
+      read('.dockerignore').split(/\r?\n/).includes('downloads') &&
+      !/downloads/.test(read('Dockerfile.frontend')),
+    'downloads/ must exist in the checkout, ignore everything but .gitkeep, and stay out of the Docker context and image',
+  );
+}
 
 if (failures.length) {
   console.error('Operational security contract failed:');

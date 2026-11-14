@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { mockWorkOrdersAPI, mockDocumentsAPI, mockToast, mockNavigate, mockAuthState } = vi.hoisted(() => ({
@@ -12,6 +12,7 @@ const { mockWorkOrdersAPI, mockDocumentsAPI, mockToast, mockNavigate, mockAuthSt
         toggleChecklistItem: vi.fn(),
         deleteChecklistItem: vi.fn(),
         setWaitingReason: vi.fn(),
+        delete: vi.fn(),
     },
     mockDocumentsAPI: {
         openDownload: vi.fn(),
@@ -129,6 +130,7 @@ describe('WorkOrderDetail', () => {
         mockWorkOrdersAPI.toggleChecklistItem.mockResolvedValue({ data: { isCompleted: true } });
         mockWorkOrdersAPI.deleteChecklistItem.mockResolvedValue({ data: { success: true } });
         mockWorkOrdersAPI.setWaitingReason.mockResolvedValue({ data: { waitReasonCode: 'WAITING_PART' } });
+        mockWorkOrdersAPI.delete.mockResolvedValue({ data: { success: true } });
     });
 
     it('routes the document action through the authenticated popup service', async () => {
@@ -216,8 +218,8 @@ describe('WorkOrderDetail', () => {
         client.setQueryData(listKey, { data: [{ id: 'wo-1' }] });
 
         fireEvent.click(await screen.findByRole('button', { name: 'workOrders.complete' }));
-        const completeButtons = await screen.findAllByRole('button', { name: 'workOrders.complete' });
-        fireEvent.click(completeButtons[completeButtons.length - 1]);
+        const dialog = await screen.findByRole('dialog', { name: 'workOrders.completeModalTitle' });
+        fireEvent.click(within(dialog).getByRole('button', { name: 'workOrders.complete' }));
 
         await waitFor(() => expect(mockWorkOrdersAPI.complete).toHaveBeenCalledWith('wo-1', {
             workDescription: 'Inspect pump',
@@ -248,8 +250,8 @@ describe('WorkOrderDetail', () => {
         renderWorkOrder();
 
         fireEvent.click(await screen.findByRole('button', { name: 'workOrders.complete' }));
-        const completeButtons = await screen.findAllByRole('button', { name: 'workOrders.complete' });
-        fireEvent.click(completeButtons[completeButtons.length - 1]);
+        const dialog = await screen.findByRole('dialog', { name: 'workOrders.completeModalTitle' });
+        fireEvent.click(within(dialog).getByRole('button', { name: 'workOrders.complete' }));
 
         await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith(
             'Completion is not allowed for this work order'
@@ -378,5 +380,124 @@ describe('WorkOrderDetail', () => {
         expect(screen.getByPlaceholderText('Add new step...')).toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'Set Waiting Reason' })).toBeInTheDocument();
         expect(checklistText.parentElement?.querySelectorAll('button')).toHaveLength(2);
+    });
+
+    describe('accessibility and destructive-action guards', () => {
+        const inProgressWithChecklist = () => buildWorkOrder({
+            status: 'IN_PROGRESS',
+            assignedToId: 'technician-1',
+            checklist: [{ id: 'check-1', description: 'Inspect seal', isCompleted: false }],
+        });
+
+        beforeEach(() => {
+            mockAuthState.user = { id: 'manager-1', role: 'MANAGER' };
+            mockWorkOrdersAPI.getById.mockResolvedValue({ data: inProgressWithChecklist() });
+        });
+
+        it('opens the completion form as a named modal dialog with associated labels (A11Y-02/03)', async () => {
+            renderWorkOrder();
+            const trigger = await screen.findByRole('button', { name: 'workOrders.complete' });
+            trigger.focus();
+            fireEvent.click(trigger);
+
+            const dialog = await screen.findByRole('dialog', { name: 'workOrders.completeModalTitle' });
+            expect(dialog).toHaveAttribute('aria-modal', 'true');
+            expect(within(dialog).getByLabelText('workOrders.workDescription')).toBeInTheDocument();
+            expect(within(dialog).getByLabelText('workOrders.actualDuration')).toHaveAttribute('type', 'number');
+            expect(within(dialog).getByLabelText('common.notes')).toBeInTheDocument();
+        });
+
+        it('closes the completion dialog with Escape and returns focus to its trigger', async () => {
+            renderWorkOrder();
+            const trigger = await screen.findByRole('button', { name: 'workOrders.complete' });
+            trigger.focus();
+            fireEvent.click(trigger);
+            await screen.findByRole('dialog');
+
+            fireEvent.keyDown(document, { key: 'Escape' });
+
+            await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+            expect(document.activeElement).toBe(trigger);
+            expect(mockWorkOrdersAPI.complete).not.toHaveBeenCalled();
+        });
+
+        it('requires explicit confirmation before cancelling a work order (UX-04)', async () => {
+            renderWorkOrder();
+            fireEvent.click(await screen.findByRole('button', { name: 'workOrders.cancelAction' }));
+
+            const dialog = await screen.findByRole('dialog', { name: 'workOrders.cancelConfirmTitle' });
+            expect(within(dialog).getByText('workOrders.cancelConfirmMessage')).toBeInTheDocument();
+            expect(mockWorkOrdersAPI.changeStatus).not.toHaveBeenCalled();
+
+            fireEvent.click(within(dialog).getByRole('button', { name: 'workOrders.cancelKeep' }));
+            await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+            expect(mockWorkOrdersAPI.changeStatus).not.toHaveBeenCalled();
+
+            fireEvent.click(screen.getByRole('button', { name: 'workOrders.cancelAction' }));
+            const second = await screen.findByRole('dialog', { name: 'workOrders.cancelConfirmTitle' });
+            fireEvent.click(within(second).getByRole('button', { name: 'workOrders.cancelConfirmAction' }));
+            await waitFor(() => expect(mockWorkOrdersAPI.changeStatus).toHaveBeenCalledWith('wo-1', 'CANCELLED', 1));
+        });
+
+        it('names the icon-only controls and exposes the checklist toggle as a checkbox (A11Y-01)', async () => {
+            renderWorkOrder();
+            const toggle = await screen.findByRole('checkbox', { name: 'Inspect seal' });
+            expect(toggle).toHaveAttribute('aria-checked', 'false');
+            expect(screen.getByRole('button', { name: 'workOrders.deleteChecklistStep' })).toBeInTheDocument();
+            expect(screen.getByRole('button', { name: 'workOrders.addChecklistStep' })).toBeInTheDocument();
+            expect(screen.getByRole('button', { name: 'common.goBack' })).toBeInTheDocument();
+            expect(screen.getByRole('button', { name: 'workOrders.deleteTitle' })).toBeInTheDocument();
+        });
+
+        it('submits the values typed into the completion dialog', async () => {
+            mockWorkOrdersAPI.getById.mockResolvedValue({ data: inProgressWithChecklist() });
+            renderWorkOrder();
+            fireEvent.click(await screen.findByRole('button', { name: 'workOrders.complete' }));
+            const dialog = await screen.findByRole('dialog', { name: 'workOrders.completeModalTitle' });
+
+            fireEvent.change(within(dialog).getByLabelText('workOrders.workDescription'), { target: { value: 'Replaced seal' } });
+            fireEvent.change(within(dialog).getByLabelText('workOrders.actualDuration'), { target: { value: '2.5' } });
+            fireEvent.change(within(dialog).getByLabelText('common.notes'), { target: { value: 'Tested at 6 bar' } });
+            fireEvent.click(within(dialog).getByRole('button', { name: 'workOrders.complete' }));
+
+            await waitFor(() => expect(mockWorkOrdersAPI.complete).toHaveBeenCalledWith('wo-1', {
+                workDescription: 'Replaced seal',
+                actualHours: 2.5,
+                notes: 'Tested at 6 bar',
+                version: 1,
+            }));
+        });
+
+        it('cancels the completion dialog without completing the work order', async () => {
+            renderWorkOrder();
+            fireEvent.click(await screen.findByRole('button', { name: 'workOrders.complete' }));
+            const dialog = await screen.findByRole('dialog', { name: 'workOrders.completeModalTitle' });
+
+            fireEvent.click(within(dialog).getByRole('button', { name: 'common.cancel' }));
+
+            await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+            expect(mockWorkOrdersAPI.complete).not.toHaveBeenCalled();
+        });
+
+        it('deletes the work order only after the delete confirmation is accepted', async () => {
+            renderWorkOrder();
+            fireEvent.click(await screen.findByRole('button', { name: 'workOrders.deleteTitle' }));
+
+            const dialog = await screen.findByRole('dialog', { name: 'workOrders.deleteTitle' });
+            expect(within(dialog).getByText('workOrders.deleteConfirm')).toBeInTheDocument();
+            expect(mockWorkOrdersAPI.delete).not.toHaveBeenCalled();
+
+            fireEvent.click(within(dialog).getByRole('button', { name: 'common.delete' }));
+
+            await waitFor(() => expect(mockWorkOrdersAPI.delete).toHaveBeenCalledWith('wo-1'));
+            expect(mockNavigate).toHaveBeenCalledWith('/work-orders');
+        });
+
+        it('keeps the delete-step control reachable on touch and keyboard focus (A11Y-19)', async () => {
+            renderWorkOrder();
+            const del = await screen.findByRole('button', { name: 'workOrders.deleteChecklistStep' });
+            expect(del.className).toContain('focus-visible:opacity-100');
+            expect(del.className).toContain('[@media(hover:none)]:opacity-100');
+        });
     });
 });

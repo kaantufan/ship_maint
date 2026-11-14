@@ -12,6 +12,18 @@
     "back": "뒤로",
     "submit": "제출",
     "close": "닫기",
+    "hidePassword": "비밀번호 숨기기",
+    "showPassword": "비밀번호 표시",
+    "lastPage": "마지막 페이지",
+    "firstPage": "첫 페이지",
+    "collapse": "접기",
+    "expand": "펼치기",
+    "nextMonth": "다음 달",
+    "previousMonth": "이전 달",
+    "takePhoto": "사진 촬영",
+    "switchCamera": "카메라 전환",
+    "send": "보내기",
+    "copy": "복사",
     "skipToContent": "본문으로 건너뛰기",
     "classWorkflowDisclaimer": "워크플로 추적용이며 선급의 공식 승인이 아닙니다.",
     "yes": "예",
@@ -193,6 +205,7 @@
     "admin": "관리자",
     "insights": "인사이트",
     "myAccount": "내 계정",
+    "primary": "기본 내비게이션",
     "logOut": "로그아웃",
     "loading": "로드 중...",
     "business": "비즈니스",
@@ -416,6 +429,8 @@
     "noWorkOrders": "작업 지시서를 찾을 수 없습니다",
     "noWorkOrdersDesc": "아직 작업 지시서가 생성되지 않았거나 필터와 일치하는 기록이 없습니다.",
     "noWorkOrdersInColumn": "이 열에 작업 지시서가 없습니다",
+    "columnLoadFailed": "이 열을 불러오지 못했습니다.",
+    "columnShowing": "{{total}}건 중 {{shown}}건 표시",
     "listView": "목록 보기",
     "kanbanView": "칸반 보기",
     "workOrderTitle": "제목",
@@ -511,6 +526,13 @@
     "continue": "계속",
     "complete": "완료",
     "cancelAction": "취소",
+    "requiredFieldsHint": "제목과 시설은 필수 항목입니다.",
+    "addChecklistStep": "단계 추가",
+    "deleteChecklistStep": "단계 삭제: {{step}}",
+    "cancelKeep": "작업 지시서 유지",
+    "cancelConfirmAction": "작업 지시서 취소",
+    "cancelConfirmMessage": "이 작업 지시서는 취소됨 상태가 되며 더 이상 시작, 편집 또는 완료할 수 없습니다. 적절한 권한이 있는 사용자는 나중에 초안으로 다시 열 수 있습니다.",
+    "cancelConfirmTitle": "이 작업 지시서를 취소하시겠습니까?",
     "maintenanceRecord": "정비 기록",
     "completeModalTitle": "작업 지시 완료",
     "workDescription": "작업 설명",
@@ -547,6 +569,7 @@
     "stopNotesPlaceholder": "이 시간 기록에 대한 메모...",
     "timeHistory": "시간 기록 이력",
     "confirmDeleteTimeEntry": "이 시간 기록을 삭제하시겠습니까?",
+    "confirmDeleteTimeEntryTitle": "시간 기록을 삭제하시겠습니까?",
     "totalTime": "총 시간"
   },
   "maintenance": {
@@ -1667,6 +1690,9 @@
     "createdAt": "생성일",
     "createNew": "새 구매 주문",
     "confirmCancel": "이 구매 주문을 정말 취소하시겠습니까?",
+    "confirmCancelTitle": "구매 주문을 취소하시겠습니까?",
+    "confirmCancelAction": "구매 주문 취소",
+    "confirmCancelKeep": "구매 주문 유지",
     "searchPart": "부품 검색",
     "searchPartPlaceholder": "부품 이름 또는 코드...",
     "notFound": "구매 주문을 불러올 수 없습니다"
@@ -2158,7 +2184,25 @@
     "feature3": "증명서 및 검사 추적",
     "feature4": "선단 상태 개요",
     "feature5": "재고 관리",
-    "feature6": "고급 보고"
+    "feature6": "고급 보고",
+    "openTitle": "무료 워크스페이스 만들기",
+    "openSummary": "무료 플랜: 카드 불필요, 기간 제한 없음. 사용자 최대 {{users}}명, 선박 또는 시설 {{facilities}}개, 저장 공간 {{storageMiB}} MiB, 월 {{aiAssists}}회의 AI 지원. 이메일을 인증하면 워크스페이스를 바로 사용할 수 있습니다.",
+    "openFormLabel": "무료 플랜 가입",
+    "openCreateAccount": "무료 워크스페이스 만들기",
+    "unavailableTitle": "현재 가입을 받지 않습니다",
+    "subdomainRejected": "이 워크스페이스 코드는 사용할 수 없습니다. 다른 코드를 선택하세요.",
+    "legalOutdated": "이용약관 또는 개인정보 처리 안내가 변경되었습니다. 페이지를 새로고침한 뒤 다시 동의해 주세요.",
+    "rateLimited": "시도 횟수가 너무 많습니다. 몇 분 후에 다시 시도해 주세요.",
+    "temporarilyLimited": "가입이 일시적으로 제한되었습니다. 나중에 다시 시도해 주세요.",
+    "emailUndeliverable": {
+      "INVALID_SYNTAX": "이메일 주소가 올바르지 않습니다. 오타가 없는지 확인해 주세요.",
+      "DISPOSABLE_DOMAIN": "일회용 이메일 서비스는 사용할 수 없습니다. 업무용 이메일 주소를 사용해 주세요.",
+      "DOMAIN_NOT_FOUND": "이 이메일 도메인은 존재하지 않습니다. 주소에 오타가 없는지 확인해 주세요.",
+      "DOMAIN_NO_MAIL": "이 도메인은 이메일을 받을 수 없습니다. 주소를 확인하거나 다른 주소를 사용해 주세요.",
+      "MAILBOX_NOT_FOUND": "이 메일함은 제공업체에 존재하지 않습니다. 주소에 오타가 없는지 확인해 주세요.",
+      "PREVIOUSLY_BOUNCED": "이 주소로 보낸 메일이 이전에 반송되었습니다. 다른 주소를 사용해 주세요.",
+      "generic": "이 이메일 주소는 메일을 받을 수 없습니다. 확인한 후 다시 시도해 주세요."
+    }
   },
   "roles": {
     "REQUESTER": "요청자",
@@ -3185,7 +3229,10 @@
     "plans": {
       "basic": "베이직",
       "pro": "프로",
-      "enterprise": "엔터프라이즈"
+      "enterprise": "엔터프라이즈",
+      "free": "무료",
+      "evaluation": "무료 평가",
+      "team": "Team"
     },
     "dashboard": {
       "userModal": {
@@ -3378,7 +3425,9 @@
     "supplierRestricted": "구매 승인자만 볼 수 있음",
     "reopenRequest": "초안으로 다시 열기",
     "cancelRequest": "요청 취소",
-    "confirmCancelRequest": "이 자재 요청을 취소하시겠습니까?"
+    "confirmCancelRequest": "이 자재 요청을 취소하시겠습니까?",
+    "confirmCancelRequestTitle": "자재 요청을 취소하시겠습니까?",
+    "confirmCancelRequestKeep": "요청 유지"
   },
   "inlineEdit": {
     "saveFailed": "저장 실패",
@@ -3491,7 +3540,12 @@
     "resendAction": "새 링크 보내기",
     "resendSending": "보내는 중...",
     "resendQueued": "대기 중인 등록이 일치하면 새 확인 이메일이 대기열에 추가되었습니다. 받은편지함을 확인한 다음 스팸함도 확인하세요.",
-    "resendFailed": "요청을 보내지 못했습니다. 다시 시도해 주세요."
+    "resendFailed": "요청을 보내지 못했습니다. 다시 시도해 주세요.",
+    "readyTitle": "워크스페이스가 준비되었습니다",
+    "readyBody": "이메일이 인증되었고 워크스페이스가 활성화되었습니다. 로그인하여 시작하세요.",
+    "readyAction": "로그인",
+    "linkUsedOrExpiredTitle": "이미 사용했거나 만료된 링크입니다",
+    "linkUsedOrExpiredBody": "이 링크는 이미 사용되었거나 만료되었습니다. 로그인을 시도하거나 아래에서 새 링크를 요청하세요."
   },
   "subscription": {
     "title": "구독",
@@ -3522,7 +3576,8 @@
       "core": "Core",
       "complete": "Complete",
       "fleet": "Enterprise",
-      "unknown": "맞춤 플랜"
+      "unknown": "맞춤 플랜",
+      "free": "무료"
     },
     "manage": {
       "title": "구독 관리",
@@ -3566,7 +3621,12 @@
       "PAST_DUE": "계정 접근이 제한될 수 있습니다. Neryth 지원팀에 문의하세요.",
       "SUSPENDED": "구독이 일시 중지되었습니다. 계속하기 전에 지원팀에 문의하세요.",
       "EXPIRED": "평가가 종료되었습니다. 계속 이용하려면 영업팀에 문의하세요."
-    }
+    },
+    "accessPeriod": "접근 기간",
+    "noTimeLimit": "기간 제한 없음",
+    "freeMoreSeats": "무료 플랜은 사용자 수와 시설 수가 정해져 있습니다. 더 필요하시면 Neryth 지원팀에 문의하세요. 관리자가 워크스페이스를 상위 플랜으로 옮길 수 있습니다.",
+    "freeMoreSeatsSubject": "무료 플랜에서 사용자 또는 시설 추가",
+    "freeContact": "지원팀에 문의"
   },
   "shiftHandover": {
     "eyebrow": "운영",

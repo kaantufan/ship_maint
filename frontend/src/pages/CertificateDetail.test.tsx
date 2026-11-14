@@ -69,4 +69,19 @@ describe('CertificateDetail renewal evidence', () => {
         fireEvent.click(screen.getByRole('button', { name: /CERT-101/ }));
         expect(mocks.navigate).toHaveBeenCalledWith('/certificates/certificate-renewed');
     });
+
+    it('links only http(s) documents and shows other schemes as plain text (APP-03)', () => {
+        certificate.documentUrl = 'https://docs.example.test/cert.pdf' as never;
+        const { unmount } = render(<CertificateDetail />);
+        const link = screen.getByRole('link', { name: /certificates\.viewDocument/ });
+        expect(link).toHaveAttribute('href', 'https://docs.example.test/cert.pdf');
+        expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+        unmount();
+
+        certificate.documentUrl = 'javascript:alert(1)' as never;
+        render(<CertificateDetail />);
+        expect(screen.queryByRole('link', { name: /certificates\.viewDocument/ })).toBeNull();
+        expect(screen.getAllByText('javascript:alert(1)').length).toBeGreaterThan(0);
+        certificate.documentUrl = null as never;
+    });
 });

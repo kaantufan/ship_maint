@@ -12,6 +12,18 @@
     "back": "戻る",
     "submit": "送信",
     "close": "閉じる",
+    "hidePassword": "パスワードを非表示",
+    "showPassword": "パスワードを表示",
+    "lastPage": "最後のページ",
+    "firstPage": "最初のページ",
+    "collapse": "折りたたむ",
+    "expand": "展開",
+    "nextMonth": "次の月",
+    "previousMonth": "前の月",
+    "takePhoto": "写真を撮影",
+    "switchCamera": "カメラを切り替え",
+    "send": "送信",
+    "copy": "コピー",
     "skipToContent": "メインコンテンツへ移動",
     "classWorkflowDisclaimer": "これはワークフロー追跡のみで、船級協会の正式承認ではありません。",
     "yes": "はい",
@@ -193,6 +205,7 @@
     "admin": "管理者",
     "insights": "インサイト",
     "myAccount": "マイアカウント",
+    "primary": "メインナビゲーション",
     "logOut": "ログアウト",
     "loading": "読み込み中...",
     "business": "ビジネス",
@@ -416,6 +429,8 @@
     "noWorkOrders": "作業指示書が見つかりません",
     "noWorkOrdersDesc": "作業指示書がまだ作成されていないか、フィルターに一致する記録がありません。",
     "noWorkOrdersInColumn": "このカラムに作業指示書はありません",
+    "columnLoadFailed": "このカラムを読み込めませんでした。",
+    "columnShowing": "{{total}} 件中 {{shown}} 件を表示",
     "listView": "リスト表示",
     "kanbanView": "カンバン表示",
     "workOrderTitle": "タイトル",
@@ -511,6 +526,13 @@
     "continue": "続行",
     "complete": "完了",
     "cancelAction": "キャンセル",
+    "requiredFieldsHint": "タイトルと施設は必須です。",
+    "addChecklistStep": "手順を追加",
+    "deleteChecklistStep": "手順を削除: {{step}}",
+    "cancelKeep": "作業指示書を残す",
+    "cancelConfirmAction": "作業指示書をキャンセル",
+    "cancelConfirmMessage": "この作業指示書はキャンセル済みになり、開始・編集・完了ができなくなります。適切な権限を持つユーザーは、後から下書きとして再開できます。",
+    "cancelConfirmTitle": "この作業指示書をキャンセルしますか？",
     "maintenanceRecord": "保全記録",
     "completeModalTitle": "作業指示を完了",
     "workDescription": "作業内容",
@@ -547,6 +569,7 @@
     "stopNotesPlaceholder": "この作業時間記録に関するメモ...",
     "timeHistory": "作業時間記録の履歴",
     "confirmDeleteTimeEntry": "この作業時間記録を削除しますか？",
+    "confirmDeleteTimeEntryTitle": "作業時間記録を削除しますか？",
     "totalTime": "合計時間"
   },
   "maintenance": {
@@ -1667,6 +1690,9 @@
     "createdAt": "作成日時",
     "createNew": "新規発注書",
     "confirmCancel": "この発注書をキャンセルしてもよろしいですか？",
+    "confirmCancelTitle": "発注書をキャンセルしますか？",
+    "confirmCancelAction": "発注書をキャンセル",
+    "confirmCancelKeep": "発注書を残す",
     "searchPart": "部品を検索",
     "searchPartPlaceholder": "部品名またはコード...",
     "notFound": "発注書を読み込めませんでした"
@@ -2158,7 +2184,25 @@
     "feature3": "証明書とサーベイの追跡",
     "feature4": "フリート健全性の概要",
     "feature5": "在庫管理",
-    "feature6": "高度なレポート機能"
+    "feature6": "高度なレポート機能",
+    "openTitle": "無料のワークスペースを作成",
+    "openSummary": "無料プラン：カード不要、期間制限なし。ユーザー最大{{users}}名、船舶または施設{{facilities}}件、ストレージ{{storageMiB}} MiB、AI支援は月{{aiAssists}}回まで。メールを確認すると、すぐにワークスペースをご利用いただけます。",
+    "openFormLabel": "無料プランの登録",
+    "openCreateAccount": "無料ワークスペースを作成",
+    "unavailableTitle": "現在、登録は受け付けていません",
+    "subdomainRejected": "このワークスペースコードは使用できません。別のコードを選択してください。",
+    "legalOutdated": "利用規約またはプライバシー通知が更新されました。ページを再読み込みして、もう一度同意してください。",
+    "rateLimited": "試行回数が多すぎます。数分待ってからもう一度お試しください。",
+    "temporarilyLimited": "登録は一時的に制限されています。しばらくしてからもう一度お試しください。",
+    "emailUndeliverable": {
+      "INVALID_SYNTAX": "このメールアドレスは無効です。入力ミスがないか確認してください。",
+      "DISPOSABLE_DOMAIN": "使い捨てメールサービスは利用できません。業務用のメールアドレスをご使用ください。",
+      "DOMAIN_NOT_FOUND": "このメールドメインは存在しません。アドレスの入力ミスがないか確認してください。",
+      "DOMAIN_NO_MAIL": "このドメインはメールを受信できません。アドレスを確認するか、別のアドレスをご使用ください。",
+      "MAILBOX_NOT_FOUND": "このメールボックスはプロバイダー上に存在しません。アドレスの入力ミスがないか確認してください。",
+      "PREVIOUSLY_BOUNCED": "このアドレス宛てのメールは以前に返送されました。別のアドレスをご使用ください。",
+      "generic": "このメールアドレスはメールを受信できません。確認してもう一度お試しください。"
+    }
   },
   "roles": {
     "REQUESTER": "依頼者",
@@ -3185,7 +3229,10 @@
     "plans": {
       "basic": "ベーシック",
       "pro": "Pro",
-      "enterprise": "エンタープライズ"
+      "enterprise": "エンタープライズ",
+      "free": "無料",
+      "evaluation": "無料評価",
+      "team": "Team"
     },
     "dashboard": {
       "userModal": {
@@ -3378,7 +3425,9 @@
     "supplierRestricted": "購買承認者のみ閲覧可能",
     "reopenRequest": "下書きとして再開",
     "cancelRequest": "申請をキャンセル",
-    "confirmCancelRequest": "この資材申請をキャンセルしますか？"
+    "confirmCancelRequest": "この資材申請をキャンセルしますか？",
+    "confirmCancelRequestTitle": "資材申請をキャンセルしますか？",
+    "confirmCancelRequestKeep": "申請を残す"
   },
   "inlineEdit": {
     "saveFailed": "保存に失敗しました",
@@ -3491,7 +3540,12 @@
     "resendAction": "新しいリンクを送信",
     "resendSending": "送信中...",
     "resendQueued": "保留中の登録が一致した場合、新しい確認メールがキューに追加されました。受信トレイ、次に迷惑メールフォルダーをご確認ください。",
-    "resendFailed": "リクエストを送信できませんでした。もう一度お試しください。"
+    "resendFailed": "リクエストを送信できませんでした。もう一度お試しください。",
+    "readyTitle": "ワークスペースの準備が整いました",
+    "readyBody": "メールが確認され、ワークスペースが有効になりました。サインインして始めましょう。",
+    "readyAction": "サインイン",
+    "linkUsedOrExpiredTitle": "リンクは使用済みか、有効期限が切れています",
+    "linkUsedOrExpiredBody": "このリンクはすでに使用されたか、有効期限が切れています。サインインをお試しいただくか、下から新しいリンクをリクエストしてください。"
   },
   "subscription": {
     "title": "サブスクリプション",
@@ -3522,7 +3576,8 @@
       "core": "Core",
       "complete": "Complete",
       "fleet": "Enterprise",
-      "unknown": "カスタムプラン"
+      "unknown": "カスタムプラン",
+      "free": "無料"
     },
     "manage": {
       "title": "サブスクリプションを管理",
@@ -3566,7 +3621,12 @@
       "PAST_DUE": "アクセスが制限される場合があります。Nerythサポートへお問い合わせください。",
       "SUSPENDED": "サブスクリプションは停止中です。続行前にサポートへお問い合わせください。",
       "EXPIRED": "評価期間は終了しました。継続利用について営業へお問い合わせください。"
-    }
+    },
+    "accessPeriod": "アクセス期間",
+    "noTimeLimit": "期間制限なし",
+    "freeMoreSeats": "無料プランのユーザー数と施設数は固定です。増やす場合は Neryth サポートにご連絡ください。管理者がワークスペースを上位プランに移行できます。",
+    "freeMoreSeatsSubject": "無料プランでユーザーまたは施設を増やしたい",
+    "freeContact": "サポートに連絡"
   },
   "shiftHandover": {
     "eyebrow": "運用",

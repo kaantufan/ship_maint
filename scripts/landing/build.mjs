@@ -9,8 +9,9 @@ import { assertPublicSourceAssetPath } from './artifact-policy.mjs';
 import { approvedLegalRoutes, legalReleaseGate } from './claims-check.mjs';
 import { LEGAL_DOCUMENTS, PUBLIC_CLAIMS } from './content/claims.mjs';
 import { checkRelease } from './release-check.mjs';
-import { APPROVED_V61_IMAGES, FOUNDING_TEAM, GATEWAY_ROUTES, LEGACY_REDIRECTS, ROUTES, SALES_EMAIL, SITE_ORIGIN, V61_PAGES } from './config.mjs';
+import { APPROVED_V61_IMAGES, FOUNDING_TEAM, GATEWAY_ROUTES, LEGACY_REDIRECTS, PAGE_LASTMOD, ROUTES, SALES_EMAIL, SITE_ORIGIN, V61_PAGES } from './config.mjs';
 import { validateLandingContract } from './contract.mjs';
+import { applyMobileApp, assertMobilePage } from './mobile-app.mjs';
 import { escapeHtml } from './escape-html.mjs';
 import { renderCompatibilityRedirect, renderLocaleGateway } from './templates/gateway.mjs';
 import { renderLegalPage } from './templates/legal.mjs';
@@ -127,12 +128,29 @@ function xmlEscape(value) {
   return String(value).replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[character]));
 }
 
-function renderSitemap(routes) {
-  const urls = routes.flatMap((route) => [route.tr, route.en]).map((href) => `    <url><loc>${xmlEscape(`${SITE_ORIGIN}${href}`)}</loc></url>`).join('\n');
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`;
+// Commercial pages take their date from PAGE_LASTMOD; legal pages from the effectiveDate of their approved document.
+function lastmodFor(route, locale, documents) {
+  const date = PAGE_LASTMOD[route.id] ?? documents.find((document) => document.id === route.id && document.locale === locale)?.effectiveDate;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date ?? '')) throw new Error(`Sitemap lastmod is missing for ${route.id}:${locale}`);
+  return date;
 }
 
-async function writeGeneratedMetaFiles(outDir, fsOps, routes, assetMap) {
+function renderSitemap(routes, documents) {
+  const urls = routes.flatMap((route) => ['tr', 'en'].map((locale) => {
+    const alternates = [['tr', route.tr], ['en', route.en], ['x-default', route.en]]
+      .map(([hreflang, href]) => `      <xhtml:link rel="alternate" hreflang="${hreflang}" href="${xmlEscape(`${SITE_ORIGIN}${href}`)}"/>`);
+    return [
+      '    <url>',
+      `      <loc>${xmlEscape(`${SITE_ORIGIN}${route[locale]}`)}</loc>`,
+      `      <lastmod>${lastmodFor(route, locale, documents)}</lastmod>`,
+      ...alternates,
+      '    </url>',
+    ].join('\n');
+  })).join('\n');
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">\n${urls}\n</urlset>\n`;
+}
+
+async function writeGeneratedMetaFiles(outDir, fsOps, routes, documents, assetMap) {
   const generatedIcons = [
     ['generated/favicon.ico', createIco()],
     ['generated/favicon-192.png', createPng(192)],
@@ -147,21 +165,21 @@ async function writeGeneratedMetaFiles(outDir, fsOps, routes, assetMap) {
   const manifest = {
     name: 'Neryth',
     short_name: 'Neryth',
-    description: 'Bakım operasyonları için kayıt zinciri.',
-    start_url: '/tr/',
+    start_url: '/en/',
     scope: '/',
-    display: 'standalone',
-    theme_color: '#0b3b45',
-    background_color: '#f3ede3',
+    display: 'browser',
+    theme_color: '#FBF8F1',
+    background_color: '#FBF8F1',
     icons: [
-      { src: `/${assetMap['generated/favicon-192.png']}`, sizes: '192x192', type: 'image/png' },
-      { src: `/${assetMap['generated/favicon-512.png']}`, sizes: '512x512', type: 'image/png', purpose: 'any maskable' },
+      { src: `/${assetMap['generated/favicon-192.png']}`, sizes: '192x192', type: 'image/png', purpose: 'any' },
+      { src: `/${assetMap['generated/favicon-512.png']}`, sizes: '512x512', type: 'image/png', purpose: 'any' },
     ],
   };
   const files = [
     ['site.webmanifest', `${JSON.stringify(manifest, null, 2)}\n`],
     ['robots.txt', `User-agent: *\nAllow: /\nSitemap: ${SITE_ORIGIN}/sitemap.xml\n`],
-    ['sitemap.xml', renderSitemap(routes)],
+    ['sitemap.xml', renderSitemap(routes, documents)],
+    ['favicon.ico', createIco()],
     ['.well-known/security.txt', securityTxt],
   ];
   for (const [file, body] of files) {
@@ -301,6 +319,7 @@ const legacyPageRoutes = Object.freeze({
   'kaynaklar.html': 'resources',
   'hakkimizda.html': 'about',
   'iletisim.html': 'contact',
+  'mobil.html': 'mobile',
 });
 
 function routePath(routeId, locale) {
@@ -317,17 +336,16 @@ function commercialOffer(id) {
 
 function applyCommercialCatalog(body) {
   if (PAID_CHECKOUT_ENABLED) throw new Error('Landing paid checkout must remain disabled in this release');
-  const evaluation = commercialOffer('evaluation');
+  const free = commercialOffer('free');
+  if (free.durationDays !== null || free.cardRequired !== false) throw new Error('Landing Free plan must be cardless and without a time limit');
   const starter = commercialOffer('starter');
   const team = commercialOffer('team');
   const pro = commercialOffer('pro');
   const replacements = Object.freeze({
-    '{{EVALUATION_DAYS}}': evaluation.durationDays,
-    '{{EVALUATION_USERS}}': evaluation.entitlements.operationalUsersPerActiveFacility,
-    '{{EVALUATION_TOTAL_USERS}}': evaluation.entitlements.operationalUsersPerActiveFacility,
-    '{{EVALUATION_FACILITIES}}': evaluation.entitlements.activeFacilities,
-    '{{EVALUATION_STORAGE_MIB}}': evaluation.entitlements.protectedStorageMiB,
-    '{{EVALUATION_AI_ASSISTS}}': evaluation.entitlements.aiAssistsPerRollingMonth,
+    '{{FREE_TOTAL_USERS}}': free.entitlements.operationalUsersPerActiveFacility,
+    '{{FREE_FACILITIES}}': free.entitlements.activeFacilities,
+    '{{FREE_STORAGE_MIB}}': free.entitlements.protectedStorageMiB,
+    '{{FREE_AI_ASSISTS}}': free.entitlements.aiAssistsPerRollingMonth,
     '{{STARTER_TOTAL_USERS}}': starter.entitlements.operationalUsersPerActiveFacility,
     '{{STARTER_FACILITIES}}': starter.entitlements.activeFacilities,
     '{{STARTER_STORAGE_MIB}}': starter.entitlements.protectedStorageMiB,
@@ -379,10 +397,14 @@ function adaptV61Body(source, { assetMap, locale, routeId }) {
     if (!routeId) throw new Error(`V6.1 page references an unknown route: ${legacyFile}`);
     return `${routePath(routeId, locale)}${fragment}`;
   });
+  // Attribute text that must differ per language is authored as "Turkish||English".
+  body = body.replace(/\b(alt|aria-label)="([^"|]*)\|\|([^"|]*)"/g, (match, attribute, turkish, english) => `${attribute}="${locale === 'tr' ? turkish : english}"`);
+  if (/(?:alt|aria-label)="[^"]*\|\|/.test(body)) throw new Error('Malformed bilingual attribute in V6.1 page source');
   if (!body.includes('id="main-content"')) throw new Error('V6.1 page source must contain one main element');
   if (/\.\/assets\//.test(body) || /\.\/[a-z-]+\.html/.test(body)) throw new Error('Unresolved V6.1 page reference');
   if (routeId === 'pricing') body = applyCommercialCatalog(body);
   if (routeId === 'about') body = applyFoundingTeam(body);
+  if (routeId === 'mobile') body = applyMobileApp(body, locale);
   return body;
 }
 
@@ -390,7 +412,7 @@ async function renderRoute({ locale, routeId, assetMap }) {
   const page = V61_PAGES[routeId];
   if (!page) throw new Error(`Missing V6.1 page definition: ${routeId}`);
   const source = await readFile(path.join(v61SourceDir, page.source), 'utf8');
-  return renderV61Layout({
+  const html = renderV61Layout({
     locale,
     routeId,
     metadata: page.metadata[locale],
@@ -399,6 +421,8 @@ async function renderRoute({ locale, routeId, assetMap }) {
     styles: page.styles,
     scripts: page.scripts,
   });
+  if (routeId === 'mobile') assertMobilePage(html, locale);
+  return html;
 }
 
 async function renderLegalRoute({ locale, route, document, claims, assetMap }) {
@@ -468,7 +492,7 @@ async function renderFiles(outDir, fsOps) {
     if (!Object.hasOwn(assetMap, baseName)) assetMap[baseName] = emitted;
     assets.push(emitted);
   }
-  const generatedMetaFiles = await writeGeneratedMetaFiles(outDir, fsOps, routes, assetMap);
+  const generatedMetaFiles = await writeGeneratedMetaFiles(outDir, fsOps, routes, releaseGate.approvedDocuments, assetMap);
   const htmlFiles = [];
   for (const locale of ['tr', 'en']) {
     for (const route of ROUTES) {

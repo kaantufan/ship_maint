@@ -5,7 +5,11 @@ import {
     NotificationOutboxChannel,
     NotificationOutboxStatus,
 } from '@prisma/client';
-import { ingestEmailDeliveryEvent, ingestProviderEmailDeliveryEvent } from './emailDeliveryWebhookService';
+import {
+    ingestEmailDeliveryEvent,
+    ingestProviderEmailDeliveryEvent,
+    type EmailDeliveryWebhookDependencies,
+} from './emailDeliveryWebhookService';
 import { buildEmailTransportMessageId } from '../config/email';
 
 const occurredAt = '2026-07-17T12:00:00.000Z';
@@ -445,6 +449,64 @@ describe('email delivery webhook service', () => {
             .rejects.toMatchObject({ statusCode: 503, code: 'EMAIL_DELIVERY_NOT_READY' });
         expect(h.eventCreate).not.toHaveBeenCalled();
         expect(h.outboxUpdate).not.toHaveBeenCalled();
+    });
+
+    describe('hard bounce suppression feed', () => {
+        const withRecorder = (deps: object, recordHardBounce: EmailDeliveryWebhookDependencies['recordHardBounce']) => (
+            { ...deps, recordHardBounce } as unknown as EmailDeliveryWebhookDependencies
+        );
+
+        it.each([['bounced', 'BOUNCED'], ['dropped', 'DROPPED']])('records the recipient address once a %s event is applied', async (status, reason) => {
+            const h = harness();
+            Object.assign(h.tx.user, { findFirst: vi.fn().mockResolvedValue({ email: 'gone@example.test' }) });
+            const recordHardBounce = vi.fn().mockResolvedValue(undefined);
+
+            await ingestEmailDeliveryEvent(payload({ status }), withRecorder(h.deps, recordHardBounce));
+
+            expect(recordHardBounce).toHaveBeenCalledTimes(1);
+            expect(recordHardBounce).toHaveBeenCalledWith('gone@example.test', reason);
+        });
+
+        it('prefers the outbox recipient snapshot over the user row', async () => {
+            const h = harness();
+            h.outboxFind.mockResolvedValue({ ...(await h.outboxFind()), recipientEmailSnapshot: 'snapshot@example.test' });
+            Object.assign(h.tx.user, { findFirst: vi.fn().mockResolvedValue({ email: 'user@example.test' }) });
+            const recordHardBounce = vi.fn().mockResolvedValue(undefined);
+
+            await ingestEmailDeliveryEvent(payload({ status: 'bounced' }), withRecorder(h.deps, recordHardBounce));
+
+            expect(recordHardBounce).toHaveBeenCalledWith('snapshot@example.test', 'BOUNCED');
+        });
+
+        it.each(['delivered', 'deferred', 'processed'])('never suppresses on a %s event (soft outcomes)', async (status) => {
+            const h = harness();
+            Object.assign(h.tx.user, { findFirst: vi.fn().mockResolvedValue({ email: 'fine@example.test' }) });
+            const recordHardBounce = vi.fn().mockResolvedValue(undefined);
+
+            await ingestEmailDeliveryEvent(payload({ status }), withRecorder(h.deps, recordHardBounce));
+
+            expect(recordHardBounce).not.toHaveBeenCalled();
+        });
+
+        it('does not suppress when the transition is not applied', async () => {
+            const h = harness({ updateCount: 0 });
+            Object.assign(h.tx.user, { findFirst: vi.fn().mockResolvedValue({ email: 'gone@example.test' }) });
+            const recordHardBounce = vi.fn().mockResolvedValue(undefined);
+
+            await expect(ingestEmailDeliveryEvent(payload({ status: 'bounced' }), withRecorder(h.deps, recordHardBounce)))
+                .rejects.toMatchObject({ code: 'EMAIL_DELIVERY_TRANSITION_INVALID' });
+
+            expect(recordHardBounce).not.toHaveBeenCalled();
+        });
+
+        it('still acknowledges the event when the suppression write fails', async () => {
+            const h = harness();
+            Object.assign(h.tx.user, { findFirst: vi.fn().mockResolvedValue({ email: 'gone@example.test' }) });
+            const recordHardBounce = vi.fn().mockRejectedValue(new Error('db down'));
+
+            await expect(ingestEmailDeliveryEvent(payload({ status: 'bounced' }), withRecorder(h.deps, recordHardBounce)))
+                .resolves.toEqual({ duplicate: false });
+        });
     });
 
     it('accepts a bounded deferred retry and clears it on a terminal provider event', async () => {

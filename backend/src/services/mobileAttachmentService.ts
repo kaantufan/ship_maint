@@ -225,7 +225,8 @@ function decryptUploadId(secret: string, attachmentId: string, encoded: string):
         const [ivEncoded, tagEncoded, ciphertextEncoded, extra] = encoded.split('.');
         if (extra !== undefined) throw new Error('invalid');
         const key = crypto.createHash('sha256').update(`mobile-upload-id:${secret}`).digest();
-        const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(ivEncoded, 'base64url'));
+        // Pin the tag to 16 bytes: Node otherwise accepts truncated GCM tags.
+        const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(ivEncoded, 'base64url'), { authTagLength: 16 });
         decipher.setAAD(Buffer.from(attachmentId));
         decipher.setAuthTag(Buffer.from(tagEncoded, 'base64url'));
         return Buffer.concat([decipher.update(Buffer.from(ciphertextEncoded, 'base64url')), decipher.final()]).toString('utf8');

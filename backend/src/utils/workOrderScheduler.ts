@@ -1,193 +1,260 @@
 import { prisma } from '../config/database';
-import { createNotification, createBulkNotifications } from './notifications';
-import { generateWorkOrderNumber } from '../services/workOrderService';
+import {
+    createNotification,
+    createBulkNotifications,
+    loadCompanyAdmins,
+    schedulablePartWhere,
+    PART_SCAN_BATCH_SIZE
+} from './notifications';
+import { retryOnWorkOrderNumberCollision } from '../services/workOrderService';
 import logger from '../config/logger';
+
+// ON_HOLD is paused but still open work, so it blocks a duplicate planned work order
+// (the same view getWorkOrderStats takes). It is never reported overdue, hence the
+// shorter list in the overdue scan below. Every status that is not COMPLETED or CANCELLED.
+const OPEN_WORK_ORDER_STATUSES = ['DRAFT', 'OPEN', 'IN_PROGRESS', 'ON_HOLD'] as const;
 
 /**
  * Check parts approaching maintenance date and create planned work orders automatically.
  * Called by cron scheduler.
+ *
+ * Runs outside any request, so it uses the unscoped client by design. Tenant safety rests on
+ * one rule: every query and write below is keyed by the companyId of the facility row of the
+ * part being processed, and the part, its assignee and its admins must all carry that same id.
+ *
+ * Idempotency: a part gets a new planned work order only when it has no non-deleted PLANNED
+ * order that is (1) open, (2) COMPLETED with its maintenance record still PENDING or not created
+ * yet (awaiting a decision), or (3) CANCELLED for the current due date. The check and the create
+ * run in one transaction behind a per-part advisory lock, so repeated runs, a boot run overlapping
+ * the cron run, or several replicas cannot double-create. Rules 1 and 2 do not look at any date
+ * (scheduledDate is user-editable). Approval advances part.nextMaintenanceDate, so an order whose
+ * record is APPROVED stops blocking; a REJECTED record leaves the part due, so it does not block
+ * either and a replacement is generated. Soft-deleted orders do not count: deleting a generated
+ * order re-generates it.
+ *
+ * Follow-up (not applied: needs product approval, because it also forbids a user from creating a
+ * second PLANNED work order for the same part and date, and a pre-check for existing duplicates):
+ *   SELECT "companyId","partId","scheduledDate",count(*) FROM work_orders
+ *    WHERE type='PLANNED' AND "deletedAt" IS NULL AND "partId" IS NOT NULL
+ *    GROUP BY 1,2,3 HAVING count(*)>1;
+ *   CREATE UNIQUE INDEX "work_orders_planned_part_cycle_key"
+ *     ON "work_orders" ("companyId","partId","scheduledDate")
+ *     WHERE "type"='PLANNED' AND "deletedAt" IS NULL AND "partId" IS NOT NULL;
+ * The advisory lock above is already race-safe across processes without it.
  */
 export async function generatePlannedWorkOrders() {
     const now = new Date();
     logger.info('Checking for planned work order generation');
 
-    // Find all parts that need maintenance within their warning window
-    // and don't already have an open/in-progress work order
-    // Only include parts belonging to active, non-suspended tenants with valid subscriptions
-    const partsNeedingWork = await prisma.part.findMany({
-        where: {
-            nextMaintenanceDate: { not: null },
-            deletedAt: null,
-            system: {
-                deletedAt: null,
-                facility: {
-                    deletedAt: null,
-                    company: {
-                        isActive: true,
-                        status: { not: 'suspended' },
-                        OR: [
-                            { subscriptionEndDate: null },
-                            { subscriptionEndDate: { gte: now } }
-                        ]
-                    }
-                }
-            }
-        },
-        include: {
-            system: {
-                include: {
-                    facility: {
-                        include: {
-                            company: true
-                        }
-                    }
-                }
-            },
-            assignments: {
-                include: {
-                    user: { select: { id: true, name: true } }
-                }
-            },
-            workOrders: {
-                where: {
-                    status: { in: ['DRAFT', 'OPEN', 'IN_PROGRESS'] }
-                },
-                select: { id: true }
-            }
-        }
-    });
-
     let createdCount = 0;
-
-    // Pre-fetch all company admins in one batch to avoid N+1
-    const companyIds = [...new Set(partsNeedingWork.map(p => p.system.facility.companyId))];
-    const allAdmins = companyIds.length > 0 ? await prisma.user.findMany({
-        where: { companyId: { in: companyIds }, role: 'ADMIN', isActive: true },
-        select: { id: true, companyId: true }
-    }) : [];
     const adminsByCompany = new Map<string, string[]>();
-    for (const admin of allAdmins) {
-        const list = adminsByCompany.get(admin.companyId) || [];
-        list.push(admin.id);
-        adminsByCompany.set(admin.companyId, list);
-    }
 
-    for (const part of partsNeedingWork) {
-        if (!part.nextMaintenanceDate) continue;
+    // Keyset-paginated so memory is bounded by the batch size, not by the number of tenants.
+    let cursor: string | undefined;
+    for (;;) {
+        const parts = await prisma.part.findMany({
+            where: { nextMaintenanceDate: { not: null }, ...schedulablePartWhere(now) },
+            select: {
+                id: true,
+                name: true,
+                companyId: true,
+                nextMaintenanceDate: true,
+                lastMaintenanceDate: true,
+                maintenanceIntervalDays: true,
+                warningDaysBefore: true,
+                system: {
+                    select: {
+                        id: true,
+                        name: true,
+                        facility: { select: { id: true, name: true, companyId: true } }
+                    }
+                },
+                // First active assignee only; deactivated/deleted users never receive generated work.
+                assignments: {
+                    where: { user: { isActive: true, deletedAt: null } },
+                    orderBy: { createdAt: 'asc' },
+                    take: 1,
+                    select: { companyId: true, user: { select: { id: true } } }
+                }
+            },
+            orderBy: { id: 'asc' },
+            take: PART_SCAN_BATCH_SIZE,
+            ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {})
+        });
+        if (parts.length === 0) break;
+        cursor = parts[parts.length - 1].id;
 
-        // Skip if there's already an active work order for this part
-        if (part.workOrders.length > 0) continue;
+        await loadCompanyAdmins(parts.map(p => p.system.facility.companyId), adminsByCompany);
 
-        const daysUntilDue = Math.ceil(
-            (part.nextMaintenanceDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)
-        );
+        for (const part of parts) {
+            if (!part.nextMaintenanceDate) continue;
 
-        // Only create if within warning window
-        if (daysUntilDue > part.warningDaysBefore) continue;
+            const daysUntilDue = Math.ceil(
+                (part.nextMaintenanceDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)
+            );
 
-        const facility = part.system.facility;
-        const company = facility.company;
+            // Only create if within warning window
+            if (daysUntilDue > part.warningDaysBefore) continue;
 
-        // Use pre-fetched admin from cache
-        const companyAdminIds = adminsByCompany.get(company.id) || [];
-        if (companyAdminIds.length === 0) continue;
+            const facility = part.system.facility;
+            const companyId = facility.companyId;
+            if (part.companyId !== companyId) {
+                logger.error('Planned work order skipped: part and facility belong to different companies', {
+                    partId: part.id, partCompanyId: part.companyId, facilityCompanyId: companyId
+                });
+                continue;
+            }
 
-        try {
-            const workOrderNumber = await generateWorkOrderNumber(prisma, company.id);
+            const companyAdminIds = adminsByCompany.get(companyId) || [];
+            if (companyAdminIds.length === 0) continue;
 
-            // Find the first assigned user or leave unassigned
-            const assignedUserId = part.assignments.length > 0
-                ? part.assignments[0].user.id
-                : null;
+            // Leave unassigned unless the assignee belongs to this same company.
+            const assignedUserId = part.assignments.find(a => a.companyId === companyId)?.user.id ?? null;
 
             const priority = daysUntilDue < 0 ? 'CRITICAL'
                 : daysUntilDue <= 2 ? 'HIGH'
                     : daysUntilDue <= 7 ? 'MEDIUM'
                         : 'LOW';
 
-            const workOrder = await prisma.workOrder.create({
-                data: {
-                    workOrderNumber,
-                    type: 'PLANNED',
-                    priority,
-                    status: assignedUserId ? 'OPEN' : 'DRAFT',
-                    title: `${part.name} - Planned Maintenance`,
-                    description: `Planned maintenance for ${facility.name} > ${part.system.name} > ${part.name}.\nLast maintenance: ${part.lastMaintenanceDate?.toLocaleDateString('en-US') || 'Unknown'}\nMaintenance interval: ${part.maintenanceIntervalDays} days`,
-                    scheduledDate: part.nextMaintenanceDate,
-                    dueDate: part.nextMaintenanceDate,
-                    facilityId: facility.id,
-                    systemId: part.system.id,
-                    partId: part.id,
-                    assignedToId: assignedUserId,
-                    createdById: companyAdminIds[0],
-                    companyId: company.id
+            try {
+                const workOrder = await retryOnWorkOrderNumberCollision((workOrderNumber) => prisma.$transaction(async (tx) => {
+                    // Serialise generation per part: a second runner waits here until the first
+                    // has committed, then sees its work order in the check below.
+                    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`planned-work-order:${companyId}:${part.id}`}, 0))`;
+
+                    // Re-read the due date under the lock: an approval may have advanced the cycle
+                    // (or the part been removed) since the batch was read.
+                    const livePart = await tx.part.findFirst({
+                        where: { id: part.id, companyId, deletedAt: null },
+                        select: { nextMaintenanceDate: true }
+                    });
+                    if (!livePart?.nextMaintenanceDate
+                        || livePart.nextMaintenanceDate.getTime() !== part.nextMaintenanceDate!.getTime()) {
+                        return null;
+                    }
+
+                    const alreadyGenerated = await tx.workOrder.findFirst({
+                        where: {
+                            companyId,
+                            partId: part.id,
+                            deletedAt: null,
+                            type: 'PLANNED',
+                            OR: [
+                                { status: { in: [...OPEN_WORK_ORDER_STATUSES] } },
+                                // Completed, record not yet approved/rejected. A completed order with
+                                // no record does not block: completion creates the record in the same
+                                // transaction, so a missing one is legacy data or a deleted record and
+                                // the part is still due.
+                                { status: 'COMPLETED', maintenanceRecord: { companyId, status: 'PENDING' } },
+                                // shortcut: this one case still keys on the user-editable scheduledDate
+                                // (the owner has not decided otherwise); a cancelled cycle is not regenerated.
+                                { status: 'CANCELLED', scheduledDate: part.nextMaintenanceDate }
+                            ]
+                        },
+                        select: { id: true }
+                    });
+                    if (alreadyGenerated) return null;
+
+                    return tx.workOrder.create({
+                        data: {
+                            workOrderNumber,
+                            type: 'PLANNED',
+                            priority,
+                            status: assignedUserId ? 'OPEN' : 'DRAFT',
+                            title: `${part.name} - Planned Maintenance`,
+                            description: `Planned maintenance for ${facility.name} > ${part.system.name} > ${part.name}.\nLast maintenance: ${part.lastMaintenanceDate?.toLocaleDateString('en-US') || 'Unknown'}\nMaintenance interval: ${part.maintenanceIntervalDays} days`,
+                            scheduledDate: part.nextMaintenanceDate,
+                            dueDate: part.nextMaintenanceDate,
+                            facilityId: facility.id,
+                            systemId: part.system.id,
+                            partId: part.id,
+                            assignedToId: assignedUserId,
+                            createdById: companyAdminIds[0],
+                            companyId
+                        },
+                        select: { id: true, workOrderNumber: true }
+                    });
+                }));
+
+                if (!workOrder) continue;
+                createdCount++;
+
+                // Notify assigned user
+                if (assignedUserId) {
+                    await createNotification(
+                        assignedUserId,
+                        'WORK_ORDER_ASSIGNED',
+                        'Automatic Work Order Created',
+                        `${workOrder.workOrderNumber} - ${part.name} planned maintenance`,
+                        {
+                            workOrderId: workOrder.id,
+                            workOrderNumber: workOrder.workOrderNumber,
+                            facilityName: facility.name,
+                            partName: part.name,
+                            daysUntilDue
+                        },
+                        companyId
+                    );
                 }
-            });
 
-            createdCount++;
-
-            // Notify assigned user
-            if (assignedUserId) {
-                await createNotification(
-                    assignedUserId,
-                    'WORK_ORDER_ASSIGNED',
-                    'Automatic Work Order Created',
-                    `${workOrderNumber} - ${part.name} planned maintenance`,
-                    {
-                        workOrderId: workOrder.id,
-                        workOrderNumber,
-                        facilityName: facility.name,
-                        partName: part.name,
-                        daysUntilDue
-                    },
-                    company.id
-                );
+                // Notify all admins (from cache, no extra query)
+                const adminIds = companyAdminIds.filter(id => id !== assignedUserId);
+                if (adminIds.length > 0) {
+                    await createBulkNotifications(
+                        adminIds,
+                        'WORK_ORDER_ASSIGNED',
+                        'Automatic Work Order Created',
+                        `${workOrder.workOrderNumber} - ${part.name} planned maintenance (${daysUntilDue < 0 ? 'OVERDUE' : daysUntilDue + ' days remaining'})`,
+                        { workOrderId: workOrder.id, workOrderNumber: workOrder.workOrderNumber },
+                        companyId
+                    );
+                }
+            } catch (error) {
+                logger.error(`Failed to create work order for part ${part.name}`, { error });
             }
-
-            // Notify all admins (from cache, no extra query)
-            const adminIds = companyAdminIds.filter(id => id !== assignedUserId);
-            if (adminIds.length > 0) {
-                await createBulkNotifications(
-                    adminIds,
-                    'WORK_ORDER_ASSIGNED',
-                    'Automatic Work Order Created',
-                    `${workOrderNumber} - ${part.name} planned maintenance (${daysUntilDue < 0 ? 'OVERDUE' : daysUntilDue + ' days remaining'})`,
-                    { workOrderId: workOrder.id, workOrderNumber },
-                    company.id
-                );
-            }
-        } catch (error) {
-            logger.error(`Failed to create work order for part ${part.name}`, { error });
         }
+
+        if (parts.length < PART_SCAN_BATCH_SIZE) break;
     }
 
-    // Check for overdue work orders (only for active tenants)
-    const overdueWorkOrders = await prisma.workOrder.findMany({
-        where: {
-            status: { in: ['OPEN', 'IN_PROGRESS'] },
-            dueDate: { lt: now },
-            company: {
-                isActive: true,
-                status: { not: 'suspended' }
-            }
-        },
-        include: {
-            assignedTo: { select: { id: true } },
-            company: { select: { id: true } }
-        }
-    });
+    // Check for overdue work orders (only for active tenants), in keyset-paginated batches
+    let overdueCount = 0;
+    const today = new Date(now);
+    today.setHours(0, 0, 0, 0);
 
-    // Batch check: which overdue WOs already have today's notification
-    const assignedOverdue = overdueWorkOrders.filter(wo => wo.assignedTo);
-    if (assignedOverdue.length > 0) {
-        const today = new Date();
-        today.setHours(0, 0, 0, 0);
+    let overdueCursor: string | undefined;
+    for (;;) {
+        const overdueWorkOrders = await prisma.workOrder.findMany({
+            where: {
+                status: { in: ['OPEN', 'IN_PROGRESS'] },
+                deletedAt: null,
+                assignedToId: { not: null },
+                dueDate: { lt: now },
+                company: {
+                    isActive: true,
+                    status: { not: 'suspended' }
+                },
+                // Work orders on an archived/deleted facility cannot be opened by anyone.
+                OR: [
+                    { facilityId: null },
+                    { facility: { isActive: true, deletedAt: null } }
+                ]
+            },
+            select: { id: true, workOrderNumber: true, title: true, companyId: true, assignedToId: true },
+            orderBy: { id: 'asc' },
+            take: PART_SCAN_BATCH_SIZE,
+            ...(overdueCursor ? { cursor: { id: overdueCursor }, skip: 1 } : {})
+        });
+        if (overdueWorkOrders.length === 0) break;
+        overdueCursor = overdueWorkOrders[overdueWorkOrders.length - 1].id;
+        overdueCount += overdueWorkOrders.length;
 
+        // Which overdue WOs already have today's notification
         const existingNotifs = await prisma.notification.findMany({
             where: {
                 type: 'WORK_ORDER_OVERDUE',
                 createdAt: { gte: today },
-                userId: { in: assignedOverdue.map(wo => wo.assignedTo!.id) }
+                userId: { in: overdueWorkOrders.map(wo => wo.assignedToId!) }
             },
             select: { userId: true, metadata: true }
         });
@@ -198,10 +265,10 @@ export async function generatePlannedWorkOrders() {
                 .map(n => `${n.userId}:${(n.metadata as any).workOrderId}`)
         );
 
-        const notificationsToCreate = assignedOverdue
-            .filter(wo => !alreadyNotified.has(`${wo.assignedTo!.id}:${wo.id}`))
+        const notificationsToCreate = overdueWorkOrders
+            .filter(wo => !alreadyNotified.has(`${wo.assignedToId}:${wo.id}`))
             .map(wo => ({
-                userId: wo.assignedTo!.id,
+                userId: wo.assignedToId!,
                 type: 'WORK_ORDER_OVERDUE' as const,
                 title: 'Work Order Overdue',
                 message: `${wo.workOrderNumber} - ${wo.title}`,
@@ -212,7 +279,8 @@ export async function generatePlannedWorkOrders() {
         if (notificationsToCreate.length > 0) {
             await prisma.notification.createMany({ data: notificationsToCreate });
         }
+        if (overdueWorkOrders.length < PART_SCAN_BATCH_SIZE) break;
     }
 
-    logger.info('Work order generation complete', { createdCount, overdueCount: overdueWorkOrders.length });
+    logger.info('Work order generation complete', { createdCount, overdueCount });
 }

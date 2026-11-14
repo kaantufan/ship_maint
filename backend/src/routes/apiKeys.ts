@@ -1,5 +1,4 @@
 import { Router, Request, Response } from 'express';
-import bcrypt from 'bcryptjs';
 import rateLimit from 'express-rate-limit';
 import { validationResult } from 'express-validator';
 import type { ApiKey } from '@prisma/client';
@@ -8,6 +7,7 @@ import { authenticate } from '../middleware/auth';
 import { requireRole } from '../middleware/requireRole';
 import { planService } from '../services/planService';
 import { API_PERMISSIONS } from '../middleware/apiKeyAuth';
+import { hashApiKey } from '../utils/apiKeyHash';
 import { createApiKeyMaterial, normalizeApiKeyScope, type ApiKeyScopeDocument } from '../services/apiKeyScope';
 import logger from '../config/logger';
 import { validateApiKeyCreate } from '../middleware/validators';
@@ -114,7 +114,7 @@ router.post('/', apiKeyLimiter, ...validateApiKeyCreate, async (req: Request, re
     }
 
     const { rawKey, prefix } = createApiKeyMaterial(req.user!.companyId);
-    const keyHash = await bcrypt.hash(rawKey, 12);
+    const keyHash = hashApiKey(rawKey);
     const scope: ApiKeyScopeDocument = { version: 1, permissions, facilityIds };
     const created = await db.apiKey.create({
       data: {
@@ -184,7 +184,7 @@ router.post('/:id/rotate', apiKeyLimiter, async (req: Request, res: Response) =>
       return reject(res, 409, 'API_KEY_SCOPE_MIGRATION_REQUIRED', 'Assign permissions and facilities before rotating this legacy key');
     }
     const { rawKey, prefix } = createApiKeyMaterial(req.user!.companyId);
-    const keyHash = await bcrypt.hash(rawKey, 12);
+    const keyHash = hashApiKey(rawKey);
     const updated = await db.apiKey.update({
       where: { id: req.params.id },
       data: { keyHash, prefix, lastUsedAt: null },

@@ -787,6 +787,62 @@ describe('Facilities Routes', () => {
             expect(res.statusCode).toBe(500);
             expect(res.body.error).toBe('Failed to create facility');
         });
+
+        describe('facilityTypeId ownership (TEN-01)', () => {
+            const postFacility = (body: Record<string, unknown>) => {
+                const req = createMockReq({ user: createMockUser(), body, params: {}, query: {} });
+                const res = createMockRes();
+                return handler(req, res).then(() => res);
+            };
+
+            it('rejects a facility type the tenant client cannot see with 400 and creates nothing', async () => {
+                mockPrisma.facilityType.findFirst.mockResolvedValue(null); // another tenant's row is invisible
+
+                const res = await postFacility({ name: 'Plant', facilityTypeId: 'type-of-other-tenant' });
+
+                expect(res.statusCode).toBe(400);
+                expect(res.body).toEqual({
+                    error: { code: 'INVALID_FACILITY_TYPE', message: 'Facility type not found' },
+                });
+                expect(mockPrisma.facilityType.findFirst).toHaveBeenCalledWith({
+                    where: { id: 'type-of-other-tenant' },
+                    select: { id: true },
+                });
+                expect(mockPrisma.facility.create).not.toHaveBeenCalled();
+            });
+
+            it('rejects a non-string facilityTypeId without querying the database', async () => {
+                const res = await postFacility({ name: 'Plant', facilityTypeId: ['type-own'] });
+
+                expect(res.statusCode).toBe(400);
+                expect(res.body.error.code).toBe('INVALID_FACILITY_TYPE');
+                expect(mockPrisma.facilityType.findFirst).not.toHaveBeenCalled();
+                expect(mockPrisma.facility.create).not.toHaveBeenCalled();
+            });
+
+            it('accepts a facility type owned by the tenant and stores it', async () => {
+                mockPrisma.facilityType.findFirst.mockResolvedValue({ id: 'type-own' });
+                mockPrisma.facility.create.mockResolvedValue(buildFacility({ name: 'Plant' }));
+
+                const res = await postFacility({ name: 'Plant', facilityTypeId: 'type-own' });
+
+                expect(res.statusCode).toBe(201);
+                expect(mockPrisma.facility.create).toHaveBeenCalledWith(
+                    expect.objectContaining({
+                        data: expect.objectContaining({ facilityTypeId: 'type-own', companyId: 'company-1' }),
+                    }),
+                );
+            });
+
+            it('does not look up a facility type when none is sent', async () => {
+                mockPrisma.facility.create.mockResolvedValue(buildFacility({ name: 'Plant' }));
+
+                const res = await postFacility({ name: 'Plant' });
+
+                expect(res.statusCode).toBe(201);
+                expect(mockPrisma.facilityType.findFirst).not.toHaveBeenCalled();
+            });
+        });
     });
 
     // ── PUT /:id ────────────────────────────────────────────────────────
@@ -906,6 +962,85 @@ describe('Facilities Routes', () => {
 
             expect(res.statusCode).toBe(400);
             expect(res.body.error).toBe('Identifier already exists');
+        });
+
+        describe('facilityTypeId ownership (TEN-01)', () => {
+            const putFacility = (body: Record<string, unknown>) => {
+                const req = createMockReq({
+                    user: createMockUser(),
+                    params: { id: 'fac-1' },
+                    body,
+                    query: {},
+                });
+                const res = createMockRes();
+                return handler(req, res).then(() => res);
+            };
+
+            beforeEach(() => {
+                const existing = buildFacility({ id: 'fac-1' });
+                mockPrisma.facility.findFirst.mockResolvedValue(existing);
+                mockPrisma.facility.update.mockResolvedValue({ ...existing, facilityTypeId: 'type-own' });
+            });
+
+            it('rejects a facility type the tenant client cannot see with 400 and writes nothing', async () => {
+                mockPrisma.facilityType.findFirst.mockResolvedValue(null); // another tenant's row is invisible
+
+                const res = await putFacility({ facilityTypeId: 'type-of-other-tenant' });
+
+                expect(res.statusCode).toBe(400);
+                expect(res.body).toEqual({
+                    error: { code: 'INVALID_FACILITY_TYPE', message: 'Facility type not found' },
+                });
+                expect(mockPrisma.facilityType.findFirst).toHaveBeenCalledWith({
+                    where: { id: 'type-of-other-tenant' },
+                    select: { id: true },
+                });
+                expect(mockPrisma.facility.update).not.toHaveBeenCalled();
+            });
+
+            it('rejects a non-string facilityTypeId without querying the database', async () => {
+                const res = await putFacility({ facilityTypeId: { id: 'type-own' } });
+
+                expect(res.statusCode).toBe(400);
+                expect(res.body.error.code).toBe('INVALID_FACILITY_TYPE');
+                expect(mockPrisma.facilityType.findFirst).not.toHaveBeenCalled();
+                expect(mockPrisma.facility.update).not.toHaveBeenCalled();
+            });
+
+            it('accepts a facility type owned by the tenant and stores it', async () => {
+                mockPrisma.facilityType.findFirst.mockResolvedValue({ id: 'type-own' });
+
+                const res = await putFacility({ facilityTypeId: 'type-own' });
+
+                expect(res.statusCode).toBe(200);
+                expect(mockPrisma.facility.update).toHaveBeenCalledWith(
+                    expect.objectContaining({
+                        where: { id: 'fac-1' },
+                        data: expect.objectContaining({ facilityTypeId: 'type-own' }),
+                    }),
+                );
+            });
+
+            it('does not look up a facility type when none is sent or it is being cleared', async () => {
+                const omitted = await putFacility({ name: 'Renamed' });
+                const cleared = await putFacility({ facilityTypeId: null });
+
+                expect(omitted.statusCode).toBe(200);
+                expect(cleared.statusCode).toBe(200);
+                expect(mockPrisma.facilityType.findFirst).not.toHaveBeenCalled();
+                expect(mockPrisma.facility.update).toHaveBeenLastCalledWith(
+                    expect.objectContaining({ data: expect.objectContaining({ facilityTypeId: null }) }),
+                );
+            });
+
+            it('still answers 404 for a missing facility before judging the type', async () => {
+                mockPrisma.facility.findFirst.mockResolvedValue(null);
+
+                const res = await putFacility({ facilityTypeId: 'type-of-other-tenant' });
+
+                expect(res.statusCode).toBe(404);
+                expect(mockPrisma.facilityType.findFirst).not.toHaveBeenCalled();
+            });
         });
     });
 

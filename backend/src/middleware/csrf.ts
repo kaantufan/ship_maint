@@ -39,6 +39,10 @@ const CSRF_EXEMPT_ROUTES = new Set([
     'POST /api/v1/mobile/auth/challenge',
     'POST /api/v1/mobile/auth/login',
     'POST /api/v1/mobile/auth/refresh',
+    // Inbound integration webhook: called by external systems without cookies;
+    // the handler authenticates every request with an HMAC signature.
+    'POST /api/integrations/webhook/receive',
+    'POST /api/v1/integrations/webhook/receive',
 ]);
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);

@@ -59,15 +59,29 @@ async function getReleaseHolds() {
   return holds;
 }
 
-async function firstViewportBytes(rootDir, files) {
-  const home = await readFile(path.join(rootDir, 'tr', 'index.html'), 'utf8');
-  const referenced = new Set([...home.matchAll(/(?:href|src)="(\/assets\/[^"?#]+)"/g)].map((match) => match[1].replace(/^\//, '')));
-  const critical = [...referenced].filter((file) => !/home-hero-/.test(file));
-  const mobileAvif = [...home.matchAll(/\/assets\/home-hero-480\.[a-f0-9]+\.avif/g)][0]?.[0]?.replace(/^\//, '');
-  if (mobileAvif) critical.push(mobileAvif);
-  const unique = [...new Set(critical)].filter((file) => files.includes(file));
-  const details = await Promise.all(unique.map(async (file) => ({ file, bytes: (await stat(path.join(rootDir, file))).size })));
-  return { bytes: sum(details.map((detail) => detail.bytes)) + Buffer.byteLength(home), files: details.map((detail) => detail.file) };
+// Measures what a home page really requests: every local asset it references, and
+// the subset that is not a lazy-loaded image (the first-viewport cost).
+async function homePageWeight(rootDir, files, locale) {
+  const home = await readFile(path.join(rootDir, locale, 'index.html'), 'utf8');
+  const lazy = new Set();
+  const eagerImages = new Set();
+  for (const [tag] of home.matchAll(/<img\b[^>]*>/gi)) {
+    const source = tag.match(/\bsrc="\/(assets\/[^"?#]+)"/)?.[1];
+    if (!source) continue;
+    if (/\bloading="lazy"/.test(tag)) lazy.add(source);
+    else eagerImages.add(source);
+  }
+  const referenced = [...new Set([...home.matchAll(/(?:href|src)="\/(assets\/[^"?#]+)"/g)].map((match) => match[1]))].filter((file) => files.includes(file));
+  const sizeOf = async (file) => (await stat(path.join(rootDir, file))).size;
+  const firstViewport = referenced.filter((file) => !lazy.has(file) || eagerImages.has(file));
+  return {
+    locale,
+    htmlBytes: Buffer.byteLength(home),
+    firstViewportBytes: sum(await Promise.all(firstViewport.map(sizeOf))) + Buffer.byteLength(home),
+    fullPageBytes: sum(await Promise.all(referenced.map(sizeOf))) + Buffer.byteLength(home),
+    eagerImages: await Promise.all([...eagerImages].filter((file) => files.includes(file)).map(async (file) => ({ file, bytes: await sizeOf(file) }))),
+    files: firstViewport,
+  };
 }
 
 export async function checkPerformance(rootDir = defaultRoot) {
@@ -76,18 +90,20 @@ export async function checkPerformance(rootDir = defaultRoot) {
   const css = files.filter((file) => /\.css$/i.test(file));
   const js = files.filter((file) => /\.js$/i.test(file));
   const fonts = files.filter((file) => /\.(?:woff2?|otf|ttf)$/i.test(file));
-  const heroes = files.filter((file) => /(?:^|\/)home-hero-[^/]+\.(?:avif|webp|jpe?g)$/i.test(file));
   const htmlSizes = await Promise.all(html.map(async (file) => compressedSize(await bytesFor(rootDir, file))));
   const cssSizes = await Promise.all(css.map(async (file) => compressedSize(await bytesFor(rootDir, file))));
   const jsSizes = await Promise.all(js.map(async (file) => compressedSize(await bytesFor(rootDir, file))));
   const fontRaw = sum(await Promise.all(fonts.map(async (file) => (await stat(path.join(rootDir, file))).size)));
-  const heroRawSizes = await Promise.all(heroes.map(async (file) => ({ file, bytes: (await stat(path.join(rootDir, file))).size })));
-  const firstViewport = await firstViewportBytes(rootDir, files);
+  const homes = await Promise.all(['tr', 'en'].map((locale) => homePageWeight(rootDir, files, locale)));
+  const eagerImages = homes.flatMap((home) => home.eagerImages);
+  // The shipped hero is whatever the home pages load eagerly. A site with none would pass this gate by measuring nothing, so fail instead.
+  if (eagerImages.length === 0) throw new Error('landing performance budget cannot find any eagerly loaded home image to measure');
+  const firstViewport = { bytes: Math.max(...homes.map((home) => home.firstViewportBytes)), files: [...new Set(homes.flatMap((home) => home.files))] };
 
   const htmlBrotli = Math.max(0, ...htmlSizes);
   const cssBrotli = sum(cssSizes);
   const jsBrotli = sum(jsSizes);
-  const heroImageRaw = Math.max(0, ...heroRawSizes.map((detail) => detail.bytes));
+  const heroImageRaw = Math.max(...eagerImages.map((detail) => detail.bytes));
   assertBudget(htmlBrotli <= BUDGET.htmlBrotli, 'HTML Brotli max', htmlBrotli, BUDGET.htmlBrotli);
   assertBudget(cssBrotli <= BUDGET.cssBrotli, 'CSS Brotli total', cssBrotli, BUDGET.cssBrotli);
   assertBudget(jsBrotli <= BUDGET.jsBrotli, 'JS Brotli total', jsBrotli, BUDGET.jsBrotli);
@@ -106,6 +122,9 @@ export async function checkPerformance(rootDir = defaultRoot) {
     heroImageRaw,
     firstViewportRaw: firstViewport.bytes,
     firstViewportFiles: Object.freeze(firstViewport.files),
+    fullHomePageRaw: Math.max(...homes.map((home) => home.fullPageBytes)),
+    homeHtmlRaw: Math.max(...homes.map((home) => home.htmlBytes)),
+    heroImages: Object.freeze(eagerImages.map((detail) => `${detail.file} ${detail.bytes}`)),
     htmlFiles: html.length,
     assetFiles: files.length,
   });
@@ -114,7 +133,7 @@ export async function checkPerformance(rootDir = defaultRoot) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const result = await checkPerformance(process.argv[2] ? path.resolve(process.argv[2]) : defaultRoot);
-  console.log(`Landing performance: PASS (HTML ${result.htmlBrotli}B, CSS ${result.cssBrotli}B, JS ${result.jsBrotli}B Brotli; first viewport ${result.firstViewportRaw}B)`);
+  console.log(`Landing performance: PASS (HTML ${result.htmlBrotli}B, CSS ${result.cssBrotli}B, JS ${result.jsBrotli}B Brotli; first viewport ${result.firstViewportRaw}B raw; eager hero image max ${result.heroImageRaw}B; full home page incl. lazy images ${result.fullHomePageRaw}B raw; home HTML ${result.homeHtmlRaw}B raw)`);
   if (result.status === 'HOLD') console.log(`LANDING QUALITY: legal/media routes remain closed (${result.holds.join('; ')})`);
   else console.log('LANDING QUALITY: GO');
 }

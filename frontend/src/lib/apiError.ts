@@ -18,6 +18,13 @@ export function apiErrorCode(error: unknown): string | undefined {
     return undefined;
 }
 
+/** `details.reason` of a failed response (e.g. EMAIL_UNDELIVERABLE), when the API sent one. */
+export function apiErrorReason(error: unknown): string | undefined {
+    if (!error || typeof error !== 'object') return undefined;
+    const details = (error as { response?: { data?: { details?: { reason?: unknown } } } }).response?.data?.details;
+    return typeof details?.reason === 'string' ? details.reason : undefined;
+}
+
 export function apiErrorMessage(error: unknown, fallback: string): string {
     if (!error || typeof error !== 'object') return fallback;
     const body = (error as { response?: { data?: ApiErrorBody } }).response?.data;

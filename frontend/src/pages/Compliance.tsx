@@ -68,8 +68,9 @@ export default function Compliance() {
 
   // Calculate overall stats
   const totalChecks = frameworks.reduce((sum, fw) => sum + fw.totalChecks, 0);
-  const totalCompliant = frameworks.reduce((sum, fw) => fw.compliancePercentage > 0 ? sum + (fw.totalChecks * fw.compliancePercentage / 100) : sum, 0);
-  const overallPercentage = totalChecks > 0 ? Math.round(totalCompliant / totalChecks) : 0;
+  // API contract: compliantChecks is a count, compliancePercentage is 0-100 (not a ratio).
+  const totalCompliant = frameworks.reduce((sum, fw) => sum + fw.compliantChecks, 0);
+  const overallPercentage = totalChecks > 0 ? Math.round((totalCompliant / totalChecks) * 100) : 0;
   const criticalFrameworks = frameworks.filter(fw => fw.compliancePercentage < 40).length;
 
   if (isLoading) {

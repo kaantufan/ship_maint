@@ -245,7 +245,7 @@ export default function NotificationBell() {
             >
                 <Bell className="w-5 h-5" />
                 {unreadCount > 0 && (
-                    <span className="absolute -top-0.5 -right-0.5 w-4.5 h-4.5 min-w-[18px] min-h-[18px] bg-n-crit text-white text-[9px] font-bold rounded-full flex items-center justify-center shadow-sm">
+                    <span className="absolute -top-0.5 -right-0.5 w-4.5 h-4.5 min-w-[18px] min-h-[18px] bg-n-crit text-[rgb(var(--n-on-crit))] text-[9px] font-bold rounded-full flex items-center justify-center shadow-sm">
                         {unreadCount > 9 ? '\u0039\u002b' : unreadCount}
                     </span>
                 )}
@@ -432,7 +432,7 @@ function PillTab({
         >
             {label}
             {badge !== undefined && badge > 0 && (
-                <span className="text-[9px] font-bold bg-n-crit/80 text-white px-1 py-0.5 rounded-full leading-none">
+                <span className="text-[9px] font-bold bg-n-crit text-[rgb(var(--n-on-crit))] px-1 py-0.5 rounded-full leading-none">
                     {badge > 9 ? '\u0039\u002b' : badge}
                 </span>
             )}

@@ -12,6 +12,18 @@
     "back": "Back",
     "submit": "Submit",
     "close": "Close",
+    "hidePassword": "Hide password",
+    "showPassword": "Show password",
+    "lastPage": "Last page",
+    "firstPage": "First page",
+    "collapse": "Collapse",
+    "expand": "Expand",
+    "nextMonth": "Next month",
+    "previousMonth": "Previous month",
+    "takePhoto": "Take photo",
+    "switchCamera": "Switch camera",
+    "send": "Send",
+    "copy": "Copy",
     "skipToContent": "Skip to main content",
     "classWorkflowDisclaimer": "Workflow tracking only. This is not formal class-society approval.",
     "yes": "Yes",
@@ -237,6 +249,7 @@
     "admin": "Admin",
     "insights": "Insights",
     "myAccount": "My Account",
+    "primary": "Main navigation",
     "logOut": "Log Out",
     "loading": "Loading...",
     "business": "Business",
@@ -460,6 +473,8 @@
     "noWorkOrders": "No work orders found",
     "noWorkOrdersDesc": "No work orders have been created yet or no records match the filters.",
     "noWorkOrdersInColumn": "No work orders in this column",
+    "columnLoadFailed": "This column could not be loaded.",
+    "columnShowing": "Showing {{shown}} of {{total}}",
     "listView": "List view",
     "kanbanView": "Kanban view",
     "workOrderTitle": "Title",
@@ -555,6 +570,13 @@
     "continue": "Continue",
     "complete": "Complete",
     "cancelAction": "Cancel",
+    "requiredFieldsHint": "Title and facility are required.",
+    "addChecklistStep": "Add step",
+    "deleteChecklistStep": "Delete step: {{step}}",
+    "cancelKeep": "Keep work order",
+    "cancelConfirmAction": "Cancel work order",
+    "cancelConfirmMessage": "The work order will be marked as cancelled and can no longer be started, edited or completed. A user with the right role can reopen it as a draft.",
+    "cancelConfirmTitle": "Cancel this work order?",
     "maintenanceRecord": "Maintenance Record",
     "completeModalTitle": "Complete Work Order",
     "workDescription": "Work Description",
@@ -591,6 +613,7 @@
     "stopNotesPlaceholder": "Notes about this time entry...",
     "timeHistory": "Time Entry History",
     "confirmDeleteTimeEntry": "Delete this time entry?",
+    "confirmDeleteTimeEntryTitle": "Delete time entry?",
     "totalTime": "Total Time"
   },
   "maintenance": {
@@ -1516,6 +1539,24 @@
       "requestAccess": "Request beta access",
       "haveAccount": "I already have an account",
       "contact": "Questions? Email"
+    },
+    "openTitle": "Create your free workspace",
+    "openSummary": "Free plan: no card and no time limit. Up to {{users}} users, {{facilities}} vessel or facility, {{storageMiB}} MiB of storage and {{aiAssists}} AI assists a month. Verify your email and your workspace is ready right away.",
+    "openFormLabel": "Free plan registration",
+    "openCreateAccount": "Create free workspace",
+    "unavailableTitle": "Registration is not open",
+    "subdomainRejected": "This workspace code is not available. Choose a different one.",
+    "legalOutdated": "The Terms or Privacy Notice have changed. Reload this page and accept them again.",
+    "rateLimited": "Too many attempts. Wait a few minutes and try again.",
+    "temporarilyLimited": "Registration is temporarily limited. Please try again later.",
+    "emailUndeliverable": {
+      "INVALID_SYNTAX": "This email address is not valid. Check it for typos.",
+      "DISPOSABLE_DOMAIN": "Temporary email providers are not accepted. Use your work email address.",
+      "DOMAIN_NOT_FOUND": "This email domain does not exist. Check the address for a typo.",
+      "DOMAIN_NO_MAIL": "This domain cannot receive email. Check the address or use another one.",
+      "MAILBOX_NOT_FOUND": "This mailbox does not exist at the provider. Check the address for a typo.",
+      "PREVIOUSLY_BOUNCED": "Email to this address bounced before. Use another address.",
+      "generic": "This email address cannot receive mail. Check it and try again."
     }
   },
   "forgotPassword": {
@@ -1959,6 +2000,9 @@
     "notesPlaceholder": "Additional info, special instructions...",
     "total": "Total",
     "confirmCancel": "Are you sure you want to cancel this purchase order?",
+    "confirmCancelTitle": "Cancel purchase order?",
+    "confirmCancelAction": "Cancel purchase order",
+    "confirmCancelKeep": "Keep purchase order",
     "timeline": "Timeline",
     "status": {
       "DRAFT": "Draft",
@@ -3185,7 +3229,10 @@
     "plans": {
       "basic": "Basic",
       "pro": "Pro",
-      "enterprise": "Enterprise"
+      "enterprise": "Enterprise",
+      "free": "Free",
+      "evaluation": "Free Evaluation",
+      "team": "Team"
     },
     "dashboard": {
       "userModal": {
@@ -3378,7 +3425,9 @@
     "supplierRestricted": "Restricted to procurement approvers",
     "reopenRequest": "Reopen as draft",
     "cancelRequest": "Cancel request",
-    "confirmCancelRequest": "Cancel this material request?"
+    "confirmCancelRequest": "Cancel this material request?",
+    "confirmCancelRequestTitle": "Cancel material request?",
+    "confirmCancelRequestKeep": "Keep request"
   },
   "inlineEdit": {
     "saveFailed": "Failed to save",
@@ -3491,7 +3540,12 @@
     "resendAction": "Send new link",
     "resendSending": "Sending...",
     "resendQueued": "If a pending registration matches, a new verification email has been queued. Check your inbox, then Spam or Junk.",
-    "resendFailed": "The request could not be sent. Please try again."
+    "resendFailed": "The request could not be sent. Please try again.",
+    "readyTitle": "Your workspace is ready",
+    "readyBody": "Your email is verified and your workspace is active. Sign in to get started.",
+    "readyAction": "Sign in",
+    "linkUsedOrExpiredTitle": "Link already used or expired",
+    "linkUsedOrExpiredBody": "This link was already used or has expired. Try signing in, or request a new link below."
   },
   "subscription": {
     "title": "Subscription",
@@ -3522,7 +3576,8 @@
       "core": "Core",
       "complete": "Complete",
       "fleet": "Enterprise",
-      "unknown": "Custom plan"
+      "unknown": "Custom plan",
+      "free": "Free"
     },
     "manage": {
       "title": "Manage subscription",
@@ -3566,7 +3621,12 @@
       "PAST_DUE": "Account access may be restricted. Contact Neryth support to review the status.",
       "SUSPENDED": "The subscription is suspended. Contact Neryth support before continuing work.",
       "EXPIRED": "The evaluation has ended. Contact sales to discuss continued access."
-    }
+    },
+    "accessPeriod": "Access period",
+    "noTimeLimit": "No time limit",
+    "freeMoreSeats": "The Free plan has a fixed number of users and facilities. To get more, contact Neryth support; an administrator can move your workspace to a larger plan.",
+    "freeMoreSeatsSubject": "More users or facilities on my Free plan",
+    "freeContact": "Contact support"
   },
   "shiftHandover": {
     "eyebrow": "Operations",

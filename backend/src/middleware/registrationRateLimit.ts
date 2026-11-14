@@ -29,12 +29,16 @@ export const registrationRateLimitHandler = (_req: Request, res: Response) => {
     });
 };
 
+// The public mode lookup is read on every sign-up page view; it must not burn the POST budget.
+export const isRegistrationConfigRead = (req: Request): boolean => req.method === 'GET' && req.path === '/config';
+
 export const registrationIpLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
     max: 20,
     standardHeaders: true,
     legacyHeaders: false,
     keyGenerator: registrationIpRateLimitKey,
+    skip: isRegistrationConfigRead,
     handler: registrationRateLimitHandler,
     validate: false,
 });
@@ -45,7 +49,7 @@ export const registrationEmailLimiter = rateLimit({
     standardHeaders: true,
     legacyHeaders: false,
     keyGenerator: (req) => registrationEmailRateLimitKey(req) || 'email:invalid',
-    skip: (req) => registrationEmailRateLimitKey(req) === null,
+    skip: (req) => isRegistrationConfigRead(req) || registrationEmailRateLimitKey(req) === null,
     handler: registrationRateLimitHandler,
     validate: false,
 });

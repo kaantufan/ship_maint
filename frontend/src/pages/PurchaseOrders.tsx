@@ -1,10 +1,12 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router-dom';
 import { useFacilityStore } from '../store/facilityStore';
 import { useNetworkStore } from '../store/networkStore';
 import { useCapabilities } from '../hooks/useCapabilities';
+import { usePageClamp } from '../hooks/usePageClamp';
+import ConfirmDialog from '../components/ConfirmDialog';
 import { CAPABILITY_KEYS } from '../config/capabilityRegistry';
 import { createProcurementIdempotencyKey, purchaseOrdersAPI, suppliersAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
@@ -70,6 +72,11 @@ export default function PurchaseOrders() {
   const [supplierFilter, setSupplierFilter] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
 
+  // A new filter set (or facility) starts from its first page.
+  useEffect(() => {
+    setPage(1);
+  }, [statusFilter, supplierFilter, searchQuery, currentFacility?.id]);
+
   const { data: poData, isLoading } = useQuery({
     queryKey: queryKeys.purchaseOrders.list({
       page,
@@ -101,10 +108,14 @@ export default function PurchaseOrders() {
 
   const pos = poData?.data?.items || [];
   const total = poData?.data?.total || 0;
+  usePageClamp(page, setPage, poData ? total : undefined, limit);
   const suppliers = suppliersData?.data || [];
 
-  const handleCancel = async (id: string, version: number) => {
-    if (!window.confirm(t('purchaseOrders.confirmCancel'))) return;
+  const [cancelTarget, setCancelTarget] = useState<{ id: string; version: number } | null>(null);
+  const handleCancel = async () => {
+    if (!cancelTarget) return;
+    const { id, version } = cancelTarget;
+    setCancelTarget(null);
     if (!isOnline) return;
     await cancelMutation.mutateAsync({ purchaseOrderId: id, expectedVersion: version, idempotencyKey: createProcurementIdempotencyKey('purchase-order-cancel') });
   };
@@ -277,9 +288,10 @@ export default function PurchaseOrders() {
                         className="text-n-crit"
                         onClick={(e) => {
                           e.stopPropagation();
-                          void handleCancel(po.id, Number(po.version ?? 1));
+                          setCancelTarget({ id: po.id, version: Number(po.version ?? 1) });
                         }}
                         disabled={!isOnline || cancelMutation.isPending}
+                        aria-label={`${t('purchaseOrders.actions.cancel')}: ${po.poNumber}`}
                       >
                         <XCircle className="w-4 h-4" />
                       </Button>
@@ -318,6 +330,17 @@ export default function PurchaseOrders() {
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        isOpen={cancelTarget !== null}
+        onClose={() => setCancelTarget(null)}
+        onConfirm={() => void handleCancel()}
+        title={t('purchaseOrders.confirmCancelTitle')}
+        message={t('purchaseOrders.confirmCancel')}
+        confirmText={t('purchaseOrders.confirmCancelAction')}
+        cancelText={t('purchaseOrders.confirmCancelKeep')}
+        isDestructive
+      />
     </div>
   );
 }

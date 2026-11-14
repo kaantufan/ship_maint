@@ -1,4 +1,4 @@
-import { useEffect, useRef, useCallback, useState } from 'react';
+import { useEffect, useId, useRef, useCallback, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X } from '@phosphor-icons/react';
@@ -12,6 +12,10 @@ interface ModalProps {
     size?: 'sm' | 'md' | 'lg' | 'xl' | '2xl';
     descriptionId?: string;
 }
+
+// Open modals, oldest first. Escape and the Tab trap act only on the topmost one,
+// so a confirm dialog opened from inside another modal does not close both.
+const openModalStack: string[] = [];
 
 const focusableSelector = 'input, select, textarea, a[href], button, [tabindex]';
 
@@ -37,6 +41,7 @@ function getFocusableElements(root: HTMLElement): HTMLElement[] {
 export default function Modal({ isOpen, onClose, title, children, size = 'md', descriptionId }: ModalProps) {
     const { t } = useTranslation();
     const modalRef = useRef<HTMLDivElement>(null);
+    const titleId = useId();
     const triggerRef = useRef<HTMLElement | null>(null);
     const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
 
@@ -53,6 +58,7 @@ export default function Modal({ isOpen, onClose, title, children, size = 'md', d
 
     // Focus trap: cycle Tab/Shift+Tab within modal
     const handleKeyDown = useCallback((e: KeyboardEvent) => {
+        if (openModalStack[openModalStack.length - 1] !== titleId) return;
         if (e.key === 'Escape') {
             onClose();
             return;
@@ -68,7 +74,16 @@ export default function Modal({ isOpen, onClose, title, children, size = 'md', d
                 if (document.activeElement === last) { e.preventDefault(); first.focus(); }
             }
         }
-    }, [onClose]);
+    }, [onClose, titleId]);
+
+    useEffect(() => {
+        if (!isOpen) return undefined;
+        openModalStack.push(titleId);
+        return () => {
+            const index = openModalStack.lastIndexOf(titleId);
+            if (index >= 0) openModalStack.splice(index, 1);
+        };
+    }, [isOpen, titleId]);
 
     // Effect A — runs only when isOpen changes.
     // Captures the trigger element, locks body scroll, auto-focuses the first
@@ -139,7 +154,7 @@ export default function Modal({ isOpen, onClose, title, children, size = 'md', d
                     onClick={handleBackdropClick}
                     role="dialog"
                     aria-modal="true"
-                    aria-labelledby="modal-title"
+                    aria-labelledby={titleId}
                     aria-describedby={descriptionId}
                 >
                     <motion.div
@@ -154,7 +169,7 @@ export default function Modal({ isOpen, onClose, title, children, size = 'md', d
                     >
                         {/* Header */}
                         <div className="flex items-center justify-between px-6 py-4 divider">
-                            <h2 id="modal-title" className="text-base font-semibold text-n-text">{title}</h2>
+                            <h2 id={titleId} className="text-base font-semibold text-n-text">{title}</h2>
                             <button
                                 type="button"
                                 onClick={onClose}

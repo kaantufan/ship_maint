@@ -116,7 +116,7 @@ export default function DataTable<T extends Record<string, any>>({
                     <thead>
                         <tr style={{ background: 'rgb(var(--n-bg-0))', borderBottom: '1px solid rgb(var(--n-border))' }}>
                             {columns.map((col) => (
-                                <th
+                                <th scope="col"
                                     key={col.key}
                                     className={`${headerPadding} text-start font-mono text-[10px] font-semibold text-n-muted uppercase tracking-[0.1em] ${
                                         col.sortable ? 'cursor-pointer select-none hover:text-n-text-sub transition-colors duration-180' : ''
@@ -214,7 +214,7 @@ export default function DataTable<T extends Record<string, any>>({
                                     onClick={() => goToPage(p as number)}
                                     className={`min-w-[32px] h-8 rounded-lg text-xs font-medium transition-all duration-180 ${
                                         page === p
-                                            ? 'text-white'
+                                            ? 'text-[rgb(var(--n-on-accent))]'
                                             : 'text-n-muted hover:text-n-text'
                                     }`}
                                     style={page === p ? {

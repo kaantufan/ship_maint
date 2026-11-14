@@ -425,12 +425,38 @@ function isCoherentPendingAdminGraph(
         && user.passwordHash.length > 0;
 }
 
+/**
+ * Open sign-up Free graph: verification activated the tenant directly, so there
+ * is no admin reviewer, no trial window and no period end — it never expires.
+ */
+function isOpenFreeEnrollmentCoherent(
+    subscription: CanonicalSubscription,
+    enrollment: CanonicalEnrollment,
+    now: Date,
+): boolean {
+    return subscription.status === 'ACTIVE'
+        && subscription.source === 'SELF_SERVICE'
+        && subscription.trialStartedAt === null
+        && subscription.trialEndsAt === null
+        && subscription.currentPeriodEnd === null
+        && enrollment.status === 'APPROVED'
+        && enrollment.reviewedByAdminId === null
+        && enrollment.approvedTrialDays === null
+        && enrollment.verifiedAt !== null
+        && enrollment.reviewRequestedAt !== null
+        && enrollment.reviewedAt !== null
+        && atOrBefore(enrollment.verifiedAt, now)
+        && sameInstant(enrollment.verifiedAt, enrollment.reviewRequestedAt)
+        && sameInstant(enrollment.verifiedAt, enrollment.reviewedAt);
+}
+
 function approvedEnrollmentIsCoherent(
     subscription: CanonicalSubscription,
     enrollment: CanonicalEnrollment | null,
     now: Date,
 ): boolean {
     if (!enrollment) return subscription.source !== 'SELF_SERVICE';
+    if (isOpenFreeEnrollmentCoherent(subscription, enrollment, now)) return true;
     if (enrollment.status !== 'APPROVED'
         || !enrollment.verifiedAt
         || !enrollment.reviewRequestedAt

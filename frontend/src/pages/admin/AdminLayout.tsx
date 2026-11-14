@@ -286,7 +286,7 @@ export default function AdminLayout() {
             <aside className="fixed inset-y-0 left-0 z-40 hidden w-[248px] border-r border-n-border bg-n-panel lg:flex lg:flex-col">
                 <div className="flex h-[var(--header-height)] items-center border-b border-n-border px-5">
                     <Link to="/admin" className="flex items-center gap-3" aria-label={t('nav.admin')}>
-                        <span className="flex h-8 w-8 items-center justify-center rounded-btn bg-n-accent text-white">
+                        <span className="flex h-8 w-8 items-center justify-center rounded-btn bg-n-accent text-[rgb(var(--n-on-accent))]">
                             <NerythLogo size={21} aria-hidden="true" />
                         </span>
                         <span className="leading-tight">
@@ -320,7 +320,7 @@ export default function AdminLayout() {
                     <aside ref={mobileMenuRef} id="admin-mobile-menu" className="relative flex h-full w-[min(86vw,320px)] flex-col border-r border-n-border bg-n-panel shadow-elevated">
                         <div className="flex h-[var(--header-height)] items-center justify-between border-b border-n-border px-5">
                             <Link to="/admin" className="flex items-center gap-3" onClick={() => setMobileOpen(false)}>
-                                <span className="flex h-8 w-8 items-center justify-center rounded-btn bg-n-accent text-white"><NerythLogo size={21} aria-hidden="true" /></span>
+                                <span className="flex h-8 w-8 items-center justify-center rounded-btn bg-n-accent text-[rgb(var(--n-on-accent))]"><NerythLogo size={21} aria-hidden="true" /></span>
                                 <span id="admin-mobile-menu-title" className="text-sm font-semibold text-n-text">Neryth</span>
                             </Link>
                             <button ref={mobileCloseRef} type="button" className="icon-button" onClick={() => setMobileOpen(false)} aria-label={t('common.close')}><X size={18} aria-hidden="true" /></button>

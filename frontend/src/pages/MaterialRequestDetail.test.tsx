@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import MaterialRequestDetail from './MaterialRequestDetail';
@@ -143,10 +143,29 @@ describe('MaterialRequestDetail', () => {
             reason: 'Need a filter', version: 11, items: [],
         } });
         materialRequestsAPI.cancel.mockResolvedValue({ data: { status: 'CANCELLED', version: 12 } });
-        vi.stubGlobal('confirm', vi.fn(() => true));
         renderPage();
         fireEvent.click(await screen.findByRole('button', { name: 'Cancel request' }));
+        // Cancelling needs an explicit in-app confirmation (no native confirm()).
+        expect(materialRequestsAPI.cancel).not.toHaveBeenCalled();
+        const confirmDialog = await screen.findByRole('dialog');
+        fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Cancel request' }));
         await waitFor(() => expect(materialRequestsAPI.cancel).toHaveBeenCalledWith('request-1', 11, 'key-1'));
+    });
+
+    it('keeps a pending request when the cancellation dialog is dismissed', async () => {
+        materialRequestsAPI.get.mockResolvedValueOnce({ data: {
+            id: 'request-1', facilityId: 'facility-1', facility: { name: 'Dock' }, requestedBy: { id: 'requester-1', name: 'Manager' },
+            approvedBy: null, allowedActions: ['CANCEL'], status: 'PENDING_APPROVAL',
+            reason: 'Need a filter', version: 11, items: [],
+        } });
+        renderPage();
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Cancel request' }));
+        const dialog = await screen.findByRole('dialog');
+        fireEvent.click(within(dialog).getByRole('button', { name: 'procurement.confirmCancelRequestKeep' }));
+
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        expect(materialRequestsAPI.cancel).not.toHaveBeenCalled();
     });
 
     it('converts an approved request and follows the created purchase order', async () => {

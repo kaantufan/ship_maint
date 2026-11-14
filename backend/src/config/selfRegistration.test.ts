@@ -7,6 +7,9 @@ import {
     canonicalRegistrationWorkspaceDigest,
     isReservedSelfRegistrationWorkspace,
     isSelfRegistrationEnabled,
+    resolveSelfRegistrationMaxPerHour,
+    resolveSelfRegistrationMode,
+    selfRegistrationPlanForMode,
     validateSelfRegistrationConsent,
     validateSelfRegistrationEnvironment,
 } from './selfRegistration';
@@ -15,6 +18,7 @@ describe('self-registration configuration', () => {
     afterEach(() => {
         delete process.env.SELF_REGISTRATION_MODE;
         delete process.env.SELF_REGISTRATION_HMAC_SECRET;
+        delete process.env.SELF_REGISTRATION_MAX_PER_HOUR;
     });
 
     it('is fail-closed unless the server explicitly selects evaluation mode', () => {
@@ -23,6 +27,40 @@ describe('self-registration configuration', () => {
         expect(isSelfRegistrationEnabled()).toBe(false);
         process.env.SELF_REGISTRATION_MODE = 'evaluation';
         expect(isSelfRegistrationEnabled()).toBe(true);
+    });
+
+    it('parses the open mode and maps each mode to its sign-up plan', () => {
+        expect(resolveSelfRegistrationMode('open')).toBe('open');
+        expect(resolveSelfRegistrationMode('evaluation')).toBe('evaluation');
+        expect(resolveSelfRegistrationMode('OPEN')).toBe('disabled');
+        expect(resolveSelfRegistrationMode(undefined)).toBe('disabled');
+        process.env.SELF_REGISTRATION_MODE = 'open';
+        expect(isSelfRegistrationEnabled()).toBe(true);
+        expect(selfRegistrationPlanForMode('open')).toBe('free');
+        expect(selfRegistrationPlanForMode('evaluation')).toBe('evaluation');
+        expect(selfRegistrationPlanForMode('disabled')).toBeNull();
+    });
+
+    it('requires the same dedicated production HMAC secret for open mode', () => {
+        expect(() => validateSelfRegistrationEnvironment({
+            NODE_ENV: 'production', SELF_REGISTRATION_MODE: 'open', SELF_REGISTRATION_HMAC_SECRET: 'short',
+        })).toThrow(/SELF_REGISTRATION_HMAC_SECRET/);
+        expect(() => validateSelfRegistrationEnvironment({
+            NODE_ENV: 'production', SELF_REGISTRATION_MODE: 'open', SELF_REGISTRATION_HMAC_SECRET: 'x'.repeat(32),
+        })).not.toThrow();
+    });
+
+    it('defaults the hourly ceiling to 30 and validates it as a positive integer at boot', () => {
+        expect(resolveSelfRegistrationMaxPerHour(undefined)).toBe(30);
+        expect(resolveSelfRegistrationMaxPerHour('')).toBe(30);
+        expect(resolveSelfRegistrationMaxPerHour('12')).toBe(12);
+        expect(resolveSelfRegistrationMaxPerHour('garbage')).toBe(30);
+        expect(() => validateSelfRegistrationEnvironment({ SELF_REGISTRATION_MAX_PER_HOUR: '12' })).not.toThrow();
+        expect(() => validateSelfRegistrationEnvironment({})).not.toThrow();
+        for (const bad of ['0', '-3', '1.5', 'abc', '1e3']) {
+            expect(() => validateSelfRegistrationEnvironment({ SELF_REGISTRATION_MAX_PER_HOUR: bad }), bad)
+                .toThrow(/SELF_REGISTRATION_MAX_PER_HOUR/);
+        }
     });
 
     it('requires a dedicated production HMAC secret when evaluation is enabled', () => {

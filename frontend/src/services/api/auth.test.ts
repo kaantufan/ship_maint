@@ -135,4 +135,11 @@ describe('auth API login routing', () => {
         await expect(authAPI.logout()).rejects.toThrow('offline');
         expect(mockApi.post).toHaveBeenCalledWith('/auth/logout');
     });
+
+    it('reads the public registration mode from GET /register/config and unwraps the envelope', async () => {
+        mockApi.get.mockResolvedValueOnce({ data: { success: true, data: { mode: 'open', plan: 'free' } } });
+
+        await expect(authAPI.registerConfig()).resolves.toEqual({ mode: 'open', plan: 'free' });
+        expect(mockApi.get).toHaveBeenCalledWith('/register/config');
+    });
 });

@@ -12,6 +12,18 @@
     "back": "返回",
     "submit": "提交",
     "close": "关闭",
+    "hidePassword": "隐藏密码",
+    "showPassword": "显示密码",
+    "lastPage": "末页",
+    "firstPage": "首页",
+    "collapse": "收起",
+    "expand": "展开",
+    "nextMonth": "下个月",
+    "previousMonth": "上个月",
+    "takePhoto": "拍照",
+    "switchCamera": "切换摄像头",
+    "send": "发送",
+    "copy": "复制",
     "skipToContent": "跳转到主要内容",
     "classWorkflowDisclaimer": "仅用于工作流跟踪，不代表船级社正式批准。",
     "yes": "是",
@@ -193,6 +205,7 @@
     "admin": "管理",
     "insights": "洞察",
     "myAccount": "我的账户",
+    "primary": "主导航",
     "logOut": "退出登录",
     "loading": "加载中...",
     "business": "业务",
@@ -416,6 +429,8 @@
     "noWorkOrders": "未找到工单",
     "noWorkOrdersDesc": "尚未创建工单或没有匹配筛选条件的记录。",
     "noWorkOrdersInColumn": "此列没有工单",
+    "columnLoadFailed": "无法加载此列。",
+    "columnShowing": "显示 {{total}} 项中的 {{shown}} 项",
     "listView": "列表视图",
     "kanbanView": "看板视图",
     "workOrderTitle": "标题",
@@ -511,6 +526,13 @@
     "continue": "继续",
     "complete": "完成",
     "cancelAction": "取消",
+    "requiredFieldsHint": "标题和设施为必填项。",
+    "addChecklistStep": "添加步骤",
+    "deleteChecklistStep": "删除步骤：{{step}}",
+    "cancelKeep": "保留工单",
+    "cancelConfirmAction": "取消工单",
+    "cancelConfirmMessage": "该工单将被标记为已取消，无法再启动、编辑或完成。具有相应角色的用户之后可将其重新打开为草稿。",
+    "cancelConfirmTitle": "要取消此工单吗？",
     "maintenanceRecord": "维护记录",
     "completeModalTitle": "完成工单",
     "workDescription": "工作描述",
@@ -547,6 +569,7 @@
     "stopNotesPlaceholder": "关于本次工时记录的备注……",
     "timeHistory": "工时记录历史",
     "confirmDeleteTimeEntry": "删除此工时记录？",
+    "confirmDeleteTimeEntryTitle": "要删除此工时记录吗？",
     "totalTime": "总工时"
   },
   "maintenance": {
@@ -1667,6 +1690,9 @@
     "createdAt": "创建时间",
     "createNew": "新建采购订单",
     "confirmCancel": "确定要取消此采购订单吗？",
+    "confirmCancelTitle": "要取消此采购订单吗？",
+    "confirmCancelAction": "取消采购订单",
+    "confirmCancelKeep": "保留采购订单",
     "searchPart": "搜索备件",
     "searchPartPlaceholder": "备件名称或编码……",
     "notFound": "无法加载采购订单"
@@ -2158,7 +2184,25 @@
     "feature3": "证书与检验跟踪",
     "feature4": "船队健康概览",
     "feature5": "库存管理",
-    "feature6": "高级报表"
+    "feature6": "高级报表",
+    "openTitle": "创建您的免费工作区",
+    "openSummary": "免费版：无需信用卡，无时间限制。最多 {{users}} 位用户、{{facilities}} 艘船舶或设施、{{storageMiB}} MiB 存储空间，每月 {{aiAssists}} 次 AI 辅助。验证邮箱后，工作区即刻可用。",
+    "openFormLabel": "免费版注册",
+    "openCreateAccount": "创建免费工作区",
+    "unavailableTitle": "暂未开放注册",
+    "subdomainRejected": "此工作区代码不可用，请选择其他代码。",
+    "legalOutdated": "服务条款或隐私声明已更新。请刷新页面并重新接受。",
+    "rateLimited": "尝试次数过多。请等待几分钟后重试。",
+    "temporarilyLimited": "注册暂时受限，请稍后再试。",
+    "emailUndeliverable": {
+      "INVALID_SYNTAX": "此电子邮件地址无效，请检查是否有拼写错误。",
+      "DISPOSABLE_DOMAIN": "不接受临时邮箱服务。请使用您的工作邮箱地址。",
+      "DOMAIN_NOT_FOUND": "此邮箱域名不存在，请检查地址是否有拼写错误。",
+      "DOMAIN_NO_MAIL": "此域名无法接收邮件。请检查地址或使用其他地址。",
+      "MAILBOX_NOT_FOUND": "该邮箱在邮件服务商处不存在，请检查地址是否有拼写错误。",
+      "PREVIOUSLY_BOUNCED": "发往此地址的邮件此前被退回。请使用其他地址。",
+      "generic": "此电子邮件地址无法接收邮件。请检查后重试。"
+    }
   },
   "roles": {
     "REQUESTER": "请求者",
@@ -3181,7 +3225,10 @@
     "plans": {
       "basic": "基础版",
       "pro": "专业版",
-      "enterprise": "企业版"
+      "enterprise": "企业版",
+      "free": "免费版",
+      "evaluation": "免费评估",
+      "team": "Team"
     },
     "dashboard": {
       "userModal": {
@@ -3374,7 +3421,9 @@
     "supplierRestricted": "仅采购审批人可见",
     "reopenRequest": "重新打开为草稿",
     "cancelRequest": "取消申请",
-    "confirmCancelRequest": "要取消此物料申请吗？"
+    "confirmCancelRequest": "要取消此物料申请吗？",
+    "confirmCancelRequestTitle": "要取消此物料申请吗？",
+    "confirmCancelRequestKeep": "保留申请"
   },
   "inlineEdit": {
     "saveFailed": "保存失败",
@@ -3487,7 +3536,12 @@
     "resendAction": "发送新链接",
     "resendSending": "正在发送...",
     "resendQueued": "如果存在匹配的待处理注册，新的验证邮件已加入队列。请查看收件箱，然后检查垃圾邮件文件夹。",
-    "resendFailed": "请求发送失败。请重试。"
+    "resendFailed": "请求发送失败。请重试。",
+    "readyTitle": "您的工作区已就绪",
+    "readyBody": "您的邮箱已验证，工作区已激活。请登录开始使用。",
+    "readyAction": "登录",
+    "linkUsedOrExpiredTitle": "链接已被使用或已过期",
+    "linkUsedOrExpiredBody": "此链接已被使用或已过期。请尝试登录，或在下方申请新链接。"
   },
   "subscription": {
     "title": "订阅",
@@ -3518,7 +3572,8 @@
       "core": "Core",
       "complete": "Complete",
       "fleet": "Enterprise",
-      "unknown": "自定义方案"
+      "unknown": "自定义方案",
+      "free": "免费版"
     },
     "manage": {
       "title": "管理订阅",
@@ -3562,7 +3617,12 @@
       "PAST_DUE": "账户访问可能受限。请联系 Neryth 支持。",
       "SUSPENDED": "订阅已暂停。继续前请联系支持。",
       "EXPIRED": "评估已结束。请联系销售讨论继续访问。"
-    }
+    },
+    "accessPeriod": "访问期限",
+    "noTimeLimit": "无时间限制",
+    "freeMoreSeats": "免费版的用户和设施数量固定。如需更多，请联系 Neryth 支持团队；管理员可以将您的工作区升级到更高的套餐。",
+    "freeMoreSeatsSubject": "为我的免费版增加用户或设施",
+    "freeContact": "联系支持"
   },
   "shiftHandover": {
     "eyebrow": "运营",

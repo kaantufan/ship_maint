@@ -8,10 +8,11 @@ import {
     SubscriptionStatus,
 } from '@prisma/client';
 import { prisma } from '../config/database';
+import { PLAN_DEFINITIONS } from './planDefinitions';
 
 const EVALUATION_PLAN_CODE = 'evaluation';
-const EVALUATION_MAX_USERS = 2;
-const EVALUATION_MAX_FACILITIES = 1;
+const FREE_PLAN_CODE = 'free';
+export const OPEN_SIGNUP_DECISION_REASON = 'OPEN_SELF_REGISTRATION';
 const SHA256_HEX_PATTERN = /^[a-f0-9]{64}$/;
 
 type SubscriptionDb = Prisma.TransactionClient | typeof prisma;
@@ -52,6 +53,8 @@ export interface CreatePendingEvaluationInput {
     requestFingerprint?: string;
     /** Backward-compatible explicit consent time; defaults to now. */
     consentedAt?: Date;
+    /** Plan the tenant starts on; `free` is the permanent open-sign-up plan. */
+    planCode?: typeof EVALUATION_PLAN_CODE | typeof FREE_PLAN_CODE;
 }
 
 function assertPendingInput(input: CreatePendingEvaluationInput): void {
@@ -144,12 +147,13 @@ export async function createPendingEvaluation(
     });
     if (!company) throw new SubscriptionLifecycleError('COMPANY_NOT_FOUND');
 
+    const planCode = input.planCode ?? EVALUATION_PLAN_CODE;
     const bounded = await tx.company.updateMany({
         where: { id: input.companyId },
         data: {
-            plan: EVALUATION_PLAN_CODE,
-            maxUsers: EVALUATION_MAX_USERS,
-            maxFacilities: EVALUATION_MAX_FACILITIES,
+            plan: planCode,
+            maxUsers: PLAN_DEFINITIONS[planCode].maxUsers,
+            maxFacilities: PLAN_DEFINITIONS[planCode].maxFacilities,
         },
     });
     if (bounded.count !== 1) throw new SubscriptionLifecycleError('COMPANY_STATE_CHANGED');
@@ -157,7 +161,7 @@ export async function createPendingEvaluation(
     const subscription = await tx.subscription.create({
         data: {
             companyId: input.companyId,
-            planCode: EVALUATION_PLAN_CODE,
+            planCode,
             status: SubscriptionStatus.PENDING_EMAIL_VERIFICATION,
             source: SubscriptionSource.SELF_SERVICE,
             provider: SubscriptionProvider.NONE,
@@ -377,6 +381,188 @@ export async function markEvaluationEmailVerified(
         enrollment: {
             ...enrollment,
             status: SelfServiceEnrollmentStatus.PENDING_ADMIN_APPROVAL,
+            verifiedAt: input.now,
+            reviewRequestedAt: input.now,
+        },
+    };
+}
+
+/**
+ * Open sign-up: e-mail verification activates the permanent Free plan in one
+ * step, with no admin approval and no expiry (all period/trial dates stay null).
+ * Idempotent: an already-activated graph returns `transitioned: false`.
+ */
+export async function activateFreeSelfRegistration(
+    tx: EvaluationLifecycleTransaction,
+    input: MarkEvaluationEmailVerifiedInput,
+) {
+    assertValidTimestamp(input.now);
+    if (!input.companyId || !input.ownerUserId) {
+        throw new SubscriptionLifecycleError('INVALID_EVALUATION_INPUT');
+    }
+    const enrollment = await tx.selfServiceEnrollment.findFirst({
+        where: { companyId: input.companyId, ownerUserId: input.ownerUserId },
+        select: {
+            id: true,
+            companyId: true,
+            subscriptionId: true,
+            ownerUserId: true,
+            status: true,
+            expiresAt: true,
+            verifiedAt: true,
+            reviewRequestedAt: true,
+        },
+    });
+    if (!enrollment) throw new SubscriptionLifecycleError('ENROLLMENT_NOT_FOUND');
+    const subscription = await tx.subscription.findFirst({
+        where: { id: enrollment.subscriptionId, companyId: input.companyId },
+    });
+    if (!subscription) throw new SubscriptionLifecycleError('SUBSCRIPTION_NOT_FOUND');
+    if (
+        enrollment.status === SelfServiceEnrollmentStatus.APPROVED
+        && subscription.status === SubscriptionStatus.ACTIVE
+    ) {
+        return { transitioned: false, subscription, enrollment };
+    }
+    if (
+        enrollment.status !== SelfServiceEnrollmentStatus.PENDING_EMAIL_VERIFICATION
+        || subscription.status !== SubscriptionStatus.PENDING_EMAIL_VERIFICATION
+    ) {
+        throw new SubscriptionLifecycleError('INVALID_ENROLLMENT_STATE');
+    }
+    if (enrollment.expiresAt <= input.now) throw new SubscriptionLifecycleError('ENROLLMENT_EXPIRED');
+
+    const [owner, company] = await Promise.all([
+        tx.user.findFirst({
+            where: { id: input.ownerUserId, companyId: input.companyId },
+            select: { id: true, companyId: true, status: true, isActive: true, emailVerified: true },
+        }),
+        tx.company.findFirst({
+            where: { id: input.companyId },
+            select: {
+                id: true,
+                plan: true,
+                status: true,
+                isActive: true,
+                subscriptionStartDate: true,
+                subscriptionEndDate: true,
+                trialEndsAt: true,
+            },
+        }),
+    ]);
+    if (
+        !owner
+        || owner.companyId !== input.companyId
+        || owner.status !== 'PENDING'
+        || owner.isActive
+        || !owner.emailVerified
+    ) {
+        throw new SubscriptionLifecycleError('EVALUATION_OWNER_NOT_VERIFIED');
+    }
+    if (
+        !company
+        || company.plan !== FREE_PLAN_CODE
+        || company.status !== 'pending'
+        || company.isActive
+        || company.subscriptionStartDate !== null
+        || company.subscriptionEndDate !== null
+        || company.trialEndsAt !== null
+    ) {
+        throw new SubscriptionLifecycleError('COMPANY_STATE_CHANGED');
+    }
+
+    const activated = await tx.subscription.updateMany({
+        where: {
+            id: subscription.id,
+            companyId: input.companyId,
+            status: SubscriptionStatus.PENDING_EMAIL_VERIFICATION,
+            version: subscription.version,
+        },
+        data: {
+            status: SubscriptionStatus.ACTIVE,
+            startedAt: input.now,
+            trialStartedAt: null,
+            trialEndsAt: null,
+            currentPeriodStart: null,
+            currentPeriodEnd: null,
+            version: { increment: 1 },
+        },
+    });
+    if (activated.count !== 1) throw new SubscriptionLifecycleError('SUBSCRIPTION_CONFLICT');
+
+    const enrollmentUpdated = await tx.selfServiceEnrollment.updateMany({
+        where: {
+            id: enrollment.id,
+            companyId: input.companyId,
+            subscriptionId: subscription.id,
+            status: SelfServiceEnrollmentStatus.PENDING_EMAIL_VERIFICATION,
+        },
+        data: {
+            status: SelfServiceEnrollmentStatus.APPROVED,
+            verifiedAt: input.now,
+            reviewRequestedAt: input.now,
+            reviewedAt: input.now,
+            reviewedByAdminId: null,
+            decisionReason: OPEN_SIGNUP_DECISION_REASON,
+            approvedTrialDays: null,
+            completedAt: input.now,
+        },
+    });
+    if (enrollmentUpdated.count !== 1) throw new SubscriptionLifecycleError('ENROLLMENT_CONFLICT');
+
+    const ownerUpdated = await tx.user.updateMany({
+        where: {
+            id: input.ownerUserId,
+            companyId: input.companyId,
+            status: 'PENDING',
+            isActive: false,
+            emailVerified: true,
+        },
+        data: { status: 'APPROVED', isActive: true },
+    });
+    if (ownerUpdated.count !== 1) throw new SubscriptionLifecycleError('COMPANY_STATE_CHANGED');
+
+    const companyUpdated = await tx.company.updateMany({
+        where: { id: input.companyId, plan: FREE_PLAN_CODE, status: 'pending', isActive: false },
+        data: {
+            status: 'active',
+            isActive: true,
+            subscriptionStartDate: input.now,
+            subscriptionEndDate: null,
+            trialEndsAt: null,
+            suspendedAt: null,
+            suspendedReason: null,
+        },
+    });
+    if (companyUpdated.count !== 1) throw new SubscriptionLifecycleError('COMPANY_STATE_CHANGED');
+
+    await tx.subscriptionEvent.create({
+        data: {
+            companyId: input.companyId,
+            subscriptionId: subscription.id,
+            type: SubscriptionEventType.ACTIVATED,
+            fromStatus: SubscriptionStatus.PENDING_EMAIL_VERIFICATION,
+            toStatus: SubscriptionStatus.ACTIVE,
+            actorType: SubscriptionActorType.USER,
+            actorId: input.ownerUserId,
+            reasonCode: OPEN_SIGNUP_DECISION_REASON,
+            metadata: { planCode: FREE_PLAN_CODE },
+            dedupeKey: input.eventDedupeKey ?? `email-verified:${input.ownerUserId}`,
+            occurredAt: input.now,
+        },
+    });
+
+    return {
+        transitioned: true,
+        subscription: {
+            ...subscription,
+            status: SubscriptionStatus.ACTIVE,
+            startedAt: input.now,
+            version: subscription.version + 1,
+        },
+        enrollment: {
+            ...enrollment,
+            status: SelfServiceEnrollmentStatus.APPROVED,
             verifiedAt: input.now,
             reviewRequestedAt: input.now,
         },
@@ -1034,6 +1220,77 @@ export async function transitionSubscription(
     };
 }
 
+export interface AdminPlanChangeInput {
+    companyId: string;
+    adminId: string;
+    fromPlan: string;
+    toPlan: string;
+    now: Date;
+}
+
+/**
+ * Platform admin moves a tenant to another plan (no payment flow). Keeps the
+ * subscription row and the company mirror coherent for the hourly job,
+ * tenantResolver, userAuthorization and mobileAccountAccessService:
+ * a TRIALING tenant becomes ACTIVE through transitionSubscription; a tenant
+ * that has trial lineage (or moves to `free`) loses every expiry date; trial
+ * lineage also flips the source to ADMIN (SELF_SERVICE without a trial window
+ * is only coherent for the open-sign-up Free graph, so that source is kept).
+ * Callers apply explicit company fields after this, so explicit values win.
+ * Returns null when the tenant has no subscription row (nothing to align).
+ */
+export async function applyAdminPlanChange(
+    tx: SubscriptionTransaction,
+    input: AdminPlanChangeInput,
+): Promise<{ subscriptionId: string; leftTrial: boolean } | null> {
+    const subscription = await tx.subscription.findFirst({ where: { companyId: input.companyId } });
+    if (!subscription) return null;
+
+    const leftTrial = subscription.status === SubscriptionStatus.TRIALING;
+    const hadTrial = leftTrial || subscription.trialStartedAt !== null || subscription.trialEndsAt !== null;
+    const clearDates = hadTrial || input.toPlan === FREE_PLAN_CODE;
+    let expectedVersion = subscription.version;
+    if (leftTrial) {
+        await transitionSubscription(tx, {
+            companyId: input.companyId,
+            subscriptionId: subscription.id,
+            expectedVersion,
+            toStatus: SubscriptionStatus.ACTIVE,
+            actorType: SubscriptionActorType.ADMIN,
+            actorId: input.adminId,
+            reasonCode: 'ADMIN_PLAN_CHANGE',
+            eventDedupeKey: `admin-plan:${subscription.id}:${expectedVersion}`,
+            occurredAt: input.now,
+            metadata: { fromPlan: input.fromPlan, toPlan: input.toPlan },
+        });
+        expectedVersion += 1;
+    }
+
+    const updated = await tx.subscription.updateMany({
+        where: { id: subscription.id, companyId: input.companyId, version: expectedVersion },
+        data: {
+            planCode: input.toPlan,
+            ...(hadTrial ? {
+                source: SubscriptionSource.ADMIN,
+                trialStartedAt: null,
+                trialEndsAt: null,
+            } : {}),
+            ...(clearDates ? { currentPeriodStart: null, currentPeriodEnd: null } : {}),
+            version: { increment: 1 },
+        },
+    });
+    if (updated.count !== 1) throw new SubscriptionLifecycleError('SUBSCRIPTION_CONFLICT');
+
+    if (clearDates) {
+        const companyUpdated = await tx.company.updateMany({
+            where: { id: input.companyId },
+            data: { trialEndsAt: null, subscriptionEndDate: null },
+        });
+        if (companyUpdated.count !== 1) throw new SubscriptionLifecycleError('COMPANY_STATE_CHANGED');
+    }
+    return { subscriptionId: subscription.id, leftTrial };
+}
+
 export async function getSubscriptionSummary(companyId: string, db: SubscriptionDb = prisma) {
     const subscription = await db.subscription.findFirst({
         where: { companyId },
@@ -1210,7 +1467,10 @@ export async function reconcileSubscriptionLifecycles(
                     throw new SubscriptionLifecycleError('ENROLLMENT_CONFLICT');
                 }
                 const companyUpdated = await tx.company.updateMany({
-                    where: { id: enrollment.companyId, plan: EVALUATION_PLAN_CODE },
+                    where: {
+                        id: enrollment.companyId,
+                        plan: { in: [EVALUATION_PLAN_CODE, FREE_PLAN_CODE] },
+                    },
                     data: {
                         status: 'expired',
                         isActive: false,

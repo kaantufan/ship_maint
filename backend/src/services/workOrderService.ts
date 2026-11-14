@@ -385,6 +385,66 @@ export async function generateWorkOrderNumber(
     return `WO-${year}-${random}`;
 }
 
+/** True for a P2002 on the (workOrderNumber, companyId) unique, i.e. a random-number collision. */
+export function isWorkOrderNumberCollision(error: unknown): boolean {
+    const candidate = error as { code?: unknown; meta?: { target?: unknown } } | null;
+    if (candidate?.code !== 'P2002') return false;
+    const target = candidate.meta?.target;
+    return (Array.isArray(target) ? target.map(String).join(',') : String(target ?? '')).includes('workOrderNumber');
+}
+
+/**
+ * Run `attempt` with a fresh random work-order number, retrying on a number collision
+ * (the "caller catches P2002 and retries" contract documented on generateWorkOrderNumber).
+ * `attempt` must be safe to re-run, i.e. a failed attempt left no committed state.
+ */
+export async function retryOnWorkOrderNumberCollision<T>(
+    attempt: (workOrderNumber: string) => Promise<T>,
+    maxAttempts = 3,
+): Promise<T> {
+    for (let n = 1; ; n++) {
+        try {
+            return await attempt(await generateWorkOrderNumber(null));
+        } catch (error) {
+            if (n >= maxAttempts || !isWorkOrderNumberCollision(error)) throw error;
+        }
+    }
+}
+
+/**
+ * Append a WorkOrderAudit row. Call it with the transaction client of the change it
+ * records, after the change has been claimed, so history cannot diverge from state.
+ */
+async function recordWorkOrderAudit(
+    tx: WorkOrderTransactionClient,
+    entry: {
+        workOrderId: string;
+        companyId: string;
+        action: 'STATUS_CHANGE' | 'ASSIGNMENT';
+        oldValue: string | null;
+        newValue: string | null;
+        actorId: string;
+        actorName?: string | null;
+        metadata?: Prisma.InputJsonValue;
+    },
+): Promise<void> {
+    const actorName = entry.actorName
+        ?? (await tx.user.findFirst({ where: { id: entry.actorId }, select: { name: true } }))?.name
+        ?? null;
+    await tx.workOrderAudit.create({
+        data: {
+            workOrderId: entry.workOrderId,
+            companyId: entry.companyId,
+            action: entry.action,
+            oldValue: entry.oldValue,
+            newValue: entry.newValue,
+            changedById: entry.actorId,
+            changedByNameSnapshot: actorName,
+            ...(entry.metadata ? { metadata: entry.metadata } : {}),
+        },
+    });
+}
+
 /**
  * Create a new work order.
  */
@@ -394,8 +454,6 @@ export async function createWorkOrder(
     user: WorkOrderActor
 ) {
     await validateWorkOrderRelations(db, input, user);
-
-    const workOrderNumber = await generateWorkOrderNumber(db, user.companyId);
 
     // Snapshot lookups (fire before create)
     const [creatorUser, assignedUser, facilityRecord, partRecord] = await Promise.all([
@@ -413,7 +471,7 @@ export async function createWorkOrder(
         createdByNameSnapshot: creatorUser?.name ?? null,
     };
 
-    const workOrder = await db.workOrder.create({
+    const workOrder = await retryOnWorkOrderNumberCollision((workOrderNumber) => db.workOrder.create({
         data: {
             ...(input.id ? { id: input.id } : {}),
             workOrderNumber,
@@ -442,7 +500,7 @@ export async function createWorkOrder(
             ...v72Snapshots
         },
         include: WO_INCLUDE
-    });
+    }));
 
     // Notify assignee (fire-and-forget)
     if (input.assignedToId && input.assignedToId !== user.id) {
@@ -558,6 +616,18 @@ export async function updateWorkOrder(
         });
         if (claimed.count !== 1) {
             throw new OptimisticLockError();
+        }
+
+        if (updateData.assignedToId !== undefined) {
+            await recordWorkOrderAudit(tx, {
+                workOrderId: id,
+                companyId: user.companyId,
+                action: 'ASSIGNMENT',
+                oldValue: existing.assignedToId,
+                newValue: updateData.assignedToId,
+                actorId: user.id,
+                metadata: { fromName: existing.assignedToNameSnapshot ?? null, toName: updateData.assignedToNameSnapshot ?? null },
+            });
         }
 
         if (facilityChanged) {
@@ -708,6 +778,15 @@ export async function changeWorkOrderStatus(
             throw new OptimisticLockError();
         }
 
+        await recordWorkOrderAudit(tx, {
+            workOrderId: id,
+            companyId: user.companyId,
+            action: 'STATUS_CHANGE',
+            oldValue: existing.status,
+            newValue: newStatus,
+            actorId: user.id,
+        });
+
         const workOrder = await tx.workOrder.findFirst({
             where: { id },
             include: WO_INCLUDE,
@@ -827,6 +906,17 @@ export async function completeWorkOrder(
         if (claimed.count !== 1) {
             throw new OptimisticLockError();
         }
+
+        await recordWorkOrderAudit(tx, {
+            workOrderId: id,
+            companyId: user.companyId,
+            action: 'STATUS_CHANGE',
+            oldValue: 'IN_PROGRESS',
+            newValue: 'COMPLETED',
+            actorId: user.id,
+            actorName: liveActor.name,
+            metadata: { maintenanceRecordId },
+        });
 
         const updated = await tx.workOrder.findFirst({
             where: { id },
@@ -999,6 +1089,26 @@ export async function assignWorkOrder(
         });
         if (claimed.count !== 1) {
             throw new OptimisticLockError();
+        }
+
+        await recordWorkOrderAudit(tx, {
+            workOrderId: id,
+            companyId: user.companyId,
+            action: 'ASSIGNMENT',
+            oldValue: existing.assignedToId,
+            newValue: assignedToId || null,
+            actorId: user.id,
+            metadata: { fromName: existing.assignedToNameSnapshot ?? null, toName: assignedToNameSnapshot },
+        });
+        if (assignedToId && existing.status === 'DRAFT') {
+            await recordWorkOrderAudit(tx, {
+                workOrderId: id,
+                companyId: user.companyId,
+                action: 'STATUS_CHANGE',
+                oldValue: 'DRAFT',
+                newValue: 'OPEN',
+                actorId: user.id,
+            });
         }
 
         const workOrder = await tx.workOrder.findFirst({

@@ -213,8 +213,10 @@ function ApiKeysSection() {
                             {newKey}
                         </code>
                         <button
+                            type="button"
                             onClick={() => copyToClipboard(newKey)}
-                            className="p-2 text-n-warn hover:bg-n-warn/10 rounded-lg transition-colors duration-200"
+                            aria-label={t('common.copy')}
+                            className="p-3 text-n-warn hover:bg-n-warn/10 rounded-lg transition-colors duration-200"
                         >
                             <Copy size={16} />
                         </button>
@@ -246,8 +248,10 @@ function ApiKeysSection() {
                                         <div className="flex items-center gap-2 mt-0.5">
                                             <code className="text-xs font-mono text-n-muted">{key.prefix}•••</code>
                                             <button
+                                                type="button"
                                                 onClick={() => copyToClipboard(key.prefix, key.id)}
-                                                className="p-0.5 text-n-muted hover:text-n-accent transition-colors duration-200"
+                                                aria-label={`${t('common.copy')}: ${key.name}`}
+                                                className="p-3 -m-2.5 text-n-muted hover:text-n-accent transition-colors duration-200"
                                             >
                                                 {copiedKeyId === key.id ? <Check size={12} /> : <Copy size={12} />}
                                             </button>
@@ -554,11 +558,13 @@ function WebhooksSection() {
                             {newSecret}
                         </code>
                         <button
+                            type="button"
                             onClick={async () => {
                                 await navigator.clipboard.writeText(newSecret);
                                 toast.success(t('common.copied'));
                             }}
-                            className="p-2 text-n-warn hover:bg-n-warn/10 rounded-lg transition-colors duration-200"
+                            aria-label={t('common.copy')}
+                            className="p-3 text-n-warn hover:bg-n-warn/10 rounded-lg transition-colors duration-200"
                         >
                             <Copy size={16} />
                         </button>

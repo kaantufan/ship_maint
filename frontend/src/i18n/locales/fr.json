@@ -12,6 +12,18 @@
     "back": "Retour",
     "submit": "Soumettre",
     "close": "Fermer",
+    "hidePassword": "Masquer le mot de passe",
+    "showPassword": "Afficher le mot de passe",
+    "lastPage": "Dernière page",
+    "firstPage": "Première page",
+    "collapse": "Réduire",
+    "expand": "Développer",
+    "nextMonth": "Mois suivant",
+    "previousMonth": "Mois précédent",
+    "takePhoto": "Prendre une photo",
+    "switchCamera": "Changer de caméra",
+    "send": "Envoyer",
+    "copy": "Copier",
     "skipToContent": "Aller au contenu principal",
     "classWorkflowDisclaimer": "Suivi de flux uniquement ; ceci ne constitue pas une approbation officielle d’une société de classification.",
     "yes": "Oui",
@@ -193,6 +205,7 @@
     "admin": "Administration",
     "insights": "Analyses",
     "myAccount": "Mon compte",
+    "primary": "Navigation principale",
     "logOut": "Déconnexion",
     "loading": "Chargement...",
     "business": "Entreprise",
@@ -416,6 +429,8 @@
     "noWorkOrders": "Aucun ordre de travail trouve",
     "noWorkOrdersDesc": "Aucun ordre de travail n'a encore ete cree ou aucun enregistrement ne correspond aux filtres.",
     "noWorkOrdersInColumn": "Aucun ordre de travail dans cette colonne",
+    "columnLoadFailed": "Impossible de charger cette colonne.",
+    "columnShowing": "{{shown}} sur {{total}} affichés",
     "listView": "Vue liste",
     "kanbanView": "Vue Kanban",
     "workOrderTitle": "Titre",
@@ -511,6 +526,13 @@
     "continue": "Continuer",
     "complete": "Terminer",
     "cancelAction": "Annuler",
+    "requiredFieldsHint": "Le titre et le site sont obligatoires.",
+    "addChecklistStep": "Ajouter une étape",
+    "deleteChecklistStep": "Supprimer l'étape : {{step}}",
+    "cancelKeep": "Conserver l'ordre de travail",
+    "cancelConfirmAction": "Annuler l'ordre de travail",
+    "cancelConfirmMessage": "L'ordre de travail sera marqué comme annulé et ne pourra plus être démarré, modifié ni terminé. Un utilisateur disposant du rôle approprié peut le rouvrir ultérieurement en brouillon.",
+    "cancelConfirmTitle": "Annuler cet ordre de travail ?",
     "maintenanceRecord": "Enregistrement de maintenance",
     "completeModalTitle": "Terminer l'ordre de travail",
     "workDescription": "Description des travaux",
@@ -547,6 +569,7 @@
     "stopNotesPlaceholder": "Notes sur cette entrée de temps...",
     "timeHistory": "Historique des entrées de temps",
     "confirmDeleteTimeEntry": "Supprimer cette entrée de temps ?",
+    "confirmDeleteTimeEntryTitle": "Supprimer l'entrée de temps ?",
     "totalTime": "Temps total"
   },
   "maintenance": {
@@ -1667,6 +1690,9 @@
     "createdAt": "Créé le",
     "createNew": "Nouveau bon de commande",
     "confirmCancel": "Êtes-vous sûr de vouloir annuler ce bon de commande ?",
+    "confirmCancelTitle": "Annuler le bon de commande ?",
+    "confirmCancelAction": "Annuler le bon de commande",
+    "confirmCancelKeep": "Conserver le bon de commande",
     "searchPart": "Rechercher une pièce",
     "searchPartPlaceholder": "Nom ou code de la pièce...",
     "notFound": "Impossible de charger le bon de commande"
@@ -2158,7 +2184,25 @@
     "feature3": "Suivi des certificats et des inspections",
     "feature4": "Vue d'ensemble de l'état de santé de la flotte",
     "feature5": "Gestion des stocks",
-    "feature6": "Rapports avancés"
+    "feature6": "Rapports avancés",
+    "openTitle": "Créez votre espace de travail gratuit",
+    "openSummary": "Offre gratuite : sans carte et sans limite de durée. Jusqu’à {{users}} utilisateurs, {{facilities}} navire ou installation, {{storageMiB}} Mio de stockage et {{aiAssists}} assistances IA par mois. Vérifiez votre e-mail et votre espace de travail est prêt immédiatement.",
+    "openFormLabel": "Inscription à l’offre gratuite",
+    "openCreateAccount": "Créer l’espace de travail gratuit",
+    "unavailableTitle": "L’inscription n’est pas ouverte",
+    "subdomainRejected": "Ce code d’espace de travail n’est pas disponible. Choisissez-en un autre.",
+    "legalOutdated": "Les Conditions ou l’Avis de confidentialité ont changé. Rechargez la page et acceptez-les de nouveau.",
+    "rateLimited": "Trop de tentatives. Patientez quelques minutes et réessayez.",
+    "temporarilyLimited": "L’inscription est temporairement limitée. Veuillez réessayer plus tard.",
+    "emailUndeliverable": {
+      "INVALID_SYNTAX": "Cette adresse e-mail n’est pas valide. Vérifiez qu’elle ne contient pas de faute de frappe.",
+      "DISPOSABLE_DOMAIN": "Les fournisseurs d’e-mail temporaire ne sont pas acceptés. Utilisez votre adresse e-mail professionnelle.",
+      "DOMAIN_NOT_FOUND": "Ce domaine e-mail n’existe pas. Vérifiez l’adresse, une faute de frappe est possible.",
+      "DOMAIN_NO_MAIL": "Ce domaine ne peut pas recevoir d’e-mails. Vérifiez l’adresse ou utilisez-en une autre.",
+      "MAILBOX_NOT_FOUND": "Cette boîte aux lettres n’existe pas chez le fournisseur. Vérifiez l’adresse, une faute de frappe est possible.",
+      "PREVIOUSLY_BOUNCED": "Un e-mail envoyé à cette adresse a déjà été rejeté. Utilisez une autre adresse.",
+      "generic": "Cette adresse e-mail ne peut pas recevoir de courrier. Vérifiez-la et réessayez."
+    }
   },
   "roles": {
     "REQUESTER": "Demandeur",
@@ -3185,7 +3229,10 @@
     "plans": {
       "basic": "Basique",
       "pro": "Pro",
-      "enterprise": "Entreprise"
+      "enterprise": "Entreprise",
+      "free": "Gratuit",
+      "evaluation": "Évaluation gratuite",
+      "team": "Team"
     },
     "dashboard": {
       "userModal": {
@@ -3378,7 +3425,9 @@
     "supplierRestricted": "Réservé aux responsables des achats",
     "reopenRequest": "Rouvrir comme brouillon",
     "cancelRequest": "Annuler la demande",
-    "confirmCancelRequest": "Annuler cette demande de matériel ?"
+    "confirmCancelRequest": "Annuler cette demande de matériel ?",
+    "confirmCancelRequestTitle": "Annuler la demande de matériel ?",
+    "confirmCancelRequestKeep": "Conserver la demande"
   },
   "inlineEdit": {
     "saveFailed": "Échec de l'enregistrement",
@@ -3491,7 +3540,12 @@
     "resendAction": "Envoyer un nouveau lien",
     "resendSending": "Envoi en cours...",
     "resendQueued": "Si une inscription en attente correspond, un nouvel e-mail de vérification a été mis en file d’attente. Consultez votre boîte de réception, puis le dossier Spam.",
-    "resendFailed": "La demande n’a pas pu être envoyée. Veuillez réessayer."
+    "resendFailed": "La demande n’a pas pu être envoyée. Veuillez réessayer.",
+    "readyTitle": "Votre espace de travail est prêt",
+    "readyBody": "Votre e-mail est vérifié et votre espace de travail est actif. Connectez-vous pour commencer.",
+    "readyAction": "Se connecter",
+    "linkUsedOrExpiredTitle": "Lien déjà utilisé ou expiré",
+    "linkUsedOrExpiredBody": "Ce lien a déjà été utilisé ou a expiré. Essayez de vous connecter ou demandez un nouveau lien ci-dessous."
   },
   "subscription": {
     "title": "Abonnement",
@@ -3522,7 +3576,8 @@
       "core": "Core",
       "complete": "Complete",
       "fleet": "Enterprise",
-      "unknown": "Offre personnalisée"
+      "unknown": "Offre personnalisée",
+      "free": "Gratuit"
     },
     "manage": {
       "title": "Gérer l’abonnement",
@@ -3566,7 +3621,12 @@
       "PAST_DUE": "L’accès peut être limité. Contactez l’assistance Neryth.",
       "SUSPENDED": "L’abonnement est suspendu. Contactez l’assistance avant de continuer.",
       "EXPIRED": "L’évaluation est terminée. Contactez les ventes pour poursuivre l’accès."
-    }
+    },
+    "accessPeriod": "Période d’accès",
+    "noTimeLimit": "Sans limite de durée",
+    "freeMoreSeats": "L’offre gratuite comprend un nombre fixe d’utilisateurs et d’installations. Pour en obtenir davantage, contactez le support Neryth ; un administrateur peut faire passer votre espace de travail à une offre supérieure.",
+    "freeMoreSeatsSubject": "Plus d’utilisateurs ou d’installations sur mon offre gratuite",
+    "freeContact": "Contacter le support"
   },
   "shiftHandover": {
     "eyebrow": "Opérations",

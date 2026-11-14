@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
     MemoryRouter,
@@ -36,7 +36,7 @@ vi.mock('../services/api', () => ({
     ranksAPI: mockRanksAPI,
     maintenanceTypesAPI: mockMaintenanceTypesAPI,
     authAPI: { updateTerminology: vi.fn() },
-    feedbackAPI: { getAll: vi.fn(), update: vi.fn(), delete: vi.fn() },
+    feedbackAPI: { list: vi.fn(), stats: vi.fn(), update: vi.fn(), delete: vi.fn() },
 }));
 
 vi.mock('../store/authStore', () => ({
@@ -78,6 +78,10 @@ const translations: Record<string, string> = {
     'settings.apiKeys': 'API & Integrations',
     'settings.feedback': 'Feedback',
     'settings.demoData': 'Demo Data',
+    'common.edit': 'Edit',
+    'common.delete': 'Delete',
+    'common.cancel': 'Cancel',
+    'settings.feedbackDetail': 'Feedback detail',
 };
 
 vi.mock('react-i18next', () => ({
@@ -87,6 +91,7 @@ vi.mock('react-i18next', () => ({
 }));
 
 import SettingsPage from './Settings';
+import { feedbackAPI } from '../services/api';
 
 function LocationControls() {
     const location = useLocation();
@@ -227,5 +232,97 @@ describe('Settings responsive section navigation', () => {
         for (const [file, mod] of Object.entries(locales)) {
             expect(typeof mod.default.settings.ranks.permissionsLabel, file).toBe('string');
         }
+    });
+});
+
+describe('Settings destructive actions use confirmation dialogs and labelled controls', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mockFacilityTypesAPI.getAll.mockResolvedValue({ data: [{ id: 'ft-1', name: 'Ship', description: 'Vessel' }] });
+        mockRanksAPI.getAll.mockResolvedValue({ data: [{ id: 'rk-1', name: 'Chief', level: 2, permissions: [] }] });
+        mockMaintenanceTypesAPI.getAll.mockResolvedValue({ data: [{ id: 'mt-1', name: 'Inspection', description: '', color: '#112233' }] });
+        mockFacilityTypesAPI.delete.mockResolvedValue({});
+        mockRanksAPI.delete.mockResolvedValue({});
+        mockMaintenanceTypesAPI.delete.mockResolvedValue({});
+    });
+
+    const tabs = [
+        { section: null, name: 'Ship', id: 'ft-1', api: mockFacilityTypesAPI },
+        { section: 'ranks', name: 'Chief', id: 'rk-1', api: mockRanksAPI },
+        { section: 'maintenanceTypes', name: 'Inspection', id: 'mt-1', api: mockMaintenanceTypesAPI },
+    ];
+
+    it.each(tabs)('names the row actions and column headers in the $name table', async ({ section, name }) => {
+        renderSettings();
+        if (section) fireEvent.change(screen.getByRole('combobox', { name: 'Settings' }), { target: { value: section } });
+
+        expect(await screen.findByRole('button', { name: `Edit: ${name}` })).toHaveAttribute('type', 'button');
+        expect(screen.getByRole('button', { name: `Delete: ${name}` })).toHaveAttribute('type', 'button');
+        for (const header of screen.getAllByRole('columnheader')) expect(header).toHaveAttribute('scope', 'col');
+    });
+
+    it.each(tabs)('deletes the $name row only after the dialog is confirmed', async ({ section, name, id, api }) => {
+        renderSettings();
+        if (section) fireEvent.change(screen.getByRole('combobox', { name: 'Settings' }), { target: { value: section } });
+
+        fireEvent.click(await screen.findByRole('button', { name: `Delete: ${name}` }));
+        const dialog = await screen.findByRole('dialog');
+        expect(api.delete).not.toHaveBeenCalled();
+
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        expect(api.delete).not.toHaveBeenCalled();
+
+        fireEvent.click(screen.getByRole('button', { name: `Delete: ${name}` }));
+        fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }));
+        await waitFor(() => expect(api.delete).toHaveBeenCalledTimes(1));
+        expect(api.delete).toHaveBeenCalledWith(id);
+    });
+
+    it.each(tabs)('opens the edit form for the $name row from its labelled edit control', async ({ section, name }) => {
+        renderSettings();
+        if (section) fireEvent.change(screen.getByRole('combobox', { name: 'Settings' }), { target: { value: section } });
+
+        fireEvent.click(await screen.findByRole('button', { name: `Edit: ${name}` }));
+        const dialog = await screen.findByRole('dialog');
+        expect(within(dialog).getByDisplayValue(name)).toBeInTheDocument();
+    });
+
+    describe('feedback tab', () => {
+        const feedback = {
+            id: 'fb-1', type: 'BUG', status: 'NEW', title: 'Broken export',
+            description: 'Export fails', createdAt: '2026-01-01T00:00:00Z', user: { name: 'Ayse', email: 'ayse@neryth.test' },
+        };
+
+        async function openFeedbackDeleteDialog() {
+            vi.mocked(feedbackAPI.list).mockResolvedValue({ data: [feedback] } as never);
+            vi.mocked(feedbackAPI.stats).mockResolvedValue({ data: { byStatus: {} } } as never);
+            vi.mocked(feedbackAPI.delete).mockResolvedValue({} as never);
+            renderSettings('/settings?tab=feedback');
+            fireEvent.click(await screen.findByText('Broken export'));
+            const detail = await screen.findByRole('dialog', { name: 'Feedback detail' });
+            fireEvent.click(within(detail).getByRole('button', { name: 'Delete Feedback' }));
+            return screen.findByRole('dialog', { name: 'Delete Feedback' });
+        }
+
+        it('does not delete feedback when the confirmation is cancelled', async () => {
+            const confirm = await openFeedbackDeleteDialog();
+            expect(within(confirm).getByText('Delete this feedback?')).toBeInTheDocument();
+            expect(feedbackAPI.delete).not.toHaveBeenCalled();
+
+            fireEvent.click(within(confirm).getByRole('button', { name: 'Cancel' }));
+            await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Delete Feedback' })).not.toBeInTheDocument());
+            expect(feedbackAPI.delete).not.toHaveBeenCalled();
+            expect(screen.getByRole('dialog', { name: 'Feedback detail' })).toBeInTheDocument();
+        });
+
+        it('deletes the selected feedback once the confirmation is accepted', async () => {
+            const confirm = await openFeedbackDeleteDialog();
+            fireEvent.click(within(confirm).getByRole('button', { name: 'Delete' }));
+
+            await waitFor(() => expect(feedbackAPI.delete).toHaveBeenCalledTimes(1));
+            expect(feedbackAPI.delete).toHaveBeenCalledWith('fb-1');
+            await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Delete Feedback' })).not.toBeInTheDocument());
+        });
     });
 });

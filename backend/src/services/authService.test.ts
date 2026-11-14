@@ -1042,6 +1042,20 @@ describe('AuthService', () => {
             });
         });
 
+        it('stores a shared-host attempt with a null company (AUTHN-01)', async () => {
+            await service.recordLoginAttempt('shared:User@Test.com', '10.0.0.1', false, null, 'Chrome/99');
+
+            expect(mockPrisma.loginAttempt.create).toHaveBeenCalledWith({
+                data: {
+                    email: 'shared:user@test.com',
+                    ipAddress: '10.0.0.1',
+                    success: false,
+                    companyId: null,
+                    userAgent: 'Chrome/99',
+                },
+            });
+        });
+
         it('normalizes identifiers before storing tenant-scoped attempts', async () => {
             await service.recordLoginAttempt(
                 '  User@Test.COM  ', '192.168.1.1', false, 'company-2', 'Firefox/120'
@@ -1117,6 +1131,22 @@ describe('AuthService', () => {
                 orderBy: { createdAt: 'desc' },
                 take: 100,
             });
+        });
+
+        it('selects the pre-tenant shared namespace with companyId IS NULL (AUTHN-01)', async () => {
+            seed(failures({ ip: ATTACKER, count: 5 }));
+
+            await expect(service.checkAccountLock('shared:user@test.com', null, ATTACKER))
+                .resolves.toMatchObject({ locked: true, scope: 'source' });
+            expect(mockPrisma.loginAttempt.findMany).toHaveBeenCalledWith(expect.objectContaining({
+                where: expect.objectContaining({
+                    email: 'shared:user@test.com',
+                    companyId: null,
+                    success: false,
+                }),
+            }));
+            await expect(service.checkAccountLock('shared:user@test.com', null, VICTIM))
+                .resolves.toEqual({ locked: false });
         });
 
         it('N-4: five failures from one network do not lock the real user on another network', async () => {

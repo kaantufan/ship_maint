@@ -224,6 +224,44 @@
         respond 404
     }
 
+    # Pilot Android build (owner-approved, 2026-11-14). The APK is never baked
+    # into the image: the host's ./downloads is bind-mounted read-only at
+    # /srv/downloads. Only a single *.apk file name directly under
+    # /downloads/android/ is served, for GET and HEAD. Everything else below
+    # /downloads is an uncacheable 404, so there is no directory listing and no
+    # other file type can be published. HSTS, CSP and the other landing headers
+    # still reach these responses through the site-level header snippet below,
+    # and `encode` leaves this content type alone, so Range stays intact.
+    # The `file` check keeps a missing APK from inheriting the day-long cache.
+    @android_apk {
+        method GET HEAD
+        path /downloads/android/*.apk
+    }
+    handle @android_apk {
+        uri strip_prefix /downloads
+        root * /srv/downloads
+        @android_apk_present file
+        handle @android_apk_present {
+            header Content-Type "application/vnd.android.package-archive"
+            header Content-Disposition "attachment"
+            header X-Content-Type-Options "nosniff"
+            header Cache-Control "public, max-age=86400"
+            header CDN-Cache-Control "public, max-age=86400"
+            file_server
+        }
+        handle {
+            header Cache-Control "no-store"
+            header CDN-Cache-Control "no-store"
+            respond 404
+        }
+    }
+    @downloads_other path /downloads /downloads/*
+    handle @downloads_other {
+        header Cache-Control "no-store"
+        header CDN-Cache-Control "no-store"
+        respond 404
+    }
+
     # HTML, gateways and compatibility pages must not remain stale at the
     # edge after a release. Unknown paths intentionally fall through to the
     # final file_server and receive a real 404; they never become the gateway.

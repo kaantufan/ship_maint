@@ -28,7 +28,7 @@ export function CustomTable<T>({
                 <thead>
                     <tr>
                         {columns.map((col, idx) => (
-                            <th
+                            <th scope="col"
                                 key={idx}
                                 className={`
                                     pb-3 pt-2 px-4

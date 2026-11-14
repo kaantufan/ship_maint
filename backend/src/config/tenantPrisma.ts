@@ -110,6 +110,13 @@ const SOFT_DELETE_MODELS = new Set([
     'supplier',
 ].map((name) => name.toLowerCase()));
 
+/** Every model operation Prisma 5.22 exposes for PostgreSQL; each has a handler below. */
+const SCOPED_OPERATIONS = new Set([
+    'findUnique', 'findUniqueOrThrow', 'findFirst', 'findFirstOrThrow', 'findMany',
+    'create', 'createMany', 'createManyAndReturn', 'update', 'updateMany',
+    'upsert', 'delete', 'deleteMany', 'count', 'aggregate', 'groupBy',
+]);
+
 /**
  * Prisma passes schema model names (for example `PMThreshold`, `SLAConfig`,
  * and `WorkOrderSLA`) to extension callbacks. A lower-first conversion is not
@@ -148,38 +155,48 @@ function whereCarriesMatchingCompanyId(where: unknown, companyId: string): boole
 }
 
 export function getTenantPrisma(companyId: string) {
+    /** Scope a findMany/findFirst-style `where` to the tenant and hide soft-deleted rows. */
+    const scopeReadWhere = (key: string, args: { where?: Record<string, unknown> }): void => {
+        if (TENANT_SCOPED_MODELS.has(key)) {
+            args.where = { ...args.where, companyId };
+        }
+        if (SOFT_DELETE_MODELS.has(key)) {
+            if (!args.where?._includeDeleted) {
+                args.where = { ...args.where, deletedAt: null };
+            } else {
+                const rest = { ...args.where };
+                delete rest._includeDeleted;
+                args.where = rest;
+            }
+        }
+    };
+
     return prisma.$extends({
         query: {
             $allModels: {
                 async findMany({ model, args, query }) {
-                    const key = modelKey(model);
-                    if (TENANT_SCOPED_MODELS.has(key)) {
-                        args.where = { ...args.where, companyId };
-                    }
-                    if (SOFT_DELETE_MODELS.has(key)) {
-                        if (!(args.where as any)?._includeDeleted) {
-                            args.where = { ...args.where, deletedAt: null } as any;
-                        } else {
-                            const rest = { ...(args.where as any) };
-                            delete rest._includeDeleted;
-                            args.where = rest;
-                        }
-                    }
+                    scopeReadWhere(modelKey(model), args);
                     return query(args);
                 },
                 async findFirst({ model, args, query }) {
+                    scopeReadWhere(modelKey(model), args);
+                    return query(args);
+                },
+                // *OrThrow variants are separate Prisma operations: a findFirst /
+                // findUnique handler does not run for them.
+                async findFirstOrThrow({ model, args, query }) {
+                    scopeReadWhere(modelKey(model), args);
+                    return query(args);
+                },
+                async findUniqueOrThrow({ model, args, query }) {
                     const key = modelKey(model);
                     if (TENANT_SCOPED_MODELS.has(key)) {
-                        args.where = { ...args.where, companyId };
-                    }
-                    if (SOFT_DELETE_MODELS.has(key)) {
-                        if (!(args.where as any)?._includeDeleted) {
-                            args.where = { ...args.where, deletedAt: null } as any;
-                        } else {
-                            const rest = { ...(args.where as any) };
-                            delete rest._includeDeleted;
-                            args.where = rest;
-                        }
+                        // Prisma >=5 accepts extra scalar filters beside the unique field,
+                        // so the tenant predicate rides in the same SQL statement and the
+                        // call stays on the caller's transaction connection.
+                        const where: Record<string, unknown> = { ...args.where, companyId };
+                        if (SOFT_DELETE_MODELS.has(key)) where.deletedAt = null;
+                        args.where = where as typeof args.where;
                     }
                     return query(args);
                 },
@@ -324,6 +341,16 @@ export function getTenantPrisma(companyId: string) {
                     }
                     return query(args);
                 },
+                async createManyAndReturn({ model, args, query }) {
+                    if (TENANT_SCOPED_MODELS.has(modelKey(model))) {
+                        if (Array.isArray(args.data)) {
+                            args.data = args.data.map((d: Record<string, unknown>) => ({ ...d, companyId }));
+                        } else {
+                            (args.data as Record<string, unknown>).companyId = companyId;
+                        }
+                    }
+                    return query(args);
+                },
                 async upsert({ model, args, query }) {
                     if (TENANT_SCOPED_MODELS.has(modelKey(model))) {
                         // Inject companyId into create block — the record must belong to this tenant
@@ -355,6 +382,15 @@ export function getTenantPrisma(companyId: string) {
                         if (args.update && typeof args.update === 'object') {
                             delete (args.update as any).companyId;
                         }
+                    }
+                    return query(args);
+                },
+                // Fail closed. Prisma chains this AFTER the named handler of the same
+                // operation, so it must only refuse operations without a handler (for
+                // example one added by a Prisma upgrade) instead of running them unscoped.
+                async $allOperations({ model, operation, args, query }) {
+                    if (TENANT_SCOPED_MODELS.has(modelKey(model)) && !SCOPED_OPERATIONS.has(operation)) {
+                        throw new Error(`Cross-tenant guard: ${delegateName(model)}.${operation} is not supported by the tenant client`);
                     }
                     return query(args);
                 },

@@ -15,6 +15,7 @@ import { initSentry, flushSentry } from './config/sentry';
 import { initJobQueue, stopJobQueue } from './services/jobQueue';
 import routes from './routes';
 import { cutoverWriteGuard, errorHandler, errorTracker, notFoundHandler, resolveTenant, auditMiddleware, usageMeteringMiddleware, sanitizeInput, enforceJsonContentType, validatePayloadStructure } from './middleware';
+import { JSON_BODY_LIMIT, rejectOversizedJsonBody } from './middleware/sanitize';
 import { normalizeErrorResponse } from './middleware/errorFormat';
 import { csrfTokenSetter, csrfProtection } from './middleware/csrf';
 import { apiRateLimitHandler, mobileMutationLimiter } from './middleware/mobileMutationRateLimit';
@@ -23,7 +24,7 @@ import { cspNonce, injectNonceIntoHtml } from './middleware/cspNonce';
 import { checkMaintenanceNotifications } from './utils/notifications';
 import { generatePlannedWorkOrders } from './utils/workOrderScheduler';
 import { getStorageService, LocalStorageService } from './services/storageService';
-import { initSocketServer } from './socket/socketServer';
+import { initSocketServer, type SocketOriginPolicy } from './socket/socketServer';
 import { initializeWorkers, gracefulShutdown as shutdownWorkers } from './workers';
 import { mountBullBoardRoutes } from './utils/bullboard';
 import { checkRedisAvailability, closeQueues, initializeRedisConnection, initializeQueues } from './queues';
@@ -297,7 +298,7 @@ const corsOptions: cors.CorsOptions = {
         const isAllowed = allowedOrigins.some(allowed => {
             if (allowed.startsWith('https://*.')) {
                 const domain = allowed.replace('https://*.', '');
-                return origin.endsWith(`.${domain}`) || origin === `https://${domain}`;
+                return (origin.startsWith('https://') && origin.endsWith(`.${domain}`)) || origin === `https://${domain}`;
             }
             return origin === allowed;
         });
@@ -308,10 +309,14 @@ const corsOptions: cors.CorsOptions = {
 
         // Check verified custom domains from database
         try {
-            const customDomain = new URL(origin).hostname;
-            const tenantDomain = await prisma.tenantDomain.findFirst({
-                where: { domain: customDomain, verified: true },
-            });
+            // https only: custom domains are served over TLS, and a plain-http origin
+            // must neither match nor cost an unauthenticated database lookup.
+            const parsedOrigin = new URL(origin);
+            const tenantDomain = parsedOrigin.protocol === 'https:'
+                ? await prisma.tenantDomain.findFirst({
+                    where: { domain: parsedOrigin.hostname, verified: true },
+                })
+                : null;
             if (tenantDomain) {
                 return callback(null, true);
             }
@@ -362,7 +367,20 @@ app.get('/robots.txt', (_req: Request, res: Response) => {
 // then skips the already-parsed body; non-mobile limits are unchanged.
 app.use(mobileResponseBoundary);
 app.use(mobileJsonBody);
-app.use(express.json({ limit: '10mb' }));
+// The inbound integration webhook is authenticated by an HMAC over the exact
+// bytes the sender signed, so keep them; the generic parser below then skips
+// the already-parsed body.
+app.use(
+    ['/api/integrations/webhook/receive', '/api/v1/integrations/webhook/receive'],
+    express.json({
+        limit: JSON_BODY_LIMIT,
+        verify: (req, _res, buf) => {
+            (req as express.Request & { rawBody?: Buffer }).rawBody = buf;
+        },
+    }),
+);
+app.use(express.json({ limit: JSON_BODY_LIMIT }));
+app.use(rejectOversizedJsonBody);
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
 
@@ -683,7 +701,8 @@ const startServer = async () => {
             startUsageMeteringFlush();
             // Socket comment writes and recurring schedulers stay completely
             // absent while the cutover gate is blocked.
-            initSocketServer(httpServer);
+            // Same origin policy as the HTTP CORS layer (corsOptions.origin is always set above).
+            initSocketServer(httpServer, corsOptions.origin as SocketOriginPolicy);
             await initJobQueue();
             startMobileSyncRecoveryRuntime();
         } else {

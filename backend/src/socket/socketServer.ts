@@ -455,7 +455,13 @@ function startLocalSocketExpirySweep(): void {
 }
 
 // Initialize Socket.io server
-export const initSocketServer = (httpServer: HttpServer): SocketIOServer => {
+// Same signature as the HTTP CORS `origin` callback in index.ts (one allow-list for both).
+export type SocketOriginPolicy = (
+    origin: string | undefined,
+    callback: (err: Error | null, allow?: boolean) => void,
+) => void;
+
+export const initSocketServer = (httpServer: HttpServer, originPolicy: SocketOriginPolicy): SocketIOServer => {
     connectedUsers.clear();
     principalSockets.clear();
     sessionSockets.clear();
@@ -469,8 +475,14 @@ export const initSocketServer = (httpServer: HttpServer): SocketIOServer => {
     io = new SocketIOServer(httpServer, {
         path: '/ws',
         cors: {
-            origin: '*', // Actual CORS validation happens in auth middleware
+            origin: originPolicy,
             credentials: true
+        },
+        // CORS headers do not stop a WebSocket upgrade, so enforce the same policy
+        // on every transport. Clients without an Origin header (mobile) are allowed
+        // by the policy itself, exactly as on the HTTP API.
+        allowRequest: (req, callback) => {
+            originPolicy(req.headers.origin, (err, allow) => callback(null, !err && allow === true));
         },
         pingTimeout: 60000,
         pingInterval: 25000
@@ -481,8 +493,8 @@ export const initSocketServer = (httpServer: HttpServer): SocketIOServer => {
     // Authentication middleware
     io.use(async (socket: Socket, next) => {
         try {
-            const token = socket.handshake.auth.token as string ||
-                          socket.handshake.query.token as string;
+            // Handshake auth only: query-string tokens end up in proxy/CDN URL logs.
+            const token = socket.handshake.auth.token as string;
 
             if (!token) {
                 return next(new Error('Authentication error: No token provided'));

@@ -24,7 +24,7 @@ vi.mock('../config/logger', () => ({
 }));
 
 import { getTenantPrisma } from '../config/tenantPrisma';
-import { generateQRPng } from '../services/qrCodeService';
+import { generateQRPng, generateQRSvg } from '../services/qrCodeService';
 import qrCodesRouter from './qrCodes';
 
 const routeIndex = (path: string) => qrCodesRouter.stack.findIndex(
@@ -156,5 +156,34 @@ describe('QR code routes', () => {
         expect(resolver).toHaveBeenCalledWith(expect.objectContaining({
             where: expect.objectContaining({ id: entityId }),
         }));
+    });
+
+    it.each([
+        ['/:entityType/:entityId', 'png'],
+        ['/:entityType/:entityId/svg', 'svg'],
+    ])('never lets a shared cache store the authenticated QR %s response', async (path, format) => {
+        const db = {
+            facilityAssignment: { findMany: vi.fn().mockResolvedValue([]) },
+            facility: { findFirst: vi.fn().mockResolvedValue({ name: 'Plant A' }) },
+            company: { findFirst: vi.fn().mockResolvedValue({ subdomain: 'acme' }) },
+        };
+        vi.mocked(getTenantPrisma).mockReturnValue(db as never);
+        vi.mocked(generateQRPng).mockResolvedValue(Buffer.from('png') as never);
+        vi.mocked(generateQRSvg).mockResolvedValue('<svg/>' as never);
+        const res = {
+            status: vi.fn().mockReturnThis(),
+            json: vi.fn().mockReturnThis(),
+            set: vi.fn().mockReturnThis(),
+            send: vi.fn().mockReturnThis(),
+        };
+
+        await routeHandler(path)({
+            user: { id: 'user-1', companyId: 'company-1', role: 'ADMIN' },
+            params: { entityType: 'facility', entityId: 'facility-1' },
+            query: {},
+        }, res);
+
+        expect(res.send).toHaveBeenCalled();
+        expect(res.set).toHaveBeenCalledWith(expect.objectContaining({ 'Cache-Control': 'private, no-store' }));
     });
 });

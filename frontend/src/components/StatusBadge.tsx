@@ -22,6 +22,15 @@ const TONE_VAR: Record<Tone, string> = {
     crit: '--n-crit',
     muted: '--n-muted',
 };
+/* Text colour per tone: the ok/crit fills fail 4.5:1 as small text on their own 10% tint in light
+   (ok 3.09, crit 4.13); text uses the -strong / -text tokens (ok 4.89, crit 5.54). Dark tokens are unchanged. */
+const TEXT_VAR: Record<Tone, string> = {
+    accent: '--n-accent',
+    ok: '--n-ok-strong',
+    warn: '--n-warn',
+    crit: '--n-crit-text',
+    muted: '--n-muted',
+};
 
 /* ── Status type registry ─────────────────────────────────── */
 interface BadgeSpec {
@@ -99,7 +108,7 @@ export default function StatusBadge({
                 borderRadius: '5px',
                 fontSize: isSmall ? '9.5px' : '11px',
                 letterSpacing: '0.06em',
-                color: `rgb(var(${v}))`,
+                color: `rgb(var(${TEXT_VAR[spec.tone]}))`,
                 background: `rgb(var(${v}) / 0.1)`,
                 border: `1px solid rgb(var(${v}) / 0.4)`,
                 boxShadow: spec.bar ? `inset 2.5px 0 0 rgb(var(${v}))` : undefined,
@@ -156,7 +165,7 @@ export function DaysBadge({ days, unit = 'days', className = '' }: DaysBadgeProp
                 borderRadius: '5px',
                 fontSize: '10px',
                 letterSpacing: '0.04em',
-                color: `rgb(var(${v}))`,
+                color: `rgb(var(${TEXT_VAR[tone]}))`,
                 background: `rgb(var(${v}) / 0.1)`,
                 border: `1px solid rgb(var(${v}) / 0.4)`,
                 boxShadow: bar ? `inset 2.5px 0 0 rgb(var(${v}))` : undefined,

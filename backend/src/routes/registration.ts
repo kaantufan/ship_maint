@@ -14,14 +14,20 @@ import {
     canonicalRegistrationWorkspaceDigest,
     isReservedSelfRegistrationWorkspace,
     isSelfRegistrationEnabled,
+    resolveSelfRegistrationMaxPerHour,
+    resolveSelfRegistrationMode,
+    selfRegistrationPlanForMode,
     validateSelfRegistrationConsent,
 } from '../config/selfRegistration';
 import { createPendingEvaluation } from '../services/subscriptionLifecycleService';
+import { PLAN_DEFINITIONS } from '../services/planDefinitions';
+import { checkEmailDeliverability } from '../utils/emailDeliverability';
 
 const router = Router();
 const PUBLIC_RESEND_MINIMUM_MS = 300;
 const PUBLIC_RESEND_JITTER_MAX_MS = 50;
 const PUBLIC_RESEND_COMMAND_TTL_MS = 15 * 60 * 1000;
+const REGISTRATION_CEILING_WINDOW_MS = 60 * 60 * 1000;
 
 export async function enforcePublicResendTimingBoundary(
     startedAtMs: number,
@@ -115,6 +121,13 @@ function sendResendAccepted(res: Response): void {
     });
 }
 
+// Public, unauthenticated: tells the sign-up page which copy to show. Nothing else.
+router.get('/config', (_req: Request, res: Response) => {
+    const mode = resolveSelfRegistrationMode();
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ success: true, data: { mode, plan: selfRegistrationPlanForMode(mode) } });
+});
+
 router.post('/', async (req: Request, res: Response) => {
     const email = canonicalizeEmail(req.body?.email);
     if (!isSelfRegistrationAllowed()) {
@@ -161,7 +174,28 @@ router.post('/', async (req: Request, res: Response) => {
         return;
     }
 
+    const planCode = resolveSelfRegistrationMode() === 'open' ? 'free' : 'evaluation';
     try {
+        // Global ceiling, counted in the database so it holds across processes and restarts.
+        const recentEnrollments = await prisma.selfServiceEnrollment.count({
+            where: { createdAt: { gte: new Date(Date.now() - REGISTRATION_CEILING_WINDOW_MS) } },
+        });
+        if (recentEnrollments >= resolveSelfRegistrationMaxPerHour()) {
+            res.status(429).json(buildErrorResponse(
+                'REGISTRATION_TEMPORARILY_LIMITED',
+                'Registration is temporarily limited. Please try again later.',
+            ));
+            return;
+        }
+        const deliverability = await checkEmailDeliverability(email);
+        if (!deliverability.ok) {
+            res.status(400).json(buildErrorResponse(
+                'EMAIL_UNDELIVERABLE',
+                'This email address cannot receive mail. Check it and try again.',
+                { reason: deliverability.reason },
+            ));
+            return;
+        }
         const emailHash = canonicalRegistrationEmailDigest(
             email,
             process.env.SELF_REGISTRATION_HMAC_SECRET || '',
@@ -181,9 +215,9 @@ router.post('/', async (req: Request, res: Response) => {
                     subdomain,
                     status: 'pending',
                     isActive: false,
-                    plan: 'evaluation',
-                    maxUsers: 2,
-                    maxFacilities: 1,
+                    plan: planCode,
+                    maxUsers: PLAN_DEFINITIONS[planCode].maxUsers,
+                    maxFacilities: PLAN_DEFINITIONS[planCode].maxFacilities,
                     billingEmail: email,
                 },
             });
@@ -217,12 +251,18 @@ router.post('/', async (req: Request, res: Response) => {
                 marketingConsent: consent.marketingConsent,
                 now,
                 enrollmentExpiresAt: invitation.expiresAt,
+                planCode,
             });
             return { invitation };
         });
         sendAccepted(res);
     } catch (error: unknown) {
-        if (hasErrorCode(error, 'SUBDOMAIN_TAKEN') || hasErrorCode(error, 'P2002')) {
+        // Same generic 202 as every other duplicate: no enumeration oracle.
+        if (
+            hasErrorCode(error, 'SUBDOMAIN_TAKEN')
+            || hasErrorCode(error, 'P2002')
+            || hasErrorCode(error, 'EVALUATION_ALREADY_CLAIMED')
+        ) {
             sendAccepted(res);
             return;
         }

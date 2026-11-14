@@ -119,8 +119,10 @@ export class WorkspaceLoginService {
 
         const overflow = discovered.length > MAX_PASSWORD_COMPARISONS;
         const candidates = discovered.slice(0, MAX_PASSWORD_COMPARISONS);
+        // One compare per candidate, at least one (dummy hash) so an unknown
+        // email costs the same as a single-membership email.
         const passwordMatches = await Promise.all(
-            Array.from({ length: MAX_PASSWORD_COMPARISONS }, (_, index) => (
+            Array.from({ length: Math.max(1, candidates.length) }, (_, index) => (
                 bcrypt.compare(password, candidates[index]?.passwordHash ?? DUMMY_BCRYPT_HASH)
             )),
         );

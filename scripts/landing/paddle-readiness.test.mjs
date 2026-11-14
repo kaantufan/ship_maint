@@ -23,7 +23,7 @@ test('generated site satisfies the Paddle domain-review public checklist without
   const result = await checkPaddleDomainReadiness(outDir);
   assert.deepEqual(result, {
     status: 'READY_WITH_CHECKOUT_DISABLED',
-    canonicalPages: 26,
+    canonicalPages: 28,
     founders: 2,
     legalOperator: 'Kaan Tufan',
   });

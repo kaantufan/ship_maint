@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { safeNavigationPath } from './safeNavigation';
+import { safeExternalUrl, safeNavigationPath } from './safeNavigation';
 
 const ORIGIN = 'https://app.neryth.example';
 
@@ -74,4 +74,30 @@ describe('safeNavigationPath', () => {
             expect(safeNavigationPath(target, ORIGIN)).toBeNull();
         },
     );
+});
+
+describe('safeExternalUrl', () => {
+    it.each([
+        ['https://docs.example.com/cert.pdf', 'https://docs.example.com/cert.pdf'],
+        ['http://docs.example.com/a b', 'http://docs.example.com/a%20b'],
+        ['  https://docs.example.com  ', 'https://docs.example.com/'],
+    ])('accepts %s', (value, expected) => {
+        expect(safeExternalUrl(value)).toBe(expected);
+    });
+
+    it.each([
+        'javascript:alert(1)',
+        'JaVaScRiPt:alert(1)',
+        'java\tscript:alert(1)',
+        'data:text/html,payload',
+        'file:///etc/passwd',
+        'uploads/cert.pdf',
+        '//evil.example/x',
+        '',
+        null,
+        undefined,
+        42,
+    ])('rejects %s', (value) => {
+        expect(safeExternalUrl(value)).toBeNull();
+    });
 });

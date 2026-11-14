@@ -3,7 +3,7 @@ import crypto from 'crypto';
 const FACILITY_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 // Company.id is a String with a UUID default, but existing/imported tenants and
 // the disposable release fixture may use bounded slug identifiers. The tenant
-// token is authenticated by the per-tenant bcrypt record; decoding it never
+// token is authenticated by the per-tenant stored key hash; decoding it never
 // grants access by itself.
 const COMPANY_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const RAW_KEY_PATTERN = /^gemi_([A-Za-z0-9_-]+)_([0-9a-f]{64})$/;

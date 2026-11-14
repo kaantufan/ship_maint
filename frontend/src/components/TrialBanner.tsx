@@ -10,7 +10,7 @@ interface TrialBannerProps {
     status?: string;
 }
 
-export default function TrialBanner({ trialEndsAt, status }: TrialBannerProps) {
+export default function TrialBanner({ trialEndsAt, plan, status }: TrialBannerProps) {
     const { t } = useTranslation();
     const [dismissed, setDismissed] = useState(false);
     const [daysLeft, setDaysLeft] = useState<number | null>(null);
@@ -28,6 +28,9 @@ export default function TrialBanner({ trialEndsAt, status }: TrialBannerProps) {
         setDaysLeft(diff);
     }, [trialEndsAt, status]);
 
+    // The Free plan has no trial clock, whatever the company status says.
+    if (plan === 'free') return null;
+
     // Don't show if not trial. `daysLeft === 0` is the final day of the
     // evaluation, not an absent value, so it must stay visible.
     if (daysLeft === null || status !== 'trial' || dismissed) return null;
@@ -39,10 +42,10 @@ export default function TrialBanner({ trialEndsAt, status }: TrialBannerProps) {
         <div className={`
             relative flex items-center justify-between px-4 py-2 text-sm
             ${isExpired
-                ? 'bg-n-crit text-white'
+                ? 'bg-n-crit text-[rgb(var(--n-on-crit))]'
                 : isUrgent
                     ? 'bg-n-warn text-amber-950'
-                    : 'bg-n-accent text-white'
+                    : 'bg-n-accent text-[rgb(var(--n-on-accent))]'
             }
         `}>
             <div className="flex items-center gap-2 mx-auto">

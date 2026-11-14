@@ -1,5 +1,5 @@
-export type CommercialOfferId = 'evaluation' | 'starter' | 'team' | 'pro' | 'enterprise';
-export type InternalPlanCode = 'evaluation' | 'basic' | 'team' | 'pro' | 'enterprise';
+export type CommercialOfferId = 'free' | 'evaluation' | 'starter' | 'team' | 'pro' | 'enterprise';
+export type InternalPlanCode = 'free' | 'evaluation' | 'basic' | 'team' | 'pro' | 'enterprise';
 export type CommercialLimit = number | 'contract';
 export type AiCommercialLimit = number | 'contract';
 

@@ -54,6 +54,52 @@ describe('VerifyEmailResult', () => {
         expect(screen.queryByLabelText('auth.verifyEmail.newPassword')).not.toBeInTheDocument();
     });
 
+    it('tells an open-sign-up owner the workspace is ready, with a primary sign-in link and no approval wording', async () => {
+        mockAuthAPI.verifyEmail.mockResolvedValue({
+            success: true,
+            active: true,
+            registrationOutcome: 'ACTIVE',
+        });
+
+        renderPage('/verify-email?token=open-token');
+
+        expect(await screen.findByRole('heading', { name: 'verifyEmailResult.readyTitle' })).toBeInTheDocument();
+        expect(screen.getByText('verifyEmailResult.readyBody')).toBeInTheDocument();
+        const signIn = screen.getByRole('link', { name: 'verifyEmailResult.readyAction' });
+        expect(signIn).toHaveAttribute('href', '/login');
+        expect(signIn).toHaveClass('btn-accent');
+        expect(document.body).not.toHaveTextContent(/pendingApproval/);
+    });
+
+    it('lets registrationOutcome win over the legacy flags in both directions', async () => {
+        mockAuthAPI.verifyEmail.mockResolvedValue({
+            success: true,
+            active: false,
+            status: 'PENDING_ADMIN_APPROVAL',
+            registrationOutcome: 'ACTIVE',
+        });
+        const { unmount } = renderPage('/verify-email?token=a');
+        expect(await screen.findByRole('heading', { name: 'verifyEmailResult.readyTitle' })).toBeInTheDocument();
+        unmount();
+
+        mockAuthAPI.verifyEmail.mockResolvedValue({
+            success: true,
+            active: true,
+            registrationOutcome: 'PENDING_ADMIN_APPROVAL',
+        });
+        renderPage('/verify-email?token=b');
+        expect(await screen.findByRole('heading', { name: 'verifyEmailResult.pendingApprovalTitle' })).toBeInTheDocument();
+    });
+
+    it('ignores an unknown registrationOutcome and keeps the legacy behaviour', async () => {
+        mockAuthAPI.verifyEmail.mockResolvedValue({ success: true, active: true, registrationOutcome: 'SOMETHING_NEW' });
+
+        renderPage('/verify-email?token=future-token');
+
+        expect(await screen.findByRole('heading', { name: 'verifyEmailResult.successTitle' })).toBeInTheDocument();
+        expect(screen.queryByRole('heading', { name: 'verifyEmailResult.readyTitle' })).not.toBeInTheDocument();
+    });
+
     it('offers a working resend path instead of dead-ending an expired verification link', async () => {
         mockAuthAPI.verifyEmail.mockRejectedValue({
             response: { data: { error: { code: 'VERIFICATION_TOKEN_EXPIRED' } } },
@@ -75,6 +121,17 @@ describe('VerifyEmailResult', () => {
         // The confirmation must stay conditional so it never confirms that the
         // workspace or address actually exists.
         expect(await screen.findByText('verifyEmailResult.resendQueued')).toBeInTheDocument();
+    });
+
+    it('words a used-or-expired link as recoverable and offers sign-in and a new link', async () => {
+        mockAuthAPI.verifyEmail.mockRejectedValue({
+            response: { data: { error: { code: 'VERIFICATION_TOKEN_INVALID_OR_EXPIRED' } } },
+        });
+        renderPage('/verify-email?token=second-click');
+
+        expect(await screen.findByText('verifyEmailResult.linkUsedOrExpiredBody')).toBeInTheDocument();
+        expect(screen.getByRole('link', { name: 'auth.verifyEmail.goToLogin' })).toHaveAttribute('href', '/login');
+        expect(screen.getByRole('heading', { name: 'verifyEmailResult.resendTitle' })).toBeInTheDocument();
     });
 
     it('keeps an already-used link pointed at sign-in rather than offering a resend', async () => {
@@ -284,7 +341,8 @@ describe('VerifyEmailResult', () => {
     it.each([
         ['VERIFICATION_TOKEN_EXPIRED', 'verifyEmailResult.expiredTitle'],
         ['VERIFICATION_TOKEN_ALREADY_USED', 'verifyEmailResult.alreadyUsedTitle'],
-        ['VERIFICATION_TOKEN_INVALID_OR_EXPIRED', 'verifyEmailResult.unavailableTitle'],
+        ['VERIFICATION_TOKEN_INVALID_OR_EXPIRED', 'verifyEmailResult.linkUsedOrExpiredTitle'],
+        ['SOMETHING_ELSE', 'verifyEmailResult.unavailableTitle'],
     ])('maps %s to a truthful non-sensitive terminal state', async (code, title) => {
         mockAuthAPI.verifyEmail.mockRejectedValue({ response: { data: { error: { code, message: 'Sensitive provider detail' } } } });
         renderPage();

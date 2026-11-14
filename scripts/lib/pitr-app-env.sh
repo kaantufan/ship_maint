@@ -26,6 +26,7 @@ write_pitr_app_env() {
         'SMTP_USER=pitr-drill' \
         'SMTP_PASS=pitr-drill-only-smtp-secret-0000000000000000000000' \
         'EMAIL_FROM=pitr@example.invalid' \
+        'TENANT_ACCESS_INVITATION_TRANSPORT_PROFILE=default' \
         'TURNSTILE_SECRET_KEY=pitr-drill-only-turnstile-secret' \
         'TURNSTILE_EXPECTED_HOSTNAME=pitr.invalid' \
         'TURNSTILE_EXPECTED_ACTION=admin-login' \

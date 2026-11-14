@@ -12,6 +12,14 @@ export interface PlanDefinition {
 }
 
 export const PLAN_DEFINITIONS: Record<string, PlanDefinition> = {
+    // Permanent open-sign-up plan: never expires, no card, same feature flags as evaluation.
+    free: {
+        maxUsers: 3,
+        maxFacilities: 1,
+        maxStorageMB: 250,
+        maxAiAssists: 25,
+        features: { customDomain: false, apiAccess: false, advancedReports: false, twoFactor: false },
+    },
     evaluation: {
         maxUsers: 2,
         maxFacilities: 1,

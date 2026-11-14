@@ -6,6 +6,7 @@ import { createMockReq, createMockRes } from '../__tests__/helpers';
 const { mockPrisma, mockQueueInvitationIntent, mockVerifyTurnstile, mockCreatePendingEvaluation } = vi.hoisted(() => ({
     mockPrisma: {
         $transaction: vi.fn(),
+        selfServiceEnrollment: { count: vi.fn() },
     },
     mockQueueInvitationIntent: vi.fn(),
     mockVerifyTurnstile: vi.fn(),
@@ -18,6 +19,9 @@ vi.mock('../services/tenantAccessInvitationDelivery', () => ({
 }));
 vi.mock('../services/turnstileService', () => ({ verifyTurnstile: mockVerifyTurnstile }));
 vi.mock('../services/subscriptionLifecycleService', () => ({ createPendingEvaluation: mockCreatePendingEvaluation }));
+vi.mock('../utils/emailDeliverability', () => ({
+    checkEmailDeliverability: vi.fn().mockResolvedValue({ ok: true }),
+}));
 
 import router, { isSelfRegistrationAllowed } from './registration';
 import type { RegistrationTransaction } from './registration';
@@ -99,6 +103,7 @@ describe('Registration transaction errors', () => {
         process.env.SELF_REGISTRATION_MODE = 'evaluation';
         process.env.SELF_REGISTRATION_HMAC_SECRET = 'h'.repeat(32);
         mockVerifyTurnstile.mockResolvedValue({ success: true });
+        mockPrisma.selfServiceEnrollment.count.mockResolvedValue(0);
     });
 
     const validBody = {

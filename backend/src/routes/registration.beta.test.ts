@@ -1,15 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMockReq, createMockRes } from '../__tests__/helpers';
 
-const { transactionMock, hashMock, queueInvitationIntentMock, verifyTurnstileMock, createPendingEvaluationMock } = vi.hoisted(() => ({
+const { transactionMock, enrollmentCountMock, hashMock, queueInvitationIntentMock, verifyTurnstileMock, createPendingEvaluationMock } = vi.hoisted(() => ({
   transactionMock: vi.fn(),
+  enrollmentCountMock: vi.fn(),
   hashMock: vi.fn(),
   queueInvitationIntentMock: vi.fn(),
   verifyTurnstileMock: vi.fn(),
   createPendingEvaluationMock: vi.fn(),
 }));
 
-vi.mock('../config/database', () => ({ prisma: { $transaction: transactionMock } }));
+vi.mock('../config/database', () => ({
+  prisma: { $transaction: transactionMock, selfServiceEnrollment: { count: enrollmentCountMock } },
+}));
+vi.mock('../utils/emailDeliverability', () => ({
+  checkEmailDeliverability: vi.fn().mockResolvedValue({ ok: true }),
+}));
 vi.mock('bcryptjs', () => ({ default: { hash: hashMock } }));
 vi.mock('../services/tenantAccessInvitationDelivery', () => ({
   queueInvitationIntent: queueInvitationIntentMock,
@@ -53,6 +59,7 @@ describe('public evaluation self-registration', () => {
     process.env.SELF_REGISTRATION_MODE = 'evaluation';
     process.env.SELF_REGISTRATION_HMAC_SECRET = 'h'.repeat(32);
     hashMock.mockResolvedValue('password-hash');
+    enrollmentCountMock.mockResolvedValue(0);
     verifyTurnstileMock.mockResolvedValue({ success: true });
     queueInvitationIntentMock.mockResolvedValue({
       outboxId: 'outbox-1',

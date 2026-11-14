@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import i18next from 'i18next';
 import en from '../i18n/locales/en.json';
 import tr from '../i18n/locales/tr.json';
-import { apiErrorCode, apiErrorMessage, localizeApiErrorMessage } from './apiError';
+import { apiErrorCode, apiErrorMessage, apiErrorReason, localizeApiErrorMessage } from './apiError';
 
 describe('apiError helpers', () => {
     it('extracts canonical and legacy error codes in priority order', () => {
@@ -54,6 +54,17 @@ describe('apiError helpers', () => {
     ])('uses the caller fallback for a non-message payload: %j', (error) => {
         expect(apiErrorMessage(error, 'Fallback')).toBe('Fallback');
     });
+});
+
+describe('apiErrorReason', () => {
+    it('reads details.reason from the response body', () => {
+        expect(apiErrorReason({ response: { data: { details: { reason: 'DOMAIN_NOT_FOUND' } } } })).toBe('DOMAIN_NOT_FOUND');
+    });
+
+    it.each([null, 'boom', {}, { response: { data: {} } }, { response: { data: { details: { reason: 7 } } } }])(
+        'is undefined without a string reason: %j',
+        (error) => expect(apiErrorReason(error)).toBeUndefined(),
+    );
 });
 
 describe('localizeApiErrorMessage', () => {

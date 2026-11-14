@@ -175,7 +175,7 @@ export default function DemoDataSettings() {
                         <button
                             type="submit"
                             disabled={clearMutation.isPending}
-                            className="min-h-11 px-4 py-2 rounded-lg font-medium text-white transition-colors duration-200 bg-n-crit hover:bg-n-crit/80"
+                            className="min-h-11 px-4 py-2 rounded-lg font-medium text-[rgb(var(--n-on-crit))] transition-colors duration-200 bg-n-crit hover:brightness-90"
                         >
                             {clearMutation.isPending ? (
                                 <>

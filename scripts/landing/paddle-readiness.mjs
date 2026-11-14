@@ -87,7 +87,7 @@ function assertProductAndPricing(pages) {
   requireMatch(product.text, /maintenance/i, 'product description or feature detail missing');
   requireMatch(product.text, /checklist|photo|measurement/i, 'key product feature missing');
   requireMatch(pricing.html, /<table class="pricing-table"/, 'pricing table missing');
-  for (const value of ['Evaluation', 'Starter', 'Team', 'Pro', 'Enterprise', 'To be announced', 'Paid subscriptions are not active yet']) {
+  for (const value of ['Free', 'Starter', 'Team', 'Pro', 'Enterprise', 'To be announced', 'Paid subscriptions are not active yet']) {
     if (!pricing.text.includes(value)) throw new Error(`Paddle domain readiness failed: pricing detail missing: ${value}`);
   }
 }
@@ -123,7 +123,7 @@ function assertCheckoutDisabled(pages) {
 export async function checkPaddleDomainReadiness(rootDir) {
   if (typeof rootDir !== 'string' || rootDir.length === 0) throw new TypeError('Paddle readiness root must be a path');
   const pages = await readCanonicalPages(path.resolve(rootDir));
-  if (pages.size !== 26) throw new Error('Paddle domain readiness failed: canonical page inventory is incomplete');
+  if (pages.size !== 28) throw new Error('Paddle domain readiness failed: canonical page inventory is incomplete');
   for (const page of pages.values()) assertCanonicalAndFooter(page);
   assertOperatorAndFounders(pages);
   assertProductAndPricing(pages);

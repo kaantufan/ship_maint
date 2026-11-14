@@ -9,6 +9,26 @@ function freezeOffer(offer) {
 
 export const COMMERCIAL_OFFERS = Object.freeze([
   freezeOffer({
+    id: 'free',
+    publicName: 'Free',
+    internalPlanCode: 'free',
+    billingMetric: 'active_facility',
+    durationDays: null,
+    cardRequired: false,
+    autoRenews: false,
+    salesAssisted: false,
+    pricingAvailability: 'announced_later',
+    price: null,
+    entitlements: { operationalUsersPerActiveFacility: 3, activeFacilities: 1, protectedStorageMiB: 250, aiAssistsPerRollingMonth: 25 },
+    extraUsers: { maximum: 0, publicPrice: null },
+    publicClaims: [
+      'Free plan with no card and no time limit; verify your email and start right away.',
+      'Larger teams and more facilities move to a paid plan; paid checkout is not active yet.',
+    ],
+    paidCheckoutEnabled: PAID_CHECKOUT_ENABLED,
+    checkoutUrl: null,
+  }),
+  freezeOffer({
     id: 'evaluation',
     publicName: 'Free Evaluation',
     internalPlanCode: 'evaluation',

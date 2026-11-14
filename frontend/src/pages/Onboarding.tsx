@@ -138,9 +138,9 @@ export default function Onboarding() {
                             <div className={`
                                 flex items-center justify-center w-8 h-8 rounded-full text-sm font-medium transition-all duration-200
                                 ${i < currentStep
-                                    ? 'bg-n-ok text-white'
+                                    ? 'bg-[rgb(var(--n-ok-strong))] text-[rgb(var(--n-on-ok))]'
                                     : i === currentStep
-                                        ? 'bg-n-accent text-white ring-4 ring-n-accent/20'
+                                        ? 'bg-n-accent text-[rgb(var(--n-on-accent))] ring-4 ring-n-accent/20'
                                         : 'bg-n-panel-alt text-n-muted'
                                 }
                             `}>

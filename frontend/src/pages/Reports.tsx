@@ -611,7 +611,7 @@ export default function Reports() {
                                             <thead>
                                                 <tr className="border-b border-n-border bg-n-bg-0">
                                                     {generatedResult.columns.map((col) => (
-                                                        <th
+                                                        <th scope="col"
                                                             key={col}
                                                             className="text-left px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider"
                                                         >
@@ -674,12 +674,12 @@ export default function Reports() {
                             <table className="w-full text-sm">
                                 <thead>
                                     <tr className="border-b border-n-border bg-n-bg-0">
-                                        <th className="text-left px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{t('reports.table.type')}</th>
-                                        <th className="text-left px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{t('reports.table.title')}</th>
-                                        <th className="text-left px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{t('reports.table.date')}</th>
-                                        <th className="text-left px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{t('reports.table.format')}</th>
-                                        <th className="text-left px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{t('reports.table.size')}</th>
-                                        <th className="text-right px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{t('common.actions')}</th>
+                                        <th scope="col" className="text-left px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{t('reports.table.type')}</th>
+                                        <th scope="col" className="text-left px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{t('reports.table.title')}</th>
+                                        <th scope="col" className="text-left px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{t('reports.table.date')}</th>
+                                        <th scope="col" className="text-left px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{t('reports.table.format')}</th>
+                                        <th scope="col" className="text-left px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{t('reports.table.size')}</th>
+                                        <th scope="col" className="text-right px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{t('common.actions')}</th>
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-n-border">

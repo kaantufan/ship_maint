@@ -32,6 +32,7 @@ import { disconnectPersonnelSockets } from '../socket/socketServer';
 import { generateUsername } from '../utils/usernameGenerator';
 import { lockAndCheckTenantQuota } from './tenantQuotaService';
 import { canonicalizeEmail } from '../utils/emailCanonicalization';
+import { checkEmailDeliverability } from '../utils/emailDeliverability';
 import {
     getInvitationSummary,
     InvitationSummary,
@@ -1292,6 +1293,14 @@ export async function createTenantAccess(
     const email = canonicalizeEmail(input.email);
     if (!email) {
         throw new BadRequestError('A valid email is required', 'VALIDATION_ERROR');
+    }
+    const deliverability = await checkEmailDeliverability(email);
+    if (!deliverability.ok) {
+        throw new BadRequestError(
+            'This email address cannot receive mail. Check it and try again.',
+            'EMAIL_UNDELIVERABLE',
+            { reason: deliverability.reason },
+        );
     }
     const accessRole = resolveTenantAccessRole(input.accessRole);
     const facilityIds = input.facilityIds === undefined ? [] : normalizeIds(input.facilityIds, 'facilityIds', 100);

@@ -12,6 +12,18 @@
     "back": "Geri",
     "submit": "Gönder",
     "close": "Kapat",
+    "hidePassword": "Parolayı gizle",
+    "showPassword": "Parolayı göster",
+    "lastPage": "Son sayfa",
+    "firstPage": "İlk sayfa",
+    "collapse": "Daralt",
+    "expand": "Genişlet",
+    "nextMonth": "Sonraki ay",
+    "previousMonth": "Önceki ay",
+    "takePhoto": "Fotoğraf çek",
+    "switchCamera": "Kamerayı değiştir",
+    "send": "Gönder",
+    "copy": "Kopyala",
     "skipToContent": "Ana içeriğe geç",
     "classWorkflowDisclaimer": "Bu ekran yalnız iş akışı takibidir; resmi klas kuruluşu onayı değildir.",
     "yes": "Evet",
@@ -237,6 +249,7 @@
     "admin": "Yönetici",
     "insights": "Analizler",
     "myAccount": "Hesabım",
+    "primary": "Ana gezinme",
     "logOut": "Çıkış Yap",
     "loading": "Yükleniyor...",
     "business": "İşletme",
@@ -460,6 +473,8 @@
     "noWorkOrders": "İş emri bulunamadı",
     "noWorkOrdersDesc": "Henüz iş emri oluşturulmamış veya filtrelere uygun kayıt bulunmamaktadır.",
     "noWorkOrdersInColumn": "Bu sütunda iş emri bulunmamaktadır",
+    "columnLoadFailed": "Bu sütun yüklenemedi.",
+    "columnShowing": "{{total}} iş emrinden {{shown}} tanesi gösteriliyor",
     "listView": "Liste görünümü",
     "kanbanView": "Kanban görünümü",
     "workOrderTitle": "Başlık",
@@ -555,6 +570,13 @@
     "continue": "Devam Et",
     "complete": "Tamamla",
     "cancelAction": "İptal Et",
+    "requiredFieldsHint": "Başlık ve tesis alanları zorunludur.",
+    "addChecklistStep": "Adım ekle",
+    "deleteChecklistStep": "Adımı sil: {{step}}",
+    "cancelKeep": "İş emri kalsın",
+    "cancelConfirmAction": "İş emrini iptal et",
+    "cancelConfirmMessage": "İş emri iptal edildi olarak işaretlenir; artık başlatılamaz, düzenlenemez veya tamamlanamaz. Yetkili bir kullanıcı iş emrini daha sonra taslak olarak yeniden açabilir.",
+    "cancelConfirmTitle": "İş emri iptal edilsin mi?",
     "maintenanceRecord": "Bakım Kaydı",
     "completeModalTitle": "İş Emrini Tamamla",
     "workDescription": "Yapılan İş Açıklaması",
@@ -591,6 +613,7 @@
     "stopNotesPlaceholder": "Bu zaman kaydı hakkında notlar...",
     "timeHistory": "Zaman Kaydı Geçmişi",
     "confirmDeleteTimeEntry": "Bu zaman kaydını sil?",
+    "confirmDeleteTimeEntryTitle": "Zaman kaydı silinsin mi?",
     "totalTime": "Toplam Süre"
   },
   "maintenance": {
@@ -1516,6 +1539,24 @@
       "requestAccess": "Beta erişimi talep et",
       "haveAccount": "Zaten hesabım var",
       "contact": "Sorunuz mu var? E-posta:"
+    },
+    "openTitle": "Ücretsiz çalışma alanınızı oluşturun",
+    "openSummary": "Ücretsiz plan: kart gerekmez, süre sınırı yoktur. En fazla {{users}} kullanıcı, {{facilities}} gemi veya tesis, {{storageMiB}} MiB depolama ve ayda {{aiAssists}} AI yardımı. E-postanızı doğrulayın, çalışma alanınız hemen hazır olsun.",
+    "openFormLabel": "Ücretsiz plan kaydı",
+    "openCreateAccount": "Ücretsiz çalışma alanı oluştur",
+    "unavailableTitle": "Kayıt açık değil",
+    "subdomainRejected": "Bu çalışma alanı kodu kullanılamıyor. Lütfen başka bir kod seçin.",
+    "legalOutdated": "Kullanım Koşulları veya Gizlilik Bildirimi değişti. Sayfayı yenileyin ve tekrar kabul edin.",
+    "rateLimited": "Çok fazla deneme yapıldı. Birkaç dakika bekleyip tekrar deneyin.",
+    "temporarilyLimited": "Kayıt geçici olarak sınırlandırıldı. Lütfen daha sonra tekrar deneyin.",
+    "emailUndeliverable": {
+      "INVALID_SYNTAX": "Bu e-posta adresi geçerli görünmüyor. Yazım hatası olup olmadığını kontrol edin.",
+      "DISPOSABLE_DOMAIN": "Geçici e-posta sağlayıcıları kabul edilmez. Lütfen kurumsal e-posta adresinizi kullanın.",
+      "DOMAIN_NOT_FOUND": "Bu e-posta alan adı mevcut değil. Adreste yazım hatası olup olmadığını kontrol edin.",
+      "DOMAIN_NO_MAIL": "Bu alan adı e-posta alamıyor. Adresi kontrol edin veya başka bir adres kullanın.",
+      "MAILBOX_NOT_FOUND": "Bu posta kutusu sağlayıcıda mevcut değil. Adreste yazım hatası olup olmadığını kontrol edin.",
+      "PREVIOUSLY_BOUNCED": "Bu adrese gönderilen e-posta daha önce geri döndü. Lütfen başka bir adres kullanın.",
+      "generic": "Bu e-posta adresi posta alamıyor. Adresi kontrol edip tekrar deneyin."
     }
   },
   "forgotPassword": {
@@ -2119,6 +2160,9 @@
     "notesPlaceholder": "Ek bilgiler, özel talimatlar...",
     "total": "Toplam",
     "confirmCancel": "Bu satın alma emrini iptal etmek istediğinizden emin misiniz?",
+    "confirmCancelTitle": "Satın alma emri iptal edilsin mi?",
+    "confirmCancelAction": "Satın alma emrini iptal et",
+    "confirmCancelKeep": "Satın alma emri kalsın",
     "timeline": "Zaman Çizelgesi",
     "status": {
       "DRAFT": "Taslak",
@@ -3185,7 +3229,10 @@
     "plans": {
       "basic": "Temel",
       "pro": "Pro",
-      "enterprise": "Kurumsal"
+      "enterprise": "Kurumsal",
+      "free": "Ücretsiz plan",
+      "evaluation": "Ücretsiz Değerlendirme",
+      "team": "Team"
     },
     "dashboard": {
       "userModal": {
@@ -3378,7 +3425,9 @@
     "supplierRestricted": "Yalnızca satın alma yetkililerine açık",
     "reopenRequest": "Taslak olarak yeniden aç",
     "cancelRequest": "Talebi iptal et",
-    "confirmCancelRequest": "Bu malzeme talebi iptal edilsin mi?"
+    "confirmCancelRequest": "Bu malzeme talebi iptal edilsin mi?",
+    "confirmCancelRequestTitle": "Malzeme talebi iptal edilsin mi?",
+    "confirmCancelRequestKeep": "Talep kalsın"
   },
   "inlineEdit": {
     "saveFailed": "Kaydedilemedi",
@@ -3491,7 +3540,12 @@
     "resendAction": "Yeni bağlantı gönder",
     "resendSending": "Gönderiliyor...",
     "resendQueued": "Bekleyen bir kayıt eşleşirse yeni doğrulama e-postası kuyruğa alındı. Gelen kutunuzu, ardından Spam veya Gereksiz klasörünü kontrol edin.",
-    "resendFailed": "Talep gönderilemedi. Lütfen tekrar deneyin."
+    "resendFailed": "Talep gönderilemedi. Lütfen tekrar deneyin.",
+    "readyTitle": "Çalışma alanınız hazır",
+    "readyBody": "E-postanız doğrulandı ve çalışma alanınız aktif. Başlamak için giriş yapın.",
+    "readyAction": "Giriş yap",
+    "linkUsedOrExpiredTitle": "Bağlantı daha önce kullanılmış veya süresi dolmuş",
+    "linkUsedOrExpiredBody": "Bu bağlantı daha önce kullanılmış veya süresi dolmuş. Giriş yapmayı deneyin ya da aşağıdan yeni bir bağlantı isteyin."
   },
   "subscription": {
     "title": "Abonelik",
@@ -3522,7 +3576,8 @@
       "core": "Core",
       "complete": "Complete",
       "fleet": "Enterprise",
-      "unknown": "Özel paket"
+      "unknown": "Özel paket",
+      "free": "Ücretsiz plan"
     },
     "manage": {
       "title": "Aboneliği yönet",
@@ -3566,7 +3621,12 @@
       "PAST_DUE": "Hesap erişimi kısıtlanabilir. Durumu incelemek için Neryth destek ekibiyle iletişime geçin.",
       "SUSPENDED": "Abonelik askıya alındı. Çalışmaya devam etmeden önce Neryth destek ekibiyle iletişime geçin.",
       "EXPIRED": "Değerlendirme sona erdi. Devam eden erişimi görüşmek için satış ekibiyle iletişime geçin."
-    }
+    },
+    "accessPeriod": "Erişim süresi",
+    "noTimeLimit": "Süre sınırı yok",
+    "freeMoreSeats": "Ücretsiz planın kullanıcı ve tesis sayısı sabittir. Daha fazlası için Neryth destek ekibiyle iletişime geçin; yönetici çalışma alanınızı daha büyük bir plana taşıyabilir.",
+    "freeMoreSeatsSubject": "Ücretsiz planımda daha fazla kullanıcı veya tesis",
+    "freeContact": "Destekle iletişime geç"
   },
   "shiftHandover": {
     "eyebrow": "Operasyon",

@@ -14,6 +14,7 @@ import {
 } from '@phosphor-icons/react';
 import { adminErrorMessage, tenantsAPI } from '../../services/adminApi';
 import { useAdminCan } from '../../store/adminStore';
+import { ADMIN_PLAN_CODES, adminPlanLabel } from '../../config/subscriptionOffers';
 import { Button } from '../../components/ui/button';
 import AdminDialog from './AdminDialog';
 
@@ -49,8 +50,7 @@ function StatusBadge({ tenant, t }: { tenant: Tenant; t: (key: string) => string
 }
 
 function PlanBadge({ plan, t }: { plan: string; t: (key: string) => string }) {
-    const label = plan === 'enterprise' ? t('admin.plans.enterprise') : plan === 'professional' || plan === 'pro' ? t('admin.plans.pro') : t('admin.plans.basic');
-    return <span className="badge-info badge">{label}</span>;
+    return <span className="badge-info badge">{adminPlanLabel(plan, t)}</span>;
 }
 
 export default function TenantList() {
@@ -160,9 +160,7 @@ export default function TenantList() {
                     <div className="flex flex-wrap gap-2">
                         <select value={plan} onChange={(event) => updateParams({ plan: event.target.value, page: '1' })} className="select h-11 min-w-[150px]" aria-label={t('admin.tenants.plan')}>
                             <option value="">{t('admin.tenants.list.allPlans')}</option>
-                            <option value="basic">{t('admin.plans.basic')}</option>
-                            <option value="pro">{t('admin.plans.pro')}</option>
-                            <option value="enterprise">{t('admin.plans.enterprise')}</option>
+                            {ADMIN_PLAN_CODES.map((code) => <option key={code} value={code}>{t(`admin.plans.${code}`)}</option>)}
                         </select>
                         <select value={status} onChange={(event) => updateParams({ status: event.target.value, page: '1' })} className="select h-11 min-w-[150px]" aria-label={t('common.status')}>
                             <option value="">{t('common.all')}</option>

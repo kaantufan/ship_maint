@@ -11,7 +11,7 @@ import type { VerifyEmailResponse } from '../services/api/auth';
 import { apiErrorCode } from '../lib/apiError';
 import { satisfiesPasswordPolicy } from '../lib/passwordPolicy';
 
-type ResultState = 'verifying' | 'success' | 'pending-approval' | 'expired' | 'already-used' | 'unavailable' | 'setup' | 'saving';
+type ResultState = 'verifying' | 'success' | 'workspace-ready' | 'pending-approval' | 'expired' | 'already-used' | 'link-used-or-expired' | 'unavailable' | 'setup' | 'saving';
 type ResendStatus = 'idle' | 'sending' | 'queued' | 'failed';
 const DEFAULT_SETUP_EXPIRY_SECONDS = 30 * 60;
 
@@ -20,11 +20,13 @@ const DEFAULT_SETUP_EXPIRY_SECONDS = 30 * 60;
  * user to request a new link. Without a resend action these are dead ends: the
  * owner can never activate the workspace and login stays closed.
  */
-const RESENDABLE_STATES: ReadonlySet<ResultState> = new Set(['expired', 'unavailable']);
+const RESENDABLE_STATES: ReadonlySet<ResultState> = new Set(['expired', 'link-used-or-expired', 'unavailable']);
 
 function errorState(error: unknown): ResultState {
     const code = apiErrorCode(error);
     if (code === 'VERIFICATION_TOKEN_EXPIRED') return 'expired';
+    // One answer for a used, expired or unknown link, so the copy must not claim which.
+    if (code === 'VERIFICATION_TOKEN_INVALID_OR_EXPIRED') return 'link-used-or-expired';
     if (code === 'VERIFICATION_TOKEN_ALREADY_USED' || code === 'ALREADY_SET') return 'already-used';
     return 'unavailable';
 }
@@ -89,7 +91,12 @@ export default function VerifyEmailResult() {
                     return;
                 }
                 const verification = response as VerifyEmailResponse;
-                if (verification.status === 'PENDING_ADMIN_APPROVAL') {
+                // registrationOutcome decides first; message text is never inspected.
+                if (verification.registrationOutcome === 'ACTIVE') {
+                    setState('workspace-ready');
+                    return;
+                }
+                if (verification.registrationOutcome === 'PENDING_ADMIN_APPROVAL' || verification.status === 'PENDING_ADMIN_APPROVAL') {
                     setState('pending-approval');
                     return;
                 }
@@ -268,9 +275,11 @@ export default function VerifyEmailResult() {
 
         const config = {
             success: { icon: CheckCircle, color: 'text-n-ok', title: 'verifyEmailResult.successTitle', body: 'verifyEmailResult.successBody' },
+            'workspace-ready': { icon: CheckCircle, color: 'text-n-ok', title: 'verifyEmailResult.readyTitle', body: 'verifyEmailResult.readyBody' },
             'pending-approval': { icon: Clock, color: 'text-n-warn', title: 'verifyEmailResult.pendingApprovalTitle', body: 'verifyEmailResult.pendingApprovalBody' },
             expired: { icon: Clock, color: 'text-n-warn', title: 'verifyEmailResult.expiredTitle', body: 'verifyEmailResult.expiredBody' },
             'already-used': { icon: Info, color: 'text-n-accent', title: 'verifyEmailResult.alreadyUsedTitle', body: 'verifyEmailResult.alreadyUsedBody' },
+            'link-used-or-expired': { icon: Info, color: 'text-n-warn', title: 'verifyEmailResult.linkUsedOrExpiredTitle', body: 'verifyEmailResult.linkUsedOrExpiredBody' },
             unavailable: { icon: WarningCircle, color: 'text-n-crit', title: 'verifyEmailResult.unavailableTitle', body: 'verifyEmailResult.unavailableBody' },
         }[state];
         const Icon = config.icon;
@@ -280,9 +289,15 @@ export default function VerifyEmailResult() {
                     <Icon size={44} className={`mx-auto mb-4 ${config.color}`} aria-hidden="true" />
                     <h1 className="text-2xl font-bold text-n-text">{t(config.title)}</h1>
                     <p className="mt-3 text-sm leading-relaxed text-n-muted">{t(config.body)}</p>
-                    <Link to="/login" className="mt-6 inline-flex min-h-11 items-center text-sm font-medium text-n-accent hover:underline">
-                        {t('auth.verifyEmail.goToLogin')}
-                    </Link>
+                    {state === 'workspace-ready' ? (
+                        <Link to="/login" className="btn-accent mt-6 inline-flex min-h-11 items-center justify-center px-6 text-sm font-medium">
+                            {t('verifyEmailResult.readyAction')}
+                        </Link>
+                    ) : (
+                        <Link to="/login" className="mt-6 inline-flex min-h-11 items-center text-sm font-medium text-n-accent hover:underline">
+                            {t('auth.verifyEmail.goToLogin')}
+                        </Link>
+                    )}
                 </div>
 
                 {RESENDABLE_STATES.has(state) && (

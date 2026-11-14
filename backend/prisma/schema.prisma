@@ -1339,6 +1339,7 @@ model WorkOrderChecklist {
   company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
   @@index([companyId])
+  @@index([workOrderId, sortOrder])
   @@map("work_order_checklists")
 }
 
@@ -1621,6 +1622,7 @@ model StockMovement {
   @@index([companyId, workOrderMaterialLineId])
   @@index([companyId, reversalOfMovementId])
   @@index([companyId, procurementCommandId])
+  @@index([companyId, workOrderId, createdAt])
   @@map("stock_movements")
 }
 
@@ -1862,6 +1864,7 @@ model Document {
   @@index([companyId])
   @@index([companyId, facilityId, ragStatus])
   @@index([companyId, scanFacilityId, malwareScanStatus])
+  @@index([companyId, workOrderId])
   @@map("documents")
 }
 
@@ -2772,6 +2775,17 @@ model EmailDeliveryEvent {
   @@index([companyId, outboxId, occurredAt])
   @@index([provider, occurredAt])
   @@map("email_delivery_events")
+}
+
+// Platform-wide hard-bounce suppression. Keyed by the SHA-256 of the canonical address so no
+// plaintext address is stored; fed from the hard bounce/dropped branch of the delivery webhook.
+model EmailSuppression {
+  addressHash String   @id
+  reason      String
+  firstSeenAt DateTime @default(now())
+  lastSeenAt  DateTime @default(now())
+
+  @@map("email_suppressions")
 }
 
 // Platform/provider-wide state. These rows intentionally have no companyId:

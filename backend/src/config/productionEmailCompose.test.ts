@@ -43,6 +43,11 @@ describe('production email Compose wiring', () => {
         expect(actualPolicy).toEqual(expectedPolicy);
     });
 
+    it('forwards the mailbox probe switch, off by default, to the API process that sends mail', () => {
+        expect(environmentValue(serviceBlock('backend'), 'EMAIL_MAILBOX_PROBE_ENABLED'))
+            .toEqual(['${EMAIL_MAILBOX_PROBE_ENABLED:-false}']);
+    });
+
     it('contains no effective EMAIL_FROM fallback anywhere in production Compose', () => {
         expect(compose).not.toContain('EMAIL_FROM: ${EMAIL_FROM:-');
         expect(compose.match(/^      EMAIL_FROM:/gm)).toHaveLength(2);

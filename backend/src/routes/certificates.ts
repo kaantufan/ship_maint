@@ -8,6 +8,7 @@ import logger from '../config/logger';
 import {
     validateCertificateCreate,
     validateCertificateUpdate,
+    validateDocumentUrl,
     validateUUID} from '../middleware/validators';
 import {
     listCertificates,
@@ -161,6 +162,7 @@ router.post(
     validateUUID('id'),
     body('issuedDate').isISO8601().withMessage('Valid issue date is required'),
     body('expiryDate').isISO8601().withMessage('Valid expiry date is required'),
+    validateDocumentUrl(1000),
     async (req: Request, res: Response) => {
         try {
             const errors = validationResult(req);

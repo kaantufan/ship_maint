@@ -24,6 +24,7 @@ import {
 } from '@phosphor-icons/react';
 import { motion } from 'framer-motion';
 import ConfirmDialog from '../components/ConfirmDialog';
+import { safeExternalUrl } from '../lib/safeNavigation';
 import { formatCurrency, formatDateTime } from '../lib/format';
 import { cn } from '../lib/utils';
 import {
@@ -550,15 +551,19 @@ export default function SurveyDetail() {
                                 <h3 className="font-semibold text-sm">{i18t('surveys.document')}</h3>
                             </div>
                             <div className="p-4">
-                                <a
-                                    href={survey.documentUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="flex items-center gap-2 text-sm text-n-accent hover:underline"
-                                >
-                                    <Download className="w-4 h-4" />
-                                    {i18t('surveys.downloadReport')}
-                                </a>
+                                {safeExternalUrl(survey.documentUrl) ? (
+                                    <a
+                                        href={safeExternalUrl(survey.documentUrl) ?? undefined}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="flex items-center gap-2 text-sm text-n-accent hover:underline"
+                                    >
+                                        <Download className="w-4 h-4" />
+                                        {i18t('surveys.downloadReport')}
+                                    </a>
+                                ) : (
+                                    <p className="text-xs text-n-muted break-all">{survey.documentUrl}</p>
+                                )}
                             </div>
                         </motion.div>
                     )}

@@ -38,6 +38,7 @@ import {
 import { buildErrorResponse } from '../utils/errors';
 import { parseOrganizationCode } from '../utils/organizationCode';
 import { canonicalizeEmail } from '../utils/emailCanonicalization';
+import { checkEmailDeliverability } from '../utils/emailDeliverability';
 import { workspaceLoginService } from '../services/workspaceLoginService';
 import {
     confirmInvitationInTransaction,
@@ -101,6 +102,15 @@ function includeDeletedUserWhere<T extends Prisma.UserWhereInput>(
  */
 const DUMMY_BCRYPT_HASH =
     '$2a$12$hiTnEPRq8F9zp0gIwMLFR.VtWRIIbd.MZ/6U0A4CPs4y3plPC7hi6';
+
+// Lockout identifier for password re-authentication (change-password / change-email).
+// Derived from the authenticated user id, so no unauthenticated request can write it.
+const REAUTH_LOCK_PREFIX = 'reauth:';
+const reauthLockKey = (userId: string): string => `${REAUTH_LOCK_PREFIX}${userId}`;
+
+// REV-S-02: 8 password compares (MAX_PASSWORD_COMPARISONS) x ~220 ms (bcrypt cost 12,
+// main thread) = ~1760 ms worst case, plus ~25% headroom for queries and event-loop jitter.
+const SHARED_LOGIN_FAILURE_FLOOR_MS = 2200;
 
 async function resolveAuthenticationCompanyId(
     req: Request,
@@ -257,6 +267,7 @@ router.post('/login',
                 : identifierInput.toLowerCase();
             const ipAddress = req.ip || req.socket.remoteAddress || 'unknown';
             const userAgent = req.headers['user-agent'] || '';
+            const requestStartedAt = Date.now();
 
             // Cloudflare Turnstile bot protection (active when TURNSTILE_SECRET_KEY set)
             const turnstileResult = await verifyTurnstile(turnstileToken, ipAddress, 'user-login');
@@ -277,22 +288,40 @@ router.post('/login',
             // durable, one-use workspace challenge. Tenant hosts retain the
             // existing username/email and optional matching organization rules.
             if (!req.tenantId) {
-                if (!isEmail || (typeof organization === 'string' && organization.trim().length > 0)) {
-                    await bcrypt.compare(password, DUMMY_BCRYPT_HASH);
+                // Every failed response (wrong password, locked, malformed) leaves at the
+                // same fixed floor from request start, so timing reveals neither the lock
+                // state nor the number of workspaces behind the e-mail (REV-S-02).
+                const rejectSharedLogin = async () => {
+                    const remainingMs = SHARED_LOGIN_FAILURE_FLOOR_MS - (Date.now() - requestStartedAt);
+                    if (remainingMs > 0) await new Promise((resolve) => setTimeout(resolve, remainingMs));
                     res.status(401).json(buildErrorResponse('INVALID_CREDENTIALS', 'Invalid credentials'));
+                };
+                if (!isEmail || !identifier || (typeof organization === 'string' && organization.trim().length > 0)) {
+                    await bcrypt.compare(password, DUMMY_BCRYPT_HASH);
+                    await rejectSharedLogin();
+                    return;
+                }
+                // No company is known before the password verifies, so failures
+                // are counted per email in a `shared:` namespace (companyId null)
+                // with the same per-network + account-wide policy as tenant hosts.
+                // A locked identity gets the same generic 401 as a wrong password
+                // (no lockout oracle) after one dummy compare for timing parity.
+                const sharedKey = `shared:${identifier}`;
+                const sharedLock = await authService.checkAccountLock(sharedKey, null, ipAddress);
+                if (sharedLock.locked) {
+                    await bcrypt.compare(password, DUMMY_BCRYPT_HASH);
+                    await rejectSharedLogin();
                     return;
                 }
                 const workspaceNonce = crypto.randomBytes(32).toString('base64url');
                 const workspaceLogin = await workspaceLoginService.prepare(identifier, password, workspaceNonce);
-                if (!workspaceLogin) {
-                    res.status(401).json(buildErrorResponse('INVALID_CREDENTIALS', 'Invalid credentials'));
-                    return;
-                }
-                if (workspaceLogin.kind === 'invalid') {
-                    res.status(401).json(buildErrorResponse('INVALID_CREDENTIALS', 'Invalid credentials'));
+                if (!workspaceLogin || workspaceLogin.kind === 'invalid') {
+                    await authService.recordLoginAttempt(sharedKey, ipAddress, false, null, userAgent);
+                    await rejectSharedLogin();
                     return;
                 }
                 if (workspaceLogin.kind === 'selection_required') {
+                    await authService.recordLoginAttempt(sharedKey, ipAddress, true, null, userAgent);
                     setWorkspaceLoginNonceCookie(res, workspaceNonce);
                     res.json({
                         success: true,
@@ -312,7 +341,7 @@ router.post('/login',
                     ipAddress,
                 );
                 if (directLock.locked) {
-                    res.status(401).json(buildErrorResponse('INVALID_CREDENTIALS', 'Invalid credentials'));
+                    await rejectSharedLogin();
                     return;
                 }
                 const tokens = await authService.generateWorkspaceSelectionLoginSession(
@@ -322,11 +351,20 @@ router.post('/login',
                     req,
                 );
                 if (!tokens) {
-                    res.status(401).json(buildErrorResponse('INVALID_CREDENTIALS', 'Invalid credentials'));
+                    await rejectSharedLogin();
                     return;
                 }
+                await authService.recordLoginAttempt(sharedKey, ipAddress, true, null, userAgent);
                 await authService.recordLoginAttempt(identifier, ipAddress, true, tokens.user.companyId, userAgent);
                 sendAuthenticatedLoginResponse(res, tokens);
+                return;
+            }
+
+            // The re-authentication lockout namespace must stay unwritable from this
+            // unauthenticated endpoint (failures are recorded under the raw identifier).
+            if (identifier.startsWith(REAUTH_LOCK_PREFIX)) {
+                await bcrypt.compare(password, DUMMY_BCRYPT_HASH);
+                res.status(401).json(buildErrorResponse('INVALID_CREDENTIALS', 'Invalid credentials'));
                 return;
             }
 
@@ -430,38 +468,6 @@ router.post('/login',
                 return;
             }
 
-            if (!isCompanyAuthenticationEligible(user.company)) {
-                await bcrypt.compare(password, DUMMY_BCRYPT_HASH);
-                await authService.recordLoginAttempt(identifier, ipAddress, false, user.companyId, userAgent);
-                res.status(401).json(buildErrorResponse('COMPANY_INACTIVE', 'Company account is inactive'));
-                return;
-            }
-
-            // Authentication eligibility must be resolved before any device
-            // session is updated or evicted. Token issuance applies the same
-            // policy as a final TOCTOU guard; keeping the route check generic
-            // prevents APPROVED-but-unverified users from reaching that guard
-            // as a 500 after mutating device state.
-            if (user.status === UserStatus.REJECTED) {
-                await bcrypt.compare(password, DUMMY_BCRYPT_HASH);
-                await authService.recordLoginAttempt(identifier, ipAddress, false, user.companyId, userAgent);
-                res.status(401).json(buildErrorResponse(
-                    'ACCOUNT_REJECTED',
-                    'Account has been rejected. Contact your administrator.',
-                ));
-                return;
-            }
-
-            if (!isUserAuthenticationEligible(user)) {
-                await bcrypt.compare(password, DUMMY_BCRYPT_HASH);
-                await authService.recordLoginAttempt(identifier, ipAddress, false, user.companyId, userAgent);
-                res.status(401).json(buildErrorResponse(
-                    'ACCOUNT_PENDING',
-                    'Account pending approval. Please verify your email first.',
-                ));
-                return;
-            }
-
             const isPasswordValid = await bcrypt.compare(password, user.passwordHash);
             if (!isPasswordValid) {
                 await authService.recordLoginAttempt(identifier, ipAddress, false, user.companyId, userAgent);
@@ -479,6 +485,39 @@ router.post('/login',
                     metadata: { attemptedEmail: identifier, reason: 'INVALID_PASSWORD' }
                 });
                 res.status(401).json(buildErrorResponse('INVALID_CREDENTIALS', 'Invalid credentials'));
+                return;
+            }
+
+            if (!isCompanyAuthenticationEligible(user.company)) {
+                await authService.recordLoginAttempt(identifier, ipAddress, false, user.companyId, userAgent);
+                res.status(401).json(buildErrorResponse('COMPANY_INACTIVE', 'Company account is inactive'));
+                return;
+            }
+
+            // Account state is disclosed only after the password verified, so
+            // COMPANY_INACTIVE / ACCOUNT_REJECTED / ACCOUNT_PENDING cannot be
+            // used to enumerate accounts. The compare above is the one real
+            // bcrypt run for every existing, active user (timing parity).
+            // Authentication eligibility must be resolved before any device
+            // session is updated or evicted. Token issuance applies the same
+            // policy as a final TOCTOU guard; keeping the route check generic
+            // prevents APPROVED-but-unverified users from reaching that guard
+            // as a 500 after mutating device state.
+            if (user.status === UserStatus.REJECTED) {
+                await authService.recordLoginAttempt(identifier, ipAddress, false, user.companyId, userAgent);
+                res.status(401).json(buildErrorResponse(
+                    'ACCOUNT_REJECTED',
+                    'Account has been rejected. Contact your administrator.',
+                ));
+                return;
+            }
+
+            if (!isUserAuthenticationEligible(user)) {
+                await authService.recordLoginAttempt(identifier, ipAddress, false, user.companyId, userAgent);
+                res.status(401).json(buildErrorResponse(
+                    'ACCOUNT_PENDING',
+                    'Account pending approval. Please verify your email first.',
+                ));
                 return;
             }
 
@@ -992,6 +1031,18 @@ router.post('/change-password',
                 return;
             }
 
+            // Re-authentication is throttled in its own lockout namespace (AUTHN-12,
+            // REV-S-01): anonymous login failures must not block a signed-in user.
+            const ipAddress = req.ip || req.socket?.remoteAddress || 'unknown';
+            const reauthLock = await authService.checkAccountLock(reauthLockKey(req.user!.id), req.user!.companyId, ipAddress);
+            if (reauthLock.locked) {
+                res.status(429).json(buildErrorResponse(
+                    'ACCOUNT_LOCKED',
+                    'Too many failed password attempts. Try again later.',
+                ));
+                return;
+            }
+
             const db = getTenantPrisma(req.user!.companyId);
             const user = await db.user.findFirst({
                 where: { id: req.user!.id }
@@ -1004,6 +1055,9 @@ router.post('/change-password',
 
             const isPasswordValid = await bcrypt.compare(currentPassword, user.passwordHash);
             if (!isPasswordValid) {
+                await authService.recordLoginAttempt(
+                    reauthLockKey(req.user!.id), ipAddress, false, req.user!.companyId, req.headers['user-agent'] || '',
+                );
                 res.status(401).json(buildErrorResponse(
                     'CURRENT_PASSWORD_INVALID',
                     'Current password is incorrect',
@@ -1106,6 +1160,14 @@ router.post('/change-password',
             res.json({ success: true, message: 'Password changed successfully' });
         } catch (error: unknown) {
             if (hasErrorCode(error, 'CURRENT_PASSWORD_INVALID')) {
+                // Raised inside the locked transaction (password changed concurrently).
+                await authService.recordLoginAttempt(
+                    reauthLockKey(req.user!.id),
+                    req.ip || req.socket?.remoteAddress || 'unknown',
+                    false,
+                    req.user!.companyId,
+                    req.headers['user-agent'] || '',
+                ).catch(() => undefined);
                 res.status(401).json(buildErrorResponse(
                     'CURRENT_PASSWORD_INVALID',
                     'Current password is incorrect',
@@ -1142,6 +1204,31 @@ router.post('/change-email',
             const newEmail = canonicalizeEmail(req.body?.newEmail);
             if (!isBcryptCompatiblePassword(currentPassword) || !newEmail) {
                 res.status(400).json(buildErrorResponse('INVALID_EMAIL_CHANGE', 'A valid password and email are required'));
+                return;
+            }
+
+            // Re-authentication is throttled in its own lockout namespace (AUTHN-12,
+            // REV-S-01): anonymous login failures must not block a signed-in user.
+            const ipAddress = req.ip || req.socket?.remoteAddress || 'unknown';
+            const reauthLock = await authService.checkAccountLock(reauthLockKey(req.user!.id), req.user!.companyId, ipAddress);
+            if (reauthLock.locked) {
+                res.status(429).json(buildErrorResponse(
+                    'ACCOUNT_LOCKED',
+                    'Too many failed password attempts. Try again later.',
+                ));
+                return;
+            }
+
+            // After the lockout gate (a locked user triggers no DNS/SMTP work) and before the
+            // transaction (no network I/O under the row lock). Answers 400 regardless of the
+            // password, so it reveals nothing about it and never counts as a failed attempt.
+            const deliverability = await checkEmailDeliverability(newEmail);
+            if (!deliverability.ok) {
+                res.status(400).json(buildErrorResponse(
+                    'EMAIL_UNDELIVERABLE',
+                    'This email address cannot receive mail. Check it and try again.',
+                    { reason: deliverability.reason },
+                ));
                 return;
             }
 
@@ -1244,6 +1331,14 @@ router.post('/change-email',
             });
         } catch (error: unknown) {
             if (hasErrorCode(error, 'CURRENT_PASSWORD_INVALID')) {
+                // Recorded after the transaction so the failure survives its rollback.
+                await authService.recordLoginAttempt(
+                    reauthLockKey(req.user!.id),
+                    req.ip || req.socket?.remoteAddress || 'unknown',
+                    false,
+                    req.user!.companyId,
+                    req.headers['user-agent'] || '',
+                ).catch(() => undefined);
                 res.status(401).json(buildErrorResponse('CURRENT_PASSWORD_INVALID', 'Current password is incorrect'));
                 return;
             }
@@ -1503,6 +1598,9 @@ router.post('/verify-email',
                     success: true,
                     active: false,
                     status: 'PENDING_ADMIN_APPROVAL',
+                    // Explicit self-registration outcome: ACTIVE (open sign-up, sign in now)
+                    // or PENDING_ADMIN_APPROVAL (evaluation). Absent for invited users.
+                    registrationOutcome: 'PENDING_ADMIN_APPROVAL',
                     message: 'Email verified. Your 30-day evaluation request is awaiting administrator approval.',
                 });
                 return;
@@ -1514,6 +1612,7 @@ router.post('/verify-email',
                     success: true,
                     message: 'Email verified. Your account is now active; please sign in.',
                     active: true,
+                    ...(isSelfRegistration ? { registrationOutcome: 'ACTIVE' } : {}),
                 });
                 return;
             }

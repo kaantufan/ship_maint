@@ -278,7 +278,7 @@ export default function Checklists() {
                   </button>
                   <button
                     onClick={() => handleClone(tpl)}
-                    className="btn btn-sm btn-ghost min-h-[44px] min-w-[44px]"
+                    className="btn btn-sm btn-ghost !min-h-[44px] min-w-[44px]"
                     aria-label={t('checklists.cloneTemplate', { name: tpl.name })}
                   >
                     <Copy size={16} aria-hidden="true" />

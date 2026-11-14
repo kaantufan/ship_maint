@@ -10,6 +10,7 @@ import { useCapabilities } from '../hooks/useCapabilities';
 import { useAuthStore } from '../store/authStore';
 import { useNetworkStore } from '../store/networkStore';
 import { offlineMutationMessage } from '../db/offlinePolicy';
+import ConfirmDialog from '../components/ConfirmDialog';
 import toast from 'react-hot-toast';
 
 const statusVariant: Record<string, 'default' | 'warning' | 'success' | 'danger' | 'info'> = {
@@ -38,6 +39,7 @@ export default function MaterialRequestDetail() {
     const isOnline = useNetworkStore((state) => state.isOnline);
     const { can } = useCapabilities(null);
     const [dialog, setDialog] = useState<'reject' | 'convert' | null>(null);
+    const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false);
     const [reason, setReason] = useState('');
     const [vendorName, setVendorName] = useState('');
     const [vendorEmail, setVendorEmail] = useState('');
@@ -140,7 +142,11 @@ export default function MaterialRequestDetail() {
             setDialog(action);
             return;
         }
-        if (action === 'cancel' && !window.confirm(t('procurement.confirmCancelRequest', 'Cancel this material request?'))) return;
+        if (action === 'cancel' && !cancelConfirmOpen) {
+            setCancelConfirmOpen(true);
+            return;
+        }
+        setCancelConfirmOpen(false);
         transition.mutate({ action, request, idempotencyKey: createProcurementIdempotencyKey(`material-request-${action}`) });
     };
 
@@ -204,6 +210,17 @@ export default function MaterialRequestDetail() {
                     <DialogFooter><Button variant="secondary" onClick={() => setDialog(null)}>{t('common.cancel', 'Cancel')}</Button><Button variant={dialog === 'reject' ? 'destructive' : 'premium'} onClick={submitDialog} disabled={transition.isPending || !isOnline || (dialog === 'reject' ? !reason.trim() : !vendorName.trim())}>{t('common.confirm', 'Confirm')}</Button></DialogFooter>
                 </DialogContent>
             </Dialog>
+
+            <ConfirmDialog
+                isOpen={cancelConfirmOpen}
+                onClose={() => setCancelConfirmOpen(false)}
+                onConfirm={() => run('cancel')}
+                title={t('procurement.confirmCancelRequestTitle')}
+                message={t('procurement.confirmCancelRequest', 'Cancel this material request?')}
+                confirmText={t('procurement.cancelRequest', 'Cancel request')}
+                cancelText={t('procurement.confirmCancelRequestKeep')}
+                isDestructive
+            />
         </div>
     );
 }

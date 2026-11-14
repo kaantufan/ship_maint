@@ -58,3 +58,7 @@ stress-test/reports/*
 
 # Kilo Code editor plugin lockfile: generated locally by the provider, not installed by any build
 .kilo/package-lock.json
+
+# Pilot app downloads: published by hand on the host, never committed.
+/downloads/*
+!/downloads/.gitkeep

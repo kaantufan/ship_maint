@@ -496,3 +496,36 @@ describe('Layout — route-aligned sidebar visibility', () => {
         expect(document.querySelector('[href="/checklists"]')).toBeNull();
     });
 });
+
+describe('Layout — profile menu keyboard dismissal (A11Y-08)', () => {
+    it('opens as a popup and closes on Escape with focus returned to its trigger', async () => {
+        mockViewport(true);
+        renderLayout('ADMIN');
+
+        const trigger = screen.getByRole('button', { name: 'nav.myAccount: Test User' });
+        expect(trigger).toHaveAttribute('aria-haspopup', 'true');
+        expect(trigger).toHaveAttribute('aria-expanded', 'false');
+
+        const logOutBefore = screen.queryAllByRole('button', { name: 'nav.logOut' }).length;
+        fireEvent.click(trigger);
+        expect(trigger).toHaveAttribute('aria-expanded', 'true');
+        expect(screen.getAllByRole('button', { name: 'nav.logOut' })).toHaveLength(logOutBefore + 1);
+
+        fireEvent.keyDown(document, { key: 'Escape' });
+
+        await waitFor(() => expect(trigger).toHaveAttribute('aria-expanded', 'false'));
+        await waitFor(() => expect(screen.queryAllByRole('button', { name: 'nav.logOut' })).toHaveLength(logOutBefore));
+        expect(document.activeElement).toBe(trigger);
+    });
+
+    it('ignores other keys while the profile menu is open', () => {
+        mockViewport(true);
+        renderLayout('ADMIN');
+
+        const trigger = screen.getByRole('button', { name: 'nav.myAccount: Test User' });
+        fireEvent.click(trigger);
+        fireEvent.keyDown(document, { key: 'Tab' });
+
+        expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    });
+});

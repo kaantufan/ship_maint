@@ -1,14 +1,15 @@
 import { type ChangeEvent, type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { CheckCircle } from '@phosphor-icons/react';
+import { CheckCircle, Info } from '@phosphor-icons/react';
 import { useTranslation } from 'react-i18next';
 import NerythLogo from '../components/NerythLogo';
 import AuthTip from '../components/AuthTip';
 import LanguageSelector from '../components/LanguageSelector';
 import PublicTurnstile from '../components/PublicTurnstile';
 import { authAPI } from '../services/api';
-import { SELF_REGISTRATION_LEGAL_VERSION } from '../services/api/auth';
-import { apiErrorCode } from '../lib/apiError';
+import { SELF_REGISTRATION_LEGAL_VERSION, type RegistrationMode } from '../services/api/auth';
+import { freePlanLimits } from '../config/subscriptionOffers';
+import { apiErrorCode, apiErrorReason } from '../lib/apiError';
 import { satisfiesPasswordPolicy } from '../lib/passwordPolicy';
 import { SELF_REGISTRATION_TURNSTILE_ACTION } from '../lib/turnstile';
 
@@ -43,6 +44,24 @@ const FIELD_CONFIG = [
     { key: 'confirmPassword', label: 'register.confirmPassword', type: 'password', autoComplete: 'new-password' },
 ] as const;
 
+type FieldName = 'subdomain' | 'email' | 'password';
+
+// `EMAIL_UNDELIVERABLE` reasons that have their own copy; a future reason falls back to `generic`.
+const EMAIL_REASONS: ReadonlySet<string> = new Set([
+    'INVALID_SYNTAX', 'DISPOSABLE_DOMAIN', 'DOMAIN_NOT_FOUND', 'DOMAIN_NO_MAIL', 'MAILBOX_NOT_FOUND', 'PREVIOUSLY_BOUNCED',
+]);
+
+const SUBMIT_ERROR_KEYS: Readonly<Record<string, string>> = {
+    LEGAL_CONSENT_REQUIRED: 'register.legalOutdated',
+    TURNSTILE_FAILED: 'errors.TURNSTILE_FAILED',
+    REGISTRATION_RATE_LIMITED: 'register.rateLimited',
+    REGISTRATION_TEMPORARILY_LIMITED: 'register.temporarilyLimited',
+};
+
+function isRegistrationMode(value: unknown): value is RegistrationMode {
+    return value === 'open' || value === 'evaluation' || value === 'disabled';
+}
+
 function isExpectedPendingResponse(value: unknown): boolean {
     if (!value || typeof value !== 'object') return false;
     const response = value as {
@@ -76,6 +95,9 @@ export default function Register() {
     const [turnstileToken, setTurnstileToken] = useState('');
     const [turnstileResetKey, setTurnstileResetKey] = useState(0);
     const [error, setError] = useState('');
+    const [fieldError, setFieldError] = useState<{ field: FieldName; message: string } | null>(null);
+    // Until the config answers nothing is rendered; a failed config call keeps the conservative evaluation copy.
+    const [mode, setMode] = useState<RegistrationMode | 'loading'>('loading');
     const [submitted, setSubmitted] = useState(false);
     const [loading, setLoading] = useState(false);
     const submittingRef = useRef(false);
@@ -85,10 +107,23 @@ export default function Register() {
     const legalConsentLabel = `${t('register.acceptLegal')} ${t('register.termsLink')} ${t('register.and')} ${t('register.privacyLink')}`;
 
     useEffect(() => {
+        let active = true;
+        authAPI.registerConfig()
+            .then((config) => { if (active) setMode(isRegistrationMode(config?.mode) ? config.mode : 'evaluation'); })
+            .catch(() => { if (active) setMode('evaluation'); });
+        return () => { active = false; };
+    }, []);
+
+    useEffect(() => {
         if (error) errorRef.current?.focus({ preventScroll: false });
     }, [error]);
 
+    useEffect(() => {
+        if (fieldError) document.getElementById(`register-${fieldError.field}`)?.focus();
+    }, [fieldError]);
+
     const updateText = (key: keyof RegistrationForm) => (event: ChangeEvent<HTMLInputElement>) => {
+        setFieldError((current) => (current?.field === key ? null : current));
         setForm((current) => ({ ...current, [key]: event.target.value }));
     };
 
@@ -115,6 +150,7 @@ export default function Register() {
         event.preventDefault();
         if (submittingRef.current) return;
         setError('');
+        setFieldError(null);
         const validationError = validate();
         if (validationError) {
             setError(validationError);
@@ -143,14 +179,29 @@ export default function Register() {
         } catch (requestError: unknown) {
             setTurnstileToken('');
             setTurnstileResetKey((value) => value + 1);
-            setError(apiErrorCode(requestError) === 'REGISTRATION_DISABLED'
-                ? t('register.unavailable')
-                : t('register.failedToast'));
+            const code = apiErrorCode(requestError) ?? '';
+            if (code === 'REGISTRATION_DISABLED') {
+                setMode('disabled');
+            } else if (code === 'EMAIL_UNDELIVERABLE') {
+                const reason = apiErrorReason(requestError) ?? '';
+                setFieldError({ field: 'email', message: t(`register.emailUndeliverable.${EMAIL_REASONS.has(reason) ? reason : 'generic'}`) });
+            } else if (code === 'INVALID_ORGANIZATION_CODE') {
+                setFieldError({ field: 'subdomain', message: t('register.subdomainRejected') });
+            } else if (code === 'INVALID_PASSWORD_POLICY') {
+                setFieldError({ field: 'password', message: t('auth.passwordPolicy') });
+            } else {
+                // Stale consent must be given again, so the box is cleared along with the message.
+                if (code === 'LEGAL_CONSENT_REQUIRED') setForm((current) => ({ ...current, acceptedLegal: false }));
+                setError(t(SUBMIT_ERROR_KEYS[code] ?? 'register.failedToast'));
+            }
         } finally {
             submittingRef.current = false;
             setLoading(false);
         }
     };
+
+    const open = mode === 'open';
+    const limits = freePlanLimits();
 
     return (
         <main className="auth-light min-h-screen bg-n-bg px-4 py-8 sm:py-12">
@@ -168,12 +219,25 @@ export default function Register() {
                                 {t('register.signIn')}
                             </Link>
                         </div>
+                    ) : mode === 'loading' ? (
+                        <div role="status" aria-live="polite" className="py-10 text-center text-sm text-n-muted">{t('common.loading')}</div>
+                    ) : mode === 'disabled' ? (
+                        <div className="py-6 text-center" role="status" aria-live="polite">
+                            <Info size={44} className="mx-auto mb-4 text-n-accent" aria-hidden="true" />
+                            <h1 className="mb-3 text-2xl font-bold text-n-text">{t('register.unavailableTitle')}</h1>
+                            <p className="text-sm leading-relaxed text-n-text-sub">{t('register.unavailable')}</p>
+                            <Link to="/login" className="mt-6 inline-flex min-h-11 items-center text-sm font-medium text-n-accent hover:underline">
+                                {t('register.signIn')}
+                            </Link>
+                        </div>
                     ) : (
                         <>
-                            <h1 className="text-center text-2xl font-bold text-n-text">{t('register.title')}</h1>
-                            <p className="mt-2 text-center text-sm text-n-muted">{t('register.evaluationSummary')}</p>
+                            <h1 className="text-center text-2xl font-bold text-n-text">{t(open ? 'register.openTitle' : 'register.title')}</h1>
+                            <p className="mt-2 text-center text-sm text-n-muted">
+                                {open ? t('register.openSummary', limits) : t('register.evaluationSummary')}
+                            </p>
                             <form
-                                aria-label={t('register.formLabel')}
+                                aria-label={t(open ? 'register.openFormLabel' : 'register.formLabel')}
                                 className="mt-6 space-y-4"
                                 dir="auto"
                                 onSubmit={submit}
@@ -203,8 +267,13 @@ export default function Register() {
                                                 autoCapitalize={field.key === 'subdomain' || field.key === 'email' ? 'none' : undefined}
                                                 spellCheck={field.key === 'subdomain' || field.key === 'email' ? false : undefined}
                                                 dir={field.key === 'subdomain' || field.key === 'email' ? 'ltr' : 'auto'}
+                                                aria-invalid={fieldError?.field === field.key || undefined}
+                                                aria-describedby={fieldError?.field === field.key ? `register-${field.key}-error` : undefined}
                                                 required
                                             />
+                                            {fieldError?.field === field.key && (
+                                                <p id={`register-${field.key}-error`} role="alert" className="mt-1.5 text-sm text-n-crit">{fieldError.message}</p>
+                                            )}
                                         </div>
                                     ))}
                                 </div>
@@ -226,7 +295,7 @@ export default function Register() {
                                 <PublicTurnstile action={SELF_REGISTRATION_TURNSTILE_ACTION} onToken={onTurnstileToken} resetKey={turnstileResetKey} />
 
                                 <button type="submit" disabled={loading} className="btn-accent min-h-11 w-full text-sm font-medium disabled:cursor-wait disabled:opacity-60">
-                                    {loading ? <span role="status">{t('register.creating')}</span> : t('register.createAccount')}
+                                    {loading ? <span role="status">{t('register.creating')}</span> : t(open ? 'register.openCreateAccount' : 'register.createAccount')}
                                 </button>
                             </form>
                             <p className="mt-5 text-center text-xs text-n-muted">

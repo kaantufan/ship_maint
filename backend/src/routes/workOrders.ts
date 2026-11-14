@@ -102,6 +102,33 @@ function handleServiceError(res: Response, error: unknown, fallbackMessage: stri
     }
 }
 
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * TEN-07: a caller-generated id (idempotent create boundary) must be a UUID, like every id the
+ * schema generates; anything else would create rows the UUID-validated routes cannot reach.
+ */
+function validateClientWorkOrderId(req: Request, res: Response, next: NextFunction): void {
+    const id = req.body?.id;
+    if (id === undefined || (typeof id === 'string' && UUID_PATTERN.test(id))) {
+        next();
+        return;
+    }
+    res.status(400).json({
+        success: false,
+        error: 'Validation failed',
+        details: [{ msg: 'id must be a valid UUID', path: 'id', location: 'body' }],
+    });
+}
+
+/** Primary-key (not work-order-number) unique violation raised by a client-supplied id. */
+function isWorkOrderIdCollision(error: unknown): boolean {
+    const e = error as { code?: unknown; meta?: { target?: unknown } } | null;
+    if (e?.code !== 'P2002') return false;
+    const target = e.meta?.target;
+    return Array.isArray(target) ? target.length === 1 && target[0] === 'id' : /pkey/i.test(String(target));
+}
+
 async function requireWorkOrderFacilityAccess(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
         if (!req.user) {
@@ -173,13 +200,18 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
             }
         }
 
-        // Personnel only see work orders assigned to them or in their facilities.
+        // Personnel only see work orders in facilities they are still assigned to.
+        // Being the assignee is not enough: RBAC-03 — removing a user from a facility
+        // must also end their read access to work orders of that facility. The facility
+        // must be live (same predicate as assertFacilityAccess, used by the detail route),
+        // or the list would show rows whose detail is refused. A work order with no
+        // facility is governed by assignment alone (REV-S-05). Keep search.ts in sync.
         // SB (V7.5 run-2): VIEWER and REQUESTER must be scoped too — previously only
         // TECHNICIAN was, so a VIEWER/REQUESTER saw every facility's work orders.
         if (user.role === UserRole.TECHNICIAN || user.role === UserRole.VIEWER || user.role === UserRole.REQUESTER) {
             const personnelFilter = [
-                { assignedToId: user.id },
-                { facility: { assignments: { some: { userId: user.id } } } }
+                { facility: { deletedAt: null, isActive: true, assignments: { some: { userId: user.id } } } },
+                { facilityId: null, assignedToId: user.id },
             ];
 
             if (whereClause.OR) {
@@ -440,12 +472,13 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
         // H1 fix — facility isolation on single work order fetch. The list endpoint
         // scopes non-admins to their assigned facilities, but GET /:id had only a
         // deletedAt filter, so any VIEWER/REQUESTER could read any work order by UUID.
-        // Enforce facility access for non-admins (a TECHNICIAN may also see a work
-        // order assigned personally to them, mirroring the list endpoint).
+        // Enforce facility access for non-admins. Being the assignee is not enough
+        // (RBAC-03): revoking a facility also ends read access to its work orders.
+        // Only a work order with no facility is governed by assignment alone (REV-S-05).
         const isAdmin = user.role === UserRole.SUPER_ADMIN || user.role === UserRole.ADMIN;
         if (!isAdmin) {
-            const personallyAssigned = !!workOrder.assignedToId && workOrder.assignedToId === user.id;
-            if (!personallyAssigned && !(await assertFacilityAccess(user, workOrder.facilityId))) {
+            const assignedWithoutFacility = workOrder.facilityId == null && workOrder.assignedToId === user.id;
+            if (!assignedWithoutFacility && !(await assertFacilityAccess(user, workOrder.facilityId))) {
                 res.status(403).json({ error: { code: 'WORK_ORDER_FORBIDDEN', message: 'No access to this work order' } });
                 return;
             }
@@ -474,6 +507,7 @@ router.post('/',
     authenticate,
     requireRole('TECHNICIAN'),
     hasPermission('WORK_ORDER_CREATE'),
+    validateClientWorkOrderId,
     validateWorkOrderCreate,
     async (req: Request, res: Response) => {
         try {
@@ -499,6 +533,11 @@ router.post('/',
 
             res.status(201).json({ success: true, data: workOrder, repeatIssueAlert });
         } catch (error) {
+            // Same answer whether the id exists in this or another tenant: no existence oracle.
+            if (isWorkOrderIdCollision(error)) {
+                res.status(409).json({ error: { code: 'WORK_ORDER_ID_CONFLICT', message: 'Work order id is not available' } });
+                return;
+            }
             handleServiceError(res, error, 'Failed to create work order');
         }
     }

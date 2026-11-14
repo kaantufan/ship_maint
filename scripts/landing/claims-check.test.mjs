@@ -96,7 +96,7 @@ test('the approved public source contains all six bilingual policy pairs', () =>
   assert.deepEqual(gate.missingDocuments, []);
 });
 
-test('public terms and refund policies bind evaluation activation to manual approval and defer paid pricing', () => {
+test('public terms and refund policies keep evaluation approval, describe the open Free plan, and defer paid pricing', () => {
   for (const locale of ['tr', 'en']) {
     const terms = LEGAL_DOCUMENTS.find((entry) => entry.id === 'terms' && entry.locale === locale);
     const refunds = LEGAL_DOCUMENTS.find((entry) => entry.id === 'refunds' && entry.locale === locale);
@@ -106,6 +106,10 @@ test('public terms and refund policies bind evaluation activation to manual appr
     const refundsText = refunds.sections.flatMap(({ body }) => body).join(' ');
     assert.match(termsText, locale === 'tr' ? /yönetici onayı/i : /administrator approval/i);
     assert.match(termsText, locale === 'tr' ? /onay tarihinden itibaren 30 gün/i : /30 days from administrator approval/i);
+    assert.match(termsText, locale === 'tr' ? /Free paketle açık kayıt/ : /open sign-up on the Free plan/);
+    assert.match(termsText, locale === 'tr' ? /Free paket geçerlidir: kart istemez, süre sınırı yoktur/ : /Free plan applies: it requires no card, has no time limit/);
+    assert.match(termsText, locale === 'tr' ? /toplam üç kullanıcı, 250 MiB/ : /three total users, 250 MiB/);
+    assert.doesNotMatch(termsText, locale === 'tr' ? /E-posta doğrulaması talebi manuel yönetici onayına iletir;/ : /E-mail verification submits the Evaluation request for manual administrator approval;/);
     assert.match(`${termsText} ${refundsText}`, locale === 'tr' ? /daha sonra duyurulacaktır/i : /announced later/i);
     assert.doesNotMatch(`${termsText} ${refundsText}`, /\bCore\b|\bComplete\b|verified activation|doğrulanmış aktivasyon/i);
   }

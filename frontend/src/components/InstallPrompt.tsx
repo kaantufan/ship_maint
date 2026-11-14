@@ -5,12 +5,14 @@
  */
 import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { useTranslation } from 'react-i18next';
 import { DownloadSimple as Download, X, ShareNetwork as Share, Plus, DeviceMobile as Smartphone, Desktop as Monitor, ArrowUp } from '@phosphor-icons/react';
 import { useInstallPrompt } from '../hooks/useInstallPrompt';
 import { hapticFeedback } from '../utils/pwa';
 import { useChatStore } from '../store/chatStore';
 
 export default function InstallPrompt() {
+    const { t } = useTranslation();
     const { canInstall, isInstalled, isIOS, platform, promptInstall } = useInstallPrompt();
     const [visible, setVisible] = useState(false);
     const [dismissed, setDismissed] = useState(false);
@@ -80,8 +82,10 @@ export default function InstallPrompt() {
                     <div className="relative p-4">
                         {/* Close button */}
                         <button
+                            type="button"
                             onClick={handleDismiss}
-                            className="absolute top-3 right-3 p-1 text-n-muted hover:text-n-text
+                            aria-label={t('common.close')}
+                            className="absolute top-1 right-1 p-3 text-n-muted hover:text-n-text
                                        transition-colors duration-200 rounded-full hover:bg-n-panel-alt"
                         >
                             <X className="w-4 h-4" />
@@ -138,7 +142,7 @@ export default function InstallPrompt() {
                                     <motion.button
                                         onClick={handleInstall}
                                         className="flex-1 flex items-center justify-center gap-2
-                                                   bg-n-accent hover:bg-n-accent/90 text-white
+                                                   bg-n-accent hover:bg-n-accent/90 text-[rgb(var(--n-on-accent))]
                                                    py-2.5 px-4 rounded-lg font-semibold text-sm
                                                    transition-colors duration-200"
                                         whileTap={{ scale: 0.97 }}

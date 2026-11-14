@@ -5,6 +5,7 @@ import { maintenanceAPI, facilitiesAPI, systemsAPI, partsAPI, maintenanceTypesAP
 import { queryKeys } from '../services/queryKeys';
 import { canApprove, canWriteWithPermission, isAdmin, useAuthStore } from '../store/authStore';
 import { useTerminology } from '../hooks/useTerminology';
+import { usePageClamp } from '../hooks/usePageClamp';
 import { resolveIdentityLabel } from '../config/routeLabelRegistry';
 import {
     Wrench,
@@ -339,8 +340,12 @@ export default function Maintenance() {
         return owner || isAdmin(user);
     };
 
+    // Approved maintenance history is immutable; the API lets only SUPER_ADMIN delete it (REV-F-05).
+    const canDeleteRecord = (record: { status: string }) => record.status !== 'APPROVED' || user?.role === 'SUPER_ADMIN';
+
     const records = recordsData?.data || [];
     const pagination = recordsData?.pagination;
+    usePageClamp(page, setPage, pagination?.total, limit);
 
     const facilities = facilitiesData?.data || [];
     const maintenanceTypes = maintenanceTypesData?.data || [];
@@ -444,13 +449,13 @@ export default function Maintenance() {
                         <table className="w-full">
                             <thead>
                                 <tr className="border-b border-n-border">
-                                    <th className="text-left px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider">{i18t('common.date')}</th>
-                                    <th className="text-left px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider">{t.facility} / {t.system}</th>
-                                    <th className="text-left px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider">{t.part}</th>
-                                    <th className="text-left px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider">{i18t('maintenance.operation')}</th>
-                                    <th className="text-left px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider">{i18t('maintenance.performedBy')}</th>
-                                    <th className="text-center px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider">{i18t('common.status')}</th>
-                                    <th className="text-right px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider"></th>
+                                    <th scope="col" className="text-left px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider">{i18t('common.date')}</th>
+                                    <th scope="col" className="text-left px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider">{t.facility} / {t.system}</th>
+                                    <th scope="col" className="text-left px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider">{t.part}</th>
+                                    <th scope="col" className="text-left px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider">{i18t('maintenance.operation')}</th>
+                                    <th scope="col" className="text-left px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider">{i18t('maintenance.performedBy')}</th>
+                                    <th scope="col" className="text-center px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider">{i18t('common.status')}</th>
+                                    <th scope="col" className="text-right px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider"></th>
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-n-border/50">
@@ -511,13 +516,15 @@ export default function Maintenance() {
                                                         <Pencil size={15} />
                                                     </button>
                                                 )}
-                                                <button
-                                                    onClick={() => setDeleteId(record.id)}
-                                                    className="p-2 rounded-lg text-n-muted hover:text-n-crit hover:bg-n-crit/10 transition-colors duration-200 ease-maritime"
-                                                    title={i18t('common.delete')}
-                                                >
-                                                    <Trash2 size={15} />
-                                                </button>
+                                                {canDeleteRecord(record) && (
+                                                    <button
+                                                        onClick={() => setDeleteId(record.id)}
+                                                        className="p-2 rounded-lg text-n-muted hover:text-n-crit hover:bg-n-crit/10 transition-colors duration-200 ease-maritime"
+                                                        title={i18t('common.delete')}
+                                                    >
+                                                        <Trash2 size={15} />
+                                                    </button>
+                                                )}
                                             </div>
                                         </td>
                                     </motion.tr>

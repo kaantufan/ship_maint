@@ -5,6 +5,37 @@ export const MAX_EXPORT_BYTES = 5 * 1024 * 1024;
 export const MAX_EXPORT_ROWS = 10_000;
 export const MAX_EXPORT_CELLS = 100_000;
 
+/**
+ * Number/date formatting for PDF exports. The Company model has no locale or currency field yet,
+ * so every tenant gets the defaults below (the historical output: tr-TR dates/numbers, TRY amounts).
+ * Once the Company gains those fields, routes/reports.ts only needs to pass them here (FUN-I18N-04).
+ */
+export interface ReportFormatOptions {
+  locale?: string;
+  /** ISO 4217 code. */
+  currency?: string;
+}
+type ReportFormat = Required<ReportFormatOptions>;
+
+const DEFAULT_REPORT_LOCALE = 'tr-TR';
+const DEFAULT_REPORT_CURRENCY = 'TRY';
+
+/** Fall back to the defaults when a locale/currency is not valid (Intl would throw). */
+function resolveFormat(options: ReportFormatOptions): ReportFormat {
+  let locale = DEFAULT_REPORT_LOCALE;
+  let currency = DEFAULT_REPORT_CURRENCY;
+  try {
+    if (options.locale) locale = Intl.getCanonicalLocales(options.locale)[0];
+  } catch { /* keep default */ }
+  try {
+    if (options.currency) {
+      new Intl.NumberFormat(locale, { style: 'currency', currency: options.currency });
+      currency = options.currency;
+    }
+  } catch { /* keep default */ }
+  return { locale, currency };
+}
+
 export class ReportExportLimitError extends Error {
   readonly code = 'REPORT_EXPORT_TOO_LARGE';
 
@@ -63,19 +94,21 @@ function assertBoundedOutput(value: string | Buffer): void {
  */
 export async function exportToPDF(
   report: ReportResult,
-  options: PDFOptions = {}
+  options: PDFOptions & ReportFormatOptions = {}
 ): Promise<Buffer> {
   assertBoundedReport(report);
+  const { locale, currency, ...pdfOptions } = options;
+  const fmt = resolveFormat({ locale, currency });
   const htmlContent = buildReportHtml({
     title: report.title,
     summary: report.summary,
-    content: buildReportContent(report),
+    content: buildReportContent(report, fmt),
   });
 
   assertBoundedOutput(htmlContent);
   const result = await generatePDF(htmlContent, {
-    ...options,
-    headerText: options.headerText || `${report.reportType} Report • ${new Date().toLocaleDateString('tr-TR')}`,
+    ...pdfOptions,
+    headerText: options.headerText || `${report.reportType} Report • ${new Date().toLocaleDateString(fmt.locale)}`,
   });
   assertBoundedOutput(result);
   return result;
@@ -84,18 +117,18 @@ export async function exportToPDF(
 /**
  * Build report-specific HTML content based on report type.
  */
-function buildReportContent(report: ReportResult): string {
+function buildReportContent(report: ReportResult, fmt: ReportFormat): string {
   switch (report.reportType) {
     case 'WO_SUMMARY':
-      return buildWOSummaryContent(report);
+      return buildWOSummaryContent(report, fmt);
     case 'MAINTENANCE_COST':
-      return buildMaintenanceCostContent(report);
+      return buildMaintenanceCostContent(report, fmt);
     case 'INVENTORY_STATUS':
-      return buildInventoryStatusContent(report);
+      return buildInventoryStatusContent(report, fmt);
     case 'SLA_PERFORMANCE':
-      return buildSLAPerformanceContent(report);
+      return buildSLAPerformanceContent(report, fmt);
     case 'EQUIPMENT_HEALTH':
-      return buildEquipmentHealthContent(report);
+      return buildEquipmentHealthContent(report, fmt);
     default:
       return buildGenericContent(report);
   }
@@ -103,11 +136,11 @@ function buildReportContent(report: ReportResult): string {
 
 // ─── WO Summary Content ───────────────────────────────────────────────────
 
-function buildWOSummaryContent(report: ReportResult): string {
+function buildWOSummaryContent(report: ReportResult, fmt: ReportFormat): string {
   const { byStatus, byPriority, byTechnician } = report.data || {};
 
   return `
-    ${buildMetricsGrid(report.summary)}
+    ${buildMetricsGrid(report.summary, fmt)}
 
     <h3>Work Orders by Status</h3>
     ${buildKeyValueTable(byStatus, 'Status', 'Count', (v) => String(v))}
@@ -129,11 +162,11 @@ function buildWOSummaryContent(report: ReportResult): string {
 
 // ─── Maintenance Cost Content ───────────────────────────────────────────────
 
-function buildMaintenanceCostContent(report: ReportResult): string {
+function buildMaintenanceCostContent(report: ReportResult, fmt: ReportFormat): string {
   const { byEquipment, byMonth } = report.data || {};
 
   return `
-    ${buildMetricsGrid(report.summary)}
+    ${buildMetricsGrid(report.summary, fmt)}
 
     <h3>Cost by Equipment</h3>
     ${buildTable(
@@ -141,7 +174,7 @@ function buildMaintenanceCostContent(report: ReportResult): string {
       ['name', 'woCount', 'totalCost'],
       ['Equipment', 'WO Count', 'Total Cost'],
       {
-        totalCost: (v) => formatCurrency(v),
+        totalCost: (v) => formatCurrency(v, fmt),
       }
     )}
 
@@ -151,7 +184,7 @@ function buildMaintenanceCostContent(report: ReportResult): string {
       ['month', 'cost'],
       ['Month', 'Cost'],
       {
-        cost: (v) => formatCurrency(v),
+        cost: (v) => formatCurrency(v, fmt),
       }
     )}
   `;
@@ -159,11 +192,11 @@ function buildMaintenanceCostContent(report: ReportResult): string {
 
 // ─── Inventory Status Content ─────────────────────────────────────────────
 
-function buildInventoryStatusContent(report: ReportResult): string {
+function buildInventoryStatusContent(report: ReportResult, fmt: ReportFormat): string {
   const { topConsumed, byCategory } = report.data || {};
 
   return `
-    ${buildMetricsGrid(report.summary)}
+    ${buildMetricsGrid(report.summary, fmt)}
 
     <h3>Top Consumed Items</h3>
     ${buildTable(
@@ -186,11 +219,11 @@ function buildInventoryStatusContent(report: ReportResult): string {
 
 // ─── SLA Performance Content ──────────────────────────────────────────────
 
-function buildSLAPerformanceContent(report: ReportResult): string {
+function buildSLAPerformanceContent(report: ReportResult, fmt: ReportFormat): string {
   const { byFacility } = report.data || {};
 
   return `
-    ${buildMetricsGrid(report.summary)}
+    ${buildMetricsGrid(report.summary, fmt)}
 
     <h3>SLA Compliance by Facility</h3>
     ${buildTable(
@@ -206,11 +239,11 @@ function buildSLAPerformanceContent(report: ReportResult): string {
 
 // ─── Equipment Health Content ────────────────────────────────────────────
 
-function buildEquipmentHealthContent(report: ReportResult): string {
+function buildEquipmentHealthContent(report: ReportResult, fmt: ReportFormat): string {
   const { topFailures } = report.data || {};
 
   return `
-    ${buildMetricsGrid(report.summary)}
+    ${buildMetricsGrid(report.summary, fmt)}
 
     <h3>Top Equipment Failures</h3>
     ${buildTable(
@@ -218,7 +251,7 @@ function buildEquipmentHealthContent(report: ReportResult): string {
       ['name', 'woCount', 'lastFailure'],
       ['Equipment', 'Failure Count', 'Last Failure'],
       {
-        lastFailure: (v) => v ? new Date(v).toLocaleDateString('tr-TR') : '-',
+        lastFailure: (v) => v ? new Date(v).toLocaleDateString(fmt.locale) : '-',
       }
     )}
   `;
@@ -246,14 +279,14 @@ function buildGenericContent(report: ReportResult): string {
 
 // ─── Helper Components ────────────────────────────────────────────────────
 
-function buildMetricsGrid(summary: Record<string, any>): string {
+function buildMetricsGrid(summary: Record<string, unknown>, fmt: ReportFormat): string {
   const metrics = Object.entries(summary).slice(0, 6);
 
   return `
     <div class="metrics-grid">
       ${metrics.map(([key, value]) => `
         <div class="metric-card">
-          <div class="metric-value">${escapeHtml(formatMetric(value))}</div>
+          <div class="metric-value">${escapeHtml(formatMetric(value, fmt))}</div>
           <div class="metric-label">${escapeHtml(toTitleCase(key))}</div>
         </div>
       `).join('')}
@@ -320,20 +353,17 @@ function renderBadge(value: any, type: 'success' | 'warning' | 'danger' | 'info'
   return `<span class="badge badge-${type}">${escapeHtml(String(value))}</span>`;
 }
 
-function formatCurrency(value: any): string {
+function formatCurrency(value: unknown, fmt: ReportFormat): string {
   if (value === null || value === undefined) return '-';
-  const num = typeof value === 'string' ? parseFloat(value) : value;
+  const num = typeof value === 'string' ? parseFloat(value) : Number(value);
   if (isNaN(num)) return '-';
-  return new Intl.NumberFormat('tr-TR', {
-    style: 'currency',
-    currency: 'TRY',
-  }).format(num);
+  return new Intl.NumberFormat(fmt.locale, { style: 'currency', currency: fmt.currency }).format(num);
 }
 
-function formatMetric(value: any): string {
+function formatMetric(value: unknown, fmt: ReportFormat): string {
   if (value === null || value === undefined) return '-';
   if (typeof value === 'number') {
-    if (Number.isInteger(value)) return value.toLocaleString('tr-TR');
+    if (Number.isInteger(value)) return value.toLocaleString(fmt.locale);
     return value.toFixed(2);
   }
   return String(value);

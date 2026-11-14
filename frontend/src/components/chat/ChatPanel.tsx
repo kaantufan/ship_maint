@@ -252,7 +252,7 @@ export default function ChatPanel({
                 <div
                   className={`max-w-[85%] text-sm leading-relaxed ${
                     msg.role === 'user'
-                      ? 'bg-n-accent text-white rounded-2xl rounded-br-md px-4 py-2'
+                      ? 'bg-n-accent text-[rgb(var(--n-on-accent))] rounded-2xl rounded-br-md px-4 py-2'
                       : 'bg-n-panel-alt border border-n-border rounded-2xl rounded-bl-md px-4 py-2 text-n-text'
                   }`}
                 >
