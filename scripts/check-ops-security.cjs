@@ -953,7 +953,7 @@ requireMatch(workerHandlerBlocks.every((block) => block.includes('header Cache-C
   const gitignoreLines = read('.gitignore').split(/\r?\n/);
   requireMatch(
     gitignoreLines.includes('/downloads/*') && gitignoreLines.includes('!/downloads/.gitkeep') &&
-      fs.existsSync(path.join(root, 'downloads/.gitkeep')) &&
+      typeof read('downloads/.gitkeep') === 'string' &&
       read('.dockerignore').split(/\r?\n/).includes('downloads') &&
       !/downloads/.test(read('Dockerfile.frontend')),
     'downloads/ must exist in the checkout, ignore everything but .gitkeep, and stay out of the Docker context and image',
