@@ -195,11 +195,11 @@ test('contact is mailto-only, URL-safe, and uses the central mailbox', async ({ 
 });
 
 test('mobile pages offer the Android pilot build from the data object and TestFlight by invitation', async ({ page, request }) => {
-  const apk = '/downloads/android/neryth-cmms-1.0.0-1.apk';
-  const sha256 = '92d5c78a7873b41bd5faa7c9161ab9daaa807630cb45a858220aa13e039ca0ae';
-  for (const [route, size, notAvailable] of [
-    ['/tr/mobil/', '124,3 MB', 'anlık bildirim (push) henüz yok'],
-    ['/en/mobile/', '124.3 MB', 'Push notifications are not available'],
+  const apk = '/downloads/android/neryth-cmms-1.0.0-2.apk';
+  const sha256 = '0c71a7d2665707304ec1177c32afd9f79011b4ff0681109711ac5118a5caa7f4';
+  for (const [route, size, pushDelivery] of [
+    ['/tr/mobil/', '122,3 MB', 'Apple (APNs) ile Google (Firebase Cloud Messaging) üzerinden iletilir'],
+    ['/en/mobile/', '122.3 MB', 'delivered through Apple (APNs) and Google (Firebase Cloud Messaging)'],
   ] as const) {
     await page.goto(route);
     const links = page.locator(`main a[href="${apk}"]`);
@@ -207,7 +207,7 @@ test('mobile pages offer the Android pilot build from the data object and TestFl
     await expect(links.first()).toBeVisible();
     await expect(page.locator('code.app-hash')).toHaveText(sha256);
     await expect(page.locator('main')).toContainText(size);
-    await expect(page.locator('main')).toContainText(notAvailable);
+    await expect(page.locator('main')).toContainText(pushDelivery);
     await expect(page.locator('main')).toContainText('TestFlight');
     await expect(page.locator('main ol.app-steps > li')).toHaveCount(4);
     await expect(page.locator('main a[href^="mailto:support.neryth@gmail.com?subject="]')).toHaveCount(1);
