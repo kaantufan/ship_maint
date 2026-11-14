@@ -92,4 +92,18 @@ Still never run anywhere: the `mobile/` package, the AI contract suite, Docker i
 | P2 | REV-S-06 / TEN-10 | Test the fail-closed guard against the real extension; fix `findUnique` inside interactive transactions |
 | P3 | REV-S-08, REV-S-09, REV-S-10, REV-S-12, TEST-NEW-01 | Legacy API-key upgrade on verify; admin sign-in timing; analytics counters; separate CI database for opt-in suites; flaky TLS-probe test |
 
+## 5. First CI run on the pull request (PR #29) and what it caught
+
+CI ran on this line for the first time when the pull request was opened (the `pull_request` trigger change, DEP-02, therefore works). Lint & type check, i18n parity, landing quality and the security scan passed. Three jobs failed; all three were fixed in follow-up commits and re-verified locally before pushing.
+
+| Job | Cause | Fix | Local verification |
+|---|---|---|---|
+| Mobile Quality | Not caused by this branch: three advisories were published against `node-forge <= 1.4.2`, which `mobile/package.json` pinned through `overrides`; the dependency-audit gate would fail on the base branch too. | `a4c06b0b`: override and lock bumped to 1.4.3 (three lock lines; Expo chain untouched); the contract test that pins the version and the three digests that pin the package/lock were re-derived from the real 1.4.3 package. `lib/rsa.js` is byte-identical, so the DigestInfo contract holds. No exception was added. | mobile typecheck, lint, unit tests; contract tests 213/213; audit validator PASS; mobile e2e script tests 414/414 |
+| Backend Tests | Tests passed. The patch-coverage policy failed: `config/tenantPrisma.ts` 61.5 % (critical source, minimum 90 %), `routes/facilities.ts` 46.2 % and `routes/workOrders.ts` 46.7 % (minimum 70 %) — those lines were exercised only by the opt-in PostgreSQL suites, which do not run in the coverage step. | `81a2654b`: 76 unit tests asserting the same behaviour. No production change. | gate script on the committed range: all three files 100 %, changed lines 376/390 (96.4 %), anti-gaming scan PASS, gate PASS |
+| Frontend Tests | Tests passed. Changed-line coverage was 64.6 % (minimum 80 %), and the anti-gaming scan rejected a `test.skip` that limited the new landing axe scan to two viewports. | `311314f1`: about 55 behaviour tests; the skip was removed and the axe scan now runs on all six Playwright projects. No production change. | gate script on the committed range: changed lines 158/158, anti-gaming scan PASS, gate PASS; landing e2e 150 passed, 0 skipped |
+
+The coverage gate could not be run before the pull request existed in the form CI runs it (it needs LCOV output from the coverage step and a committed range); it is now part of the local verification commands. The new unit tests were not mutation-checked (not run against deliberately broken code).
+
+Updated counts after these commits (fixer-run, same environment): backend 7102 passed / 0 failed; frontend 2999 passed / 1 skipped.
+
 Accepted, documented risk: an attacker who knows a user's e-mail can keep that user's shared-host login locked (up to about 24 h per cycle). This is the price of account lockout and replaces the previous, worse state (unbounded distributed password guessing). The durable answer is MFA for tenant users (AUTHN-05) and device-aware progressive delay.
