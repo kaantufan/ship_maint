@@ -66,7 +66,8 @@
     "description": "Choose the facility you are working in. Neryth will verify your current access before opening its operational data.",
     "confirm": "Use selected facility",
     "confirming": "Verifying facility…",
-    "failed": "No facility data was opened. Try again safely."
+    "failed": "No facility data was opened. Try again safely.",
+    "unavailable": "No active facility is assigned to this account yet. Ask your organisation’s administrator to set up a facility and assign you to it, then open the app again."
   },
   "screens": {
     "myWorkTitle": "My Work",
@@ -642,6 +643,7 @@
       "privacyTitle": "Privacy and account",
       "privacyDescription": "Review the privacy policy or submit an authenticated deletion request.",
       "openPrivacy": "Open privacy policy",
+      "openAccountDeletion": "How account deletion works",
       "requestDeletion": "Request account deletion",
       "deletionWarning": "This revokes account and device access. Contractually required maintenance audit records may be pseudonymized and retained.",
       "currentPassword": "Current password",

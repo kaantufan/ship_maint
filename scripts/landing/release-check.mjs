@@ -565,7 +565,7 @@ function auditText(body, file, publicCopy) {
   const joinedVisibleBody = joinedVisibleSecurityText(body);
   const extension = path.posix.extname(file).toLowerCase();
   const cookieNotice = /^(?:tr\/cerez-politikasi|en\/cookies)\/index\.html$/.test(file);
-  const legalNotice = /^(?:tr\/(?:gizlilik|kullanim-kosullari|cerez-politikasi|iade-politikasi|guvenlik|dpa|hesap-silme)|en\/(?:privacy|terms|cookies|refunds|security|dpa|account-deletion))\/index\.html$/.test(file);
+  const legalNotice = /^(?:tr\/(?:legal\/app\/)?(?:gizlilik|kullanim-kosullari|cerez-politikasi|iade-politikasi|guvenlik|dpa|hesap-silme)|en\/(?:legal\/app\/)?(?:privacy|terms|cookies|refunds|security|dpa|account-deletion))\/index\.html$/.test(file);
   const pricingPage = /^(?:tr\/fiyatlandirma|en\/pricing)\/index\.html$/.test(file);
   const legalDisclosureAllowlist = new Set([
     apiDisclosure,

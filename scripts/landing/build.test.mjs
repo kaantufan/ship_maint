@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { buildLanding, outputPathForUrl } from './build.mjs';
 import { LEGAL_ROUTE_DEFINITIONS } from './content/claims.mjs';
-import { ROUTES } from './config.mjs';
+import { APP_LEGAL_ROUTES, ROUTES } from './config.mjs';
 import { androidHref } from './mobile-app.mjs';
 import { COMMERCIAL_OFFERS } from '../../shared/commercial/catalog.mjs';
 
@@ -80,10 +80,42 @@ test('build emits noindex gateways, redirects, and six bilingual legal routes', 
   );
 });
 
+test('build emits chrome-less in-app copies of privacy, terms and account deletion', async () => {
+  const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-app-legal-'));
+  const result = await buildLanding({ outDir, publish: false });
+  assert.deepEqual(
+    APP_LEGAL_ROUTES.map((route) => route.en),
+    ['/en/legal/app/privacy/', '/en/legal/app/terms/', '/en/legal/app/account-deletion/'],
+  );
+  assert.deepEqual(
+    APP_LEGAL_ROUTES.map((route) => route.tr),
+    ['/tr/legal/app/gizlilik/', '/tr/legal/app/kullanim-kosullari/', '/tr/legal/app/hesap-silme/'],
+  );
+  for (const route of APP_LEGAL_ROUTES) {
+    const normal = LEGAL_ROUTE_DEFINITIONS.find((definition) => definition.id === route.id);
+    for (const locale of ['tr', 'en']) {
+      const file = `${route[locale].slice(1)}index.html`;
+      assert.ok(result.files.includes(file), file);
+      const html = await readFile(path.join(outDir, file), 'utf8');
+      const normalHtml = await readFile(path.join(outDir, `${normal[locale].slice(1)}index.html`), 'utf8');
+      assert.match(html, /<meta name="robots" content="noindex,follow">/);
+      assert.match(html, new RegExp(`<link rel="canonical" href="https://neryth\\.com${normal[locale]}">`));
+      assert.doesNotMatch(html, /<nav class="nav"|<footer class="foot"|<script\b|class="btn |hreflang="x-default"/);
+      assert.doesNotMatch(html, /\/(?:en\/pricing|tr\/fiyatlandirma|en\/product|tr\/urun|en\/mobile|tr\/mobil|en\/contact|tr\/iletisim)\/|app\.neryth\.com/);
+      assert.match(html, /mailto:support\.neryth@gmail\.com/);
+      // The legal text itself is the normal page's text.
+      const article = (source) => source.match(/<article class="legal-article">[\s\S]*?<\/article>/)?.[0].replace(/href="[^"]*"/g, '');
+      assert.equal(article(html), article(normalHtml));
+    }
+  }
+  const sitemap = await readFile(path.join(outDir, 'sitemap.xml'), 'utf8');
+  assert.doesNotMatch(sitemap, /\/legal\/app\//);
+});
+
 test('every canonical page identifies both founders while preserving one legal operator', async () => {
   const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-founders-'));
   const result = await buildLanding({ outDir, publish: false });
-  const canonicalHtml = result.files.filter((file) => /^(?:tr|en)\/.+index\.html$|^(?:tr|en)\/index\.html$/.test(file));
+  const canonicalHtml = result.files.filter((file) => /^(?:tr|en)\/.+index\.html$|^(?:tr|en)\/index\.html$/.test(file) && !file.includes('/legal/app/'));
   assert.equal(canonicalHtml.length, 30);
   for (const file of canonicalHtml) {
     const html = await readFile(path.join(outDir, file), 'utf8');

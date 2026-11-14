@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { GATEWAY_ROUTES, PAGE_LASTMOD, ROUTES, SITE_ORIGIN, SOCIAL_IMAGE_ALTS, SOCIAL_IMAGE_SIZE, V61_PAGES } from './config.mjs';
+import { APP_LEGAL_ROUTES, GATEWAY_ROUTES, PAGE_LASTMOD, ROUTES, SITE_ORIGIN, SOCIAL_IMAGE_ALTS, SOCIAL_IMAGE_SIZE, V61_PAGES } from './config.mjs';
 import { approvedDocuments, approvedLegalRoutes } from './claims-check.mjs';
 import { LEGAL_DOCUMENTS } from './content/claims.mjs';
 import { androidHref, assertMobilePage } from './mobile-app.mjs';
@@ -131,6 +131,34 @@ async function assertLocalLinks({ rootDir, body, pagePath, routePaths }) {
   }
 }
 
+// In-app legal copies: same document, no site chrome, never indexed, canonical to the normal page.
+async function assertAppLegalPages(rootDir) {
+  const appPaths = new Set(APP_LEGAL_ROUTES.flatMap((route) => [route.tr, route.en]));
+  let pages = 0;
+  for (const route of APP_LEGAL_ROUTES) {
+    const normal = PUBLIC_ROUTES.find((candidate) => candidate.id === route.id);
+    if (!normal) fail(`app legal route ${route.id} has no canonical public page`);
+    for (const locale of ['tr', 'en']) {
+      const pagePath = route[locale];
+      const body = await readFile(path.join(rootDir, outputPath(pagePath)), 'utf8');
+      if (!new RegExp(`<html lang="${locale}" data-lang="${locale}">`).test(body)) fail(`${pagePath} locale shell is incorrect`);
+      if (!/<meta name="robots" content="noindex,follow">/i.test(body)) fail(`${pagePath} app copy must be noindex`);
+      if (link(body, 'canonical') !== `${SITE_ORIGIN}${normal[locale]}`) fail(`${pagePath} canonical must point at the normal page`);
+      if (/<link\b[^>]*rel="alternate"/i.test(body)) fail(`${pagePath} app copy must not declare alternates`);
+      if (/<(?:nav|footer)\b[^>]*class="(?:nav|foot)"|<aside\b|<script\b/i.test(body)) fail(`${pagePath} app copy must not carry site chrome or scripts`);
+      if ((body.match(/<h1\b/gi) ?? []).length !== 1) fail(`${pagePath} must contain one H1`);
+      for (const [, raw] of body.matchAll(/<a\b[^>]*\bhref="([^"]+)"[^>]*>/gi)) {
+        const href = raw.replaceAll('&amp;', '&');
+        if (!href.startsWith('mailto:') && !href.startsWith('#section-') && !appPaths.has(href)) fail(`${pagePath} links outside the in-app legal set: ${href}`);
+      }
+      pages += 1;
+    }
+  }
+  const sitemap = await readFile(path.join(rootDir, 'sitemap.xml'), 'utf8');
+  if (sitemap.includes('/legal/app/')) fail('sitemap must not list in-app legal copies');
+  return pages;
+}
+
 export async function checkSeo(rootDir = defaultRoot) {
   const routePaths = new Set(PUBLIC_ROUTES.flatMap((route) => [route.tr, route.en]));
   const titles = new Map();
@@ -216,11 +244,11 @@ export async function checkSeo(rootDir = defaultRoot) {
   const expectedUrls = new Set([...routePaths].map((entry) => `${SITE_ORIGIN}${entry}`));
   if (seen.size !== expectedUrls.size || [...expectedUrls].some((url) => !seen.has(url))) fail('sitemap routes are incomplete or unexpected');
   const urls = seen;
-  return Object.freeze({ pages, sitemapUrls: urls.size });
+  return Object.freeze({ pages, sitemapUrls: urls.size, appLegalPages: await assertAppLegalPages(rootDir) });
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const rootDir = process.argv[2] ? path.resolve(process.argv[2]) : defaultRoot;
   const result = await checkSeo(rootDir);
-  console.log(`Landing SEO: PASS (${result.pages} pages, ${result.sitemapUrls} sitemap URLs)`);
+  console.log(`Landing SEO: PASS (${result.pages} pages, ${result.sitemapUrls} sitemap URLs, ${result.appLegalPages} in-app legal copies)`);
 }

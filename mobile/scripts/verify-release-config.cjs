@@ -149,9 +149,12 @@ function validateReleaseConfig(env, { platform, root, requireWorkerInputs = true
   addUrlError(errors, env.EXPO_PUBLIC_NERYTH_API_ORIGIN, {
     code: 'API_ORIGIN', originOnly: true,
   });
-  addUrlError(errors, env.EXPO_PUBLIC_NERYTH_PRIVACY_URL, {
-    code: 'PRIVACY_URL', originOnly: false,
-  });
+  // Optional override: without it the app opens the in-app legal copies on neryth.com (src/presentation/externalUrl.ts).
+  if (env.EXPO_PUBLIC_NERYTH_PRIVACY_URL) {
+    addUrlError(errors, env.EXPO_PUBLIC_NERYTH_PRIVACY_URL, {
+      code: 'PRIVACY_URL', originOnly: false,
+    });
+  }
 
   if (!env.EXPO_PUBLIC_NERYTH_EAS_PROJECT_ID) errors.add('EAS_PROJECT_ID_REQUIRED');
   else if (

@@ -66,7 +66,8 @@
     "description": "Wählen Sie den Standort, an dem Sie arbeiten. Neryth prüft Ihren aktuellen Zugriff, bevor Betriebsdaten geöffnet werden.",
     "confirm": "Ausgewählten Standort verwenden",
     "confirming": "Standort wird geprüft…",
-    "failed": "Es wurden keine Standortdaten geöffnet. Versuchen Sie es sicher erneut."
+    "failed": "Es wurden keine Standortdaten geöffnet. Versuchen Sie es sicher erneut.",
+    "unavailable": "Diesem Konto ist noch kein aktiver Standort zugewiesen. Bitten Sie die Administration Ihrer Organisation, einen Standort einzurichten und Sie ihm zuzuweisen, und öffnen Sie die App danach erneut."
   },
   "screens": {
     "myWorkTitle": "Meine Arbeit",
@@ -642,6 +643,7 @@
       "privacyTitle": "Datenschutz und Konto",
       "privacyDescription": "Datenschutzrichtlinie ansehen oder authentifizierte Löschung beantragen.",
       "openPrivacy": "Datenschutzrichtlinie öffnen",
+      "openAccountDeletion": "So funktioniert die Kontolöschung",
       "requestDeletion": "Kontolöschung beantragen",
       "deletionWarning": "Dies widerruft Konto- und Gerätezugriff. Vertraglich nötige Wartungsprüfungen können pseudonymisiert aufbewahrt werden.",
       "currentPassword": "Aktuelles Passwort",

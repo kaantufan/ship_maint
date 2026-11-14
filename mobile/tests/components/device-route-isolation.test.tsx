@@ -200,6 +200,8 @@ test('keeps operational tabs closed but exposes device recovery when no facility
   expect(view.getByTestId('secure-gate')).toBeOnTheScreen();
   expect(view.queryByTestId('primary-tabs')).toBeNull();
   expect(view.queryByTestId('facility-selection-gate')).toBeNull();
+  // A reviewer or new owner with no facility must read why nothing opens, not only a device button.
+  expect(view.getByTestId('facility-unavailable')).toHaveTextContent(/No active facility is assigned/);
   fireEvent.press(view.getByTestId('facility-manage-devices'));
   expect(mockPush).toHaveBeenCalledWith('/(tabs)/devices');
 });

@@ -1,5 +1,5 @@
 import * as Linking from 'expo-linking';
-import { safeExternalUrl } from '@/presentation/externalUrl';
+import { legalDocumentUrl } from '@/presentation/externalUrl';
 import { useRouter } from 'expo-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { StyleSheet, View } from 'react-native';
@@ -230,16 +230,22 @@ export function MoreSecuritySection() {
 
 // Sub-page of the Account root: subscription dates, privacy policy and account deletion.
 export function MorePrivacySection() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { palette } = useAppTheme();
   const { runtime, snapshot } = useMobileRuntime();
   const [actionError, setActionError] = useState(false);
-  const privacyUrl = safeExternalUrl(process.env.EXPO_PUBLIC_NERYTH_PRIVACY_URL);
+  const legalActions = ([
+    ['privacy', 'field.more.openPrivacy', 'open-privacy'],
+    ['accountDeletion', 'field.more.openAccountDeletion', 'open-account-deletion'],
+  ] as const).map(([document, labelKey, testID]) => {
+    const url = legalDocumentUrl(document, i18n.language);
+    return <Action key={testID} label={t(labelKey)} disabled={!url} onError={() => setActionError(true)} onPress={() => url ? Linking.openURL(url) : undefined} testID={testID} />;
+  });
   return (
     <View style={styles.stack}>
       <SubscriptionDetailsCard access={snapshot.accountAccess} issuedAt={snapshot.principal?.issuedAt ?? null} online={snapshot.online} />
       <FieldRecordCard detail={t('field.more.privacyDescription')} testID="privacy-settings" title={t('field.more.privacyTitle')}>
-        <Action label={t('field.more.openPrivacy')} disabled={!privacyUrl} onError={() => setActionError(true)} onPress={() => privacyUrl ? Linking.openURL(privacyUrl) : undefined} testID="open-privacy" />
+        {legalActions}
         <AccountPrivacyControls online={snapshot.online} onRequestDeletion={(currentPassword, reason) => runtime.requestAccountDeletion(currentPassword, reason)} />
       </FieldRecordCard>
       {actionError ? <Text accessibilityRole="alert" style={[styles.body, { color: palette.critical }]} testID="more-action-error">{t('field.more.actionFailed')}</Text> : null}

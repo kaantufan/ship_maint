@@ -19,6 +19,11 @@ const LEGAL_ROUTES = [
   '/tr/hesap-silme/', '/en/account-deletion/',
 ] as const;
 
+const APP_LEGAL_ROUTES = [
+  '/tr/legal/app/gizlilik/', '/en/legal/app/privacy/', '/tr/legal/app/kullanim-kosullari/', '/en/legal/app/terms/',
+  '/tr/legal/app/hesap-silme/', '/en/legal/app/account-deletion/',
+] as const;
+
 const CANONICAL_ROUTES = [...PUBLIC_ROUTES, ...LEGAL_ROUTES] as const;
 
 test('all 16 canonical routes render one H1 without overflow, browser errors, or external requests', async ({ page }) => {
@@ -232,6 +237,26 @@ test('legacy routes remain noindex while legal routes and sitemap are public', a
   }
   const sitemap = await (await request.get('/sitemap.xml')).text();
   expect((sitemap.match(/<loc>/g) ?? []).length).toBe(30);
+});
+
+test('in-app legal copies carry the document without site navigation, pricing links or indexing', async ({ page, request }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const route of APP_LEGAL_ROUTES) {
+    const response = await request.get(route);
+    expect(response.status(), route).toBe(200);
+    expect(await response.text()).toContain('<meta name="robots" content="noindex,follow">');
+    await page.goto(route);
+    await expect(page.locator('h1')).toHaveCount(1);
+    await expect(page.locator('nav.nav, footer.foot, .btn')).toHaveCount(0);
+    await expect(page.locator('.legal-article')).toBeVisible();
+    await expect(page.locator('a[href="mailto:support.neryth@gmail.com"]')).toHaveCount(1);
+    const hrefs = await page.locator('a').evaluateAll((links) => links.map((link) => link.getAttribute('href') ?? ''));
+    for (const href of hrefs) expect(href, `${route} -> ${href}`).toMatch(/^(?:mailto:|#section-|\/(?:tr|en)\/legal\/app\/)/);
+    const widths = await page.evaluate(() => ({ client: document.documentElement.clientWidth, scroll: document.documentElement.scrollWidth }));
+    expect(widths.scroll, `${route} has horizontal overflow`).toBeLessThanOrEqual(widths.client + 1);
+  }
+  const sitemap = await (await request.get('/sitemap.xml')).text();
+  expect(sitemap).not.toContain('/legal/app/');
 });
 
 test('gateways ignore untrusted input and retain fixed links without JavaScript', async ({ browser, request }) => {

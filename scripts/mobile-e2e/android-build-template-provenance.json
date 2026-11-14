@@ -28,7 +28,7 @@
     "inputs": [
       {
         "relativePath": "mobile/app.json",
-        "sha256": "3e660845dd519cde16e6f7658916d1c9bcda847990f664db984946b81081129a"
+        "sha256": "f4000d2e5297752344109d72a3db733ec70e992820a8188a49445a577ef31829"
       },
       {
         "relativePath": "mobile/package.json",
@@ -56,7 +56,7 @@
       },
       {
         "relativePath": "mobile/scripts/verify-release-config.cjs",
-        "sha256": "967da093f87fc937cb2be45d833e31d491269981eefc4f6e3621441a40b2151e"
+        "sha256": "0f837b67b535249094a489b7b3136602a73c979ace255e043ee948cc62ab475e"
       },
       {
         "relativePath": "mobile/eas.json",
@@ -78,11 +78,16 @@
         "from": "versionName \"1.0\"",
         "to": "versionName \"1.0.0\"",
         "occurrences": 1
+      },
+      {
+        "from": "versionCode 1",
+        "to": "versionCode 2",
+        "occurrences": 1
       }
     ],
     "output": {
       "bytes": 8192,
-      "sha256": "a110a28b5fde94f5a971c5cf7bb8d10dabe80f0b909b1e6888e955f8e29ddbe4",
+      "sha256": "ff3038cdac6701a301e06ec59b83eca0dbc91b835b674c89334bc4de331fe768",
       "reactOffset": 379,
       "openingBraceOffset": 385
     }
@@ -94,6 +99,6 @@
     "marker": "debuggableVariants = [] // NERYTH_DISPOSABLE_ANDROID_EMBEDDED_BUNDLE",
     "markerOffset": 391,
     "outputBytes": 8265,
-    "outputSha256": "507b02cfe39324d99194ec4f1b2bff767419300d220857c6928c2b3e7688e136"
+    "outputSha256": "93a1b378cc151ca85ee5a79ae404256eab37bff58026dee86f482073a7ea13ee"
   }
 }

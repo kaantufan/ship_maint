@@ -66,7 +66,8 @@
     "description": "Elija la instalación en la que trabaja. Neryth verificará su acceso actual antes de abrir los datos operativos.",
     "confirm": "Usar la instalación seleccionada",
     "confirming": "Verificando instalación…",
-    "failed": "No se abrieron datos de ninguna instalación. Vuelva a intentarlo de forma segura."
+    "failed": "No se abrieron datos de ninguna instalación. Vuelva a intentarlo de forma segura.",
+    "unavailable": "Todavía no hay ninguna instalación activa asignada a esta cuenta. Pida al administrador de su organización que configure una instalación y se la asigne, y después vuelva a abrir la aplicación."
   },
   "screens": {
     "myWorkTitle": "Mi trabajo",
@@ -642,6 +643,7 @@
       "privacyTitle": "Privacidad y cuenta",
       "privacyDescription": "Consulta la política de privacidad o presenta una solicitud autenticada de eliminación.",
       "openPrivacy": "Abrir política de privacidad",
+      "openAccountDeletion": "Cómo funciona la eliminación de la cuenta",
       "requestDeletion": "Solicitar eliminación de la cuenta",
       "deletionWarning": "Esto revoca el acceso de la cuenta y del dispositivo. Los registros de auditoría de mantenimiento exigidos por contrato pueden seudonimizarse y conservarse.",
       "currentPassword": "Contraseña actual",

@@ -397,9 +397,9 @@ function addAndroidNativeEvidence(state) {
     schemaVersion: 1,
     expoVersion: '57.0.31',
     unmodifiedBytes: 8192,
-    unmodifiedSha256: 'a110a28b5fde94f5a971c5cf7bb8d10dabe80f0b909b1e6888e955f8e29ddbe4',
+    unmodifiedSha256: 'ff3038cdac6701a301e06ec59b83eca0dbc91b835b674c89334bc4de331fe768',
     patchedBytes: 8265,
-    patchedSha256: '507b02cfe39324d99194ec4f1b2bff767419300d220857c6928c2b3e7688e136',
+    patchedSha256: '93a1b378cc151ca85ee5a79ae404256eab37bff58026dee86f482073a7ea13ee',
   });
   write('android-package-provenance.json', ANDROID_PACKAGE_PROVENANCE);
   write('android-sdk-inventory.json', {

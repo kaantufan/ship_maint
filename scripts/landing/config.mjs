@@ -30,6 +30,15 @@ export const ROUTES = Object.freeze([
   Object.freeze({ id: 'mobile', tr: '/tr/mobil/', en: '/en/mobile/' }),
 ]);
 
+// Chrome-less copies of three legal documents for the mobile apps: the same text without
+// site navigation, product or pricing links. They are noindex, canonical to the normal page
+// and absent from the sitemap, so they are not part of ROUTES.
+export const APP_LEGAL_ROUTES = Object.freeze([
+  Object.freeze({ id: 'privacy', tr: '/tr/legal/app/gizlilik/', en: '/en/legal/app/privacy/' }),
+  Object.freeze({ id: 'terms', tr: '/tr/legal/app/kullanim-kosullari/', en: '/en/legal/app/terms/' }),
+  Object.freeze({ id: 'account-deletion', tr: '/tr/legal/app/hesap-silme/', en: '/en/legal/app/account-deletion/' }),
+]);
+
 export const GATEWAY_ROUTES = Object.freeze([
   Object.freeze({ path: '/', noindex: true }),
   Object.freeze({ path: '/landing.html', noindex: true }),
