@@ -1220,6 +1220,77 @@ export async function transitionSubscription(
     };
 }
 
+export interface AdminPlanChangeInput {
+    companyId: string;
+    adminId: string;
+    fromPlan: string;
+    toPlan: string;
+    now: Date;
+}
+
+/**
+ * Platform admin moves a tenant to another plan (no payment flow). Keeps the
+ * subscription row and the company mirror coherent for the hourly job,
+ * tenantResolver, userAuthorization and mobileAccountAccessService:
+ * a TRIALING tenant becomes ACTIVE through transitionSubscription; a tenant
+ * that has trial lineage (or moves to `free`) loses every expiry date; trial
+ * lineage also flips the source to ADMIN (SELF_SERVICE without a trial window
+ * is only coherent for the open-sign-up Free graph, so that source is kept).
+ * Callers apply explicit company fields after this, so explicit values win.
+ * Returns null when the tenant has no subscription row (nothing to align).
+ */
+export async function applyAdminPlanChange(
+    tx: SubscriptionTransaction,
+    input: AdminPlanChangeInput,
+): Promise<{ subscriptionId: string; leftTrial: boolean } | null> {
+    const subscription = await tx.subscription.findFirst({ where: { companyId: input.companyId } });
+    if (!subscription) return null;
+
+    const leftTrial = subscription.status === SubscriptionStatus.TRIALING;
+    const hadTrial = leftTrial || subscription.trialStartedAt !== null || subscription.trialEndsAt !== null;
+    const clearDates = hadTrial || input.toPlan === FREE_PLAN_CODE;
+    let expectedVersion = subscription.version;
+    if (leftTrial) {
+        await transitionSubscription(tx, {
+            companyId: input.companyId,
+            subscriptionId: subscription.id,
+            expectedVersion,
+            toStatus: SubscriptionStatus.ACTIVE,
+            actorType: SubscriptionActorType.ADMIN,
+            actorId: input.adminId,
+            reasonCode: 'ADMIN_PLAN_CHANGE',
+            eventDedupeKey: `admin-plan:${subscription.id}:${expectedVersion}`,
+            occurredAt: input.now,
+            metadata: { fromPlan: input.fromPlan, toPlan: input.toPlan },
+        });
+        expectedVersion += 1;
+    }
+
+    const updated = await tx.subscription.updateMany({
+        where: { id: subscription.id, companyId: input.companyId, version: expectedVersion },
+        data: {
+            planCode: input.toPlan,
+            ...(hadTrial ? {
+                source: SubscriptionSource.ADMIN,
+                trialStartedAt: null,
+                trialEndsAt: null,
+            } : {}),
+            ...(clearDates ? { currentPeriodStart: null, currentPeriodEnd: null } : {}),
+            version: { increment: 1 },
+        },
+    });
+    if (updated.count !== 1) throw new SubscriptionLifecycleError('SUBSCRIPTION_CONFLICT');
+
+    if (clearDates) {
+        const companyUpdated = await tx.company.updateMany({
+            where: { id: input.companyId },
+            data: { trialEndsAt: null, subscriptionEndDate: null },
+        });
+        if (companyUpdated.count !== 1) throw new SubscriptionLifecycleError('COMPANY_STATE_CHANGED');
+    }
+    return { subscriptionId: subscription.id, leftTrial };
+}
+
 export async function getSubscriptionSummary(companyId: string, db: SubscriptionDb = prisma) {
     const subscription = await db.subscription.findFirst({
         where: { companyId },

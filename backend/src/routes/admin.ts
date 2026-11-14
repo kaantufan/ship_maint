@@ -38,7 +38,9 @@ import {
     normalizeCustomDomain,
     digestOwnershipChallenge,
 } from '../services/customDomainService';
+import { invalidateUserCache } from '../middleware/auth';
 import {
+    applyAdminPlanChange,
     approveEvaluationRequest,
     rejectEvaluationRequest,
     setEvaluationRemainingDays,
@@ -914,7 +916,33 @@ router.patch('/tenants/:id', requireAuditedAdminPermission('tenant.manage', 'TEN
                 if (req.body[key] !== undefined) data[key] = req.body[key];
             }
 
+            let previousPlan: string | null = null;
+            let tenantUserIds: string[] = [];
             const tenant = await prisma.$transaction(async (tx) => {
+                if (data.plan !== undefined) {
+                    const existing = await tx.company.findUnique({
+                        where: { id: req.params.id },
+                        select: { plan: true },
+                    });
+                    if (existing && existing.plan !== data.plan) {
+                        previousPlan = existing.plan;
+                        // Plan move: limits follow the plan table unless the request sets them explicitly.
+                        const defaults = getDefaultCompanyLimits(data.plan);
+                        data.maxUsers ??= defaults.maxUsers;
+                        data.maxFacilities ??= defaults.maxFacilities;
+                        await applyAdminPlanChange(tx, {
+                            companyId: req.params.id,
+                            adminId: req.adminUser!.id,
+                            fromPlan: existing.plan,
+                            toPlan: data.plan,
+                            now: new Date(),
+                        });
+                        tenantUserIds = (await tx.user.findMany({
+                            where: { companyId: req.params.id },
+                            select: { id: true },
+                        })).map((user) => user.id);
+                    }
+                }
                 const updated = await tx.company.update({
                     where: { id: req.params.id },
                     data,
@@ -924,6 +952,7 @@ router.patch('/tenants/:id', requireAuditedAdminPermission('tenant.manage', 'TEN
                     companyId: updated.id,
                     targetId: updated.id,
                     metadata: { changedFields: Object.keys(data).sort() },
+                    ...(previousPlan !== null ? { before: { plan: previousPlan } } : {}),
                     after: {
                         plan: updated.plan,
                         status: updated.status,
@@ -935,6 +964,8 @@ router.patch('/tenants/:id', requireAuditedAdminPermission('tenant.manage', 'TEN
                 }, tx);
                 return updated;
             });
+            // Cached auth state carries company status/dates; refresh it on every instance.
+            tenantUserIds.forEach(invalidateUserCache);
 
             res.json({ success: true, data: tenant });
         } catch (error) {

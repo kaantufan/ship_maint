@@ -1549,10 +1549,12 @@ describe('Auth Routes', () => {
             expect(res.body.data.id).toBe('user-1');
             expect(res.body.data.email).toBe('test@example.com');
             expect(res.body.data.company.name).toBe('Test Corp');
+            expect(res.body.data.company.plan).toBe('PROFESSIONAL');
             expect(mockPrisma.user.findFirst).toHaveBeenCalledWith(
                 expect.objectContaining({
                     where: { id: 'user-1' },
                     select: expect.objectContaining({
+                        company: { select: expect.objectContaining({ plan: true, trialEndsAt: true, status: true }) },
                         rank: {
                             select: expect.objectContaining({
                                 permissions: true,
