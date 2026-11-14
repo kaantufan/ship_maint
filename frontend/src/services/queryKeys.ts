@@ -71,6 +71,7 @@ export const queryKeys = {
     workOrders: {
         all: () => ['workOrders'] as const,
         list: (params: Record<string, unknown>) => ['workOrders', 'list', params] as const,
+        stats: (facilityId?: string) => ['workOrders', 'stats', facilityId] as const,
         detail: (id: string) => ['workOrders', 'detail', id] as const,
         materials: (id: string) => ['workOrders', 'detail', id, 'materials'] as const,
         assignablePersonnel: (facilityId?: string) => ['workOrders', 'assignable-personnel', facilityId] as const,

@@ -340,6 +340,9 @@ export default function Maintenance() {
         return owner || isAdmin(user);
     };
 
+    // Approved maintenance history is immutable; the API lets only SUPER_ADMIN delete it (REV-F-05).
+    const canDeleteRecord = (record: { status: string }) => record.status !== 'APPROVED' || user?.role === 'SUPER_ADMIN';
+
     const records = recordsData?.data || [];
     const pagination = recordsData?.pagination;
     usePageClamp(page, setPage, pagination?.total, limit);
@@ -513,13 +516,15 @@ export default function Maintenance() {
                                                         <Pencil size={15} />
                                                     </button>
                                                 )}
-                                                <button
-                                                    onClick={() => setDeleteId(record.id)}
-                                                    className="p-2 rounded-lg text-n-muted hover:text-n-crit hover:bg-n-crit/10 transition-colors duration-200 ease-maritime"
-                                                    title={i18t('common.delete')}
-                                                >
-                                                    <Trash2 size={15} />
-                                                </button>
+                                                {canDeleteRecord(record) && (
+                                                    <button
+                                                        onClick={() => setDeleteId(record.id)}
+                                                        className="p-2 rounded-lg text-n-muted hover:text-n-crit hover:bg-n-crit/10 transition-colors duration-200 ease-maritime"
+                                                        title={i18t('common.delete')}
+                                                    >
+                                                        <Trash2 size={15} />
+                                                    </button>
+                                                )}
                                             </div>
                                         </td>
                                     </motion.tr>

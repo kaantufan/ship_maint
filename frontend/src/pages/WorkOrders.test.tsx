@@ -9,7 +9,7 @@ const queryState = vi.hoisted(() => ({
     workOrders: undefined as any,
     facilities: undefined as any,
     personnel: undefined as any,
-    board: undefined as any,
+    board: undefined as Record<string, { items: unknown[]; total: number }> | undefined,
     workOrdersKey: undefined as readonly unknown[] | undefined,
 }));
 
@@ -17,10 +17,16 @@ vi.mock('@tanstack/react-query', async (importOriginal) => {
     const actual = await importOriginal<typeof import('@tanstack/react-query')>();
     return {
         ...actual,
+        useQueries: ({ queries }: { queries: { queryKey: readonly unknown[] }[] }) =>
+            queries.map(({ queryKey }) => ({
+                data: queryState.board?.[(queryKey[2] as { status: string }).status],
+                isLoading: false,
+                isError: false,
+            })),
         useQuery: ({ queryKey }: { queryKey: readonly unknown[] }) => {
             const root = queryKey[0];
-            if (root === 'workOrders' && (queryKey[2] as { view?: string } | undefined)?.view === 'board') {
-                return { data: queryState.board, isLoading: false };
+            if (root === 'workOrders' && queryKey[1] === 'stats') {
+                return { data: queryState.workOrders?.stats ?? null, isLoading: false };
             }
             if (root === 'workOrders') {
                 queryState.workOrdersKey = queryKey;

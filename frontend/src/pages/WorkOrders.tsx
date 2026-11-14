@@ -1,6 +1,6 @@
 import { useState, useCallback, useEffect } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueries } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import i18n from 'i18next';
 import {
@@ -155,39 +155,48 @@ export default function WorkOrders() {
         setPage(1);
     }, [statusFilter, typeFilter, priorityFilter, facilityFilter, searchQuery]);
 
+    const isKanban = viewMode === 'kanban';
+
+    // Only the active view's queries run. Everything shares the ['workOrders'] root, so a
+    // mutation elsewhere that invalidates it refreshes the active view now and the other
+    // one on its next mount.
     const { data: workOrdersData, isLoading: loading } = useQuery({
         queryKey: queryKeys.workOrders.list(workOrderParams),
+        enabled: !isKanban,
         queryFn: async () => {
-            const [woResponse, statsResponse] = await Promise.all([
-                workOrdersAPI.getAll(workOrderParams),
-                // v7.3 B3: stats now respect the same facility scope as the list,
-                // so the cards can no longer disagree with the visible rows
-                workOrdersAPI.getStats(facilityFilter || undefined)
-            ]);
-            return { workOrders: woResponse.data || [], pagination: woResponse.pagination, stats: statsResponse.data };
+            const woResponse = await workOrdersAPI.getAll(workOrderParams);
+            return { workOrders: woResponse.data || [], pagination: woResponse.pagination };
         },
     });
 
-    // Kanban board: one capped query per status column so no column is built from a
-    // single mixed page (FUN-07). Only runs while the board is visible.
-    const { data: boardData, isLoading: boardLoading } = useQuery({
-        queryKey: queryKeys.workOrders.list({ ...filterParams, status: statusFilter, view: 'board' }),
-        enabled: viewMode === 'kanban',
-        queryFn: async () => {
-            const entries = await Promise.all(BOARD_COLUMNS.map(async (status) => {
-                if (statusFilter && statusFilter !== status) return [status, { items: [], total: 0 }] as const;
+    // v7.3 B3: stats respect the same facility scope as the list, so the cards can no
+    // longer disagree with the visible rows. Shown in both views.
+    const { data: stats = null } = useQuery({
+        queryKey: queryKeys.workOrders.stats(facilityFilter || undefined),
+        queryFn: async () => (await workOrdersAPI.getStats(facilityFilter || undefined)).data,
+    });
+
+    // Kanban board: one capped query per status column (FUN-07), so a failed column shows
+    // its own error and retry while the others stay usable (REV-F-06). A status filter that
+    // is not a board column (e.g. CANCELLED) gets a column of its own instead of an empty board.
+    const boardColumns: readonly string[] =
+        !statusFilter || (BOARD_COLUMNS as readonly string[]).includes(statusFilter) ? BOARD_COLUMNS : [statusFilter];
+    const boardQueries = useQueries({
+        queries: boardColumns.map((status) => ({
+            queryKey: queryKeys.workOrders.list({ ...filterParams, status, view: 'board' }),
+            enabled: isKanban && (!statusFilter || statusFilter === status),
+            queryFn: async () => {
                 const res = await workOrdersAPI.getAll({ ...filterParams, status, page: 1, limit: BOARD_PAGE_SIZE });
                 const items: WorkOrder[] = res.data || [];
-                return [status, { items, total: Number(res.pagination?.total ?? items.length) }] as const;
-            }));
-            return Object.fromEntries(entries) as Record<string, { items: WorkOrder[]; total: number }>;
-        },
+                return { items, total: Number(res.pagination?.total ?? items.length) };
+            },
+        })),
     });
-
+    // Whole-board spinner only until the first column resolves; after that columns load on their own.
+    const boardLoading = boardQueries.some((q) => q.isLoading) && boardQueries.every((q) => !q.data && !q.isError);
+    // "No work orders" is only true when every column loaded and all are empty.
+    const boardIsEmpty = boardQueries.every((q) => !q.isError && !q.isLoading && !q.data?.total);
     const workOrders: WorkOrder[] = workOrdersData?.workOrders || [];
-    const isKanban = viewMode === 'kanban';
-    const boardIsEmpty = BOARD_COLUMNS.every((c) => !boardData?.[c]?.total);
-    const stats = workOrdersData?.stats || null;
     const pagination = workOrdersData?.pagination as { limit: number; total: number } | undefined;
     usePageClamp(page, setPage, pagination?.total, pagination?.limit ?? 20);
 
@@ -468,15 +477,16 @@ export default function WorkOrders() {
                 </div>
             ) : (
                 /* KANBAN VIEW */
-                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-4">
-                    {BOARD_COLUMNS.map((colStatus) => {
-                        const colWOs = boardData?.[colStatus]?.items ?? [];
-                        const colTotal = boardData?.[colStatus]?.total ?? 0;
+                <div className={`grid grid-cols-1 gap-4 ${boardColumns.length === 1 ? 'max-w-sm' : 'md:grid-cols-2 xl:grid-cols-5'}`}>
+                    {boardColumns.map((colStatus, colIndex) => {
+                        const colQuery = boardQueries[colIndex];
+                        const colWOs = colQuery?.data?.items ?? [];
+                        const colTotal = colQuery?.data?.total ?? 0;
                         return (
                             <div key={colStatus} className="space-y-3">
                                 <div className="flex items-center justify-between px-3 py-2 rounded-md" style={{ background: 'rgb(var(--n-bg-deep))' }}>
                                     <StatusBadge status={colStatus} size="sm" />
-                                    <span className="text-xs font-medium text-n-muted">{colTotal}</span>
+                                    <span className="text-xs font-medium text-n-muted">{colQuery?.isError ? '–' : colTotal}</span>
                                 </div>
                                 {colTotal > colWOs.length && (
                                     <p className="px-1 text-xs text-n-muted">
@@ -523,7 +533,18 @@ export default function WorkOrders() {
                                             </Link>
                                         );
                                     })}
-                                    {colWOs.length === 0 && (
+                                    {colQuery?.isError ? (
+                                        <div role="alert" className="text-center py-6 text-xs text-n-crit space-y-2">
+                                            <p>{i18t('workOrders.columnLoadFailed')}</p>
+                                            <Button variant="secondary" size="sm" onClick={() => colQuery.refetch()}>
+                                                {i18t('common.retry')}
+                                            </Button>
+                                        </div>
+                                    ) : colQuery?.isLoading ? (
+                                        <div className="flex justify-center py-8">
+                                            <div className="w-5 h-5 border-2 border-n-accent border-t-transparent rounded-full animate-spin" />
+                                        </div>
+                                    ) : colWOs.length === 0 && (
                                         <div className="text-center py-8 text-xs text-n-muted">
                                             {i18t('workOrders.noWorkOrdersInColumn')}
                                         </div>

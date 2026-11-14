@@ -43,18 +43,23 @@ const fixture: Record<string, { rows: ReturnType<typeof wo>[]; total: number }> 
     OPEN: { rows: [wo('o1', 'OPEN')], total: 1 },
     IN_PROGRESS: { rows: [], total: 0 },
     ON_HOLD: { rows: [], total: 0 },
+    CANCELLED: { rows: [wo('x1', 'CANCELLED')], total: 1 },
     COMPLETED: { rows: Array.from({ length: 100 }, (_, i) => wo(`c${i}`, 'COMPLETED')), total: 150 },
 };
 
 function renderPage() {
     useAuthStore.setState({ user, isAuthenticated: true });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    return render(
+    render(
         <QueryClientProvider client={client}>
             <MemoryRouter initialEntries={['/work-orders']}><WorkOrders /></MemoryRouter>
         </QueryClientProvider>,
     );
+    return client;
 }
+
+const boardCalls = () => api.getAll.mock.calls.map(([p]) => p).filter((p) => p.limit === 100);
+const listCalls = () => api.getAll.mock.calls.map(([p]) => p).filter((p) => p.limit !== 100);
 
 beforeEach(() => {
     api.getAll.mockReset();
@@ -101,5 +106,88 @@ describe('WorkOrders Kanban board (FUN-07)', () => {
         const boardCalls = api.getAll.mock.calls.map(([p]) => p).filter((p) => p.limit === 100);
         expect(boardCalls.length).toBe(5);
         expect(boardCalls.every((p) => p.priority === 'HIGH')).toBe(true);
+    });
+
+    describe('failed columns, filters and query gating (REV-F-06)', () => {
+        const defaultImpl = () => api.getAll.getMockImplementation()!;
+
+        it('shows an inline error and retry for a failed column while the others stay usable', async () => {
+            const ok = defaultImpl();
+            api.getAll.mockImplementation(async (params: Record<string, unknown>) => {
+                if (params.status === 'OPEN') throw new Error('boom');
+                return ok(params);
+            });
+            renderPage();
+            fireEvent.click(await screen.findByRole('button', { name: 'workOrders.kanbanView' }));
+
+            const alert = await screen.findByRole('alert');
+            expect(within(alert).getByText('workOrders.columnLoadFailed')).toBeInTheDocument();
+            // Other columns render their cards; the page-level empty state is not shown.
+            expect(screen.getByRole('link', { name: /DRAFT d1/ })).toBeInTheDocument();
+            expect(screen.queryByText('workOrders.noWorkOrders')).not.toBeInTheDocument();
+
+            // Retry re-requests only the failed column and recovers.
+            api.getAll.mockImplementation(ok);
+            api.getAll.mockClear();
+            fireEvent.click(within(alert).getByRole('button', { name: 'common.retry' }));
+            await waitFor(() => expect(screen.getByRole('link', { name: /OPEN o1/ })).toBeInTheDocument());
+            expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+            expect(api.getAll.mock.calls.map(([p]) => p.status)).toEqual(['OPEN']);
+        });
+
+        it('shows the page-level empty state only when every column loaded and all are empty', async () => {
+            api.getAll.mockImplementation(async (params: Record<string, unknown>) => ({
+                data: [], pagination: { page: 1, limit: Number(params.limit ?? 20), total: 0, pages: 0 },
+            }));
+            renderPage();
+            fireEvent.click(await screen.findByRole('button', { name: 'workOrders.kanbanView' }));
+            expect(await screen.findByText('workOrders.noWorkOrders')).toBeInTheDocument();
+        });
+
+        it('does not show the empty state when all columns are empty but one failed', async () => {
+            api.getAll.mockImplementation(async (params: Record<string, unknown>) => {
+                if (params.status === 'COMPLETED') throw new Error('boom');
+                return { data: [], pagination: { page: 1, limit: 100, total: 0, pages: 0 } };
+            });
+            renderPage();
+            fireEvent.click(await screen.findByRole('button', { name: 'workOrders.kanbanView' }));
+            await screen.findByRole('alert');
+            expect(screen.queryByText('workOrders.noWorkOrders')).not.toBeInTheDocument();
+        });
+
+        it('gives a status filter that has no board column (CANCELLED) a column of its own', async () => {
+            renderPage();
+            fireEvent.change(screen.getByLabelText('workOrders.status'), { target: { value: 'CANCELLED' } });
+            fireEvent.click(screen.getByRole('button', { name: 'workOrders.kanbanView' }));
+            await waitFor(() => expect(boardCalls().map((p) => p.status)).toEqual(['CANCELLED']));
+            expect(await screen.findByRole('link', { name: /CANCELLED x1/ })).toBeInTheDocument();
+        });
+
+        it('runs only the active view\'s queries and refreshes the right ones on invalidation', async () => {
+            const client = renderPage();
+            // List view: one list call, no board calls; stats always loaded.
+            await waitFor(() => expect(listCalls()).toHaveLength(1));
+            expect(boardCalls()).toHaveLength(0);
+            expect(api.getStats).toHaveBeenCalledTimes(1);
+
+            // Kanban: five board calls, no new list call.
+            fireEvent.click(screen.getByRole('button', { name: 'workOrders.kanbanView' }));
+            await waitFor(() => expect(boardCalls()).toHaveLength(5));
+            expect(listCalls()).toHaveLength(1);
+
+            // A status change elsewhere invalidates ['workOrders']: only the board (+ stats) refetch.
+            api.getAll.mockClear();
+            api.getStats.mockClear();
+            await client.invalidateQueries({ queryKey: ['workOrders'] });
+            await waitFor(() => expect(boardCalls()).toHaveLength(5));
+            expect(listCalls()).toHaveLength(0);
+            expect(api.getStats).toHaveBeenCalledTimes(1);
+
+            // Back to the list: the stale list query refetches on mount, board stays quiet.
+            api.getAll.mockClear();
+            fireEvent.click(screen.getByRole('button', { name: 'workOrders.listView' }));
+            await waitFor(() => expect(listCalls()).toHaveLength(1));
+            expect(boardCalls()).toHaveLength(0);
+        });
     });
 });

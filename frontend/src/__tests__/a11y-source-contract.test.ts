@@ -41,6 +41,22 @@ describe('stylesheet contract', () => {
         expect(css).toMatch(/\.icon-button\s*\{/);
     });
 
+    it('keeps utilities on the same element in charge of colour, cell padding and alignment (REV-F-10)', () => {
+        // Component classes are emitted after the Tailwind utilities, so these rules must have zero specificity.
+        expect(css).toMatch(/:where\(\.icon-button\)\s*\{[^}]*color:/);
+        expect(css).toMatch(/:where\(\.table-card\) tbody td\s*\{[^}]*padding:/);
+        expect(css).toMatch(/:where\(\.table-card\) thead th\s*\{[^}]*text-align:/);
+        expect(css).not.toMatch(/^\s*\.icon-button\s*\{[^}]*\bcolor:/m);
+        expect(css).not.toMatch(/^\.table-card\s+(?:thead|tbody)/m);
+    });
+
+    it('does not let .btn-sm shrink controls that ask for a 44px target (REV-F-10)', () => {
+        const offenders = files
+            .filter(({ text }) => /btn-sm[^"'`]*(?<![!\w-])min-h-(?:11|\[44px\])/.test(text) || /(?<![!\w-])min-h-(?:11|\[44px\])[^"'`]*btn-sm/.test(text))
+            .map(({ file }) => rel(file));
+        expect(offenders).toEqual([]);
+    });
+
     it('draws one global keyboard-focus indicator from the accent token (A11Y-06)', () => {
         expect(css).toMatch(/:focus-visible\s*\{[^}]*outline:\s*2px solid rgb\(var\(--n-accent\)\)/);
     });

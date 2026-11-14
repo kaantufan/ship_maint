@@ -592,21 +592,27 @@ select option {
         }
     }
 
+    /* Layout and touch-target size are real rules; colour, background, border and radius sit
+       in :where() (zero specificity) so utilities on the same element (text-n-crit, bg-*, rounded-*)
+       still win -- this class is defined after the utilities in the output. */
     .icon-button {
         display: inline-flex;
         align-items: center;
         justify-content: center;
         min-width: 2.75rem;
         min-height: 2.75rem;
-        border-radius: var(--n-radius-btn);
-        border: 1px solid transparent;
-        background-color: transparent;
-        color: rgb(var(--n-muted));
         cursor: pointer;
         transition: background-color 120ms ease, color 120ms ease;
     }
 
-    .icon-button:hover:not(:disabled) {
+    :where(.icon-button) {
+        border-radius: var(--n-radius-btn);
+        border: 1px solid transparent;
+        background-color: transparent;
+        color: rgb(var(--n-muted));
+    }
+
+    :where(.icon-button:hover:not(:disabled)) {
         background-color: rgb(var(--n-panel-alt));
         color: rgb(var(--n-text-0));
     }
@@ -852,17 +858,11 @@ select option {
     padding: 0;
 }
 
-.table-glass thead,
-.table-card thead {
+.table-glass thead {
     background-color: rgb(var(--n-bg-0));
 }
 
-.table-card thead th {
-    text-align: start;
-}
-
-.table-glass thead th,
-.table-card thead th {
+.table-glass thead th {
     padding: 0.7rem 0.9rem;
     font-family: var(--mono);
     font-size: 0.6rem;
@@ -873,19 +873,48 @@ select option {
     border-bottom: 1px solid rgb(var(--n-border));
 }
 
-.table-glass tbody tr,
-.table-card tbody tr {
+.table-glass tbody tr {
     border-top: 1px solid rgb(var(--n-border));
     transition: background-color 120ms ease-out;
 }
 
-.table-glass tbody tr:hover,
-.table-card tbody tr:hover {
+.table-glass tbody tr:hover {
     background-color: rgb(var(--n-accent) / 0.09);
 }
 
-.table-glass tbody td,
-.table-card tbody td {
+.table-glass tbody td {
+    padding: 0.75rem 0.9rem;
+    font-size: 0.8125rem;
+}
+
+/* .table-card: same look, but descendant rules have zero specificity (:where) so utilities on
+   cells (px-5 py-10 on empty rows, text-right, text-xs) are not overridden. */
+:where(.table-card) thead {
+    background-color: rgb(var(--n-bg-0));
+}
+
+:where(.table-card) thead th {
+    padding: 0.7rem 0.9rem;
+    text-align: start;
+    font-family: var(--mono);
+    font-size: 0.6rem;
+    font-weight: 600;
+    color: rgb(var(--n-muted));
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+    border-bottom: 1px solid rgb(var(--n-border));
+}
+
+:where(.table-card) tbody tr {
+    border-top: 1px solid rgb(var(--n-border));
+    transition: background-color 120ms ease-out;
+}
+
+:where(.table-card) tbody tr:hover {
+    background-color: rgb(var(--n-accent) / 0.09);
+}
+
+:where(.table-card) tbody td {
     padding: 0.75rem 0.9rem;
     font-size: 0.8125rem;
 }

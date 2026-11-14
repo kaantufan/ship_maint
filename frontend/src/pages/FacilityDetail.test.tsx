@@ -178,7 +178,7 @@ describe('FacilityDetail responsive hierarchy actions', () => {
         expect(back).toHaveClass('min-h-11', 'min-w-11');
 
         const print = screen.getByRole('button', { name: 'Print labels' });
-        expect(print).toHaveClass('min-h-11');
+        expect(print).toHaveClass('!min-h-11');
         expect(print.parentElement).toHaveClass('flex-wrap');
 
         const facilityQr = screen.getByRole('button', { name: `QR Code: ${facility.name}` });

@@ -474,7 +474,7 @@ export default function FacilityDetail() {
                 <div className="flex flex-wrap items-center gap-2 pl-14 sm:flex-shrink-0 sm:justify-end sm:pl-0">
                     <QRCodeButton entityType="facility" entityId={f.id} entityName={f.name} />
                     {canManage && (
-                        <button onClick={() => setQrSheetOpen(true)} className="btn-secondary btn-sm min-h-11">
+                        <button onClick={() => setQrSheetOpen(true)} className="btn-secondary btn-sm !min-h-11">
                             <Printer className="w-4 h-4 mr-1" />
                             {i18t('qrPrint.printLabels')}
                         </button>
@@ -522,7 +522,7 @@ export default function FacilityDetail() {
                         <HintButton hint={`Manage the technical ${t.systems.toLowerCase()} (Main Engine, Generator, etc.) and ${t.parts.toLowerCase()} of each ${t.system.toLowerCase()} belonging to this ${t.facility.toLowerCase()} from here. You can start automatic maintenance tracking by defining maintenance intervals and criticality levels for ${t.parts.toLowerCase()}.`} />
                     </h2>
                     {canManage && (
-                        <button onClick={() => openSystemModal()} className="btn-primary btn-sm min-h-11 self-start sm:self-auto">
+                        <button onClick={() => openSystemModal()} className="btn-primary btn-sm !min-h-11 self-start sm:self-auto">
                             <Plus className="w-4 h-4 mr-1" />
                             {i18t('facilities.addSystem', { system: t.system })}
                         </button>
