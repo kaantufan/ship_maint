@@ -53,6 +53,11 @@ vi.mock('../../workers/mobileSyncWorker', async (importOriginal) => ({
 vi.mock('../../services/usageMeteringService', async (importOriginal) => ({
     ...(await importOriginal<Record<string, unknown>>()), startUsageMeteringFlush: () => undefined,
 }));
+// Synthetic addresses use domains that do not exist; keep this suite off the network.
+vi.mock('../../utils/emailDeliverability', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('../../utils/emailDeliverability')>()),
+    checkEmailDeliverability: vi.fn(async () => ({ ok: true as const })),
+}));
 vi.mock('../../utils/notifications', async (importOriginal) => ({
     ...(await importOriginal<Record<string, unknown>>()), checkMaintenanceNotifications: async () => undefined,
 }));
