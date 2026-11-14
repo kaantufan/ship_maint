@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
 import rateLimit from 'express-rate-limit';
+import { createRateLimitStore } from '../middleware/redisRateLimitStore';
 import { Prisma, SelfServiceEnrollmentStatus, SubscriptionStatus } from '@prisma/client';
 import { body, param, query, validationResult } from 'express-validator';
 import dns from 'dns';
@@ -1080,6 +1081,7 @@ router.post('/tenants/:id/activate', requireAuditedAdminPermission('tenant.manag
 const impersonateLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
     max: 5,
+    store: createRateLimitStore('admin-impersonate'),
     message: { success: false, error: { code: 'IMPERSONATE_RATE_LIMITED', message: 'Too many impersonation attempts, slow down' } },
     standardHeaders: true,
     legacyHeaders: false,

@@ -289,12 +289,22 @@ const customDomainBlock = landingCaddy.slice(customDomainStart);
 requireMatch(
   originGateStart >= 0 &&
     /route\s*\{[\s\S]*?@direct_origin not remote_ip[\s\S]*?abort @direct_origin[\s\S]*?\}/.test(originGate) &&
-    (landingCaddy.match(/import cloudflare_origin_only/g) || []).length === 4,
-  'Apex, www, app, and wildcard Neryth hosts must route direct-origin aborts before content handlers',
+    (landingCaddy.match(/import cloudflare_origin_only/g) || []).length === 5,
+  'Apex, www, app, wildcard, and on-demand catch-all hosts must route direct-origin aborts before content handlers',
 );
 requireMatch(
-  !customDomainBlock.includes('import cloudflare_origin_only'),
-  'The on-demand custom-domain listener must remain reachable without Cloudflare',
+  /^:443 \{\s*(?:#[^\n]*\n\s*)*import cloudflare_origin_only\b/m.test(customDomainBlock) &&
+    /# shortcut: custom domains are off[^\n]*must be replaced by/.test(customDomainBlock),
+  'The on-demand catch-all must refuse non-Cloudflare peers while custom domains are off, and say what replaces the gate when they are enabled',
+);
+requireMatch(
+  /servers\s*\{[\s\S]*?timeouts\s*\{\s*read_header 10s\s*\}[\s\S]*?\}/.test(landingCaddy) &&
+    !/\b(?:read_body|write|idle)\s+\d/.test(landingCaddy.slice(0, landingCaddy.indexOf('(bot_scan_deny)'))),
+  'Caddy must bound only the header read (10s); read_body, write and idle timeouts would cut uploads, sockets, SSE and the APK download',
+);
+requireMatch(
+  [...landingCaddy.matchAll(/^[ \t]*handle[ \t]+\/api\/\*[ \t]*\{[^{}]*?request_body \{\s*max_size 64MB\s*\}\s*reverse_proxy backend:3001/gm)].length === 3,
+  'Every API proxy (app, wildcard, on-demand) must cap the request body at 64MB, above the 5 x 10 MiB maintenance photo upload',
 );
 const landingBlockStart = landingCaddy.indexOf('{$APP_DOMAIN:localhost} {');
 const landingBlockEnd = landingCaddy.indexOf('\n# ═══════════════════════════════════════════════════════════════════\n# 1b)', landingBlockStart);

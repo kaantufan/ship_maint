@@ -1,9 +1,10 @@
 import type { Request, Response } from 'express';
-import rateLimit from 'express-rate-limit';
+import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import { canonicalRegistrationEmailDigest } from '../config/selfRegistration';
+import { createRateLimitStore } from './redisRateLimitStore';
 
 export function registrationIpRateLimitKey(req: Request): string {
-    return `ip:${req.ip || 'unknown'}`;
+    return `ip:${ipKeyGenerator(req.ip || 'unknown', 56)}`;
 }
 
 export function registrationEmailRateLimitKey(req: Request): string | null {
@@ -38,6 +39,7 @@ export const registrationIpLimiter = rateLimit({
     standardHeaders: true,
     legacyHeaders: false,
     keyGenerator: registrationIpRateLimitKey,
+    store: createRateLimitStore('registration-ip'),
     skip: isRegistrationConfigRead,
     handler: registrationRateLimitHandler,
     validate: false,
@@ -49,6 +51,7 @@ export const registrationEmailLimiter = rateLimit({
     standardHeaders: true,
     legacyHeaders: false,
     keyGenerator: (req) => registrationEmailRateLimitKey(req) || 'email:invalid',
+    store: createRateLimitStore('registration-email'),
     skip: (req) => isRegistrationConfigRead(req) || registrationEmailRateLimitKey(req) === null,
     handler: registrationRateLimitHandler,
     validate: false,

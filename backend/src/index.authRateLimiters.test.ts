@@ -45,15 +45,33 @@ describe('authentication rate-limit isolation contract', () => {
         for (const name of [tenantLogin, workspaceSelection, adminPassword, adminMfa]) {
             expect(source).toMatch(new RegExp(`const ${name} = createAuthAttemptLimiter\\(`));
         }
+        // Each instance has its own named shared store so counters never merge.
+        const storeNames = [...source.matchAll(/createAuthAttemptLimiter\(\s*'([a-z-]+)',/g)].map((m) => m[1]);
+        expect(storeNames).toHaveLength(4);
+        expect(new Set(storeNames).size).toBe(4);
         expect(source).toMatch(/const createAuthAttemptLimiter = \([\s\S]*?\) => rateLimit\(\{/);
         expect(source).not.toMatch(/\bauthLimiter\b/);
     });
 
     it('keys platform-admin limiters by client address instead of the shared global tenant bucket', () => {
-        expect(source).toMatch(/const adminPasswordLoginLimiter = createAuthAttemptLimiter\(\s*adminAuthKeyGenerator,/);
-        expect(source).toMatch(/const adminMfaLimiter = createAuthAttemptLimiter\(adminAuthKeyGenerator\)/);
-        expect(source).toMatch(/const adminAuthKeyGenerator = \(req: express\.Request\): string =>\s*`admin:\$\{req\.ip /);
-        expect(source).toMatch(/const tenantLoginLimiter = createAuthAttemptLimiter\(tenantKeyGenerator\)/);
+        expect(source).toMatch(/const adminPasswordLoginLimiter = createAuthAttemptLimiter\(\s*'admin-login',\s*adminAuthKeyGenerator,/);
+        expect(source).toMatch(/const adminMfaLimiter = createAuthAttemptLimiter\('admin-mfa', adminAuthKeyGenerator\)/);
+        expect(source).toMatch(/const adminAuthKeyGenerator = \(req: express\.Request\): string =>\s*`admin:\$\{clientIpKey\(req\)\}`/);
+        expect(source).toMatch(/const tenantLoginLimiter = createAuthAttemptLimiter\('auth-login', tenantKeyGenerator, undefined, true\)/);
+    });
+
+    it('counts only failed attempts where the endpoint answers >=400 on failure, never on enumeration-safe forgot-password', () => {
+        expect(source).toMatch(/const workspaceSelectionLimiter = createAuthAttemptLimiter\('auth-select-workspace', tenantKeyGenerator, undefined, true\)/);
+        expect(source).toMatch(/const forgotPasswordLimiter = createSensitiveAuthLimiter\('auth-forgot-password', false\)/);
+        for (const name of ['reset-password', 'verify-email', 'set-password']) {
+            expect(source).toMatch(new RegExp(`createSensitiveAuthLimiter\\('auth-${name}', true\\)`));
+        }
+        expect(source).toMatch(/\/forgot-password', forgotPasswordLimiter, forgotPasswordEmailLimiter\)/);
+        expect(source).toMatch(/\/v1\/auth\/forgot-password', forgotPasswordLimiter, forgotPasswordEmailLimiter\)/);
+    });
+
+    it('keys the general limiter by verified user and gives it a shared store', () => {
+        expect(source).toMatch(/const generalLimiter = rateLimit\(\{[\s\S]*?keyGenerator: generalKeyGenerator,\s*store: createRateLimitStore\('general'\)/);
     });
 
     it('does not count admin MFA steps against the admin password budget mounted on the /admin/login prefix', () => {

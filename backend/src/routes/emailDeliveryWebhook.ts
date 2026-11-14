@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import express, { Express, NextFunction, Request, Response } from 'express';
 import rateLimit from 'express-rate-limit';
+import { createRateLimitStore } from '../middleware/redisRateLimitStore';
 import { ingestEmailDeliveryEvent } from '../services/emailDeliveryWebhookService';
 import { buildErrorResponse, HttpError } from '../utils/errors';
 
@@ -21,6 +22,7 @@ export const emailDeliveryWebhookRawBody = express.raw({
 export const emailDeliveryWebhookLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
     max: 120,
+    store: createRateLimitStore('email-delivery-webhook'),
     standardHeaders: true,
     legacyHeaders: false,
     validate: false,

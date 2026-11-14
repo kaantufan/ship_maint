@@ -35,6 +35,10 @@
             2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32
         trusted_proxies_strict
         client_ip_headers CF-Connecting-IP X-Forwarded-For
+        # Header read only: read_body/write/idle would cut uploads, Socket.IO, SSE and the APK download.
+        timeouts {
+            read_header 10s
+        }
     }
 
     # On-demand TLS for verified custom domains (tenant white-label)
@@ -161,8 +165,8 @@
 # request directly at Caddy would bypass the edge WAF, rate limits and TLS
 # policy. Match the immediate TCP peer (not {client_ip}, which is deliberately
 # rewritten from Cloudflare headers) and terminate every non-Cloudflare HTTP
-# request without a response. The on-demand custom-domain listener remains
-# direct because customer DNS is not guaranteed to use Cloudflare.
+# request without a response. The on-demand custom-domain listener imports it
+# too while custom domains are off (see the shortcut note in section 4).
 (cloudflare_origin_only) {
     # `abort` is normally sorted after redirect/file handlers. The globally
     # first route keeps this gate ahead of every host content handler.
@@ -356,6 +360,10 @@ Disallow: /
     # API reverse proxy (after the /api/internal 404 block)
     import block_internal_api
     handle /api/* {
+        # Largest legitimate API request is 5 photos x 10 MiB (maintenance.ts); 64MB leaves margin.
+        request_body {
+            max_size 64MB
+        }
         reverse_proxy backend:3001 {
             header_up Host {host}
             import backend_proxy_headers
@@ -439,6 +447,10 @@ Disallow: /
     }
     import block_internal_api
     handle /api/* {
+        # Largest legitimate API request is 5 photos x 10 MiB (maintenance.ts); 64MB leaves margin.
+        request_body {
+            max_size 64MB
+        }
         reverse_proxy backend:3001 {
             header_up Host {host}
             import backend_proxy_headers
@@ -488,6 +500,8 @@ Disallow: /
 # 4) ON-DEMAND TLS — Tenant fully-custom domains (e.g. maintenance.acme.com)
 # ═══════════════════════════════════════════════════════════════════
 :443 {
+    # shortcut: custom domains are off, so direct-to-origin traffic is refused here too; when enabling custom domains this gate must be replaced by a Host-equals-SNI check (strict_sni_host) plus an early per-IP rate limit
+    import cloudflare_origin_only
     tls {
         on_demand
     }
@@ -508,6 +522,10 @@ Disallow: /
     }
     import block_internal_api
     handle /api/* {
+        # Largest legitimate API request is 5 photos x 10 MiB (maintenance.ts); 64MB leaves margin.
+        request_body {
+            max_size 64MB
+        }
         reverse_proxy backend:3001 {
             header_up Host {host}
             import backend_proxy_headers

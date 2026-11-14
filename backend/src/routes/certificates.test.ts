@@ -104,6 +104,22 @@ describe('certificate facility isolation', () => {
         }));
     });
 
+    it.each([
+        [{ limit: '100000', page: '2' }, { limit: 100, page: 2 }],
+        [{ limit: 'abc', page: '-3' }, { limit: 20, page: 1 }],
+        [{}, { limit: 20, page: 1 }],
+    ])('bounds list pagination %j', async (query, expected) => {
+        vi.mocked(listCertificates).mockResolvedValue({
+            certificates: [],
+            pagination: { page: 1, limit: 20, total: 0, pages: 0 },
+        } as never);
+        const req = createMockReq({ user: createMockUser({ role: UserRole.ADMIN }), query });
+
+        await handler('get', '/')(req, createMockRes());
+
+        expect(listCertificates).toHaveBeenCalledWith(db, req.user!.companyId, expect.objectContaining(expected));
+    });
+
     it('blocks certificate creation in an unassigned facility', async () => {
         const req = createMockReq({
             user: technician(),

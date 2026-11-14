@@ -5,6 +5,7 @@ import { authenticate, hasPermission, requireRole } from '../middleware';
 import { UserRole } from '@prisma/client';
 import { assertFacilityAccess, assertFacilityReadAccess, getAssignedFacilityIds } from '../middleware/facilityAccess';
 import logger from '../config/logger';
+import { parsePositiveInteger } from '../utils/queryParams';
 import {
     validateCertificateCreate,
     validateCertificateUpdate,
@@ -85,8 +86,8 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
             status: status as string,
             facilityId: effectiveFacilityId,
             search: search as string,
-            page: parseInt(page as string, 10),
-            limit: parseInt(limit as string, 10)});
+            page: parsePositiveInteger(page, 1, 1_000_000),
+            limit: parsePositiveInteger(limit, 20, 100)});
 
         res.json({
             success: true,

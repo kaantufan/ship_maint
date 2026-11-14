@@ -5,6 +5,7 @@ import { assertFacilityAccess, getAssignedFacilityIds } from '../middleware/faci
 import { chat, streamChat as streamChatSvc, checkChatHealth } from '../services/ai/chatService';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import rateLimit from 'express-rate-limit';
+import { createRateLimitStore } from '../middleware/redisRateLimitStore';
 import logger from '../config/logger';
 import { ForbiddenError } from '../utils/errors';
 import { assertAiQuotaAvailable, type AiQuotaReservation } from '../services/ai/quotaService';
@@ -44,6 +45,7 @@ const aiStatusRateLimit = rateLimit({
   windowMs: 60 * 1000,
   max: 12,
   keyGenerator: aiUserRateLimitKey,
+  store: createRateLimitStore('ai-status'),
   message: { error: { code: 'AI_STATUS_LIMIT', message: 'Too many AI status checks. Please try again shortly.' } },
   standardHeaders: true,
   legacyHeaders: false,

@@ -15,6 +15,7 @@
 import { Router, Request, Response } from 'express';
 import multer from 'multer';
 import rateLimit from 'express-rate-limit';
+import { createRateLimitStore } from '../middleware/redisRateLimitStore';
 import crypto from 'crypto';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../config/database';
@@ -48,6 +49,7 @@ const getTenantCompany = (companyId: string) => getTenantPrisma(companyId).compa
 const brandingUploadLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
     max: 10,
+    store: createRateLimitStore('branding-upload'),
     standardHeaders: true,
     legacyHeaders: false,
     message: { error: { code: 'RATE_LIMIT_EXCEEDED', message: 'Too many branding upload requests. Please try again later.' } }});

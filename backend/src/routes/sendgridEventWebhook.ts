@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
 import rateLimit from 'express-rate-limit';
+import { createRateLimitStore } from '../middleware/redisRateLimitStore';
 import { loadSendGridWebhookConfig, type SendGridWebhookConfig } from '../config/sendgrid';
 import logger from '../config/logger';
 import { processSendGridBatch, verifyAndNormalizeSendGridBatch } from '../services/sendgridEventWebhookService';
@@ -18,6 +19,7 @@ export const sendGridEventWebhookRawBody = express.raw({
 export const sendGridEventWebhookLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
     max: 240,
+    store: createRateLimitStore('sendgrid-webhook'),
     standardHeaders: true,
     legacyHeaders: false,
     validate: false,
