@@ -210,7 +210,15 @@
     "otherWork": "其他任务",
     "backToList": "显示已分配任务",
     "due": "截止 {{date}}",
-    "overdue": "自 {{date}} 起逾期"
+    "overdue": "自 {{date}} 起逾期",
+    "progress": "{{done}} / {{total}}",
+    "summary": {
+      "today": "今天",
+      "overdue": "已逾期",
+      "tileLabel": "{{label}}: {{count}}",
+      "filterHint": "仅显示这些工作。再次点按可显示全部。",
+      "clearHint": "筛选已开启。点按可显示所有工作。"
+    }
   },
   "workExecution": {
     "unlock": {

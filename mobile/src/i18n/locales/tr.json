@@ -35,7 +35,7 @@
   },
   "validation": {
     "title": "Vurgulanan alanı kontrol et",
-    "firstErrorMessage": "{{field}} alanı düzeltilmeli. Devam etmeden önce düzelt."
+    "firstErrorMessage": "{{field}} düzeltilmeli. Devam etmeden önce düzelt."
   },
   "context": {
     "facility": "Tesis",
@@ -210,7 +210,15 @@
     "otherWork": "Diğer işler",
     "backToList": "Atanan işleri göster",
     "due": "Termin: {{date}}",
-    "overdue": "Gecikti: {{date}}"
+    "overdue": "Gecikti: {{date}}",
+    "progress": "{{done}} / {{total}}",
+    "summary": {
+      "today": "Bugün",
+      "overdue": "Geciken",
+      "tileLabel": "{{label}}: {{count}}",
+      "filterHint": "Yalnızca bu işleri gösterir. Tümünü görmek için tekrar dokun.",
+      "clearHint": "Filtre açık. Tüm işleri göstermek için dokun."
+    }
   },
   "workExecution": {
     "unlock": {

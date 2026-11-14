@@ -263,6 +263,35 @@ export function ProductionMyWork() {
       workItems={snapshot.workItems}
     />
   ) : null;
+  // The round neutral close button (36pt disc, 48pt target). The labelled form leads the overview and receipts.
+  const closeControl = (iconOnly: boolean) => (
+    <Pressable accessibilityRole="button"
+      accessibilityLabel={t('workExecution.task.close')}
+      accessibilityState={{ disabled: navigation.evidenceBusy, busy: navigation.evidenceBusy }}
+      disabled={navigation.evidenceBusy}
+      onFocus={() => setBrowseFocused(true)} onBlur={() => setBrowseFocused(false)}
+      onPress={() => {
+        if (evidenceNavigation.current.blocked) return;
+        setNavigation({ scope: selectedScope, browsing: true, evidenceBusy: false });
+      }}
+      accessibilityHint={t('workExecution.task.closeHint')}
+      style={({ pressed }) => [styles.browseAction, {
+        borderColor: browseFocused ? palette.focus : 'transparent',
+        borderWidth: tokens.accessibility.focusIndicatorWidth,
+        minHeight: tokens.size.minimumTouchTarget,
+        minWidth: tokens.size.minimumTouchTarget,
+        opacity: pressed ? 0.7 : 1,
+      }]} testID="assigned-work-browse">
+      <View style={[styles.closeDisc, { backgroundColor: palette.fill }]}>
+        <Ionicons accessible={false} name="close" size={18} color={palette.neutralText} />
+      </View>
+      {iconOnly ? null : (
+        <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.browseLabel, { color: palette.actionText }]}>
+          {t('workExecution.task.close')}
+        </Text>
+      )}
+    </Pressable>
+  );
   const selectedWorkRunner = !requester && selectedWork ? (
     <>
       {selectedDraft && snapshot.draftOrigin === 'RESTORED' ? (
@@ -270,6 +299,7 @@ export function ProductionMyWork() {
       ) : null}
       <WorkExecutionRunner
         {...(cameraCaptureOverride ? { captureOverride: cameraCaptureOverride } : {})}
+        {...(taskMode ? { closeControl: closeControl(true) } : {})}
         cachedWork={selectedWork}
         presentationActive={!browsingAssignedWork}
         // Online detail is fresher; the cached snapshot keeps these visible offline.
@@ -317,26 +347,8 @@ export function ProductionMyWork() {
       <View accessibilityElementsHidden={browsingAssignedWork}
         importantForAccessibility={browsingAssignedWork ? 'no-hide-descendants' : 'auto'}
         style={browsingAssignedWork ? styles.hidden : [styles.runnerSurface, workOpen && styles.fill]}>
-        {selectedWork ? <Pressable accessibilityRole="button"
-          accessibilityState={{ disabled: navigation.evidenceBusy, busy: navigation.evidenceBusy }}
-          disabled={navigation.evidenceBusy}
-          onFocus={() => setBrowseFocused(true)} onBlur={() => setBrowseFocused(false)}
-          onPress={() => {
-            if (evidenceNavigation.current.blocked) return;
-            setNavigation({ scope: selectedScope, browsing: true, evidenceBusy: false });
-          }}
-          accessibilityHint={t('workExecution.task.closeHint')}
-          style={({ pressed }) => [styles.browseAction, {
-            backgroundColor: pressed ? palette.surface : 'transparent',
-            borderColor: browseFocused ? palette.focus : 'transparent',
-            borderWidth: tokens.accessibility.focusIndicatorWidth,
-            minHeight: tokens.size.minimumTouchTarget,
-          }]} testID="assigned-work-browse">
-          <Ionicons accessible={false} name="close" size={22} color={palette.action} />
-          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.browseLabel, { color: palette.actionText }]}>
-            {t('workExecution.task.close')}
-          </Text>
-        </Pressable> : null}
+        {/* In task mode the runner's top bar hosts the control beside the work title; otherwise it sits above the overview. */}
+        {selectedWork && !taskMode ? closeControl(false) : null}
         {selectedWorkRunner}
       </View>
     </ContainerTransition>
@@ -421,6 +433,7 @@ const styles = StyleSheet.create({
   fill: { flex: 1 },
   hidden: { display: 'none' },
   runnerSurface: { gap: 12 },
-  browseAction: { alignSelf: 'flex-start', alignItems: 'center', flexDirection: 'row', gap: 8, paddingHorizontal: 4, borderRadius: 8 },
-  browseLabel: { fontSize: 16, fontWeight: '700', flexShrink: 1, textAlign: 'auto', writingDirection: 'auto' },
+  browseAction: { alignSelf: 'flex-start', alignItems: 'center', flexDirection: 'row', gap: 8, justifyContent: 'center', paddingHorizontal: 4, borderRadius: 24 },
+  browseLabel: { fontSize: 16, fontWeight: '600', flexShrink: 1, textAlign: 'auto', writingDirection: 'auto' },
+  closeDisc: { alignItems: 'center', borderRadius: 18, height: 36, justifyContent: 'center', width: 36 },
 });

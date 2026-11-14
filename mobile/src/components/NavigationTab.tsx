@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { useAppTheme } from '@/design/theme';
 import { RESPONSIVE_LIMITS, type ViewportMetrics } from '@/design/responsive';
 import designTokens from '@/design/tokens.json';
+import { BounceOnActive } from './motion';
 
 export const TAB_BAR_LABEL_POSITION = 'below-icon' as const;
 export const TAB_BAR_GEOMETRY = Object.freeze({
@@ -107,7 +108,9 @@ export function TabSelectionIndicator({
       style={tabStyles.tabIconWrapper}
       testID={testID}
     >
-      <Ionicons accessible={false} name={TAB_ICONS[routeId]} size={23} color={selected ? palette.action : palette.mutedText} />
+      <BounceOnActive active={selected}>
+        <Ionicons accessible={false} name={TAB_ICONS[routeId]} size={23} color={selected ? palette.action : palette.mutedText} />
+      </BounceOnActive>
       <View style={[tabStyles.tabIndicator, {
         backgroundColor: selected ? palette.action : 'transparent',
         borderColor: selected ? palette.action : 'transparent',

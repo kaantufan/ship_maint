@@ -38,22 +38,22 @@
     },
     {
       "path": "assets/source/splash-dark.svg",
-      "sha256": "dfef568a0aa7afcf55a9df3550af2e7dcc0fbc3a0dc5c854e530767af59de78a",
+      "sha256": "094e22ae7c89925c3d01c17bf9d839a3ba827a18dd3fc50f8d04a01b08dc9d51",
       "usage": "source-only"
     },
     {
       "path": "assets/source/splash.svg",
-      "sha256": "52b4060ddf0bdb94afc385d279e6a3e4f101673e0725320e42be17f1ca1fb533",
+      "sha256": "8216dcc7aec3740a42951a88df299d84e8ce0f8430beb3bedc86b746ba3bd6aa",
       "usage": "source-only"
     },
     {
       "path": "assets/splash-dark.png",
-      "sha256": "7339692f8629789a6516bbe6b31227eaec5a1c5282f8e16f404350879e551d42",
+      "sha256": "678aa374b36e1be31758cdbce3a5e12e519b52aea51eefd2ed3f6b9a2c987c52",
       "usage": "app-config"
     },
     {
       "path": "assets/splash.png",
-      "sha256": "aae5797b4b0d1ed5710edd02b4905ddb807ab6be010d71edcfd55f5f39829a1e",
+      "sha256": "7ef7bf553d63d04aedea7738c8c00031fcd430e79c1ebfe229d3aa3614617fd9",
       "usage": "app-config"
     }
   ]

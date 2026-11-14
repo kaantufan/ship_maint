@@ -210,7 +210,15 @@
     "otherWork": "Otros trabajos",
     "backToList": "Mostrar trabajos asignados",
     "due": "Vence {{date}}",
-    "overdue": "Vencida desde {{date}}"
+    "overdue": "Vencida desde {{date}}",
+    "progress": "{{done}} / {{total}}",
+    "summary": {
+      "today": "Hoy",
+      "overdue": "Vencidos",
+      "tileLabel": "{{label}}: {{count}}",
+      "filterHint": "Muestra solo estos trabajos. Toca de nuevo para ver todos.",
+      "clearHint": "El filtro está activo. Toca para ver todos los trabajos."
+    }
   },
   "workExecution": {
     "unlock": {

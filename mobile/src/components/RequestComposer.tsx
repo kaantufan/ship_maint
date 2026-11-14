@@ -25,7 +25,7 @@ type RequestForm = z.infer<typeof RequestFormSchema>;
 
 export function RequestComposer() {
   const { t } = useTranslation();
-  const { palette, tokens } = useAppTheme();
+  const { palette, tokens, elevation } = useAppTheme();
   const { runtime, snapshot } = useMobileRuntime();
   const queryClient = useQueryClient();
   const requestIdentity = useRef<{ fingerprint: string; requestId: string } | null>(null);
@@ -69,8 +69,8 @@ export function RequestComposer() {
   }
 
   return (
-    <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]} testID="request-composer">
-      <Text accessibilityRole="header" style={[styles.title, { color: palette.text }]}>{t('field.requests.createTitle')}</Text>
+    <View style={[styles.card, elevation.card, { borderRadius: tokens.radius.card }]} testID="request-composer">
+      <Text accessibilityRole="header" style={[styles.title, tokens.typography.headline, { color: palette.text }]}>{t('field.requests.createTitle')}</Text>
       {!snapshot.online ? <Text accessibilityRole="alert" style={[styles.body, { color: palette.warning }]}>{t('field.requests.onlineRequired')}</Text> : null}
       <Controller control={form.control} name="title" render={({ field, fieldState }) => (
         <View style={styles.field}>
@@ -81,7 +81,7 @@ export function RequestComposer() {
             onChangeText={field.onChange}
             placeholder={t('field.requests.titlePlaceholder')}
             placeholderTextColor={palette.mutedText}
-            style={[styles.input, { borderColor: fieldState.error ? palette.critical : palette.fieldBorder, color: palette.text, minHeight: tokens.size.minimumTouchTarget }]}
+            style={[styles.input, { borderColor: fieldState.error ? palette.critical : palette.fieldBorder, borderRadius: tokens.radius.control, color: palette.text, minHeight: tokens.size.field }]}
             testID="request-title"
             value={field.value}
           />
@@ -97,7 +97,7 @@ export function RequestComposer() {
             onChangeText={field.onChange}
             placeholder={t('field.requests.descriptionPlaceholder')}
             placeholderTextColor={palette.mutedText}
-            style={[styles.input, styles.multiline, { borderColor: fieldState.error ? palette.critical : palette.fieldBorder, color: palette.text }]}
+            style={[styles.input, styles.multiline, { borderColor: fieldState.error ? palette.critical : palette.fieldBorder, borderRadius: tokens.radius.control, color: palette.text }]}
             testID="request-description"
             value={field.value}
           />
@@ -112,12 +112,12 @@ export function RequestComposer() {
               accessibilityState={{ checked: field.value === priority }}
               onPress={() => field.onChange(priority)}
               style={[styles.priority, {
-                backgroundColor: field.value === priority ? palette.action : palette.surface,
-                borderColor: field.value === priority ? palette.action : palette.border,
+                backgroundColor: field.value === priority ? palette.action : palette.fill,
+                borderRadius: tokens.radius.pill,
                 minHeight: tokens.size.minimumTouchTarget,
               }]}
             >
-              <Text style={{ color: field.value === priority ? palette.onAction : palette.text, fontWeight: '800' }}>{t(`field.priority.${priority}`)}</Text>
+              <Text style={{ color: field.value === priority ? palette.onAction : palette.text, fontWeight: '600' }}>{t(`field.priority.${priority}`)}</Text>
             </MotionPressable>
           )} />
         ))}
@@ -138,12 +138,12 @@ export function RequestComposer() {
 
 const styles = StyleSheet.create({
   body: { fontSize: 15, lineHeight: 22, textAlign: 'auto', writingDirection: 'auto' },
-  card: { borderRadius: 24, borderWidth: 1, gap: 12, padding: 16 },
+  card: { gap: 12, padding: 16 },
   field: { gap: 6 },
-  input: { borderRadius: 10, borderWidth: 1, fontSize: 16, paddingHorizontal: 12, textAlign: 'auto', writingDirection: 'auto' },
-  label: { fontSize: 15, fontWeight: '800', textAlign: 'auto', writingDirection: 'auto' },
+  input: { borderWidth: 1, fontSize: 16, paddingHorizontal: 12, textAlign: 'auto', writingDirection: 'auto' },
+  label: { fontSize: 15, fontWeight: '600', textAlign: 'auto', writingDirection: 'auto' },
   multiline: { minHeight: 96, paddingTop: 12, textAlignVertical: 'top' },
   priorities: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  priority: { alignItems: 'center', borderRadius: 24, borderWidth: 1, justifyContent: 'center', paddingHorizontal: 12 },
-  title: { fontSize: 18, fontWeight: '800', textAlign: 'auto', writingDirection: 'auto' },
+  priority: { alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14 },
+  title: { fontWeight: '700', textAlign: 'auto', writingDirection: 'auto' },
 });

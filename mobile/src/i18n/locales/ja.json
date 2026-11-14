@@ -210,7 +210,15 @@
     "otherWork": "その他の作業",
     "backToList": "割り当てられた作業を表示",
     "due": "期限 {{date}}",
-    "overdue": "{{date}} から期限超過"
+    "overdue": "{{date}} から期限超過",
+    "progress": "{{done}} / {{total}}",
+    "summary": {
+      "today": "今日",
+      "overdue": "期限超過",
+      "tileLabel": "{{label}}: {{count}}",
+      "filterHint": "これらの作業だけを表示します。もう一度タップするとすべて表示します。",
+      "clearHint": "フィルターが有効です。タップするとすべての作業を表示します。"
+    }
   },
   "workExecution": {
     "unlock": {

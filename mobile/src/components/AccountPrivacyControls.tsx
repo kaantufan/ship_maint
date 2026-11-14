@@ -69,7 +69,7 @@ export function AccountPrivacyControls({ online, onRequestDeletion }: {
   }
 
   return (
-    <View style={[styles.warning, { borderColor: palette.critical }]} testID="deletion-form">
+    <View style={[styles.warning, { backgroundColor: palette.criticalBg, borderRadius: tokens.radius.control }]} testID="deletion-form">
       <Text accessibilityRole="alert" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.critical }]}>{t('field.more.deletionWarning')}</Text>
       <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.label, { color: palette.text }]}>{t('field.more.currentPassword')}</Text>
       <TextInput
@@ -81,7 +81,7 @@ export function AccountPrivacyControls({ online, onRequestDeletion }: {
         maxLength={1024}
         onChangeText={setCurrentPassword}
         secureTextEntry
-        style={[styles.input, { borderColor: palette.fieldBorder, color: palette.text, minHeight: tokens.size.minimumTouchTarget }]}
+        style={[styles.input, { borderColor: palette.fieldBorder, borderRadius: tokens.radius.control, color: palette.text, minHeight: tokens.size.field }]}
         testID="deletion-current-password"
         textContentType="password"
         value={currentPassword}
@@ -94,7 +94,7 @@ export function AccountPrivacyControls({ online, onRequestDeletion }: {
         maxLength={MAX_REASON_LENGTH}
         multiline
         onChangeText={setReason}
-        style={[styles.input, styles.reason, { borderColor: palette.fieldBorder, color: palette.text }]}
+        style={[styles.input, styles.reason, { borderColor: palette.fieldBorder, borderRadius: tokens.radius.control, color: palette.text }]}
         testID="deletion-reason"
         value={reason}
       />
@@ -114,9 +114,9 @@ export function AccountPrivacyControls({ online, onRequestDeletion }: {
 
 const styles = StyleSheet.create({
   body: { fontSize: 15, lineHeight: 22, textAlign: 'auto', writingDirection: 'auto' },
-  input: { borderRadius: 10, borderWidth: 1, fontSize: 16, paddingHorizontal: 12, paddingVertical: 10, textAlign: 'auto', writingDirection: 'auto' },
-  label: { fontSize: 15, fontWeight: '800', lineHeight: 22, textAlign: 'auto', writingDirection: 'auto' },
+  input: { borderWidth: 1, fontSize: 16, paddingHorizontal: 12, paddingVertical: 10, textAlign: 'auto', writingDirection: 'auto' },
+  label: { fontSize: 15, fontWeight: '600', lineHeight: 22, textAlign: 'auto', writingDirection: 'auto' },
   reason: { minHeight: 88, textAlignVertical: 'top' },
   stack: { gap: 10 },
-  warning: { borderRadius: 10, borderWidth: 1, gap: 10, padding: 12 },
+  warning: { gap: 10, padding: 12 },
 });

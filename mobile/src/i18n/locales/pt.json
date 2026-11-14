@@ -210,7 +210,15 @@
     "otherWork": "Outros trabalhos",
     "backToList": "Mostrar trabalhos atribuídos",
     "due": "Prazo {{date}}",
-    "overdue": "Atrasada desde {{date}}"
+    "overdue": "Atrasada desde {{date}}",
+    "progress": "{{done}} / {{total}}",
+    "summary": {
+      "today": "Hoje",
+      "overdue": "Atrasados",
+      "tileLabel": "{{label}}: {{count}}",
+      "filterHint": "Mostra apenas estes trabalhos. Toque de novo para ver todos.",
+      "clearHint": "O filtro está ativo. Toque para ver todos os trabalhos."
+    }
   },
   "workExecution": {
     "unlock": {

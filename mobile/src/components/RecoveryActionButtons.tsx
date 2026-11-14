@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { AppText as Text } from './AppText';
 import { useTranslation } from 'react-i18next';
 import type {
@@ -12,6 +12,7 @@ import type {
 import { useAppTheme } from '@/design/theme';
 import { recoveryActionTranslationKey } from '@/i18n/fieldLabels';
 import { useMobileRuntime } from '@/runtime/context';
+import { Button } from './Button';
 
 type SyncAttentionItem = Extract<MobileInboxItem, { kind: 'SYNC_ATTENTION' }>;
 
@@ -34,7 +35,7 @@ export function RecoveryActionButtons({ item, onRecovered }: {
   onRecovered?(receipt: MobileSyncRecoveryCommandResponse): void | Promise<void>;
 }) {
   const { t } = useTranslation();
-  const { palette, tokens } = useAppTheme();
+  const { palette } = useAppTheme();
   const { runtime, snapshot } = useMobileRuntime();
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState<MobileSyncRecoveryAction | null>(null);
@@ -79,26 +80,15 @@ export function RecoveryActionButtons({ item, onRecovered }: {
           if (!key) return null;
           const disabled = busy !== null || !snapshot.online;
           return (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityState={{ disabled, busy: busy === action }}
+            <Button
+              busy={busy === action}
               disabled={disabled}
               key={action}
+              label={t(key)}
               onPress={() => void execute(action)}
-              style={[
-                styles.button,
-                {
-                  backgroundColor: action === 'OMIT' ? palette.critical : palette.action,
-                  minHeight: tokens.size.minimumTouchTarget,
-                  opacity: disabled ? 0.55 : 1,
-                },
-              ]}
               testID={`recovery-${item.recordId}-${RECOVERY_ACTION_PRESENTATION_IDS[action]}`}
-            >
-              <Text style={{ color: action === 'OMIT' ? palette.surface : palette.onAction, fontWeight: '800' }}>
-                {t(key)}
-              </Text>
-            </Pressable>
+              variant={action === 'OMIT' ? 'destructive' : 'secondary'}
+            />
           );
         })}
       </View>
@@ -113,6 +103,5 @@ export function RecoveryActionButtons({ item, onRecovered }: {
 
 const styles = StyleSheet.create({
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  button: { alignItems: 'center', borderRadius: 10, justifyContent: 'center', paddingHorizontal: 12 },
   stack: { gap: 8 },
 });

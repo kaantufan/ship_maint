@@ -210,7 +210,15 @@
     "otherWork": "Autres tâches",
     "backToList": "Afficher les tâches attribuées",
     "due": "Échéance {{date}}",
-    "overdue": "En retard depuis {{date}}"
+    "overdue": "En retard depuis {{date}}",
+    "progress": "{{done}} / {{total}}",
+    "summary": {
+      "today": "Aujourd’hui",
+      "overdue": "En retard",
+      "tileLabel": "{{label}}: {{count}}",
+      "filterHint": "Affiche uniquement ces tâches. Touchez à nouveau pour tout afficher.",
+      "clearHint": "Le filtre est actif. Touchez pour afficher toutes les tâches."
+    }
   },
   "workExecution": {
     "unlock": {

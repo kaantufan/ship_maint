@@ -4,11 +4,17 @@ import { AccessibilityInfo, Animated, AppState, StyleSheet, Text } from 'react-n
 import { useUIStore } from '@/store/uiStore';
 
 import {
+  BounceOnActive,
   ContainerTransition,
+  EnterTransition,
   MotionContext,
   MotionPressable,
   MotionProvider,
+  PulseRing,
+  ScaleIn,
+  SelectionPop,
   StateTransition,
+  StepTransition,
   motionDuration,
   useMotion,
 } from '@/components/motion';
@@ -196,4 +202,81 @@ test('provider observes a live reduction before a stale startup response and uns
   readerQuery.mockRestore();
   Object.defineProperty(AppState, 'currentState', appState);
   useUIStore.setState({ motionPreference: preference });
+});
+
+describe('part B motion', () => {
+  const motion = (reduceMotion: boolean, children: React.ReactNode) => (
+    <MotionContext.Provider value={{ reduceMotion, active: true }}>{children}</MotionContext.Provider>
+  );
+
+  test('a selected surface springs from shrunk to rest only when it becomes active, never under Reduce Motion', () => {
+    const spring = jest.spyOn(Animated, 'spring');
+    const tile = (active: boolean, reduce = false) => motion(reduce, <SelectionPop active={active} testID="pop"><Text>Yes</Text></SelectionPop>);
+    const view = render(tile(false));
+    expect(spring).not.toHaveBeenCalled();
+    view.rerender(tile(true));
+    expect(spring).toHaveBeenCalledTimes(1);
+    expect(spring.mock.calls[0]![1]).toMatchObject({ toValue: 1, useNativeDriver: true });
+    view.rerender(tile(true));
+    expect(spring).toHaveBeenCalledTimes(1);
+    spring.mockClear();
+    const reduced = render(tile(false, true));
+    reduced.rerender(tile(true, true));
+    expect(spring).not.toHaveBeenCalled();
+    spring.mockRestore();
+  });
+
+  test('step content eases over the 220ms step duration on a change and is still on first render and under Reduce Motion', () => {
+    const timing = jest.spyOn(Animated, 'timing');
+    const step = (key: string, reduce = false) => motion(reduce, <StepTransition direction={-1} stepKey={key}><Text>Step</Text></StepTransition>);
+    const view = render(step('0'));
+    expect(timing).not.toHaveBeenCalled();
+    view.rerender(step('1'));
+    expect(timing).toHaveBeenCalledTimes(1);
+    expect(timing.mock.calls[0]![1]).toMatchObject({ duration: 220, toValue: 1, useNativeDriver: true });
+    timing.mockClear();
+    const reduced = render(step('0', true));
+    reduced.rerender(step('1', true));
+    expect(timing).not.toHaveBeenCalled();
+    timing.mockRestore();
+  });
+
+  test('check marks scale in with a spring, the success ring pulses once, and both are absent under Reduce Motion', () => {
+    const spring = jest.spyOn(Animated, 'spring');
+    const timing = jest.spyOn(Animated, 'timing');
+    const mark = (reduce: boolean) => motion(reduce, <><ScaleIn><Text>check</Text></ScaleIn><PulseRing style={{ height: 24, width: 24 }} /></>);
+    render(mark(false));
+    expect(spring).toHaveBeenCalledTimes(1);
+    expect(timing).toHaveBeenCalledTimes(1);
+    expect(timing.mock.calls[0]![1]).toMatchObject({ duration: 640, useNativeDriver: true });
+    spring.mockClear();
+    timing.mockClear();
+    render(mark(true));
+    expect(spring).not.toHaveBeenCalled();
+    expect(timing).not.toHaveBeenCalled();
+    spring.mockRestore();
+    timing.mockRestore();
+  });
+
+  test('a tab icon bounces once when it becomes active and stays still under Reduce Motion', () => {
+    const sequence = jest.spyOn(Animated, 'sequence');
+    const icon = (active: boolean, reduce = false) => motion(reduce, <BounceOnActive active={active}><Text>icon</Text></BounceOnActive>);
+    const view = render(icon(false));
+    view.rerender(icon(true));
+    expect(sequence).toHaveBeenCalledTimes(1);
+    sequence.mockClear();
+    const reduced = render(icon(false, true));
+    reduced.rerender(icon(true, true));
+    expect(sequence).not.toHaveBeenCalled();
+    sequence.mockRestore();
+  });
+
+  test('an entrance can be skipped so rows that mount after the list first appeared stay settled', () => {
+    const timing = jest.spyOn(Animated, 'timing');
+    render(motion(false, <EnterTransition delay={80} skip><Text>row</Text></EnterTransition>));
+    expect(timing).not.toHaveBeenCalled();
+    render(motion(false, <EnterTransition delay={80}><Text>row</Text></EnterTransition>));
+    expect(timing.mock.calls[0]![1]).toMatchObject({ delay: 80, duration: 260 });
+    timing.mockRestore();
+  });
 });

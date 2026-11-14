@@ -66,7 +66,7 @@ test('the three fields are 56pt rows of one white borderless group; the title st
   expect(view.getByText('Neryth CMMS')).toHaveProp('accessibilityRole', 'header');
   expect(view.getByText('Neryth CMMS')).toHaveProp('accessibilityLabel', 'Sign in to Neryth');
   expect(view.getByTestId('sign-in-submit')).toBeOnTheScreen();
-  expect(StyleSheet.flatten(view.getByTestId('sign-in-submit').props.style as never).minHeight).toBe(54);
+  expect((StyleSheet.flatten(view.getByTestId('sign-in-submit').props.style as never) as { minHeight?: number }).minHeight).toBe(54);
 });
 
 test('shows a small "remembered" hint only while the remembered workspace is in the field', () => {

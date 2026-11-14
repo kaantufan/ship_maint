@@ -210,7 +210,15 @@
     "otherWork": "أعمال أخرى",
     "backToList": "إظهار الأعمال المسندة",
     "due": "الاستحقاق {{date}}",
-    "overdue": "متأخر منذ {{date}}"
+    "overdue": "متأخر منذ {{date}}",
+    "progress": "{{done}} / {{total}}",
+    "summary": {
+      "today": "اليوم",
+      "overdue": "متأخرة",
+      "tileLabel": "{{label}}: {{count}}",
+      "filterHint": "يعرض هذه الأعمال فقط. اضغط مرة أخرى لعرض الكل.",
+      "clearHint": "المرشح قيد التشغيل. اضغط لعرض كل الأعمال."
+    }
   },
   "workExecution": {
     "unlock": {

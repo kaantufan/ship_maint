@@ -1,23 +1,25 @@
 import { createEvidenceDiagnostics, safeEvidenceMutationError, type EvidenceDiagnosticSink } from '@/evidence/diagnostics';
-import { useEffect, useRef, useState } from 'react';
-import { Ionicons } from '@expo/vector-icons';
-import { Pressable, StyleSheet, type Text as RNText, TextInput, View, useWindowDimensions } from 'react-native';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import { Pressable, StyleSheet, type Text as RNText, View } from 'react-native';
 import { AppText as Text } from './AppText';
 import { useTranslation } from 'react-i18next';
 import { EvidenceCamera } from './EvidenceCamera';
 import { EvidenceSignature } from './EvidenceSignature';
 import { SyncCenter } from './SyncCenter';
 import { ActionDock } from './ActionDock';
+import { AnswerTile } from './AnswerTile';
 import { Button } from './Button';
-import { ContainerTransition } from './motion';
+import { StepTransition } from './motion';
 import { ListRow, ListSection } from './ListSection';
 import { PinnedFrame } from './PinnedFrame';
 import { StatusLabel } from './StatusLabel';
 import { StepProgress } from './StepProgress';
+import { SuccessNotice } from './SuccessNotice';
+import { FieldInput, ToggleRow, WorkTopBar } from './WorkStepParts';
 import { focusAccessibilityTarget } from '@/accessibility/focus';
 import { useAppTheme } from '@/design/theme';
 import { firstRequiredWorkStep, workDetailsComplete, workReadyForReview } from '@/design/workSteps';
-import { resolveResponsiveLayout } from '@/design/responsive';
 import { formatLocalizedDateTime, formatLocalizedFileSize, formatLocalizedNumber } from '@/presentation/localizedFormatters';
 import {
   pauseOrResumeDraft,
@@ -94,6 +96,8 @@ type WorkExecutionRunnerProps = {
   meterUnit?: 'HOURS' | null;
   summary?: { priority: string; dueDate: string | null; description: string | null } | null;
   initiallyOpened?: boolean;
+  // The round close control of the surrounding screen; the step top bar hosts it so it stays beside the title.
+  closeControl?: ReactNode;
   inventoryItems?: readonly {
     id: string;
     name: string;
@@ -132,10 +136,10 @@ function WorkExecutionRunnerSession({
   previousMeterReading = null,
   meterUnit = null,
   summary = null,
+  closeControl,
 }: WorkExecutionRunnerProps) {
   const { t, i18n } = useTranslation();
   const progressTarget = useRef<RNText>(null);
-  const { width, height, fontScale } = useWindowDimensions();
   const { palette, tokens } = useAppTheme();
   const [openedByUser, setOpened] = useState(Boolean(initialDraft) || initiallyOpened);
   const [localDraft, setLocalDraft] = useState<WorkExecutionDraft | null>(initialDraft);
@@ -156,8 +160,8 @@ function WorkExecutionRunnerSession({
   const draftMutationTail = useRef<Promise<void>>(Promise.resolve());
   const queueTransitionLocked = useRef(false);
   const draftRef = useRef<WorkExecutionDraft | null>(initialDraft);
-  const responsive = resolveResponsiveLayout({ width, height, fontScale });
-  const useHorizontalHeader = (width >= 360 && fontScale <= 1.3) || responsive.columns > 1;
+  // +1 moving forward through the steps, -1 going back: the step content slides in from that side.
+  const [travel, setTravel] = useState<1 | -1>(1);
   const denied = role === 'VIEWER' || role === 'REQUESTER';
 
   const updateTextOverlay = (field: string, value: string, mutation: (current: WorkExecutionDraft, now: string) => WorkExecutionDraft) => {
@@ -366,13 +370,14 @@ function WorkExecutionRunnerSession({
   const navigateStep = (next: number) => {
     if (queueTransitionLocked.current || pendingMutations.current > 0 || evidenceBusyCount.current > 0
       || stepRef.current !== step) return;
+    setTravel(next >= step ? 1 : -1);
     stepRef.current = next;
     setStep(next);
   };
 
   if (!cachedWork && !draft) {
   return (
-      <View accessibilityRole="summary" style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]} testID="offline-no-cache">
+      <View accessibilityRole="summary" style={[styles.card, { backgroundColor: palette.surface, borderRadius: tokens.radius.card }]} testID="offline-no-cache">
         <Text maxFontSizeMultiplier={tokens.type.maximumScale} accessibilityRole="header" style={[styles.title, { color: palette.text }]}>{t('states.offlineNoCache.title')}</Text>
         <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>{t('states.offlineNoCache.description')}</Text>
       </View>
@@ -386,8 +391,8 @@ function WorkExecutionRunnerSession({
         accessibilityRole="button"
         onPress={() => setOpened(true)}
         style={({ pressed }) => [styles.card, {
-          backgroundColor: pressed ? palette.border : palette.surface,
-          borderColor: palette.border,
+          backgroundColor: pressed ? palette.surfaceAlt : palette.surface,
+          borderRadius: tokens.radius.card,
           minHeight: tokens.size.minimumOperationalRow,
         }]}
         testID="assigned-work-card"
@@ -405,8 +410,8 @@ function WorkExecutionRunnerSession({
       <PinnedFrame footer={!denied && writeEnabled ? (
         <Button operational variant="primary" busy={saving} label={t('workExecution.actions.start')} onPress={() => { void begin().catch(() => undefined); }} testID="start-work" />
       ) : undefined}>
-        <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]} testID="work-detail">
-          <Text accessibilityRole="header" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.title, { color: palette.text }]}>{visible.title}</Text>
+        <View style={styles.overview} testID="work-detail">
+          <Text accessibilityRole="header" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.heading, tokens.typography.title1, { color: palette.text }]}>{visible.title}</Text>
           <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>{visible.assetName}</Text>
           {summary ? (
             <View style={styles.chips}>
@@ -442,7 +447,8 @@ function WorkExecutionRunnerSession({
   if (denied) {
     return (
       <PinnedFrame>
-        <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]} testID="work-detail">
+        {closeControl ? <WorkTopBar closeControl={closeControl} saved={false} title={visible.title} /> : null}
+        <View style={[styles.card, { backgroundColor: palette.surface, borderRadius: tokens.radius.card }]} testID="work-detail">
           <Text accessibilityRole="header" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.title, { color: palette.text }]}>{visible.title}</Text>
           <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>{visible.assetName}</Text>
           <Text accessibilityRole="alert" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.critical }]} testID="work-mutation-denied">{t(`workExecution.denied.${role}`)}</Text>
@@ -453,7 +459,8 @@ function WorkExecutionRunnerSession({
   if (!writeEnabled) {
     return (
       <PinnedFrame>
-        <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]} testID="work-read-only-detail">
+        {closeControl ? <WorkTopBar closeControl={closeControl} saved={false} title={visible.title} /> : null}
+        <View style={[styles.card, { backgroundColor: palette.surface, borderRadius: tokens.radius.card }]} testID="work-read-only-detail">
           <Text accessibilityRole="header" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.title, { color: palette.text }]}>{visible.title}</Text>
           <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>{visible.assetName}</Text>
           <Text accessibilityLiveRegion="polite" accessibilityRole="alert" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.warning }]}>
@@ -479,7 +486,7 @@ function WorkExecutionRunnerSession({
     ? Math.round((Number(enteredMeter.replace(',', '.')) - previousMeterReading) * 1000) / 1000
     : null;
   if (cameraOpen && presentationActive) {
-    return <PinnedFrame><EvidenceCamera
+    return <PinnedFrame>{closeControl ? <WorkTopBar closeControl={closeControl} saved={false} title={draft.title} /> : null}<EvidenceCamera
       {...(captureOverride ? { captureOverride } : {})}
       onCancel={() => setCameraOpen(false)}
       onPlaintextCleanupFailure={onCaptureCleanupFailure}
@@ -492,7 +499,7 @@ function WorkExecutionRunnerSession({
     /></PinnedFrame>;
   }
   if (signatureOpen && onProtectSignature && presentationActive) {
-    return <PinnedFrame><EvidenceSignature
+    return <PinnedFrame>{closeControl ? <WorkTopBar closeControl={closeControl} saved={false} title={draft.title} /> : null}<EvidenceSignature
       onCancel={() => setSignatureOpen(false)}
       onUseSignature={async (target) => {
         await appendProtectedEvidence(() => onProtectSignature(target));
@@ -523,37 +530,51 @@ function WorkExecutionRunnerSession({
           secondaryTestID="review-back"
         />
       } resetKey="review">
-      <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]} testID="completion-review">
-        <Text maxFontSizeMultiplier={tokens.type.maximumScale} accessibilityRole="header" style={[styles.title, { color: palette.text }]}>{t('workExecution.review.title')}</Text>
-        <Text maxFontSizeMultiplier={tokens.type.maximumScale} accessibilityLiveRegion="polite" style={[styles.body, { color: palette.mutedText }]} ref={progressTarget} testID="guided-progress">{t('workExecution.guided.progress', { current: draft.checklist.length + 3, total: draft.checklist.length + 3 })}</Text>
-        {meter ? (
-          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>{t('workExecution.review.summary', {
-            completed: draft.checklist.filter((item) => item.answer !== null).length,
-            meter: meter.value,
-          })}</Text>
-        ) : draft.checklist.length > 0 ? (
-          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>{t('workExecution.review.checklistSummary', {
-            completed: draft.checklist.filter((item) => item.answer !== null).length,
-          })}</Text>
+      <View style={styles.screen} testID="completion-review">
+        <WorkTopBar
+          closeControl={closeControl}
+          progress={t('workExecution.guided.progress', { current: draft.checklist.length + 3, total: draft.checklist.length + 3 })}
+          progressRef={progressTarget}
+          saved={!saving && !saveFailed}
+          title={draft.title}
+        />
+        <StepProgress current={draft.checklist.length + 4} total={draft.checklist.length + 3} />
+        <Text accessibilityRole="header" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.heading, tokens.typography.title1, { color: palette.text }]}>{t('workExecution.review.title')}</Text>
+        <ListSection testID="review-summary">
+          {[
+            ...(meter ? [<ListRow icon="speedometer-outline" key="summary" testID="review-summary-checks" title={t('workExecution.review.summary', {
+              completed: draft.checklist.filter((item) => item.answer !== null).length,
+              meter: meter.value,
+            })} />] : draft.checklist.length > 0 ? [<ListRow icon="checkmark-done-outline" key="summary" testID="review-summary-checks" title={t('workExecution.review.checklistSummary', {
+              completed: draft.checklist.filter((item) => item.answer !== null).length,
+            })} />] : []),
+            <ListRow icon="time-outline" key="elapsed" testID="review-elapsed-summary" title={t('workExecution.review.elapsedSummary', {
+              hours: Math.floor(elapsedSeconds / 3_600),
+              minutes: Math.floor((elapsedSeconds % 3_600) / 60),
+            })} />,
+            <ListRow icon="camera-outline" key="evidence" testID="review-evidence-summary" title={t('workExecution.review.evidenceSummary', { count: evidenceItems.length })} />,
+          ]}
+        </ListSection>
+        {draft.checklist.length > 0 ? (
+          <ListSection testID="review-answers" title={t('workExecution.guided.checks')}>
+            {draft.checklist.map((item, index) => (
+              <ListRow
+                accessibilityLabel={`${t('workExecution.guided.editAnswers')}: ${item.description}`}
+                disabled={busy || evidenceBusy}
+                icon={item.answer === 'NO' ? 'close-circle-outline' : 'checkmark-circle-outline'}
+                key={item.id}
+                onPress={() => {
+                  if (queueTransitionLocked.current || pendingMutations.current > 0) return;
+                  navigateStep(index);
+                  setReviewing(false);
+                }}
+                testID={`review-edit-${index}`}
+                title={item.description}
+                value={item.answer ? t(`workExecution.checklist.${item.answer}`) : null}
+              />
+            ))}
+          </ListSection>
         ) : null}
-        <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]} testID="review-elapsed-summary">
-          {t('workExecution.review.elapsedSummary', {
-            hours: Math.floor(elapsedSeconds / 3_600),
-            minutes: Math.floor((elapsedSeconds % 3_600) / 60),
-          })}
-        </Text>
-        <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]} testID="review-evidence-summary">
-          {t('workExecution.review.evidenceSummary', { count: evidenceItems.length })}
-        </Text>
-        {draft.checklist.map((item, index) => <View key={item.id} style={[styles.reviewAnswer, { borderColor: palette.border }]}>
-          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.text }]}>{item.description}</Text>
-          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.label, { color: palette.action }]}>{item.answer ? t(`workExecution.checklist.${item.answer}`) : ''}</Text>
-          <Button onError={noop} accessibilityLabel={`${t('workExecution.guided.editAnswers')}: ${item.description}`} disabled={busy || evidenceBusy} label={t('workExecution.guided.editAnswers')} testID={`review-edit-${index}`} onPress={() => {
-            if (queueTransitionLocked.current || pendingMutations.current > 0) return;
-            navigateStep(index);
-            setReviewing(false);
-          }} />
-        </View>)}
         {saveError}
       </View>
       </PinnedFrame>
@@ -576,7 +597,7 @@ function WorkExecutionRunnerSession({
         }}
         primaryTestID="review-completion"
         secondaryDisabled={saving || evidenceBusy || busy}
-        secondaryLabel={step > 0 ? t('workExecution.guided.previous') : undefined}
+        secondaryLabel={step > 0 ? t('actions.back') : undefined}
         onSecondaryPress={step > 0 ? () => navigateStep(step - 1) : undefined}
         secondaryTestID={step > 0 ? 'guided-previous' : undefined}
       /> : <ActionDock
@@ -589,25 +610,26 @@ function WorkExecutionRunnerSession({
         }}
         primaryTestID="guided-continue"
         secondaryDisabled={saving || evidenceBusy || busy}
-        secondaryLabel={step > 0 ? t('workExecution.guided.previous') : undefined}
+        secondaryLabel={step > 0 ? t('actions.back') : undefined}
         onSecondaryPress={step > 0 ? () => navigateStep(step - 1) : undefined}
         secondaryTestID={step > 0 ? 'guided-previous' : undefined}
       />;
 
   return (
     <PinnedFrame footer={footer} resetKey={String(step)}>
-    <ContainerTransition
-      identity={`${visible.companyId}:${visible.principalId}:${visible.authzVersion}:${visible.facilityId}:${visible.localId}`}
-      radius={evidenceStep ? 24 : 16}
-      kind="step"
-      stateKey={`${draft.status}:${step}:${reviewing ? 'review' : 'guided'}`}
-      style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]}
-      testID="work-runner"
-    >
-      <View style={[styles.header, useHorizontalHeader && styles.tabletHeader]}>
-        <View style={styles.grow}>
-          <Text maxFontSizeMultiplier={tokens.type.maximumScale} accessibilityRole="header" style={[styles.title, { color: palette.text }]}>{t('workExecution.guided.title')}</Text>
-          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>{draft.title} · {draft.assetName}</Text>
+    <View style={styles.screen} testID="work-runner">
+      <WorkTopBar
+        closeControl={closeControl}
+        progress={t('workExecution.guided.progress', { current: Math.min(step + 1, questionCount + 2), total: questionCount + 3 })}
+        progressRef={progressTarget}
+        saved={!saving && !saveFailed}
+        title={draft.title}
+      />
+      <StepProgress current={step + 1} total={questionCount + 3} />
+      <StepTransition direction={travel} stepKey={String(step)} style={styles.stepBody}>
+      <View style={styles.tagRow}>
+        <View style={[styles.tag, { backgroundColor: palette.infoBg, borderRadius: tokens.radius.pill }]} testID="guided-stage">
+          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.tagLabel, tokens.typography.footnote, { color: palette.actionPressed }]}>{t(`workExecution.guided.${activeStage}`)}</Text>
         </View>
         <Button
           onError={noop}
@@ -618,127 +640,112 @@ function WorkExecutionRunnerSession({
           variant="tertiary"
         />
       </View>
-      <StepProgress current={step + 1} total={questionCount + 3} />
-      <View style={styles.progressRow}>
-        <Text maxFontSizeMultiplier={tokens.type.maximumScale} accessibilityLiveRegion="polite" style={[styles.body, { color: palette.mutedText }]} ref={progressTarget} testID="guided-progress">
-          {t('workExecution.guided.progress', { current: Math.min(step + 1, questionCount + 2), total: questionCount + 3 })} · {t(`workExecution.guided.${activeStage}`)}
-        </Text>
-      </View>
-      {step < questionCount ? <View style={styles.stack} testID="guided-checks">
+      {step < questionCount ? <View style={styles.stepBody} testID="guided-checks">
         {draft.checklist.map((item, index) => index === step ? (
-          <View key={item.id} style={[styles.row, { borderColor: palette.border, minHeight: tokens.size.minimumOperationalRow }]} testID={`checklist-row-${index}`}>
-            <Text maxFontSizeMultiplier={tokens.type.maximumScale} accessibilityRole="header" style={[styles.question, { color: palette.text }]}>{item.description}</Text>
-            <View style={styles.answerGroup}>
+          <View key={item.id} style={styles.stepBody} testID={`checklist-row-${index}`}>
+            <View style={styles.question}>
+              <Text maxFontSizeMultiplier={tokens.type.maximumScale} accessibilityRole="header" style={[styles.heading, tokens.typography.title1, { color: palette.text }]}>{item.description}</Text>
+              <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[tokens.typography.body, styles.helper, { color: palette.mutedText }]}>
+                {t('workExecution.guided.checksAnswered', { completed: draft.checklist.filter((entry) => entry.answer !== null).length, total: questionCount })}
+              </Text>
+            </View>
+            <View accessibilityRole="radiogroup" style={styles.answerGrid}>
               {(['YES', 'NO'] as const).map((answer) => (
-                <Pressable
+                <AnswerTile
                   accessibilityLabel={t('workExecution.checklist.answerLabel', { item: index + 1, answer: t(`workExecution.checklist.${answer}`) })}
-                  accessibilityRole="radio"
-                  accessibilityState={{ checked: item.answer === answer }}
                   disabled={busy}
                   key={answer}
+                  label={t(`workExecution.checklist.${answer}`)}
                   onPress={() => { void mutateLocalDraft((current, now) => ({
                     ...current,
                     checklist: current.checklist.map((entry, currentIndex) => currentIndex === index ? { ...entry, answer } : entry) as unknown as WorkExecutionDraft['checklist'],
                     updatedAt: now,
                   })).catch(() => undefined); }}
-                  style={[styles.answer, {
-                    backgroundColor: item.answer === answer ? palette.background : palette.surface,
-                    borderColor: item.answer === answer ? palette.focus : palette.border,
-                    borderWidth: item.answer === answer ? tokens.accessibility.focusIndicatorWidth : 1,
-                    minHeight: tokens.size.answer,
-                    minWidth: tokens.size.minimumTouchTarget,
-                  }]}
+                  selected={item.answer === answer}
                   testID={`checklist-${index}-${CHECKLIST_ANSWER_PRESENTATION_IDS[answer]}`}
-                >
-                  <Ionicons accessible={false} importantForAccessibility="no" name={item.answer === answer ? 'checkmark-circle-outline' : 'radio-button-off'} size={24} color={item.answer === answer ? palette.action : palette.mutedText} />
-                  <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={{ color: item.answer === answer ? palette.action : palette.text, fontSize: 16, fontWeight: '800', flexShrink: 1 }}>{t(`workExecution.checklist.${answer}`)}</Text>
-                </Pressable>
+                />
               ))}
             </View>
           </View>
         ) : null)}
       </View> : null}
-      {detailsStep ? <View style={styles.detailStack} testID="guided-details">
-      <Text maxFontSizeMultiplier={tokens.type.maximumScale} accessibilityRole="header" style={[styles.title, { color: palette.text }]}>{t('workExecution.guided.details')}</Text>
-      {!workDetailsComplete(draft) ? <Text maxFontSizeMultiplier={tokens.type.maximumScale} accessibilityLiveRegion="polite" style={[styles.body, { color: palette.mutedText }]}>{t('workExecution.guided.detailsIncomplete')}</Text> : null}
+      {detailsStep ? <View style={styles.stepBody} testID="guided-details">
+      <View style={styles.question}>
+        <Text maxFontSizeMultiplier={tokens.type.maximumScale} accessibilityRole="header" style={[styles.heading, tokens.typography.title1, { color: palette.text }]}>{t('workExecution.guided.details')}</Text>
+        {!workDetailsComplete(draft) ? <Text maxFontSizeMultiplier={tokens.type.maximumScale} accessibilityLiveRegion="polite" style={[tokens.typography.body, styles.helper, { color: palette.mutedText }]}>{t('workExecution.guided.detailsIncomplete')}</Text> : null}
+      </View>
       {meter ? (
-        <>
-          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.label, { color: palette.text }]}>{t('workExecution.meter.label')}</Text>
-          <TextInput
-            accessibilityLabel={t('workExecution.meter.label')}
-            editable={!busy}
-            keyboardType="decimal-pad"
-            onChangeText={(value) => { updateTextOverlay('meter', value, (current, now) => ({
-              ...current,
-              meter: current.meter ? { ...current.meter, value } : null,
-              updatedAt: now,
-            })); }}
-            placeholder={t('workExecution.meter.placeholder')}
-            placeholderTextColor={palette.mutedText}
-            style={[styles.input, { borderColor: palette.fieldBorder, color: palette.text, minHeight: tokens.size.minimumTouchTarget }]}
-            testID="meter-input"
-            value={textOverlays.meter?.value ?? meter.value}
-          />
+        <View style={styles.fieldGroup}>
+          <ListSection title={t('workExecution.meter.label')}>
+            <FieldInput
+              accessibilityLabel={t('workExecution.meter.label')}
+              editable={!busy}
+              icon="speedometer-outline"
+              keyboardType="decimal-pad"
+              onChangeText={(value) => { updateTextOverlay('meter', value, (current, now) => ({
+                ...current,
+                meter: current.meter ? { ...current.meter, value } : null,
+                updatedAt: now,
+              })); }}
+              placeholder={t('workExecution.meter.placeholder')}
+              testID="meter-input"
+              value={textOverlays.meter?.value ?? meter.value}
+            />
+          </ListSection>
           {previousMeterReading !== null ? (
-            <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]} testID="meter-previous">
+            <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.note, tokens.typography.footnote, { color: palette.mutedText }]} testID="meter-previous">
               {t('workExecution.meter.previous', { value: meterText(previousMeterReading) })}
             </Text>
           ) : null}
           {meterDelta !== null ? (
-            <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: meterDelta < 0 ? palette.warning : palette.mutedText }]} testID="meter-delta">
+            <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.note, tokens.typography.footnote, { color: meterDelta < 0 ? palette.warning : palette.mutedText }]} testID="meter-delta">
               {t('workExecution.meter.delta', { value: `${meterDelta < 0 ? '−' : '+'}${meterText(Math.abs(meterDelta))}` })}
             </Text>
           ) : null}
-        </>
+        </View>
       ) : null}
-      <Pressable
-        accessibilityRole="checkbox"
-        accessibilityState={{ checked: draft.captureTimeEntry }}
-        disabled={busy}
-        onPress={() => { void mutateLocalDraft((current, now) => ({
-          ...current,
-          captureTimeEntry: !current.captureTimeEntry,
-          updatedAt: now,
-        })).catch(() => undefined); }}
-        style={[styles.toggleRow, { borderColor: palette.border, minHeight: tokens.size.minimumOperationalRow }]}
-        testID="capture-time-entry"
-      >
-        <View style={[styles.checkbox, {
-          backgroundColor: draft.captureTimeEntry ? palette.action : palette.surface,
-          borderColor: draft.captureTimeEntry ? palette.focus : palette.border,
-          borderWidth: draft.captureTimeEntry ? tokens.accessibility.focusIndicatorWidth : 2,
-        }]} />
-        <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.rowLabel, { color: palette.text }]}>{t('workExecution.time.capture')}</Text>
-      </Pressable>
-      <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.label, { color: palette.text }]}>{t('workExecution.comment.label')}</Text>
-      <TextInput
-        accessibilityLabel={t('workExecution.comment.label')}
-        editable={!busy}
-        maxLength={10_000}
-        multiline
-        onChangeText={(comment) => { updateTextOverlay('comment', comment, (current, now) => ({
-          ...current,
-          comment,
-          updatedAt: now,
-        })); }}
-        placeholder={t('workExecution.comment.placeholder')}
-        placeholderTextColor={palette.mutedText}
-        style={[styles.input, styles.comment, { borderColor: palette.fieldBorder, color: palette.text }]}
-        testID="work-comment"
-        value={textOverlays.comment?.value ?? draft.comment}
-      />
+      <ListSection>
+        <ToggleRow
+          checked={draft.captureTimeEntry}
+          disabled={busy}
+          icon="timer-outline"
+          label={t('workExecution.time.capture')}
+          onPress={() => { void mutateLocalDraft((current, now) => ({
+            ...current,
+            captureTimeEntry: !current.captureTimeEntry,
+            updatedAt: now,
+          })).catch(() => undefined); }}
+          testID="capture-time-entry"
+        />
+      </ListSection>
+      <ListSection title={t('workExecution.comment.label')}>
+        <FieldInput
+          accessibilityLabel={t('workExecution.comment.label')}
+          editable={!busy}
+          icon="chatbubble-ellipses-outline"
+          maxLength={10_000}
+          multiline
+          onChangeText={(comment) => { updateTextOverlay('comment', comment, (current, now) => ({
+            ...current,
+            comment,
+            updatedAt: now,
+          })); }}
+          placeholder={t('workExecution.comment.placeholder')}
+          testID="work-comment"
+          value={textOverlays.comment?.value ?? draft.comment}
+        />
+      </ListSection>
       {inventoryItems.length > 0 ? (
-        <View style={styles.stack} testID="inventory-consumption">
-          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.label, { color: palette.text }]}>{t('workExecution.inventory.label')}</Text>
-          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>{t('workExecution.inventory.description')}</Text>
+        <ListSection footer={t('workExecution.inventory.description')} iconRows testID="inventory-consumption" title={t('workExecution.inventory.label')}>
           {inventoryItems.map((item) => {
             const selected = draft.inventoryConsumptions.find((entry) => entry.inventoryItemId === item.id);
             return (
-              <View key={item.id} style={[styles.inventoryRow, { borderColor: palette.border }]}>
-                <Pressable
-                  accessibilityRole="checkbox"
-                  accessibilityState={{ checked: Boolean(selected) }}
+              <View key={item.id}>
+                <ToggleRow
+                  checked={Boolean(selected)}
                   disabled={busy}
+                  icon="cube-outline"
+                  label={t('workExecution.inventory.item', { name: item.name, stock: item.currentStock, unit: item.unit })}
                   onPress={() => { void mutateLocalDraft((current, now) => {
                     const currentSelection = current.inventoryConsumptions.find((entry) => entry.inventoryItemId === item.id);
                     return {
@@ -749,18 +756,10 @@ function WorkExecutionRunnerSession({
                       updatedAt: now,
                     };
                   }).catch(() => undefined); }}
-                  style={[styles.toggleRow, { minHeight: tokens.size.minimumOperationalRow }]}
                   testID={`inventory-toggle-${item.id}`}
-                >
-                  <View style={[styles.checkbox, {
-                    backgroundColor: selected ? palette.action : palette.surface,
-                    borderColor: selected ? palette.focus : palette.border,
-                    borderWidth: selected ? tokens.accessibility.focusIndicatorWidth : 2,
-                  }]} />
-                  <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.rowLabel, { color: palette.text }]}>{t('workExecution.inventory.item', { name: item.name, stock: item.currentStock, unit: item.unit })}</Text>
-                </Pressable>
+                />
                 {selected ? (
-                  <TextInput
+                  <FieldInput
                     accessibilityLabel={t('workExecution.inventory.quantity', { name: item.name })}
                     editable={!busy}
                     keyboardType="decimal-pad"
@@ -772,8 +771,6 @@ function WorkExecutionRunnerSession({
                       updatedAt: now,
                     })); }}
                     placeholder={t('workExecution.inventory.quantityPlaceholder')}
-                    placeholderTextColor={palette.mutedText}
-                    style={[styles.input, { borderColor: palette.fieldBorder, color: palette.text, minHeight: tokens.size.minimumTouchTarget }]}
                     testID={`inventory-quantity-${item.id}`}
                     value={textOverlays[`quantity:${item.id}`]?.value ?? selected.quantity}
                   />
@@ -781,71 +778,84 @@ function WorkExecutionRunnerSession({
               </View>
             );
           })}
-        </View>
+        </ListSection>
       ) : null}
       </View> : null}
-      {evidenceStep ? <View style={styles.detailStack} testID="guided-evidence">
-      <Text accessibilityRole="header" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.title, { color: palette.text }]}>{t('workExecution.evidence.title')}</Text>
-      <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>{t('workExecution.evidence.count', { count: evidenceItems.length, maximum: MAX_EVIDENCE_ITEMS })}</Text>
-      <Button
-        onError={noop}
-        busy={evidenceBusy}
-        disabled={busy || evidenceItems.length >= MAX_EVIDENCE_ITEMS}
-        icon="camera-outline"
-        label={t('workExecution.camera.add')}
-        onPress={() => setCameraOpen(true)}
-        testID="add-evidence"
-      />
-      {onProtectDocument ? <Button
-        onError={noop}
-        busy={evidenceBusy}
-        disabled={busy || evidenceItems.length >= MAX_EVIDENCE_ITEMS}
-        icon="document-outline"
-        label={t('workExecution.evidence.addDocument')}
-        onPress={() => appendProtectedEvidence(onProtectDocument)}
-        testID="add-document-evidence"
-      /> : null}
-      {onProtectSignature ? <Button
-        onError={noop}
-        busy={evidenceBusy}
-        disabled={busy || evidenceItems.length >= MAX_EVIDENCE_ITEMS}
-        icon="create-outline"
-        label={t('workExecution.evidence.addSignature')}
-        onPress={() => setSignatureOpen(true)}
-        testID="add-signature-evidence"
-      /> : null}
-      {evidenceItems.map((evidence, index) => (
-        <View key={evidence.localId} style={[styles.evidenceRow, { borderColor: palette.border }]} testID={`evidence-item-${index}`}>
-          <Ionicons accessible={false} color={palette.action} name={EVIDENCE_KIND_ICONS[evidence.kind ?? 'PHOTO']} size={24} />
-          <View style={styles.grow}>
-            <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.rowLabel, { color: palette.text }]}>{evidence.displayName ?? t(`workExecution.evidence.kind.${evidence.kind ?? 'PHOTO'}`)}</Text>
-            <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>{t(`workExecution.evidence.kind.${evidence.kind ?? 'PHOTO'}`)}</Text>
-            <Text
-              maxFontSizeMultiplier={tokens.type.maximumScale}
-              style={[styles.body, { color: palette.mutedText }]}
-              testID={`evidence-size-${index}`}
-            >
-              {t('workExecution.evidence.size', {
-                size: formatLocalizedFileSize(
-                  evidence.plaintextByteSize,
-                  i18n.resolvedLanguage ?? i18n.language,
-                ),
-              })}
-            </Text>
-          </View>
-          <Button
-            onError={noop}
-            accessibilityLabel={t('workExecution.evidence.removeNamed', {
-              name: evidence.displayName ?? t(`workExecution.evidence.kind.${evidence.kind ?? 'PHOTO'}`),
-            })}
+      {evidenceStep ? <View style={styles.stepBody} testID="guided-evidence">
+      <View style={styles.question}>
+        <Text accessibilityRole="header" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.heading, tokens.typography.title1, { color: palette.text }]}>{t('workExecution.evidence.title')}</Text>
+        <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[tokens.typography.body, styles.helper, { color: palette.mutedText }]}>{t('workExecution.evidence.count', { count: evidenceItems.length, maximum: MAX_EVIDENCE_ITEMS })}</Text>
+      </View>
+      <ListSection>
+        {[
+          <ListRow
             busy={evidenceBusy}
-            disabled={busy}
-            label={t('workExecution.evidence.remove')}
-            onPress={() => removeProtectedEvidence(evidence.localId)}
-            testID={`remove-evidence-${index}`}
-          />
-        </View>
-      ))}
+            disabled={busy || evidenceItems.length >= MAX_EVIDENCE_ITEMS}
+            icon="camera-outline"
+            key="photo"
+            onPress={() => setCameraOpen(true)}
+            testID="add-evidence"
+            title={t('workExecution.camera.add')}
+          />,
+          ...(onProtectDocument ? [<ListRow
+            busy={evidenceBusy}
+            disabled={busy || evidenceItems.length >= MAX_EVIDENCE_ITEMS}
+            icon="document-outline"
+            key="document"
+            onPress={() => appendProtectedEvidence(onProtectDocument)}
+            testID="add-document-evidence"
+            title={t('workExecution.evidence.addDocument')}
+          />] : []),
+          ...(onProtectSignature ? [<ListRow
+            busy={evidenceBusy}
+            disabled={busy || evidenceItems.length >= MAX_EVIDENCE_ITEMS}
+            icon="create-outline"
+            key="signature"
+            onPress={() => setSignatureOpen(true)}
+            testID="add-signature-evidence"
+            title={t('workExecution.evidence.addSignature')}
+          />] : []),
+        ]}
+      </ListSection>
+      {evidenceItems.length > 0 ? (
+        <ListSection iconRows testID="evidence-list">
+          {evidenceItems.map((evidence, index) => (
+            <View key={evidence.localId} style={styles.evidenceRow} testID={`evidence-item-${index}`}>
+              <View style={[styles.evidenceIcon, { backgroundColor: palette.infoBg }]}>
+                <Ionicons accessible={false} color={palette.action} name={EVIDENCE_KIND_ICONS[evidence.kind ?? 'PHOTO']} size={18} />
+              </View>
+              <View style={styles.grow}>
+                <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[tokens.typography.body, { color: palette.text }]}>{evidence.displayName ?? t(`workExecution.evidence.kind.${evidence.kind ?? 'PHOTO'}`)}</Text>
+                <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[tokens.typography.subhead, { color: palette.mutedText }]}>{t(`workExecution.evidence.kind.${evidence.kind ?? 'PHOTO'}`)}</Text>
+                <Text
+                  maxFontSizeMultiplier={tokens.type.maximumScale}
+                  style={[tokens.typography.subhead, { color: palette.mutedText }]}
+                  testID={`evidence-size-${index}`}
+                >
+                  {t('workExecution.evidence.size', {
+                    size: formatLocalizedFileSize(
+                      evidence.plaintextByteSize,
+                      i18n.resolvedLanguage ?? i18n.language,
+                    ),
+                  })}
+                </Text>
+              </View>
+              <Button
+                onError={noop}
+                accessibilityLabel={t('workExecution.evidence.removeNamed', {
+                  name: evidence.displayName ?? t(`workExecution.evidence.kind.${evidence.kind ?? 'PHOTO'}`),
+                })}
+                busy={evidenceBusy}
+                disabled={busy}
+                label={t('workExecution.evidence.remove')}
+                onPress={() => removeProtectedEvidence(evidence.localId)}
+                testID={`remove-evidence-${index}`}
+                variant="tertiary"
+              />
+            </View>
+          ))}
+        </ListSection>
+      ) : null}
       {evidenceMutationError ? (
         <Text
           accessibilityRole="alert"
@@ -859,47 +869,34 @@ function WorkExecutionRunnerSession({
         </Text>
       ) : null}
       {evidenceItems.length === 0 ? <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>{t('workExecution.guided.evidenceRequired')}</Text> : null}
-      {evidenceItems.length > 0 ? <Text accessibilityLiveRegion="polite" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.success }]} testID="evidence-ready">{t('workExecution.evidence.protected')}</Text> : null}
+      {evidenceItems.length > 0 ? <SuccessNotice message={t('workExecution.evidence.protected')} testID="evidence-ready" /> : null}
       </View> : null}
+      </StepTransition>
       {saveError}
-      {!saving && !saveFailed ? (
-        <View style={styles.savedRow}>
-          <Ionicons accessible={false} color={palette.success} name="checkmark-circle" size={20} />
-          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, styles.savedLabel, { color: palette.success }]} testID="guided-saved">{t('workExecution.guided.savedLocally')}</Text>
-        </View>
-      ) : null}
-    </ContainerTransition>
+    </View>
     </PinnedFrame>
   );
 }
 
 const styles = StyleSheet.create({
-  answer: { alignItems: 'center', alignSelf: 'stretch', flexDirection: 'row', gap: 12, borderRadius: 14, paddingHorizontal: 20, paddingVertical: 14 },
-  answerGroup: { gap: 12, alignSelf: 'stretch' },
-  detailStack: { gap: 16 },
-  progressRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', columnGap: 16, rowGap: 4 },
-  question: { fontSize: 24, lineHeight: 32, fontWeight: '800', textAlign: 'auto', writingDirection: 'auto' },
-  stages: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
-  stage: { flexGrow: 1, borderBottomWidth: 3, paddingVertical: 8 },
-  reviewAnswer: { borderBottomWidth: 1, gap: 8, paddingBottom: 12 },
+  answerGrid: { flexDirection: 'row', gap: 12 },
   body: { fontSize: 16, lineHeight: 24, textAlign: 'auto', writingDirection: 'auto' },
-  card: { borderRadius: 16, borderWidth: 1, gap: 16, padding: 16 },
-  checkbox: { borderRadius: 4, borderWidth: 2, height: 22, width: 22 },
-  comment: { minHeight: 88, paddingTop: 12, textAlignVertical: 'top' },
-  grow: { flex: 1, minWidth: 180 },
-  header: { alignItems: 'stretch', gap: 12 },
-  input: { borderRadius: 10, borderWidth: 1, fontSize: 18, paddingHorizontal: 12, textAlign: 'auto', writingDirection: 'auto' },
-  inventoryRow: { borderBottomWidth: 1, gap: 8, paddingBottom: 8 },
-  evidenceRow: { alignItems: 'center', borderBottomWidth: 1, flexDirection: 'row', flexWrap: 'wrap', gap: 12, paddingBottom: 8 },
-  label: { fontSize: 16, fontWeight: '800', textAlign: 'auto', writingDirection: 'auto' },
-  link: { fontSize: 16, fontWeight: '800', textAlign: 'auto', writingDirection: 'auto' },
-  row: { gap: 16, paddingVertical: 8 },
-  rowLabel: { flex: 1, fontSize: 16, fontWeight: '700', minWidth: 160, textAlign: 'auto', writingDirection: 'auto' },
-  savedLabel: { flexShrink: 1 },
-  savedRow: { alignItems: 'center', flexDirection: 'row', gap: 8 },
+  card: { borderRadius: 16, gap: 16, padding: 16 },
   chips: { alignItems: 'center', flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  stack: { gap: 8 },
-  tabletHeader: { alignItems: 'center', flexDirection: 'row' },
-  title: { fontSize: 20, fontWeight: '800', textAlign: 'auto', writingDirection: 'auto' },
-  toggleRow: { alignItems: 'center', flexDirection: 'row', gap: 12 },
+  evidenceIcon: { alignItems: 'center', borderRadius: 8, height: 32, justifyContent: 'center', width: 32 },
+  evidenceRow: { alignItems: 'center', flexDirection: 'row', gap: 12, minHeight: 60, paddingEnd: 8, paddingStart: 14, paddingVertical: 10 },
+  fieldGroup: { gap: 8 },
+  grow: { flex: 1, minWidth: 0 },
+  heading: { fontWeight: '700', textAlign: 'auto', writingDirection: 'auto' },
+  helper: { textAlign: 'auto', writingDirection: 'auto' },
+  link: { fontSize: 16, fontWeight: '600', textAlign: 'auto', writingDirection: 'auto' },
+  note: { paddingHorizontal: 16, textAlign: 'auto', writingDirection: 'auto' },
+  overview: { gap: 16 },
+  question: { gap: 8, paddingHorizontal: 4 },
+  screen: { gap: 16 },
+  stepBody: { gap: 16 },
+  tag: { alignItems: 'center', flexShrink: 1, height: 28, justifyContent: 'center', paddingHorizontal: 12 },
+  tagLabel: { fontWeight: '600', textAlign: 'auto', writingDirection: 'auto' },
+  tagRow: { alignItems: 'center', flexDirection: 'row', gap: 12, justifyContent: 'space-between' },
+  title: { fontSize: 20, fontWeight: '700', textAlign: 'auto', writingDirection: 'auto' },
 });

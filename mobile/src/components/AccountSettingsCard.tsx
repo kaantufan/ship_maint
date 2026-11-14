@@ -62,21 +62,21 @@ export function AccountSettingsCard() {
     <View style={styles.section} testID="account-settings-card">
       <Text accessibilityRole="header" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.sectionTitle, { color: palette.mutedText }]}>{t('field.more.sections.appearance')}</Text>
       <SettingGroup label={t('accountDetails.settings.language')}>
-        <View accessibilityRole="radiogroup" style={[styles.grid, { backgroundColor: palette.surfaceAlt, borderRadius: tokens.radius.card }]}>
+        <View accessibilityRole="radiogroup" style={[styles.grid, { backgroundColor: palette.surface, borderRadius: tokens.radius.card }]}>
           {SUPPORTED_LOCALES.map((locale, index) => (
             <RadioChoice columns={columns} disabled={localeBusy} divider={index >= columns} key={locale} label={t(`field.locales.${locale}`)} selected={i18n.language.startsWith(locale)} onPress={() => { diagnostic('LOCALE_PRESS'); return setLocale(locale); }} testID={`settings-locale-${locale}`} />
           ))}
         </View>
       </SettingGroup>
       <SettingGroup label={t('accountDetails.settings.theme')}>
-        <View accessibilityRole="radiogroup" style={[styles.grid, { backgroundColor: palette.surfaceAlt, borderRadius: tokens.radius.card }]}>
+        <View accessibilityRole="radiogroup" style={[styles.grid, { backgroundColor: palette.surface, borderRadius: tokens.radius.card }]}>
           {(['system', 'light', 'dark'] as const).map((value, index) => (
             <RadioChoice divider={index > 0} key={value} label={t(`accountDetails.settings.themeOptions.${value}`)} selected={themePreference === value} onPress={() => { diagnostic('THEME_PRESS'); setTheme(value); }} testID={`settings-theme-${value}`} />
           ))}
         </View>
       </SettingGroup>
       <SettingGroup label={t('accountDetails.settings.motion')}>
-        <View accessibilityRole="radiogroup" style={[styles.grid, { backgroundColor: palette.surfaceAlt, borderRadius: tokens.radius.card }]}>
+        <View accessibilityRole="radiogroup" style={[styles.grid, { backgroundColor: palette.surface, borderRadius: tokens.radius.card }]}>
           {(['system', 'reduce'] as const).map((value, index) => (
             <RadioChoice divider={index > 0} key={value} label={t(`accountDetails.settings.motionOptions.${value}`)} selected={motionPreference === value} onPress={() => setMotion(value)} testID={`settings-motion-${value}`} />
           ))}
@@ -112,8 +112,8 @@ function RadioChoice({ label, selected, onPress, testID, disabled = false, colum
       onFocus={() => setFocused(true)}
       onPress={() => void Promise.resolve(onPress()).catch(() => undefined)}
       style={({ pressed }) => [styles.choice, {
-        backgroundColor: pressed ? palette.border : 'transparent',
-        borderColor: focused ? palette.focus : palette.border,
+        backgroundColor: pressed ? palette.surfaceAlt : 'transparent',
+        borderColor: focused ? palette.focus : palette.separator,
         ...(focused
           ? { borderWidth: tokens.accessibility.focusIndicatorWidth }
           : { borderTopWidth: divider ? StyleSheet.hairlineWidth : 0 }),
@@ -135,7 +135,7 @@ const styles = StyleSheet.create({
   footer: { fontSize: 13, lineHeight: 18, paddingHorizontal: 4, textAlign: 'auto', writingDirection: 'auto' },
   grid: { flexDirection: 'row', flexWrap: 'wrap', overflow: 'hidden' },
   group: { gap: 8 },
-  groupLabel: { fontSize: 16, fontWeight: '800', lineHeight: 24, textAlign: 'auto', writingDirection: 'auto' },
+  groupLabel: { fontSize: 16, fontWeight: '600', lineHeight: 24, textAlign: 'auto', writingDirection: 'auto' },
   section: { gap: 12 },
   sectionTitle: { fontSize: 13, fontWeight: '700', lineHeight: 18, paddingHorizontal: 4, textAlign: 'auto', writingDirection: 'auto' },
 });

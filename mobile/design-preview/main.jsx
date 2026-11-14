@@ -9,6 +9,8 @@ import { AssignedWorkList } from '../src/components/AssignedWorkList';
 import { WorkExecutionRunner } from '../src/components/WorkExecutionRunner';
 import { startDraft } from '../src/features/work-execution/types';
 import { MobileSignIn } from '../src/components/MobileSignIn';
+import { WorkHomeHeader } from '../src/components/WorkHome';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { RecordStatus } from '../src/components/RecordStatus';
 import { LocalizedTabLabel, TabSelectionIndicator } from '../src/components/NavigationTab';
 import { MotionProvider, MotionPressable } from '../src/components/motion';
@@ -24,27 +26,45 @@ const label = (palette, children, style) => <Text style={[styles.body, { color: 
 function TaskMeta({ item, palette }) { return <View style={styles.meta}><Text style={[styles.body, { color: palette.mutedText }]}>{item.assetName}</Text><Text style={[styles.body, { color: palette.mutedText }]}>·</Text><Text style={[styles.body, { color: palette.mutedText }]}>{item.checklistItems.length} checks</Text></View>; }
 function TaskRow({ item, selected, onSelect, palette, compact }) { return <MotionPressable accessibilityRole="button" accessibilityState={{ selected }} onPress={() => onSelect(item.localId)} style={[styles.row, compact && styles.compactRow, { backgroundColor: selected ? palette.background : palette.surface, borderColor: selected ? palette.action : palette.border }]}><View style={styles.taskCopy}><Text style={[styles.taskTitle, { color: palette.text }]}>{item.title}</Text><TaskMeta item={item} palette={palette} /></View><Text style={[styles.chevron, { color: palette.action }]}>{selected ? '✓' : '›'}</Text></MotionPressable>; }
 function Question({ item, palette, words, scenario }) { return <View style={[styles.question, { backgroundColor: palette.surface, borderColor: palette.border }]}>{label(palette, `${words.selected} · ${scenario === 'checklist' ? '1 / 3' : 'assigned'}`, styles.eyebrow)}<Text style={[styles.questionTitle, { color: palette.text }]}>{item.checklistItems[0].description}</Text><TaskMeta item={item} palette={palette}/><MotionPressable disabled accessibilityState={{ disabled: true }} style={[styles.primary, { backgroundColor: palette.action, opacity: 0.55 }]}><Text style={{ color: palette.onAction, fontWeight: '800' }}>{words.primary}</Text></MotionPressable><Text style={[styles.body, { color: palette.mutedText }]}>{words.context}</Text></View>; }
+// Synthetic work for the home preview, dated relative to now so the summary tiles always have something to count:
+// one overdue (yesterday), one due later today, one tomorrow. Preview-only; the app computes the same from real due dates.
+const at = (dayOffset, hour) => { const d = new Date(); d.setDate(d.getDate() + dayOffset); d.setHours(hour, 0, 0, 0); return d.toISOString(); };
+const homeItems = [
+  { ...work, dueDate: at(0, 23), priority: 'HIGH' },
+  { ...items[1], dueDate: at(-1, 8), priority: 'CRITICAL' },
+  { ...items[2], dueDate: at(1, 9), priority: 'LOW' },
+];
+// A draft with real progress (2 of 3 checks answered), so the first row shows the bar and "2 / 3" and the runner opens on step 3 of 6.
+const withProgress = (draft) => ({ ...draft, checklist: draft.checklist.map((entry, index) => (index < 2 ? { ...entry, answer: 'YES' } : entry)) });
+
 function NativePreview({ screen }) {
   const { t } = useTranslation();
   const { palette } = useAppTheme();
-  const [selected, setSelected] = useState(screen === 'guided' ? work.localId : null);
-  const [draft, setDraft] = useState(() => screen === 'guided' ? startDraft(work, new Date().toISOString()) : null);
+  const guided = screen === 'guided';
+  const [selected, setSelected] = useState(guided ? work.localId : null);
+  const [draft, setDraft] = useState(() => (guided ? withProgress(startDraft(work, new Date().toISOString())) : null));
   const current = items.find((item) => item.localId === selected) || work;
+  const homeDraft = useMemo(() => withProgress(startDraft(work, new Date().toISOString())), []);
+  const taskMode = screen !== 'signin' && Boolean(selected);
+  const closeControl = <MotionPressable accessibilityLabel={t('workExecution.task.close')} onPress={() => { setSelected(null); setDraft(null); }} style={{ alignItems: 'center', justifyContent: 'center' }} testID="preview-back">
+    <View style={{ alignItems: 'center', backgroundColor: palette.fill, borderRadius: 18, height: 36, justifyContent: 'center', width: 36 }}><Ionicons name="close" size={18} color={palette.neutralText} /></View>
+  </MotionPressable>;
   return <View style={{ flex: 1, height: '100%', backgroundColor: palette.background }}>
-    <AppScaffold showBrand={screen !== 'signin'} showHeading={!selected} titleKey={screen === 'signin' ? 'runtime.signIn.title' : 'screens.myWorkTitle'}
+    <AppScaffold showBrand={screen !== 'signin'} showHeading={screen === 'signin'} titleKey={screen === 'signin' ? 'runtime.signIn.title' : 'screens.myWorkTitle'}
+      presentation={taskMode ? 'task' : 'tab'}
       subtitleKey={screen === 'signin' ? 'runtime.signIn.description' : 'screens.myWorkSubtitle'}
-      operationalContext={screen === 'signin' ? undefined : { facilityName: 'Merkez Tesis', identityName: 'Örnek Kullanıcı', connection: 'online', lastSuccessfulSync: null, saveState: null, recordState: draft?.status ?? null }}>
+      operationalContext={screen === 'signin' ? undefined : { facilityName: 'Merkez Tesis', identityName: 'Örnek Kullanıcı', connection: 'online', lastSuccessfulSync: new Date().toISOString(), saveState: null, recordState: null }}>
       <Text accessibilityRole="alert" style={{ color: palette.warning, fontSize: 14 }}>{t('workExecution.preview.disclaimer')}</Text>
       {screen === 'signin' ? <MobileSignIn /> : !selected
-        ? <AssignedWorkList showSelectionHint={false} workItems={items} selectedWorkLocalId={null} onSelect={(id) => { setSelected(id); setDraft(null); }} />
-        : <>
-          <MotionPressable onPress={() => { setSelected(null); setDraft(null); }} testID="preview-back"><Text style={{ color: palette.action, fontSize: 16 }}>{t('assignedWorkList.backToList')}</Text></MotionPressable>
-          <WorkExecutionRunner initiallyOpened cachedWork={current} initialDraft={draft} role="TECHNICIAN"
-            onDraftChange={setDraft} onDiscardEvidence={async () => undefined}
-            onCaptureCleanupFailure={async () => { throw new Error('NATIVE_DEVICE_REQUIRED'); }}
-            onProtectPhoto={async () => { throw new Error('NATIVE_DEVICE_REQUIRED'); }}
-            onQueue={async () => { throw new Error('PRESENTATION_ONLY_NO_SUBMIT'); }} />
-        </>}
+        ? <>
+          <WorkHomeHeader />
+          <AssignedWorkList showSelectionHint={false} workItems={homeItems} selectedWorkLocalId={work.localId} selectedDraft={homeDraft} onSelect={(id) => { setSelected(id); setDraft(id === work.localId ? homeDraft : null); }} />
+        </>
+        : <WorkExecutionRunner initiallyOpened cachedWork={current} initialDraft={draft} role="TECHNICIAN" closeControl={closeControl}
+          onDraftChange={setDraft} onDiscardEvidence={async () => undefined}
+          onCaptureCleanupFailure={async () => { throw new Error('NATIVE_DEVICE_REQUIRED'); }}
+          onProtectPhoto={async () => { throw new Error('NATIVE_DEVICE_REQUIRED'); }}
+          onQueue={async () => { throw new Error('PRESENTATION_ONLY_NO_SUBMIT'); }} />}
     </AppScaffold>
   </View>;
 }

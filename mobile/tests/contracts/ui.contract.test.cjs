@@ -128,7 +128,9 @@ test('defines the type scale, radii and elevation of the system', () => {
 
 test('shared components use the 600/700 weights and read tokens instead of hex literals', () => {
   const shared = ['Button', 'FieldRecordCard', 'ListSection', 'SegmentedControl', 'StatusLabel', 'OperationalContext', 'AppScaffold',
-    'AccessibleStateMessage', 'SuccessNotice', 'Skeleton', 'StartupView', 'MobileSignIn', 'NavigationTab', 'AssignedWorkList'];
+    'AccessibleStateMessage', 'SuccessNotice', 'Skeleton', 'StartupView', 'MobileSignIn', 'NavigationTab', 'AssignedWorkList',
+    // Part B: the work home and step surfaces follow the same discipline.
+    'WorkHome', 'StepProgress', 'AnswerTile', 'WorkStepParts', 'WorkExecutionRunner', 'ProductionMyWork', 'ActionDock', 'motion/index'];
   for (const name of shared) {
     const source = fs.readFileSync(path.join(mobileRoot, `src/components/${name}.tsx`), 'utf8');
     assert.doesNotMatch(source, /fontWeight:\s*'[89]00'/, `${name} still uses a heavy weight`);

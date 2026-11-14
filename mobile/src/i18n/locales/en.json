@@ -210,7 +210,15 @@
     "otherWork": "Other work",
     "backToList": "Show assigned work",
     "due": "Due {{date}}",
-    "overdue": "Overdue since {{date}}"
+    "overdue": "Overdue since {{date}}",
+    "progress": "{{done}} / {{total}}",
+    "summary": {
+      "today": "Today",
+      "overdue": "Overdue",
+      "tileLabel": "{{label}}: {{count}}",
+      "filterHint": "Shows only these items. Tap again to show all.",
+      "clearHint": "Filter is on. Tap to show all work."
+    }
   },
   "workExecution": {
     "unlock": {

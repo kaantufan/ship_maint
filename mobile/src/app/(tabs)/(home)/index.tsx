@@ -7,6 +7,7 @@ import { Button } from '@/components/Button';
 import { ProductionMyWork } from '@/components/ProductionMyWork';
 import { useRuntimeAppBar } from '@/components/RuntimeScaffold';
 import { SegmentedControl } from '@/components/SegmentedControl';
+import { WorkHomeHeader } from '@/components/WorkHome';
 import { ListDetailLayout, useIsListDetail, useListSelection } from '@/components/ListDetailLayout';
 import { FacilityWorkList, RequestDetail, RequestList, WorkOrderDetail } from '@/components/WorkBoard';
 import { isDevelopmentPreviewEnabled, useMobileRuntime } from '@/runtime/context';
@@ -73,6 +74,7 @@ export default function MyWorkRoute() {
       titleKey="screens.myWorkTitle"
       subtitleKey="screens.myWorkSubtitle"
     >
+      {!developmentPreview && !taskMode && !workOpen ? <WorkHomeHeader /> : null}
       {segmented && !taskMode ? <SegmentedControl<WorkSegment> onChange={setSegment} segments={segments} testID="work-segments" value={active} /> : null}
       {/* Always mounted: unmounting would drop the runner's in-flight edits and evidence lock. */}
       <View style={[segmented && active !== 'assigned' && styles.hidden, (taskMode || workOpen) && styles.fill]}>

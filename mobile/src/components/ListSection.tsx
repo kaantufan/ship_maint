@@ -12,8 +12,10 @@ type IconName = ComponentProps<typeof Ionicons>['name'];
 const ROW_INSET = 14;
 const ROW_ICON_INSET = 58;
 
-export function ListSection({ title, footer, testID, bare = false, radioGroup, children }: {
+export function ListSection({ title, footer, testID, bare = false, radioGroup, iconRows = false, children }: {
   title?: string;
+  // Custom rows that lead with an icon tile (and so have no `icon` prop to read) start their hairline at the text column too.
+  iconRows?: boolean;
   footer?: string;
   testID?: string;
   // Title and footer around content that brings its own surface (a card), instead of the grouped row surface.
@@ -45,7 +47,7 @@ export function ListSection({ title, footer, testID, bare = false, radioGroup, c
           {rows.map((row, index) => (
             <View key={index}>
               {/* Inset hairline: it starts at the text column, so it clears the row's icon tile when there is one. */}
-              {index > 0 ? <View style={[styles.separator, { backgroundColor: palette.separator, marginStart: isValidElement<{ icon?: IconName }>(row) && row.props.icon ? ROW_ICON_INSET : ROW_INSET }]} /> : null}
+              {index > 0 ? <View style={[styles.separator, { backgroundColor: palette.separator, marginStart: iconRows || (isValidElement<{ icon?: IconName }>(row) && row.props.icon) ? ROW_ICON_INSET : ROW_INSET }]} /> : null}
               {row}
             </View>
           ))}
@@ -71,8 +73,12 @@ export function ListRow({
   disabled = false,
   disabledReason,
   trailing,
+  busy = false,
+  accessibilityLabel,
   testID,
 }: {
+  // Overrides the name read from the row text (e.g. "Edit answers: <question>" on a row that shows the answer).
+  accessibilityLabel?: string;
   title: string;
   subtitle?: string | null;
   value?: string | null;
@@ -83,6 +89,8 @@ export function ListRow({
   disabled?: boolean;
   disabledReason?: string;
   trailing?: ReactNode;
+  // An action in flight: announced as busy and not pressable again until it settles.
+  busy?: boolean;
   testID: string;
 }) {
   const { palette, tokens } = useAppTheme();
@@ -114,8 +122,10 @@ export function ListRow({
   const style = { minHeight: tokens.size.minimumOperationalRow };
   return onPress || radio ? (
     <MotionPressable
+      {...(accessibilityLabel ? { accessibilityLabel } : {})}
       accessibilityRole={role}
-      accessibilityState={radio ? { checked: selected, disabled } : { disabled }}
+      accessibilityState={radio ? { checked: selected, disabled } : { disabled, busy }}
+      busy={busy}
       disabled={disabled}
       onBlur={() => setFocused(false)}
       onFocus={() => setFocused(true)}

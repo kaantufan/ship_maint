@@ -51,7 +51,7 @@ export function SyncCenter({
   onRecovered?(receipt: DurableSyncRecoveryReceipt['response']): void | Promise<void>;
 }) {
   const { t, i18n } = useTranslation();
-  const { palette, tokens } = useAppTheme();
+  const { palette, tokens, elevation } = useAppTheme();
   const [filter, setFilter] = useState<SyncFilter>('ALL');
   const locale = i18n.resolvedLanguage ?? i18n.language;
   const presentInstant = (value: string) => {
@@ -74,7 +74,7 @@ export function SyncCenter({
         <View
           accessibilityRole="summary"
           key={item.recordId}
-          style={[styles.item, { borderColor: palette.border }]}
+          style={[styles.item, { backgroundColor: palette.surfaceAlt, borderRadius: tokens.radius.control }]}
           testID={`sync-attention-${item.recordId}`}
         >
           <StatusLabel
@@ -100,8 +100,8 @@ export function SyncCenter({
     </View>
   ) : null;
   return (
-    <View accessibilityRole="summary" style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]} testID="sync-center">
-      <Text accessibilityRole="header" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.title, { color: palette.text }]}>
+    <View accessibilityRole="summary" style={[styles.card, elevation.card, { borderRadius: tokens.radius.card }]} testID="sync-center">
+      <Text accessibilityRole="header" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.title, tokens.typography.headline, { color: palette.text }]}>
         {t('workExecution.sync.title')}
       </Text>
       {state ? <RecordStatus state={state} testID={`receipt-${receiptPresentation(state).id}`} /> : null}
@@ -116,14 +116,13 @@ export function SyncCenter({
                 key={candidate}
                 onPress={() => setFilter(candidate)}
                 style={[styles.filter, {
-                  backgroundColor: selected ? palette.action : palette.surface,
-                  borderColor: selected ? palette.focus : palette.border,
-                  borderWidth: selected ? tokens.accessibility.focusIndicatorWidth : 1,
+                  backgroundColor: selected ? palette.action : palette.fill,
+                  borderRadius: tokens.radius.pill,
                   minHeight: tokens.size.minimumTouchTarget,
                 }]}
                 testID={`sync-filter-${filterPresentationId(candidate)}`}
               >
-                <Text style={{ color: selected ? palette.onAction : palette.text, fontWeight: '800' }}>
+                <Text style={{ color: selected ? palette.onAction : palette.text, fontWeight: '600' }}>
                   {t(`workExecution.sync.filters.${candidate}`)}
                 </Text>
               </Pressable>
@@ -144,7 +143,7 @@ export function SyncCenter({
               <View
                 accessibilityRole="summary"
                 key={record.receiptHash}
-                style={[styles.item, { borderColor: palette.border }]}
+                style={[styles.item, { backgroundColor: palette.surfaceAlt, borderRadius: tokens.radius.control }]}
                 testID={`sync-receipt-${record.receiptHash}`}
               >
                 <StatusLabel
@@ -189,10 +188,10 @@ export function SyncCenter({
 
 const styles = StyleSheet.create({
   body: { fontSize: 16, lineHeight: 24, textAlign: 'auto', writingDirection: 'auto' },
-  card: { borderRadius: 16, borderWidth: 1, gap: 12, padding: 16 },
-  filter: { alignItems: 'center', borderRadius: 10, justifyContent: 'center', paddingHorizontal: 12 },
+  card: { gap: 12, padding: 16 },
+  filter: { alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14 },
   filters: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  item: { borderRadius: 12, borderWidth: 1, gap: 10, padding: 12 },
+  item: { gap: 10, padding: 12 },
   stack: { gap: 10 },
-  title: { fontSize: 18, fontWeight: '800', textAlign: 'auto', writingDirection: 'auto' },
+  title: { fontWeight: '700', textAlign: 'auto', writingDirection: 'auto' },
 });

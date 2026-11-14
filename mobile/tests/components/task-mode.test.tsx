@@ -32,7 +32,7 @@ const draft = {
 let mockDraft: typeof draft | null = draft;
 let mockSelected: string | null = work.localId;
 let mockRunnerMounts = 0;
-let mockRunnerProps: { onEvidenceBusyChange?(busy: boolean): void } = {};
+let mockRunnerProps: { onEvidenceBusyChange?(busy: boolean): void; closeControl?: unknown } = {};
 
 const mockRuntime = {
   selectWork: jest.fn(async () => undefined),
@@ -72,7 +72,10 @@ jest.mock('@/components/WorkExecutionRunner', () => {
     WorkExecutionRunner: (props: typeof mockRunnerProps) => {
       mockRunnerProps = props;
       React.useEffect(() => { mockRunnerMounts += 1; }, []);
-      return React.createElement(Native.Text, { testID: 'work-runner' }, 'runner');
+      // The real runner hosts the close control in its top bar while a draft is being executed.
+      return React.createElement(Native.View, null,
+        props.closeControl as React.ReactNode,
+        React.createElement(Native.Text, { testID: 'work-runner' }, 'runner'));
     },
   };
 });

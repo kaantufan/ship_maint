@@ -210,7 +210,15 @@
     "otherWork": "다른 작업",
     "backToList": "배정된 작업 보기",
     "due": "기한 {{date}}",
-    "overdue": "{{date}}부터 기한 초과"
+    "overdue": "{{date}}부터 기한 초과",
+    "progress": "{{done}} / {{total}}",
+    "summary": {
+      "today": "오늘",
+      "overdue": "기한 초과",
+      "tileLabel": "{{label}}: {{count}}",
+      "filterHint": "이 작업만 표시합니다. 다시 탭하면 모두 표시합니다.",
+      "clearHint": "필터가 켜져 있습니다. 탭하면 모든 작업을 표시합니다."
+    }
   },
   "workExecution": {
     "unlock": {

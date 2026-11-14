@@ -210,7 +210,15 @@
     "otherWork": "Weitere Aufträge",
     "backToList": "Zugewiesene Aufträge anzeigen",
     "due": "Fällig {{date}}",
-    "overdue": "Überfällig seit {{date}}"
+    "overdue": "Überfällig seit {{date}}",
+    "progress": "{{done}} / {{total}}",
+    "summary": {
+      "today": "Heute",
+      "overdue": "Überfällig",
+      "tileLabel": "{{label}}: {{count}}",
+      "filterHint": "Zeigt nur diese Aufträge. Erneut tippen, um alle zu zeigen.",
+      "clearHint": "Filter ist aktiv. Tippen, um alle Aufträge zu zeigen."
+    }
   },
   "workExecution": {
     "unlock": {

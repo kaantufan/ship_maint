@@ -41,7 +41,7 @@ function QueryState({ online, pending, error, empty, retry }: {
 // mode 'review' is the reviewer's pinned layout (approve primary, correction secondary); logic is shared.
 export function WorkOrderDetail({ workOrderId, mode = 'work' }: { workOrderId: string; mode?: 'work' | 'review' }) {
   const { t, i18n } = useTranslation();
-  const { palette } = useAppTheme();
+  const { palette, tokens } = useAppTheme();
   const { runtime, snapshot } = useMobileRuntime();
   const queryClient = useQueryClient();
   const detail = useWorkDetail(workOrderId);
@@ -205,7 +205,7 @@ export function WorkOrderDetail({ workOrderId, mode = 'work' }: { workOrderId: s
               onChangeText={setReviewComment}
               placeholder={t('field.work.reviewCommentPlaceholder')}
               placeholderTextColor={palette.mutedText}
-              style={[styles.input, { borderColor: palette.fieldBorder, color: palette.text }]}
+              style={[styles.input, { borderColor: palette.fieldBorder, borderRadius: tokens.radius.control, color: palette.text }]}
               testID="work-review-comment"
               value={reviewComment}
             />
@@ -259,7 +259,7 @@ export function WorkOrderDetail({ workOrderId, mode = 'work' }: { workOrderId: s
             onChangeText={setReviewComment}
             placeholder={t('field.work.reviewCommentPlaceholder')}
             placeholderTextColor={palette.mutedText}
-            style={[styles.input, { borderColor: palette.fieldBorder, color: palette.text }]}
+            style={[styles.input, { borderColor: palette.fieldBorder, borderRadius: tokens.radius.control, color: palette.text }]}
             testID="work-review-comment"
             value={reviewComment}
           />
@@ -451,10 +451,10 @@ const styles = StyleSheet.create({
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chips: { alignItems: 'center', flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   footer: { gap: 8 },
-  input: { borderRadius: 10, borderWidth: 1, fontSize: 16, minHeight: 96, padding: 12, textAlign: 'auto', textAlignVertical: 'top', writingDirection: 'auto' },
-  label: { fontSize: 15, fontWeight: '800', textAlign: 'auto', writingDirection: 'auto' },
+  input: { borderWidth: 1, fontSize: 16, minHeight: 96, padding: 12, textAlign: 'auto', textAlignVertical: 'top', writingDirection: 'auto' },
+  label: { fontSize: 15, fontWeight: '600', textAlign: 'auto', writingDirection: 'auto' },
   meta: { fontSize: 15, lineHeight: 22, textAlign: 'auto', writingDirection: 'auto' },
   review: { gap: 8 },
-  reviewTitle: { fontSize: 24, fontWeight: '800', lineHeight: 30, textAlign: 'auto', writingDirection: 'auto' },
+  reviewTitle: { fontSize: 24, fontWeight: '700', lineHeight: 30, textAlign: 'auto', writingDirection: 'auto' },
   stack: { gap: 12 },
 });
