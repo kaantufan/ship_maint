@@ -51,3 +51,19 @@ Accepted, not changed: a per-user general budget means N verified accounts get N
 ## 5. Still open in the register (abuse-related)
 
 AUTHN-05 tenant MFA, AUTHN-07 API-key expiry, AUTHN-16 sign-up pre-hijack, AUTHN-17 password policy, TEN-06 RLS, INF-02 container hardening, APP-02 PDF sandbox, APP-08 BullBoard mount, INT-19 API-key limiter per process, DEP-01 base images. AUTHN-10 and AUTHN-13 are closed by section 3 once it is deployed.
+
+## 6. Mobile store readiness (PR #31) — deployed 2026-11-14 21:25–21:36Z as `4d51818a9652f72e803f7a99c7590473684cf301`
+
+One stage, no migration, exit 0, no rollback; backup `predeploy_20261114_212533` acknowledged by the owner Mac; rollback images `neryth-rollback-*:8a39ec65dbc0`.
+
+Contents: owner-approved iOS-native mobile redesign and new app icon; App Store compliance fixes (privacy manifest DiskSpace reason, camera text incl. QR, iPhone-only 1.0, iOS build 3, Android versionCode 2); operator notice for mobile deletion requests; Privacy Notice "Mobile app" section, account-deletion pages (EN/TR), Terms sentence; accepted legal version `2026-11-14` in backend and web client.
+
+Push notifications configured the same day: APNs auth key (key id `PSZ94PW8C2`, team `6KXLKKSVSH`, Sandbox & Production) and Firebase project `neryth-cmms` (Analytics and Gemini off). `.env` gained `MOBILE_PUSH_ENABLED=true` and the `MOBILE_PUSH_APNS_*` / `MOBILE_PUSH_FCM_*` variables. Verified from inside the production backend container after the deploy: APNs answers `400 BadDeviceToken` for a dummy device token (credential and topic accepted), FCM issues an OAuth token and answers `400 INVALID_ARGUMENT` for a dummy token with `validate_only`. Not verified: a notification arriving on a real phone.
+
+**Incident (operator error, 20:16–21:23Z).** The two PEM values were first written to `.env` unquoted. `deploy.sh` and Compose read them correctly, but scripts that `source` the file failed at the space in `-----BEGIN PRIVATE KEY-----` (`PRIVATE: command not found`): the monitor's local-PITR check, `wal-archive.sh` and the owner-Mac pull exited 127 and the monitor reported `DATA_PROTECTION_DEGRADED`. The application was not affected and no backup set was due in that window. Fix: single-quote both values (`.env.bak-20261114T212313Z-quote-push-keys` holds the previous file). Verified with bash `source`, the deploy loader and `docker compose config`; monitor back to "All checks passed", Mac pull exit 0. Rule: any `.env` value containing spaces must be single-quoted, and after every `.env` edit run `bash -c 'set -a; . ./.env'` in addition to the deploy loader check.
+
+Verified live after the deploy: health; `register/config` open/free; `/en/account-deletion/` and `/tr/hesap-silme/` 200 and in the sitemap; Privacy Notice shows the mobile section; mobile pages link `neryth-cmms-1.0.0-2.apk` (SHA-256 `0c71a7d2…a7f4`, served 200 with the right length), no iPad wording; `/ws` handshake 200; zero error-level lines in backend and worker; monitor green. Landing Playwright suite 156/156 locally and green in CI.
+
+Mobile binaries: Android `neryth-cmms-1.0.0-2.apk` (same signing certificate as build 1, Firebase config embedded) published on the host; iOS `1.0.0 (3)` uploaded to App Store Connect (app id 6834878813), export compliance answered by the owner (standard algorithms; not distributed in France), status "Ready to Submit".
+
+Not verified / open: a signed-in walk through the redesigned screens on a device; a real deletion-request notice e-mail; a sign-up recording legal version 2026-11-14; TestFlight tester groups (external testing needs a demo account and Beta App Review); App Privacy answers, screenshots and review notes for an App Store submission; host reboot still pending.
