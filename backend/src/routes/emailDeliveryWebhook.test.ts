@@ -254,7 +254,7 @@ describe('email delivery webhook route', () => {
         const exactMount = indexSource.indexOf('mountEmailDeliveryWebhook(app);');
         const helmet = indexSource.indexOf('app.use(helmet({');
         const cors = indexSource.indexOf('app.use(cors(corsOptions))');
-        const globalParser = indexSource.indexOf("app.use(express.json({ limit: '10mb' }))");
+        const globalParser = indexSource.indexOf('app.use(express.json({ limit: JSON_BODY_LIMIT }))');
         expect(exactMount).toBeGreaterThan(0);
         expect(indexSource.match(/mountEmailDeliveryWebhook\(app\);/g)).toHaveLength(1);
         expect(exactMount).toBeGreaterThan(helmet);

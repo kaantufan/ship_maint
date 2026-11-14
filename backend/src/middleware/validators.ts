@@ -27,6 +27,32 @@ export const validateOptionalString = (field: string, maxLength = 255) => {
         .withMessage(`${field} must be at most ${maxLength} characters`);
 };
 
+/**
+ * documentUrl values are rendered as links, so only absolute http(s) URLs are stored
+ * (null/empty clears the field). Rejects javascript:, data: and other schemes.
+ * The certificate form still submits a scheme-less `uploads/<file name>` reference;
+ * that stays accepted (no colon, so it can never parse as a URL scheme).
+ */
+export const validateDocumentUrl = (maxLength: number) => {
+    return body('documentUrl')
+        .optional({ nullable: true })
+        .isString()
+        .withMessage('documentUrl must be a string')
+        .bail()
+        .trim()
+        .isLength({ max: maxLength })
+        .withMessage(`documentUrl must be at most ${maxLength} characters`)
+        .bail()
+        .custom(
+            (value: string) =>
+                value === '' ||
+                (/^https?:\/\//i.test(value) && URL.canParse(value)) ||
+                // eslint-disable-next-line no-control-regex
+                /^uploads\/[^:\\\u0000-\u001f]+$/.test(value),
+        )
+        .withMessage('documentUrl must be an http or https URL');
+};
+
 export const validatePositiveInt = (field: string) => {
     return body(field)
         .optional({ values: 'falsy' })
@@ -752,7 +778,7 @@ export const validateCertificateCreate = [
         .withMessage('nextEndorsement must be a valid date'),
     validateOptionalString('notes', 2000),
     validateUUID('facilityId', 'body'),
-    validateOptionalString('documentUrl', 1000),
+    validateDocumentUrl(1000),
 ];
 
 // Certificate update validations
@@ -789,9 +815,5 @@ export const validateCertificateUpdate = [
         .optional({ values: 'falsy' })
         .isUUID()
         .withMessage('facilityId must be a valid UUID'),
-    body('documentUrl')
-        .optional({ nullable: true })
-        .isString()
-        .isLength({ max: 1000 })
-        .withMessage('documentUrl must be at most 1000 characters'),
+    validateDocumentUrl(1000),
 ];

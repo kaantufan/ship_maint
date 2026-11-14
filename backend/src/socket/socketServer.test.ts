@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { UserRole } from '@prisma/client';
+import { Server as SocketIOServerMock } from 'socket.io';
 import type { SocketAuthData } from './middleware/socketAuth';
 import type { CommentWithUser } from '../services/workOrderCommentService';
 
@@ -160,6 +161,10 @@ async function authenticateAndConnect(socket: ReturnType<typeof createSocket>, u
     await connectionHandler(socket);
 }
 
+const originPolicy = vi.fn((origin: string | undefined, callback: (err: Error | null, allow?: boolean) => void) => {
+    callback(null, !origin || origin === 'https://app.neryth.com');
+});
+
 describe('disconnectPersonnelSockets', () => {
     beforeEach(() => {
         vi.clearAllMocks();
@@ -189,7 +194,38 @@ describe('disconnectPersonnelSockets', () => {
             type: 'user',
             exp: Math.ceil((Date.now() + 60_000) / 1_000),
         });
-        initSocketServer({} as any);
+        initSocketServer({} as any, originPolicy);
+    });
+
+    it('restricts the engine CORS origin to the shared HTTP policy instead of a wildcard', () => {
+        const options = vi.mocked(SocketIOServerMock).mock.calls.at(-1)![1] as any;
+        expect(options.cors.origin).toBe(originPolicy);
+        expect(options.cors.origin).not.toBe('*');
+        expect(options.cors.credentials).toBe(true);
+    });
+
+    it.each([
+        ['an allowed browser origin', 'https://app.neryth.com', true],
+        ['a foreign browser origin', 'https://evil.example', false],
+        ['a non-browser client without an Origin header', undefined, true],
+    ])('enforces the origin policy on every transport for %s', (_label, origin, expected) => {
+        const options = vi.mocked(SocketIOServerMock).mock.calls.at(-1)![1] as any;
+        const callback = vi.fn();
+        options.allowRequest({ headers: origin ? { origin } : {} }, callback);
+        expect(callback).toHaveBeenCalledWith(null, expected);
+    });
+
+    it('does not accept the access token from the URL query string', async () => {
+        const socket = createSocket('socket-query-token');
+        socket.handshake = { auth: {}, query: { token: 'leaked-in-url-logs' } } as any;
+        const next = vi.fn();
+
+        await socketMocks.io.use.mock.calls[0][0](socket, next);
+
+        expect(next).toHaveBeenCalledWith(expect.objectContaining({
+            message: 'Authentication error: No token provided',
+        }));
+        expect(socketMocks.preverifySocketToken).not.toHaveBeenCalled();
     });
 
     it('makes comment realtime discriminants mutually exclusive at compile time', () => {

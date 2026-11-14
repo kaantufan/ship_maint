@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import logger from '../config/logger';
+import { buildErrorResponse } from '../utils/errors';
 import {
     MOBILE_MAX_JSON_DEPTH,
     inspectMobileJsonStructure,
@@ -54,11 +55,6 @@ const SQL_INJECTION_PATTERNS: RegExp[] = [
     /'\s*(OR|AND)\s+(?:(?:'\d*'?|\d+'?)\s*)?=/gi, // ' OR '1'='1
     /;\s*(DROP|DELETE|INSERT|UPDATE|ALTER|CREATE|EXEC)\b/gi,
 ];
-
-/**
- * Path traversal patterns — prevent directory traversal in string inputs.
- */
-const PATH_TRAVERSAL_PATTERN = /(\.\.[/\\])+/g;
 
 /**
  * NoSQL injection markers — prevent object injection via $-prefixed keys.
@@ -116,7 +112,19 @@ function hasSQLInjection(value: string): boolean {
  * Sanitize path traversal sequences from a string.
  */
 function removePathTraversal(value: string): string {
-    return value.replace(PATH_TRAVERSAL_PATTERN, '');
+    if (!value.includes('..')) return value;
+    // Removing "../" can expose a new one ("....//" -> "../"), so a single regex pass
+    // is not enough. Repeating it until stable is quadratic on nested input, so drop
+    // each "..<sep>" from an output stack instead: one linear pass, same strip set.
+    const out: string[] = [];
+    for (const ch of value) {
+        if ((ch === '/' || ch === '\\') && out[out.length - 1] === '.' && out[out.length - 2] === '.') {
+            out.length -= 2;
+        } else {
+            out.push(ch);
+        }
+    }
+    return out.join('');
 }
 
 /**
@@ -175,6 +183,23 @@ function sanitizeDeep(input: unknown, depth = 0): unknown {
 }
 
 // ─── Middleware ─────────────────────────────────────────────────────────
+
+/**
+ * Byte limit of the global (pre-authentication) JSON parser. validatePayloadStructure
+ * rejects anything above 500,000 characters anyway, so a larger parse window only
+ * gives unauthenticated callers free CPU/memory. Uploads are multipart and unaffected;
+ * mobile has its own contract-sized parser that runs first.
+ */
+export const JSON_BODY_LIMIT = '600kb';
+
+/** Error middleware for the global JSON parser: body-parser overflow -> standard 413. */
+export function rejectOversizedJsonBody(err: unknown, _req: Request, res: Response, next: NextFunction): void {
+    if ((err as { type?: string } | null)?.type === 'entity.too.large') {
+        res.status(413).json(buildErrorResponse('PAYLOAD_TOO_LARGE', 'Payload too large'));
+        return;
+    }
+    next(err);
+}
 
 /**
  * Sanitize request body, query, and params.
@@ -283,10 +308,10 @@ export function validatePayloadStructure(req: Request, res: Response, next: Next
     }
     if (req.body && typeof req.body === 'object') {
         const bodyStr = JSON.stringify(req.body);
-        // Block extremely large payloads (express.json limit handles bytes,
-        // this catches deeply nested but small-byte payloads)
+        // Block extremely large payloads (the express.json byte limit runs first;
+        // this is the exact character cap and also catches re-serialised growth)
         if (bodyStr.length > 500_000) {
-            res.status(413).json({ success: false, error: 'Payload too large' });
+            res.status(413).json(buildErrorResponse('PAYLOAD_TOO_LARGE', 'Payload too large'));
             return;
         }
 
