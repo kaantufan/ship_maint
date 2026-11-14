@@ -1,6 +1,13 @@
 import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
-import { LogAction, Prisma, type MobileDeletionRequest } from '@prisma/client';
+import {
+    LogAction,
+    NotificationDeliveryStatus,
+    NotificationOutboxChannel,
+    NotificationOutboxStatus,
+    Prisma,
+    type MobileDeletionRequest,
+} from '@prisma/client';
 import {
     MobileDeletionRequestCreateResponseSchema,
     MobileDeletionRequestCreateSchema,
@@ -22,7 +29,15 @@ import {
     isUserAuthenticationEligible,
 } from '../utils/userAuthorizationVersion';
 
-type RequestContext = { ipAddress: string; requestId?: string };
+import {
+    EVALUATION_REVIEW_RECIPIENT,
+    MOBILE_DELETION_NOTICE_EVENT,
+} from './tenantAccessInvitationDelivery';
+
+// The public privacy policy promises fulfilment within 30 days.
+const DELETION_DUE_MS = 30 * 24 * 60 * 60 * 1000;
+
+type RequestContext ={ ipAddress: string; requestId?: string };
 type DeletionRequestRow = Pick<MobileDeletionRequest, 'id' | 'status' | 'requestedAt'>;
 
 interface MobileDeletionTransactionClient {
@@ -37,6 +52,8 @@ interface MobileDeletionTransactionClient {
     mobilePushToken: { updateMany(args: Prisma.MobilePushTokenUpdateManyArgs): Promise<{ count: number }> };
     user: { updateMany(args: Prisma.UserUpdateManyArgs): Promise<{ count: number }> };
     activityLog: { create(args: Prisma.ActivityLogCreateArgs): Promise<unknown> };
+    company: { findFirst(args: Prisma.CompanyFindFirstArgs): Promise<{ name: string } | null> };
+    notificationOutbox: { create(args: Prisma.NotificationOutboxCreateArgs): Promise<unknown> };
 }
 
 interface MobileDeletionDataClient {
@@ -277,6 +294,38 @@ export function createMobileDeletionService(dependencies: {
                     metadata: { reasonProvided: Boolean(parsed.data.reason), sessionsRevoked: true, replayed: Boolean(existing) },
                 },
             });
+            if (!existing) {
+                // Same transaction as the request, so a recorded request always has its operator notice
+                // (and vice versa); replays skip this. Internal ids and times only, no device/IP data.
+                const company = await tx.company.findFirst({ where: { id: principal.companyId }, select: { name: true } });
+                await tx.notificationOutbox.create({
+                    data: {
+                        companyId: principal.companyId,
+                        facilityId: null,
+                        domainEventId: `mobile-deletion-request:${row.id}`,
+                        eventType: MOBILE_DELETION_NOTICE_EVENT,
+                        recipientId: null,
+                        recipientNameSnapshot: 'Neryth Platform Review',
+                        recipientEmailSnapshot: EVALUATION_REVIEW_RECIPIENT,
+                        channel: NotificationOutboxChannel.EMAIL,
+                        actionUrl: '/',
+                        title: 'Account deletion request',
+                        message: 'A mobile account deletion request is awaiting fulfilment.',
+                        payload: {
+                            companyName: company?.name || principal.companyId,
+                            companyId: principal.companyId,
+                            deletionRequestId: row.id,
+                            userId: principal.id,
+                            userRole: principal.role,
+                            requestedAt: row.requestedAt.toISOString(),
+                            dueAt: new Date(row.requestedAt.getTime() + DELETION_DUE_MS).toISOString(),
+                        },
+                        status: NotificationOutboxStatus.PENDING,
+                        deliveryStatus: NotificationDeliveryStatus.QUEUED,
+                        availableAt: requestedAt,
+                    },
+                });
+            }
             const privacyStatusToken = dependencies.tokenService.issuePrivacyStatusToken({
                 companyId: principal.companyId,
                 userId: principal.id,
