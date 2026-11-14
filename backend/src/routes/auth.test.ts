@@ -627,9 +627,10 @@ describe('Auth Routes', () => {
             expect(res.body.error.message).toBe('Invalid credentials');
         });
 
-        it('should return 401 when company is inactive', async () => {
+        it('should return 401 when company is inactive (state disclosed only after a correct password)', async () => {
             mockPrisma.user.findUnique.mockResolvedValue(buildMockDbUser({
                 company: { id: 'company-1', name: 'Dead Corp', isActive: false, logoUrl: null, terminology: {} }}));
+            mockBcrypt.compare.mockResolvedValue(true);
 
             const req = createMockReq({
                 method: 'POST',
@@ -642,6 +643,48 @@ describe('Auth Routes', () => {
 
             expect(res.statusCode).toBe(401);
             expect(res.body.error.message).toBe('Company account is inactive');
+        });
+
+        // AUTHN-08: account-state codes must not be an enumeration oracle.
+        describe.each([
+            ['COMPANY_INACTIVE', {
+                company: { ...buildMockDbUser().company, isActive: false },
+            }],
+            ['ACCOUNT_REJECTED', { status: 'REJECTED' }],
+            ['ACCOUNT_PENDING', { status: 'PENDING', invitedById: 'inviter-1' }],
+        ])('%s', (code, overrides) => {
+            const attempt = async (passwordMatches: boolean) => {
+                mockPrisma.user.findUnique.mockResolvedValue(buildMockDbUser(overrides));
+                mockBcrypt.compare.mockResolvedValue(passwordMatches);
+                const req = createMockReq({
+                    method: 'POST',
+                    body: { identifier: 'test@example.com', password: 'password123' },
+                    tenantId: 'company-1',
+                    headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' }});
+                const res = buildRes();
+                await handler(req, res);
+                return res;
+            };
+
+            it('returns the generic invalid-credentials response for a wrong password', async () => {
+                const res = await attempt(false);
+
+                expect(res.statusCode).toBe(401);
+                expect(res.body.error).toEqual({ code: 'INVALID_CREDENTIALS', message: 'Invalid credentials' });
+                expect(mockBcrypt.compare).toHaveBeenCalledWith('password123', expect.any(String));
+                expect(mockAuthService.recordLoginAttempt).toHaveBeenCalledWith(
+                    'test@example.com', '127.0.0.1', false, 'company-1', 'vitest/1.0',
+                );
+                expect(mockAuthService.generateLoginSession).not.toHaveBeenCalled();
+            });
+
+            it('discloses the specific state only after the password verified', async () => {
+                const res = await attempt(true);
+
+                expect(res.statusCode).toBe(401);
+                expect(res.body.error.code).toBe(code);
+                expect(mockAuthService.generateLoginSession).not.toHaveBeenCalled();
+            });
         });
 
         it('should return 401 for wrong password', async () => {
@@ -1835,6 +1878,44 @@ describe('Auth Routes', () => {
             expect(res.body.error.message).toBe('Current password is incorrect');
         });
 
+        // AUTHN-12: re-authentication failures feed the same lockout counters as login.
+        it('records a failed re-authentication attempt for a wrong current password', async () => {
+            mockPrisma.user.findFirst.mockResolvedValue(buildMockDbUser());
+            mockBcrypt.compare.mockResolvedValue(false);
+
+            const req = createMockReq({
+                method: 'POST',
+                body: { currentPassword: 'wrongpass123', newPassword: 'NewPass123' },
+                user: createMockUser()});
+            const res = buildRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(401);
+            expect(mockAuthService.recordLoginAttempt).toHaveBeenCalledWith(
+                'test@example.com', '127.0.0.1', false, 'company-1', expect.any(String),
+            );
+        });
+
+        it('refuses a locked account before comparing the current password', async () => {
+            mockAuthService.checkAccountLock.mockResolvedValue({ locked: true, retryAfterMs: 900000, scope: 'source' });
+            mockPrisma.user.findFirst.mockResolvedValue(buildMockDbUser());
+
+            const req = createMockReq({
+                method: 'POST',
+                body: { currentPassword: 'wrongpass123', newPassword: 'NewPass123' },
+                user: createMockUser()});
+            const res = buildRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(429);
+            expect(res.body.error.code).toBe('ACCOUNT_LOCKED');
+            expect(mockAuthService.checkAccountLock).toHaveBeenCalledWith('test@example.com', 'company-1', '127.0.0.1');
+            expect(mockBcrypt.compare).not.toHaveBeenCalled();
+            expect(mockPrisma.user.update).not.toHaveBeenCalled();
+        });
+
         it('should change password successfully and revoke all tokens', async () => {
             const user = buildMockDbUser({
                 passwordResetToken: 'reset-digest',
@@ -1986,6 +2067,43 @@ describe('Auth Routes', () => {
             expect(res.statusCode).toBe(401);
             expect(res.body.error.code).toBe('CURRENT_PASSWORD_INVALID');
             expect(mockPrisma.notificationOutbox.create).not.toHaveBeenCalled();
+        });
+
+        it('records the failed step-up password against the lockout counters (AUTHN-12)', async () => {
+            const handler = getHandler('post', '/change-email');
+            mockPrisma.user.findFirst.mockResolvedValue(buildMockDbUser());
+            mockBcrypt.compare.mockResolvedValue(false);
+            const req = createMockReq({
+                method: 'POST',
+                user: createMockUser(),
+                body: { currentPassword: 'WrongPassword1', newEmail: 'new@example.com' },
+            });
+            const res = buildRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(401);
+            expect(mockAuthService.recordLoginAttempt).toHaveBeenCalledWith(
+                'test@example.com', '127.0.0.1', false, 'company-1', expect.any(String),
+            );
+        });
+
+        it('refuses a locked account before touching the password (AUTHN-12)', async () => {
+            const handler = getHandler('post', '/change-email');
+            mockAuthService.checkAccountLock.mockResolvedValue({ locked: true, retryAfterMs: 900000, scope: 'source' });
+            const req = createMockReq({
+                method: 'POST',
+                user: createMockUser(),
+                body: { currentPassword: 'WrongPassword1', newEmail: 'new@example.com' },
+            });
+            const res = buildRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(429);
+            expect(res.body.error.code).toBe('ACCOUNT_LOCKED');
+            expect(mockBcrypt.compare).not.toHaveBeenCalled();
+            expect(mockPrisma.$transaction).not.toHaveBeenCalled();
         });
 
         it('keeps a non-object transaction failure on the generic fail-closed path', async () => {
@@ -3350,29 +3468,119 @@ describe('Auth Routes', () => {
         expect(mockAuthService.generateWorkspaceSelectionLoginSession).not.toHaveBeenCalled();
     });
 
-    it('does not persist tenant lockout failures for repeated wrong-password attempts on the shared host', async () => {
-        mockWorkspaceLoginService.prepare.mockResolvedValue({
-            kind: 'invalid',
+    // AUTHN-01: the shared host has no tenant until the password verifies, so
+    // failures are counted in a `shared:<email>` namespace with companyId = null.
+    describe('shared-host lockout (AUTHN-01)', () => {
+        const sharedLoginReq = (identifier = 'duplicate@example.com', ip = '127.0.0.1') => createMockReq({
+            method: 'POST',
+            tenantSubdomain: 'app',
+            body: { identifier, password: 'wrong-password' },
+            ip,
+            headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' },
         });
 
-        for (let attempt = 0; attempt < 5; attempt += 1) {
-            const req = createMockReq({
-                method: 'POST',
-                tenantSubdomain: 'app',
-                body: { identifier: 'duplicate@example.com', password: 'wrong-password' },
-                ip: '127.0.0.1',
-                headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' },
-            });
+        it('records every failed shared-host attempt in the null-company shared namespace', async () => {
+            mockWorkspaceLoginService.prepare.mockResolvedValue({ kind: 'invalid' });
+
+            for (let attempt = 0; attempt < 5; attempt += 1) {
+                const res = buildRes();
+                await getHandler('post', '/login')(sharedLoginReq(), res);
+                expect(res.statusCode).toBe(401);
+                expect(res.body.error).toEqual({ code: 'INVALID_CREDENTIALS', message: 'Invalid credentials' });
+            }
+
+            expect(mockAuthService.recordLoginAttempt).toHaveBeenCalledTimes(5);
+            expect(mockAuthService.recordLoginAttempt).toHaveBeenCalledWith(
+                'shared:duplicate@example.com', '127.0.0.1', false, null, 'vitest/1.0',
+            );
+            expect(mockAuthService.generateWorkspaceSelectionLoginSession).not.toHaveBeenCalled();
+        });
+
+        it('refuses a locked shared identity before any password work, with the same generic 401', async () => {
+            mockAuthService.checkAccountLock.mockResolvedValue({ locked: true, retryAfterMs: 900000, scope: 'source' });
+
             const res = buildRes();
+            await getHandler('post', '/login')(sharedLoginReq(), res);
 
-            await getHandler('post', '/login')(req, res);
-
+            expect(mockAuthService.checkAccountLock).toHaveBeenCalledWith('shared:duplicate@example.com', null, '127.0.0.1');
+            expect(mockWorkspaceLoginService.prepare).not.toHaveBeenCalled();
             expect(res.statusCode).toBe(401);
             expect(res.body.error).toEqual({ code: 'INVALID_CREDENTIALS', message: 'Invalid credentials' });
-        }
+            // Timing parity with an invalid attempt: one dummy-hash compare.
+            expect(mockBcrypt.compare).toHaveBeenCalledTimes(1);
+        });
 
-        expect(mockAuthService.recordLoginAttempt).not.toHaveBeenCalled();
-        expect(mockAuthService.generateWorkspaceSelectionLoginSession).not.toHaveBeenCalled();
+        it('locks after five failures from one network using the real lock evaluation order', async () => {
+            mockWorkspaceLoginService.prepare.mockResolvedValue({ kind: 'invalid' });
+            let failures = 0;
+            mockAuthService.recordLoginAttempt.mockImplementation(async (
+                _identifier: string, _ip: string, success: boolean, companyId: string | null,
+            ) => {
+                if (!success && companyId === null) failures += 1;
+            });
+            mockAuthService.checkAccountLock.mockImplementation(async (_identifier: string, companyId: string | null) => ({
+                locked: companyId === null && failures >= 5,
+                retryAfterMs: 900000,
+            }));
+
+            for (let attempt = 0; attempt < 7; attempt += 1) {
+                const res = buildRes();
+                await getHandler('post', '/login')(sharedLoginReq(), res);
+                expect(res.statusCode).toBe(401);
+            }
+
+            // Attempts 6 and 7 never reached the password check.
+            expect(mockWorkspaceLoginService.prepare).toHaveBeenCalledTimes(5);
+            expect(mockAuthService.recordLoginAttempt).toHaveBeenCalledTimes(5);
+        });
+
+        it('does not record attempts for identifiers that are not a valid email (no attacker-keyed rows)', async () => {
+            const res = buildRes();
+            await getHandler('post', '/login')(sharedLoginReq('not-an-email-just-a-username'), res);
+
+            expect(res.statusCode).toBe(401);
+            expect(mockAuthService.checkAccountLock).not.toHaveBeenCalled();
+            expect(mockAuthService.recordLoginAttempt).not.toHaveBeenCalled();
+            expect(mockWorkspaceLoginService.prepare).not.toHaveBeenCalled();
+        });
+
+        it('records a shared success when the password verifies and a workspace must be selected', async () => {
+            mockWorkspaceLoginService.prepare.mockResolvedValue({
+                kind: 'selection_required',
+                workspaceSelectionToken: 'workspace-selection-token-which-is-long-enough',
+                workspaces: [{ opaqueId: 'opaque-workspace-one', displayName: 'Fleet One', logoUrl: null }],
+                expiresInSeconds: 300,
+            });
+
+            const res = buildRes();
+            await getHandler('post', '/login')(sharedLoginReq(), res);
+
+            expect(res.statusCode).toBe(200);
+            expect(mockAuthService.recordLoginAttempt).toHaveBeenCalledWith(
+                'shared:duplicate@example.com', '127.0.0.1', true, null, 'vitest/1.0',
+            );
+        });
+
+        it('records a shared success next to the tenant success on a direct login and never a failure', async () => {
+            mockWorkspaceLoginService.prepare.mockResolvedValue({
+                kind: 'direct',
+                candidate: {
+                    userId: 'user-1',
+                    companyId: 'company-1',
+                    passwordHashDigest: 'digest',
+                    email: 'duplicate@example.com',
+                },
+            });
+            mockAuthService.generateWorkspaceSelectionLoginSession.mockResolvedValue(buildMockLoginSession());
+
+            const res = buildRes();
+            await getHandler('post', '/login')(sharedLoginReq(), res);
+
+            expect(res.statusCode).toBe(200);
+            const calls = mockAuthService.recordLoginAttempt.mock.calls;
+            expect(calls).toContainEqual(['shared:duplicate@example.com', '127.0.0.1', true, null, 'vitest/1.0']);
+            expect(calls.some((call: unknown[]) => call[2] === false)).toBe(false);
+        });
     });
 
     it('keeps wrong-password recording and lockout scoped to the selected tenant host', async () => {
@@ -3428,7 +3636,10 @@ describe('Auth Routes', () => {
             kind: 'direct',
             candidate: { userId: 'user-1', companyId: 'company-1', passwordHashDigest: 'verified-digest', email: 'user@example.com' },
         });
-        mockAuthService.checkAccountLock.mockResolvedValue({ locked: true, retryAfterMs: 900000 });
+        // Only the tenant-scoped lock is tripped; the shared namespace (companyId null) is clear.
+        mockAuthService.checkAccountLock.mockImplementation(async (_id: string, companyId: string | null) => (
+            companyId === null ? { locked: false } : { locked: true, retryAfterMs: 900000 }
+        ));
         mockAuthService.generateWorkspaceSelectionLoginSession.mockResolvedValue(buildMockLoginSession());
         const req = createMockReq({
             method: 'POST',

@@ -58,7 +58,7 @@ describe('WorkspaceLoginService', () => {
         expect(mockPrisma.user.findMany).toHaveBeenCalledWith(expect.objectContaining({
             select: expect.objectContaining({ mobileDeletionRequestedAt: true }),
         }));
-        expect(mockBcrypt.compare).toHaveBeenCalledTimes(8);
+        expect(mockBcrypt.compare).toHaveBeenCalledTimes(1);
     });
 
     it('creates opaque, one-use workspace selection only after two password matches', async () => {
@@ -89,14 +89,40 @@ describe('WorkspaceLoginService', () => {
             .not.toContain('$2a$12$');
     });
 
-    it('does bounded comparisons and does not leak workspaces on wrong passwords', async () => {
+    it('compares once per candidate and does not leak workspaces on wrong passwords', async () => {
         mockPrisma.user.findMany.mockResolvedValue([candidate(), candidate({ id: 'user-2', companyId: 'company-2' })]);
 
         await expect(service.prepare('chief@example.com', 'wrong-password', 'browser-nonce')).resolves.toEqual({
             kind: 'invalid',
         });
-        expect(mockBcrypt.compare).toHaveBeenCalledTimes(8);
+        expect(mockBcrypt.compare).toHaveBeenCalledTimes(2);
         expect(mockPrisma.workspaceLoginChallenge.create).not.toHaveBeenCalled();
+    });
+
+    // AUTHN-02: an unknown email must not amplify CPU (was 8 compares for any email)
+    // yet still costs one compare, the same as a one-candidate email.
+    it('runs exactly one dummy-hash compare when the email has no candidate', async () => {
+        mockPrisma.user.findMany.mockResolvedValue([]);
+
+        await expect(service.prepare('nobody@example.com', 'password123', 'browser-nonce')).resolves.toEqual({
+            kind: 'invalid',
+        });
+        expect(mockBcrypt.compare).toHaveBeenCalledTimes(1);
+        expect(mockBcrypt.compare).toHaveBeenCalledWith('password123', expect.stringMatching(/^\$2a\$12\$/));
+    });
+
+    it('runs max(1, candidates) compares for every candidate count up to the bound', async () => {
+        for (const count of [0, 1, 2, 3, 8]) {
+            mockBcrypt.compare.mockClear();
+            mockPrisma.user.findMany.mockResolvedValue(Array.from({ length: count }, (_, index) => candidate({
+                id: `user-${index + 1}`,
+                companyId: `company-${index + 1}`,
+            })));
+
+            await service.prepare('chief@example.com', 'wrong-password', 'browser-nonce');
+
+            expect(mockBcrypt.compare).toHaveBeenCalledTimes(Math.max(1, count));
+        }
     });
 
     it('does not expose a workspace selection for an account pending mobile deletion', async () => {
@@ -106,7 +132,7 @@ describe('WorkspaceLoginService', () => {
         await expect(service.prepare('chief@example.com', 'password123', 'browser-nonce')).resolves.toEqual({
             kind: 'invalid',
         });
-        expect(mockBcrypt.compare).toHaveBeenCalledTimes(8);
+        expect(mockBcrypt.compare).toHaveBeenCalledTimes(1);
         expect(mockPrisma.workspaceLoginChallenge.create).not.toHaveBeenCalled();
     });
 

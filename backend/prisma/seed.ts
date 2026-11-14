@@ -2,6 +2,14 @@ import { PrismaClient, UserRole, UserStatus, CriticalLevel, Department, AdminRol
 import bcrypt from 'bcryptjs';
 import { seedInventoryItemWithOpeningBalance } from '../src/services/seedInventoryLedger';
 
+// This seed creates accounts with well-known literal passwords (dev/test only).
+// Refuse before any database client exists; scripts/check-ops-security.cjs
+// fails CI if this guard is removed.
+if (process.env.NODE_ENV === 'production') {
+    console.error('Refusing to run the development seed with NODE_ENV=production.');
+    process.exit(1);
+}
+
 const prisma = new PrismaClient();
 
 async function main() {

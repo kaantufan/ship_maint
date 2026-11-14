@@ -851,6 +851,15 @@ const seed = read('backend/prisma/seed.ts');
 const ownerSeed = seed.slice(seed.indexOf('// GOD USER'), seed.indexOf('Demo Users:'));
 requireMatch(ownerSeed.includes('SEED_PLATFORM_OWNER_PASSWORD'), 'Platform-owner seed password must come from an explicit environment variable');
 requireMatch(!/bcrypt\.hash\(\s*['"]/.test(ownerSeed), 'Platform-owner seed must not contain a hardcoded password');
+// The seed creates accounts with well-known literal passwords: it must refuse
+// to run in production before it touches the database.
+const seedPreamble = seed.slice(0, seed.indexOf('async function main'));
+requireMatch(
+  /process\.env\.NODE_ENV\s*===\s*['"]production['"]/.test(seedPreamble) &&
+    /process\.exit\(\s*1\s*\)/.test(seedPreamble) &&
+    !/new PrismaClient\(\)/.test(seedPreamble.split(/process\.exit\(\s*1\s*\)/)[0]),
+  'Development seed must refuse to run when NODE_ENV=production, before any database client is created',
+);
 
 const monitor = read('scripts/monitor.sh');
 requireMatch(/"status".*"ok"/.test(monitor), 'Health monitor must validate the API JSON body, not only HTTP 200');

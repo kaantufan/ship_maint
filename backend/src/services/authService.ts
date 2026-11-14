@@ -1202,7 +1202,7 @@ export class AuthService {
         identifier: string,
         ipAddress: string,
         success: boolean,
-        companyId: string,
+        companyId: string | null,
         userAgent?: string
     ): Promise<void> {
         const normalizedIdentifier = identifier.trim().toLowerCase();
@@ -1227,7 +1227,7 @@ export class AuthService {
      */
     async checkAccountLock(
         identifier: string,
-        companyId: string,
+        companyId: string | null,
         ipAddress?: string,
     ): Promise<AccountLockResult> {
         const normalizedIdentifier = identifier.trim().toLowerCase();
@@ -1235,6 +1235,7 @@ export class AuthService {
 
         // The legacy `email` column stores either normalized login identifier.
         // Count only inside the selected tenant to prevent cross-tenant locks.
+        // `companyId === null` selects the pre-tenant `shared:<email>` namespace.
         // Bounded, newest-first read on the (email, createdAt) index; the
         // newest LOGIN_LOCKOUT_SCAN_LIMIT rows are enough to evaluate every
         // rule because the largest threshold equals that limit.
