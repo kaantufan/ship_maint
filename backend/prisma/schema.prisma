@@ -2777,6 +2777,17 @@ model EmailDeliveryEvent {
   @@map("email_delivery_events")
 }
 
+// Platform-wide hard-bounce suppression. Keyed by the SHA-256 of the canonical address so no
+// plaintext address is stored; fed from the hard bounce/dropped branch of the delivery webhook.
+model EmailSuppression {
+  addressHash String   @id
+  reason      String
+  firstSeenAt DateTime @default(now())
+  lastSeenAt  DateTime @default(now())
+
+  @@map("email_suppressions")
+}
+
 // Platform/provider-wide state. These rows intentionally have no companyId:
 // tenant UsageAlert records cannot represent a shared sender safety boundary.
 model PlatformProviderState {

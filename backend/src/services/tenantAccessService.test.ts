@@ -16,6 +16,7 @@ const {
     writePersonnelAudit,
     lockTenantQuota,
     getTenantPrisma,
+    checkEmailDeliverability,
 } = vi.hoisted(() => ({
     lockContext: vi.fn(),
     ensureActiveAdminRemains: vi.fn(),
@@ -24,6 +25,7 @@ const {
     writePersonnelAudit: vi.fn(),
     lockTenantQuota: vi.fn(),
     getTenantPrisma: vi.fn(),
+    checkEmailDeliverability: vi.fn(),
 }));
 
 vi.mock('./personnelAuthorizationService', () => ({
@@ -36,6 +38,7 @@ vi.mock('./personnelAuthorizationService', () => ({
 vi.mock('../middleware/auth', () => ({ invalidateUserCache: vi.fn() }));
 vi.mock('../socket/socketServer', () => ({ disconnectPersonnelSockets: vi.fn() }));
 vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma }));
+vi.mock('../utils/emailDeliverability', () => ({ checkEmailDeliverability }));
 vi.mock('./tenantQuotaService', () => ({ lockAndCheckTenantQuota: lockTenantQuota }));
 vi.mock('../utils/usernameGenerator', () => ({ generateUsername: vi.fn().mockResolvedValue('new.user') }));
 vi.mock('./emailService', () => ({
@@ -146,6 +149,7 @@ beforeEach(() => {
     writePersonnelAudit.mockResolvedValue(undefined);
     lockTenantQuota.mockResolvedValue({ allowed: true, max: 100, current: 1 });
     getTenantPrisma.mockReturnValue({ tenant: true });
+    checkEmailDeliverability.mockResolvedValue({ ok: true });
 });
 
 function lockFor(row = target(), currentActor = actor) {
@@ -1127,6 +1131,42 @@ describe('tenant access email and account lifecycle mutations', () => {
         expect(db.user.create).toHaveBeenCalledWith(expect.objectContaining({
             data: expect.objectContaining({ email: 'üser+ops@example.com' }),
         }));
+    });
+
+    it('checks deliverability of the canonical address before anything is read or written', async () => {
+        const db = dbWith();
+        const newUser = target({ id: 'checked-user', status: UserStatus.PENDING, emailVerified: false });
+        db.user.findFirst.mockReset();
+        db.user.findFirst.mockResolvedValueOnce(null).mockResolvedValue(newUser);
+        db.user.create.mockResolvedValue(newUser);
+        lockForCreate();
+
+        await createTenantAccess(db, actor, { name: 'Checked User', email: '  Checked@Example.COM ' });
+
+        expect(checkEmailDeliverability).toHaveBeenCalledTimes(1);
+        expect(checkEmailDeliverability).toHaveBeenCalledWith('checked@example.com');
+    });
+
+    it.each([
+        'INVALID_SYNTAX', 'DISPOSABLE_DOMAIN', 'DOMAIN_NOT_FOUND',
+        'DOMAIN_NO_MAIL', 'MAILBOX_NOT_FOUND', 'PREVIOUSLY_BOUNCED',
+    ] as const)('rejects an undeliverable address (%s) with a 400 EMAIL_UNDELIVERABLE before any write or queue', async (reason) => {
+        checkEmailDeliverability.mockResolvedValue({ ok: false, reason });
+        const db = dbWith();
+
+        await expect(createTenantAccess(db, actor, { name: 'Nobody', email: 'nobody@nowhere.example' }))
+            .rejects.toMatchObject({
+                statusCode: 400,
+                code: 'EMAIL_UNDELIVERABLE',
+                details: { reason },
+            });
+
+        expect(checkEmailDeliverability).toHaveBeenCalledWith('nobody@nowhere.example');
+        expect(db.user.findFirst).not.toHaveBeenCalled();
+        expect(db.$transaction).not.toHaveBeenCalled();
+        expect(db.user.create).not.toHaveBeenCalled();
+        expect(db.notificationOutbox.create).not.toHaveBeenCalled();
+        expect(lockTenantQuota).not.toHaveBeenCalled();
     });
 
     it('fails the account transaction when durable invitation intent cannot be persisted', async () => {

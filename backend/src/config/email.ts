@@ -7,6 +7,7 @@ import {
     type ParsedMailbox,
 } from '../utils/emailSafety';
 import { loadSendGridInvitationSmtpConfig } from './sendgrid';
+import { checkEmailDeliverability } from '../utils/emailDeliverability';
 
 const DEFAULT_MAX_ATTEMPTS = 3;
 const DEFAULT_RETRY_BASE_DELAY_MS = 1000;
@@ -41,6 +42,7 @@ export type EmailSubmissionState = 'accepted' | 'partially_accepted';
 export type EmailSubmissionFailureState = 'rejected' | 'exhausted' | 'unknown';
 export type EmailSubmissionErrorCode =
     | 'EMAIL_RECIPIENTS_REJECTED'
+    | 'EMAIL_RECIPIENT_INVALID'
     | 'EMAIL_PROVIDER_RESPONSE_INVALID'
     | 'EMAIL_SUBMISSION_REJECTED'
     | 'EMAIL_SUBMISSION_EXHAUSTED'
@@ -246,6 +248,28 @@ function recipientsOf(to: EmailRecipient): string[] {
     return recipients;
 }
 
+/**
+ * Last line of defence: drop recipients that cannot receive mail. A recipient the gate rejects is
+ * never submitted. If none is left the send fails with a non-retryable `EMAIL_RECIPIENT_INVALID`,
+ * which every outbox processor finalises as DEAD_LETTER/DROPPED instead of retrying. The JSON
+ * transport (no SMTP_HOST, development/test only) delivers nothing, so it skips the network checks.
+ */
+async function deliverableRecipients(recipients: string[], profile: EmailTransportProfile): Promise<string[]> {
+    if (profile === 'default' && isDevMode) return recipients;
+    const verdicts = await Promise.all(recipients.map((recipient) => checkEmailDeliverability(recipient)));
+    const deliverable = recipients.filter((_, index) => verdicts[index].ok);
+    if (deliverable.length === 0) {
+        throw new EmailSubmissionError({
+            code: 'EMAIL_RECIPIENT_INVALID',
+            state: 'rejected',
+            retryable: false,
+            attemptCount: 0,
+            rejectedRecipientCount: recipients.length,
+        });
+    }
+    return deliverable;
+}
+
 function recipientDomains(recipients: string[]): string[] {
     return [...new Set(recipients.map(safeEmailDomain).filter((domain): domain is string => Boolean(domain)))];
 }
@@ -414,7 +438,9 @@ export async function sendMail(
         ? sendGridInvitationTransporter
         : transporter;
     if (!selectedTransporter) throw new EmailConfigurationError('SENDGRID_INVITATION_SMTP_UNAVAILABLE');
-    const recipients = recipientsOf(options.to);
+    const requestedRecipients = recipientsOf(options.to);
+    const recipients = await deliverableRecipients(requestedRecipients, profile);
+    const gateRejectedCount = requestedRecipients.length - recipients.length;
     const correlationMessageId = buildEmailTransportMessageId(options.correlationId, profile);
     if (options.transportMessageId !== undefined && options.transportMessageId !== correlationMessageId) {
         throw new EmailConfigurationError('EMAIL_TRANSPORT_MESSAGE_ID_MISMATCH');
@@ -449,6 +475,10 @@ export async function sendMail(
                 },
             });
             const result = normalizeSubmissionResult(info, recipients.length, attempt, profile === 'default' && isDevMode);
+            if (gateRejectedCount > 0) {
+                result.rejectedRecipientCount += gateRejectedCount;
+                result.state = 'partially_accepted';
+            }
             logger.info('Email submission accepted by transport', {
                 state: result.state,
                 attemptCount: result.attemptCount,

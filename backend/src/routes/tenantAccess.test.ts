@@ -96,6 +96,30 @@ describe('tenant access route contract', () => {
         expect(createTenantAccess).not.toHaveBeenCalled();
     });
 
+    it('answers 400 EMAIL_UNDELIVERABLE with the reason when the service rejects the address', async () => {
+        createTenantAccess.mockRejectedValue(new HttpError(
+            400,
+            'EMAIL_UNDELIVERABLE',
+            'This email address cannot receive mail. Check it and try again.',
+            { reason: 'DOMAIN_NOT_FOUND' },
+        ));
+        const res = response();
+        await handler('post', '/')({
+            user: reqUser,
+            body: { name: 'New User', email: 'new@nowhere.example' },
+        }, res);
+
+        expect(res.status).toHaveBeenCalledWith(400);
+        expect(res.json).toHaveBeenCalledWith({
+            success: false,
+            error: {
+                code: 'EMAIL_UNDELIVERABLE',
+                message: 'This email address cannot receive mail. Check it and try again.',
+            },
+            details: { reason: 'DOMAIN_NOT_FOUND' },
+        });
+    });
+
     it('requires expectedVersion and never accepts role fields on the state endpoint', async () => {
         const res = response();
         await handler('patch', '/:id/state')({

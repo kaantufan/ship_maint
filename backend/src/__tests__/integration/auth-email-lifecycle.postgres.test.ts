@@ -7,7 +7,11 @@ import {
   digestInvitationToken,
   queueInvitationIntent,
 } from '../../services/tenantAccessInvitationDelivery';
-import { approveEvaluationRequest, createPendingEvaluation } from '../../services/subscriptionLifecycleService';
+import {
+  approveEvaluationRequest,
+  createPendingEvaluation,
+  reconcileSubscriptionLifecycles,
+} from '../../services/subscriptionLifecycleService';
 import { classifyMobileAccountAccess } from '../../services/mobileAccountAccessService';
 
 // Opt-in only: the caller must provide a disposable PostgreSQL URL whose
@@ -22,6 +26,9 @@ integrationDescribe('auth/email lifecycle PostgreSQL contract (opt-in)', () => {
   const companyId = crypto.randomUUID();
   const userId = crypto.randomUUID();
   const adminId = crypto.randomUUID();
+  const freeCompanyId = crypto.randomUUID();
+  const freeUserId = crypto.randomUUID();
+  const freeEmail = `free+${suffix}@example.test`;
   const email = `member+${suffix}@example.test`;
 
   beforeAll(async () => {
@@ -40,6 +47,19 @@ integrationDescribe('auth/email lifecycle PostgreSQL contract (opt-in)', () => {
       companyId,
     );
     await client.$executeRawUnsafe(
+      'INSERT INTO "companies" ("id","name","subdomain","status","isActive","updatedAt") VALUES ($1,$2,$3,\'pending\',false,CURRENT_TIMESTAMP)',
+      freeCompanyId,
+      'Free lifecycle test company',
+      `free-lifecycle-${suffix}`,
+    );
+    await client.$executeRawUnsafe(
+      `INSERT INTO "users" ("id","email","passwordHash","name","role","status","isActive","companyId","updatedAt")
+       VALUES ($1,$2,'self-registration-hash','Free Owner','ADMIN','PENDING',false,$3,CURRENT_TIMESTAMP)`,
+      freeUserId,
+      freeEmail,
+      freeCompanyId,
+    );
+    await client.$executeRawUnsafe(
       `INSERT INTO "admin_users" ("id","email","passwordHash","name","updatedAt")
        VALUES ($1,$2,'isolated-admin-fixture-hash','Lifecycle Platform Admin',CURRENT_TIMESTAMP)`,
       adminId,
@@ -49,9 +69,11 @@ integrationDescribe('auth/email lifecycle PostgreSQL contract (opt-in)', () => {
 
   afterAll(async () => {
     if (!client) return;
-    await client.$executeRawUnsafe('DELETE FROM "notification_outbox" WHERE "companyId" = $1', companyId);
-    await client.$executeRawUnsafe('DELETE FROM "users" WHERE "companyId" = $1', companyId);
-    await client.$executeRawUnsafe('DELETE FROM "companies" WHERE "id" = $1', companyId);
+    for (const id of [companyId, freeCompanyId]) {
+      await client.$executeRawUnsafe('DELETE FROM "notification_outbox" WHERE "companyId" = $1', id);
+      await client.$executeRawUnsafe('DELETE FROM "users" WHERE "companyId" = $1', id);
+      await client.$executeRawUnsafe('DELETE FROM "companies" WHERE "id" = $1', id);
+    }
     await client.$executeRawUnsafe('DELETE FROM "admin_users" WHERE "id" = $1', adminId);
     await client.$disconnect();
   });
@@ -328,5 +350,100 @@ integrationDescribe('auth/email lifecycle PostgreSQL contract (opt-in)', () => {
     expect(approvalReplay.subscription.trialEndsAt).toEqual(trialEndsAt);
     expect(await client.subscriptionEvent.count({ where: { companyId } })).toBe(4);
     expect(await client.notificationOutbox.count({ where: { companyId, eventType: 'EVALUATION_REVIEW_REQUEST' } })).toBe(1);
+  });
+  it('activates an open sign-up Free tenant on verification: no approval, no review mail, never expires', async () => {
+    const now = new Date();
+    const current = await client.user.findUnique({ where: { id: freeUserId } });
+    if (!current) throw new Error('Free lifecycle fixture user was not created');
+    const queued = await client.$transaction(async (tx: Prisma.TransactionClient) => {
+      const invitation = await queueInvitationIntent(tx, {
+        companyId: freeCompanyId, user: current, now, mutation: {}, enforceCooldown: false, reason: 'CREATE',
+      });
+      await createPendingEvaluation(tx, {
+        companyId: freeCompanyId,
+        ownerUserId: freeUserId,
+        emailHash: crypto.createHash('sha256').update(freeEmail).digest('hex'),
+        termsVersion: '2026-08-24',
+        privacyVersion: '2026-08-24',
+        marketingConsent: false,
+        now,
+        enrollmentExpiresAt: invitation.expiresAt,
+        planCode: 'free',
+      });
+      return invitation;
+    });
+    expect(await client.company.findUnique({
+      where: { id: freeCompanyId }, select: { plan: true, maxUsers: true, maxFacilities: true, status: true },
+    })).toEqual({ plan: 'free', maxUsers: 3, maxFacilities: 1, status: 'pending' });
+
+    const rawToken = buildInvitationToken({
+      companyId: freeCompanyId, userId: freeUserId, invitationId: queued.invitationId, expiresAt: queued.expiresAt,
+    });
+    const verifiedAt = new Date();
+    const verify = () => client.$transaction(async (tx: Prisma.TransactionClient) => {
+      const locked = await tx.user.findUnique({ where: { id: freeUserId } });
+      if (!locked) throw new Error('Free lifecycle fixture user disappeared');
+      return confirmInvitationInTransaction(tx, locked, rawToken, verifiedAt);
+    });
+    expect(await verify()).toBe(true);
+
+    const activated = await client.company.findUnique({
+      where: { id: freeCompanyId },
+      select: {
+        status: true, isActive: true, plan: true,
+        subscriptionEndDate: true, trialEndsAt: true,
+        subscription: {
+          select: {
+            status: true, source: true, trialStartedAt: true, trialEndsAt: true,
+            currentPeriodStart: true, currentPeriodEnd: true,
+          },
+        },
+        selfServiceEnrollment: {
+          select: { status: true, reviewedByAdminId: true, approvedTrialDays: true, decisionReason: true },
+        },
+      },
+    });
+    expect(activated).toEqual({
+      status: 'active', isActive: true, plan: 'free', subscriptionEndDate: null, trialEndsAt: null,
+      subscription: {
+        status: 'ACTIVE', source: 'SELF_SERVICE', trialStartedAt: null, trialEndsAt: null,
+        currentPeriodStart: null, currentPeriodEnd: null,
+      },
+      selfServiceEnrollment: {
+        status: 'APPROVED', reviewedByAdminId: null, approvedTrialDays: null, decisionReason: 'OPEN_SELF_REGISTRATION',
+      },
+    });
+    expect(await client.user.findUnique({
+      where: { id: freeUserId }, select: { status: true, isActive: true, emailVerified: true },
+    })).toEqual({ status: 'APPROVED', isActive: true, emailVerified: true });
+    expect(await client.notificationOutbox.count({
+      where: { companyId: freeCompanyId, eventType: 'EVALUATION_REVIEW_REQUEST' },
+    })).toBe(0);
+
+    // A second click of the link is harmless: nothing changes.
+    expect(await verify()).toBe(false);
+    expect(await client.subscriptionEvent.count({ where: { companyId: freeCompanyId } })).toBe(2);
+
+    // Mobile + web eligibility, now and years later; the hourly job leaves it alone.
+    const freeAccessAt = async (at: Date) => {
+      const [company, user] = await Promise.all([
+        client.company.findUnique({
+          where: { id: freeCompanyId }, include: { subscription: true, selfServiceEnrollment: true },
+        }),
+        client.user.findUnique({ where: { id: freeUserId } }),
+      ]);
+      if (!company || !user) throw new Error('Free access fixture disappeared');
+      return classifyMobileAccountAccess({
+        now: at, company, user, subscription: company.subscription, enrollment: company.selfServiceEnrollment,
+      });
+    };
+    for (const months of [0, 1, 6, 36]) {
+      const at = new Date(verifiedAt.getTime() + months * 31 * 24 * 60 * 60 * 1000 + 1000);
+      expect(await freeAccessAt(at)).toMatchObject({ state: 'ACTIVE', mode: 'FULL' });
+      await reconcileSubscriptionLifecycles(at, client);
+      expect(await client.company.findUnique({
+        where: { id: freeCompanyId }, select: { status: true, isActive: true, subscriptionEndDate: true },
+      })).toEqual({ status: 'active', isActive: true, subscriptionEndDate: null });
+    }
   });
 });

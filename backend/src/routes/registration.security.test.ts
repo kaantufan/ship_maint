@@ -3,6 +3,7 @@ import { createMockReq, createMockRes } from '../__tests__/helpers';
 
 const {
     transactionMock,
+    enrollmentCountMock,
     verificationCommandCreateMock,
     hashMock,
     queueInvitationIntentMock,
@@ -10,6 +11,7 @@ const {
     createPendingEvaluationMock,
 } = vi.hoisted(() => ({
     transactionMock: vi.fn(),
+    enrollmentCountMock: vi.fn(),
     verificationCommandCreateMock: vi.fn(),
     hashMock: vi.fn(),
     queueInvitationIntentMock: vi.fn(),
@@ -20,8 +22,12 @@ const {
 vi.mock('../config/database', () => ({
     prisma: {
         $transaction: transactionMock,
+        selfServiceEnrollment: { count: enrollmentCountMock },
         selfServiceVerificationCommand: { create: verificationCommandCreateMock },
     },
+}));
+vi.mock('../utils/emailDeliverability', () => ({
+    checkEmailDeliverability: vi.fn().mockResolvedValue({ ok: true }),
 }));
 vi.mock('bcryptjs', () => ({ default: { hash: hashMock } }));
 vi.mock('../services/tenantAccessInvitationDelivery', () => ({
@@ -70,6 +76,7 @@ describe('public self-registration security contract', () => {
         process.env.SELF_REGISTRATION_MODE = 'evaluation';
         process.env.SELF_REGISTRATION_HMAC_SECRET = 'h'.repeat(32);
         verifyTurnstileMock.mockResolvedValue({ success: true });
+        enrollmentCountMock.mockResolvedValue(0);
         hashMock.mockResolvedValue('password-hash');
         queueInvitationIntentMock.mockResolvedValue({
             outboxId: 'outbox-secret',

@@ -906,6 +906,78 @@ describe('classifyMobileAccountAccess', () => {
         }
     });
 
+    describe('open sign-up Free graph', () => {
+        const ACTIVATED_AT = new Date('2026-08-20T09:00:00.000Z');
+
+        function freeInput(overrides: Partial<MobileAccountAccessInput> = {}): MobileAccountAccessInput {
+            return input({
+                subscription: {
+                    ...input().subscription!,
+                    source: 'SELF_SERVICE',
+                },
+                enrollment: approvedEnrollment({
+                    verifiedAt: ACTIVATED_AT,
+                    reviewRequestedAt: ACTIVATED_AT,
+                    reviewedAt: ACTIVATED_AT,
+                    reviewedByAdminId: null,
+                    approvedTrialDays: null,
+                }),
+                company: { ...input().company!, subscriptionStartDate: ACTIVATED_AT },
+                user: { ...input().user!, id: 'user-1', role: 'ADMIN' },
+                ...overrides,
+            });
+        }
+
+        it('is full ACTIVE access with no trial, no period end and no grace', () => {
+            expect(classifyMobileAccountAccess(freeInput())).toMatchObject({
+                state: 'ACTIVE',
+                mode: 'FULL',
+                dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
+            });
+        });
+
+        it('never expires, however far the clock moves', () => {
+            for (const years of [1, 5, 25]) {
+                const later = new Date(NOW.getTime() + years * 365 * 24 * 60 * 60 * 1000);
+                expect(classifyMobileAccountAccess(freeInput({ now: later }))).toMatchObject({
+                    state: 'ACTIVE',
+                    mode: 'FULL',
+                });
+            }
+        });
+
+        it.each([
+            ['an admin reviewer is recorded without a trial', { reviewedByAdminId: 'admin-1' }],
+            ['trial days are recorded without a trial window', { approvedTrialDays: 30 }],
+            ['verification and review clocks differ', { reviewedAt: new Date(ACTIVATED_AT.getTime() + 1000) }],
+            ['review is missing', { reviewedAt: null }],
+            ['verification is in the future', {
+                verifiedAt: new Date(NOW.getTime() + 1000),
+                reviewRequestedAt: new Date(NOW.getTime() + 1000),
+                reviewedAt: new Date(NOW.getTime() + 1000),
+            }],
+            ['the enrollment is not approved', { status: 'PENDING_ADMIN_APPROVAL' }],
+        ])('fails closed when %s', (_label, enrollmentOverrides) => {
+            const candidate = freeInput();
+            candidate.enrollment = { ...candidate.enrollment!, ...enrollmentOverrides };
+            expect(classifyMobileAccountAccess(candidate)).toMatchObject({ state: 'SUSPENDED', mode: 'BLOCKED' });
+        });
+
+        it('fails closed when a trial window or period end appears on the Free subscription', () => {
+            const withPeriodEnd = freeInput();
+            withPeriodEnd.subscription = {
+                ...withPeriodEnd.subscription!,
+                currentPeriodEnd: new Date('2026-08-25T12:00:00.000Z'),
+            };
+            withPeriodEnd.company = {
+                ...withPeriodEnd.company!,
+                subscriptionEndDate: new Date('2026-08-25T12:00:00.000Z'),
+            };
+            // A period end in the past is not the Free graph: it must not stay FULL.
+            expect(classifyMobileAccountAccess(withPeriodEnd)).toMatchObject({ state: 'SUSPENDED' });
+        });
+    });
+
     it('drops unsafe support fields without changing the access decision or mutating input', () => {
         const candidate = input({
             company: {

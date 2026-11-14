@@ -28,7 +28,7 @@ import {
   isSendGridInvitationSenderDisabled,
   isSendGridInvitationSenderDisabledForSubmission,
 } from './sendgridDeliverabilityMonitor';
-import { markEvaluationEmailVerified } from './subscriptionLifecycleService';
+import { activateFreeSelfRegistration, markEvaluationEmailVerified } from './subscriptionLifecycleService';
 
 export const TENANT_ACCESS_INVITATION_EVENT = 'TENANT_ACCESS_INVITATION';
 export const EVALUATION_REVIEW_REQUEST_EVENT = 'EVALUATION_REVIEW_REQUEST';
@@ -1042,7 +1042,7 @@ export async function confirmInvitationInTransaction(
   now = new Date(),
 ): Promise<boolean> {
   const isSelfRegistration = isSelfRegistrationLifecycleUser(current);
-  let selfRegistrationCompany: { id: string; name: string; subdomain: string; status: string; isActive: boolean } | null = null;
+  let selfRegistrationCompany: { id: string; name: string; subdomain: string; status: string; isActive: boolean; plan?: string } | null = null;
   if (
     current.deletedAt
     || (!current.isActive && !isSelfRegistration)
@@ -1067,7 +1067,7 @@ export async function confirmInvitationInTransaction(
     `);
     const company = await tx.company.findFirst({
       where: { id: current.companyId },
-      select: { id: true, name: true, subdomain: true, status: true, isActive: true },
+      select: { id: true, name: true, subdomain: true, status: true, isActive: true, plan: true },
     });
     if (!company || company.status !== 'pending' || company.isActive !== false) return false;
     selfRegistrationCompany = company;
@@ -1105,7 +1105,15 @@ export async function confirmInvitationInTransaction(
     },
   });
   if (consumed.count !== 1) return false;
-  if (
+  if (isSelfRegistration && selfRegistrationCompany?.plan === 'free') {
+    // Open sign-up: verification activates the Free plan; no operator review mail.
+    await activateFreeSelfRegistration(tx, {
+      companyId: current.companyId,
+      ownerUserId: current.id,
+      now,
+      eventDedupeKey: `email-verified:${current.emailVerificationInvitationId || current.id}`,
+    });
+  } else if (
     isSelfRegistration
   ) {
     const verification = await markEvaluationEmailVerified(tx, {

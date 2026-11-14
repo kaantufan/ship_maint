@@ -989,6 +989,35 @@ describe('Admin Routes', () => {
         });
     });
 
+    describe('plan validators accept the free and evaluation codes', () => {
+        it.each([
+            ['post', '/tenants', { name: 'Plan Corp' }],
+            ['patch', '/tenants/:id', {}],
+        ] as const)('%s %s validates every plan code with a limits row and rejects unknown ones', async (method, path, base) => {
+            const validate = async (plan: string) => {
+                const req = buildAdminReq({ method: method.toUpperCase(), params: { id: 't-1' }, body: { ...base, plan } });
+                await runMiddlewareChain(getHandlers(method, path).slice(0, -1), req, createMockRes());
+                return validationResult(req).isEmpty();
+            };
+            for (const plan of ['free', 'evaluation', 'basic', 'team', 'pro', 'enterprise']) {
+                expect(await validate(plan), plan).toBe(true);
+            }
+            expect(await validate('platinum')).toBe(false);
+        });
+
+        it('filters the tenant list by the free plan', async () => {
+            mockPrisma.company.findMany.mockResolvedValue([]);
+            mockPrisma.company.count.mockResolvedValue(0);
+            await getHandler('get', '/tenants')(
+                buildAdminReq({ method: 'GET', query: { plan: 'free' } }),
+                createMockRes(),
+            );
+            expect(mockPrisma.company.findMany).toHaveBeenCalledWith(
+                expect.objectContaining({ where: expect.objectContaining({ plan: 'free' }) }),
+            );
+        });
+    });
+
     // ==========================================
     // PATCH /tenants/:id
     // ==========================================

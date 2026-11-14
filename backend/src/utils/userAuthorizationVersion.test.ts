@@ -3,6 +3,7 @@ import {
     USER_AUTHORIZATION_STATE_SELECT,
     buildLegacyUserAuthorizationVersion,
     buildUserAuthorizationVersion,
+    isCompanyAuthenticationEligible,
     isUserAuthenticationEligible,
     resolveUserAuthorizationVersion,
 } from './userAuthorizationVersion';
@@ -116,5 +117,48 @@ describe('user authentication eligibility', () => {
         };
         expect(isUserAuthenticationEligible(pending)).toBe(false);
         expect(isUserAuthenticationEligible(pending, { allowMobileDeletionPending: true })).toBe(true);
+    });
+});
+
+describe('open sign-up Free tenant authentication eligibility', () => {
+    const freeCompany = {
+        isActive: true,
+        status: 'active',
+        subscriptionEndDate: null,
+        trialEndsAt: null,
+    };
+
+    it('never expires: null end dates stay eligible however far the clock moves', () => {
+        for (const years of [0, 1, 10, 50]) {
+            const now = new Date(Date.UTC(2026 + years, 10, 14));
+            expect(isCompanyAuthenticationEligible(freeCompany, now)).toBe(true);
+        }
+    });
+
+    it('still honours an operator suspension of a Free tenant', () => {
+        expect(isCompanyAuthenticationEligible({ ...freeCompany, status: 'suspended' })).toBe(false);
+        expect(isCompanyAuthenticationEligible({ ...freeCompany, isActive: false })).toBe(false);
+    });
+
+    it('lets the activated Free owner (APPROVED, e-mail verified) authenticate', () => {
+        expect(isUserAuthenticationEligible({
+            ...eligibleState,
+            role: 'ADMIN',
+            status: 'APPROVED',
+            emailVerified: true,
+            isActive: true,
+            createdAt: new Date('2026-11-14T00:00:00.000Z'),
+        })).toBe(true);
+    });
+
+    it('keeps an unverified, still-pending Free owner out until the link is used', () => {
+        expect(isUserAuthenticationEligible({
+            ...eligibleState,
+            role: 'ADMIN',
+            status: 'PENDING',
+            emailVerified: false,
+            isActive: false,
+            createdAt: new Date('2026-11-14T00:00:00.000Z'),
+        })).toBe(false);
     });
 });

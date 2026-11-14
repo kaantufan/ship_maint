@@ -4,8 +4,8 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { getDefaultCompanyLimits, PLAN_DEFINITIONS } from './planDefinitions';
 
 interface Offer {
-    id: 'evaluation' | 'starter' | 'team' | 'pro' | 'enterprise';
-    internalPlanCode: 'evaluation' | 'basic' | 'team' | 'pro' | 'enterprise';
+    id: 'free' | 'evaluation' | 'starter' | 'team' | 'pro' | 'enterprise';
+    internalPlanCode: 'free' | 'evaluation' | 'basic' | 'team' | 'pro' | 'enterprise';
     salesAssisted: boolean;
     price: null;
     pricingAvailability: 'announced_later';
@@ -44,6 +44,7 @@ function offerById(id: Offer['id']): Offer {
 
 describe('commercial package contract', () => {
     it.each([
+        ['free', 'free'],
         ['evaluation', 'evaluation'],
         ['starter', 'basic'],
         ['team', 'team'],
@@ -86,7 +87,7 @@ describe('commercial package contract', () => {
 
     it('keeps every paid offer price-redacted, out of checkout, and Enterprise contract-only', () => {
         const enterprise = offerById('enterprise');
-        const paidOffers = COMMERCIAL_OFFERS.filter(({ id }) => id !== 'evaluation');
+        const paidOffers = COMMERCIAL_OFFERS.filter(({ id }) => id !== 'evaluation' && id !== 'free');
 
         expect(enterprise.salesAssisted).toBe(true);
         expect(enterprise.entitlements).toEqual({
@@ -104,6 +105,12 @@ describe('commercial package contract', () => {
             expect(offer.paidCheckoutEnabled).toBe(false);
             expect(offer.extraUsers.publicPrice).toBeNull();
         }
+    });
+
+    it('gives the permanent free plan 3 users and 1 facility without paid features', () => {
+        expect(getDefaultCompanyLimits('free')).toEqual({ maxUsers: 3, maxFacilities: 1 });
+        expect(PLAN_DEFINITIONS.free.features).toEqual(PLAN_DEFINITIONS.evaluation.features);
+        expect(PLAN_DEFINITIONS.free.features.apiAccess).toBe(false);
     });
 
     it.each([undefined, 'unknown-plan'])(

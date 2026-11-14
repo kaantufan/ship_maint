@@ -9,6 +9,7 @@ import {
     registrationIpRateLimitKey,
     registrationRateLimitHandler,
     registrationEmailLimiter,
+    isRegistrationConfigRead,
 } from './registrationRateLimit';
 
 describe('registration rate limit', () => {
@@ -52,6 +53,12 @@ describe('registration rate limit', () => {
             await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
         }
     });
+    it('exempts only the public GET /config mode lookup from the registration budget', () => {
+        expect(isRegistrationConfigRead({ method: 'GET', path: '/config' } as never)).toBe(true);
+        expect(isRegistrationConfigRead({ method: 'POST', path: '/config' } as never)).toBe(false);
+        expect(isRegistrationConfigRead({ method: 'GET', path: '/' } as never)).toBe(false);
+    });
+
     it('uses the same dedicated limiter on legacy and canonical aliases', () => {
         const source = readFileSync(path.resolve(__dirname, '../index.ts'), 'utf8');
         expect(source).toContain("app.use('/api/register', registrationIpLimiter, registrationEmailLimiter);");

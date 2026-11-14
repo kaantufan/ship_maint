@@ -6,7 +6,7 @@ import { Prisma, SelfServiceEnrollmentStatus, SubscriptionStatus } from '@prisma
 import { body, param, query, validationResult } from 'express-validator';
 import dns from 'dns';
 import { promisify } from 'util';
-import { getDefaultCompanyLimits } from '../services/planDefinitions';
+import { getDefaultCompanyLimits, PLAN_DEFINITIONS } from '../services/planDefinitions';
 import { prisma } from '../config/database';
 import { config } from '../config';
 import logger from '../config/logger';
@@ -55,6 +55,8 @@ const resolveTxt = typeof dns.resolveTxt === 'function'
     ? promisify(dns.resolveTxt)
     : async (_hostname: string): Promise<string[][]> => [];
 const router = Router();
+// Every plan code with a limits row (free, evaluation, basic, team, pro, enterprise).
+const ADMIN_PLAN_CODES = Object.keys(PLAN_DEFINITIONS);
 
 // Note: authenticateAdmin is applied at the mount point in routes/index.ts
 // Do NOT add it here again to avoid double-execution
@@ -138,7 +140,7 @@ router.get('/tenants', requireAdminPermission('tenant.read'), async (req: Reques
 
         const validStatuses = ['active', 'suspended', 'trial', 'cancelled'];
         // Keep the filter contract aligned with Company.plan and tenant provisioning.
-        const validPlans = ['basic', 'team', 'pro', 'enterprise'];
+        const validPlans = ADMIN_PLAN_CODES;
 
         const where: any = {};
         if (search) {
@@ -695,7 +697,7 @@ router.post('/tenants', requireAuditedAdminPermission('tenant.manage', 'TENANT_C
         .isString()
         .customSanitizer(normalizeOrganizationCode)
         .custom(isValidOrganizationCode),
-    body('plan').optional().isIn(['basic', 'team', 'pro', 'enterprise']),
+    body('plan').optional().isIn(ADMIN_PLAN_CODES),
     body('adminEmail').optional().isEmail(),
     body('adminName').optional().isString(),
     body('adminPassword').custom((value, { req }) => {
@@ -900,7 +902,7 @@ router.post('/tenants', requireAuditedAdminPermission('tenant.manage', 'TENANT_C
 // Update tenant
 router.patch('/tenants/:id', requireAuditedAdminPermission('tenant.manage', 'TENANT_UPDATE'), requireAuditedAdminStepUp('TENANT_UPDATE'),
     body('name').optional().isString(),
-    body('plan').optional().isIn(['basic', 'team', 'pro', 'enterprise']),
+    body('plan').optional().isIn(ADMIN_PLAN_CODES),
     body('maxUsers').optional().isInt({ min: 1 }),
     body('maxFacilities').optional().isInt({ min: 1 }),
     body('status').optional().isIn(['active', 'suspended', 'trial']),

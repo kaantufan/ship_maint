@@ -197,6 +197,9 @@ vi.mock('../services/emailService', () => ({
     sendPasswordResetEmail: mockEmailService.sendPasswordResetEmail,
     sendWelcomeEmailWithDetails: mockEmailService.sendWelcomeEmailWithDetails}));
 
+const { mockCheckEmailDeliverability } = vi.hoisted(() => ({ mockCheckEmailDeliverability: vi.fn() }));
+vi.mock('../utils/emailDeliverability', () => ({ checkEmailDeliverability: mockCheckEmailDeliverability }));
+
 vi.mock('../utils/password', () => ({
     generateSecurePassword: mockPasswordUtil.generateSecurePassword}));
 
@@ -391,6 +394,7 @@ describe('Auth Routes', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         // Restore default mock return values after clearAllMocks
+        mockCheckEmailDeliverability.mockResolvedValue({ ok: true });
         mockAuthService.checkAccountLock.mockResolvedValue({ locked: false });
         mockAuthService.recordLoginAttempt.mockResolvedValue(undefined);
         mockAuthService.generateTokenPair.mockResolvedValue({ accessToken: 'mock-access-token', refreshToken: 'mock-refresh-token' });
@@ -2082,6 +2086,50 @@ describe('Auth Routes', () => {
             expect(mockPrisma.notificationOutbox.create).not.toHaveBeenCalled();
         });
 
+        it('checks deliverability of the canonical new address and still queues the change when deliverable', async () => {
+            const handler = getHandler('post', '/change-email');
+            const user = buildMockDbUser({ email: 'old@example.com' });
+            mockPrisma.user.findFirst.mockResolvedValueOnce(user).mockResolvedValueOnce(null);
+            mockBcrypt.compare.mockResolvedValue(true);
+            const res = buildRes();
+
+            await handler(createMockReq({
+                method: 'POST',
+                user: createMockUser({ id: user.id, companyId: user.companyId }),
+                body: { currentPassword: 'StrongPassword1', newEmail: ' New+Ops@Example.com ' },
+            }), res);
+
+            expect(res.statusCode).toBe(202);
+            expect(mockCheckEmailDeliverability).toHaveBeenCalledTimes(1);
+            expect(mockCheckEmailDeliverability).toHaveBeenCalledWith('new+ops@example.com');
+        });
+
+        it.each(['DISPOSABLE_DOMAIN', 'MAILBOX_NOT_FOUND'] as const)(
+            'rejects an undeliverable new address (%s) with 400 EMAIL_UNDELIVERABLE, queues nothing and counts no failed attempt',
+            async (reason) => {
+                const handler = getHandler('post', '/change-email');
+                mockCheckEmailDeliverability.mockResolvedValue({ ok: false, reason });
+                mockBcrypt.compare.mockResolvedValue(false);
+                const res = buildRes();
+
+                await handler(createMockReq({
+                    method: 'POST',
+                    user: createMockUser(),
+                    body: { currentPassword: 'WrongPassword1', newEmail: 'Nobody@Nowhere.example' },
+                }), res);
+
+                expect(res.statusCode).toBe(400);
+                expect(res.body.error.code).toBe('EMAIL_UNDELIVERABLE');
+                expect(res.body.details).toEqual({ reason });
+                expect(mockCheckEmailDeliverability).toHaveBeenCalledWith('nobody@nowhere.example');
+                expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+                expect(mockBcrypt.compare).not.toHaveBeenCalled();
+                expect(mockPrisma.user.update).not.toHaveBeenCalled();
+                expect(mockPrisma.notificationOutbox.create).not.toHaveBeenCalled();
+                expect(mockAuthService.recordLoginAttempt).not.toHaveBeenCalled();
+            },
+        );
+
         it('records the failed step-up password against the lockout counters (AUTHN-12)', async () => {
             const handler = getHandler('post', '/change-email');
             mockPrisma.user.findFirst.mockResolvedValue(buildMockDbUser());
@@ -2117,6 +2165,7 @@ describe('Auth Routes', () => {
             expect(res.body.error.code).toBe('ACCOUNT_LOCKED');
             expect(mockBcrypt.compare).not.toHaveBeenCalled();
             expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+            expect(mockCheckEmailDeliverability).not.toHaveBeenCalled();
         });
 
         it('keeps a non-object transaction failure on the generic fail-closed path', async () => {
@@ -2408,11 +2457,114 @@ describe('Auth Routes', () => {
                 success: true,
                 active: false,
                 status: 'PENDING_ADMIN_APPROVAL',
+                registrationOutcome: 'PENDING_ADMIN_APPROVAL',
                 message: 'Email verified. Your 30-day evaluation request is awaiting administrator approval.',
             });
             expect(res.body).not.toHaveProperty('setupToken');
             expect(tenantDb.user.updateMany.mock.calls[0][0].data.status).toBeUndefined();
             expect(tenantDb.company.updateMany).not.toHaveBeenCalled();
+            expect(mockJwt.sign).not.toHaveBeenCalled();
+        });
+
+        it('activates an open sign-up Free owner on verification and reports registrationOutcome ACTIVE', async () => {
+            const now = Date.now();
+            const verificationToken = 'open-signup-verification-token-1234';
+            const current = buildMockDbUser({
+                id: 'free-owner-1',
+                companyId: 'company-1',
+                role: 'ADMIN',
+                invitedById: null,
+                status: 'PENDING',
+                isActive: false,
+                emailVerified: false,
+                emailVerificationToken: digestInvitationToken(verificationToken),
+                emailVerificationExpires: new Date(now + 3_600_000),
+                emailVerificationInvitationId: 'free-invitation-1',
+                passwordHash: '$2a$10$owner-selected-password',
+            });
+            const verifiedOwner = {
+                ...current,
+                emailVerified: true,
+                emailVerificationToken: null,
+                emailVerificationExpires: null,
+                emailVerificationInvitationId: null,
+            };
+            const activatedOwner = { ...verifiedOwner, status: 'APPROVED', isActive: true };
+            const tenantDb = {
+                ...mockPrisma,
+                user: {
+                    ...mockPrisma.user,
+                    findFirst: vi.fn()
+                        .mockResolvedValueOnce(current)
+                        .mockResolvedValueOnce(verifiedOwner)
+                        .mockResolvedValueOnce(activatedOwner),
+                    updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+                },
+                company: {
+                    findFirst: vi.fn().mockResolvedValue({
+                        id: 'company-1',
+                        name: 'Free Co',
+                        subdomain: 'free-co',
+                        plan: 'free',
+                        status: 'pending',
+                        isActive: false,
+                        subscriptionStartDate: null,
+                        subscriptionEndDate: null,
+                        trialEndsAt: null,
+                    }),
+                    updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+                },
+                subscription: {
+                    findFirst: vi.fn().mockResolvedValue({
+                        id: 'subscription-1',
+                        companyId: 'company-1',
+                        status: 'PENDING_EMAIL_VERIFICATION',
+                        version: 1,
+                    }),
+                    updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+                },
+                selfServiceEnrollment: {
+                    findFirst: vi.fn().mockResolvedValue({
+                        id: 'enrollment-1',
+                        companyId: 'company-1',
+                        subscriptionId: 'subscription-1',
+                        ownerUserId: 'free-owner-1',
+                        status: 'PENDING_EMAIL_VERIFICATION',
+                        expiresAt: new Date(now + 3_600_000),
+                    }),
+                    updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+                },
+                subscriptionEvent: { create: vi.fn().mockResolvedValue({ id: 'event-1' }) },
+                notificationOutbox: {
+                    findFirst: vi.fn().mockResolvedValue(null),
+                    create: vi.fn().mockResolvedValue({ id: 'must-not-be-created' }),
+                    updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+                },
+                $queryRaw: vi.fn().mockResolvedValue([{ id: 'company-1' }]),
+            };
+            tenantDb.$transaction = vi.fn((callback: (tx: typeof tenantDb) => unknown) => callback(tenantDb));
+            mockGetTenantPrisma.mockReturnValueOnce(tenantDb);
+            mockPrisma.user.findFirst.mockResolvedValueOnce({ id: current.id, companyId: current.companyId });
+
+            const res = buildRes();
+            await handler(createMockReq({ method: 'POST', body: { token: verificationToken } }), res);
+
+            expect(res.statusCode).toBe(200);
+            expect(res.body).toEqual({
+                success: true,
+                message: 'Email verified. Your account is now active; please sign in.',
+                active: true,
+                registrationOutcome: 'ACTIVE',
+            });
+            expect(tenantDb.company.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+                data: expect.objectContaining({
+                    status: 'active', isActive: true, subscriptionEndDate: null, trialEndsAt: null,
+                }),
+            }));
+            expect(tenantDb.subscription.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+                data: expect.objectContaining({ status: 'ACTIVE', trialEndsAt: null, currentPeriodEnd: null }),
+            }));
+            expect(tenantDb.notificationOutbox.create).not.toHaveBeenCalled();
             expect(mockJwt.sign).not.toHaveBeenCalled();
         });
 

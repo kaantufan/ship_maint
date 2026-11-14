@@ -38,6 +38,7 @@ import {
 import { buildErrorResponse } from '../utils/errors';
 import { parseOrganizationCode } from '../utils/organizationCode';
 import { canonicalizeEmail } from '../utils/emailCanonicalization';
+import { checkEmailDeliverability } from '../utils/emailDeliverability';
 import { workspaceLoginService } from '../services/workspaceLoginService';
 import {
     confirmInvitationInTransaction,
@@ -1218,6 +1219,19 @@ router.post('/change-email',
                 return;
             }
 
+            // After the lockout gate (a locked user triggers no DNS/SMTP work) and before the
+            // transaction (no network I/O under the row lock). Answers 400 regardless of the
+            // password, so it reveals nothing about it and never counts as a failed attempt.
+            const deliverability = await checkEmailDeliverability(newEmail);
+            if (!deliverability.ok) {
+                res.status(400).json(buildErrorResponse(
+                    'EMAIL_UNDELIVERABLE',
+                    'This email address cannot receive mail. Check it and try again.',
+                    { reason: deliverability.reason },
+                ));
+                return;
+            }
+
             const db = getTenantPrisma(req.user!.companyId);
             const result = await db.$transaction(async (tx: IdentityTransaction) => {
                 await tx.$queryRaw(Prisma.sql`
@@ -1584,6 +1598,9 @@ router.post('/verify-email',
                     success: true,
                     active: false,
                     status: 'PENDING_ADMIN_APPROVAL',
+                    // Explicit self-registration outcome: ACTIVE (open sign-up, sign in now)
+                    // or PENDING_ADMIN_APPROVAL (evaluation). Absent for invited users.
+                    registrationOutcome: 'PENDING_ADMIN_APPROVAL',
                     message: 'Email verified. Your 30-day evaluation request is awaiting administrator approval.',
                 });
                 return;
@@ -1595,6 +1612,7 @@ router.post('/verify-email',
                     success: true,
                     message: 'Email verified. Your account is now active; please sign in.',
                     active: true,
+                    ...(isSelfRegistration ? { registrationOutcome: 'ACTIVE' } : {}),
                 });
                 return;
             }

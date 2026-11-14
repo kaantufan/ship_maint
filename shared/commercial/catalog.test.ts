@@ -7,6 +7,7 @@ import {
 
 test('commercial catalog freezes the approved public offer order and package mapping', () => {
   expect(COMMERCIAL_OFFERS.map(({ id }) => id)).toStrictEqual([
+    'free',
     'evaluation',
     'starter',
     'team',
@@ -14,19 +15,36 @@ test('commercial catalog freezes the approved public offer order and package map
     'enterprise',
   ]);
   expect(COMMERCIAL_OFFERS.map(({ internalPlanCode }) => internalPlanCode)).toStrictEqual([
+    'free',
     'evaluation',
     'basic',
     'team',
     'pro',
     'enterprise',
   ]);
-  expect(new Set(COMMERCIAL_OFFERS.map(({ internalPlanCode }) => internalPlanCode)).size).toBe(5);
+  expect(new Set(COMMERCIAL_OFFERS.map(({ internalPlanCode }) => internalPlanCode)).size).toBe(6);
   expect(Object.isFrozen(COMMERCIAL_OFFERS)).toBe(true);
   expect(COMMERCIAL_OFFERS.every(Object.isFrozen)).toBe(true);
 });
 
+test('free is the permanent no-card open-sign-up plan and never has a duration', () => {
+  const free = COMMERCIAL_OFFERS[0];
+  expect(free.id).toBe('free');
+  expect(free.internalPlanCode).toBe('free');
+  expect(free.durationDays).toBe(null);
+  expect(free.cardRequired).toBe(false);
+  expect(free.autoRenews).toBe(false);
+  expect(free.salesAssisted).toBe(false);
+  expect(free.entitlements).toStrictEqual({
+    operationalUsersPerActiveFacility: 3,
+    activeFacilities: 1,
+    protectedStorageMiB: 250,
+    aiAssistsPerRollingMonth: 25,
+  });
+});
+
 test('evaluation is a bounded 30-day no-card offer rather than a permanent free plan', () => {
-  const evaluation = COMMERCIAL_OFFERS[0];
+  const evaluation = COMMERCIAL_OFFERS[1];
   expect(evaluation.durationDays).toBe(30);
   expect(evaluation.cardRequired).toBe(false);
   expect(evaluation.autoRenews).toBe(false);
@@ -40,8 +58,8 @@ test('evaluation is a bounded 30-day no-card offer rather than a permanent free 
 });
 
 test('paid offers disclose fixed limits without public prices or checkout', () => {
-  const [, starter, team, pro, enterprise] = COMMERCIAL_OFFERS;
-  expect(COMMERCIAL_OFFERS.slice(1).every((offer) => (
+  const [, , starter, team, pro, enterprise] = COMMERCIAL_OFFERS;
+  expect(COMMERCIAL_OFFERS.every((offer) => (
     offer.price === null
     && offer.pricingAvailability === 'announced_later'
     && offer.paidCheckoutEnabled === false

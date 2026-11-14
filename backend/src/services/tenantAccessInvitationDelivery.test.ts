@@ -4,7 +4,7 @@ import { Prisma } from '@prisma/client';
 const {
   sendMailMock, renderMock, profileReadyMock, buildCorrelationMock, verifyCorrelationMock,
   senderDisabledMock, senderDisabledForSubmissionMock, transportProfileMock,
-  markEvaluationEmailVerifiedMock,
+  markEvaluationEmailVerifiedMock, activateFreeSelfRegistrationMock,
 } = vi.hoisted(() => ({
   sendMailMock: vi.fn(),
   profileReadyMock: vi.fn(() => true),
@@ -17,6 +17,7 @@ const {
   senderDisabledForSubmissionMock: vi.fn().mockResolvedValue(false),
   transportProfileMock: vi.fn(() => 'sendgrid_invitation'),
   markEvaluationEmailVerifiedMock: vi.fn(),
+  activateFreeSelfRegistrationMock: vi.fn(),
 }));
 
 vi.mock('../config/email', () => ({
@@ -36,6 +37,7 @@ vi.mock('./sendgridDeliverabilityMonitor', () => ({
 }));
 vi.mock('./subscriptionLifecycleService', () => ({
   markEvaluationEmailVerified: markEvaluationEmailVerifiedMock,
+  activateFreeSelfRegistration: activateFreeSelfRegistrationMock,
 }));
 
 import {
@@ -968,6 +970,36 @@ describe('tenant access invitation lifecycle', () => {
     expect(JSON.stringify(db.notificationOutbox.create.mock.calls[0][0])).not.toMatch(
       /password|bearer|emailHash|ipAddress|requestFingerprint|consentSecret/i,
     );
+  });
+
+  it('activates an open sign-up Free tenant on verification without any operator review e-mail', async () => {
+    activateFreeSelfRegistrationMock.mockResolvedValueOnce({ transitioned: true });
+    const token = 'self-registration-token';
+    const current = user({
+      role: 'ADMIN', invitedById: null, passwordHash: 'already-chosen-password-hash', isActive: false,
+      emailVerificationToken: digestInvitationToken(token),
+      emailVerificationExpires: new Date(NOW.getTime() + 60_000),
+      emailVerificationInvitationId: 'self-registration-invitation',
+    });
+    const db = tx({
+      $queryRaw: vi.fn().mockResolvedValue([{ id: 'company-1' }]),
+      company: {
+        findFirst: vi.fn().mockResolvedValue({
+          id: 'company-1', name: 'Acme Operations', subdomain: 'acme', status: 'pending', isActive: false, plan: 'free',
+        }),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+      },
+    });
+
+    await expect(confirmInvitationInTransaction(db, current, token, NOW)).resolves.toBe(true);
+    expect(activateFreeSelfRegistrationMock).toHaveBeenCalledWith(db, {
+      companyId: 'company-1',
+      ownerUserId: 'user-1',
+      now: NOW,
+      eventDedupeKey: 'email-verified:self-registration-invitation',
+    });
+    expect(markEvaluationEmailVerifiedMock).not.toHaveBeenCalled();
+    expect(db.notificationOutbox.create).not.toHaveBeenCalled();
   });
 
   it('does not enqueue a duplicate evaluation review request when verification did not transition', async () => {

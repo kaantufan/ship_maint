@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { Prisma, PrismaClient } from '@prisma/client';
 import {
+    activateFreeSelfRegistration,
     approveEvaluationRequest,
     createPendingEvaluation,
     getSubscriptionSummary,
@@ -1071,5 +1072,263 @@ describe('reconcileSubscriptionLifecycles', () => {
             }),
         });
         expect(tx.selfServiceEnrollment).not.toHaveProperty('delete');
+    });
+});
+
+describe('open sign-up Free plan lifecycle', () => {
+    const NOW = new Date('2026-11-14T10:00:00.000Z');
+
+    function pendingFreeTx() {
+        const tx = createTx();
+        tx.selfServiceEnrollment.findFirst.mockResolvedValue({
+            id: ENROLLMENT_ID,
+            companyId: COMPANY_ID,
+            subscriptionId: SUBSCRIPTION_ID,
+            ownerUserId: OWNER_USER_ID,
+            status: 'PENDING_EMAIL_VERIFICATION',
+            expiresAt: new Date('2026-11-15T10:00:00.000Z'),
+            verifiedAt: null,
+            reviewRequestedAt: null,
+        });
+        tx.subscription.findFirst.mockResolvedValue({
+            id: SUBSCRIPTION_ID,
+            companyId: COMPANY_ID,
+            status: 'PENDING_EMAIL_VERIFICATION',
+            version: 1,
+            trialStartedAt: null,
+            trialEndsAt: null,
+        });
+        tx.company.findFirst.mockResolvedValue({
+            id: COMPANY_ID,
+            plan: 'free',
+            status: 'pending',
+            isActive: false,
+            subscriptionStartDate: null,
+            subscriptionEndDate: null,
+            trialEndsAt: null,
+        });
+        return tx;
+    }
+
+    it('creates the pending graph on the free plan with the plan-table limits', async () => {
+        const tx = createTx();
+        await createPendingEvaluation(tx, pendingInput({ planCode: 'free' }));
+        expect(tx.company.updateMany).toHaveBeenCalledWith({
+            where: { id: COMPANY_ID },
+            data: { plan: 'free', maxUsers: 3, maxFacilities: 1 },
+        });
+        expect(tx.subscription.create).toHaveBeenCalledWith({
+            data: expect.objectContaining({ planCode: 'free', status: 'PENDING_EMAIL_VERIFICATION', source: 'SELF_SERVICE' }),
+        });
+    });
+
+    it('activates the whole graph in one step: ACTIVE, no trial, no end date, no admin review', async () => {
+        const tx = pendingFreeTx();
+
+        const result = await activateFreeSelfRegistration(tx, {
+            companyId: COMPANY_ID,
+            ownerUserId: OWNER_USER_ID,
+            now: NOW,
+            eventDedupeKey: 'email-verified:invitation-1',
+        });
+
+        expect(result.transitioned).toBe(true);
+        expect(tx.subscription.updateMany).toHaveBeenCalledWith({
+            where: {
+                id: SUBSCRIPTION_ID,
+                companyId: COMPANY_ID,
+                status: 'PENDING_EMAIL_VERIFICATION',
+                version: 1,
+            },
+            data: {
+                status: 'ACTIVE',
+                startedAt: NOW,
+                trialStartedAt: null,
+                trialEndsAt: null,
+                currentPeriodStart: null,
+                currentPeriodEnd: null,
+                version: { increment: 1 },
+            },
+        });
+        expect(tx.selfServiceEnrollment.updateMany).toHaveBeenCalledWith({
+            where: {
+                id: ENROLLMENT_ID,
+                companyId: COMPANY_ID,
+                subscriptionId: SUBSCRIPTION_ID,
+                status: 'PENDING_EMAIL_VERIFICATION',
+            },
+            data: {
+                status: 'APPROVED',
+                verifiedAt: NOW,
+                reviewRequestedAt: NOW,
+                reviewedAt: NOW,
+                reviewedByAdminId: null,
+                decisionReason: 'OPEN_SELF_REGISTRATION',
+                approvedTrialDays: null,
+                completedAt: NOW,
+            },
+        });
+        expect(tx.user.updateMany).toHaveBeenCalledWith({
+            where: {
+                id: OWNER_USER_ID,
+                companyId: COMPANY_ID,
+                status: 'PENDING',
+                isActive: false,
+                emailVerified: true,
+            },
+            data: { status: 'APPROVED', isActive: true },
+        });
+        expect(tx.company.updateMany).toHaveBeenCalledWith({
+            where: { id: COMPANY_ID, plan: 'free', status: 'pending', isActive: false },
+            data: {
+                status: 'active',
+                isActive: true,
+                subscriptionStartDate: NOW,
+                subscriptionEndDate: null,
+                trialEndsAt: null,
+                suspendedAt: null,
+                suspendedReason: null,
+            },
+        });
+        expect(tx.subscriptionEvent.create).toHaveBeenCalledTimes(1);
+        expect(tx.subscriptionEvent.create).toHaveBeenCalledWith({
+            data: expect.objectContaining({
+                type: 'ACTIVATED',
+                fromStatus: 'PENDING_EMAIL_VERIFICATION',
+                toStatus: 'ACTIVE',
+                dedupeKey: 'email-verified:invitation-1',
+            }),
+        });
+    });
+
+    it('is a harmless no-op when the graph is already activated (second click or retry)', async () => {
+        const tx = createTx();
+        tx.selfServiceEnrollment.findFirst.mockResolvedValue({
+            id: ENROLLMENT_ID, companyId: COMPANY_ID, subscriptionId: SUBSCRIPTION_ID, ownerUserId: OWNER_USER_ID,
+            status: 'APPROVED', expiresAt: new Date('2026-11-15T10:00:00.000Z'),
+        });
+        tx.subscription.findFirst.mockResolvedValue({
+            id: SUBSCRIPTION_ID, companyId: COMPANY_ID, status: 'ACTIVE', version: 2,
+        });
+
+        const result = await activateFreeSelfRegistration(tx, {
+            companyId: COMPANY_ID, ownerUserId: OWNER_USER_ID, now: NOW,
+        });
+
+        expect(result.transitioned).toBe(false);
+        expect(tx.subscription.updateMany).not.toHaveBeenCalled();
+        expect(tx.company.updateMany).not.toHaveBeenCalled();
+        expect(tx.user.updateMany).not.toHaveBeenCalled();
+        expect(tx.subscriptionEvent.create).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['invalid input', 'INVALID_EVALUATION_INPUT', (tx: ReturnType<typeof pendingFreeTx>) => {
+            void tx;
+            return { companyId: '' };
+        }],
+        ['missing enrollment', 'ENROLLMENT_NOT_FOUND', (tx: ReturnType<typeof pendingFreeTx>) => {
+            tx.selfServiceEnrollment.findFirst.mockResolvedValue(null);
+            return {};
+        }],
+        ['missing subscription', 'SUBSCRIPTION_NOT_FOUND', (tx: ReturnType<typeof pendingFreeTx>) => {
+            tx.subscription.findFirst.mockResolvedValue(null);
+            return {};
+        }],
+        ['wrong subscription state', 'INVALID_ENROLLMENT_STATE', (tx: ReturnType<typeof pendingFreeTx>) => {
+            tx.subscription.findFirst.mockResolvedValue({
+                id: SUBSCRIPTION_ID, companyId: COMPANY_ID, status: 'PENDING_ADMIN_APPROVAL', version: 2,
+            });
+            return {};
+        }],
+        ['expired link window', 'ENROLLMENT_EXPIRED', (_tx: ReturnType<typeof pendingFreeTx>) => ({ now: new Date('2026-11-16T00:00:00.000Z') })],
+        ['unverified owner', 'EVALUATION_OWNER_NOT_VERIFIED', (tx: ReturnType<typeof pendingFreeTx>) => {
+            tx.user.findFirst.mockResolvedValue({
+                id: OWNER_USER_ID, companyId: COMPANY_ID, status: 'PENDING', isActive: false, emailVerified: false,
+            });
+            return {};
+        }],
+        ['non-free company', 'COMPANY_STATE_CHANGED', (tx: ReturnType<typeof pendingFreeTx>) => {
+            tx.company.findFirst.mockResolvedValue({
+                id: COMPANY_ID, plan: 'evaluation', status: 'pending', isActive: false,
+                subscriptionStartDate: null, subscriptionEndDate: null, trialEndsAt: null,
+            });
+            return {};
+        }],
+        ['subscription race', 'SUBSCRIPTION_CONFLICT', (tx: ReturnType<typeof pendingFreeTx>) => {
+            tx.subscription.updateMany.mockResolvedValue({ count: 0 });
+            return {};
+        }],
+        ['enrollment race', 'ENROLLMENT_CONFLICT', (tx: ReturnType<typeof pendingFreeTx>) => {
+            tx.selfServiceEnrollment.updateMany.mockResolvedValue({ count: 0 });
+            return {};
+        }],
+        ['owner race', 'COMPANY_STATE_CHANGED', (tx: ReturnType<typeof pendingFreeTx>) => {
+            tx.user.updateMany.mockResolvedValue({ count: 0 });
+            return {};
+        }],
+        ['company race', 'COMPANY_STATE_CHANGED', (tx: ReturnType<typeof pendingFreeTx>) => {
+            tx.company.updateMany.mockResolvedValue({ count: 0 });
+            return {};
+        }],
+    ])('fails closed without a partial event on %s', async (_name, code, arrange) => {
+        const tx = pendingFreeTx();
+        const overrides = arrange(tx);
+
+        await expect(activateFreeSelfRegistration(tx, {
+            companyId: COMPANY_ID, ownerUserId: OWNER_USER_ID, now: NOW, ...overrides,
+        })).rejects.toThrow(code);
+        expect(tx.subscriptionEvent.create).not.toHaveBeenCalled();
+    });
+
+    it('expires an abandoned pending free sign-up through the same reconciliation path', async () => {
+        const tx = createTx();
+        const expiresAt = new Date('2026-11-13T00:00:00.000Z');
+        tx.selfServiceEnrollment.findFirst.mockResolvedValue({
+            id: ENROLLMENT_ID, companyId: COMPANY_ID, subscriptionId: SUBSCRIPTION_ID, ownerUserId: OWNER_USER_ID,
+            status: 'PENDING_EMAIL_VERIFICATION', expiresAt,
+        });
+        tx.subscription.findFirst.mockResolvedValue({
+            id: SUBSCRIPTION_ID, companyId: COMPANY_ID, status: 'PENDING_EMAIL_VERIFICATION', version: 1,
+        });
+        const db = Object.assign(new PrismaClient(), {
+            subscription: { findMany: vi.fn().mockResolvedValue([]) },
+            selfServiceEnrollment: {
+                findMany: vi.fn().mockResolvedValue([{
+                    id: ENROLLMENT_ID, companyId: COMPANY_ID, subscriptionId: SUBSCRIPTION_ID,
+                    ownerUserId: OWNER_USER_ID, expiresAt,
+                }]),
+            },
+            $transaction: vi.fn((operation: (transaction: Prisma.TransactionClient) => unknown) => operation(tx)),
+        });
+
+        const result = await reconcileSubscriptionLifecycles(NOW, db);
+
+        expect(result.expiredEnrollments).toBe(1);
+        expect(tx.company.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: { id: COMPANY_ID, plan: { in: ['evaluation', 'free'] } },
+        }));
+    });
+
+    it('leaves an activated Free tenant alone across simulated months', async () => {
+        const db = Object.assign(new PrismaClient(), {
+            // Mirrors the real predicates: only TRIALING rows past trialEndsAt and
+            // abandoned PENDING_EMAIL_VERIFICATION enrollments are candidates.
+            subscription: { findMany: vi.fn().mockResolvedValue([]) },
+            selfServiceEnrollment: { findMany: vi.fn().mockResolvedValue([]) },
+            $transaction: vi.fn(),
+        });
+        for (let month = 1; month <= 36; month += 1) {
+            const later = new Date(NOW.getTime() + month * 31 * DAY_MS);
+            await expect(reconcileSubscriptionLifecycles(later, db)).resolves.toEqual({
+                expiredTrials: 0, expiredEnrollments: 0, conflicts: 0,
+            });
+        }
+        expect(db.$transaction).not.toHaveBeenCalled();
+        // The ACTIVE Free row has trialEndsAt = null, so it can never match the
+        // `status: TRIALING, trialEndsAt <= now` candidate query.
+        expect(db.subscription.findMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: { status: 'TRIALING', trialEndsAt: { lte: expect.any(Date) } },
+        }));
     });
 });
