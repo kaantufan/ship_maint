@@ -1,10 +1,10 @@
 import type { ComponentProps, PropsWithChildren } from 'react';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { I18nManager, Pressable, StyleSheet, View } from 'react-native';
+import { I18nManager, StyleSheet, View } from 'react-native';
 import { AppText as Text } from './AppText';
 
 import { useAppTheme } from '@/design/theme';
-import { EnterTransition } from './motion';
+import { EnterTransition, MotionPressable } from './motion';
 import { StatusLabel } from './StatusLabel';
 
 export function FieldRecordCard({ children, title, detail, status, statusTone = 'neutral', reserveStatus, onPress, actionLabel, selected = false, testID }: PropsWithChildren<{
@@ -21,7 +21,7 @@ export function FieldRecordCard({ children, title, detail, status, statusTone = 
   selected?: boolean;
   testID: string;
 }>) {
-  const { palette, tokens } = useAppTheme();
+  const { palette, tokens, elevation } = useAppTheme();
   const content = (
     <>
       <Text accessibilityRole="header" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.title, tokens.typography.headline, { color: palette.text }]}>{title}</Text>
@@ -34,14 +34,14 @@ export function FieldRecordCard({ children, title, detail, status, statusTone = 
       {children}
     </>
   );
-  const style = { backgroundColor: selected ? palette.infoBg : palette.surface, borderColor: selected ? palette.action : palette.border, borderRadius: tokens.radius.card, minHeight: tokens.size.minimumOperationalRow };
+  const style = { ...elevation.card, ...(selected ? { backgroundColor: palette.infoBg, borderColor: palette.action } : null), borderRadius: tokens.radius.card, minHeight: tokens.size.minimumOperationalRow };
   return (
     <EnterTransition>
       {onPress ? (
-        <Pressable accessibilityRole="button" accessibilityState={{ selected }} {...(actionLabel ? { accessibilityHint: actionLabel } : {})} onPress={onPress} style={({ pressed }) => [styles.card, styles.pressable, style, pressed && { borderColor: palette.action }]} testID={testID}>
+        <MotionPressable accessibilityRole="button" accessibilityState={{ selected }} {...(actionLabel ? { accessibilityHint: actionLabel } : {})} onPress={onPress} style={({ pressed }) => [styles.card, styles.pressable, style, pressed && { borderColor: palette.action }]} testID={testID}>
           <View style={styles.content}>{content}</View>
           <Ionicons accessible={false} color={palette.mutedText} name={I18nManager.isRTL ? 'chevron-back' : 'chevron-forward'} size={20} />
-        </Pressable>
+        </MotionPressable>
       ) : <View accessibilityRole="summary" style={[styles.card, style]} testID={testID}>{content}</View>}
     </EnterTransition>
   );

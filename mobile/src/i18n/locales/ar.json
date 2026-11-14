@@ -99,7 +99,6 @@
     "continue": "متابعة",
     "switchTheme": "تبديل السمة",
     "qrPreviewUnavailable": "معاينة QR غير متاحة",
-    "qrUnavailableExplanation": "ستتوفر الكاميرا وتفويض الأصول في المهمة 6.",
     "previewRetry": "معاينة إعادة المحاولة",
     "previewReview": "معاينة المراجعة",
     "cancel": "إلغاء",
@@ -441,11 +440,17 @@
       "validation": {
         "workspace": "أدخل مساحة عمل من حرفين على الأقل.",
         "identifier": "أدخل بريدًا إلكترونيًا أو اسم مستخدم من حرفين على الأقل.",
-        "password": "أدخل كلمة المرور."
+        "password": "أدخل كلمة المرور.",
+        "workspaceFormat": "لا تحتوي أسماء مساحات العمل على مسافات.",
+        "identifierFormat": "أدخل عنوان بريد إلكتروني كاملاً أو اسم مستخدم بدون @."
       },
       "showPassword": "إظهار كلمة المرور",
       "hidePassword": "إخفاء كلمة المرور",
-      "connectionFailed": "تعذر الاتصال. تحقق من اتصالك بالإنترنت وحاول مجددًا."
+      "connectionFailed": "تعذر الاتصال. تحقق من اتصالك بالإنترنت وحاول مجددًا.",
+      "tagline": "أعمال الصيانة بين يديك، حتى بدون اتصال.",
+      "forgotPassword": "هل نسيت كلمة المرور؟",
+      "organisationAccount": "مؤسستك هي التي توفّر حسابك.",
+      "privacy": "الخصوصية"
     },
     "assignedWorkUnavailable": {
       "title": "العمل المعيّن غير متاح",

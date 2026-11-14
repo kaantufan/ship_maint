@@ -25,7 +25,7 @@ export default function RootLayout() {
       },
     },
   }));
-  const { mode } = useAppTheme();
+  const { mode, palette } = useAppTheme();
   const motionPreference = useUIStore((state) => state.motionPreference);
 
   return (
@@ -33,8 +33,8 @@ export default function RootLayout() {
       <ReducedMotionConfig mode={toReanimatedReduceMotion(motionPreference)} />
       <ScreenProtectionBoundary>
         <QueryClientProvider client={queryClient}>
-          <MobileRuntimeProvider>
-            <MotionProvider>
+          <MotionProvider>
+            <MobileRuntimeProvider>
                 <StatusBar style={mode === 'dark' ? 'light' : 'dark'} />
                 <LogoutRecoveryGate>
                   <AccountStateGate>
@@ -42,6 +42,8 @@ export default function RootLayout() {
                     <Stack
                       screenOptions={{
                         headerShown: false,
+                        // Dark mode must never flash the default white scene between routes.
+                        contentStyle: { backgroundColor: palette.background },
                         // RN 0.86 + Fabric can crash in the native mounting
                         // transaction when Android native-stack transitions are
                         // enabled alongside Reanimated. Keep platform transitions
@@ -55,8 +57,8 @@ export default function RootLayout() {
                     </Stack>
                   </AccountStateGate>
                 </LogoutRecoveryGate>
-            </MotionProvider>
-          </MobileRuntimeProvider>
+            </MobileRuntimeProvider>
+          </MotionProvider>
         </QueryClientProvider>
       </ScreenProtectionBoundary>
     </SafeAreaProvider>

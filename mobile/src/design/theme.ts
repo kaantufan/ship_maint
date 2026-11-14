@@ -23,10 +23,17 @@ export const useAppTheme = () => {
   const systemMode = useColorScheme();
   const themePreference = useUIStore((state) => state.themePreference);
   const mode = resolveColorMode(themePreference, systemMode);
+  const palette = tokens.color[mode];
+  const { surface, borderColor, ...cardShadow } = tokens.elevation[mode].card;
 
   return {
     mode,
-    palette: tokens.color[mode],
+    palette,
     tokens,
+    // Ready-to-spread View styles: `card` for shared card surfaces, `raised` for the primary action.
+    elevation: {
+      card: { ...cardShadow, backgroundColor: palette[surface as keyof typeof palette], borderColor },
+      raised: tokens.elevation[mode].raised,
+    },
   };
 };

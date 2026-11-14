@@ -82,24 +82,50 @@ export function useMotion() {
   };
 }
 
+// The shared press cue: the surface shrinks and dims while held, then springs back on release.
+export const PRESS_SCALE = 0.96;
+export const PRESS_OPACITY = 0.9;
+
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
+
 export type MotionPressableProps = PressableProps & Readonly<{ busy?: boolean }>;
-export function MotionPressable({ busy = false, disabled = false, accessibilityState, style, ...props }: MotionPressableProps) {
-  const { reduceMotion, active } = useMotion();
+export function MotionPressable({ busy = false, disabled = false, accessibilityState, style, onPressIn, onPressOut, ...props }: MotionPressableProps) {
+  const { reduceMotion, active, duration } = useMotion();
+  const [pressed, setPressed] = useState(false);
+  const [scale] = useState(() => new Animated.Value(1));
   const effectiveBusy = busy || accessibilityState?.busy === true;
   const effectiveDisabled = disabled || effectiveBusy || accessibilityState?.disabled === true;
+  // A press cut short by disabling (a busy submit) never reports its release, so drop it here.
+  if (effectiveDisabled && pressed) setPressed(false);
+  const animated = !reduceMotion && active;
+  const showPressed = pressed && !effectiveDisabled;
+  useEffect(() => {
+    // Disabling mid-press (a busy submit) or a policy change must not leave the surface shrunk.
+    if (animated && !effectiveDisabled) return;
+    scale.stopAnimation();
+    scale.setValue(1);
+  }, [animated, effectiveDisabled, scale]);
+  const base = typeof style === 'function' ? style({ pressed, hovered: false }) : style;
   return (
-    <Pressable
+    <AnimatedPressable
       {...props}
       disabled={effectiveDisabled}
       accessibilityRole={props.accessibilityRole ?? 'button'}
       accessibilityState={{ ...accessibilityState, disabled: effectiveDisabled, busy: effectiveBusy }}
-      style={(state) => {
-        const base = typeof style === 'function' ? style(state) : style;
-        return [{ minHeight: 48, minWidth: 48 }, base, state.pressed && !effectiveDisabled
-          // A slight press-in (transform only, so no layout shift); Reduce Motion keeps the opacity cue alone.
-          ? { opacity: 0.85, ...(reduceMotion || !active ? null : { transform: [{ scale: 0.98 }] }) }
-          : null];
+      onPressIn={(event) => {
+        setPressed(true);
+        if (animated) {
+          Animated.timing(scale, { toValue: PRESS_SCALE, duration: duration('press'), easing: Easing.out(Easing.quad), useNativeDriver: true }).start();
+        }
+        onPressIn?.(event);
       }}
+      onPressOut={(event) => {
+        setPressed(false);
+        if (animated) Animated.spring(scale, { toValue: 1, speed: 40, bounciness: 9, useNativeDriver: true }).start();
+        onPressOut?.(event);
+      }}
+      // Transform and opacity only, so a press never shifts layout; Reduce Motion keeps the opacity cue alone.
+      style={[{ minHeight: 48, minWidth: 48 }, base, showPressed ? { opacity: PRESS_OPACITY } : null, animated ? { transform: [{ scale }] } : null]}
     />
   );
 }
@@ -197,18 +223,19 @@ export function ContainerTransition({
 
 // Fades and lifts a newly mounted item into place (transform and opacity only, so siblings never reflow).
 // Reduce Motion and a backgrounded app render it still.
-export function EnterTransition({ children, style, ...viewProps }: React.PropsWithChildren<ViewProps>) {
+// `kind` picks the duration (default panel) and `delay` staggers the start; both are inert when motion is off.
+export function EnterTransition({ children, style, kind = 'panel', delay = 0, ...viewProps }: React.PropsWithChildren<ViewProps & Readonly<{ kind?: MotionKind; delay?: number }>>) {
   const { reduceMotion, active } = useMotion();
-  const duration = motionDuration('panel', { reduceMotion, active });
+  const duration = motionDuration(kind, { reduceMotion, active });
   const [progress] = useState(() => new Animated.Value(duration === 0 ? 1 : 0));
   useEffect(() => {
     if (duration === 0) {
       progress.setValue(1);
       return undefined;
     }
-    Animated.timing(progress, { toValue: 1, duration, easing: Easing.bezier(0.2, 0, 0, 1), useNativeDriver: true }).start();
+    Animated.timing(progress, { toValue: 1, duration, delay, easing: Easing.bezier(0.2, 0, 0, 1), useNativeDriver: true }).start();
     return () => progress.stopAnimation();
-  }, [duration, progress]);
+  }, [delay, duration, progress]);
   return (
     <Animated.View
       {...viewProps}

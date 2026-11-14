@@ -1,4 +1,5 @@
 import * as Linking from 'expo-linking';
+import { safeExternalUrl } from '@/presentation/externalUrl';
 import { useRouter } from 'expo-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { StyleSheet, View } from 'react-native';
@@ -34,14 +35,6 @@ function safeSettingsDiagnostic(event: SettingsDiagnosticEvent): void {
 
 function logoutDiagnostic(): typeof safeSettingsDiagnostic | undefined {
   try { return isDisposableMobileE2eEnabled() ? safeSettingsDiagnostic : undefined; } catch { return undefined; }
-}
-
-function safeExternalUrl(value: string | undefined): string | null {
-  if (!value) return null;
-  try {
-    const parsed = new URL(value);
-    return parsed.protocol === 'https:' && !parsed.username && !parsed.password ? parsed.toString() : null;
-  } catch { return null; }
 }
 
 export function MorePanel() {

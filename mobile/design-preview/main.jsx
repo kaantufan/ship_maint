@@ -31,7 +31,7 @@ function NativePreview({ screen }) {
   const [draft, setDraft] = useState(() => screen === 'guided' ? startDraft(work, new Date().toISOString()) : null);
   const current = items.find((item) => item.localId === selected) || work;
   return <View style={{ flex: 1, height: '100%', backgroundColor: palette.background }}>
-    <AppScaffold showHeading={!selected} titleKey={screen === 'signin' ? 'runtime.signIn.title' : 'screens.myWorkTitle'}
+    <AppScaffold showBrand={screen !== 'signin'} showHeading={!selected} titleKey={screen === 'signin' ? 'runtime.signIn.title' : 'screens.myWorkTitle'}
       subtitleKey={screen === 'signin' ? 'runtime.signIn.description' : 'screens.myWorkSubtitle'}
       operationalContext={screen === 'signin' ? undefined : { facilityName: 'Merkez Tesis', identityName: 'Örnek Kullanıcı', connection: 'online', lastSuccessfulSync: null, saveState: null, recordState: draft?.status ?? null }}>
       <Text accessibilityRole="alert" style={{ color: palette.warning, fontSize: 14 }}>{t('workExecution.preview.disclaimer')}</Text>

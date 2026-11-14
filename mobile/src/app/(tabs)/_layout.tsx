@@ -127,6 +127,7 @@ export default function TabLayout() {
               safeAreaInsets={{ bottom: 0 }}
               screenOptions={{
                 headerShown: false,
+                sceneStyle: { backgroundColor: palette.background },
                 tabBarActiveTintColor: palette.focus,
                 tabBarIconStyle: { height: TAB_BAR_GEOMETRY.iconWrapperHeight },
                 tabBarInactiveTintColor: palette.mutedText,

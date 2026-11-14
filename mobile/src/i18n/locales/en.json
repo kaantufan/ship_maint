@@ -99,7 +99,6 @@
     "continue": "Continue",
     "switchTheme": "Switch theme",
     "qrPreviewUnavailable": "QR preview unavailable",
-    "qrUnavailableExplanation": "Camera and asset authorization arrive in Task 6.",
     "previewRetry": "Preview retry",
     "previewReview": "Preview review",
     "cancel": "Cancel",
@@ -441,11 +440,17 @@
       "validation": {
         "workspace": "Enter a workspace with at least 2 characters.",
         "identifier": "Enter an email address or username with at least 2 characters.",
-        "password": "Enter your password."
+        "password": "Enter your password.",
+        "workspaceFormat": "Workspace names do not contain spaces.",
+        "identifierFormat": "Enter a complete email address, or a username without @."
       },
       "showPassword": "Show password",
       "hidePassword": "Hide password",
-      "connectionFailed": "Cannot connect. Check your internet connection and try again."
+      "connectionFailed": "Cannot connect. Check your internet connection and try again.",
+      "tagline": "Maintenance work in your hand, even offline.",
+      "forgotPassword": "Forgot password?",
+      "organisationAccount": "Your organisation provides your account.",
+      "privacy": "Privacy"
     },
     "assignedWorkUnavailable": {
       "title": "Assigned work unavailable",

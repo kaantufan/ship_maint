@@ -29,16 +29,15 @@ export function WorkCard({
   busy?: boolean;
 }) {
   const { t } = useTranslation();
-  const { palette, tokens } = useAppTheme();
+  const { palette, tokens, elevation } = useAppTheme();
   const [focused, setFocused] = useState(false);
   return (
     <ContainerTransition
       identity={testID}
       radius={selected ? 24 : 16}
       stateKey={selected ? 'selected' : 'idle'}
-      style={[styles.item, {
-        backgroundColor: palette.surface,
-        borderColor: focused ? palette.focus : selected ? palette.action : palette.border,
+      style={[styles.item, elevation.card, {
+        borderColor: focused ? palette.focus : selected ? palette.action : elevation.card.borderColor,
         borderWidth: focused ? tokens.accessibility.focusIndicatorWidth : 1,
         minHeight: Math.max(56, tokens.size.minimumOperationalRow),
       }]}

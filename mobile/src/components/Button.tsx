@@ -1,6 +1,6 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useState, type ComponentProps } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { AppText as Text } from './AppText';
 
 import { useAppTheme } from '@/design/theme';
@@ -16,6 +16,7 @@ export function Button({
   variant = 'secondary',
   disabled = false,
   busy = false,
+  showSpinner = false,
   disabledReason,
   icon,
   iconOnly = false,
@@ -30,6 +31,8 @@ export function Button({
   variant?: ButtonVariant;
   disabled?: boolean;
   busy?: boolean;
+  // While busy, replace the icon with a spinner next to the (busy) label.
+  showSpinner?: boolean;
   // Shown as caption text under the button while it is disabled, so the user learns what unblocks it.
   disabledReason?: string | null | undefined;
   icon?: ComponentProps<typeof Ionicons>['name'];
@@ -40,7 +43,7 @@ export function Button({
   // Operational (field-work) actions use the 56pt row height instead of the 48pt touch target.
   operational?: boolean;
 }) {
-  const { palette, tokens } = useAppTheme();
+  const { palette, tokens, elevation } = useAppTheme();
   const [focused, setFocused] = useState(false);
   const inactive = disabled || busy;
   // Busy labels ("Creating…") are status text, so they stay at full text contrast; only truly disabled labels are muted.
@@ -90,10 +93,10 @@ export function Button({
           minHeight,
           minWidth: iconOnly ? minHeight : tokens.size.minimumTouchTarget,
           paddingHorizontal: iconOnly ? 0 : 16,
-        }]}
+        }, variant === 'primary' && !inactive ? elevation.raised : null]}
         testID={testID}
       >
-        {icon ? <Ionicons accessible={false} color={colors.text} name={icon} size={20} /> : null}
+        {busy && showSpinner ? <ActivityIndicator color={colors.text} /> : icon ? <Ionicons accessible={false} color={colors.text} name={icon} size={20} /> : null}
         {iconOnly ? null : (
           <Text
             allowFontScaling

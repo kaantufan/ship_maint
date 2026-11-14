@@ -1,10 +1,10 @@
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
-import { RefreshControl, ScrollView, StyleSheet, Text } from 'react-native';
+import { Animated, RefreshControl, ScrollView, StyleSheet, Text } from 'react-native';
 
 import { AppScaffold } from '@/components/AppScaffold';
 import { FieldProjectionState } from '@/components/FieldProjectionState';
 import { FieldStatePanel } from '@/components/FieldStatePanel';
-import { EnterTransition, MotionContext, MotionPressable } from '@/components/motion';
+import { EnterTransition, MotionContext, MotionPressable, PRESS_OPACITY, PRESS_SCALE } from '@/components/motion';
 import { useScaffoldRefresh } from '@/components/ScaffoldRefresh';
 import { SuccessNotice } from '@/components/SuccessNotice';
 import '@/i18n';
@@ -64,17 +64,49 @@ test('EnterTransition starts hidden and lifted only when motion is allowed', () 
   expect(style().opacity).toBe(0);
 });
 
-test('press feedback adds a slight scale only when Reduce Motion is off', () => {
+test('press feedback dims the surface, and scales it with a spring release only when Reduce Motion is off', () => {
   const pressed = (reduceMotion: boolean) => {
     const view = render(motion(reduceMotion, <MotionPressable testID="p"><Text>p</Text></MotionPressable>));
-    const style = screen.UNSAFE_root.findAll((node) => node.props.testID === 'p' && typeof node.props.style === 'function')[0]!.props.style as (state: { pressed: boolean }) => unknown;
-    const flat = StyleSheet.flatten(style({ pressed: true }) as never) as { opacity?: number; transform?: unknown };
+    fireEvent(screen.getByTestId('p'), 'pressIn');
+    const flat = StyleSheet.flatten(screen.getByTestId('p').props.style) as { opacity?: number; transform?: { scale: number }[] };
     view.unmount();
     return flat;
   };
-  expect(pressed(true)).toMatchObject({ opacity: 0.85 });
+  expect(pressed(true)).toMatchObject({ opacity: PRESS_OPACITY });
   expect(pressed(true).transform).toBeUndefined();
-  expect(pressed(false).transform).toEqual([{ scale: 0.98 }]);
+  expect(pressed(false)).toMatchObject({ opacity: PRESS_OPACITY });
+  expect(PRESS_OPACITY).toBe(0.9);
+  expect(PRESS_SCALE).toBe(0.96);
+  expect(pressed(false).transform).toHaveLength(1);
+});
+
+test('press-in shrinks the surface, release springs it back, and a disabled one never dims', () => {
+  const timing = jest.spyOn(Animated, 'timing');
+  const spring = jest.spyOn(Animated, 'spring');
+  try {
+    render(motion(false, <MotionPressable testID="p"><Text>p</Text></MotionPressable>));
+    fireEvent(screen.getByTestId('p'), 'pressIn');
+    expect(timing).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ toValue: PRESS_SCALE, useNativeDriver: true }));
+    fireEvent(screen.getByTestId('p'), 'pressOut');
+    expect(spring).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ toValue: 1, useNativeDriver: true }));
+    expect((StyleSheet.flatten(screen.getByTestId('p').props.style) as { opacity?: number }).opacity).toBeUndefined();
+    screen.unmount();
+    // Reduce Motion keeps the opacity cue but starts no animation.
+    timing.mockClear();
+    spring.mockClear();
+    render(motion(true, <MotionPressable testID="r"><Text>r</Text></MotionPressable>));
+    fireEvent(screen.getByTestId('r'), 'pressIn');
+    fireEvent(screen.getByTestId('r'), 'pressOut');
+    expect(timing).not.toHaveBeenCalled();
+    expect(spring).not.toHaveBeenCalled();
+    screen.unmount();
+    render(motion(false, <MotionPressable disabled testID="d"><Text>d</Text></MotionPressable>));
+    fireEvent(screen.getByTestId('d'), 'pressIn');
+    expect((StyleSheet.flatten(screen.getByTestId('d').props.style) as { opacity?: number }).opacity).toBeUndefined();
+  } finally {
+    timing.mockRestore();
+    spring.mockRestore();
+  }
 });
 
 test('SuccessNotice is a polite live confirmation with an icon, not colour alone', async () => {

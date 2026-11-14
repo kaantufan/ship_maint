@@ -59,6 +59,26 @@ test('keeps the status, surface and disabled token pairs readable', () => {
   assert.ok(tokens.size.answer >= 72);
 });
 
+test('defines an elevation token group: soft shadow in light, none in dark, with visible card borders', () => {
+  const { light, dark } = tokens.elevation;
+  assert.equal(light.card.shadowColor, '#0B1F33');
+  assert.ok(light.card.shadowOpacity >= 0.08 && light.card.shadowOpacity <= 0.12);
+  assert.ok(light.card.shadowRadius >= 12 && light.card.shadowRadius <= 16);
+  assert.equal(light.card.shadowOffset.height, 6);
+  assert.equal(light.card.elevation, 3);
+  for (const group of ['card', 'raised']) {
+    assert.equal(dark[group].shadowOpacity, 0, `dark ${group} has no shadow`);
+    assert.equal(dark[group].elevation, 0, `dark ${group} has no Android elevation`);
+  }
+  assert.equal(dark.card.surface, 'surfaceAlt');
+  // Card edges must read against what they sit on (glare): the light card border clearly separates from white and the page background,
+  // and the dark card border is lighter than the dark page.
+  assert.ok(contrast(tokens.color.light.border, tokens.color.light.surface) >= 2);
+  assert.ok(contrast(light.card.borderColor, tokens.color.light.surface) >= 2.5);
+  assert.ok(contrast(dark.card.borderColor, tokens.color.dark[dark.card.surface]) >= 3);
+  assert.ok(luminance(dark.card.borderColor) > luminance(tokens.color.dark.border));
+});
+
 test('keeps five route IDs; Approvals is role-gated; QR stays contextual', () => {
   assert.equal(navigation.tabs.length, 5);
   assert.deepEqual(navigation.tabs.map(({ id }) => id), ['my-work', 'work', 'assets', 'inbox', 'more']);

@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type PropsWithChildren, type ReactNode } from 'react';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { Image, Keyboard, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
+import { Image, Keyboard, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { AppText as Text } from './AppText';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 
 import { OperationalContext, type OperationalContextSnapshot } from './OperationalContext';
+import { MotionPressable } from './motion';
 import { ScaffoldViewportContext } from './PinnedFrame';
 import { PULL_TO_REFRESH, ScaffoldPullContext, ScaffoldRefreshContext } from './ScaffoldRefresh';
 import { resolveResponsiveLayout } from '@/design/responsive';
@@ -29,11 +30,13 @@ interface AppScaffoldProps extends PropsWithChildren {
   onFacilityPress?: () => void;
   onSyncPress?: () => void;
   appBarTrailing?: ReactNode;
+  // The screen draws its own brand header (sign-in), so only the theme toggle stays in the top row.
+  showBrand?: boolean;
 }
 
 export function AppScaffold({
   children, operationalContext, titleKey, subtitleKey, showHeading = true,
-  presentation = 'tab', roleName, onFacilityPress, onSyncPress, appBarTrailing,
+  presentation = 'tab', roleName, onFacilityPress, onSyncPress, appBarTrailing, showBrand = true,
 }: AppScaffoldProps) {
   const { t, i18n } = useTranslation();
   const { width, height, fontScale } = useWindowDimensions();
@@ -104,7 +107,7 @@ export function AppScaffold({
     <ScaffoldPullContext value={pull}>
     <SafeAreaView edges={presentation === 'stack' || presentation === 'stackFixed' ? [] : ['top']} style={[styles.safeArea, { backgroundColor: palette.background }]}>
       {keyboardVisible ? (
-        <Pressable
+        <MotionPressable
           accessibilityRole="button"
           onPress={() => Keyboard.dismiss()}
           style={({ pressed }) => [styles.keyboardDismiss, {
@@ -118,7 +121,7 @@ export function AppScaffold({
           <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={{ color: palette.action, fontSize: 16, fontWeight: '700', flexShrink: 1 }}>
             {t('accessibility.dismissKeyboard')}
           </Text>
-        </Pressable>
+        </MotionPressable>
       ) : null}
       {appBar && !appBarScrolls ? (
         <View style={[styles.appBar, { paddingHorizontal: layout.horizontalPadding }]}>{appBar}</View>
@@ -141,13 +144,15 @@ export function AppScaffold({
         {appBar && appBarScrolls ? <View style={styles.scrolledAppBar}>{appBar}</View> : null}
         <View style={[styles.content, !scrolls && styles.fill, { maxWidth: layout.contentWidth, gap: showHeading ? 16 : 12 }]}>
           {!operationalContext && !chromeless ? <View style={styles.brandRow}>
-            <View accessible accessibilityLabel={t('app.name')} style={styles.brand}>
-              <Image accessible={false} source={require('../../assets/brand-mark.png')} style={styles.brandIcon} />
-              <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.wordmark, { color: palette.text }]}>
-                {t('app.name')}
-              </Text>
-            </View>
-            <Pressable
+            {showBrand ? (
+              <View accessible accessibilityLabel={t('app.name')} style={styles.brand}>
+                <Image accessible={false} source={require('../../assets/brand-mark.png')} style={styles.brandIcon} />
+                <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.wordmark, { color: palette.text }]}>
+                  {t('app.name')}
+                </Text>
+              </View>
+            ) : <View style={styles.brand} />}
+            <MotionPressable
               accessibilityLabel={t('accessibility.themeButton')}
               accessibilityRole="button"
               hitSlop={4}
@@ -163,7 +168,7 @@ export function AppScaffold({
               }]}
             >
               <Ionicons accessible={false} name={mode === 'dark' ? 'sunny-outline' : 'moon-outline'} size={22} color={palette.text} />
-            </Pressable>
+            </MotionPressable>
           </View> : null}
           {showHeading && !chromeless && titleKey !== 'runtime.signIn.title' ? (
             <View style={styles.headingCopy}>

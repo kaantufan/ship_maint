@@ -99,7 +99,6 @@
     "continue": "Continuer",
     "switchTheme": "Changer de thème",
     "qrPreviewUnavailable": "Aperçu QR indisponible",
-    "qrUnavailableExplanation": "La caméra et l’autorisation des équipements arrivent dans la Tâche 6.",
     "previewRetry": "Prévisualiser la nouvelle tentative",
     "previewReview": "Prévisualiser l’examen",
     "cancel": "Annuler",
@@ -441,11 +440,17 @@
       "validation": {
         "workspace": "Saisissez un espace de travail d’au moins 2 caractères.",
         "identifier": "Saisissez une adresse e-mail ou un identifiant d’au moins 2 caractères.",
-        "password": "Saisissez votre mot de passe."
+        "password": "Saisissez votre mot de passe.",
+        "workspaceFormat": "Le nom de l’espace de travail ne contient pas d’espaces.",
+        "identifierFormat": "Saisissez une adresse e-mail complète ou un nom d’utilisateur sans @."
       },
       "showPassword": "Afficher le mot de passe",
       "hidePassword": "Masquer le mot de passe",
-      "connectionFailed": "Connexion impossible. Vérifiez votre connexion internet et réessayez."
+      "connectionFailed": "Connexion impossible. Vérifiez votre connexion internet et réessayez.",
+      "tagline": "Vos travaux de maintenance à portée de main, même hors ligne.",
+      "forgotPassword": "Mot de passe oublié ?",
+      "organisationAccount": "Votre organisation fournit votre compte.",
+      "privacy": "Confidentialité"
     },
     "assignedWorkUnavailable": {
       "title": "Travail assigné indisponible",

@@ -1,10 +1,10 @@
 {
   "ios": {
-    "NSCameraUsageDescription": "Allow Neryth CMMS to capture private maintenance evidence.",
+    "NSCameraUsageDescription": "Allow Neryth CMMS to capture private maintenance evidence and scan asset QR codes.",
     "NSFaceIDUsageDescription": "Allow Neryth CMMS to unlock encrypted offline work with Face ID."
   },
   "android": {
-    "neryth_camera_permission_reason": "Allow Neryth CMMS to capture private maintenance evidence.",
+    "neryth_camera_permission_reason": "Allow Neryth CMMS to capture private maintenance evidence and scan asset QR codes.",
     "neryth_biometric_permission_reason": "Allow Neryth CMMS to unlock encrypted offline work with biometric authentication."
   }
 }

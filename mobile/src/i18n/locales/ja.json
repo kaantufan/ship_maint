@@ -99,7 +99,6 @@
     "continue": "続行",
     "switchTheme": "テーマを切り替え",
     "qrPreviewUnavailable": "QRプレビューは利用不可",
-    "qrUnavailableExplanation": "カメラと設備認可はタスク6で追加されます。",
     "previewRetry": "再試行をプレビュー",
     "previewReview": "確認をプレビュー",
     "cancel": "キャンセル",
@@ -441,11 +440,17 @@
       "validation": {
         "workspace": "2文字以上のワークスペースを入力してください。",
         "identifier": "2文字以上のメールアドレスまたはユーザー名を入力してください。",
-        "password": "パスワードを入力してください。"
+        "password": "パスワードを入力してください。",
+        "workspaceFormat": "ワークスペース名にスペースは使えません。",
+        "identifierFormat": "完全なメールアドレス、または @ を含まないユーザー名を入力してください。"
       },
       "showPassword": "パスワードを表示",
       "hidePassword": "パスワードを隠す",
-      "connectionFailed": "接続できません。インターネット接続を確認して再試行してください。"
+      "connectionFailed": "接続できません。インターネット接続を確認して再試行してください。",
+      "tagline": "整備作業を手元に。オフラインでも。",
+      "forgotPassword": "パスワードをお忘れですか？",
+      "organisationAccount": "アカウントはお使いの組織から提供されます。",
+      "privacy": "プライバシー"
     },
     "assignedWorkUnavailable": {
       "title": "割り当て作業を利用できません",
