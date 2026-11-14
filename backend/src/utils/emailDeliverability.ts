@@ -378,6 +378,7 @@ export async function recordEmailHardBounce(address: string, reason: string): Pr
     if (!canonical) return;
     const { prisma } = await import('../config/database');
     const addressHash = emailAddressHash(canonical);
+    // @neryth/upsert-scope -- platform-admin scope: an address that hard-bounced is undeliverable for every tenant; the row holds only a hash
     await prisma.emailSuppression.upsert({
         where: { addressHash },
         create: { addressHash, reason },
