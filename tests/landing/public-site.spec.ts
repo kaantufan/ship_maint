@@ -16,6 +16,7 @@ const LEGAL_ROUTES = [
   '/tr/gizlilik/', '/en/privacy/', '/tr/kullanim-kosullari/', '/en/terms/',
   '/tr/cerez-politikasi/', '/en/cookies/', '/tr/iade-politikasi/', '/en/refunds/',
   '/tr/guvenlik/', '/en/security/', '/tr/dpa/', '/en/dpa/',
+  '/tr/hesap-silme/', '/en/account-deletion/',
 ] as const;
 
 const CANONICAL_ROUTES = [...PUBLIC_ROUTES, ...LEGAL_ROUTES] as const;
@@ -230,7 +231,7 @@ test('legacy routes remain noindex while legal routes and sitemap are public', a
     expect((await request.get(route)).status()).toBe(200);
   }
   const sitemap = await (await request.get('/sitemap.xml')).text();
-  expect((sitemap.match(/<loc>/g) ?? []).length).toBe(28);
+  expect((sitemap.match(/<loc>/g) ?? []).length).toBe(30);
 });
 
 test('gateways ignore untrusted input and retain fixed links without JavaScript', async ({ browser, request }) => {

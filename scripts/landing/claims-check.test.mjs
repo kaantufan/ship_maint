@@ -87,12 +87,12 @@ test('legal documents require the approved current individual operator status', 
   }]), /operator/i);
 });
 
-test('the approved public source contains all six bilingual policy pairs', () => {
+test('the approved public source contains all seven bilingual policy pairs', () => {
   assert.deepEqual(PUBLIC_CLAIMS, []);
   const gate = legalReleaseGate();
-  assert.equal(LEGAL_DOCUMENTS.length, 12);
+  assert.equal(LEGAL_DOCUMENTS.length, 14);
   assert.equal(gate.status, 'GO');
-  assert.equal(approvedLegalRoutes().length, 6);
+  assert.equal(approvedLegalRoutes().length, 7);
   assert.deepEqual(gate.missingDocuments, []);
 });
 
@@ -121,7 +121,7 @@ test('the five customer-facing policy templates publish the complete bilingual t
       'scope-and-roles', 'data-categories-and-sources', 'purposes-and-legal-bases',
       'tenant-data-roles', 'recipients-and-processors', 'international-transfers',
       'retention', 'security', 'rights-and-requests', 'ai-and-automated-decisions',
-      'children', 'changes-and-contact',
+      'children', 'mobile-app', 'changes-and-contact',
     ],
     terms: [
       'operator-and-acceptance', 'eligibility-and-authority', 'verified-account-activation',
@@ -130,6 +130,10 @@ test('the five customer-facing policy templates publish the complete bilingual t
       'complaints-and-escalation',
       'suspension-export-and-termination', 'intellectual-property',
       'warranties-and-liability', 'mandatory-rights-law-and-changes',
+    ],
+    'account-deletion': [
+      'who-can-ask', 'how-to-ask', 'what-is-deleted', 'what-is-kept', 'time-frame',
+      'other-rights-and-contact',
     ],
     cookies: [
       'scope', 'inventory', 'strictly-necessary', 'optional-technologies',
@@ -205,9 +209,9 @@ test('single, partial, and draft legal sets cannot expose a public legal route',
 });
 
 test('the final gate reaches GO only when required documents exist in both languages', () => {
-  const docs = ['privacy', 'terms', 'cookies', 'refunds', 'security', 'dpa'].flatMap((id) => [document(id, 'tr'), document(id, 'en')]);
+  const docs = ['privacy', 'terms', 'account-deletion', 'cookies', 'refunds', 'security', 'dpa'].flatMap((id) => [document(id, 'tr'), document(id, 'en')]);
   const gate = legalReleaseGate({ documents: docs });
   assert.equal(gate.status, 'GO');
   assert.deepEqual(gate.missingDocuments, []);
-  assert.equal(gate.routeCount, 6);
+  assert.equal(gate.routeCount, 7);
 });

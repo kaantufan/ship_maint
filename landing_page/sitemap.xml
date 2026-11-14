@@ -114,31 +114,45 @@
     </url>
     <url>
       <loc>https://neryth.com/tr/gizlilik/</loc>
-      <lastmod>2026-08-24</lastmod>
+      <lastmod>2026-11-14</lastmod>
       <xhtml:link rel="alternate" hreflang="tr" href="https://neryth.com/tr/gizlilik/"/>
       <xhtml:link rel="alternate" hreflang="en" href="https://neryth.com/en/privacy/"/>
       <xhtml:link rel="alternate" hreflang="x-default" href="https://neryth.com/en/privacy/"/>
     </url>
     <url>
       <loc>https://neryth.com/en/privacy/</loc>
-      <lastmod>2026-08-24</lastmod>
+      <lastmod>2026-11-14</lastmod>
       <xhtml:link rel="alternate" hreflang="tr" href="https://neryth.com/tr/gizlilik/"/>
       <xhtml:link rel="alternate" hreflang="en" href="https://neryth.com/en/privacy/"/>
       <xhtml:link rel="alternate" hreflang="x-default" href="https://neryth.com/en/privacy/"/>
     </url>
     <url>
       <loc>https://neryth.com/tr/kullanim-kosullari/</loc>
-      <lastmod>2026-08-24</lastmod>
+      <lastmod>2026-11-14</lastmod>
       <xhtml:link rel="alternate" hreflang="tr" href="https://neryth.com/tr/kullanim-kosullari/"/>
       <xhtml:link rel="alternate" hreflang="en" href="https://neryth.com/en/terms/"/>
       <xhtml:link rel="alternate" hreflang="x-default" href="https://neryth.com/en/terms/"/>
     </url>
     <url>
       <loc>https://neryth.com/en/terms/</loc>
-      <lastmod>2026-08-24</lastmod>
+      <lastmod>2026-11-14</lastmod>
       <xhtml:link rel="alternate" hreflang="tr" href="https://neryth.com/tr/kullanim-kosullari/"/>
       <xhtml:link rel="alternate" hreflang="en" href="https://neryth.com/en/terms/"/>
       <xhtml:link rel="alternate" hreflang="x-default" href="https://neryth.com/en/terms/"/>
+    </url>
+    <url>
+      <loc>https://neryth.com/tr/hesap-silme/</loc>
+      <lastmod>2026-11-14</lastmod>
+      <xhtml:link rel="alternate" hreflang="tr" href="https://neryth.com/tr/hesap-silme/"/>
+      <xhtml:link rel="alternate" hreflang="en" href="https://neryth.com/en/account-deletion/"/>
+      <xhtml:link rel="alternate" hreflang="x-default" href="https://neryth.com/en/account-deletion/"/>
+    </url>
+    <url>
+      <loc>https://neryth.com/en/account-deletion/</loc>
+      <lastmod>2026-11-14</lastmod>
+      <xhtml:link rel="alternate" hreflang="tr" href="https://neryth.com/tr/hesap-silme/"/>
+      <xhtml:link rel="alternate" hreflang="en" href="https://neryth.com/en/account-deletion/"/>
+      <xhtml:link rel="alternate" hreflang="x-default" href="https://neryth.com/en/account-deletion/"/>
     </url>
     <url>
       <loc>https://neryth.com/tr/cerez-politikasi/</loc>
