@@ -204,3 +204,10 @@
 .legal-table th { text-align:left; font-family:var(--mono); font-size:10px; letter-spacing:.16em; text-transform:uppercase; color:var(--ink-45); padding:10px 12px; border-bottom:1px solid var(--ink); }
 .legal-table td { padding:10px 12px; border-bottom:1px solid var(--ink-12); vertical-align:top; color:var(--ink-80); }
 @media (max-width:880px) { .legal-rail { grid-template-columns:1fr; } .legal-toc { position:static; flex-direction:row; flex-wrap:wrap; border-left:none; border-bottom:1px solid var(--ink-12); padding-bottom:12px; } .legal-toc .toc-lab { width:100%; padding-left:0; } .legal-toc a { border-left:none; padding:5px 10px 5px 0; } }
+/* In-app copies of the legal pages (no site navigation). */
+.app-legal-bar { display:flex; align-items:center; justify-content:space-between; gap:16px; max-width:var(--rail); margin:0 auto; padding:12px var(--gut) 0; }
+.app-legal-brand { font-family:var(--mono); font-size:12px; font-weight:600; letter-spacing:.2em; }
+.app-legal .legal-hero { padding-top:clamp(16px,3vh,32px); }
+.app-legal .legal-toc { top:24px; }
+.app-legal-foot { max-width:var(--rail); margin:0 auto; padding:0 var(--gut) 48px; font-size:15px; }
+.app-legal-foot a { color:var(--accent-text); border-bottom:1px solid var(--accent-soft); }

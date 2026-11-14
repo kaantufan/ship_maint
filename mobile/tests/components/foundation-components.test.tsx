@@ -1,5 +1,6 @@
 import { act, fireEvent, render, waitFor, within } from '@testing-library/react-native';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import * as Linking from 'expo-linking';
 import { Dimensions, ScrollView, StyleSheet, Text } from 'react-native';
 
 import AssetsRoute from '@/app/(tabs)/assets';
@@ -403,6 +404,24 @@ test.each([
   const serialized = JSON.stringify(view.toJSON());
   expect(serialized).not.toMatch(/checkout|purchase|price|renewal|subscribe/i);
   view.unmount();
+});
+
+test('More opens the in-app privacy and account-deletion copies in the app language and has no terms link', async () => {
+  const view = renderWithQuery(<MorePrivacySection />);
+  expect(view.queryByTestId('open-terms')).toBeNull();
+  for (const [testID, path] of [
+    ['open-privacy', '/en/legal/app/privacy/'],
+    ['open-account-deletion', '/en/legal/app/account-deletion/'],
+  ] as const) {
+    fireEvent.press(view.getByTestId(testID));
+    await waitFor(() => expect(Linking.openURL).toHaveBeenLastCalledWith(`https://neryth.com${path}`));
+  }
+  view.unmount();
+
+  await act(async () => { await i18n.changeLanguage('tr'); });
+  const turkish = renderWithQuery(<MorePrivacySection />);
+  fireEvent.press(turkish.getByTestId('open-account-deletion'));
+  await waitFor(() => expect(Linking.openURL).toHaveBeenLastCalledWith('https://neryth.com/tr/legal/app/hesap-silme/'));
 });
 
 test('More deletion form requires the current password, clears secrets and fences double taps', async () => {

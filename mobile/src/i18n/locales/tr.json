@@ -66,7 +66,8 @@
     "description": "Çalıştığınız tesisi seçin. Neryth, operasyonel verileri açmadan önce güncel erişiminizi doğrular.",
     "confirm": "Seçilen tesisi kullan",
     "confirming": "Tesis doğrulanıyor…",
-    "failed": "Hiçbir tesis verisi açılmadı. Güvenli biçimde yeniden deneyin."
+    "failed": "Hiçbir tesis verisi açılmadı. Güvenli biçimde yeniden deneyin.",
+    "unavailable": "Hesabınıza henüz etkin bir tesis atanmadı. Kurumunuzun yöneticisinden bir tesis tanımlayıp sizi bu tesise atamasını isteyin, ardından uygulamayı yeniden açın."
   },
   "screens": {
     "myWorkTitle": "İşlerim",
@@ -642,6 +643,7 @@
       "privacyTitle": "Gizlilik ve hesap",
       "privacyDescription": "Gizlilik politikasını incele veya kimliği doğrulanmış hesap silme talebi gönder.",
       "openPrivacy": "Gizlilik politikasını aç",
+      "openAccountDeletion": "Hesap silme nasıl işler",
       "requestDeletion": "Hesap silme talebi oluştur",
       "deletionWarning": "Bu işlem hesap ve cihaz erişimini kapatır. Sözleşme gereği tutulması gereken bakım denetim kayıtları, kimlik bilgileriniz yerine ayrı bir tanımlayıcı kullanılarak saklanabilir.",
       "currentPassword": "Mevcut parola",

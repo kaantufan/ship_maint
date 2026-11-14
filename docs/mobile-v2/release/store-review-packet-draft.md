@@ -2,6 +2,8 @@
 
 Date: 2026-09-05. Status: **DRAFT — OWNER REVIEW REQUIRED; NOT SUBMITTED; RELEASE NO-GO**.
 
+**2026-11-15 update:** for iOS App Review use [app-review-notes.md](app-review-notes.md) (current notes, App Privacy answers, age rating). This draft predates the open Free plan on the web, so its statements that the app has "no public registration" describe the app, not the organisation's web sign-up.
+
 This packet prepares review copy and verification instructions. It does not attest a signed build, a physical-device pass, completed deletion, provider delivery, or store acceptance. Source commissioning is recorded separately in [2026-09-05-store-readiness.md](2026-09-05-store-readiness.md). Replace every `[[OWNER: ...]]` field before submission; keep credentials in the store's protected review-access fields, never in this file.
 
 ## Evidence classification

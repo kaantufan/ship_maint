@@ -136,6 +136,15 @@ test('production builds require an explicit supported platform', (t) => {
   assert.deepEqual(validate(productionEnv(root), root, 'ios'), { ok: true, errors: [] });
 });
 
+test('the privacy URL override is optional but still validated when present', (t) => {
+  const root = makeRoot();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const { EXPO_PUBLIC_NERYTH_PRIVACY_URL: _omitted, ...withoutOverride } = productionEnv(root);
+  assert.deepEqual(validate(withoutOverride, root, 'ios'), { ok: true, errors: [] });
+  assert.ok(validate({ ...withoutOverride, EXPO_PUBLIC_NERYTH_PRIVACY_URL: 'http://neryth.com/privacy' }, root).errors
+    .includes('PRIVACY_URL_HTTPS_REQUIRED'));
+});
+
 test('development and local production exports remain provider-free and offline', (t) => {
   const root = makeRoot();
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));

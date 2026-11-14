@@ -66,7 +66,8 @@
     "description": "Choisissez le site sur lequel vous travaillez. Neryth vérifiera votre accès actuel avant d’ouvrir ses données opérationnelles.",
     "confirm": "Utiliser le site sélectionné",
     "confirming": "Vérification du site…",
-    "failed": "Aucune donnée de site n’a été ouverte. Réessayez en toute sécurité."
+    "failed": "Aucune donnée de site n’a été ouverte. Réessayez en toute sécurité.",
+    "unavailable": "Aucun site actif n’est encore attribué à ce compte. Demandez à l’administrateur de votre organisation de configurer un site et de vous y affecter, puis rouvrez l’application."
   },
   "screens": {
     "myWorkTitle": "Mon travail",
@@ -642,6 +643,7 @@
       "privacyTitle": "Confidentialité et compte",
       "privacyDescription": "Consultez la politique de confidentialité ou envoyez une demande de suppression authentifiée.",
       "openPrivacy": "Ouvrir la politique de confidentialité",
+      "openAccountDeletion": "Comment fonctionne la suppression du compte",
       "requestDeletion": "Demander la suppression du compte",
       "deletionWarning": "Cette action révoque l’accès du compte et de l’appareil. Les journaux d’audit de maintenance requis par contrat peuvent être pseudonymisés et conservés.",
       "currentPassword": "Mot de passe actuel",

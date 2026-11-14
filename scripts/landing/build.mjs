@@ -9,7 +9,8 @@ import { assertPublicSourceAssetPath } from './artifact-policy.mjs';
 import { approvedLegalRoutes, legalReleaseGate } from './claims-check.mjs';
 import { LEGAL_DOCUMENTS, PUBLIC_CLAIMS } from './content/claims.mjs';
 import { checkRelease } from './release-check.mjs';
-import { APPROVED_V61_IMAGES, FOUNDING_TEAM, GATEWAY_ROUTES, LEGACY_REDIRECTS, PAGE_LASTMOD, ROUTES, SALES_EMAIL, SITE_ORIGIN, V61_PAGES } from './config.mjs';
+import { renderAppLegalPage } from './templates/app-legal.mjs';
+import { APP_LEGAL_ROUTES, APPROVED_V61_IMAGES, FOUNDING_TEAM, GATEWAY_ROUTES, LEGACY_REDIRECTS, PAGE_LASTMOD, ROUTES, SALES_EMAIL, SITE_ORIGIN, V61_PAGES } from './config.mjs';
 import { validateLandingContract } from './contract.mjs';
 import { applyMobileApp, assertMobilePage } from './mobile-app.mjs';
 import { escapeHtml } from './escape-html.mjs';
@@ -509,6 +510,21 @@ async function renderFiles(outDir, fsOps) {
       const absoluteOutputPath = path.join(outDir, outputPath);
       await fsOps.mkdir(path.dirname(absoluteOutputPath), { recursive: true });
       await fsOps.writeFile(absoluteOutputPath, await renderLegalRoute({
+        locale,
+        route,
+        document,
+        claims: releaseGate.approvedClaims,
+        assetMap,
+      }));
+      htmlFiles.push(outputPath);
+    }
+    for (const route of APP_LEGAL_ROUTES) {
+      const document = releaseGate.approvedDocuments.find((candidate) => candidate.id === route.id && candidate.locale === locale);
+      if (!document) throw new Error(`Missing approved legal document for the app copy: ${route.id}:${locale}`);
+      const outputPath = outputPathForRoute(route, locale);
+      const absoluteOutputPath = path.join(outDir, outputPath);
+      await fsOps.mkdir(path.dirname(absoluteOutputPath), { recursive: true });
+      await fsOps.writeFile(absoluteOutputPath, renderAppLegalPage({
         locale,
         route,
         document,

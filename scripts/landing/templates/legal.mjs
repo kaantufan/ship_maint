@@ -3,13 +3,16 @@ import { escapeHtml } from '../escape-html.mjs';
 import { validateClaims, validateLegalDocuments } from '../claims-check.mjs';
 import { LEGAL_ROUTE_DEFINITIONS } from '../content/claims.mjs';
 
-function renderBody(document) {
+// Resolves a document link to the normal legal page; a caller may supply its own resolver (in-app copies).
+const defaultHrefFor = (routeId, locale) => LEGAL_ROUTE_DEFINITIONS.find((definition) => definition.id === routeId)?.[locale];
+
+function renderBody(document, hrefFor) {
   if (typeof document.body === 'string') return `<section><p>${escapeHtml(document.body)}</p></section>`;
   return document.sections.map((section, index) => {
     const paragraphs = Array.isArray(section.body) ? section.body : [section.body];
     const number = String(index + 1).padStart(2, '0');
-    const target = section.link && LEGAL_ROUTE_DEFINITIONS.find((definition) => definition.id === section.link.route);
-    const link = target ? `<p><a href="${escapeHtml(target[document.locale])}">${escapeHtml(section.link.label)}</a></p>` : '';
+    const target = section.link && hrefFor(section.link.route, document.locale);
+    const link = target ? `<p><a href="${escapeHtml(target)}">${escapeHtml(section.link.label)}</a></p>` : '';
     return `<section id="section-${index + 1}"><h2><span class="n" aria-hidden="true">${number}</span>${escapeHtml(section.heading)}</h2>${paragraphs.map((paragraph) => `<p>${escapeHtml(paragraph)}</p>`).join('')}${link}</section>`;
   }).join('');
 }
@@ -31,7 +34,7 @@ function renderClaims(claims, locale) {
  * has no fallback prose: an invalid or missing document must fail before the
  * route is created by the landing build.
  */
-export function renderLegalPage({ document, claims = [], locale = 'tr' }) {
+export function renderLegalPage({ document, claims = [], locale = 'tr', hrefFor = defaultHrefFor }) {
   const [approvedDocument] = validateLegalDocuments(document ? [document] : []);
   const approvedClaims = validateClaims(claims);
   const labels = locale === 'tr'
@@ -64,7 +67,7 @@ export function renderLegalPage({ document, claims = [], locale = 'tr' }) {
 <section class="legal-body" aria-labelledby="page-title">
   <div class="legal-rail">
     ${renderToc(approvedDocument, locale)}
-    <article class="legal-article">${renderBody(approvedDocument)}${approvedDocument.id === 'security' ? renderClaims(approvedClaims, locale) : ''}</article>
+    <article class="legal-article">${renderBody(approvedDocument, hrefFor)}${approvedDocument.id === 'security' ? renderClaims(approvedClaims, locale) : ''}</article>
   </div>
 </section>`;
 }

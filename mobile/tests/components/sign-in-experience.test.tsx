@@ -198,6 +198,41 @@ test('the privacy link opens the configured privacy URL', async () => {
   expect(mockOpenURL).toHaveBeenCalledWith('https://example.com/privacy');
 });
 
+test('the footer exposes exactly the Privacy link and no Terms link', () => {
+  const view = render(<MobileSignIn />);
+  const links = view.getAllByRole('link');
+  expect(links.map((link) => link.props.testID).filter((id) => String(id).startsWith('sign-in-'))).toEqual(['sign-in-privacy']);
+  expect(view.queryByTestId('sign-in-terms')).toBeNull();
+  expect(view.queryByText(/terms|koşullar/iu)).toBeNull();
+});
+
+test('without an override, privacy opens the chrome-less in-app copy for the app language', async () => {
+  const english = render(<MobileSignIn />);
+  await act(async () => { fireEvent.press(english.getByTestId('sign-in-privacy')); });
+  expect(mockOpenURL).toHaveBeenLastCalledWith('https://neryth.com/en/legal/app/privacy/');
+  english.unmount();
+
+  await act(async () => { await i18n.changeLanguage('tr'); });
+  const turkish = render(<MobileSignIn />);
+  await act(async () => { fireEvent.press(turkish.getByTestId('sign-in-privacy')); });
+  expect(mockOpenURL).toHaveBeenLastCalledWith('https://neryth.com/tr/legal/app/gizlilik/');
+  turkish.unmount();
+
+  // Languages without a legal copy read the English one.
+  await act(async () => { await i18n.changeLanguage('de'); });
+  const german = render(<MobileSignIn />);
+  await act(async () => { fireEvent.press(german.getByTestId('sign-in-privacy')); });
+  expect(mockOpenURL).toHaveBeenLastCalledWith('https://neryth.com/en/legal/app/privacy/');
+});
+
+test('an unsafe privacy override removes the privacy link and leaves no legal link', () => {
+  process.env.EXPO_PUBLIC_NERYTH_PRIVACY_URL = 'http://example.com/privacy';
+  const view = render(<MobileSignIn />);
+  expect(view.queryByTestId('sign-in-privacy')).toBeNull();
+  expect(view.queryByTestId('sign-in-terms')).toBeNull();
+  expect(view.queryByText(/sign up|register|create account|pricing|upgrade|subscribe/iu)).toBeNull();
+});
+
 function StyleSheetFlat(node: { props: { style?: unknown } }): { minHeight?: number; minWidth?: number } {
   return StyleSheet.flatten(node.props.style as never) as { minHeight?: number; minWidth?: number };
 }

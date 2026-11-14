@@ -9,7 +9,7 @@ import { z } from 'zod';
 import { focusAccessibilityTarget } from '@/accessibility/focus';
 import { readLastWorkspace, rememberWorkspace } from '@/auth/lastWorkspace';
 import { useAppTheme } from '@/design/theme';
-import { safeExternalUrl, webAppUrl } from '@/presentation/externalUrl';
+import { legalDocumentUrl, webAppUrl } from '@/presentation/externalUrl';
 import { safeErrorTranslationKey } from '@/presentation/errorPresentation';
 import { useMobileRuntime } from '@/runtime/context';
 import { Button } from './Button';
@@ -54,7 +54,7 @@ export function focusSignInInput(target: TextInput | null | undefined): void {
 export function MobileSignIn({
   focusInput = focusSignInInput,
 }: Readonly<{ focusInput?(target: TextInput | null | undefined): void }> = {}) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { palette, tokens, elevation } = useAppTheme();
   const { runtime, snapshot } = useMobileRuntime();
   const inputRefs = useRef<Partial<Record<SignInField, TextInput | null>>>({});
@@ -71,7 +71,7 @@ export function MobileSignIn({
     defaultValues: { workspace: rememberedWorkspace, identifier: '', password: '' },
   });
   const forgotUrl = webAppUrl(process.env.EXPO_PUBLIC_NERYTH_API_ORIGIN, '/forgot-password');
-  const privacyUrl = safeExternalUrl(process.env.EXPO_PUBLIC_NERYTH_PRIVACY_URL);
+  const privacyUrl = legalDocumentUrl('privacy', i18n.language);
   const busy = submitting || snapshot.phase === 'STARTING' || snapshot.phase === 'AUTHENTICATING';
   const setFieldError = (field: SignInField, key: ValidationKey | null) => setFieldErrors((current) => {
     if ((current[field] ?? null) === key) return current;
@@ -300,18 +300,20 @@ export function MobileSignIn({
         <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.helper, { color: palette.mutedText }]} testID="sign-in-organisation-note">
           {t('runtime.signIn.organisationAccount')}
         </Text>
-        {privacyUrl ? (
-          <MotionPressable
-            accessibilityRole="link"
-            onPress={() => openLink(privacyUrl)}
-            style={styles.link}
-            testID="sign-in-privacy"
-          >
-            <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.footnoteLink, { color: palette.actionText }]}>
-              {t('runtime.signIn.privacy')}
-            </Text>
-          </MotionPressable>
-        ) : null}
+        <View style={styles.legalLinks}>
+          {privacyUrl ? (
+            <MotionPressable
+              accessibilityRole="link"
+              onPress={() => openLink(privacyUrl)}
+              style={styles.link}
+              testID="sign-in-privacy"
+            >
+              <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.footnoteLink, { color: palette.actionText }]}>
+                {t('runtime.signIn.privacy')}
+              </Text>
+            </MotionPressable>
+          ) : null}
+        </View>
       </View>
     </View>
   );
@@ -330,6 +332,7 @@ const styles = StyleSheet.create({
   header: { alignItems: 'center', gap: 20, paddingTop: 8 },
   helper: { fontSize: 13, lineHeight: 18, textAlign: 'center', writingDirection: 'auto' },
   input: { flex: 1, fontSize: 17, minHeight: 48, paddingVertical: 8, textAlign: 'auto', writingDirection: 'auto' },
+  legalLinks: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center' },
   link: { alignItems: 'center', alignSelf: 'center', justifyContent: 'center', minHeight: 48, paddingHorizontal: 12 },
   linkLabel: { fontSize: 15, fontWeight: '500', lineHeight: 20, textAlign: 'center', writingDirection: 'auto' },
   mark: { borderRadius: 22, height: 92, width: 92 },

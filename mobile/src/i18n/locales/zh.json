@@ -66,7 +66,8 @@
     "description": "请选择您正在工作的设施。Neryth 会在打开运营数据前验证您当前的访问权限。",
     "confirm": "使用所选设施",
     "confirming": "正在验证设施…",
-    "failed": "未打开任何设施数据。请安全地重试。"
+    "failed": "未打开任何设施数据。请安全地重试。",
+    "unavailable": "此账户尚未分配任何有效设施。请联系贵组织的管理员设置设施并将您分配到该设施，然后重新打开应用。"
   },
   "screens": {
     "myWorkTitle": "我的工作",
@@ -642,6 +643,7 @@
       "privacyTitle": "隐私和账户",
       "privacyDescription": "查看隐私政策或提交经过身份验证的删除请求。",
       "openPrivacy": "打开隐私政策",
+      "openAccountDeletion": "了解账户删除流程",
       "requestDeletion": "申请删除账户",
       "deletionWarning": "这将撤销账户和设备访问权限。合同要求保留的维护审计记录可能会进行假名化处理后保存。",
       "currentPassword": "当前密码",

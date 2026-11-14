@@ -1274,9 +1274,9 @@ test('Android Gradle template provenance binds Expo 57.0.31 and exact CNG source
   const buildControl = read('scripts/mobile-e2e/android-build-control.mjs');
   for (const value of [
     'unmodifiedBytes: 8192',
-    "unmodifiedSha256: 'a110a28b5fde94f5a971c5cf7bb8d10dabe80f0b909b1e6888e955f8e29ddbe4'",
+    "unmodifiedSha256: 'ff3038cdac6701a301e06ec59b83eca0dbc91b835b674c89334bc4de331fe768'",
     'patchedBytes: 8265',
-    "patchedSha256: '507b02cfe39324d99194ec4f1b2bff767419300d220857c6928c2b3e7688e136'",
+    "patchedSha256: '93a1b378cc151ca85ee5a79ae404256eab37bff58026dee86f482073a7ea13ee'",
     'reactOffset: 379',
     'openingBraceOffset: 385',
     'markerOffset: 391',
@@ -1321,7 +1321,7 @@ test('embedded Debug bundle accepts only the pinned Expo 57 template and is byte
     assert.equal(original.length, 8192);
     assert.equal(
       crypto.createHash('sha256').update(original).digest('hex'),
-      'a110a28b5fde94f5a971c5cf7bb8d10dabe80f0b909b1e6888e955f8e29ddbe4',
+      'ff3038cdac6701a301e06ec59b83eca0dbc91b835b674c89334bc4de331fe768',
     );
     assert.equal(original.indexOf(Buffer.from('react {')), 379);
     assert.equal(original.indexOf(Buffer.from('react {'), 380), -1);
@@ -1332,7 +1332,7 @@ test('embedded Debug bundle accepts only the pinned Expo 57 template and is byte
     assert.equal(patched.length, 8265);
     assert.equal(
       crypto.createHash('sha256').update(patched).digest('hex'),
-      '507b02cfe39324d99194ec4f1b2bff767419300d220857c6928c2b3e7688e136',
+      '93a1b378cc151ca85ee5a79ae404256eab37bff58026dee86f482073a7ea13ee',
     );
     assert.equal(
       patched.indexOf(Buffer.from('debuggableVariants = [] // NERYTH_DISPOSABLE_ANDROID_EMBEDDED_BUNDLE')),
@@ -1359,7 +1359,7 @@ test('embedded Debug bundle rejects every template drift without mutation', () =
     ]);
     assert.equal(
       crypto.createHash('sha256').update(patched).digest('hex'),
-      '507b02cfe39324d99194ec4f1b2bff767419300d220857c6928c2b3e7688e136',
+      '93a1b378cc151ca85ee5a79ae404256eab37bff58026dee86f482073a7ea13ee',
     );
 
     const wrongHash = Buffer.from(original);
@@ -1400,7 +1400,7 @@ test('embedded Debug bundle completes bounded partial writes before atomic commi
     assert.equal(enableEmbeddedDebugBundle(file).status, 'PATCHED');
     assert.equal(
       crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex'),
-      '507b02cfe39324d99194ec4f1b2bff767419300d220857c6928c2b3e7688e136',
+      '93a1b378cc151ca85ee5a79ae404256eab37bff58026dee86f482073a7ea13ee',
     );
     assert.deepEqual(atomicTempNames(root), []);
   } finally {
@@ -1902,7 +1902,7 @@ for (const closePoint of [1, 2, 3, 4, 5]) {
       assert.equal(error.finalState, 'PATCHED');
       assert.equal(
         crypto.createHash('sha256').update(fs.readFileSync(harness.file)).digest('hex'),
-        '507b02cfe39324d99194ec4f1b2bff767419300d220857c6928c2b3e7688e136',
+        '93a1b378cc151ca85ee5a79ae404256eab37bff58026dee86f482073a7ea13ee',
       );
       assert.deepEqual(atomicTempNames(harness.root), []);
     } finally {

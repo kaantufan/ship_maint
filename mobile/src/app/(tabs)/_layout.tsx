@@ -11,6 +11,7 @@ import { LocalizedTabLabel, TabSelectionIndicator, resolveTabBarLayout, resolveT
 import { SecureUnlockGate } from '@/components/SecureUnlockGate';
 import { FacilitySelectionGate } from '@/components/FacilitySelectionGate';
 import { AppScaffold } from '@/components/AppScaffold';
+import { AppText as Text } from '@/components/AppText';
 import { Button } from '@/components/Button';
 import { TabBadgeSync } from '@/components/TabBadgeSync';
 import { DeviceRecoveryPanel } from '@/components/DeviceRecoveryPanel';
@@ -116,6 +117,9 @@ export default function TabLayout() {
         </AppScaffold>
       ) : facilityUnavailable ? (
         <AppScaffold titleKey="screens.devicesTitle" subtitleKey="screens.devicesSubtitle">
+          <Text accessibilityLiveRegion="polite" accessibilityRole="summary" style={[styles.unavailable, { color: palette.text }]} testID="facility-unavailable">
+            {t('facilitySelection.unavailable')}
+          </Text>
           <FacilityDeviceRecoveryEntry onPress={() => router.push('/(tabs)/devices')} />
         </AppScaffold>
       ) : (
@@ -194,4 +198,5 @@ function FacilityDeviceRecoveryEntry({ onPress }: Readonly<{ onPress(): void }>)
 const styles = StyleSheet.create({
   recoverySafeArea: { paddingHorizontal: 16, paddingTop: 8 },
   tabBoundary: { flex: 1 },
+  unavailable: { fontSize: 16, lineHeight: 24, paddingHorizontal: 16, textAlign: 'auto', writingDirection: 'auto' },
 });
