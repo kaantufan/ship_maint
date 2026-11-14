@@ -185,6 +185,28 @@ describe('PurchaseOrderDetail procurement workflow', () => {
         await waitFor(() => expect(state.purchaseOrdersAPI.cancel).toHaveBeenCalledWith('po-1', { expectedVersion: 4, idempotencyKey: 'purchase-order-cancel:test-key' }));
     });
 
+    it('keeps the purchase order when the cancellation dialog is dismissed', async () => {
+        const user = userEvent.setup();
+        renderPage();
+        expect(await screen.findByText('PO-2026-001')).toBeInTheDocument();
+
+        await user.click(screen.getByRole('button', { name: 'purchaseOrders.actions.cancel' }));
+        const dialog = await screen.findByRole('dialog', { name: 'purchaseOrders.confirmCancelTitle' });
+        await user.click(within(dialog).getByRole('button', { name: 'purchaseOrders.confirmCancelKeep' }));
+
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        expect(state.purchaseOrdersAPI.cancel).not.toHaveBeenCalled();
+    });
+
+    it('returns to the purchase-order list from the named back control of a loaded order', async () => {
+        renderPage();
+        expect(await screen.findByText('PO-2026-001')).toBeInTheDocument();
+
+        await userEvent.setup().click(screen.getByRole('button', { name: 'common.back' }));
+
+        expect(state.navigate).toHaveBeenCalledWith('/purchase-orders');
+    });
+
     it('publishes a fail-closed transition response and keeps the mutation pending until root invalidations finish', async () => {
         const authoritative = deferred<{ data: ReturnType<typeof makeOrder> }>();
         state.purchaseOrdersAPI.getById

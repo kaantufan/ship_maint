@@ -133,6 +133,19 @@ describe('PurchaseOrders list', () => {
         await waitFor(() => expect(state.purchaseOrdersAPI.cancel).toHaveBeenCalledWith('po-1', { expectedVersion: 4, idempotencyKey: 'idempotency-1' }));
     });
 
+    it('leaves a draft untouched when the list cancellation dialog is dismissed', async () => {
+        const user = userEvent.setup();
+        renderPage();
+        const card = (await screen.findByText('PO-2026-001')).closest('[class*="transition-colors"]') ?? screen.getByText('PO-2026-001').parentElement?.parentElement;
+
+        await user.click(within(card as HTMLElement).getAllByRole('button')[0]);
+        const dialog = await screen.findByRole('dialog', { name: 'purchaseOrders.confirmCancelTitle' });
+        await user.click(within(dialog).getByRole('button', { name: 'purchaseOrders.confirmCancelKeep' }));
+
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        expect(state.purchaseOrdersAPI.cancel).not.toHaveBeenCalled();
+    });
+
     it('keeps list cancellation pending until the authoritative root refetch finishes', async () => {
         const authoritative = deferred<{ data: { items: typeof purchaseOrder[]; total: number } }>();
         state.purchaseOrdersAPI.getAll

@@ -45,4 +45,15 @@ describe('WorkOrderTimer', () => {
         expect(nativeConfirm).not.toHaveBeenCalled();
         vi.unstubAllGlobals();
     });
+
+    it('keeps the time entry when the delete confirmation is cancelled', async () => {
+        const onDelete = renderTimer();
+
+        fireEvent.click(screen.getByRole('button', { name: 'common.delete' }));
+        const dialog = await screen.findByRole('dialog', { name: 'workOrders.confirmDeleteTimeEntryTitle' });
+        fireEvent.click(within(dialog).getByRole('button', { name: 'common.cancel' }));
+
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        expect(onDelete).not.toHaveBeenCalled();
+    });
 });

@@ -152,6 +152,22 @@ describe('MaterialRequestDetail', () => {
         await waitFor(() => expect(materialRequestsAPI.cancel).toHaveBeenCalledWith('request-1', 11, 'key-1'));
     });
 
+    it('keeps a pending request when the cancellation dialog is dismissed', async () => {
+        materialRequestsAPI.get.mockResolvedValueOnce({ data: {
+            id: 'request-1', facilityId: 'facility-1', facility: { name: 'Dock' }, requestedBy: { id: 'requester-1', name: 'Manager' },
+            approvedBy: null, allowedActions: ['CANCEL'], status: 'PENDING_APPROVAL',
+            reason: 'Need a filter', version: 11, items: [],
+        } });
+        renderPage();
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Cancel request' }));
+        const dialog = await screen.findByRole('dialog');
+        fireEvent.click(within(dialog).getByRole('button', { name: 'procurement.confirmCancelRequestKeep' }));
+
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        expect(materialRequestsAPI.cancel).not.toHaveBeenCalled();
+    });
+
     it('converts an approved request and follows the created purchase order', async () => {
         const approvedRequest = {
             id: 'request-1', facilityId: 'facility-1', facility: { name: 'Dock' }, requestedBy: { id: 'requester-2', name: 'Technician' },

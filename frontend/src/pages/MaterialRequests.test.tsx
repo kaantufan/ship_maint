@@ -79,6 +79,19 @@ describe('MaterialRequests', () => {
         expect(procurementInboxAPI.list).toHaveBeenCalledWith({ view: 'pending-approvals', facilityId: 'facility-1' });
     });
 
+    it('returns an approver from the approval inbox to their own requests', async () => {
+        capabilityState.canApprove = true;
+        renderPage();
+
+        fireEvent.click(await screen.findByRole('tab', { name: 'Pending approvals' }));
+        await waitFor(() => expect(screen.getByRole('tab', { name: 'Pending approvals' })).toHaveAttribute('aria-selected', 'true'));
+        fireEvent.click(screen.getByRole('tab', { name: 'My requests' }));
+
+        await waitFor(() => expect(screen.getByRole('tab', { name: 'My requests' })).toHaveAttribute('aria-selected', 'true'));
+        expect(screen.getByRole('tab', { name: 'Pending approvals' })).toHaveAttribute('aria-selected', 'false');
+        expect(await screen.findByText('Need filters')).toBeInTheDocument();
+    });
+
     it('shows own requests when a non-approver follows a pending-approvals link', async () => {
         renderPage('/material-requests?view=pending-approvals');
 

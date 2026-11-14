@@ -559,4 +559,31 @@ describe('WorkOrderCreateModal deterministic component cascade', () => {
         expect(submit).toBeEnabled();
         expect(screen.queryByText('workOrders.requiredFieldsHint')).not.toBeInTheDocument();
     });
+
+    it('submits the type, priority, dates and estimate chosen through the labelled controls', async () => {
+        const user = userEvent.setup();
+        mocks.create.mockResolvedValue({});
+        mocks.clientGet.mockResolvedValue({ data: { data: [] } });
+        renderModal();
+
+        await user.type(screen.getByLabelText(/^workOrders\.workOrderTitle/), 'Overhaul pump');
+        await user.selectOptions(screen.getByLabelText(/^Facility/), 'facility-1');
+        await user.selectOptions(screen.getByLabelText('workOrders.type'), 'EMERGENCY');
+        await user.selectOptions(screen.getByLabelText('workOrders.priority'), 'CRITICAL');
+        fireEvent.change(screen.getByLabelText('workOrders.scheduledDate'), { target: { value: '2026-12-01' } });
+        fireEvent.change(screen.getByLabelText('workOrders.dueDate'), { target: { value: '2026-12-05' } });
+        fireEvent.change(screen.getByLabelText('workOrders.estimatedDuration'), { target: { value: '3.5' } });
+        await user.click(screen.getByRole('button', { name: 'common.create' }));
+
+        await waitFor(() => expect(mocks.create).toHaveBeenCalledTimes(1));
+        expect(mocks.create.mock.calls[0][0]).toMatchObject({
+            title: 'Overhaul pump',
+            type: 'EMERGENCY',
+            priority: 'CRITICAL',
+            facilityId: 'facility-1',
+            scheduledDate: '2026-12-01',
+            dueDate: '2026-12-05',
+            estimatedHours: 3.5,
+        });
+    });
 });

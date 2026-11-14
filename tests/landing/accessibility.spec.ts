@@ -74,8 +74,7 @@ test('locale controls point directly to the canonical counterpart without storag
   expect(storage).toEqual({ local: 0, session: 0 });
 });
 
-test('axe finds no WCAG 2 A/AA violations on any public route', async ({ page }, testInfo) => {
-  test.skip(!['desktop-1440', 'mobile-390'].includes(testInfo.project.name), 'two viewports are enough for the scan');
+test('axe finds no WCAG 2 A/AA violations on any public route', async ({ page }) => {
   test.setTimeout(120_000);
   // Reduced motion shows every revealed state at once, so colours are measured in their settled form.
   await page.emulateMedia({ reducedMotion: 'reduce' });

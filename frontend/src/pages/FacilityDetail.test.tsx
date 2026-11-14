@@ -97,6 +97,14 @@ vi.mock('react-i18next', () => ({
     }),
 }));
 
+vi.mock('../components/QRPrintSheet', () => ({
+    default: ({ facilityId, onClose }: { facilityId: string; onClose: () => void }) => (
+        <div data-testid="qr-print-sheet" data-facility-id={facilityId}>
+            <button type="button" onClick={onClose}>Close sheet</button>
+        </div>
+    ),
+}));
+
 import FacilityDetail from './FacilityDetail';
 import { queryKeys } from '../services/queryKeys';
 
@@ -245,6 +253,57 @@ describe('FacilityDetail responsive hierarchy actions', () => {
         fireEvent.change(reading, { target: { value: '130' } });
         expect(within(dialog).queryByRole('alert')).toBeNull();
         expect(reading).not.toHaveAttribute('aria-invalid');
+    });
+
+    it('rejects a negative running-hours reading without calling the API', async () => {
+        renderPage();
+        fireEvent.click(await screen.findByRole('button', { expanded: false }));
+        fireEvent.click(await screen.findByRole('button', { name: `Update counter: ${facility.systems[0].parts[0].name}` }));
+        const dialog = await screen.findByRole('dialog');
+
+        fireEvent.change(within(dialog).getByLabelText(/^runningHours\.newValueLabel/), { target: { value: '-3' } });
+        fireEvent.click(within(dialog).getByRole('button', { name: 'common.update' }));
+
+        expect(await within(dialog).findByRole('alert')).toHaveTextContent('runningHours.invalidValue');
+        expect(mockRunningHoursAPI.update).not.toHaveBeenCalled();
+    });
+
+    it('submits a valid running-hours reading with its note and closes the dialog', async () => {
+        mockRunningHoursAPI.update.mockResolvedValue({ success: true });
+        const { queryClient } = renderPage();
+        const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+        fireEvent.click(await screen.findByRole('button', { expanded: false }));
+        fireEvent.click(await screen.findByRole('button', { name: `Update counter: ${facility.systems[0].parts[0].name}` }));
+        const dialog = await screen.findByRole('dialog');
+
+        fireEvent.change(within(dialog).getByLabelText(/^runningHours\.newValueLabel/), { target: { value: '130.5' } });
+        fireEvent.change(within(dialog).getByLabelText('measurements.note'), { target: { value: 'Monthly reading' } });
+        fireEvent.click(within(dialog).getByRole('button', { name: 'common.update' }));
+
+        await waitFor(() => expect(mockRunningHoursAPI.update).toHaveBeenCalledWith('part-1', 130.5, 'Monthly reading'));
+        await waitFor(() => expect(mockToast.success).toHaveBeenCalledWith('runningHours.updated'));
+        expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.facilities.detail('facility-1') });
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    });
+
+    it('opens the QR label sheet for the facility and closes it again', async () => {
+        renderPage();
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Print labels' }));
+
+        const dialog = await screen.findByRole('dialog', { name: 'qrPrint.title' });
+        expect(within(dialog).getByTestId('qr-print-sheet')).toHaveAttribute('data-facility-id', 'facility-1');
+
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Close sheet' }));
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    });
+
+    it('hides the QR label print action from roles that cannot manage the facility', async () => {
+        mockAuthState.user.role = 'VIEWER';
+        renderPage();
+
+        await screen.findByRole('heading', { name: facility.name });
+        expect(screen.queryByRole('button', { name: 'Print labels' })).not.toBeInTheDocument();
     });
 
     it('shows the SLA module toggle only for the authoritative configure capability', async () => {
