@@ -53,6 +53,24 @@ function requireSlaConfigureCapability(req: Request, res: Response, next: NextFu
     next();
 }
 
+/**
+ * TEN-01: facility_types.id is a single-column FK, so the database does not stop a
+ * facility from pointing at another tenant's type. The tenant client scopes this lookup.
+ */
+async function assertFacilityTypeInTenant(tx: any, facilityTypeId: unknown): Promise<void> {
+    if (!facilityTypeId) return;
+    const type = typeof facilityTypeId === 'string'
+        ? await tx.facilityType.findFirst({ where: { id: facilityTypeId }, select: { id: true } })
+        : null;
+    if (!type) {
+        throw Object.assign(new Error('Invalid facility type'), { code: 'INVALID_FACILITY_TYPE' });
+    }
+}
+
+function sendInvalidFacilityType(res: Response): void {
+    res.status(400).json({ error: { code: 'INVALID_FACILITY_TYPE', message: 'Facility type not found' } });
+}
+
 // List all facilities (company-scoped)
 router.get('/', authenticate, async (req: Request, res: Response) => {
     try {
@@ -388,6 +406,7 @@ router.post('/',
                     );
                 }
 
+                await assertFacilityTypeInTenant(tx, facilityTypeId);
                 const created = await tx.facility.create({
                     data: {
                         name,
@@ -452,6 +471,10 @@ router.post('/',
                         maintenanceTypes: preset.defaultMaintenanceTypes,
                         terminology: preset.terminology}}});
         } catch (error: any) {
+            if (error.code === 'INVALID_FACILITY_TYPE') {
+                sendInvalidFacilityType(res);
+                return;
+            }
             if (error.code === 'FACILITY_LIMIT_REACHED') {
                 res.status(403).json({
                     error: {
@@ -517,6 +540,7 @@ router.put('/:id',
                     where: { id: req.params.id, deletedAt: null },
                 });
                 if (!existing) return null;
+                await assertFacilityTypeInTenant(tx, facilityTypeId);
                 if (isActive === true && existing.isActive === false && quota && !quota.allowed) {
                     const limitError = new Error('FACILITY_LIMIT_REACHED') as Error & {
                         code: string;
@@ -540,6 +564,10 @@ router.put('/:id',
 
             res.json({ success: true, data: facility });
         } catch (error: any) {
+            if (error.code === 'INVALID_FACILITY_TYPE') {
+                sendInvalidFacilityType(res);
+                return;
+            }
             if (error.code === 'FACILITY_LIMIT_REACHED') {
                 res.status(403).json({
                     error: {

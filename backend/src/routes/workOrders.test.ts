@@ -256,12 +256,12 @@ describe('GET / - list work orders', () => {
         await handler(req, res);
 
         const callArgs = mockPrisma.workOrder.findMany.mock.calls[0][0];
-        // Personnel should get an OR filter: assigned to them or in their facilities
-        expect(callArgs.where.OR).toBeDefined();
+        // RBAC-03: personnel see only work orders of facilities they are still assigned to;
+        // being the assignee does not widen that scope.
         expect(callArgs.where.OR).toEqual([
-            { assignedToId: personnelUser.id },
             { facility: { assignments: { some: { userId: personnelUser.id } } } },
         ]);
+        expect(JSON.stringify(callArgs.where)).not.toContain('assignedToId');
     });
 
     it('should apply query filters (status, priority, facilityId)', async () => {
@@ -545,6 +545,21 @@ describe('GET /:id - get work order detail', () => {
         expect(JSON.stringify(res.body)).not.toContain('private-storage-key');
         const query = mockPrisma.workOrder.findFirst.mock.calls[0][0];
         expect(query.include.documents.select).not.toHaveProperty('filePath');
+    });
+
+    it('RBAC-03: denies the assignee a work order once their facility assignment is gone', async () => {
+        const personnel = createMockPersonnel({ id: 'tech-1' });
+        mockPrisma.workOrder.findFirst.mockResolvedValue(buildWorkOrder({
+            id: 'wo-1', facilityId: 'facility-1', assignedToId: 'tech-1', checklist: [], documents: [], stockMovements: [],
+        }));
+        mockPrisma.facilityAssignment.findFirst.mockResolvedValue(null);
+        const res = createMockRes();
+
+        await handler(createMockReq({ user: personnel, params: { id: 'wo-1' } }), res);
+
+        expect(res.statusCode).toBe(403);
+        expect(res.body.error.code).toBe('WORK_ORDER_FORBIDDEN');
+        expect(JSON.stringify(res.body)).not.toContain('wo-1');
     });
 
     it('does not expose assignment or cost fields in requester detail responses', async () => {

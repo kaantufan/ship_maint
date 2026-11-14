@@ -17,7 +17,7 @@ const router = Router();
  *
  * Tenant isolation: every query runs through the tenant-scoped Prisma client.
  * Facility isolation: every non-admin result is limited to assigned facilities;
- * work-order responsibility remains narrower for technicians.
+ * a technician additionally needs a live facility assignment (being the assignee is not enough).
  * Personnel results are only returned to MANAGER and above.
  */
 router.get('/', authenticate, async (req: Request, res: Response) => {
@@ -46,12 +46,8 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
             workOrderWhere.facilityId = { in: accessibleFacilityIds };
         }
         if (isTechnician) {
-            workOrderWhere.AND = [{
-                OR: [
-                    { assignedToId: user.id },
-                    { facility: { assignments: { some: { userId: user.id } } } },
-                ],
-            }];
+            // Assignee alone never grants visibility (RBAC-03): the facility assignment is required.
+            workOrderWhere.AND = [{ facility: { assignments: { some: { userId: user.id } } } }];
         }
 
         const facilityWhere: any = { deletedAt: null, name: contains };
