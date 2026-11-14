@@ -1,6 +1,6 @@
 # 00 — Yönetici Özeti
 
-Tarih: 14 Kasım 2026 · Dal: `audit/full-system-audit-20261114` (9 commit, taban `53d6ee9f`) · Pull request: PR_URL
+Tarih: 14 Kasım 2026 · Dal: `audit/full-system-audit-20261114` (9 commit, taban `53d6ee9f`) · Pull request: https://github.com/kaantufan/ship_maint/pull/29
 
 **Prod'a hiçbir şey deploy edilmedi.** Sunucuda, Cloudflare'de, Hostinger'da, DNS'te ya da prod veritabanında hiçbir ayar veya kayıt değiştirilmedi; erişimlerin tamamı salt-okunurdu. Buradaki "düzeltildi" ifadesi "denetim dalında düzeltildi ve testle doğrulandı" demektir.
 
@@ -113,7 +113,7 @@ Tek kırmızı: denetimin dokunmadığı, zamanlamaya duyarlı bir TLS testi son
 
 ## 10. Pull request ve commit'ler
 
-PR: PR_URL (hedef dal `codex/security-phase0-20261028`; `main` değil, çünkü gerçek kod hattı bu).
+PR: https://github.com/kaantufan/ship_maint/pull/29 (hedef dal `codex/security-phase0-20261028`; `main` değil, çünkü gerçek kod hattı bu).
 
 | Commit | İçerik |
 |---|---|
