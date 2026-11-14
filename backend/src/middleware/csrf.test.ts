@@ -24,6 +24,9 @@ const PUBLIC_POST_PATHS = [
     '/api/v1/mobile/auth/challenge',
     '/api/v1/mobile/auth/login',
     '/api/v1/mobile/auth/refresh',
+    // Inbound integration webhook: cookie-less machine caller, authenticated by HMAC signature.
+    '/api/integrations/webhook/receive',
+    '/api/v1/integrations/webhook/receive',
 ] as const;
 
 function expressResponse(response: ReturnType<typeof createMockRes>): Response {
@@ -122,6 +125,9 @@ describe('csrfProtection', () => {
         '/api/v1/auth/reset-password/extra',
         '/api/register-company',
         '/api/error-reporting',
+        '/api/v1/integrations/webhook/receive/extra',
+        '/api/v1/integrations/webhook',
+        '/api/v1/integrations/facilities/f1/integrations',
     ])('does not exempt a similarly prefixed path: %s', (path) => {
         const req = createMockReq({ method: 'POST', path, cookies: {}, headers: {} });
         const res = createMockRes();

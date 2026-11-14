@@ -1,5 +1,5 @@
 import { prisma } from '../config/database';
-import { NotificationType } from '@prisma/client';
+import { NotificationType, Prisma } from '@prisma/client';
 import logger from '../config/logger';
 
 function getDailyKey(date: Date): string {
@@ -7,6 +7,46 @@ function getDailyKey(date: Date): string {
     const month = String(date.getMonth() + 1).padStart(2, '0');
     const day = String(date.getDate()).padStart(2, '0');
     return `${year}-${month}-${day}`;
+}
+
+/** Parts read per query by the cron scanners, so memory stays bounded however many tenants exist. */
+export const PART_SCAN_BATCH_SIZE = 500;
+
+/**
+ * Parts the cron scanners may act on: live part/system/facility, an ACTIVE (not archived)
+ * facility, and a company that is active, not suspended and within its subscription.
+ */
+export function schedulablePartWhere(now: Date): Prisma.PartWhereInput {
+    return {
+        deletedAt: null,
+        system: {
+            deletedAt: null,
+            facility: {
+                deletedAt: null,
+                isActive: true,
+                company: {
+                    isActive: true,
+                    status: { not: 'suspended' },
+                    OR: [
+                        { subscriptionEndDate: null },
+                        { subscriptionEndDate: { gte: now } }
+                    ]
+                }
+            }
+        }
+    };
+}
+
+/** Active admins of the given companies, merged into `cache` (a company with none caches []). */
+export async function loadCompanyAdmins(companyIds: string[], cache: Map<string, string[]>): Promise<void> {
+    const missing = [...new Set(companyIds)].filter(id => !cache.has(id));
+    if (missing.length === 0) return;
+    const admins = await prisma.user.findMany({
+        where: { companyId: { in: missing }, role: 'ADMIN', isActive: true, deletedAt: null },
+        select: { id: true, companyId: true }
+    });
+    for (const id of missing) cache.set(id, []);
+    for (const admin of admins) cache.set(admin.companyId, [...(cache.get(admin.companyId) ?? []), admin.id]);
 }
 
 /**
@@ -19,10 +59,13 @@ async function batchGetExistingDailyNotifications(
     dailyKey: string,
     companyId: string
 ): Promise<Set<string>> {
+    // dailyKey is the local calendar day, so the day start bounds the scan (and lets createdAt be indexed).
+    const [year, month, day] = dailyKey.split('-').map(Number);
     const existing = await prisma.notification.findMany({
         where: {
             companyId,
             type: { in: types },
+            createdAt: { gte: new Date(year, month - 1, day) },
             metadata: { path: ['dailyKey'], equals: dailyKey }
         },
         select: { userId: true, metadata: true }
@@ -114,158 +157,116 @@ export async function checkMaintenanceNotifications() {
     const dailyKey = getDailyKey(now);
     logger.info('Checking maintenance notifications');
 
-    // Find parts with upcoming maintenance (within warningDaysBefore)
-    // Only include parts belonging to active, non-suspended tenants
-    const partsNeedingWarning = await prisma.part.findMany({
-        where: {
-            nextMaintenanceDate: { not: null },
-            deletedAt: null,
-            system: {
-                deletedAt: null,
-                facility: {
-                    deletedAt: null,
-                    company: {
-                        isActive: true,
-                        status: { not: 'suspended' },
-                        OR: [
-                            { subscriptionEndDate: null },
-                            { subscriptionEndDate: { gte: now } }
-                        ]
-                    }
-                }
-            }
-        },
-        include: {
-            system: {
-                include: {
-                    facility: {
-                        include: {
-                            company: true
-                        }
-                    }
-                }
-            },
-            assignments: {
-                include: {
-                    user: {
-                        select: { id: true, name: true }
-                    }
-                }
-            }
+    // Scan runs outside any request, so it uses the unscoped client by design. Every row it
+    // writes takes companyId from the facility of the part being processed, never from another row.
+    const adminsByCompany = new Map<string, string[]>();
+    const sentByCompany = new Map<string, Set<string>>();
+
+    // Per-company "already notified today" keys, fetched the first time a company is seen.
+    const alreadySentFor = async (types: NotificationType[], cache: Map<string, Set<string>>, companyIds: string[]) => {
+        for (const cid of new Set(companyIds)) {
+            if (!cache.has(cid)) cache.set(cid, await batchGetExistingDailyNotifications(types, dailyKey, cid));
         }
-    });
+    };
 
     let upcomingCount = 0;
     let overdueCount = 0;
 
-    // Pre-fetch all company admins in one batch to avoid N+1
-    const companyIds = [...new Set(partsNeedingWarning.map(p => p.system.facility.companyId))];
-    const allAdmins = companyIds.length > 0 ? await prisma.user.findMany({
-        where: {
-            companyId: { in: companyIds },
-            role: 'ADMIN',
-            isActive: true
-        },
-        select: { id: true, companyId: true }
-    }) : [];
-    const adminsByCompany = new Map<string, string[]>();
-    for (const admin of allAdmins) {
-        const list = adminsByCompany.get(admin.companyId) || [];
-        list.push(admin.id);
-        adminsByCompany.set(admin.companyId, list);
-    }
+    // Date-based notifications, in keyset-paginated batches
+    let cursor: string | undefined;
+    for (;;) {
+        const parts = await prisma.part.findMany({
+            where: { nextMaintenanceDate: { not: null }, ...schedulablePartWhere(now) },
+            select: {
+                id: true,
+                name: true,
+                nextMaintenanceDate: true,
+                warningDaysBefore: true,
+                system: { select: { name: true, facility: { select: { name: true, companyId: true } } } },
+                assignments: { select: { user: { select: { id: true } } } }
+            },
+            orderBy: { id: 'asc' },
+            take: PART_SCAN_BATCH_SIZE,
+            ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {})
+        });
+        if (parts.length === 0) break;
+        cursor = parts[parts.length - 1].id;
 
-    // Batch-fetch ALL existing date-based maintenance notifications for today (1 query total)
-    // This eliminates the per-part N+1 query that was the main performance bottleneck
-    const dateAlreadySent = companyIds.length > 0
-        ? await batchGetExistingDailyNotifications(
-            [NotificationType.MAINTENANCE_OVERDUE, NotificationType.MAINTENANCE_DUE],
-            dailyKey,
-            // Fetch across all relevant companies in one shot
-            companyIds[0] // Note: function queries by dailyKey across all, companyId is for scoping
-        )
-        : new Set<string>();
+        const batchCompanyIds = parts.map(p => p.system.facility.companyId);
+        await loadCompanyAdmins(batchCompanyIds, adminsByCompany);
+        const dateTypes = [NotificationType.MAINTENANCE_OVERDUE, NotificationType.MAINTENANCE_DUE];
+        await alreadySentFor(dateTypes, sentByCompany, batchCompanyIds);
 
-    // If multiple companies, fetch remaining
-    if (companyIds.length > 1) {
-        for (let i = 1; i < companyIds.length; i++) {
-            const moreKeys = await batchGetExistingDailyNotifications(
-                [NotificationType.MAINTENANCE_OVERDUE, NotificationType.MAINTENANCE_DUE],
-                dailyKey,
-                companyIds[i]
+        const bulkNotifications: Array<{
+            userId: string; type: NotificationType; title: string;
+            message: string; metadata: Record<string, any>; companyId: string;
+        }> = [];
+
+        for (const part of parts) {
+            if (!part.nextMaintenanceDate) continue;
+
+            const daysUntilDue = Math.ceil(
+                (part.nextMaintenanceDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)
             );
-            for (const k of moreKeys) dateAlreadySent.add(k);
-        }
-    }
 
-    // Collect all notifications to create in bulk per company
-    const bulkNotifications: Array<{
-        userId: string; type: NotificationType; title: string;
-        message: string; metadata: Record<string, any>; companyId: string;
-    }> = [];
+            // Skip parts outside warning window (no notification needed)
+            if (daysUntilDue > part.warningDaysBefore && daysUntilDue >= 0) continue;
 
-    for (const part of partsNeedingWarning) {
-        if (!part.nextMaintenanceDate) continue;
+            const facilityName = part.system.facility.name;
+            const systemName = part.system.name;
+            const companyId = part.system.facility.companyId;
+            const dateAlreadySent = sentByCompany.get(companyId)!;
 
-        const daysUntilDue = Math.ceil(
-            (part.nextMaintenanceDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)
-        );
+            const assignedUserIds = part.assignments.map(a => a.user.id);
+            const adminIds = adminsByCompany.get(companyId) || [];
+            const allUserIds = [...new Set([...assignedUserIds, ...adminIds])];
 
-        // Skip parts outside warning window (no notification needed)
-        if (daysUntilDue > part.warningDaysBefore && daysUntilDue >= 0) continue;
+            if (allUserIds.length === 0) continue;
 
-        const facilityName = part.system.facility.name;
-        const systemName = part.system.name;
-        const companyId = part.system.facility.companyId;
+            const metadata = {
+                partId: part.id,
+                dailyKey,
+                partName: part.name,
+                facilityName,
+                systemName,
+                nextMaintenanceDate: part.nextMaintenanceDate.toISOString(),
+                daysUntilDue
+            };
 
-        const assignedUserIds = part.assignments.map(a => a.user.id);
-        const adminIds = adminsByCompany.get(companyId) || [];
-        const allUserIds = [...new Set([...assignedUserIds, ...adminIds])];
-
-        if (allUserIds.length === 0) continue;
-
-        const metadata = {
-            partId: part.id,
-            dailyKey,
-            partName: part.name,
-            facilityName,
-            systemName,
-            nextMaintenanceDate: part.nextMaintenanceDate.toISOString(),
-            daysUntilDue
-        };
-
-        if (daysUntilDue < 0) {
-            const usersToNotify = filterUsersNotNotified(allUserIds, part.id, dateAlreadySent);
-            for (const uid of usersToNotify) {
-                bulkNotifications.push({
-                    userId: uid,
-                    type: NotificationType.MAINTENANCE_OVERDUE,
-                    title: `Overdue: ${part.name}`,
-                    message: `${part.name} maintenance is ${Math.abs(daysUntilDue)} days overdue (${facilityName} -> ${systemName})`,
-                    metadata,
-                    companyId
-                });
+            if (daysUntilDue < 0) {
+                const usersToNotify = filterUsersNotNotified(allUserIds, part.id, dateAlreadySent);
+                for (const uid of usersToNotify) {
+                    bulkNotifications.push({
+                        userId: uid,
+                        type: NotificationType.MAINTENANCE_OVERDUE,
+                        title: `Overdue: ${part.name}`,
+                        message: `${part.name} maintenance is ${Math.abs(daysUntilDue)} days overdue (${facilityName} -> ${systemName})`,
+                        metadata,
+                        companyId
+                    });
+                }
+                overdueCount += usersToNotify.length;
+            } else if (daysUntilDue <= part.warningDaysBefore) {
+                const usersToNotify = filterUsersNotNotified(allUserIds, part.id, dateAlreadySent);
+                for (const uid of usersToNotify) {
+                    bulkNotifications.push({
+                        userId: uid,
+                        type: NotificationType.MAINTENANCE_DUE,
+                        title: `Upcoming: ${part.name}`,
+                        message: `${part.name} maintenance due in ${daysUntilDue} days (${facilityName} -> ${systemName})`,
+                        metadata,
+                        companyId
+                    });
+                }
+                upcomingCount += usersToNotify.length;
             }
-            overdueCount += usersToNotify.length;
-        } else if (daysUntilDue <= part.warningDaysBefore) {
-            const usersToNotify = filterUsersNotNotified(allUserIds, part.id, dateAlreadySent);
-            for (const uid of usersToNotify) {
-                bulkNotifications.push({
-                    userId: uid,
-                    type: NotificationType.MAINTENANCE_DUE,
-                    title: `Upcoming: ${part.name}`,
-                    message: `${part.name} maintenance due in ${daysUntilDue} days (${facilityName} -> ${systemName})`,
-                    metadata,
-                    companyId
-                });
-            }
-            upcomingCount += usersToNotify.length;
         }
-    }
 
-    // Single batch insert for all date-based maintenance notifications
-    if (bulkNotifications.length > 0) {
-        await prisma.notification.createMany({ data: bulkNotifications });
+        // One batch insert per page of parts
+        if (bulkNotifications.length > 0) {
+            await prisma.notification.createMany({ data: bulkNotifications });
+        }
+        if (parts.length < PART_SCAN_BATCH_SIZE) break;
     }
 
     logger.info('Notifications generated', { upcomingCount, overdueCount });
@@ -273,136 +274,104 @@ export async function checkMaintenanceNotifications() {
     // Running Hours based notifications
     let hoursUpcoming = 0;
     let hoursOverdue = 0;
+    const hoursSentByCompany = new Map<string, Set<string>>();
 
-    const partsWithRunningHours = await prisma.part.findMany({
-        where: {
-            runningHoursEnabled: true,
-            nextMaintenanceHours: { not: null },
-            deletedAt: null,
-            system: {
-                deletedAt: null,
-                facility: {
-                    deletedAt: null,
-                    company: {
-                        isActive: true,
-                        status: { not: 'suspended' },
-                        OR: [
-                            { subscriptionEndDate: null },
-                            { subscriptionEndDate: { gte: now } }
-                        ]
-                    }
-                }
-            }
-        },
-        include: {
-            system: {
-                include: {
-                    facility: {
-                        include: { company: true }
-                    }
-                }
+    let hoursCursor: string | undefined;
+    for (;;) {
+        const parts = await prisma.part.findMany({
+            where: { runningHoursEnabled: true, nextMaintenanceHours: { not: null }, ...schedulablePartWhere(now) },
+            select: {
+                id: true,
+                name: true,
+                currentRunningHours: true,
+                nextMaintenanceHours: true,
+                warningHoursBefore: true,
+                system: { select: { name: true, facility: { select: { name: true, companyId: true } } } },
+                assignments: { select: { user: { select: { id: true } } } }
             },
-            assignments: {
-                include: {
-                    user: { select: { id: true, name: true } }
-                }
-            }
-        }
-    });
-
-    // Pre-fetch admins for running hours parts (reuse if same companies)
-    const rhCompanyIds = [...new Set(partsWithRunningHours.map(p => p.system.facility.companyId))];
-    const newCompanyIds = rhCompanyIds.filter(id => !adminsByCompany.has(id));
-    if (newCompanyIds.length > 0) {
-        const moreAdmins = await prisma.user.findMany({
-            where: { companyId: { in: newCompanyIds }, role: 'ADMIN', isActive: true },
-            select: { id: true, companyId: true }
+            orderBy: { id: 'asc' },
+            take: PART_SCAN_BATCH_SIZE,
+            ...(hoursCursor ? { cursor: { id: hoursCursor }, skip: 1 } : {})
         });
-        for (const admin of moreAdmins) {
-            const list = adminsByCompany.get(admin.companyId) || [];
-            list.push(admin.id);
-            adminsByCompany.set(admin.companyId, list);
-        }
-    }
+        if (parts.length === 0) break;
+        hoursCursor = parts[parts.length - 1].id;
 
-    // Batch-fetch existing running hours notifications for today (1 query per company)
-    const hoursAlreadySent = new Set<string>();
-    const allRhCompanyIds = [...new Set(partsWithRunningHours.map(p => p.system.facility.companyId))];
-    for (const cid of allRhCompanyIds) {
-        const keys = await batchGetExistingDailyNotifications(
+        const batchCompanyIds = parts.map(p => p.system.facility.companyId);
+        await loadCompanyAdmins(batchCompanyIds, adminsByCompany);
+        await alreadySentFor(
             [NotificationType.RUNNING_HOURS_OVERDUE, NotificationType.RUNNING_HOURS_DUE],
-            dailyKey,
-            cid
+            hoursSentByCompany,
+            batchCompanyIds
         );
-        for (const k of keys) hoursAlreadySent.add(k);
-    }
 
-    const hoursBulk: Array<{
-        userId: string; type: NotificationType; title: string;
-        message: string; metadata: Record<string, any>; companyId: string;
-    }> = [];
+        const hoursBulk: Array<{
+            userId: string; type: NotificationType; title: string;
+            message: string; metadata: Record<string, any>; companyId: string;
+        }> = [];
 
-    for (const part of partsWithRunningHours) {
-        if (part.nextMaintenanceHours === null) continue;
+        for (const part of parts) {
+            if (part.nextMaintenanceHours === null) continue;
 
-        const hoursRemaining = part.nextMaintenanceHours - part.currentRunningHours;
+            const hoursRemaining = part.nextMaintenanceHours - part.currentRunningHours;
 
-        // Skip parts outside warning window
-        if (hoursRemaining > part.warningHoursBefore && hoursRemaining > 0) continue;
+            // Skip parts outside warning window
+            if (hoursRemaining > part.warningHoursBefore && hoursRemaining > 0) continue;
 
-        const facilityName = part.system.facility.name;
-        const systemName = part.system.name;
-        const companyId = part.system.facility.companyId;
+            const facilityName = part.system.facility.name;
+            const systemName = part.system.name;
+            const companyId = part.system.facility.companyId;
+            const hoursAlreadySent = hoursSentByCompany.get(companyId)!;
 
-        const assignedUserIds = part.assignments.map(a => a.user.id);
-        const adminIds = adminsByCompany.get(companyId) || [];
-        const allUserIds = [...new Set([...assignedUserIds, ...adminIds])];
+            const assignedUserIds = part.assignments.map(a => a.user.id);
+            const adminIds = adminsByCompany.get(companyId) || [];
+            const allUserIds = [...new Set([...assignedUserIds, ...adminIds])];
 
-        if (allUserIds.length === 0) continue;
+            if (allUserIds.length === 0) continue;
 
-        const metadata = {
-            partId: part.id,
-            dailyKey,
-            partName: part.name,
-            facilityName,
-            systemName,
-            currentRunningHours: part.currentRunningHours,
-            nextMaintenanceHours: part.nextMaintenanceHours,
-            hoursRemaining: Math.round(hoursRemaining)
-        };
+            const metadata = {
+                partId: part.id,
+                dailyKey,
+                partName: part.name,
+                facilityName,
+                systemName,
+                currentRunningHours: part.currentRunningHours,
+                nextMaintenanceHours: part.nextMaintenanceHours,
+                hoursRemaining: Math.round(hoursRemaining)
+            };
 
-        if (hoursRemaining <= 0) {
-            const usersToNotify = filterUsersNotNotified(allUserIds, part.id, hoursAlreadySent);
-            for (const uid of usersToNotify) {
-                hoursBulk.push({
-                    userId: uid,
-                    type: NotificationType.RUNNING_HOURS_OVERDUE,
-                    title: `Hours Overdue: ${part.name}`,
-                    message: `${part.name} running hours maintenance is ${Math.abs(Math.round(hoursRemaining))} hours overdue (${facilityName} -> ${systemName})`,
-                    metadata,
-                    companyId
-                });
+            if (hoursRemaining <= 0) {
+                const usersToNotify = filterUsersNotNotified(allUserIds, part.id, hoursAlreadySent);
+                for (const uid of usersToNotify) {
+                    hoursBulk.push({
+                        userId: uid,
+                        type: NotificationType.RUNNING_HOURS_OVERDUE,
+                        title: `Hours Overdue: ${part.name}`,
+                        message: `${part.name} running hours maintenance is ${Math.abs(Math.round(hoursRemaining))} hours overdue (${facilityName} -> ${systemName})`,
+                        metadata,
+                        companyId
+                    });
+                }
+                hoursOverdue += usersToNotify.length;
+            } else if (hoursRemaining <= part.warningHoursBefore) {
+                const usersToNotify = filterUsersNotNotified(allUserIds, part.id, hoursAlreadySent);
+                for (const uid of usersToNotify) {
+                    hoursBulk.push({
+                        userId: uid,
+                        type: NotificationType.RUNNING_HOURS_DUE,
+                        title: `Upcoming (Hours): ${part.name}`,
+                        message: `${part.name} running hours maintenance due in ${Math.round(hoursRemaining)} hours (${facilityName} -> ${systemName})`,
+                        metadata,
+                        companyId
+                    });
+                }
+                hoursUpcoming += usersToNotify.length;
             }
-            hoursOverdue += usersToNotify.length;
-        } else if (hoursRemaining <= part.warningHoursBefore) {
-            const usersToNotify = filterUsersNotNotified(allUserIds, part.id, hoursAlreadySent);
-            for (const uid of usersToNotify) {
-                hoursBulk.push({
-                    userId: uid,
-                    type: NotificationType.RUNNING_HOURS_DUE,
-                    title: `Upcoming (Hours): ${part.name}`,
-                    message: `${part.name} running hours maintenance due in ${Math.round(hoursRemaining)} hours (${facilityName} -> ${systemName})`,
-                    metadata,
-                    companyId
-                });
-            }
-            hoursUpcoming += usersToNotify.length;
         }
-    }
 
-    // Single batch insert for all running hours notifications
-    if (hoursBulk.length > 0) {
-        await prisma.notification.createMany({ data: hoursBulk });
+        if (hoursBulk.length > 0) {
+            await prisma.notification.createMany({ data: hoursBulk });
+        }
+        if (parts.length < PART_SCAN_BATCH_SIZE) break;
     }
 
     logger.info('Running hours notifications generated', { hoursUpcoming, hoursOverdue });

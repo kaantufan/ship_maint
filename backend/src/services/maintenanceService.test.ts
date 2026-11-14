@@ -58,6 +58,8 @@ function createMockDb() {
         count: vi.fn().mockResolvedValue(0),
     };
 
+    (db as any).workOrderAudit = { create: vi.fn().mockResolvedValue({}) };
+
     // Ensure photo model exists
     (db as any).photo = (db as any).photo || {
         findMany: vi.fn().mockResolvedValue([]),
@@ -488,6 +490,56 @@ describe('maintenanceService', () => {
                 },
             )).resolves.toMatchObject({ status: MaintenanceStatus.APPROVED });
             expect(db.$transaction).not.toHaveBeenCalled();
+        });
+
+        describe('work order audit (DB-01)', () => {
+            function reviewFixture(workOrder: { id: string } | null) {
+                const part = buildPart({ id: 'part-1', version: 1, runningHoursEnabled: false });
+                const record = buildMaintenanceRecord({
+                    id: 'mr-audit', status: MaintenanceStatus.PENDING, partId: part.id, part, workOrder,
+                });
+                db.maintenanceRecord.findFirst
+                    .mockResolvedValueOnce(record)
+                    .mockResolvedValueOnce({ ...record, status: MaintenanceStatus.APPROVED });
+                db.user.findFirst.mockResolvedValue({ id: 'admin-1', name: 'Admin User', role: UserRole.ADMIN, rank: null });
+                db.part.updateMany.mockResolvedValue({ count: 1 });
+                return record;
+            }
+            const run = (record: { id: string }, status: 'APPROVED' | 'REJECTED') => reviewMaintenanceRecordInTransaction(
+                db as unknown as Parameters<typeof reviewMaintenanceRecordInTransaction>[0],
+                record.id,
+                { status, reviewComment: 'ok' },
+                buildAdminUser(),
+                { authorizationPolicy: 'MAINTENANCE_RANK' },
+            );
+
+            it.each(['APPROVED', 'REJECTED'] as const)('writes one APPROVAL row for the linked work order on %s', async (status) => {
+                const record = reviewFixture({ id: 'wo-1' });
+                await run(record, status);
+                expect((db as any).workOrderAudit.create).toHaveBeenCalledTimes(1);
+                expect((db as any).workOrderAudit.create.mock.calls[0][0].data).toEqual(expect.objectContaining({
+                    workOrderId: 'wo-1',
+                    companyId: 'company-1',
+                    action: 'APPROVAL',
+                    oldValue: 'PENDING',
+                    newValue: status,
+                    reason: 'ok',
+                    changedById: 'admin-1',
+                    changedByNameSnapshot: 'Admin User',
+                    metadata: { maintenanceRecordId: 'mr-audit' },
+                }));
+            });
+
+            it('writes nothing for a record with no work order, or when the review claim loses', async () => {
+                const unlinked = reviewFixture(null);
+                await run(unlinked, 'APPROVED');
+                expect((db as any).workOrderAudit.create).not.toHaveBeenCalled();
+
+                const linked = reviewFixture({ id: 'wo-1' });
+                db.maintenanceRecord.updateMany.mockResolvedValue({ count: 0 });
+                await expect(run(linked, 'APPROVED')).rejects.toThrow(OptimisticLockError);
+                expect((db as any).workOrderAudit.create).not.toHaveBeenCalled();
+            });
         });
 
         it('denies a manager whose rank cannot approve under the work-order RBAC policy, like web', async () => {
@@ -1033,7 +1085,7 @@ describe('maintenanceService', () => {
             ).rejects.toThrow('Cannot delete approved record');
         });
 
-        it('should allow ADMIN to delete an APPROVED record', async () => {
+        it('refuses to delete an APPROVED record for a tenant ADMIN (approved history is immutable)', async () => {
             const record = buildMaintenanceRecord({
                 performedById: 'other-user',
                 status: MaintenanceStatus.APPROVED,
@@ -1042,8 +1094,20 @@ describe('maintenanceService', () => {
 
             await expect(
                 deleteMaintenanceRecord(db as any, 'mr-1', buildAdminUser())
-            ).resolves.not.toThrow();
-            expect(db.maintenanceRecord.delete).toHaveBeenCalled();
+            ).rejects.toThrow('Cannot delete approved record');
+            expect(db.maintenanceRecord.delete).not.toHaveBeenCalled();
+        });
+
+        it('still lets SUPER_ADMIN delete an APPROVED record', async () => {
+            const record = buildMaintenanceRecord({
+                performedById: 'other-user',
+                status: MaintenanceStatus.APPROVED,
+            });
+            db.maintenanceRecord.findFirst.mockResolvedValue(record);
+            db.user.findFirst.mockResolvedValue({ id: 'admin-1', role: UserRole.SUPER_ADMIN });
+
+            await deleteMaintenanceRecord(db as any, 'mr-1', buildAdminUser({ role: UserRole.SUPER_ADMIN }));
+            expect(db.maintenanceRecord.delete).toHaveBeenCalledWith({ where: { id: 'mr-1' } });
         });
 
         it('should allow ADMIN to delete a REJECTED record', async () => {

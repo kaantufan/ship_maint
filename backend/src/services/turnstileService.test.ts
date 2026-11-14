@@ -59,4 +59,26 @@ describe('verifyTurnstile', () => {
         fetchMock.mockResolvedValue({ ok: true, json: async () => ({ success: true, hostname: 'other.example.test', action: 'user-login' }) });
         await expect(verifyTurnstile('token', '127.0.0.1', 'user-login')).resolves.toMatchObject({ success: false, reason: 'hostname-mismatch' });
     });
+
+    it('bounds the Cloudflare call with a timeout signal and fails closed when it fires (INT-05)', async () => {
+        const controller = new AbortController();
+        const timeoutSpy = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(controller.signal);
+        // A fetch that only settles when its signal aborts, like a hung upstream.
+        fetchMock.mockImplementation((_url: string, init: { signal?: AbortSignal }) => new Promise((_resolve, reject) => {
+            init.signal?.addEventListener('abort', () => reject(new DOMException('timed out', 'TimeoutError')));
+        }));
+
+        const pending = verifyTurnstile('token', '127.0.0.1');
+        controller.abort();
+
+        await expect(pending).resolves.toEqual({ success: false, reason: 'verification-unavailable' });
+        expect(timeoutSpy).toHaveBeenCalledWith(5000);
+        expect(fetchMock.mock.calls[0][1].signal).toBe(controller.signal);
+        timeoutSpy.mockRestore();
+    });
+
+    it('fails closed on a network error', async () => {
+        fetchMock.mockRejectedValue(new TypeError('fetch failed'));
+        await expect(verifyTurnstile('token', '127.0.0.1')).resolves.toEqual({ success: false, reason: 'verification-unavailable' });
+    });
 });

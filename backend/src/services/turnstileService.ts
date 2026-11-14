@@ -11,6 +11,9 @@ import { config } from '../config';
 import logger from '../config/logger';
 
 const TURNSTILE_VERIFY_URL = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
+// A hung Cloudflare must not hang login. Timeout/network errors fall into the catch below
+// and fail closed ('verification-unavailable'); there is no fail-open switch.
+const TURNSTILE_TIMEOUT_MS = 5000;
 
 interface TurnstileVerifyResponse {
     success: boolean;
@@ -80,6 +83,7 @@ export async function verifyTurnstile(
             method: 'POST',
             body: params,
             headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            signal: AbortSignal.timeout(TURNSTILE_TIMEOUT_MS),
         });
 
         if (!response.ok) {

@@ -20,6 +20,7 @@ import {
     UpdateWorkOrderInput,
     CompleteWorkOrderInput,
     addWorkOrderChecklistItem,
+    isWorkOrderNumberCollision,
 } from './workOrderService';
 import { buildWorkOrder as buildWorkOrderFixture } from '../__tests__/helpers/factories';
 import { createNotification } from '../utils/notifications';
@@ -62,6 +63,9 @@ function createMockDb() {
             update: vi.fn().mockResolvedValue({}),
             updateMany: vi.fn().mockResolvedValue({ count: 1 }),
             count: vi.fn().mockResolvedValue(0),
+        },
+        workOrderAudit: {
+            create: vi.fn().mockResolvedValue({}),
         },
         workOrderChecklist: {
             findFirst: vi.fn().mockResolvedValue(null),
@@ -1680,5 +1684,189 @@ describe('getTechnicianSuggestions', () => {
         const result = await getTechnicianSuggestions(db, 'company-1', { partId: 'p1' });
 
         expect(result.length).toBeLessThanOrEqual(3);
+    });
+});
+
+// ─────────────────────────────────────────────────────────────────────
+// DB-01: WorkOrderAudit rows are written inside the transition's transaction
+// ─────────────────────────────────────────────────────────────────────
+
+describe('work order audit trail (DB-01)', () => {
+    let db: ReturnType<typeof createMockDb>;
+    const auditRows = () => db.workOrderAudit.create.mock.calls.map(([arg]: any) => arg.data);
+
+    beforeEach(() => {
+        db = createMockDb();
+        db.user.findFirst.mockResolvedValue({
+            id: testUser.id, name: 'Admin user', role: UserRole.ADMIN, isActive: true, deletedAt: null,
+        });
+        db.facility.findFirst.mockResolvedValue({ id: 'facility-1' });
+    });
+
+    it.each([
+        ['start', 'OPEN', 'IN_PROGRESS'],
+        ['open', 'DRAFT', 'OPEN'],
+        ['cancel', 'OPEN', 'CANCELLED'],
+        ['reopen', 'CANCELLED', 'DRAFT'],
+    ])('changeWorkOrderStatus (%s) writes exactly one STATUS_CHANGE row with actor, from and to', async (_label, from, to) => {
+        const existing = buildWorkOrder({ status: from, version: 3 });
+        db.workOrder.findFirst
+            .mockResolvedValueOnce(existing)
+            .mockResolvedValueOnce({ ...existing, status: to, version: 4 });
+
+        await changeWorkOrderStatus(db, existing.id, to as any, 3, testUser);
+
+        expect(auditRows()).toEqual([expect.objectContaining({
+            workOrderId: existing.id,
+            companyId: testUser.companyId,
+            action: 'STATUS_CHANGE',
+            oldValue: from,
+            newValue: to,
+            changedById: testUser.id,
+            changedByNameSnapshot: 'Admin user',
+        })]);
+    });
+
+    it('writes the audit row inside the transaction, after the status claim', async () => {
+        const existing = buildWorkOrder({ status: 'OPEN', version: 1 });
+        db.workOrder.findFirst
+            .mockResolvedValueOnce(existing)
+            .mockResolvedValueOnce({ ...existing, status: 'IN_PROGRESS', version: 2 });
+        let insideTransaction = false;
+        db.$transaction.mockImplementation(async (fn: any) => {
+            insideTransaction = true;
+            try { return await fn(db); } finally { insideTransaction = false; }
+        });
+        db.workOrderAudit.create.mockImplementation(async () => {
+            expect(insideTransaction).toBe(true);
+            expect(db.workOrder.updateMany).toHaveBeenCalled();
+            return {};
+        });
+
+        await changeWorkOrderStatus(db, existing.id, 'IN_PROGRESS' as any, 1, testUser);
+        expect(db.workOrderAudit.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('writes no audit row when the transition is rejected or its claim loses', async () => {
+        db.workOrder.findFirst.mockResolvedValue(buildWorkOrder({ status: 'COMPLETED', version: 0 }));
+        await expect(changeWorkOrderStatus(db, 'wo-1', 'OPEN' as any, 0, testUser)).rejects.toThrow(InvalidStatusTransitionError);
+
+        const existing = buildWorkOrder({ status: 'OPEN', version: 1 });
+        db.workOrder.findFirst.mockResolvedValue(existing);
+        db.workOrder.updateMany.mockResolvedValue({ count: 0 });
+        await expect(changeWorkOrderStatus(db, existing.id, 'IN_PROGRESS' as any, 1, testUser)).rejects.toThrow(OptimisticLockError);
+
+        expect(db.workOrderAudit.create).not.toHaveBeenCalled();
+    });
+
+    it('completeWorkOrder writes exactly one IN_PROGRESS -> COMPLETED row naming the live actor and the record', async () => {
+        const existing = buildWorkOrder({ status: 'IN_PROGRESS', version: 2, partId: 'part-1' });
+        db.workOrder.findFirst
+            .mockResolvedValueOnce(existing)
+            .mockResolvedValueOnce({ ...existing, checklist: [] })
+            .mockResolvedValueOnce({ ...existing, checklist: [] })
+            .mockResolvedValueOnce({ ...existing, status: 'COMPLETED', version: 3 });
+        db.maintenanceRecord.create.mockResolvedValue({ id: 'mr-9' });
+
+        await completeWorkOrder(db, existing.id, { version: 2 }, testUser);
+
+        expect(auditRows()).toEqual([expect.objectContaining({
+            workOrderId: existing.id,
+            action: 'STATUS_CHANGE',
+            oldValue: 'IN_PROGRESS',
+            newValue: 'COMPLETED',
+            changedById: testUser.id,
+            changedByNameSnapshot: 'Admin user',
+            metadata: { maintenanceRecordId: 'mr-9' },
+        })]);
+    });
+
+    it('completeWorkOrder writes no audit row when the completion claim loses', async () => {
+        const existing = buildWorkOrder({ status: 'IN_PROGRESS', version: 2, partId: null });
+        db.workOrder.findFirst
+            .mockResolvedValueOnce(existing)
+            .mockResolvedValueOnce({ ...existing, checklist: [] })
+            .mockResolvedValueOnce({ ...existing, checklist: [] });
+        db.workOrder.updateMany.mockResolvedValue({ count: 0 });
+
+        await expect(completeWorkOrder(db, existing.id, { version: 2 }, testUser)).rejects.toThrow(OptimisticLockError);
+        expect(db.workOrderAudit.create).not.toHaveBeenCalled();
+    });
+
+    it('assignWorkOrder writes one ASSIGNMENT row (plus the DRAFT -> OPEN row it implies)', async () => {
+        const existing = buildWorkOrder({ status: 'DRAFT', version: 0, assignedToId: 'user-old' });
+        db.workOrder.findFirst.mockResolvedValue(existing);
+        db.user.findFirst.mockResolvedValue({ name: 'Assigned Tech' });
+
+        await assignWorkOrder(db, existing.id, 'user-2', 0, testUser);
+
+        expect(auditRows()).toEqual([
+            expect.objectContaining({ action: 'ASSIGNMENT', oldValue: 'user-old', newValue: 'user-2', changedById: testUser.id }),
+            expect.objectContaining({ action: 'STATUS_CHANGE', oldValue: 'DRAFT', newValue: 'OPEN', changedById: testUser.id }),
+        ]);
+    });
+
+    it('assignWorkOrder on an OPEN order writes only the ASSIGNMENT row, and unassigning records a null target', async () => {
+        const existing = buildWorkOrder({ status: 'OPEN', version: 1, assignedToId: 'user-old' });
+        db.workOrder.findFirst.mockResolvedValue(existing);
+
+        await assignWorkOrder(db, existing.id, null, 1, testUser);
+
+        expect(auditRows()).toEqual([
+            expect.objectContaining({ action: 'ASSIGNMENT', oldValue: 'user-old', newValue: null }),
+        ]);
+    });
+
+    it('assignWorkOrder writes no audit row when the claim loses', async () => {
+        const existing = buildWorkOrder({ status: 'OPEN', version: 1 });
+        db.workOrder.findFirst.mockResolvedValue(existing);
+        db.workOrder.updateMany.mockResolvedValue({ count: 0 });
+
+        await expect(assignWorkOrder(db, existing.id, null, 1, testUser)).rejects.toThrow(OptimisticLockError);
+        expect(db.workOrderAudit.create).not.toHaveBeenCalled();
+    });
+
+    it('updateWorkOrder audits an assignee change but not an unrelated edit', async () => {
+        const existing = buildWorkOrder({ status: 'OPEN', version: 1, assignedToId: null });
+        db.workOrder.findFirst.mockResolvedValue(existing);
+        db.facility.findFirst.mockResolvedValue({ id: existing.facilityId });
+        db.user.findFirst.mockResolvedValue({ id: 'user-2', name: 'Assigned Tech' });
+
+        await updateWorkOrder(db, existing.id, { version: 1, title: 'New title' }, testUser);
+        expect(db.workOrderAudit.create).not.toHaveBeenCalled();
+
+        await updateWorkOrder(db, existing.id, { version: 1, assignedToId: 'user-2' }, testUser);
+        expect(auditRows()).toEqual([
+            expect.objectContaining({ action: 'ASSIGNMENT', oldValue: null, newValue: 'user-2', changedById: testUser.id }),
+        ]);
+    });
+});
+
+describe('work order number collision retry (DB-08)', () => {
+    it('recognises only a P2002 on the work-order-number unique', () => {
+        expect(isWorkOrderNumberCollision({ code: 'P2002', meta: { target: ['workOrderNumber', 'companyId'] } })).toBe(true);
+        expect(isWorkOrderNumberCollision({ code: 'P2002', meta: { target: 'work_orders_workOrderNumber_companyId_key' } })).toBe(true);
+        expect(isWorkOrderNumberCollision({ code: 'P2002', meta: { target: ['integrationId', 'externalWOId'] } })).toBe(false);
+        expect(isWorkOrderNumberCollision({ code: 'P2025' })).toBe(false);
+        expect(isWorkOrderNumberCollision(null)).toBe(false);
+    });
+
+    it('createWorkOrder retries a number collision with a fresh number, and gives up after three attempts', async () => {
+        const db = createMockDb();
+        db.user.findFirst.mockResolvedValue({ name: 'Creator' });
+        const collision = Object.assign(new Error('unique'), { code: 'P2002', meta: { target: ['workOrderNumber', 'companyId'] } });
+        db.workOrder.create
+            .mockRejectedValueOnce(collision)
+            .mockResolvedValueOnce({ id: 'wo-new', workOrderNumber: 'WO-2', facilityId: null });
+
+        await createWorkOrder(db, { title: 'T', type: 'CORRECTIVE' } as any, testUser);
+        expect(db.workOrder.create).toHaveBeenCalledTimes(2);
+        const numbers = db.workOrder.create.mock.calls.map(([arg]: any) => arg.data.workOrderNumber);
+        expect(numbers[0]).not.toBe(numbers[1]);
+
+        db.workOrder.create.mockReset();
+        db.workOrder.create.mockRejectedValue(collision);
+        await expect(createWorkOrder(db, { title: 'T', type: 'CORRECTIVE' } as any, testUser)).rejects.toBe(collision);
+        expect(db.workOrder.create).toHaveBeenCalledTimes(3);
     });
 });

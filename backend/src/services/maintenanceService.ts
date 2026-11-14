@@ -479,6 +479,23 @@ export async function reviewMaintenanceRecordInTransaction(
             throw new OptimisticLockError('Maintenance record was already reviewed; refresh and retry.');
         }
 
+        // Same transaction as the review, so the work-order history cannot diverge from it.
+        if (existing.workOrder) {
+            await tx.workOrderAudit.create({
+                data: {
+                    workOrderId: existing.workOrder.id,
+                    companyId: user.companyId,
+                    action: 'APPROVAL',
+                    oldValue: MaintenanceStatus.PENDING,
+                    newValue: input.status,
+                    reason: input.reviewComment ?? null,
+                    changedById: approver.id,
+                    changedByNameSnapshot: approver.name,
+                    metadata: { maintenanceRecordId: id },
+                },
+            });
+        }
+
         if (input.status === 'APPROVED') {
             const part = existing.part;
             const nextDate = calculateNextMaintenanceDate(
@@ -620,7 +637,7 @@ export function notifyMobileMaintenanceReviewed(
 /**
  * Delete a maintenance record.
  * - Owner-only (or ADMIN)
- * - Cannot delete APPROVED records unless ADMIN
+ * - Cannot delete APPROVED records unless SUPER_ADMIN
  */
 export async function deleteMaintenanceRecord(
     db: TenantPrismaClient,
@@ -663,7 +680,8 @@ export async function deleteMaintenanceRecord(
         if (liveRecord.performedById !== user.id && !isTenantAdmin(user.role)) {
             throw new BusinessRuleError('Cannot delete this record');
         }
-        if (liveRecord.status === MaintenanceStatus.APPROVED && !isTenantAdmin(user.role)) {
+        // Approved maintenance history is the evidentiary record; only SUPER_ADMIN may remove it.
+        if (liveRecord.status === MaintenanceStatus.APPROVED && user.role !== UserRole.SUPER_ADMIN) {
             throw new BusinessRuleError('Cannot delete approved record');
         }
 

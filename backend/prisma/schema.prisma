@@ -1339,6 +1339,7 @@ model WorkOrderChecklist {
   company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
   @@index([companyId])
+  @@index([workOrderId, sortOrder])
   @@map("work_order_checklists")
 }
 
@@ -1621,6 +1622,7 @@ model StockMovement {
   @@index([companyId, workOrderMaterialLineId])
   @@index([companyId, reversalOfMovementId])
   @@index([companyId, procurementCommandId])
+  @@index([companyId, workOrderId, createdAt])
   @@map("stock_movements")
 }
 
@@ -1862,6 +1864,7 @@ model Document {
   @@index([companyId])
   @@index([companyId, facilityId, ragStatus])
   @@index([companyId, scanFacilityId, malwareScanStatus])
+  @@index([companyId, workOrderId])
   @@map("documents")
 }
 
