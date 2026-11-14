@@ -2184,7 +2184,25 @@
     "feature3": "证书与检验跟踪",
     "feature4": "船队健康概览",
     "feature5": "库存管理",
-    "feature6": "高级报表"
+    "feature6": "高级报表",
+    "openTitle": "创建您的免费工作区",
+    "openSummary": "免费版：无需信用卡，无时间限制。最多 {{users}} 位用户、{{facilities}} 艘船舶或设施、{{storageMiB}} MiB 存储空间，每月 {{aiAssists}} 次 AI 辅助。验证邮箱后，工作区即刻可用。",
+    "openFormLabel": "免费版注册",
+    "openCreateAccount": "创建免费工作区",
+    "unavailableTitle": "暂未开放注册",
+    "subdomainRejected": "此工作区代码不可用，请选择其他代码。",
+    "legalOutdated": "服务条款或隐私声明已更新。请刷新页面并重新接受。",
+    "rateLimited": "尝试次数过多。请等待几分钟后重试。",
+    "temporarilyLimited": "注册暂时受限，请稍后再试。",
+    "emailUndeliverable": {
+      "INVALID_SYNTAX": "此电子邮件地址无效，请检查是否有拼写错误。",
+      "DISPOSABLE_DOMAIN": "不接受临时邮箱服务。请使用您的工作邮箱地址。",
+      "DOMAIN_NOT_FOUND": "此邮箱域名不存在，请检查地址是否有拼写错误。",
+      "DOMAIN_NO_MAIL": "此域名无法接收邮件。请检查地址或使用其他地址。",
+      "MAILBOX_NOT_FOUND": "该邮箱在邮件服务商处不存在，请检查地址是否有拼写错误。",
+      "PREVIOUSLY_BOUNCED": "发往此地址的邮件此前被退回。请使用其他地址。",
+      "generic": "此电子邮件地址无法接收邮件。请检查后重试。"
+    }
   },
   "roles": {
     "REQUESTER": "请求者",
@@ -3207,7 +3225,10 @@
     "plans": {
       "basic": "基础版",
       "pro": "专业版",
-      "enterprise": "企业版"
+      "enterprise": "企业版",
+      "free": "免费版",
+      "evaluation": "免费评估",
+      "team": "Team"
     },
     "dashboard": {
       "userModal": {
@@ -3515,7 +3536,12 @@
     "resendAction": "发送新链接",
     "resendSending": "正在发送...",
     "resendQueued": "如果存在匹配的待处理注册，新的验证邮件已加入队列。请查看收件箱，然后检查垃圾邮件文件夹。",
-    "resendFailed": "请求发送失败。请重试。"
+    "resendFailed": "请求发送失败。请重试。",
+    "readyTitle": "您的工作区已就绪",
+    "readyBody": "您的邮箱已验证，工作区已激活。请登录开始使用。",
+    "readyAction": "登录",
+    "linkUsedOrExpiredTitle": "链接已被使用或已过期",
+    "linkUsedOrExpiredBody": "此链接已被使用或已过期。请尝试登录，或在下方申请新链接。"
   },
   "subscription": {
     "title": "订阅",
@@ -3546,7 +3572,8 @@
       "core": "Core",
       "complete": "Complete",
       "fleet": "Enterprise",
-      "unknown": "自定义方案"
+      "unknown": "自定义方案",
+      "free": "免费版"
     },
     "manage": {
       "title": "管理订阅",
@@ -3590,7 +3617,12 @@
       "PAST_DUE": "账户访问可能受限。请联系 Neryth 支持。",
       "SUSPENDED": "订阅已暂停。继续前请联系支持。",
       "EXPIRED": "评估已结束。请联系销售讨论继续访问。"
-    }
+    },
+    "accessPeriod": "访问期限",
+    "noTimeLimit": "无时间限制",
+    "freeMoreSeats": "免费版的用户和设施数量固定。如需更多，请联系 Neryth 支持团队；管理员可以将您的工作区升级到更高的套餐。",
+    "freeMoreSeatsSubject": "为我的免费版增加用户或设施",
+    "freeContact": "联系支持"
   },
   "shiftHandover": {
     "eyebrow": "运营",

@@ -13,7 +13,7 @@ import { LANDING_CONTRACT, validateLandingContract } from './contract.mjs';
 
 test('V6.1 landing contract validates the fixed production manifest', () => {
   assert.deepEqual(validateLandingContract(), {
-    locales: 2, routes: 14, pages: 7, images: 16, founders: 2, availability: 'public-evaluation',
+    locales: 2, routes: 14, pages: 7, images: 16, founders: 2, availability: 'open-free-plan',
   });
   assert.equal(Object.keys(AVAILABILITY_CONTRACT).length, 3);
   assert.equal(Object.keys(APPROVED_V61_IMAGES).length, 16);

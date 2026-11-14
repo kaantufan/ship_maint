@@ -472,6 +472,7 @@ export default function Layout() {
                 {/* Trial banner */}
                 <TrialBanner
                     trialEndsAt={companyInfo?.trialEndsAt}
+                    plan={companyInfo?.plan}
                     status={companyInfo?.status}
                 />
 

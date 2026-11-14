@@ -7,6 +7,7 @@ import test from 'node:test';
 import { buildLanding, outputPathForUrl } from './build.mjs';
 import { LEGAL_ROUTE_DEFINITIONS } from './content/claims.mjs';
 import { ROUTES } from './config.mjs';
+import { COMMERCIAL_OFFERS } from '../../shared/commercial/catalog.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -102,6 +103,11 @@ test('pricing publishes deferred paid offers and keeps proposed prices out of pu
   for (const file of ['tr/fiyatlandirma/index.html', 'en/pricing/index.html']) {
     const html = await readFile(path.join(outDir, file), 'utf8');
     assert.match(html, /30 (?:gün|days)/i);
+    assert.match(html, /<strong>Free<\/strong>/);
+    assert.match(html, /class="pricing-table__plan pricing-table__plan--free"/);
+    assert.match(html, /(?:süre sınırı yok|no time limit)/i);
+    assert.match(html, /(?:Ücretsiz başlayın|Start free)/);
+    assert.doesNotMatch(html, /(?:Evaluation|değerlendirme)[^<]{0,40}(?:yönetici onayı|administrator approval)|30[- ]?(?:day|günlük)[^<]{0,12}(?:Evaluation|evaluation|değerlendirme)/i);
     assert.match(html, /(?:Daha sonra duyurulacaktır|To be announced)/i);
     assert.match(html, /(?:Ücretli abonelikler henüz aktif değildir|Paid subscriptions are not active yet)/i);
     assert.doesNotMatch(html, /\$(?:45|100|180|15)\b|USD\s*(?:45|100|180|15)\b|EUR\s*(?:149|179|249|299)\b/i);
@@ -116,7 +122,7 @@ test('pricing publishes deferred paid offers and keeps proposed prices out of pu
     assert.match(html, /(?:gemi, tesis, fabrika veya saha|vessel, facility, factory, or field site)/i);
     assert.match(html, /https:\/\/app\.neryth\.com\/register/);
     assert.match(html, /(?:Toplam kullanıcı|Total users)/);
-    assert.match(html, /(?:E-posta doğrulamasından sonra yönetici onayı bekler|awaits administrator approval after email verification)/);
+    assert.match(html, /(?:yönetici onayı gerekmez|no administrator approval is needed)/);
     assert.doesNotMatch(html, /(?:checkout|buy)\.paddle\.com|data-price-id|paddle\.js/i);
     assert.doesNotMatch(html, /free[ -]?forever|lifetime|sınırsız|unlimited/i);
     assert.ok((html.match(/https:\/\/app\.neryth\.com\/register/g) ?? []).length >= 1);
@@ -199,4 +205,28 @@ test('atomic publish restores the prior tree when promotion fails', async () => 
   await assert.rejects(() => buildLanding({ outDir, fsOps }), /simulated promotion failure/);
   assert.equal(await readFile(path.join(outDir, 'legacy.txt'), 'utf8'), 'legacy\n');
   assert.deepEqual((await readdir(parent)).filter((name) => name.startsWith('.public.')), []);
+});
+
+test('register CTAs say Start free, and the Free plan limits come from the commercial catalog', async () => {
+  const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-v61-cta-'));
+  await buildLanding({ outDir, publish: false });
+  const free = COMMERCIAL_OFFERS.find(({ id }) => id === 'free');
+  assert.equal(free.durationDays, null);
+  assert.equal(free.cardRequired, false);
+  for (const id of ['home', 'product', 'solutions', 'pricing']) {
+    const route = ROUTES.find((candidate) => candidate.id === id);
+    for (const locale of ['tr', 'en']) {
+      const html = await readFile(path.join(outDir, `${(locale === 'tr' ? route.tr : route.en).slice(1)}index.html`), 'utf8');
+      const links = [...html.matchAll(/<a\b[^>]*href="https:\/\/app\.neryth\.com\/register"[^>]*>([\s\S]*?)<\/a>/g)].map((match) => match[1]);
+      assert.ok(links.length >= 1, `${id}:${locale} register link`);
+      for (const inner of links) assert.match(inner, locale === 'tr' ? /Ücretsiz başlayın/ : /Start free/, `${id}:${locale} CTA label`);
+      assert.doesNotMatch(html, /30 günlük değerlendirmeyi başlatın|Start a 30-day evaluation|Değerlendirme başvurusu|Request an evaluation|Start a request/);
+    }
+  }
+  const pricing = await readFile(path.join(outDir, 'en/pricing/index.html'), 'utf8');
+  const { operationalUsersPerActiveFacility: users, activeFacilities, protectedStorageMiB, aiAssistsPerRollingMonth } = free.entitlements;
+  assert.match(pricing, new RegExp(`<strong>Free</strong>[\\s\\S]*?<strong>${activeFacilities}</strong></td>\\s*<td><strong>\\d+</strong></td>`));
+  assert.match(pricing, new RegExp(`<td><strong>${users}</strong></td>`));
+  assert.match(pricing, new RegExp(`<td>${protectedStorageMiB} MiB</td>`));
+  assert.match(pricing, new RegExp(`${aiAssistsPerRollingMonth} per 30 days`));
 });

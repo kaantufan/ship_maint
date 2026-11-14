@@ -668,6 +668,60 @@ describe('Tenant detail', () => {
     });
 });
 
+describe('Admin plan selectors and badges', () => {
+    const PLAN_LABELS = ['free', 'evaluation', 'basic', 'team', 'pro', 'enterprise'].map((code) => `admin.plans.${code}`);
+
+    it('offers every plan code the backend accepts when creating a tenant, free first', async () => {
+        renderQuery(<TenantCreate />);
+        const select = screen.getByLabelText('admin.tenants.plan');
+        expect(within(select).getAllByRole('option').map((option) => option.textContent)).toEqual(PLAN_LABELS);
+
+        fireEvent.change(screen.getByLabelText('admin.tenants.create.companyName'), { target: { value: 'Pilot Yard' } });
+        fireEvent.change(screen.getByLabelText('admin.tenants.create.subdomain'), { target: { value: 'pilot-yard' } });
+        fireEvent.change(select, { target: { value: 'free' } });
+        fireEvent.click(screen.getByRole('button', { name: 'admin.tenants.create.submit' }));
+        await waitFor(() => expect(mocks.tenantsAPI.create).toHaveBeenCalledWith(expect.objectContaining({ plan: 'free' })));
+    });
+
+    it('labels every plan in the list filter and badges, including legacy and unknown codes', async () => {
+        const plans = ['free', 'evaluation', 'basic', 'team', 'pro', 'enterprise', 'professional', 'custom-x'];
+        mocks.tenantsAPI.getAll.mockResolvedValue({
+            success: true,
+            data: plans.map((plan, index) => ({ ...tenant, id: `tenant-${index}`, name: `Tenant ${plan}`, plan })),
+            total: plans.length,
+            totalPages: 1,
+        });
+        renderQuery(<TenantList />);
+        await screen.findAllByText('Tenant free');
+
+        const filter = screen.getByRole('combobox', { name: 'admin.tenants.plan' });
+        expect(within(filter).getAllByRole('option').map((option) => option.textContent)).toEqual(['admin.tenants.list.allPlans', ...PLAN_LABELS]);
+        fireEvent.change(filter, { target: { value: 'free' } });
+        await waitFor(() => expect(mocks.tenantsAPI.getAll).toHaveBeenCalledWith(expect.objectContaining({ plan: 'free' })));
+
+        const badges = Array.from(document.querySelectorAll('td .badge-info')).map((node) => node.textContent);
+        expect(badges).toEqual([...PLAN_LABELS, 'admin.plans.pro', 'custom-x']);
+    });
+
+    it('moves a Free tenant to a higher plan from the detail page without any payment step', async () => {
+        mocks.tenantsAPI.getById.mockResolvedValue({ success: true, data: { ...tenantDetail, plan: 'free', maxUsers: 3, maxFacilities: 1 } });
+        renderQuery(<Routes><Route path="/admin/tenants/:id" element={<TenantDetail />} /></Routes>, ['/admin/tenants/tenant-1']);
+        expect(await screen.findByRole('heading', { name: 'Northwind Marine', level: 1 })).toBeInTheDocument();
+        expect(screen.getAllByText('admin.plans.free').length).toBeGreaterThan(0);
+
+        fireEvent.click(screen.getByRole('button', { name: 'common.edit' }));
+        const select = screen.getByLabelText('admin.tenants.plan');
+        expect(within(select).getAllByRole('option').map((option) => option.textContent)).toEqual(PLAN_LABELS);
+        expect(select).toHaveValue('free');
+        fireEvent.change(select, { target: { value: 'team' } });
+        fireEvent.change(screen.getByLabelText('admin.tenants.maxUsers'), { target: { value: '12' } });
+        fireEvent.change(screen.getByLabelText('admin.tenants.maxFacilities'), { target: { value: '2' } });
+        fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+
+        await waitFor(() => expect(mocks.tenantsAPI.update).toHaveBeenCalledWith('tenant-1', expect.objectContaining({ plan: 'team', maxUsers: 12, maxFacilities: 2 })));
+    });
+});
+
 describe('Platform dashboard', () => {
     it('renders analytics, changes period and exports a snapshot', async () => {
         const createObjectURL = vi.fn(() => 'blob:neryth');

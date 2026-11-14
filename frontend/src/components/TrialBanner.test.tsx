@@ -43,4 +43,26 @@ describe('TrialBanner copy contract', () => {
         expect(screen.getByText('trial.daysLeft')).toBeInTheDocument();
         expect(screen.queryByRole('link')).toBeNull();
     });
+
+    it('is never shown for the Free plan, even if the company still carries a trial status', () => {
+        asRole('ADMIN');
+        const { container } = render(
+            <MemoryRouter>
+                <TrialBanner trialEndsAt="2099-01-01T00:00:00.000Z" plan="free" status="trial" />
+            </MemoryRouter>,
+        );
+
+        expect(container).toBeEmptyDOMElement();
+    });
+
+    it('still counts down for the evaluation plan', () => {
+        asRole('ADMIN');
+        render(
+            <MemoryRouter>
+                <TrialBanner trialEndsAt="2099-01-01T00:00:00.000Z" plan="evaluation" status="trial" />
+            </MemoryRouter>,
+        );
+
+        expect(screen.getByText('trial.daysLeft')).toBeInTheDocument();
+    });
 });

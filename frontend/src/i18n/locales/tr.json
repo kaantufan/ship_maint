@@ -1539,6 +1539,24 @@
       "requestAccess": "Beta erişimi talep et",
       "haveAccount": "Zaten hesabım var",
       "contact": "Sorunuz mu var? E-posta:"
+    },
+    "openTitle": "Ücretsiz çalışma alanınızı oluşturun",
+    "openSummary": "Ücretsiz plan: kart gerekmez, süre sınırı yoktur. En fazla {{users}} kullanıcı, {{facilities}} gemi veya tesis, {{storageMiB}} MiB depolama ve ayda {{aiAssists}} AI yardımı. E-postanızı doğrulayın, çalışma alanınız hemen hazır olsun.",
+    "openFormLabel": "Ücretsiz plan kaydı",
+    "openCreateAccount": "Ücretsiz çalışma alanı oluştur",
+    "unavailableTitle": "Kayıt açık değil",
+    "subdomainRejected": "Bu çalışma alanı kodu kullanılamıyor. Lütfen başka bir kod seçin.",
+    "legalOutdated": "Kullanım Koşulları veya Gizlilik Bildirimi değişti. Sayfayı yenileyin ve tekrar kabul edin.",
+    "rateLimited": "Çok fazla deneme yapıldı. Birkaç dakika bekleyip tekrar deneyin.",
+    "temporarilyLimited": "Kayıt geçici olarak sınırlandırıldı. Lütfen daha sonra tekrar deneyin.",
+    "emailUndeliverable": {
+      "INVALID_SYNTAX": "Bu e-posta adresi geçerli görünmüyor. Yazım hatası olup olmadığını kontrol edin.",
+      "DISPOSABLE_DOMAIN": "Geçici e-posta sağlayıcıları kabul edilmez. Lütfen kurumsal e-posta adresinizi kullanın.",
+      "DOMAIN_NOT_FOUND": "Bu e-posta alan adı mevcut değil. Adreste yazım hatası olup olmadığını kontrol edin.",
+      "DOMAIN_NO_MAIL": "Bu alan adı e-posta alamıyor. Adresi kontrol edin veya başka bir adres kullanın.",
+      "MAILBOX_NOT_FOUND": "Bu posta kutusu sağlayıcıda mevcut değil. Adreste yazım hatası olup olmadığını kontrol edin.",
+      "PREVIOUSLY_BOUNCED": "Bu adrese gönderilen e-posta daha önce geri döndü. Lütfen başka bir adres kullanın.",
+      "generic": "Bu e-posta adresi posta alamıyor. Adresi kontrol edip tekrar deneyin."
     }
   },
   "forgotPassword": {
@@ -3211,7 +3229,10 @@
     "plans": {
       "basic": "Temel",
       "pro": "Pro",
-      "enterprise": "Kurumsal"
+      "enterprise": "Kurumsal",
+      "free": "Ücretsiz plan",
+      "evaluation": "Ücretsiz Değerlendirme",
+      "team": "Team"
     },
     "dashboard": {
       "userModal": {
@@ -3519,7 +3540,12 @@
     "resendAction": "Yeni bağlantı gönder",
     "resendSending": "Gönderiliyor...",
     "resendQueued": "Bekleyen bir kayıt eşleşirse yeni doğrulama e-postası kuyruğa alındı. Gelen kutunuzu, ardından Spam veya Gereksiz klasörünü kontrol edin.",
-    "resendFailed": "Talep gönderilemedi. Lütfen tekrar deneyin."
+    "resendFailed": "Talep gönderilemedi. Lütfen tekrar deneyin.",
+    "readyTitle": "Çalışma alanınız hazır",
+    "readyBody": "E-postanız doğrulandı ve çalışma alanınız aktif. Başlamak için giriş yapın.",
+    "readyAction": "Giriş yap",
+    "linkUsedOrExpiredTitle": "Bağlantı daha önce kullanılmış veya süresi dolmuş",
+    "linkUsedOrExpiredBody": "Bu bağlantı daha önce kullanılmış veya süresi dolmuş. Giriş yapmayı deneyin ya da aşağıdan yeni bir bağlantı isteyin."
   },
   "subscription": {
     "title": "Abonelik",
@@ -3550,7 +3576,8 @@
       "core": "Core",
       "complete": "Complete",
       "fleet": "Enterprise",
-      "unknown": "Özel paket"
+      "unknown": "Özel paket",
+      "free": "Ücretsiz plan"
     },
     "manage": {
       "title": "Aboneliği yönet",
@@ -3594,7 +3621,12 @@
       "PAST_DUE": "Hesap erişimi kısıtlanabilir. Durumu incelemek için Neryth destek ekibiyle iletişime geçin.",
       "SUSPENDED": "Abonelik askıya alındı. Çalışmaya devam etmeden önce Neryth destek ekibiyle iletişime geçin.",
       "EXPIRED": "Değerlendirme sona erdi. Devam eden erişimi görüşmek için satış ekibiyle iletişime geçin."
-    }
+    },
+    "accessPeriod": "Erişim süresi",
+    "noTimeLimit": "Süre sınırı yok",
+    "freeMoreSeats": "Ücretsiz planın kullanıcı ve tesis sayısı sabittir. Daha fazlası için Neryth destek ekibiyle iletişime geçin; yönetici çalışma alanınızı daha büyük bir plana taşıyabilir.",
+    "freeMoreSeatsSubject": "Ücretsiz planımda daha fazla kullanıcı veya tesis",
+    "freeContact": "Destekle iletişime geç"
   },
   "shiftHandover": {
     "eyebrow": "Operasyon",

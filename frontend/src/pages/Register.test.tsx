@@ -3,7 +3,10 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 
-const { mockAuthAPI } = vi.hoisted(() => ({ mockAuthAPI: { register: vi.fn() } }));
+const { mockAuthAPI, tCalls } = vi.hoisted(() => ({
+    mockAuthAPI: { register: vi.fn(), registerConfig: vi.fn() },
+    tCalls: [] as Array<[string, unknown]>,
+}));
 
 vi.mock('../services/api', () => ({ authAPI: mockAuthAPI }));
 vi.mock('../components/NerythLogo', () => ({ default: () => <span data-testid="logo" /> }));
@@ -18,7 +21,7 @@ vi.mock('../components/PublicTurnstile', () => ({
 }));
 vi.mock('react-i18next', () => ({
     useTranslation: () => ({
-        t: (key: string, fallback?: unknown) => typeof fallback === 'string' ? fallback : key,
+        t: (key: string, fallback?: unknown) => { tCalls.push([key, fallback]); return typeof fallback === 'string' ? fallback : key; },
         i18n: { language: 'en' },
     }),
 }));
@@ -29,8 +32,10 @@ import Register, { selfRegistrationLegalUrls } from './Register';
 // name mirrors the full visible label instead of only the opening clause.
 const LEGAL_CONSENT_NAME = 'register.acceptLegal register.termsLink register.and register.privacyLink';
 
-function renderPage() {
-    return render(<MemoryRouter><Register /></MemoryRouter>);
+// The page shows a loading state until GET /register/config answers.
+async function renderPage() {
+    render(<MemoryRouter><Register /></MemoryRouter>);
+    await screen.findByRole('form');
 }
 
 async function completeForm(options: { marketing?: boolean; challenge?: boolean } = {}) {
@@ -50,6 +55,8 @@ async function completeForm(options: { marketing?: boolean; challenge?: boolean 
 describe('Register public evaluation surface', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        tCalls.length = 0;
+        mockAuthAPI.registerConfig.mockResolvedValue({ mode: 'evaluation', plan: 'evaluation' });
         mockAuthAPI.register.mockResolvedValue({
             success: true,
             data: {
@@ -70,8 +77,8 @@ describe('Register public evaluation surface', () => {
         });
     });
 
-    it('always renders the evaluation form without a client-side enable flag', () => {
-        renderPage();
+    it('always renders the evaluation form without a client-side enable flag', async () => {
+        await renderPage();
 
         expect(screen.getByRole('heading', { name: 'register.title' })).toBeInTheDocument();
         expect(screen.getByRole('form', { name: 'register.formLabel' })).toBeInTheDocument();
@@ -79,8 +86,8 @@ describe('Register public evaluation surface', () => {
         expect(screen.getByText('register.evaluationSummary')).toBeInTheDocument();
     });
 
-    it('uses password-manager semantics, explicit labels, logical layout, and keyboard order', () => {
-        renderPage();
+    it('uses password-manager semantics, explicit labels, logical layout, and keyboard order', async () => {
+        await renderPage();
         const form = screen.getByRole('form', { name: 'register.formLabel' });
         const fields = within(form).getAllByRole('textbox').map((node) => node.id);
 
@@ -109,7 +116,7 @@ describe('Register public evaluation surface', () => {
     });
 
     it('submits exact legal versions, separate optional marketing consent, and the one-shot Turnstile token', async () => {
-        renderPage();
+        await renderPage();
         const user = await completeForm({ marketing: true });
         await user.click(screen.getByRole('button', { name: 'register.createAccount' }));
 
@@ -132,7 +139,7 @@ describe('Register public evaluation surface', () => {
     });
 
     it('requires legal consent and restores focus to the error summary', async () => {
-        renderPage();
+        await renderPage();
         const user = await completeForm();
         await user.click(screen.getByRole('checkbox', { name: LEGAL_CONSENT_NAME }));
         await user.click(screen.getByRole('button', { name: 'register.createAccount' }));
@@ -146,7 +153,7 @@ describe('Register public evaluation surface', () => {
     it('suppresses double submit while a slow request is pending', async () => {
         let resolveRequest!: (value: unknown) => void;
         mockAuthAPI.register.mockReturnValue(new Promise((resolve) => { resolveRequest = resolve; }));
-        renderPage();
+        await renderPage();
         await completeForm();
         const submit = screen.getByRole('button', { name: 'register.createAccount' });
 
@@ -170,7 +177,7 @@ describe('Register public evaluation surface', () => {
         mockAuthAPI.register.mockRejectedValue({
             response: { data: { error: { code: 'REGISTRATION_CONFLICT', message: 'Email already exists' } } },
         });
-        renderPage();
+        await renderPage();
         const user = await completeForm();
         expect(screen.getByTestId('turnstile')).toHaveAttribute('data-reset-key', '0');
 
@@ -184,7 +191,7 @@ describe('Register public evaluation surface', () => {
         expect(screen.getByRole('button', { name: 'register.createAccount' })).toBeEnabled();
     });
 
-    it('explains when registration is operationally unavailable without exposing backend detail', async () => {
+    it('swaps to the unavailable state when the server says registration is disabled, without backend detail', async () => {
         mockAuthAPI.register.mockRejectedValue({
             response: {
                 data: {
@@ -195,13 +202,176 @@ describe('Register public evaluation surface', () => {
                 },
             },
         });
-        renderPage();
+        await renderPage();
         const user = await completeForm();
 
         await user.click(screen.getByRole('button', { name: 'register.createAccount' }));
 
-        const alert = await screen.findByRole('alert');
-        expect(alert).toHaveTextContent('register.unavailable');
-        expect(alert).not.toHaveTextContent('Registration is currently unavailable.');
+        expect(await screen.findByRole('heading', { name: 'register.unavailableTitle' })).toBeInTheDocument();
+        expect(screen.getByText('register.unavailable')).toBeInTheDocument();
+        expect(screen.queryByRole('form')).not.toBeInTheDocument();
+        expect(document.body).not.toHaveTextContent('Registration is currently unavailable.');
+    });
+
+    describe('registration mode from GET /register/config', () => {
+        it('shows a loading state first and no form until the config answers', async () => {
+            let resolveConfig!: (value: unknown) => void;
+            mockAuthAPI.registerConfig.mockReturnValue(new Promise((resolve) => { resolveConfig = resolve; }));
+            render(<MemoryRouter><Register /></MemoryRouter>);
+
+            expect(screen.getByRole('status')).toHaveTextContent('common.loading');
+            expect(screen.queryByRole('form')).not.toBeInTheDocument();
+            resolveConfig({ mode: 'evaluation', plan: 'evaluation' });
+            expect(await screen.findByRole('form', { name: 'register.formLabel' })).toBeInTheDocument();
+        });
+
+        it('open: shows the free-plan copy with the catalog limits and the free call to action', async () => {
+            mockAuthAPI.registerConfig.mockResolvedValue({ mode: 'open', plan: 'free' });
+            await renderPage();
+
+            expect(screen.getByRole('heading', { name: 'register.openTitle' })).toBeInTheDocument();
+            expect(screen.getByRole('form', { name: 'register.openFormLabel' })).toBeInTheDocument();
+            expect(screen.getByText('register.openSummary')).toBeInTheDocument();
+            expect(screen.queryByText('register.evaluationSummary')).not.toBeInTheDocument();
+            expect(screen.getByRole('button', { name: 'register.openCreateAccount' })).toBeInTheDocument();
+        });
+
+        it('open: passes the Free plan limits from the commercial catalog into the summary', async () => {
+            mockAuthAPI.registerConfig.mockResolvedValue({ mode: 'open', plan: 'free' });
+            await renderPage();
+
+            expect(tCalls).toContainEqual(['register.openSummary', { users: 3, facilities: 1, storageMiB: 250, aiAssists: 25 }]);
+        });
+
+        it('open: the generic 202 still ends on the unchanged check-your-inbox screen', async () => {
+            mockAuthAPI.registerConfig.mockResolvedValue({ mode: 'open', plan: 'free' });
+            await renderPage();
+            const user = await completeForm();
+            await user.click(screen.getByRole('button', { name: 'register.openCreateAccount' }));
+
+            expect(await screen.findByRole('heading', { name: 'register.pendingTitle' })).toBeInTheDocument();
+            expect(screen.getByText('register.queuedTruth')).toBeInTheDocument();
+        });
+
+        it('disabled: shows the unavailable state up front with a sign-in link and no form', async () => {
+            mockAuthAPI.registerConfig.mockResolvedValue({ mode: 'disabled', plan: null });
+            render(<MemoryRouter><Register /></MemoryRouter>);
+
+            expect(await screen.findByRole('heading', { name: 'register.unavailableTitle' })).toBeInTheDocument();
+            expect(screen.getByText('register.unavailable')).toBeInTheDocument();
+            expect(screen.getByRole('link', { name: 'register.signIn' })).toHaveAttribute('href', '/login');
+            expect(screen.queryByRole('form')).not.toBeInTheDocument();
+        });
+
+        it.each([
+            ['a failed call', () => mockAuthAPI.registerConfig.mockRejectedValue(new Error('network'))],
+            ['an unknown mode', () => mockAuthAPI.registerConfig.mockResolvedValue({ mode: 'beta', plan: null })],
+        ])('falls back to the unchanged evaluation form on %s and lets the submit decide', async (_label, arrange) => {
+            arrange();
+            await renderPage();
+
+            expect(screen.getByRole('form', { name: 'register.formLabel' })).toBeInTheDocument();
+            expect(screen.getByText('register.evaluationSummary')).toBeInTheDocument();
+            expect(screen.getByRole('button', { name: 'register.createAccount' })).toBeInTheDocument();
+        });
+    });
+
+    describe('POST /register error outcomes', () => {
+        const fail = (code: string, details?: unknown) => mockAuthAPI.register.mockRejectedValue({
+            response: { data: { success: false, error: { code, message: 'English backend text' }, ...(details ? { details } : {}) } },
+        });
+
+        it.each([
+            ['INVALID_SYNTAX', 'register.emailUndeliverable.INVALID_SYNTAX'],
+            ['DISPOSABLE_DOMAIN', 'register.emailUndeliverable.DISPOSABLE_DOMAIN'],
+            ['DOMAIN_NOT_FOUND', 'register.emailUndeliverable.DOMAIN_NOT_FOUND'],
+            ['DOMAIN_NO_MAIL', 'register.emailUndeliverable.DOMAIN_NO_MAIL'],
+            ['MAILBOX_NOT_FOUND', 'register.emailUndeliverable.MAILBOX_NOT_FOUND'],
+            ['PREVIOUSLY_BOUNCED', 'register.emailUndeliverable.PREVIOUSLY_BOUNCED'],
+            ['SOME_FUTURE_REASON', 'register.emailUndeliverable.generic'],
+        ])('EMAIL_UNDELIVERABLE %s shows a field error on the e-mail and keeps every input', async (reason, copy) => {
+            fail('EMAIL_UNDELIVERABLE', { reason });
+            await renderPage();
+            const user = await completeForm({ marketing: true });
+
+            await user.click(screen.getByRole('button', { name: 'register.createAccount' }));
+
+            const emailError = await screen.findByText(copy);
+            expect(emailError).toHaveAttribute('role', 'alert');
+            const email = screen.getByLabelText('register.email');
+            expect(email).toHaveAttribute('aria-invalid', 'true');
+            expect(email).toHaveAttribute('aria-describedby', emailError.id);
+            expect(email).toHaveFocus();
+            expect(email).toHaveValue('pilot@example.com');
+            expect(screen.getByLabelText('register.companyName')).toHaveValue('Pilot Co');
+            expect(screen.getByLabelText('register.subdomain')).toHaveValue('pilot-co');
+            expect(screen.getByLabelText('register.password')).toHaveValue('StrongPass123');
+            expect(screen.getByRole('checkbox', { name: LEGAL_CONSENT_NAME })).toBeChecked();
+            expect(screen.getByRole('checkbox', { name: 'register.marketingConsent' })).toBeChecked();
+            expect(screen.getByTestId('turnstile')).toHaveAttribute('data-reset-key', '1');
+            expect(document.body).not.toHaveTextContent('English backend text');
+
+            await user.type(email, 'x');
+            expect(screen.queryByText(copy)).not.toBeInTheDocument();
+        });
+
+        it('EMAIL_UNDELIVERABLE without details falls back to the generic e-mail copy', async () => {
+            fail('EMAIL_UNDELIVERABLE');
+            await renderPage();
+            const user = await completeForm();
+            await user.click(screen.getByRole('button', { name: 'register.createAccount' }));
+
+            expect(await screen.findByText('register.emailUndeliverable.generic')).toBeInTheDocument();
+        });
+
+        it('REGISTRATION_TEMPORARILY_LIMITED (429) explains the global limit and keeps the form', async () => {
+            fail('REGISTRATION_TEMPORARILY_LIMITED');
+            await renderPage();
+            const user = await completeForm();
+            await user.click(screen.getByRole('button', { name: 'register.createAccount' }));
+
+            const alert = await screen.findByRole('alert');
+            expect(alert).toHaveTextContent('register.temporarilyLimited');
+            expect(screen.getByLabelText('register.email')).toHaveValue('pilot@example.com');
+            expect(screen.getByRole('button', { name: 'register.createAccount' })).toBeEnabled();
+        });
+
+        it.each([
+            ['REGISTRATION_RATE_LIMITED', 'register.rateLimited'],
+            ['TURNSTILE_FAILED', 'errors.TURNSTILE_FAILED'],
+            ['REGISTRATION_FAILED', 'register.failedToast'],
+            ['INVALID_REGISTRATION', 'register.failedToast'],
+        ])('%s shows %s as a form error', async (code, copy) => {
+            fail(code);
+            await renderPage();
+            const user = await completeForm();
+            await user.click(screen.getByRole('button', { name: 'register.createAccount' }));
+
+            expect(await screen.findByRole('alert')).toHaveTextContent(copy);
+            expect(screen.getByTestId('turnstile')).toHaveAttribute('data-reset-key', '1');
+        });
+
+        it('LEGAL_CONSENT_REQUIRED clears the consent box so it is given again', async () => {
+            fail('LEGAL_CONSENT_REQUIRED');
+            await renderPage();
+            const user = await completeForm();
+            await user.click(screen.getByRole('button', { name: 'register.createAccount' }));
+
+            expect(await screen.findByRole('alert')).toHaveTextContent('register.legalOutdated');
+            expect(screen.getByRole('checkbox', { name: LEGAL_CONSENT_NAME })).not.toBeChecked();
+        });
+
+        it.each([
+            ['INVALID_ORGANIZATION_CODE', 'register-subdomain', 'register.subdomainRejected'],
+            ['INVALID_PASSWORD_POLICY', 'register-password', 'auth.passwordPolicy'],
+        ])('%s is shown on its own field', async (code, fieldId, copy) => {
+            fail(code);
+            await renderPage();
+            const user = await completeForm();
+            await user.click(screen.getByRole('button', { name: 'register.createAccount' }));
+
+            expect(await screen.findByText(copy)).toHaveAttribute('id', `${fieldId}-error`);
+            expect(document.getElementById(fieldId)).toHaveFocus();
+        });
     });
 });

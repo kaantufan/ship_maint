@@ -334,17 +334,16 @@ function commercialOffer(id) {
 
 function applyCommercialCatalog(body) {
   if (PAID_CHECKOUT_ENABLED) throw new Error('Landing paid checkout must remain disabled in this release');
-  const evaluation = commercialOffer('evaluation');
+  const free = commercialOffer('free');
+  if (free.durationDays !== null || free.cardRequired !== false) throw new Error('Landing Free plan must be cardless and without a time limit');
   const starter = commercialOffer('starter');
   const team = commercialOffer('team');
   const pro = commercialOffer('pro');
   const replacements = Object.freeze({
-    '{{EVALUATION_DAYS}}': evaluation.durationDays,
-    '{{EVALUATION_USERS}}': evaluation.entitlements.operationalUsersPerActiveFacility,
-    '{{EVALUATION_TOTAL_USERS}}': evaluation.entitlements.operationalUsersPerActiveFacility,
-    '{{EVALUATION_FACILITIES}}': evaluation.entitlements.activeFacilities,
-    '{{EVALUATION_STORAGE_MIB}}': evaluation.entitlements.protectedStorageMiB,
-    '{{EVALUATION_AI_ASSISTS}}': evaluation.entitlements.aiAssistsPerRollingMonth,
+    '{{FREE_TOTAL_USERS}}': free.entitlements.operationalUsersPerActiveFacility,
+    '{{FREE_FACILITIES}}': free.entitlements.activeFacilities,
+    '{{FREE_STORAGE_MIB}}': free.entitlements.protectedStorageMiB,
+    '{{FREE_AI_ASSISTS}}': free.entitlements.aiAssistsPerRollingMonth,
     '{{STARTER_TOTAL_USERS}}': starter.entitlements.operationalUsersPerActiveFacility,
     '{{STARTER_FACILITIES}}': starter.entitlements.activeFacilities,
     '{{STARTER_STORAGE_MIB}}': starter.entitlements.protectedStorageMiB,

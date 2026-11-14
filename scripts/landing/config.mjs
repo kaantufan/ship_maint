@@ -50,8 +50,8 @@ export const LEGACY_REDIRECTS = Object.freeze([
 ]);
 
 export const AVAILABILITY_CONTRACT = Object.freeze({
-  stage: 'public-evaluation',
-  pricing: 'public-hypothesis',
+  stage: 'open-free-plan',
+  pricing: 'announced-later',
   selfServeSignup: true,
 });
 
@@ -73,8 +73,8 @@ export const V61_PAGES = Object.freeze({
     source: 'pages/home.html', styles: ['css/v6.css', 'css/motion.css'],
     titleTr: 'Neryth | Gemiler için planlı bakım yazılımı',
     titleEn: 'Neryth | Planned maintenance software for ships',
-    descriptionTr: 'Bakımı takvime ve çalışma saatine göre planlayın; klas sörveylerini, sertifikaları ve yedek parçayı gemi bazında yönetin. 30 günlük değerlendirme başlatın.',
-    descriptionEn: 'Plan maintenance by calendar and running hours, track class surveys and certificates, and manage spares per vessel. Start a 30-day evaluation.',
+    descriptionTr: 'Bakımı takvime ve çalışma saatine göre planlayın; klas sörveylerini, sertifikaları ve yedek parçayı gemi bazında yönetin. Ücretsiz başlayın.',
+    descriptionEn: 'Plan maintenance by calendar and running hours, track class surveys and certificates, and manage spares per vessel. Start free.',
   }),
   product: page({
     source: 'pages/product.html', styles: ['css/v6.css', 'css/pages.css', 'css/motion.css'],
@@ -90,15 +90,15 @@ export const V61_PAGES = Object.freeze({
   }),
   pricing: page({
     source: 'pages/pricing.html', styles: ['css/v6.css', 'css/pages.css', 'css/motion.css'],
-    titleTr: 'Fiyatlandırma ve 30 günlük değerlendirme | Neryth', titleEn: 'Pricing and 30-day evaluation | Neryth',
-    descriptionTr: 'Gemi veya tesis için kartsız 30 günlük değerlendirme başlatın. Ücretli paketler henüz açık değil; planlanan paketlerin limitlerini karşılaştırın.',
-    descriptionEn: 'Start a cardless 30-day evaluation for a vessel or site. Paid plans are not open yet; compare the limits of each planned tier.',
+    titleTr: 'Fiyatlandırma ve ücretsiz paket | Neryth', titleEn: 'Pricing and Free plan | Neryth',
+    descriptionTr: 'Gemi veya tesis için kartsız ve süre sınırı olmayan Free paketle başlayın. Ücretli paketler henüz açık değil; planlanan paketlerin limitlerini karşılaştırın.',
+    descriptionEn: 'Start on the Free plan for a vessel or site, with no card and no time limit. Paid plans are not open yet; compare the limits of each planned tier.',
   }),
   resources: page({
     source: 'pages/resources.html', styles: ['css/v6.css', 'css/pages.css', 'css/motion.css'],
     titleTr: 'Gemi bakım ekipleri için yanıtlar | Neryth', titleEn: 'Answers for ship maintenance teams | Neryth',
-    descriptionTr: 'Planlı bakım, klas sörveyi, sertifika, yedek parça ve 30 günlük değerlendirme hakkında gemi işletmecileri ve teknik ekipler için yanıtlar.',
-    descriptionEn: 'Answers on planned maintenance, class surveys, certificates, spare parts and the 30-day evaluation, for ship managers and technical teams.',
+    descriptionTr: 'Planlı bakım, klas sörveyi, sertifika, yedek parça ve Free paket hakkında gemi işletmecileri ve teknik ekipler için yanıtlar.',
+    descriptionEn: 'Answers on planned maintenance, class surveys, certificates, spare parts and the Free plan, for ship managers and technical teams.',
   }),
   about: page({
     source: 'pages/about.html', styles: ['css/v6.css', 'css/pages.css', 'css/motion.css'],
@@ -109,8 +109,8 @@ export const V61_PAGES = Object.freeze({
   contact: page({
     source: 'pages/contact.html', styles: ['css/v6.css', 'css/pages.css', 'css/motion.css'],
     titleTr: 'İletişim | Tanıtım görüşmesi isteyin | Neryth', titleEn: 'Contact | Request a walkthrough | Neryth',
-    descriptionTr: 'Filonuzu ve mevcut bakım sürecinizi anlatın. Size uygun olana göre bir tanıtım görüşmesi ya da 30 günlük değerlendirme ile dönelim.',
-    descriptionEn: 'Tell us about your fleet and current maintenance process. We reply with a walkthrough or a 30-day evaluation, whichever fits.',
+    descriptionTr: 'Filonuzu ve mevcut bakım sürecinizi anlatın. Size uygun olana göre bir tanıtım görüşmesi ya da Free paketle başlama önerisiyle dönelim.',
+    descriptionEn: 'Tell us about your fleet and current maintenance process. We reply with a walkthrough or a suggestion to start on the Free plan, whichever fits.',
   }),
 });
 

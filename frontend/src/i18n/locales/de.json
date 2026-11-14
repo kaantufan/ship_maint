@@ -1963,7 +1963,25 @@
     "feature3": "Zertifikats- und Besichtigungsverfolgung",
     "feature4": "Flottenzustandsübersicht",
     "feature5": "Bestandsverwaltung",
-    "feature6": "Erweiterte Berichterstattung"
+    "feature6": "Erweiterte Berichterstattung",
+    "openTitle": "Kostenlosen Arbeitsbereich erstellen",
+    "openSummary": "Kostenloser Tarif: keine Karte, keine zeitliche Begrenzung. Bis zu {{users}} Benutzer, {{facilities}} Schiff oder Standort, {{storageMiB}} MiB Speicher und {{aiAssists}} KI-Unterstützungen pro Monat. Bestätigen Sie Ihre E-Mail-Adresse, und Ihr Arbeitsbereich ist sofort einsatzbereit.",
+    "openFormLabel": "Registrierung für den kostenlosen Tarif",
+    "openCreateAccount": "Kostenlosen Arbeitsbereich erstellen",
+    "unavailableTitle": "Registrierung ist nicht geöffnet",
+    "subdomainRejected": "Dieser Arbeitsbereichscode ist nicht verfügbar. Wählen Sie einen anderen.",
+    "legalOutdated": "Die Nutzungsbedingungen oder die Datenschutzerklärung haben sich geändert. Laden Sie die Seite neu und stimmen Sie erneut zu.",
+    "rateLimited": "Zu viele Versuche. Warten Sie einige Minuten und versuchen Sie es erneut.",
+    "temporarilyLimited": "Die Registrierung ist vorübergehend eingeschränkt. Bitte versuchen Sie es später erneut.",
+    "emailUndeliverable": {
+      "INVALID_SYNTAX": "Diese E-Mail-Adresse ist ungültig. Prüfen Sie sie auf Tippfehler.",
+      "DISPOSABLE_DOMAIN": "Wegwerf-E-Mail-Anbieter werden nicht akzeptiert. Verwenden Sie Ihre geschäftliche E-Mail-Adresse.",
+      "DOMAIN_NOT_FOUND": "Diese E-Mail-Domain existiert nicht. Prüfen Sie die Adresse auf Tippfehler.",
+      "DOMAIN_NO_MAIL": "Diese Domain kann keine E-Mails empfangen. Prüfen Sie die Adresse oder verwenden Sie eine andere.",
+      "MAILBOX_NOT_FOUND": "Dieses Postfach existiert beim Anbieter nicht. Prüfen Sie die Adresse auf Tippfehler.",
+      "PREVIOUSLY_BOUNCED": "E-Mails an diese Adresse wurden zuvor abgewiesen. Verwenden Sie eine andere Adresse.",
+      "generic": "Diese E-Mail-Adresse kann keine E-Mails empfangen. Prüfen Sie sie und versuchen Sie es erneut."
+    }
   },
   "roles": {
     "ADMIN": "Admin",
@@ -3211,7 +3229,10 @@
     "plans": {
       "basic": "Basic",
       "pro": "Pro",
-      "enterprise": "Enterprise"
+      "enterprise": "Enterprise",
+      "free": "Kostenlos",
+      "evaluation": "Kostenlose Evaluierung",
+      "team": "Team"
     },
     "dashboard": {
       "userModal": {
@@ -3519,7 +3540,12 @@
     "resendAction": "Neuen Link senden",
     "resendSending": "Wird gesendet...",
     "resendQueued": "Wenn eine offene Registrierung übereinstimmt, wurde eine neue Bestätigungs-E-Mail eingereiht. Prüfen Sie Ihren Posteingang und danach den Spam-Ordner.",
-    "resendFailed": "Die Anfrage konnte nicht gesendet werden. Bitte versuchen Sie es erneut."
+    "resendFailed": "Die Anfrage konnte nicht gesendet werden. Bitte versuchen Sie es erneut.",
+    "readyTitle": "Ihr Arbeitsbereich ist bereit",
+    "readyBody": "Ihre E-Mail-Adresse ist bestätigt und Ihr Arbeitsbereich ist aktiv. Melden Sie sich an, um zu starten.",
+    "readyAction": "Anmelden",
+    "linkUsedOrExpiredTitle": "Link bereits verwendet oder abgelaufen",
+    "linkUsedOrExpiredBody": "Dieser Link wurde bereits verwendet oder ist abgelaufen. Versuchen Sie sich anzumelden oder fordern Sie unten einen neuen Link an."
   },
   "subscription": {
     "title": "Abonnement",
@@ -3550,7 +3576,8 @@
       "core": "Core",
       "complete": "Complete",
       "fleet": "Enterprise",
-      "unknown": "Individueller Tarif"
+      "unknown": "Individueller Tarif",
+      "free": "Kostenlos"
     },
     "manage": {
       "title": "Abonnement verwalten",
@@ -3594,7 +3621,12 @@
       "PAST_DUE": "Der Kontozugriff kann eingeschränkt sein. Kontaktieren Sie den Neryth-Support.",
       "SUSPENDED": "Das Abonnement ist ausgesetzt. Kontaktieren Sie den Neryth-Support, bevor Sie fortfahren.",
       "EXPIRED": "Die Evaluierung ist beendet. Kontaktieren Sie den Vertrieb für weiteren Zugriff."
-    }
+    },
+    "accessPeriod": "Zugriffszeitraum",
+    "noTimeLimit": "Keine zeitliche Begrenzung",
+    "freeMoreSeats": "Der kostenlose Tarif enthält eine feste Anzahl von Benutzern und Standorten. Für mehr wenden Sie sich an den Neryth-Support; ein Administrator kann Ihren Arbeitsbereich auf einen größeren Tarif umstellen.",
+    "freeMoreSeatsSubject": "Mehr Benutzer oder Standorte für meinen kostenlosen Tarif",
+    "freeContact": "Support kontaktieren"
   },
   "shiftHandover": {
     "eyebrow": "Betrieb",

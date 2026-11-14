@@ -2184,7 +2184,25 @@
     "feature3": "Seguimiento de certificados e inspecciones",
     "feature4": "Resumen de salud de la flota",
     "feature5": "Gestión de inventario",
-    "feature6": "Informes avanzados"
+    "feature6": "Informes avanzados",
+    "openTitle": "Cree su espacio de trabajo gratuito",
+    "openSummary": "Plan gratuito: sin tarjeta y sin límite de tiempo. Hasta {{users}} usuarios, {{facilities}} buque o instalación, {{storageMiB}} MiB de almacenamiento y {{aiAssists}} asistencias de IA al mes. Verifique su correo y su espacio de trabajo estará listo de inmediato.",
+    "openFormLabel": "Registro del plan gratuito",
+    "openCreateAccount": "Crear espacio de trabajo gratuito",
+    "unavailableTitle": "El registro no está abierto",
+    "subdomainRejected": "Este código de espacio de trabajo no está disponible. Elija otro.",
+    "legalOutdated": "Los Términos o el Aviso de privacidad han cambiado. Recargue la página y acéptelos de nuevo.",
+    "rateLimited": "Demasiados intentos. Espere unos minutos e inténtelo de nuevo.",
+    "temporarilyLimited": "El registro está limitado temporalmente. Inténtelo de nuevo más tarde.",
+    "emailUndeliverable": {
+      "INVALID_SYNTAX": "Esta dirección de correo no es válida. Compruebe si hay errores de escritura.",
+      "DISPOSABLE_DOMAIN": "No se aceptan proveedores de correo temporal. Use su dirección de correo de trabajo.",
+      "DOMAIN_NOT_FOUND": "Este dominio de correo no existe. Compruebe si hay un error de escritura en la dirección.",
+      "DOMAIN_NO_MAIL": "Este dominio no puede recibir correo. Revise la dirección o use otra.",
+      "MAILBOX_NOT_FOUND": "Este buzón no existe en el proveedor. Compruebe si hay un error de escritura en la dirección.",
+      "PREVIOUSLY_BOUNCED": "El correo enviado a esta dirección rebotó anteriormente. Use otra dirección.",
+      "generic": "Esta dirección de correo no puede recibir mensajes. Revísela e inténtelo de nuevo."
+    }
   },
   "roles": {
     "REQUESTER": "Solicitante",
@@ -3211,7 +3229,10 @@
     "plans": {
       "basic": "Básico",
       "pro": "Pro",
-      "enterprise": "Empresarial"
+      "enterprise": "Empresarial",
+      "free": "Gratuito",
+      "evaluation": "Evaluación gratuita",
+      "team": "Team"
     },
     "dashboard": {
       "userModal": {
@@ -3519,7 +3540,12 @@
     "resendAction": "Enviar nuevo enlace",
     "resendSending": "Enviando...",
     "resendQueued": "Si coincide un registro pendiente, se ha puesto en cola un nuevo correo de verificación. Revise su bandeja de entrada y luego la carpeta de spam.",
-    "resendFailed": "No se pudo enviar la solicitud. Inténtelo de nuevo."
+    "resendFailed": "No se pudo enviar la solicitud. Inténtelo de nuevo.",
+    "readyTitle": "Su espacio de trabajo está listo",
+    "readyBody": "Su correo está verificado y su espacio de trabajo está activo. Inicie sesión para empezar.",
+    "readyAction": "Iniciar sesión",
+    "linkUsedOrExpiredTitle": "Enlace ya usado o caducado",
+    "linkUsedOrExpiredBody": "Este enlace ya se usó o ha caducado. Intente iniciar sesión o solicite un enlace nuevo más abajo."
   },
   "subscription": {
     "title": "Suscripción",
@@ -3550,7 +3576,8 @@
       "core": "Core",
       "complete": "Complete",
       "fleet": "Enterprise",
-      "unknown": "Plan personalizado"
+      "unknown": "Plan personalizado",
+      "free": "Gratuito"
     },
     "manage": {
       "title": "Gestionar suscripción",
@@ -3594,7 +3621,12 @@
       "PAST_DUE": "El acceso puede estar restringido. Contacte con soporte de Neryth.",
       "SUSPENDED": "La suscripción está suspendida. Contacte con soporte antes de continuar.",
       "EXPIRED": "La evaluación terminó. Contacte con ventas para continuar el acceso."
-    }
+    },
+    "accessPeriod": "Periodo de acceso",
+    "noTimeLimit": "Sin límite de tiempo",
+    "freeMoreSeats": "El plan gratuito incluye un número fijo de usuarios e instalaciones. Para obtener más, contacte con el soporte de Neryth; un administrador puede pasar su espacio de trabajo a un plan superior.",
+    "freeMoreSeatsSubject": "Más usuarios o instalaciones en mi plan gratuito",
+    "freeContact": "Contactar con soporte"
   },
   "shiftHandover": {
     "eyebrow": "Operaciones",

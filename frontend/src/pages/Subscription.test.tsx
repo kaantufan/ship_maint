@@ -76,6 +76,58 @@ describe('Subscription page', () => {
         expect(document.body.textContent).not.toMatch(/checkout|card charged|payment successful/i);
     });
 
+    it('shows a Free tenant its plan, limits and usage with no expiry, trial or payment wording', () => {
+        mockUseSubscription.mockReturnValue({
+            summary: { ...summary, planCode: 'free', status: 'ACTIVE', trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
+            usage: {
+                ...usage,
+                planCode: 'free',
+                status: 'ACTIVE',
+                usage: { ...usage.usage, activeUsers: 2, aiAssistsRollingMonth: 7 },
+                limits: { maxUsers: 3, maxFacilities: 1, maxStorageBytes: '262144000', maxAiAssists: 25 },
+                percentages: { users: 67, facilities: 100, storage: 0.4, ai: 28 },
+            },
+            isLoading: false,
+            isError: false,
+            refetch: vi.fn(),
+        });
+        render(<MemoryRouter><Subscription /></MemoryRouter>);
+
+        expect(screen.getByText('subscription.plan.free')).toBeInTheDocument();
+        expect(screen.getByText('subscription.state.ACTIVE')).toBeInTheDocument();
+        expect(screen.getByText('2 / 3')).toBeInTheDocument();
+        expect(screen.getByText('1 / 1')).toBeInTheDocument();
+        expect(screen.getByText('7 / 25')).toBeInTheDocument();
+        expect(screen.getByText('subscription.accessPeriod')).toBeInTheDocument();
+        expect(screen.getByText('subscription.noTimeLimit')).toBeInTheDocument();
+        expect(screen.queryByText('subscription.expiry')).not.toBeInTheDocument();
+        expect(screen.queryByText('subscription.notScheduled')).not.toBeInTheDocument();
+        expect(document.body.textContent).not.toMatch(/EXPIRED|TRIALING|trial|checkout|date:/i);
+    });
+
+    it('tells a Free tenant to contact support for more seats, with a pre-addressed mail', () => {
+        mockUseSubscription.mockReturnValue({
+            summary: { ...summary, planCode: 'free', status: 'ACTIVE', trialEndsAt: null },
+            usage,
+            isLoading: false,
+            isError: false,
+            refetch: vi.fn(),
+        });
+        render(<MemoryRouter><Subscription /></MemoryRouter>);
+
+        expect(screen.getByText('subscription.contactOnly')).toBeInTheDocument();
+        expect(screen.getByText(/subscription\.freeMoreSeats/)).toBeInTheDocument();
+        expect(screen.getByRole('link', { name: 'subscription.freeContact' }).getAttribute('href'))
+            .toMatch(/^mailto:.+\?subject=subscription\.freeMoreSeatsSubject$/);
+    });
+
+    it('keeps the evaluation expiry wording and no contact line for non-free plans', () => {
+        render(<MemoryRouter><Subscription /></MemoryRouter>);
+
+        expect(screen.getByText('subscription.expiry')).toBeInTheDocument();
+        expect(screen.queryByText('subscription.freeContact')).not.toBeInTheDocument();
+    });
+
     it('renders an accessible retry path when either tenant-scoped query fails', () => {
         const refetch = vi.fn();
         mockUseSubscription.mockReturnValue({ summary: undefined, usage: undefined, isLoading: false, isError: true, refetch });

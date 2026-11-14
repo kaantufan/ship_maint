@@ -94,6 +94,7 @@ test('canonical HTML is compatible with the self-hosted CSP and contains no PII 
 test('home and product expose concise static product areas without invented operational detail', async ({ page }) => {
   await page.goto('/tr/');
   await expect(page.locator('[data-product-area]')).toHaveCount(3);
+  await expect(page.locator('main a[href="https://app.neryth.com/register"]').first()).toContainText('Ücretsiz başlayın');
   await expect(page.locator('main [role="tabpanel"]')).toHaveCount(0);
 
   await page.goto('/tr/urun/');
@@ -127,6 +128,10 @@ test('pricing publishes deferred paid offers while solutions remain navigable', 
     await expect(page.locator('main .hero h1')).toBeVisible();
     await expect(page.locator('main .pricing-table')).toHaveCount(1);
     await expect(page.locator('main .pricing-table th.pricing-table__plan[scope="col"]')).toHaveCount(5);
+    await expect(page.locator('main .pricing-table th.pricing-table__plan').first()).toContainText('Free');
+    await expect(page.locator('main .pricing-table th.pricing-table__plan').first()).toContainText(/süre sınırı yok|no time limit/);
+    await expect(page.locator('main .pricing-table__actions a[href="https://app.neryth.com/register"]')).toContainText(/Ücretsiz başlayın|Start free/);
+    await expect(page.locator('main')).not.toContainText(/yönetici onayı bekler|awaits administrator approval|30 günlük değerlendirme|30-day evaluation/i);
     await expect(page.locator('main')).toContainText(/Daha sonra duyurulacaktır|To be announced/);
     await expect(page.locator('main')).toContainText(/Ücretli abonelikler henüz aktif değildir|Paid subscriptions are not active yet/);
     await expect(page.locator('main')).not.toContainText(/\$(?:45|100|180|15)\b|USD\s*(?:45|100|180|15)\b|EUR\s*(?:149|179|249|299)\b/i);

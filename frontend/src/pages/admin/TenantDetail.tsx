@@ -19,6 +19,7 @@ import {
 import toast from 'react-hot-toast';
 import { adminErrorMessage, adminTenantUsersAPI, tenantsAPI, type AdminTenantUserRecord } from '../../services/adminApi';
 import { useAdminCan } from '../../store/adminStore';
+import { adminPlanLabel, ADMIN_PLAN_CODES } from '../../config/subscriptionOffers';
 import { Button } from '../../components/ui/button';
 import AdminDialog from './AdminDialog';
 
@@ -79,12 +80,6 @@ function tenantUserRoleLabel(role: string, t: (key: string) => string) {
 
 function isVerified(domain: TenantDomain) {
     return domain.verified ?? domain.isVerified ?? false;
-}
-
-function getPlanLabel(plan: string, t: (key: string) => string) {
-    if (plan === 'enterprise') return t('admin.plans.enterprise');
-    if (plan === 'pro' || plan === 'professional') return t('admin.plans.pro');
-    return t('admin.plans.basic');
 }
 
 export default function TenantDetailPage() {
@@ -379,7 +374,7 @@ export default function TenantDetailPage() {
             {error && <div className="flex items-start gap-3 rounded-card border border-n-crit/30 bg-n-crit/10 px-4 py-3 text-sm text-n-crit" role="alert"><WarningCircle size={18} className="mt-0.5 shrink-0" aria-hidden="true" /><span>{error}</span><button type="button" className="ml-auto text-xs font-semibold underline" onClick={() => void loadTenant()}>{t('common.retry')}</button></div>}
 
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-                <div className="card p-4"><p className="label">{t('admin.tenants.plan')}</p><p className="mt-2 text-xl font-semibold text-n-text">{getPlanLabel(tenant.plan, t)}</p></div>
+                <div className="card p-4"><p className="label">{t('admin.tenants.plan')}</p><p className="mt-2 text-xl font-semibold text-n-text">{adminPlanLabel(tenant.plan, t)}</p></div>
                 <div className="card p-4"><p className="label">{t('admin.tenants.detail.users')}</p><p className="mt-2 font-mono text-xl font-semibold tabular-nums text-n-text">{tenant._count.users}<span className="text-sm font-normal text-n-muted"> / {tenant.maxUsers}</span></p></div>
                 <div className="card p-4"><p className="label">{t('nav.facilities')}</p><p className="mt-2 font-mono text-xl font-semibold tabular-nums text-n-text">{tenant._count.facilities}<span className="text-sm font-normal text-n-muted"> / {tenant.maxFacilities}</span></p></div>
                 <div className="card p-4"><p className="label">{t('common.date')}</p><p className="mt-2 text-sm font-semibold text-n-text">{formatDate(tenant.createdAt)}</p></div>
@@ -393,7 +388,7 @@ export default function TenantDetailPage() {
                     </div>
                     <form onSubmit={handleSave} className="grid gap-5 sm:grid-cols-2">
                         <div><label htmlFor="tenant-name" className="label">{t('common.name')}</label><input id="tenant-name" className="input mt-2" value={editing ? editForm.name : tenant.name} disabled={!editing} onChange={(event) => setEditForm((form) => ({ ...form, name: event.target.value }))} /></div>
-                        <div><label htmlFor="tenant-plan" className="label">{t('admin.tenants.plan')}</label>{editing ? <select id="tenant-plan" className="select mt-2 w-full" value={editForm.plan} onChange={(event) => setEditForm((form) => ({ ...form, plan: event.target.value }))}><option value="basic">{t('admin.plans.basic')}</option><option value="pro">{t('admin.plans.pro')}</option><option value="enterprise">{t('admin.plans.enterprise')}</option></select> : <p className="mt-2 text-sm font-medium text-n-text">{getPlanLabel(tenant.plan, t)}</p>}</div>
+                        <div><label htmlFor="tenant-plan" className="label">{t('admin.tenants.plan')}</label>{editing ? <select id="tenant-plan" className="select mt-2 w-full" value={editForm.plan} onChange={(event) => setEditForm((form) => ({ ...form, plan: event.target.value }))}>{ADMIN_PLAN_CODES.map((code) => <option key={code} value={code}>{t(`admin.plans.${code}`)}</option>)}</select> : <p className="mt-2 text-sm font-medium text-n-text">{adminPlanLabel(tenant.plan, t)}</p>}</div>
                         <div><label htmlFor="tenant-max-users" className="label">{t('admin.tenants.maxUsers')}</label><input id="tenant-max-users" type="number" min={1} className="input mt-2" value={editing ? editForm.maxUsers : tenant.maxUsers} disabled={!editing} onChange={(event) => setEditForm((form) => ({ ...form, maxUsers: Number(event.target.value) }))} /></div>
                         <div><label htmlFor="tenant-max-facilities" className="label">{t('admin.tenants.maxFacilities')}</label><input id="tenant-max-facilities" type="number" min={1} className="input mt-2" value={editing ? editForm.maxFacilities : tenant.maxFacilities} disabled={!editing} onChange={(event) => setEditForm((form) => ({ ...form, maxFacilities: Number(event.target.value) }))} /></div>
                         <div className="sm:col-span-2"><label htmlFor="tenant-billing-email" className="label">{t('admin.tenants.billingEmail')}</label><input id="tenant-billing-email" type="email" className="input mt-2" value={editing ? editForm.billingEmail : tenant.billingEmail || t('common.unknownUser')} disabled={!editing} onChange={(event) => setEditForm((form) => ({ ...form, billingEmail: event.target.value }))} /></div>

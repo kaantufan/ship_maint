@@ -10,7 +10,7 @@ interface TrialBannerProps {
     status?: string;
 }
 
-export default function TrialBanner({ trialEndsAt, status }: TrialBannerProps) {
+export default function TrialBanner({ trialEndsAt, plan, status }: TrialBannerProps) {
     const { t } = useTranslation();
     const [dismissed, setDismissed] = useState(false);
     const [daysLeft, setDaysLeft] = useState<number | null>(null);
@@ -27,6 +27,9 @@ export default function TrialBanner({ trialEndsAt, status }: TrialBannerProps) {
         const diff = Math.ceil((end - now) / (1000 * 60 * 60 * 24));
         setDaysLeft(diff);
     }, [trialEndsAt, status]);
+
+    // The Free plan has no trial clock, whatever the company status says.
+    if (plan === 'free') return null;
 
     // Don't show if not trial. `daysLeft === 0` is the final day of the
     // evaluation, not an absent value, so it must stay visible.

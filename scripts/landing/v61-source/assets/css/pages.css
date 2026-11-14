@@ -130,7 +130,7 @@
 .pricing-table__plan { width:20.5%; height:208px; position:relative; overflow:hidden; background:rgba(251,248,241,.84); }
 .pricing-table__plan::after { content:""; position:absolute; inset:auto -28% -48% 18%; height:95px; border-radius:58% 42% 35% 65% / 48% 58% 42% 52%; background:var(--accent-soft); opacity:0; transform:scale(.72) rotate(-6deg); transition:opacity .45s var(--ease), transform .7s var(--ease), border-radius .7s var(--ease); }
 .pricing-table__plan:hover::after { opacity:1; transform:scale(1.15) rotate(5deg); border-radius:34% 66% 61% 39% / 62% 36% 64% 38%; }
-.pricing-table__plan--evaluation { box-shadow:inset 0 3px 0 var(--teal); }
+.pricing-table__plan--free { box-shadow:inset 0 3px 0 var(--teal); }
 .pricing-table__plan--complete { box-shadow:inset 0 3px 0 var(--accent); background:rgba(253,247,234,.93); }
 .pricing-table__plan--complete::before { content:""; position:absolute; z-index:0; width:112px; aspect-ratio:1.25; inset:-18px -16px auto auto; border-radius:42% 58% 64% 36% / 45% 38% 62% 55%; background:rgba(217,138,43,.13); animation:pricing-morph 9s var(--ease-in-out, ease-in-out) infinite alternate; }
 .pricing-table__eyebrow, .pricing-table__term { display:block; font-family:var(--mono); font-size:9.5px; letter-spacing:.14em; text-transform:uppercase; color:var(--ink-45); }

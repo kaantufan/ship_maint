@@ -18,6 +18,8 @@ export function availableUpgradeOffers(planCode: string): readonly CommercialOff
     const currentIndex = OFFER_INDEX.get(planCode as InternalPlanCode) ?? -1;
     return COMMERCIAL_OFFERS.filter((offer, index) => (
         offer.id !== 'evaluation'
+        // `free` is the entry plan, never an upgrade target (an unknown code has currentIndex -1).
+        && offer.id !== 'free'
         && index > currentIndex
     ));
 }
@@ -29,4 +31,24 @@ export function totalOperationalUsers(offer: CommercialOffer): number | 'contrac
 
 export function planNameKeyForOffer(offerId: CommercialOfferId): string {
     return `subscription.plan.${offerId}`;
+}
+
+/** Every plan code the admin API accepts, in catalog order. */
+export const ADMIN_PLAN_CODES: readonly InternalPlanCode[] = COMMERCIAL_OFFERS.map((offer) => offer.internalPlanCode);
+
+/** Admin label for a stored plan code; the legacy `professional` alias and unknown codes stay readable. */
+export function adminPlanLabel(plan: string, t: (key: string) => string): string {
+    const code = plan === 'professional' ? 'pro' : plan;
+    return (ADMIN_PLAN_CODES as readonly string[]).includes(code) ? t(`admin.plans.${code}`) : plan;
+}
+
+/** Limits of the permanent Free plan, read from the commercial catalog. */
+export function freePlanLimits() {
+    const entitlements = COMMERCIAL_OFFERS.find((offer) => offer.id === 'free')?.entitlements;
+    return {
+        users: entitlements?.operationalUsersPerActiveFacility ?? 3,
+        facilities: entitlements?.activeFacilities ?? 1,
+        storageMiB: entitlements?.protectedStorageMiB ?? 250,
+        aiAssists: entitlements?.aiAssistsPerRollingMonth ?? 25,
+    };
 }

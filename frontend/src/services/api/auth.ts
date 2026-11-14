@@ -67,6 +67,14 @@ export interface RegistrationResponse {
     message?: string;
 }
 
+export type RegistrationMode = 'disabled' | 'evaluation' | 'open';
+
+/** `GET /register/config`: which sign-up copy the page shows; the server picks the plan. */
+export interface RegistrationConfig {
+    mode: RegistrationMode;
+    plan: 'free' | 'evaluation' | null;
+}
+
 export interface ResendVerificationRequest {
     email: string;
     subdomain: string;
@@ -90,6 +98,8 @@ export interface VerifyEmailResponse {
     expiresIn?: number;
     active?: boolean;
     status?: 'PENDING_ADMIN_APPROVAL';
+    /** `ACTIVE` or `PENDING_ADMIN_APPROVAL` for self-registered owners; unknown values fall back to the legacy fields. */
+    registrationOutcome?: string;
 }
 
 export interface SetPasswordResponse {
@@ -116,6 +126,10 @@ export const authAPI = {
     register: async (payload: RegistrationRequest): Promise<RegistrationResponse> => {
         const { data } = await api.post<RegistrationResponse>('/register', payload, { skipOnlineGuard: true });
         return data;
+    },
+    registerConfig: async (): Promise<RegistrationConfig> => {
+        const { data } = await api.get<{ success: true; data: RegistrationConfig }>('/register/config');
+        return data.data;
     },
     resendVerification: async (payload: ResendVerificationRequest): Promise<ResendVerificationResponse> => {
         const { data } = await api.post<ResendVerificationResponse>('/register/resend-verification', payload, { skipOnlineGuard: true });

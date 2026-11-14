@@ -2184,7 +2184,25 @@
     "feature3": "Controle de certificados e vistorias",
     "feature4": "Visão geral da saúde da frota",
     "feature5": "Gestão de estoque",
-    "feature6": "Relatórios avançados"
+    "feature6": "Relatórios avançados",
+    "openTitle": "Crie seu espaço de trabalho gratuito",
+    "openSummary": "Plano gratuito: sem cartão e sem limite de tempo. Até {{users}} usuários, {{facilities}} embarcação ou instalação, {{storageMiB}} MiB de armazenamento e {{aiAssists}} assistências de IA por mês. Verifique seu e-mail e seu espaço de trabalho fica pronto na hora.",
+    "openFormLabel": "Cadastro no plano gratuito",
+    "openCreateAccount": "Criar espaço de trabalho gratuito",
+    "unavailableTitle": "O cadastro não está aberto",
+    "subdomainRejected": "Este código de espaço de trabalho não está disponível. Escolha outro.",
+    "legalOutdated": "Os Termos ou o Aviso de Privacidade mudaram. Recarregue a página e aceite-os novamente.",
+    "rateLimited": "Muitas tentativas. Aguarde alguns minutos e tente novamente.",
+    "temporarilyLimited": "O cadastro está temporariamente limitado. Tente novamente mais tarde.",
+    "emailUndeliverable": {
+      "INVALID_SYNTAX": "Este endereço de e-mail não é válido. Verifique se há erros de digitação.",
+      "DISPOSABLE_DOMAIN": "Provedores de e-mail temporário não são aceitos. Use seu endereço de e-mail corporativo.",
+      "DOMAIN_NOT_FOUND": "Este domínio de e-mail não existe. Verifique se há erro de digitação no endereço.",
+      "DOMAIN_NO_MAIL": "Este domínio não pode receber e-mails. Verifique o endereço ou use outro.",
+      "MAILBOX_NOT_FOUND": "Esta caixa de correio não existe no provedor. Verifique se há erro de digitação no endereço.",
+      "PREVIOUSLY_BOUNCED": "Um e-mail enviado para este endereço já foi rejeitado. Use outro endereço.",
+      "generic": "Este endereço de e-mail não pode receber mensagens. Verifique-o e tente novamente."
+    }
   },
   "roles": {
     "REQUESTER": "Solicitante",
@@ -3207,7 +3225,10 @@
     "plans": {
       "basic": "Básico",
       "pro": "Pro",
-      "enterprise": "Empresarial"
+      "enterprise": "Empresarial",
+      "free": "Gratuito",
+      "evaluation": "Avaliação gratuita",
+      "team": "Team"
     },
     "dashboard": {
       "userModal": {
@@ -3515,7 +3536,12 @@
     "resendAction": "Enviar novo link",
     "resendSending": "Enviando...",
     "resendQueued": "Se houver um cadastro pendente correspondente, um novo e-mail de verificação foi colocado na fila. Verifique sua caixa de entrada e depois o spam.",
-    "resendFailed": "Não foi possível enviar a solicitação. Tente novamente."
+    "resendFailed": "Não foi possível enviar a solicitação. Tente novamente.",
+    "readyTitle": "Seu espaço de trabalho está pronto",
+    "readyBody": "Seu e-mail foi verificado e seu espaço de trabalho está ativo. Entre para começar.",
+    "readyAction": "Entrar",
+    "linkUsedOrExpiredTitle": "Link já utilizado ou expirado",
+    "linkUsedOrExpiredBody": "Este link já foi utilizado ou expirou. Tente entrar ou solicite um novo link abaixo."
   },
   "subscription": {
     "title": "Assinatura",
@@ -3546,7 +3572,8 @@
       "core": "Core",
       "complete": "Complete",
       "fleet": "Enterprise",
-      "unknown": "Plano personalizado"
+      "unknown": "Plano personalizado",
+      "free": "Gratuito"
     },
     "manage": {
       "title": "Gerenciar assinatura",
@@ -3590,7 +3617,12 @@
       "PAST_DUE": "O acesso pode estar restrito. Entre em contato com o suporte Neryth.",
       "SUSPENDED": "A assinatura está suspensa. Fale com o suporte antes de continuar.",
       "EXPIRED": "A avaliação terminou. Fale com vendas para continuar o acesso."
-    }
+    },
+    "accessPeriod": "Período de acesso",
+    "noTimeLimit": "Sem limite de tempo",
+    "freeMoreSeats": "O plano gratuito tem um número fixo de usuários e instalações. Para ter mais, entre em contato com o suporte da Neryth; um administrador pode mover seu espaço de trabalho para um plano maior.",
+    "freeMoreSeatsSubject": "Mais usuários ou instalações no meu plano gratuito",
+    "freeContact": "Falar com o suporte"
   },
   "shiftHandover": {
     "eyebrow": "Operações",
