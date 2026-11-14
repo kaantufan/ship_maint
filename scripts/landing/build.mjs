@@ -11,6 +11,7 @@ import { LEGAL_DOCUMENTS, PUBLIC_CLAIMS } from './content/claims.mjs';
 import { checkRelease } from './release-check.mjs';
 import { APPROVED_V61_IMAGES, FOUNDING_TEAM, GATEWAY_ROUTES, LEGACY_REDIRECTS, PAGE_LASTMOD, ROUTES, SALES_EMAIL, SITE_ORIGIN, V61_PAGES } from './config.mjs';
 import { validateLandingContract } from './contract.mjs';
+import { applyMobileApp, assertMobilePage } from './mobile-app.mjs';
 import { escapeHtml } from './escape-html.mjs';
 import { renderCompatibilityRedirect, renderLocaleGateway } from './templates/gateway.mjs';
 import { renderLegalPage } from './templates/legal.mjs';
@@ -318,6 +319,7 @@ const legacyPageRoutes = Object.freeze({
   'kaynaklar.html': 'resources',
   'hakkimizda.html': 'about',
   'iletisim.html': 'contact',
+  'mobil.html': 'mobile',
 });
 
 function routePath(routeId, locale) {
@@ -402,6 +404,7 @@ function adaptV61Body(source, { assetMap, locale, routeId }) {
   if (/\.\/assets\//.test(body) || /\.\/[a-z-]+\.html/.test(body)) throw new Error('Unresolved V6.1 page reference');
   if (routeId === 'pricing') body = applyCommercialCatalog(body);
   if (routeId === 'about') body = applyFoundingTeam(body);
+  if (routeId === 'mobile') body = applyMobileApp(body, locale);
   return body;
 }
 
@@ -409,7 +412,7 @@ async function renderRoute({ locale, routeId, assetMap }) {
   const page = V61_PAGES[routeId];
   if (!page) throw new Error(`Missing V6.1 page definition: ${routeId}`);
   const source = await readFile(path.join(v61SourceDir, page.source), 'utf8');
-  return renderV61Layout({
+  const html = renderV61Layout({
     locale,
     routeId,
     metadata: page.metadata[locale],
@@ -418,6 +421,8 @@ async function renderRoute({ locale, routeId, assetMap }) {
     styles: page.styles,
     scripts: page.scripts,
   });
+  if (routeId === 'mobile') assertMobilePage(html, locale);
+  return html;
 }
 
 async function renderLegalRoute({ locale, route, document, claims, assetMap }) {

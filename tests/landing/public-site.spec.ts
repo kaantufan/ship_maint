@@ -1,8 +1,8 @@
 import { expect, test } from '@playwright/test';
 
 const PUBLIC_ROUTES = [
-  '/tr/', '/tr/urun/', '/tr/cozumler/', '/tr/fiyatlandirma/', '/tr/kaynaklar/', '/tr/hakkimizda/', '/tr/iletisim/',
-  '/en/', '/en/product/', '/en/solutions/', '/en/pricing/', '/en/resources/', '/en/about/', '/en/contact/',
+  '/tr/', '/tr/urun/', '/tr/cozumler/', '/tr/fiyatlandirma/', '/tr/kaynaklar/', '/tr/hakkimizda/', '/tr/iletisim/', '/tr/mobil/',
+  '/en/', '/en/product/', '/en/solutions/', '/en/pricing/', '/en/resources/', '/en/about/', '/en/contact/', '/en/mobile/',
 ] as const;
 
 const LEGACY_REDIRECTS = [
@@ -20,7 +20,7 @@ const LEGAL_ROUTES = [
 
 const CANONICAL_ROUTES = [...PUBLIC_ROUTES, ...LEGAL_ROUTES] as const;
 
-test('all 14 canonical routes render one H1 without overflow, browser errors, or external requests', async ({ page }) => {
+test('all 16 canonical routes render one H1 without overflow, browser errors, or external requests', async ({ page }) => {
   const failures: string[] = [];
   const external: string[] = [];
   page.on('console', (message) => {
@@ -193,6 +193,33 @@ test('contact is mailto-only, URL-safe, and uses the central mailbox', async ({ 
   }
 });
 
+test('mobile pages offer the Android pilot build from the data object and TestFlight by invitation', async ({ page, request }) => {
+  const apk = '/downloads/android/neryth-cmms-1.0.0-1.apk';
+  const sha256 = '92d5c78a7873b41bd5faa7c9161ab9daaa807630cb45a858220aa13e039ca0ae';
+  for (const [route, size, notAvailable] of [
+    ['/tr/mobil/', '124,3 MB', 'anlık bildirim (push) henüz yok'],
+    ['/en/mobile/', '124.3 MB', 'Push notifications are not available'],
+  ] as const) {
+    await page.goto(route);
+    const links = page.locator(`main a[href="${apk}"]`);
+    await expect(links).toHaveCount(2);
+    await expect(links.first()).toBeVisible();
+    await expect(page.locator('code.app-hash')).toHaveText(sha256);
+    await expect(page.locator('main')).toContainText(size);
+    await expect(page.locator('main')).toContainText(notAvailable);
+    await expect(page.locator('main')).toContainText('TestFlight');
+    await expect(page.locator('main ol.app-steps > li')).toHaveCount(4);
+    await expect(page.locator('main a[href^="mailto:support.neryth@gmail.com?subject="]')).toHaveCount(1);
+    await expect(page.locator(`footer .foot-col a[href="${route}"]`)).toHaveCount(1);
+    // The APK is published by hand on the host, so the local preview has no such file.
+    expect((await request.get(apk)).status()).toBe(404);
+  }
+  for (const route of ['/tr/urun/', '/en/product/']) {
+    await page.goto(route);
+    await expect(page.locator('main a[href="/tr/mobil/"], main a[href="/en/mobile/"]')).toHaveCount(1);
+  }
+});
+
 test('legacy routes remain noindex while legal routes and sitemap are public', async ({ request }) => {
   for (const [from, to] of LEGACY_REDIRECTS) {
     const html = await (await request.get(from)).text();
@@ -203,7 +230,7 @@ test('legacy routes remain noindex while legal routes and sitemap are public', a
     expect((await request.get(route)).status()).toBe(200);
   }
   const sitemap = await (await request.get('/sitemap.xml')).text();
-  expect((sitemap.match(/<loc>/g) ?? []).length).toBe(26);
+  expect((sitemap.match(/<loc>/g) ?? []).length).toBe(28);
 });
 
 test('gateways ignore untrusted input and retain fixed links without JavaScript', async ({ browser, request }) => {

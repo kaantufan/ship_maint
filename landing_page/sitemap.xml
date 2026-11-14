@@ -99,6 +99,20 @@
       <xhtml:link rel="alternate" hreflang="x-default" href="https://neryth.com/en/contact/"/>
     </url>
     <url>
+      <loc>https://neryth.com/tr/mobil/</loc>
+      <lastmod>2026-11-14</lastmod>
+      <xhtml:link rel="alternate" hreflang="tr" href="https://neryth.com/tr/mobil/"/>
+      <xhtml:link rel="alternate" hreflang="en" href="https://neryth.com/en/mobile/"/>
+      <xhtml:link rel="alternate" hreflang="x-default" href="https://neryth.com/en/mobile/"/>
+    </url>
+    <url>
+      <loc>https://neryth.com/en/mobile/</loc>
+      <lastmod>2026-11-14</lastmod>
+      <xhtml:link rel="alternate" hreflang="tr" href="https://neryth.com/tr/mobil/"/>
+      <xhtml:link rel="alternate" hreflang="en" href="https://neryth.com/en/mobile/"/>
+      <xhtml:link rel="alternate" hreflang="x-default" href="https://neryth.com/en/mobile/"/>
+    </url>
+    <url>
       <loc>https://neryth.com/tr/gizlilik/</loc>
       <lastmod>2026-08-24</lastmod>
       <xhtml:link rel="alternate" hreflang="tr" href="https://neryth.com/tr/gizlilik/"/>

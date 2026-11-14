@@ -27,6 +27,7 @@ export const ROUTES = Object.freeze([
   Object.freeze({ id: 'resources', tr: '/tr/kaynaklar/', en: '/en/resources/' }),
   Object.freeze({ id: 'about', tr: '/tr/hakkimizda/', en: '/en/about/' }),
   Object.freeze({ id: 'contact', tr: '/tr/iletisim/', en: '/en/contact/' }),
+  Object.freeze({ id: 'mobile', tr: '/tr/mobil/', en: '/en/mobile/' }),
 ]);
 
 export const GATEWAY_ROUTES = Object.freeze([
@@ -112,6 +113,12 @@ export const V61_PAGES = Object.freeze({
     descriptionTr: 'Filonuzu ve mevcut bakım sürecinizi anlatın. Size uygun olana göre bir tanıtım görüşmesi ya da Free paketle başlama önerisiyle dönelim.',
     descriptionEn: 'Tell us about your fleet and current maintenance process. We reply with a walkthrough or a suggestion to start on the Free plan, whichever fits.',
   }),
+  mobile: page({
+    source: 'pages/mobile.html', styles: ['css/v6.css', 'css/pages.css', 'css/motion.css'],
+    titleTr: 'Mobil uygulama | Android ve iPhone | Neryth', titleEn: 'Mobile app | Android and iPhone | Neryth',
+    descriptionTr: 'Gemideki ekip için Neryth mobil uygulaması. Android pilot sürümünü doğrudan indirin; iPhone ve iPad için Apple TestFlight davetini isteyin.',
+    descriptionEn: 'The Neryth mobile app for the crew on board. Download the Android pilot build directly, or ask for an Apple TestFlight invitation for iPhone and iPad.',
+  }),
 });
 
 // Sitemap lastmod for the commercial pages: the date each page's public content
@@ -126,6 +133,24 @@ export const PAGE_LASTMOD = Object.freeze({
   resources: '2026-11-14',
   about: '2026-11-14',
   contact: '2026-11-14',
+  mobile: '2026-11-14',
+});
+
+// The one place that describes the downloadable Android pilot build. The mobile
+// pages, their download link and the SEO allow-list are all derived from it, and
+// the build fails when a rendered page disagrees. For a new build: copy the APK
+// to the host (docs/audit/_raw/mobile-download-deploy.md), then change the
+// fileName, version, build, sizeBytes and sha256 here and rebuild the landing.
+// The APK itself is never part of landing_page/ or the image.
+export const MOBILE_APP = Object.freeze({
+  android: Object.freeze({
+    fileName: 'neryth-cmms-1.0.0-1.apk',
+    version: '1.0.0',
+    build: 1,
+    sizeBytes: 124264271,
+    sha256: '92d5c78a7873b41bd5faa7c9161ab9daaa807630cb45a858220aa13e039ca0ae',
+    minAndroid: 10,
+  }),
 });
 
 // English fragment ids for the Turkish sector anchors (SEO-21). Turkish pages keep the Turkish ids.

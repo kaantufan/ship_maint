@@ -404,6 +404,8 @@ services:
     volumes:
       - caddy_data:/data
       - caddy_config:/config
+      # Pilot APK, published by hand on the host and never part of the image.
+      - ./downloads:/srv/downloads:ro
     networks:
       - internal
 

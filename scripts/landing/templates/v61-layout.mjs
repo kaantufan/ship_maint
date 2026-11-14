@@ -75,6 +75,7 @@ const PAGE_LABELS = Object.freeze({
   resources: ['Kaynaklar', 'Resources'],
   about: ['Hakkımızda', 'About'],
   contact: ['İletişim', 'Contact'],
+  mobile: ['Mobil uygulama', 'Mobile app'],
   ...LEGAL_LABELS,
 });
 
@@ -179,6 +180,7 @@ function renderFooter({ locale, routeId }) {
   const solutions = href('solutions', locale);
   const pricing = href('pricing', locale);
   const contact = href('contact', locale);
+  const mobile = href('mobile', locale);
   const legalLinks = LEGAL_ROUTE_DEFINITIONS.map((definition) => {
     const [tr, en] = LEGAL_LABELS[definition.id];
     return `<li><a href="${href(definition.id, locale)}"${currentAttribute(routeId, definition.id)}>${bilingual(tr, en)}</a></li>`;
@@ -200,6 +202,7 @@ function renderFooter({ locale, routeId }) {
         <li><a href="${product}">${bilingual('Ürün', 'Product')}</a></li>
         <li><a href="${solutions}">${bilingual('Çözümler', 'Solutions')}</a></li>
         <li><a href="${pricing}">${bilingual('Fiyatlandırma', 'Pricing')}</a></li>
+        <li><a href="${mobile}"${currentAttribute(routeId, 'mobile')}>${bilingual('Mobil uygulama', 'Mobile app')}</a></li>
         <li><a href="${contact}">${bilingual('İletişim', 'Contact')}</a></li>
       </ul></div>
       <div class="foot-col"><h5>${bilingual('Politikalar', 'Policies')}</h5><ul>${legalLinks}</ul></div>

@@ -7,6 +7,7 @@ import test from 'node:test';
 import { buildLanding, outputPathForUrl } from './build.mjs';
 import { LEGAL_ROUTE_DEFINITIONS } from './content/claims.mjs';
 import { ROUTES } from './config.mjs';
+import { androidHref } from './mobile-app.mjs';
 import { COMMERCIAL_OFFERS } from '../../shared/commercial/catalog.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -18,7 +19,7 @@ test('route output paths reject traversal, queries, and non-root-relative URLs',
   }
 });
 
-test('build emits exactly seven bilingual commercial pairs with static localized chrome', async () => {
+test('build emits exactly eight bilingual commercial pairs with static localized chrome', async () => {
   const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-v61-build-'));
   const result = await buildLanding({ outDir, publish: false });
   for (const route of ROUTES) {
@@ -71,7 +72,7 @@ test('build emits noindex gateways, redirects, and six bilingual legal routes', 
   assert.match(enTerms, /vessel, facility, factory, energy site, construction site/);
   assert.doesNotMatch(`${trTerms}\n${enTerms}`, /aktif gemi|active vessel|Core, Complete (?:ve|and) Fleet/i);
   const sitemap = await readFile(path.join(outDir, 'sitemap.xml'), 'utf8');
-  assert.equal((sitemap.match(/<url>/g) ?? []).length, 26);
+  assert.equal((sitemap.match(/<url>/g) ?? []).length, 28);
   assert.doesNotMatch(sitemap, /landing\.html|\.html<\/loc>/);
   assert.equal(
     await readFile(path.join(outDir, '.well-known/security.txt'), 'utf8'),
@@ -83,7 +84,7 @@ test('every canonical page identifies both founders while preserving one legal o
   const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-founders-'));
   const result = await buildLanding({ outDir, publish: false });
   const canonicalHtml = result.files.filter((file) => /^(?:tr|en)\/.+index\.html$|^(?:tr|en)\/index\.html$/.test(file));
-  assert.equal(canonicalHtml.length, 26);
+  assert.equal(canonicalHtml.length, 28);
   for (const file of canonicalHtml) {
     const html = await readFile(path.join(outDir, file), 'utf8');
     assert.match(html, /data-founding-team/);
@@ -145,6 +146,8 @@ test('every generated root-relative anchor resolves to a declared output', async
       const href = match[1];
       if (!href.startsWith('/') || href.startsWith('//')) continue;
       const pathname = new URL(href, 'https://neryth.com').pathname;
+      // The APK is served by Caddy from outside the generated tree: one explicit exemption, nothing broader.
+      if (pathname === androidHref()) continue;
       assert.ok(files.has(outputPathForUrl(pathname)), `${file} -> ${href}`);
     }
   }

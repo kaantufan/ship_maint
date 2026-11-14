@@ -9,8 +9,9 @@ import {
   ROUTES,
   V61_PAGES,
 } from './config.mjs';
+import { validateMobileApp } from './mobile-app.mjs';
 
-const PAGE_IDS = Object.freeze(['home', 'product', 'solutions', 'pricing', 'resources', 'about', 'contact']);
+const PAGE_IDS = Object.freeze(['home', 'product', 'solutions', 'pricing', 'resources', 'about', 'contact', 'mobile']);
 
 function fail(message) {
   throw new Error(`Landing contract invalid: ${message}`);
@@ -51,7 +52,7 @@ export function validateLandingContract(contract = LANDING_CONTRACT) {
   assertExactKeys(contract, ['locales', 'routes', 'gateways', 'redirects', 'availability', 'founders', 'operator', 'pages', 'approvedImages'], 'root');
 
   if (!Array.isArray(contract.locales) || contract.locales.map(({ id }) => id).join(',') !== 'tr,en') fail('locales must be tr,en');
-  if (!Array.isArray(contract.routes) || contract.routes.length !== PAGE_IDS.length) fail('routes must contain seven commercial pairs');
+  if (!Array.isArray(contract.routes) || contract.routes.length !== PAGE_IDS.length) fail('routes must contain eight commercial pairs');
   const routeIds = contract.routes.map(({ id }) => id);
   if (routeIds.some((id, index) => id !== PAGE_IDS[index])) fail('commercial route order is fixed');
   const routePaths = new Set();
@@ -150,5 +151,7 @@ export function validateLandingContract(contract = LANDING_CONTRACT) {
     if (!/^[a-f0-9]{64}$/.test(hash)) fail(`approved image ${file} has an invalid SHA-256`);
   }
 
-  return Object.freeze({ locales: 2, routes: 14, pages: 7, images: 16, founders: 2, availability: contract.availability.stage });
+  validateMobileApp();
+
+  return Object.freeze({ locales: 2, routes: 16, pages: 8, images: 16, founders: 2, availability: contract.availability.stage });
 }

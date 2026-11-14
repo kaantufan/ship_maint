@@ -4,9 +4,13 @@ import { fileURLToPath } from 'node:url';
 import { GATEWAY_ROUTES, PAGE_LASTMOD, ROUTES, SITE_ORIGIN, SOCIAL_IMAGE_ALTS, SOCIAL_IMAGE_SIZE, V61_PAGES } from './config.mjs';
 import { approvedDocuments, approvedLegalRoutes } from './claims-check.mjs';
 import { LEGAL_DOCUMENTS } from './content/claims.mjs';
+import { androidHref, assertMobilePage } from './mobile-app.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const defaultRoot = path.join(repoRoot, 'landing_page');
+// Same-origin files that Caddy serves from outside the generated tree, so they are not
+// routes. Each entry is exact; any other /downloads/ link still fails the local-link check.
+const EXTERNAL_TO_BUILD_PATHS = Object.freeze(new Set([androidHref()]));
 const APPROVED_LEGAL_DOCUMENTS = Object.freeze(approvedDocuments(LEGAL_DOCUMENTS));
 const PUBLIC_ROUTES = Object.freeze([...ROUTES, ...approvedLegalRoutes(APPROVED_LEGAL_DOCUMENTS)]);
 
@@ -118,7 +122,7 @@ async function assertLocalLinks({ rootDir, body, pagePath, routePaths }) {
     const raw = match[1].replaceAll('&amp;', '&');
     if (/^(?:mailto:|tel:)/i.test(raw)) continue;
     const url = new URL(raw, `${SITE_ORIGIN}${pagePath}`);
-    if (url.origin !== SITE_ORIGIN) continue;
+    if (url.origin !== SITE_ORIGIN || EXTERNAL_TO_BUILD_PATHS.has(url.pathname)) continue;
     if (!routePaths.has(url.pathname)) fail(`${pagePath} links to a non-canonical public route: ${url.pathname}`);
     if (!url.hash) continue;
     const target = await readFile(path.join(rootDir, outputPath(url.pathname)), 'utf8');
@@ -174,6 +178,7 @@ export async function checkSeo(rootDir = defaultRoot) {
         if (locale === 'en' && TURKISH_LETTERS.test(decodeHtml(value))) fail(`${pagePath} English page carries Turkish ${attribute} text: ${value}`);
         if (value.includes('||')) fail(`${pagePath} carries an unresolved bilingual attribute`);
       }
+      if (route.id === 'mobile') assertMobilePage(body, locale);
       assertStructuredData(body, { pagePath, route, locale });
       assertImages(body, pagePath);
       if ((body.match(/<h1\b/gi) ?? []).length !== 1) fail(`${pagePath} must contain one H1`);

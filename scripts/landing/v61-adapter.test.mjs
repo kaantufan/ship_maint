@@ -66,10 +66,10 @@ test('public V6.1 photographs are byte-identical hashed copies of the approved o
   }
 });
 
-test('V6.1 page manifest publishes exactly seven bilingual commercial pairs', () => {
+test('V6.1 page manifest publishes exactly eight bilingual commercial pairs', () => {
   assert.deepEqual(Object.keys(V61_PAGES), ROUTES.map((route) => route.id));
-  assert.equal(ROUTES.length, 7);
-  assert.equal(new Set(ROUTES.flatMap((route) => [route.tr, route.en])).size, 14);
+  assert.equal(ROUTES.length, 8);
+  assert.equal(new Set(ROUTES.flatMap((route) => [route.tr, route.en])).size, 16);
 });
 
 test('V6.1 build is deterministic and contains only hashed runtime assets', async () => {
