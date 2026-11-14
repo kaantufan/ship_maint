@@ -23,7 +23,9 @@ Not verified: a sign-up with a real mailbox end to end (needs the owner: passwor
 
 Already in place: correct client IP behind Cloudflare/Caddy; Cloudflare-only gate on apex/www/app/wildcard; DB-backed account lockout; Redis-backed platform-admin limits; Turnstile (fail-closed) on login, sign-up and resend; sign-up ceiling; body/depth limits; AI, upload, QR and download limits; pagination caps; SSRF guard with IP pinning; upload type checks + ClamAV; CSV formula guard; nonce CSP; rotating refresh tokens. Note: `check:raw-sql` checks tenant scope of raw SQL, it is not an injection detector; parameterisation relies on Prisma and review.
 
-## 3. Hardening on branch `hardening/abuse-protection-20261114` (NOT deployed at the time of writing)
+## 3. Hardening (PR #30) — deployed 2026-11-14 16:54–17:03Z as `8a39ec65dbc02bee84240a99b91df8da09b0cc85`
+
+Deploy: one stage, no `.env` change, no migration, exit 0, no rollback; backup `predeploy_20261114_165423` acknowledged by the owner Mac; rollback images `neryth-rollback-*:4233eb21ffbf`. Verified live: health and `register/config` (`open`/`free`); `rl:general` keys present in Redis and no "Rate-limit Redis store unavailable" warning (the shared store is in use); zero error-level backend lines; `/ws` Engine.IO handshake 200 and WebSocket upgrade 101 through Cloudflare; APK 200 with unchanged SHA-256; from a non-Cloudflare peer, both `SNI app + Host app` and `SNI app + foreign Host` straight to the origin are aborted without a response. Not verified live: the 64MB cap with a real upload, a photo upload of 5 files, login lockout behaviour for a shared-IP crew, the foreign-Host path before the change (it was reproduced only in a local container).
 
 | Gap | Change | Effect on real users |
 |---|---|---|
