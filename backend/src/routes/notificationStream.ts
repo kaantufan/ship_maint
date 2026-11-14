@@ -15,6 +15,7 @@ const sseClients = new Map<string, Response[]>();
 
 // Upper bound when the access token carries no readable exp (authenticate already verified it).
 const SSE_MAX_LIFETIME_MS = 15 * 60 * 1000;
+const MAX_STREAMS_PER_USER = 5;
 
 function streamLifetimeMs(req: Request): number {
   const authHeader = req.headers.authorization;
@@ -47,7 +48,10 @@ router.get('/stream', authenticate, (req: Request, res: Response) => {
   if (!sseClients.has(userId)) {
     sseClients.set(userId, []);
   }
-  sseClients.get(userId)!.push(res);
+  const userStreams = sseClients.get(userId)!;
+  // Evict the oldest stream, not the newest: a reload or reconnect leaves half-open streams behind.
+  while (userStreams.length >= MAX_STREAMS_PER_USER) userStreams.shift()!.end();
+  userStreams.push(res);
 
   logger.debug('SSE client connected', { userId, totalClients: sseClients.get(userId)!.length });
 

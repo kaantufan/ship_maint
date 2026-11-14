@@ -5,6 +5,7 @@
 
 import { Router, Request, Response } from 'express';
 import rateLimit from 'express-rate-limit';
+import { createRateLimitStore } from '../middleware/redisRateLimitStore';
 import { query, param, validationResult } from 'express-validator';
 import { prisma } from '../config/database';
 import logger from '../config/logger';
@@ -31,6 +32,7 @@ const router = Router();
 const analyticsRateLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
     max: 60,
+    store: createRateLimitStore('admin-analytics'),
     message: { error: { code: 'RATE_LIMIT_EXCEEDED', message: 'Too many analytics requests, please slow down' } },
     standardHeaders: true,
     legacyHeaders: false,

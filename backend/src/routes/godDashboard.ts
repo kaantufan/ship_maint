@@ -1,6 +1,7 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { query, param, body, validationResult } from 'express-validator';
 import rateLimit from 'express-rate-limit';
+import { createRateLimitStore } from '../middleware/redisRateLimitStore';
 import { prisma } from '../config/database';
 import logger from '../config/logger';
 import { requireAuditedAdminStepUp } from '../middleware/adminAuthorization';
@@ -14,6 +15,7 @@ const router = Router();
 const godRateLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
     max: process.env.NODE_ENV === 'production' ? 30 : 300,
+    store: createRateLimitStore('god-dashboard'),
     message: { success: false, error: 'Too many god dashboard requests, slow down' },
     standardHeaders: true,
     legacyHeaders: false,

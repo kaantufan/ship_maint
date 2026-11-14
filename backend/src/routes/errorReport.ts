@@ -13,6 +13,7 @@
  */
 import { NextFunction, Request, Response, Router } from 'express';
 import rateLimit from 'express-rate-limit';
+import { createRateLimitStore } from '../middleware/redisRateLimitStore';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../config/database';
 import logger from '../config/logger';
@@ -153,6 +154,7 @@ export function createErrorReportRouter(options: ErrorReportRouterOptions = {}):
     const perIpLimiter = rateLimit({
         windowMs,
         max: options.perIpLimit ?? ERROR_REPORT_PER_IP_LIMIT,
+        store: createRateLimitStore('error-report-ip'),
         standardHeaders: true,
         legacyHeaders: false,
         message: errorEnvelope('RATE_LIMIT_EXCEEDED', 'Too many error reports. Please try again later.'),
@@ -167,6 +169,7 @@ export function createErrorReportRouter(options: ErrorReportRouterOptions = {}):
         standardHeaders: false,
         legacyHeaders: false,
         keyGenerator: () => 'error-report:global',
+        store: createRateLimitStore('error-report-global'),
         message: errorEnvelope('RATE_LIMIT_EXCEEDED', 'Error reporting is temporarily throttled.'),
     });
 

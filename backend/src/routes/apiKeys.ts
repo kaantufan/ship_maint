@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import rateLimit from 'express-rate-limit';
+import { createRateLimitStore } from '../middleware/redisRateLimitStore';
 import { validationResult } from 'express-validator';
 import type { ApiKey } from '@prisma/client';
 import { getTenantPrisma, type TenantPrismaClient } from '../config/tenantPrisma';
@@ -20,6 +21,7 @@ type PublicApiKeyRecord = Pick<ApiKey, 'permissions'>;
 const apiKeyLimiter = rateLimit({
   windowMs: 60 * 60 * 1000,
   max: 5,
+  store: createRateLimitStore('api-keys'),
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: { code: 'RATE_LIMIT_EXCEEDED', message: 'Too many API key operations. Please try again later.' } },

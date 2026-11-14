@@ -12,6 +12,7 @@
 import { Router, Request, Response } from 'express';
 import crypto from 'crypto';
 import rateLimit from 'express-rate-limit';
+import { createRateLimitStore } from '../middleware/redisRateLimitStore';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { authenticate } from '../middleware/auth';
 import { requireRole } from '../middleware/requireRole';
@@ -34,6 +35,7 @@ const webhookReceiveLimiter = rateLimit({
     standardHeaders: true,
     legacyHeaders: false,
     validate: false,
+    store: createRateLimitStore('integration-webhook'),
     message: { success: false, error: 'Too many webhook requests. Please slow down.' }
 });
 

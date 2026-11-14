@@ -38,6 +38,7 @@ import {
 import { buildErrorResponse } from '../utils/errors';
 import { parseOrganizationCode } from '../utils/organizationCode';
 import { canonicalizeEmail } from '../utils/emailCanonicalization';
+import { FORGOT_PASSWORD_GENERIC_MESSAGE } from '../middleware/rateLimitHelpers';
 import { checkEmailDeliverability } from '../utils/emailDeliverability';
 import { workspaceLoginService } from '../services/workspaceLoginService';
 import {
@@ -1781,7 +1782,7 @@ router.post('/forgot-password',
         .customSanitizer((value) => canonicalizeEmail(value) ?? value),
     body('organization').optional().isString(),
     async (req: Request, res: Response) => {
-        const successMsg = 'If an account exists with this email, a password reset email has been queued.';
+        const successMsg = FORGOT_PASSWORD_GENERIC_MESSAGE;
         const startedAt = Date.now();
         const TARGET_MS = 800;
         const finalize = async () => {

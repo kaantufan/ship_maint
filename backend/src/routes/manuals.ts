@@ -4,6 +4,7 @@ import { authenticate, requireRole, checkFacilityAccess, hasPermission } from '.
 import { DocumentCategory, DocumentRagStatus, Prisma } from '@prisma/client';
 import multer from 'multer';
 import rateLimit from 'express-rate-limit';
+import { createRateLimitStore } from '../middleware/redisRateLimitStore';
 import path from 'path';
 import logger from '../config/logger';
 import { getStorageService, StorageObjectTooLargeError } from '../services/storageService';
@@ -88,6 +89,7 @@ const manualUploadLimiter = rateLimit({
     // Authentication runs before this limiter, so quota uploads per actor
     // instead of letting users behind one NAT consume each other's allowance.
     keyGenerator: (req) => req.user!.id,
+    store: createRateLimitStore('manual-upload'),
     standardHeaders: true,
     legacyHeaders: false,
     message: {

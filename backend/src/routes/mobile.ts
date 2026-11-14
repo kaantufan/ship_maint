@@ -1,5 +1,6 @@
 import { NextFunction, Request, Response, Router } from 'express';
 import rateLimit from 'express-rate-limit';
+import { createRateLimitStore } from '../middleware/redisRateLimitStore';
 import {
     MOBILE_CURRENT_CONTRACT_VERSION,
     MOBILE_MINIMUM_CONTRACT_VERSION,
@@ -163,18 +164,19 @@ function requiredAttachmentProtocolVersion(req: Request): number {
     return version;
 }
 
-export function createMobilePublicLimiter(max: number) {
+export function createMobilePublicLimiter(max: number, name = 'mobile-public') {
     return rateLimit({
         windowMs: 15 * 60 * 1_000, max, standardHeaders: true, legacyHeaders: false, validate: false,
+        store: createRateLimitStore(name),
         handler: (_req, res) => res.status(429).json(mobileErrorBody('MOBILE_AUTH_RATE_LIMITED', 'Mobile authentication is temporarily unavailable')),
     });
 }
 
-export const mobileWorkspaceLimiter = createMobilePublicLimiter(20);
-export const mobileChallengeLimiter = createMobilePublicLimiter(20);
+export const mobileWorkspaceLimiter = createMobilePublicLimiter(20, 'mobile-workspace');
+export const mobileChallengeLimiter = createMobilePublicLimiter(20, 'mobile-challenge');
 export const mobileLoginLimiterPolicy = resolveMobileAuthLimiterPolicy(createDisposableMobileE2eAttestation());
-export const mobileLoginLimiter = createMobilePublicLimiter(mobileLoginLimiterPolicy.loginMax);
-export const mobileRefreshLimiter = createMobilePublicLimiter(20);
+export const mobileLoginLimiter = createMobilePublicLimiter(mobileLoginLimiterPolicy.loginMax, 'mobile-login');
+export const mobileRefreshLimiter = createMobilePublicLimiter(20, 'mobile-refresh');
 
 function route(handler: (req: Request, res: Response) => Promise<void>) {
     return async (req: Request, res: Response, _next: NextFunction): Promise<void> => {

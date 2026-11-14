@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import rateLimit from 'express-rate-limit';
+import { createRateLimitStore } from '../middleware/redisRateLimitStore';
 import { getTenantPrisma, type TenantPrismaClient } from '../config/tenantPrisma';
 import { authenticate } from '../middleware';
 import { generateQRPng, generateQRSvg, batchGenerateQR, QREntityType, buildScanUrl } from '../services/qrCodeService';
@@ -13,6 +14,7 @@ const router = Router();
 const qrRateLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
     max: 50,
+    store: createRateLimitStore('qr'),
     standardHeaders: true,
     legacyHeaders: false,
     message: { error: { code: 'RATE_LIMIT_EXCEEDED', message: 'Too many QR requests. Please try again later.' } }});
@@ -21,6 +23,7 @@ const qrRateLimiter = rateLimit({
 const qrBatchLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
     max: 5,
+    store: createRateLimitStore('qr-batch'),
     standardHeaders: true,
     legacyHeaders: false,
     message: { error: { code: 'RATE_LIMIT_EXCEEDED', message: 'Too many batch QR requests. Please try again later.' } }});

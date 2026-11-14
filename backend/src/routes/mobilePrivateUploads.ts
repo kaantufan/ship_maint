@@ -1,5 +1,6 @@
 import express, { type Express, type Request, type Response, type NextFunction } from 'express';
 import rateLimit from 'express-rate-limit';
+import { createRateLimitStore } from '../middleware/redisRateLimitStore';
 import { createMobileAttachmentRuntime, type MobileAttachmentRuntime } from '../services/mobileAttachmentRuntime';
 
 const MAX_PART_BYTES = 5 * 1024 * 1024;
@@ -15,6 +16,7 @@ export function mountMobilePrivateUploads(
     const raw = express.raw({ type: () => true, limit: MAX_PART_BYTES, inflate: false });
     const limiter = rateLimit({
         windowMs: 60_000, limit: 120, standardHeaders: true, legacyHeaders: false,
+        store: createRateLimitStore('mobile-private-upload'),
         handler: (_req, res) => reject(res, 429, 'MOBILE_UPLOAD_RATE_LIMITED'),
     });
     app.use('/mobile-private', (req: Request, res: Response, next: NextFunction) => {

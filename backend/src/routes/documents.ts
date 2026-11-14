@@ -2,6 +2,7 @@ import { NextFunction, Router, Request, Response } from 'express';
 import multer from 'multer';
 import { extname } from 'path';
 import rateLimit from 'express-rate-limit';
+import { createRateLimitStore } from '../middleware/redisRateLimitStore';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { authenticate, requireRole, hasPermission } from '../middleware';
 import { MaintenanceStatus, Prisma, UserRole } from '@prisma/client';
@@ -143,6 +144,7 @@ const uploadLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
     max: 10,
     keyGenerator: (req) => req.user!.id,
+    store: createRateLimitStore('document-upload'),
     standardHeaders: true,
     legacyHeaders: false,
     message: { error: { code: 'RATE_LIMIT_EXCEEDED', message: 'Too many upload requests. Please try again later.' } }});

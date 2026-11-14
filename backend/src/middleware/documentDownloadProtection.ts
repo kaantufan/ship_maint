@@ -1,4 +1,5 @@
 import rateLimit from 'express-rate-limit';
+import { createRateLimitStore } from './redisRateLimitStore';
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import logger from '../config/logger';
 
@@ -89,6 +90,7 @@ export function createDocumentDownloadRateLimiter(
         windowMs: DOCUMENT_DOWNLOAD_WINDOW_MS,
         max,
         keyGenerator: documentDownloadRateLimitKey,
+        store: createRateLimitStore('document-download'),
         standardHeaders: true,
         legacyHeaders: false,
         validate: false,

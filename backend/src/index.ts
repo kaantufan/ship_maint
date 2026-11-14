@@ -5,6 +5,8 @@ import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
 import rateLimit from 'express-rate-limit';
 import { registrationEmailLimiter, registrationIpLimiter } from './middleware/registrationRateLimit';
+import { createRateLimitStore } from './middleware/redisRateLimitStore';
+import { clientIpKey, forgotPasswordEmailLimiter, generalKeyGenerator, tenantKeyGenerator } from './middleware/rateLimitHelpers';
 import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
@@ -163,12 +165,7 @@ mountMobilePrivateUploads(app);
 mountEmailDeliveryWebhook(app);
 mountSendGridEventWebhook(app);
 
-// Rate limiting — per-tenant key generator
-const tenantKeyGenerator = (req: express.Request): string => {
-    // Use tenantId + IP for per-tenant isolation
-    const tenantId = (req as any).tenantId || 'global';
-    return `${tenantId}:${req.ip}`;
-};
+// Rate limiting — key generators (tenant + /56-normalised IP, or verified user) live in rateLimitHelpers.
 
 type ReleaseRehearsalProfile = {
     schemaVersion?: unknown;
@@ -200,7 +197,8 @@ const generalLimiter = rateLimit({
     handler: apiRateLimitHandler,
     standardHeaders: true,
     legacyHeaders: false,
-    keyGenerator: tenantKeyGenerator,
+    keyGenerator: generalKeyGenerator,
+    store: createRateLimitStore('general'),
     // Authentication endpoints have dedicated, substantially tighter limiters
     // below. Do not double-count them against the ordinary SPA request budget.
     skip: (req) => isDedicatedAuthRateLimitPath(req.originalUrl)
@@ -217,7 +215,7 @@ const generalLimiter = rateLimit({
 // namespace. Address rotation is bounded by the Redis-backed per-administrator
 // caps in adminRateLimitService, not by this edge limiter.
 const adminAuthKeyGenerator = (req: express.Request): string =>
-    `admin:${req.ip || req.socket.remoteAddress || 'unknown'}`;
+    `admin:${clientIpKey(req)}`;
 
 // Second-factor completion steps. Their failures are also capped per challenge
 // and per administrator (cross-IP) in services/adminRateLimitService.ts.
@@ -225,14 +223,17 @@ const isAdminMfaLoginPath = (requestUrl: string): boolean =>
     /^\/api(?:\/v1)?\/auth\/admin\/login\/(?:totp|recovery\/verify|passkey\/verify)(?:\/|\?|$)/.test(requestUrl);
 
 // Per-IP edge limiter for one authentication surface. Each surface gets its
-// own instance (and therefore its own in-memory counter store) so failures on
-// one surface — e.g. tenant logins from a shared NAT — can never exhaust the
-// budget of another, such as platform-admin login. These counters are
-// process-local; the security-relevant per-account and per-challenge limits
-// for platform admins are Redis-backed in adminRateLimitService.
+// own instance and named counter store so failures on one surface — e.g.
+// tenant logins from a shared NAT — can never exhaust the budget of another,
+// such as platform-admin login. Counters are Redis-backed (per-process
+// fallback); the per-account and per-challenge limits for platform admins
+// live in adminRateLimitService.
 const createAuthAttemptLimiter = (
+    name: string,
     keyGenerator: (req: express.Request) => string,
     skip?: (req: express.Request) => boolean,
+    // Only failed attempts count; per-account brute force stays bounded by the DB-backed lockout.
+    skipSuccessfulRequests = false,
 ) => rateLimit({
     windowMs: 15 * 60 * 1000,
     max: 20,
@@ -240,19 +241,33 @@ const createAuthAttemptLimiter = (
     standardHeaders: true,
     legacyHeaders: false,
     keyGenerator,
+    store: createRateLimitStore(name),
+    skipSuccessfulRequests,
     ...(skip ? { skip } : {}),
     validate: false,
 });
 
-const tenantLoginLimiter = createAuthAttemptLimiter(tenantKeyGenerator);
-const workspaceSelectionLimiter = createAuthAttemptLimiter(tenantKeyGenerator);
+const tenantLoginLimiter = createAuthAttemptLimiter('auth-login', tenantKeyGenerator, undefined, true);
+// A successful login still costs bcrypt and a session row, so it gets a (much higher) ceiling too.
+const tenantLoginCeiling = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 120,
+    message: { success: false, error: 'Too many login attempts, please try again later' },
+    standardHeaders: false,
+    legacyHeaders: false,
+    keyGenerator: tenantKeyGenerator,
+    store: createRateLimitStore('auth-login-ceiling'),
+    validate: false,
+});
+const workspaceSelectionLimiter = createAuthAttemptLimiter('auth-select-workspace', tenantKeyGenerator, undefined, true);
 // Mounted on the /admin/login prefix, which also matches the MFA sub-steps;
 // those are counted by adminMfaLimiter instead of the password budget.
 const adminPasswordLoginLimiter = createAuthAttemptLimiter(
+    'admin-login',
     adminAuthKeyGenerator,
     (req) => isAdminMfaLoginPath(req.originalUrl),
 );
-const adminMfaLimiter = createAuthAttemptLimiter(adminAuthKeyGenerator);
+const adminMfaLimiter = createAuthAttemptLimiter('admin-mfa', adminAuthKeyGenerator);
 
 // P3-03 hardening (12 May 2026): track origin-less requests for visibility.
 // Server-to-server, mobile apps, and curl legitimately have no Origin header,
@@ -448,13 +463,17 @@ app.use(csrfProtection);
 app.use(auditMiddleware);
 
 // Sensitive auth limiter factory — very tight for one-time credential flows
-const createSensitiveAuthLimiter = () => rateLimit({
+// forgot-password always answers 200 (enumeration-safe), so only the other three
+// answer >=400 on failure and can skip successful requests.
+const createSensitiveAuthLimiter = (name: string, skipSuccessfulRequests: boolean) => rateLimit({
     windowMs: 15 * 60 * 1000,
     max: 5,
     message: { success: false, error: 'Too many requests, please try again later' },
     standardHeaders: true,
     legacyHeaders: false,
     keyGenerator: tenantKeyGenerator,
+    store: createRateLimitStore(name),
+    skipSuccessfulRequests,
     validate: false,
 });
 
@@ -462,10 +481,10 @@ const createSensitiveAuthLimiter = () => rateLimit({
 // consume a password-reset quota (or vice versa). Both public aliases for the
 // same logical endpoint intentionally reuse one instance, preventing callers
 // from alternating /api and /api/v1 to double their allowance.
-const forgotPasswordLimiter = createSensitiveAuthLimiter();
-const resetPasswordLimiter = createSensitiveAuthLimiter();
-const verifyEmailLimiter = createSensitiveAuthLimiter();
-const setPasswordLimiter = createSensitiveAuthLimiter();
+const forgotPasswordLimiter = createSensitiveAuthLimiter('auth-forgot-password', false);
+const resetPasswordLimiter = createSensitiveAuthLimiter('auth-reset-password', true);
+const verifyEmailLimiter = createSensitiveAuthLimiter('auth-verify-email', true);
+const setPasswordLimiter = createSensitiveAuthLimiter('auth-set-password', true);
 
 // Token refresh limiter — moderate
 const refreshLimiter = rateLimit({
@@ -475,6 +494,7 @@ const refreshLimiter = rateLimit({
     standardHeaders: true,
     legacyHeaders: false,
     keyGenerator: tenantKeyGenerator,
+    store: createRateLimitStore('auth-refresh'),
     validate: false,
 });
 
@@ -488,6 +508,7 @@ const refreshLimiter = rateLimit({
 // API responses carry tenant data; routes that may be cached (QR codes, branding) override this.
 app.use('/api', (_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
 app.use('/api', generalLimiter);
+app.use(['/api/auth/login', '/api/v1/auth/login'], tenantLoginCeiling);
 app.use('/api/auth/login', tenantLoginLimiter);
 app.use('/api/v1/auth/login', tenantLoginLimiter);
 app.use('/api/auth/select-workspace', workspaceSelectionLimiter);
@@ -502,8 +523,8 @@ app.use('/api/auth/admin/login/recovery/verify', adminMfaLimiter);
 app.use('/api/v1/auth/admin/login/recovery/verify', adminMfaLimiter);
 app.use('/api/auth/admin/login/passkey/verify', adminMfaLimiter);
 app.use('/api/v1/auth/admin/login/passkey/verify', adminMfaLimiter);
-app.use('/api/auth/forgot-password', forgotPasswordLimiter);
-app.use('/api/v1/auth/forgot-password', forgotPasswordLimiter);
+app.use('/api/auth/forgot-password', forgotPasswordLimiter, forgotPasswordEmailLimiter);
+app.use('/api/v1/auth/forgot-password', forgotPasswordLimiter, forgotPasswordEmailLimiter);
 app.use('/api/auth/reset-password', resetPasswordLimiter);
 app.use('/api/v1/auth/reset-password', resetPasswordLimiter);
 app.use('/api/auth/refresh', refreshLimiter);
