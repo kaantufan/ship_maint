@@ -80,10 +80,14 @@ test('canonical HTML is compatible with the self-hosted CSP and contains no PII 
     const response = await request.get(route);
     const html = await response.text();
     expect(response.status()).toBe(200);
-    expect(html).not.toMatch(/<script(?![^>]*\bsrc=)[^>]*>/i);
+    expect(html).not.toMatch(/<script(?![^>]*\bsrc=)(?![^>]*\btype="application\/ld\+json")[^>]*>/i);
+    const ldBlocks = [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)];
+    expect(ldBlocks, route).toHaveLength(1);
+    expect(JSON.parse(ldBlocks[0][1])['@context']).toBe('https://schema.org');
     expect(html).not.toMatch(/<style\b|\sstyle\s*=/i);
     expect(html).not.toMatch(/<(?:form|input|select|textarea|iframe)\b/i);
-    expect(html).not.toMatch(/https?:\/\/(?!((?:app\.)?neryth\.com)(?=[:/"']))/i);
+    // The JSON-LD @context is a vocabulary identifier, not a request; every other absolute URL must stay on our own hosts.
+    expect(html.replace('"@context":"https://schema.org"', '')).not.toMatch(/https?:\/\/(?!((?:app\.)?neryth\.com)(?=[:/"']))/i);
   }
 });
 

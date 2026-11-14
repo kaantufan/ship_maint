@@ -5,7 +5,7 @@
   <div class="sd-hero__stage">
   <div class="sd-depth" aria-hidden="true">
     <div class="sd-plane">
-      <figure class="sd-card"><img src="./assets/img/sectors/denizcilik.jpg" alt="" width="800" height="600" loading="eager" decoding="async" /><span class="sd-card__foot"><b>01</b> <span class="L-tr">Saha</span><span class="L-en">Field</span></span></figure>
+      <figure class="sd-card"><img src="./assets/img/sectors/denizcilik.jpg" alt="" width="800" height="600" loading="eager" fetchpriority="high" decoding="async" /><span class="sd-card__foot"><b>01</b> <span class="L-tr">Saha</span><span class="L-en">Field</span></span></figure>
     </div>
     <div class="sd-plane">
       <div class="dash">
@@ -36,27 +36,31 @@
   <div class="rail">
     <div class="sd-fade">
     <span class="kicker" data-rv>
-      <span class="L-tr">Bakım operasyonları</span>
-      <span class="L-en">Maintenance operations</span>
+      <span class="L-tr">Gemiler için planlı bakım</span>
+      <span class="L-en">Planned maintenance for ships</span>
     </span>
     <h1 data-rv data-rv-delay="90">
-      <span class="L-tr">Bakım işleri için <em>ortak bir çalışma alanı.</em></span>
-      <span class="L-en">A <em>shared workspace</em> for maintenance work.</span>
+      <span class="L-tr">Her gemi için planlı bakım, <em>tek çalışma alanında.</em></span>
+      <span class="L-en">Planned maintenance for every vessel, <em>in one workspace.</em></span>
     </h1>
     <div class="sub">
       <p data-rv data-rv-delay="180">
-        <span class="L-tr">Neryth, bakım işlerinin planlandığı, sahada tamamlandığı ve sonradan gözden geçirildiği bir çalışma alanıdır.</span>
-        <span class="L-en">Neryth is a workspace where maintenance work is planned, completed in the field and reviewed afterwards.</span>
+        <span class="L-tr">Neryth; işleri, takvime ve çalışma saatine dayalı bakımı, yedek parçayı, sertifikaları ve klas sörveylerini her gemi için bir arada tutar. Teknik müdür, gemideki mühendisler ve ofis aynı kayıt üzerinden çalışır.</span>
+        <span class="L-en">Neryth keeps jobs, calendar and running-hour maintenance, spare parts, certificates and class surveys together for each ship, so the superintendent, the engineers on board and the office work from the same record.</span>
       </p>
       <div class="cta" data-rv data-rv-delay="270">
-        <a href="./iletisim.html" class="btn btn-accent btn-morph"><span class="L-tr">Görüşme isteyin</span><span class="L-en">Request a conversation</span> <svg class="btn-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12 L15 12 M15 12 L10 8 M15 12 L10 16"/></svg></a>
-        <a href="./urun.html" class="btn"><span class="L-tr">Ürünü inceleyin</span><span class="L-en">Explore Neryth</span></a>
+        <a href="https://app.neryth.com/register" class="btn btn-accent btn-morph"><span class="L-tr">30 günlük değerlendirmeyi başlatın</span><span class="L-en">Start a 30-day evaluation</span> <svg class="btn-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12 L15 12 M15 12 L10 8 M15 12 L10 16"/></svg></a>
+        <a href="./iletisim.html" class="btn"><span class="L-tr">Tanıtım görüşmesi isteyin</span><span class="L-en">Request a walkthrough</span></a>
       </div>
+      <p class="micro" data-rv data-rv-delay="330">
+        <span class="L-tr">Kart gerekmez. Türkçe ve İngilizce arayüz. Her değerlendirme başvurusu e-posta doğrulamasından sonra ekibimiz tarafından incelenir.</span>
+        <span class="L-en">No card. Turkish and English interface. Our team reviews each evaluation request after email verification.</span>
+      </p>
     </div>
     <div class="meta-strip" data-rv data-rv-delay="360">
-      <span class="L-tr">Planlama</span><span class="L-en">Planning</span>
-      <span class="L-tr">Saha</span><span class="L-en">Field</span>
-      <span class="L-tr">Görünürlük</span><span class="L-en">Visibility</span>
+      <span class="L-tr">Takvim ve çalışma saati</span><span class="L-en">Calendar and running hours</span>
+      <span class="L-tr">Sertifika ve sörvey</span><span class="L-en">Certificates and surveys</span>
+      <span class="L-tr">Yedek parça ve satın alma</span><span class="L-en">Spares and purchasing</span>
     </div>
     </div>
   </div>
@@ -65,7 +69,7 @@
 
 <!-- ============================================================ HERO VOYAGE -->
 <div class="band-photo vessel-hero" data-vessel-hero>
-  <div class="plx" data-plx="6"><img src="./assets/img/hero.jpg" alt="Liman sahası ve rafineri, yumuşak şafak ışığında" width="1500" height="837" loading="eager" fetchpriority="high" decoding="async" /></div>
+  <div class="plx" data-plx="6"><img src="./assets/img/hero.jpg" alt="Liman sahası ve rafineri, yumuşak şafak ışığında||Port facilities and refinery in soft dawn light" width="1500" height="837" loading="lazy" decoding="async" /></div>
   <div class="scrim"></div>
   <div class="frame" aria-hidden="true"></div>
   <div class="vessel-route" aria-hidden="true">
@@ -75,7 +79,7 @@
   </div>
   <figure class="vessel-frame" data-vessel-frame>
     <div class="vessel-frame__media">
-      <img src="./assets/img/sectors/denizcilik.jpg" alt="Sisli denizde seyreden endüstriyel gemi" width="1500" height="837" loading="eager" decoding="async" />
+      <img src="./assets/img/sectors/denizcilik.jpg" alt="Sisli denizde seyreden endüstriyel gemi||An industrial vessel under way in fog" width="1500" height="837" loading="lazy" decoding="async" />
       <span class="vessel-frame__scan" aria-hidden="true"></span>
     </div>
     <figcaption>
@@ -84,10 +88,10 @@
     </figcaption>
   </figure>
   <div class="cap">
-    <span class="no L-tr">Saha</span><span class="no L-en">The field</span>
+    <span class="no L-tr">Gemi</span><span class="no L-en">The vessel</span>
     <p class="h">
-      <span class="L-tr">Ekipman nerede olursa olsun bakım kaydı ona bağlı kalır.</span>
-      <span class="L-en">Wherever the equipment goes, its maintenance record stays attached to it.</span>
+      <span class="L-tr">Her geminin bakım kaydı, nerede olursa olsun, kendi dosyasında durur.</span>
+      <span class="L-en">Each vessel keeps its own maintenance record, wherever it sails.</span>
     </p>
   </div>
 </div>
@@ -97,14 +101,14 @@
   <div class="sd-weave" aria-hidden="true"></div>
   <div class="rail">
     <aside class="sd-rail">
-      <span class="kicker" data-rv><span class="L-tr">Sektör dizini</span><span class="L-en">Sector index</span></span>
+      <span class="kicker" data-rv><span class="L-tr">Sektörler</span><span class="L-en">Sectors</span></span>
       <h2 data-rv data-rv-delay="90">
-        <span class="L-tr">Sektörünüzü <em>bulun</em>.</span>
-        <span class="L-en"><em>Find</em> your sector.</span>
+        <span class="L-tr">Önce <em>denizcilik</em>, yanında diğer tesisler.</span>
+        <span class="L-en"><em>Maritime</em> first, other sites alongside.</span>
       </h2>
       <p class="sd-rail__note" data-rv data-rv-delay="180">
-        <span class="L-tr">Sektör bağlamı tesis düzeyinde tanımlanır; aynı şirkette farklı tesisler farklı sektörlerde çalışabilir.</span>
-        <span class="L-en">Sector context is defined at site level, so sites in one company can work in different sectors.</span>
+        <span class="L-tr">Her gemi veya tesis kendi sektör bağlamıyla tanımlanır; aynı şirket gemilerini ve kara tesislerini yan yana yönetebilir.</span>
+        <span class="L-en">Each vessel or site is set up with its own sector context, so one company can run ships and shore sites side by side.</span>
       </p>
       <div class="sd-rail__bp" aria-hidden="true">
         <div class="bp-stage bp-stage--morph" data-idle="on">
@@ -184,25 +188,25 @@
   <div class="rail">
     <span class="kicker" data-rv><span class="L-tr">Neden Neryth</span><span class="L-en">Why Neryth</span></span>
     <h2 data-rv data-rv-delay="90" data-layout-style="section-heading">
-      <span class="L-tr">Üç fark.</span><span class="L-en">Three differences.</span>
+      <span class="L-tr">Neyin zamanı geldi, ne yapıldı, <em>gemide ne var.</em></span><span class="L-en">What is due, what is done, <em>what is on board.</em></span>
     </h2>
     <div class="grid sd-wall sd-wall--4">
       <article class="col sd-cell" data-card>
-        <span class="no">01 <span class="L-tr">SEKTÖR</span><span class="L-en">SECTOR</span></span>
-        <h3><span class="L-tr">Sektörünüzü tanır.</span><span class="L-en">Built with your sector in mind.</span></h3>
-        <p><span class="L-tr">Ekibinizin çalışma bağlamına uyum sağlar.</span><span class="L-en">Adapts to the way your team works.</span></p>
+        <span class="no">01 <span class="L-tr">PLAN</span><span class="L-en">PLAN</span></span>
+        <h3><span class="L-tr">Neyin zamanı geldiğini bilin.</span><span class="L-en">Know what is due.</span></h3>
+        <p><span class="L-tr">Takvim aralığına veya çalışma saatine göre planlı bakım; sertifikalar ve klas sörveyleri yanında tutulur.</span><span class="L-en">Planned maintenance by calendar interval or running hours, with certificates and class surveys kept alongside.</span></p>
         <span class="dash dash--flat" aria-hidden="true">
           <span class="dash__body dash-pick">
-            <span><i></i><span class="L-tr">Liman sahası</span><span class="L-en">Port site</span></span>
-            <span data-sel><i></i><span class="L-tr">Üretim tesisi</span><span class="L-en">Plant</span></span>
-            <span><i></i><span class="L-tr">Enerji tesisi</span><span class="L-en">Energy site</span></span>
+            <span><i></i><span class="L-tr">Takvim aralığı</span><span class="L-en">Calendar interval</span></span>
+            <span data-sel><i></i><span class="L-tr">Çalışma saati</span><span class="L-en">Running hours</span></span>
+            <span><i></i><span class="L-tr">Klas sörveyi</span><span class="L-en">Class survey</span></span>
           </span>
         </span>
       </article>
       <article class="col sd-cell" data-card data-stagger="1">
-        <span class="no">02 <span class="L-tr">SAHA</span><span class="L-en">FIELD</span></span>
-        <h3><span class="L-tr">Saha ile ofisi birleştirir.</span><span class="L-en">Connects field and office work.</span></h3>
-        <p><span class="L-tr">Bakım kayıtları ekipler arasında görünür kalır.</span><span class="L-en">Maintenance records stay visible across teams.</span></p>
+        <span class="no">02 <span class="L-tr">İŞ</span><span class="L-en">JOB</span></span>
+        <h3><span class="L-tr">İşi düzgünce kapatın.</span><span class="L-en">Close the job properly.</span></h3>
+        <p><span class="L-tr">İşler kontrol listesi, fotoğraf ve onay taşır; geçmiş ekipmanla birlikte durur.</span><span class="L-en">Jobs carry checklists, photos and sign-off, and the history stays with the equipment.</span></p>
         <span class="dash dash--flat" aria-hidden="true">
           <span class="dash__body dash-sync">
             <span class="dash-sync__box"><i></i><i></i></span>
@@ -212,9 +216,9 @@
         </span>
       </article>
       <article class="col sd-cell" data-card data-stagger="2">
-        <span class="no">03 <span class="L-tr">NETLİK</span><span class="L-en">CLARITY</span></span>
-        <h3><span class="L-tr">Gereksiz karmaşayı azaltır.</span><span class="L-en">Reduces unnecessary complexity.</span></h3>
-        <p><span class="L-tr">Ekiplerin önemli işe odaklanmasına yardımcı olur.</span><span class="L-en">Helps teams focus on the work that matters.</span></p>
+        <span class="no">03 <span class="L-tr">STOK</span><span class="L-en">STOCK</span></span>
+        <h3><span class="L-tr">Yedek parça işle birlikte ilerler.</span><span class="L-en">Keep spares in step with the work.</span></h3>
+        <p><span class="L-tr">Parça, stok seviyesi, talep ve satın alma siparişi, onları kullanan işlerin yanında durur.</span><span class="L-en">Parts, stock levels, requests and purchase orders sit next to the jobs that use them.</span></p>
         <span class="dash dash--flat" aria-hidden="true">
           <span class="dash__body dash-order"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
         </span>
@@ -230,14 +234,15 @@
       <div>
         <span class="kicker" data-rv><span class="L-tr">Ürün</span><span class="L-en">Product</span></span>
         <h2 data-rv data-rv-delay="90">
-          <span class="L-tr">Neryth’i <em>inceleyin</em>.</span>
-          <span class="L-en"><em>Explore</em> Neryth.</span>
+          <span class="L-tr">Bakım takviminden <em>klas sörveyine.</em></span>
+          <span class="L-en">From the maintenance calendar to the <em>class survey.</em></span>
         </h2>
       </div>
     </div>
     <div class="cols dash-cols">
       <article class="col" data-product-area data-rv data-rv-delay="120">
-        <h3><span class="L-tr">Planlama</span><span class="L-en">Planning</span></h3>
+        <h3><span class="L-tr">Takvime ve çalışma saatine göre bakım</span><span class="L-en">Maintenance by calendar and running hours</span></h3>
+        <p><span class="L-tr">Aralıkları tarihe veya çalışma saatine göre tanımlayın. Saatleri personel girer; sensör ya da ek donanım gerekmez. Neryth bakım takvimini oluşturur, yaklaşan ve geciken işleri gösterir.</span><span class="L-en">Set intervals by date or by running hours. The crew enters the hours, so no sensors or extra hardware are needed. Neryth builds the maintenance calendar and shows what is coming due and what is late.</span></p>
         <span class="dash" aria-hidden="true" data-card>
           <span class="dash__head"><i class="dash__dot"></i><i class="dash__dot"></i><span class="dash__title"><span class="L-tr">Takvim</span><span class="L-en">Calendar</span></span></span>
           <span class="dash__body dash-cal">
@@ -249,7 +254,8 @@
         </span>
       </article>
       <article class="col" data-product-area data-rv data-rv-delay="180">
-        <h3><span class="L-tr">Saha</span><span class="L-en">Field</span></h3>
+        <h3><span class="L-tr">Kontrol listeli ve fotoğraflı işler</span><span class="L-en">Jobs with checklists and photos</span></h3>
+        <p><span class="L-tr">İşleri atayın, kontrol listelerini tamamlayın, fotoğraf ve ölçüm ekleyin. Geçmiş ekipmanla birlikte kalır, vardiya ve personel devrinde de kaybolmaz.</span><span class="L-en">Assign jobs, work through checklists and attach photos and readings. The history stays with the equipment, including at crew handover.</span></p>
         <span class="dash" aria-hidden="true" data-card data-stagger="1">
           <span class="dash__head"><i class="dash__dot"></i><i class="dash__dot"></i><span class="dash__title"><span class="L-tr">Kayıt</span><span class="L-en">Record</span></span></span>
           <span class="dash__body dash-wo">
@@ -261,7 +267,8 @@
         </span>
       </article>
       <article class="col" data-product-area data-rv data-rv-delay="240">
-        <h3><span class="L-tr">Görünürlük</span><span class="L-en">Visibility</span></h3>
+        <h3><span class="L-tr">Sertifikalar ve klas sörveyleri</span><span class="L-en">Certificates and class surveys</span></h3>
+        <p><span class="L-tr">Sertifikaları bitiş ve vize tarihleriyle tutun; klas sörveylerini kuruluşa ve sörvey türüne göre kaydedin, belgeleri ekleyin.</span><span class="L-en">Keep certificates with expiry and endorsement dates, and record class surveys by society and survey type with their documents attached.</span></p>
         <span class="dash" aria-hidden="true" data-card data-stagger="2">
           <span class="dash__head"><i class="dash__dot"></i><i class="dash__dot"></i><span class="dash__title"><span class="L-tr">Durum</span><span class="L-en">Status</span></span></span>
           <span class="dash__body dash-board">
@@ -283,16 +290,16 @@
   <div class="rail">
     <span class="kicker on-dark" data-rv><span class="L-tr">Başlangıç</span><span class="L-en">Get started</span></span>
     <h2 data-rv data-rv-delay="90">
-      <span class="L-tr">Neryth’in ekibinize <em>uygunluğunu değerlendirin</em>.</span>
-      <span class="L-en"><em>Evaluate</em> how Neryth fits your team.</span>
+      <span class="L-tr">Kendi <em>geminizde</em> deneyin.</span>
+      <span class="L-en">Test it on <em>your own vessel</em>.</span>
     </h2>
     <p data-rv data-rv-delay="180">
-      <span class="L-tr">İhtiyaçlarınızı konuşmak için bizimle iletişime geçin.</span>
-      <span class="L-en">Contact us to discuss your needs.</span>
+      <span class="L-tr">30 günlük değerlendirmeyi başlatın ya da tanıtım görüşmesi isteyin ve filonuzu anlatın.</span>
+      <span class="L-en">Start a 30-day evaluation, or ask for a walkthrough and tell us about your fleet.</span>
     </p>
     <div class="actions" data-rv data-rv-delay="270">
-      <a href="./iletisim.html" class="btn btn-accent btn-morph"><span class="L-tr">Görüşme isteyin</span><span class="L-en">Request a conversation</span> <svg class="btn-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12 L15 12 M15 12 L10 8 M15 12 L10 16"/></svg></a>
-      <a href="./urun.html" class="btn btn-on-dark"><span class="L-tr">Ürünü inceleyin</span><span class="L-en">Explore Neryth</span></a>
+      <a href="https://app.neryth.com/register" class="btn btn-accent btn-morph"><span class="L-tr">30 günlük değerlendirmeyi başlatın</span><span class="L-en">Start a 30-day evaluation</span> <svg class="btn-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12 L15 12 M15 12 L10 8 M15 12 L10 16"/></svg></a>
+      <a href="./iletisim.html" class="btn btn-on-dark"><span class="L-tr">Tanıtım görüşmesi isteyin</span><span class="L-en">Request a walkthrough</span></a>
     </div>
   </div>
 </section>

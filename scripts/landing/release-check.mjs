@@ -97,6 +97,7 @@ const allowedNamespaceUrls = new Set([
   'https://www.w3.org/2000/svg',
   'http://www.w3.org/2000/svg',
   'http://www.sitemaps.org/schemas/sitemap/0.9',
+  'http://www.w3.org/1999/xhtml',
 ]);
 const absoluteOrigin = /\bhttps?:\/\/[^\s"'<>`]+/gi;
 const protocolRelativeOrigin = /(?<!:)\/\/[^\s"'<>`]+/gi;
@@ -333,7 +334,7 @@ function assertSafeUrlValue(rawValue, { attribute, tag, attributes, file }) {
     return;
   }
   const rel = attributes.get('rel')?.toLowerCase().split(/\s+/).filter(Boolean) ?? [];
-  if (tag === 'link' && attribute === 'href' && rel.length === 1 && ['canonical', 'alternate'].includes(rel[0])) {
+  if ((tag === 'link' || tag === 'xhtml:link') && attribute === 'href' && rel.length === 1 && ['canonical', 'alternate'].includes(rel[0])) {
     if (parsed.hostname.toLowerCase() !== 'neryth.com') throw new Error(`undeclared metadata origin: ${file}`);
     return;
   }

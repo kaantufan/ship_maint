@@ -65,50 +65,82 @@ const page = ({ source, styles, scripts = [], titleTr, titleEn, descriptionTr, d
   }),
 });
 
+// Single source of truth for page metadata: this table (title, description) and
+// the page bodies in v61-source/pages/*.html. scripts/landing/content/{en,tr}.mjs
+// belong to the retired template set and are not published.
 export const V61_PAGES = Object.freeze({
   home: page({
     source: 'pages/home.html', styles: ['css/v6.css', 'css/motion.css'],
-    titleTr: 'Neryth | Bakım ekipleri için ortak çalışma alanı',
-    titleEn: 'Neryth | A shared workspace for maintenance teams',
-    descriptionTr: 'Bakım işlerini planlayın, ilerlemeyi görün ve ekiplerinizi aynı çalışma alanında buluşturun.',
-    descriptionEn: 'Plan maintenance work, see progress, and bring teams together in one workspace.',
+    titleTr: 'Neryth | Gemiler için planlı bakım yazılımı',
+    titleEn: 'Neryth | Planned maintenance software for ships',
+    descriptionTr: 'Bakımı takvime ve çalışma saatine göre planlayın; klas sörveylerini, sertifikaları ve yedek parçayı gemi bazında yönetin. 30 günlük değerlendirme başlatın.',
+    descriptionEn: 'Plan maintenance by calendar and running hours, track class surveys and certificates, and manage spares per vessel. Start a 30-day evaluation.',
   }),
   product: page({
     source: 'pages/product.html', styles: ['css/v6.css', 'css/pages.css', 'css/motion.css'],
-    titleTr: 'Ürün | Neryth bakım çalışma alanı', titleEn: 'Product | Neryth maintenance workspace',
-    descriptionTr: 'Bakım işlerini planlamak, koordine etmek ve gözden geçirmek için Neryth’i inceleyin.',
-    descriptionEn: 'Explore Neryth for planning, coordinating, and reviewing maintenance work.',
+    titleTr: 'Gemi bakım yazılımı özellikleri | Neryth', titleEn: 'Ship maintenance software features | Neryth',
+    descriptionTr: 'İş emirleri, planlı bakım, kontrol listeleri, yedek parça, sertifika ve klas sörvey takibi; gemideki ve ofisteki teknik ekip için tek çalışma alanında.',
+    descriptionEn: 'Jobs, planned maintenance, checklists, spares, certificates and class surveys in one workspace for technical teams on board and ashore.',
   }),
   solutions: page({
     source: 'pages/solutions.html', styles: ['css/v6.css', 'css/motion.css'],
-    titleTr: 'Çözümler | Neryth sektörleri', titleEn: 'Solutions | Neryth sectors',
-    descriptionTr: 'Neryth’in desteklediği sektörleri keşfedin ve ekibiniz için uygunluğu konuşun.',
-    descriptionEn: 'Discover the sectors Neryth supports and discuss the fit for your team.',
+    titleTr: 'Denizcilik ve diğer sektörler | Neryth', titleEn: 'Maritime and other sectors | Neryth',
+    descriptionTr: 'Neryth önce denizcilik için geliştirildi. Gemilerin ve diğer endüstriyel tesislerin planlı bakımı tek çalışma alanında.',
+    descriptionEn: 'Neryth is built maritime first. See how vessels and other industrial sites run planned maintenance in one workspace.',
   }),
   pricing: page({
     source: 'pages/pricing.html', styles: ['css/v6.css', 'css/pages.css', 'css/motion.css'],
-    titleTr: 'Fiyatlandırma | Neryth', titleEn: 'Pricing | Neryth',
-    descriptionTr: '30 günlük Evaluation ile Starter, Team, Pro ve Enterprise paketlerinin kapsamlarını karşılaştırın; ücretler daha sonra duyurulacaktır.',
-    descriptionEn: 'Compare the scope of the 30-day Evaluation and the Starter, Team, Pro, and Enterprise plans; pricing will be announced later.',
+    titleTr: 'Fiyatlandırma ve 30 günlük değerlendirme | Neryth', titleEn: 'Pricing and 30-day evaluation | Neryth',
+    descriptionTr: 'Gemi veya tesis için kartsız 30 günlük değerlendirme başlatın. Ücretli paketler henüz açık değil; planlanan paketlerin limitlerini karşılaştırın.',
+    descriptionEn: 'Start a cardless 30-day evaluation for a vessel or site. Paid plans are not open yet; compare the limits of each planned tier.',
   }),
   resources: page({
     source: 'pages/resources.html', styles: ['css/v6.css', 'css/pages.css', 'css/motion.css'],
-    titleTr: 'Kaynaklar | Neryth’i inceleyin', titleEn: 'Resources | Explore Neryth',
-    descriptionTr: 'Neryth’i değerlendirmek için ürün, çözümler ve fiyatlandırma sayfalarını inceleyin.',
-    descriptionEn: 'Review the product, solutions, and pricing pages to evaluate Neryth.',
+    titleTr: 'Gemi bakım ekipleri için yanıtlar | Neryth', titleEn: 'Answers for ship maintenance teams | Neryth',
+    descriptionTr: 'Planlı bakım, klas sörveyi, sertifika, yedek parça ve 30 günlük değerlendirme hakkında gemi işletmecileri ve teknik ekipler için yanıtlar.',
+    descriptionEn: 'Answers on planned maintenance, class surveys, certificates, spare parts and the 30-day evaluation, for ship managers and technical teams.',
   }),
   about: page({
     source: 'pages/about.html', styles: ['css/v6.css', 'css/pages.css', 'css/motion.css'],
-    titleTr: 'Hakkımızda | Neryth', titleEn: 'About | Neryth',
-    descriptionTr: 'Neryth, bakım ekiplerinin daha net ve bağlantılı çalışmasına yardımcı olmak için geliştiriliyor.',
-    descriptionEn: 'Neryth is being built to help maintenance teams work with greater clarity and continuity.',
+    titleTr: 'Hakkımızda | Neryth bakım yazılımı ekibi', titleEn: 'About Neryth | Maintenance software team',
+    descriptionTr: 'Neryth, Türkiye’de küçük bir ekip tarafından, teknik ekiplere gemide ve karada yapılan bakım işlerinin net bir kaydını sunmak için geliştiriliyor.',
+    descriptionEn: 'Neryth is built by a small team in Türkiye to give technical teams a clearer record of maintenance work on vessels and ashore.',
   }),
   contact: page({
     source: 'pages/contact.html', styles: ['css/v6.css', 'css/pages.css', 'css/motion.css'],
-    titleTr: 'İletişim | Neryth ile görüşün', titleEn: 'Contact | Talk with Neryth',
-    descriptionTr: 'Neryth’i değerlendirmek için ekibimizle bir görüşme isteyin.',
-    descriptionEn: 'Request a conversation with our team to evaluate Neryth.',
+    titleTr: 'İletişim | Tanıtım görüşmesi isteyin | Neryth', titleEn: 'Contact | Request a walkthrough | Neryth',
+    descriptionTr: 'Filonuzu ve mevcut bakım sürecinizi anlatın. Size uygun olana göre bir tanıtım görüşmesi ya da 30 günlük değerlendirme ile dönelim.',
+    descriptionEn: 'Tell us about your fleet and current maintenance process. We reply with a walkthrough or a 30-day evaluation, whichever fits.',
   }),
+});
+
+// Sitemap lastmod for the commercial pages: the date each page's public content
+// last changed. Committed here (never read from the clock) so builds stay
+// reproducible; bump the entry when the page copy changes. Legal pages use the
+// effectiveDate of their own document instead.
+export const PAGE_LASTMOD = Object.freeze({
+  home: '2026-11-14',
+  product: '2026-11-14',
+  solutions: '2026-11-14',
+  pricing: '2026-11-14',
+  resources: '2026-11-14',
+  about: '2026-11-14',
+  contact: '2026-11-14',
+});
+
+// English fragment ids for the Turkish sector anchors (SEO-21). Turkish pages keep the Turkish ids.
+export const SECTOR_ANCHORS_EN = Object.freeze({
+  denizcilik: 'maritime',
+  havacilik: 'aviation',
+  uretim: 'manufacturing',
+  tesis: 'facility-management',
+  lojistik: 'transportation',
+  enerji: 'energy',
+  telekom: 'telecommunications',
+  tarim: 'agriculture',
+  insaat: 'construction',
+  'su-atik': 'water-wastewater',
+  genel: 'general',
 });
 
 export const APPROVED_V61_IMAGES = Object.freeze({
@@ -129,6 +161,9 @@ export const APPROVED_V61_IMAGES = Object.freeze({
   'sectors/tesis.jpg': 'eaeef4e7062419f06d7a32876c2deec9654925f8fb759fe21900a0bdc92ff1cc',
   'sectors/uretim.jpg': '45cdc0ee1049d11556218ebead4af61615b9b1285e0a57981acefd95d07b7932',
 });
+
+// Pixel size of the approved hero photograph used as the share image (verified in build.test.mjs).
+export const SOCIAL_IMAGE_SIZE = Object.freeze({ width: 1500, height: 837 });
 
 export const SOCIAL_IMAGE_ALTS = Object.freeze({
   tr: 'Liman sahası ve rafineri, yumuşak şafak ışığında',

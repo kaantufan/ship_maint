@@ -110,7 +110,7 @@ test('all canonical pages render approved V6.1 chrome, locale, metadata, and cou
   assert.match(result.assetMap['fonts/neryth-display-latin-ext.woff2'], /^assets\/neryth-display-latin-ext\.[a-f0-9]{10}\.woff2$/);
 });
 
-test('home hero voyage uses an approved vessel photograph and bilingual static fallback', async () => {
+test('home hero voyage uses an approved vessel photograph and a static caption in the page language', async () => {
   const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-v61-voyage-'));
   await buildLanding({ outDir, publish: false });
   const homeRoute = ROUTES.find(({ id }) => id === 'home');
@@ -119,7 +119,7 @@ test('home hero voyage uses an approved vessel photograph and bilingual static f
     assert.match(html, /data-vessel-hero/);
     assert.match(html, /data-vessel-frame/);
     assert.match(html, /assets\/denizcilik\.[a-f0-9]{10}\.jpg/);
-    assert.match(html, /bakım kaydı ona bağlı kalır|maintenance record stays attached/i);
+    assert.match(html, locale === 'tr' ? /kendi dosyasında durur/ : /keeps its own maintenance record/);
   }
 });
 

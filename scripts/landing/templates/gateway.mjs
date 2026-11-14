@@ -26,7 +26,7 @@ export function renderLocaleGateway(assetMap = {}) {
   return documentShell({
     locale: 'tr',
     title: 'Dil seçin | Neryth / Choose a language | Neryth',
-    canonical: '/tr/',
+    canonical: '/en/',
     body: `<main><h1>Neryth</h1><p>Dil seçin / Choose a language</p><nav aria-label="Dil seçimi / Language selection"><a href="/tr/">Türkçe</a> <a href="/en/" hreflang="en">English</a></nav></main>`,
     script: gatewayScript,
     stylesheet: gatewayStyles,

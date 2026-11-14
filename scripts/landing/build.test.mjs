@@ -31,7 +31,7 @@ test('build emits exactly seven bilingual commercial pairs with static localized
       assert.match(html, /<nav class="nav"/);
       assert.match(html, /<footer class="foot"/);
       assert.equal((html.match(/<h1\b/g) ?? []).length, 1);
-      assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)/);
+      assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)(?![^>]*\btype="application\/ld\+json"[^>]*>)/);
     }
   }
   assert.equal(result.releaseGate.status, 'GO');
