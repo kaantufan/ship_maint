@@ -34,11 +34,13 @@ export function WorkCard({
   return (
     <ContainerTransition
       identity={testID}
-      radius={selected ? 24 : 16}
+      radius={tokens.radius.card}
       stateKey={selected ? 'selected' : 'idle'}
       style={[styles.item, elevation.card, {
-        borderColor: focused ? palette.focus : selected ? palette.action : elevation.card.borderColor,
-        borderWidth: focused ? tokens.accessibility.focusIndicatorWidth : 1,
+        // Borderless white-on-gray card; the edge only shows for selection and keyboard focus (constant width: nothing shifts).
+        borderColor: focused ? palette.focus : selected ? palette.action : 'transparent',
+        borderRadius: tokens.radius.card,
+        borderWidth: focused ? tokens.accessibility.focusIndicatorWidth : 2,
         minHeight: Math.max(56, tokens.size.minimumOperationalRow),
       }]}
     >
@@ -52,21 +54,21 @@ export function WorkCard({
         onFocus={() => setFocused(true)}
         onPress={onPress}
         style={({ pressed }) => [styles.pressable, {
-          backgroundColor: pressed ? palette.background : 'transparent',
+          backgroundColor: pressed ? palette.surfaceAlt : 'transparent',
           minHeight: tokens.size.minimumTouchTarget,
         }]}
         testID={testID}
       >
         <View style={styles.itemRow}>
-          <View style={[styles.assetIcon, { backgroundColor: palette.background }]}>
-            <Ionicons accessible={false} name="construct-outline" size={24} color={palette.action} />
+          <View style={[styles.assetIcon, { backgroundColor: palette.infoBg }]}>
+            <Ionicons accessible={false} name="construct-outline" size={22} color={palette.action} />
           </View>
           <View style={styles.copy}>
             <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.itemTitle, tokens.typography.headline, { color: palette.text }]}>{title}</Text>
             {subtitle ? <Text maxFontSizeMultiplier={tokens.type.maximumScale}
               style={[styles.body, { color: palette.mutedText }]}>{subtitle}</Text> : null}
           </View>
-          <Ionicons accessible={false} name={I18nManager.isRTL ? 'chevron-back' : 'chevron-forward'} size={20} color={palette.mutedText} />
+          <Ionicons accessible={false} name={I18nManager.isRTL ? 'chevron-back' : 'chevron-forward'} size={18} color={palette.tertiary} />
         </View>
         {chips.length > 0 || localState ? (
           <View style={styles.chips}>
@@ -135,7 +137,7 @@ export function AssignedWorkList({
   return (
     <View accessibilityRole="list" style={styles.stack} testID="assigned-work-list">
       <Text accessibilityRole="header" maxFontSizeMultiplier={tokens.type.maximumScale}
-        style={[styles.title, { color: palette.action }]}>{t('assignedWorkList.title')}</Text>
+        style={[styles.title, { color: palette.text }]}>{t('assignedWorkList.title')}</Text>
       {showSelectionHint && selectedWorkLocalId === null ? (
         <Text accessibilityLiveRegion="polite" maxFontSizeMultiplier={tokens.type.maximumScale}
           style={[styles.body, { color: palette.mutedText }]} testID="assigned-work-selection-required">
@@ -198,18 +200,18 @@ export function AssignedWorkList({
 }
 
 const styles = StyleSheet.create({
-  assetIcon: { width: 48, height: 48, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  assetIcon: { width: 42, height: 42, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
   body: { fontSize: 16, lineHeight: 24, textAlign: 'auto', writingDirection: 'auto' },
   chips: { alignItems: 'center', flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   copy: { flex: 1, gap: 4, minWidth: 100 },
-  item: { gap: 8, padding: 14 },
+  item: { gap: 8, padding: 12 },
   itemRow: { alignItems: 'center', flexDirection: 'row', flexWrap: 'wrap', gap: 12, width: '100%' },
-  itemTitle: { fontWeight: '800', textAlign: 'auto', writingDirection: 'auto' },
-  pressable: { borderRadius: 16, gap: 8, padding: 0 },
+  itemTitle: { fontWeight: '600', textAlign: 'auto', writingDirection: 'auto' },
+  pressable: { borderRadius: 12, gap: 8, padding: 0 },
   progress: { gap: 4 },
   progressLabel: { fontSize: 13, lineHeight: 18, textAlign: 'auto', writingDirection: 'auto' },
-  selectedLabel: { fontSize: 14, fontWeight: '800' },
+  selectedLabel: { fontSize: 14, fontWeight: '600' },
   selectedRow: { alignItems: 'center', flexDirection: 'row', gap: 8, paddingTop: 4 },
   stack: { gap: 12 },
-  title: { fontSize: 20, fontWeight: '800', textAlign: 'auto', writingDirection: 'auto' },
+  title: { fontSize: 22, fontWeight: '700', letterSpacing: -0.3, textAlign: 'auto', writingDirection: 'auto' },
 });

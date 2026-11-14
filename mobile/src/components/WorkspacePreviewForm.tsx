@@ -74,7 +74,7 @@ export function WorkspacePreviewForm({
               style={[
                 styles.input,
                 {
-                  borderColor: invalidDomain ? palette.critical : focused ? palette.focus : palette.border,
+                  borderColor: invalidDomain ? palette.critical : focused ? palette.focus : palette.fieldBorder,
                   borderWidth: invalidDomain || focused
                     ? tokens.accessibility.focusIndicatorWidth
                     : 1,

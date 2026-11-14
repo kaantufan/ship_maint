@@ -333,7 +333,7 @@ export function ProductionMyWork() {
             minHeight: tokens.size.minimumTouchTarget,
           }]} testID="assigned-work-browse">
           <Ionicons accessible={false} name="close" size={22} color={palette.action} />
-          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.browseLabel, { color: palette.action }]}>
+          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.browseLabel, { color: palette.actionText }]}>
             {t('workExecution.task.close')}
           </Text>
         </Pressable> : null}

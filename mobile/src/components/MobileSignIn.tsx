@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { Fragment, useRef, useState } from 'react';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Linking from 'expo-linking';
 import { Controller, useForm } from 'react-hook-form';
@@ -31,6 +31,8 @@ const FIELD_ICONS: Readonly<Record<SignInField, 'business-outline' | 'person-out
 };
 // A phase from which the runtime has not accepted the credentials (yet).
 const UNAUTHENTICATED_PHASES: readonly string[] = ['STARTING', 'SIGNED_OUT', 'AUTHENTICATING', 'REAUTHENTICATION_REQUIRED'];
+// Row padding (16) + icon (22) + gap (12): the hairline between rows starts at the text column.
+const ROW_INSET = 50;
 
 // Translation key under runtime.signIn.validation, or null when the value is acceptable.
 type ValidationKey = 'workspace' | 'workspaceFormat' | 'identifier' | 'identifierFormat' | 'password';
@@ -64,8 +66,9 @@ export function MobileSignIn({
   const [passwordVisible, setPasswordVisible] = useState(false);
   const [submitFailed, setSubmitFailed] = useState(false);
   const [linkFailed, setLinkFailed] = useState(false);
+  const [rememberedWorkspace] = useState(() => readLastWorkspace());
   const { control, getValues } = useForm<SignInValues>({
-    defaultValues: { workspace: readLastWorkspace(), identifier: '', password: '' },
+    defaultValues: { workspace: rememberedWorkspace, identifier: '', password: '' },
   });
   const forgotUrl = webAppUrl(process.env.EXPO_PUBLIC_NERYTH_API_ORIGIN, '/forgot-password');
   const privacyUrl = safeExternalUrl(process.env.EXPO_PUBLIC_NERYTH_PRIVACY_URL);
@@ -118,113 +121,137 @@ export function MobileSignIn({
   return (
     <View style={styles.screen}>
       <EnterTransition kind="container" style={styles.header}>
-        <Image accessible={false} source={require('../../assets/brand-mark.png')} style={styles.mark} testID="sign-in-brand-mark" />
-        <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.appName, { color: palette.text }]}>
-          {t('app.name')}
-        </Text>
-        <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.tagline, { color: palette.mutedText }]} testID="sign-in-tagline">
-          {t('runtime.signIn.tagline')}
-        </Text>
+        <View style={[styles.markShadow, elevation.brand, { backgroundColor: palette.brandMark }]}>
+          <Image accessible={false} source={require('../../assets/brand-mark.png')} style={styles.mark} testID="sign-in-brand-mark" />
+        </View>
+        <View style={styles.titleBlock}>
+          {/* The visible large title is the product name; assistive tech hears the full "Sign in to Neryth". */}
+          <Text
+            accessibilityLabel={t('runtime.signIn.title')}
+            accessibilityRole="header"
+            maxFontSizeMultiplier={tokens.type.maximumScale}
+            style={[styles.appName, tokens.typography.largeTitle, { color: palette.text }]}
+          >
+            {t('app.name')}
+          </Text>
+          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.tagline, tokens.typography.body, { color: palette.mutedText }]} testID="sign-in-tagline">
+            {t('runtime.signIn.tagline')}
+          </Text>
+        </View>
       </EnterTransition>
       <EnterTransition delay={80} kind="container">
-        <View style={[styles.card, elevation.card]} testID="production-sign-in">
-          <Text accessibilityRole="header" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.title, { color: palette.text }]}>{t('runtime.signIn.title')}</Text>
-          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>{t('runtime.signIn.description')}</Text>
-          {SIGN_IN_FIELDS.map((name) => (
-            <Controller
-              control={control}
-              key={name}
-              name={name}
-              render={({ field: { onBlur, onChange, value } }) => {
+        <View style={styles.form} testID="production-sign-in">
+          <View style={[styles.group, { backgroundColor: palette.surface, borderRadius: tokens.radius.card }]}>
+            {SIGN_IN_FIELDS.map((name, index) => (
+              <Fragment key={name}>
+                {index > 0 ? <View style={[styles.separator, { backgroundColor: palette.separator }]} /> : null}
+                <Controller
+                  control={control}
+                  name={name}
+                  render={({ field: { onBlur, onChange, value } }) => {
+                    const errorKey = fieldErrors[name];
+                    const invalid = errorKey !== undefined;
+                    const focused = focusedField === name;
+                    return (
+                      // Constant 2pt edge: focus only recolours it, so nothing shifts.
+                      <View style={[styles.row, {
+                        backgroundColor: invalid ? palette.criticalBg : 'transparent',
+                        borderColor: focused ? palette.focus : 'transparent',
+                        minHeight: tokens.size.field,
+                      }]}>
+                        <Ionicons accessible={false} color={invalid ? palette.critical : palette.action} name={FIELD_ICONS[name]} size={22} />
+                        <TextInput
+                          accessibilityLabel={t(`runtime.signIn.${name}`)}
+                          accessibilityHint={errorKey ? t(`runtime.signIn.validation.${errorKey}`) : undefined}
+                          accessibilityState={{ disabled: busy }}
+                          autoCapitalize="none"
+                          autoComplete={name === 'identifier' ? 'username' : name === 'password' ? 'current-password' : 'off'}
+                          textContentType={name === 'identifier' ? 'username' : name === 'password' ? 'password' : 'none'}
+                          importantForAutofill={name === 'workspace' ? 'no' : 'yes'}
+                          returnKeyType={name === 'password' ? 'go' : 'next'}
+                          submitBehavior={name === 'password' ? 'blurAndSubmit' : 'submit'}
+                          onSubmitEditing={() => {
+                            if (busy) return;
+                            if (name === 'password') void submit();
+                            else focusInput(inputRefs.current[name === 'workspace' ? 'identifier' : 'password']);
+                          }}
+                          autoCorrect={false}
+                          editable={!busy}
+                          maxFontSizeMultiplier={tokens.type.maximumScale}
+                          onBlur={() => {
+                            setFocusedField((current) => current === name ? null : current);
+                            setFieldError(name, validateField(name, getValues(name)));
+                            onBlur();
+                          }}
+                          onChangeText={(nextValue) => {
+                            onChange(nextValue);
+                            // Once a message is showing it follows the value, so it clears the moment the fix is typed.
+                            if (fieldErrors[name]) setFieldError(name, validateField(name, nextValue));
+                            if (validationField === name && !validateField(name, nextValue)) setValidationField(null);
+                          }}
+                          onFocus={() => setFocusedField(name)}
+                          placeholder={t(`runtime.signIn.${name}`)}
+                          placeholderTextColor={palette.mutedText}
+                          ref={(target) => { inputRefs.current[name] = target; }}
+                          secureTextEntry={name === 'password' && !passwordVisible}
+                          // A remembered workspace is replaced, not appended to, by whatever is typed or pasted next.
+                          selectTextOnFocus={name === 'workspace'}
+                          style={[styles.input, { color: palette.text }]}
+                          testID={`sign-in-${name}`}
+                          value={value}
+                        />
+                        {name === 'workspace' && rememberedWorkspace !== '' && value.trim() === rememberedWorkspace ? (
+                          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.remembered, { color: palette.mutedText }]} testID="sign-in-workspace-remembered">
+                            {t('runtime.signIn.remembered')}
+                          </Text>
+                        ) : null}
+                        {name === 'password' ? (
+                          <MotionPressable
+                            accessibilityRole="button"
+                            accessibilityLabel={t(passwordVisible ? 'runtime.signIn.hidePassword' : 'runtime.signIn.showPassword')}
+                            accessibilityState={{ disabled: busy, expanded: passwordVisible }}
+                            disabled={busy}
+                            onPress={() => setPasswordVisible((current) => !current)}
+                            style={styles.eye}
+                            testID="sign-in-password-visibility"
+                          >
+                            <Ionicons accessible={false} color={palette.mutedText} name={passwordVisible ? 'eye-off-outline' : 'eye-outline'} size={22} />
+                          </MotionPressable>
+                        ) : null}
+                      </View>
+                    );
+                  }}
+                />
+              </Fragment>
+            ))}
+          </View>
+          {SIGN_IN_FIELDS.some((name) => fieldErrors[name]) ? (
+            <View style={styles.messages}>
+              {SIGN_IN_FIELDS.map((name) => {
                 const errorKey = fieldErrors[name];
-                const invalid = errorKey !== undefined;
-                return (
-                  <View style={styles.field}>
-                    <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.label, { color: palette.text }]}>{t(`runtime.signIn.${name}`)}</Text>
-                    {/* Constant border width: focus and error only recolour the edge, so nothing shifts. */}
-                    <View style={[styles.inputRow, {
-                      backgroundColor: palette.background,
-                      borderColor: invalid ? palette.critical : focusedField === name ? palette.action : palette.border,
-                      borderRadius: tokens.radius.card,
-                      minHeight: tokens.size.minimumOperationalRow,
-                    }]}>
-                      <Ionicons accessible={false} color={focusedField === name ? palette.action : palette.mutedText} name={FIELD_ICONS[name]} size={22} style={styles.leadingIcon} />
-                      <TextInput
-                        accessibilityLabel={t(`runtime.signIn.${name}`)}
-                        accessibilityHint={errorKey ? t(`runtime.signIn.validation.${errorKey}`) : undefined}
-                        accessibilityState={{ disabled: busy }}
-                        autoCapitalize="none"
-                        autoComplete={name === 'identifier' ? 'username' : name === 'password' ? 'current-password' : 'off'}
-                        textContentType={name === 'identifier' ? 'username' : name === 'password' ? 'password' : 'none'}
-                        importantForAutofill={name === 'workspace' ? 'no' : 'yes'}
-                        returnKeyType={name === 'password' ? 'go' : 'next'}
-                        submitBehavior={name === 'password' ? 'blurAndSubmit' : 'submit'}
-                        onSubmitEditing={() => {
-                          if (busy) return;
-                          if (name === 'password') void submit();
-                          else focusInput(inputRefs.current[name === 'workspace' ? 'identifier' : 'password']);
-                        }}
-                        autoCorrect={false}
-                        editable={!busy}
-                        maxFontSizeMultiplier={tokens.type.maximumScale}
-                        onBlur={() => {
-                          setFocusedField((current) => current === name ? null : current);
-                          setFieldError(name, validateField(name, getValues(name)));
-                          onBlur();
-                        }}
-                        onChangeText={(nextValue) => {
-                          onChange(nextValue);
-                          // Once a message is showing it follows the value, so it clears the moment the fix is typed.
-                          if (fieldErrors[name]) setFieldError(name, validateField(name, nextValue));
-                          if (validationField === name && !validateField(name, nextValue)) setValidationField(null);
-                        }}
-                        onFocus={() => setFocusedField(name)}
-                        ref={(target) => { inputRefs.current[name] = target; }}
-                        secureTextEntry={name === 'password' && !passwordVisible}
-                        // A remembered workspace is replaced, not appended to, by whatever is typed or pasted next.
-                        selectTextOnFocus={name === 'workspace'}
-                        style={[styles.input, { color: palette.text }]}
-                        testID={`sign-in-${name}`}
-                        value={value}
-                      />
-                      {name === 'password' ? (
-                        <MotionPressable
-                          accessibilityRole="button"
-                          accessibilityLabel={t(passwordVisible ? 'runtime.signIn.hidePassword' : 'runtime.signIn.showPassword')}
-                          accessibilityState={{ disabled: busy, expanded: passwordVisible }}
-                          disabled={busy}
-                          onPress={() => setPasswordVisible((current) => !current)}
-                          style={styles.eye}
-                          testID="sign-in-password-visibility"
-                        >
-                          <Ionicons accessible={false} color={palette.mutedText} name={passwordVisible ? 'eye-off-outline' : 'eye-outline'} size={24} />
-                        </MotionPressable>
-                      ) : null}
-                    </View>
-                    {errorKey ? (
-                      <Text
-                        maxFontSizeMultiplier={tokens.type.maximumScale}
-                        style={[styles.fieldError, { color: palette.critical }]}
-                        testID={`sign-in-${name}-error`}
-                      >
-                        {`× ${t(`runtime.signIn.validation.${errorKey}`)}`}
-                      </Text>
-                    ) : null}
-                  </View>
-                );
-              }}
-            />
-          ))}
+                return errorKey ? (
+                  <Text
+                    key={name}
+                    maxFontSizeMultiplier={tokens.type.maximumScale}
+                    style={[styles.fieldError, { color: palette.critical }]}
+                    testID={`sign-in-${name}-error`}
+                  >
+                    {`× ${t(`runtime.signIn.validation.${errorKey}`)}`}
+                  </Text>
+                ) : null;
+              })}
+            </View>
+          ) : null}
           {validationField ? (
             <View
               accessible
               accessibilityLabel={`${t('validation.title')}. ${t('validation.firstErrorMessage', { field: t(`runtime.signIn.${validationField}`) })}`}
               accessibilityLiveRegion="assertive"
               accessibilityRole="alert"
-              style={[styles.validationSummary, { borderColor: palette.critical }]}
+              style={[styles.validationSummary, { backgroundColor: palette.criticalBg }]}
               testID="sign-in-validation-summary"
             >
-              <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.label, { color: palette.critical }]}>
+              <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.summaryTitle, { color: palette.critical }]}>
                 {t('validation.title')}
               </Text>
               <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.text }]}>
@@ -239,15 +266,17 @@ export function MobileSignIn({
                 : safeErrorTranslationKey('signInFailed'))}
             </Text>
           ) : null}
-          <Button
-            busy={busy}
-            label={t(busy ? 'runtime.signIn.working' : 'runtime.signIn.action')}
-            onPress={() => void submit()}
-            operational
-            showSpinner
-            testID="sign-in-submit"
-            variant="primary"
-          />
+          <View style={styles.action}>
+            <Button
+              busy={busy}
+              label={t(busy ? 'runtime.signIn.working' : 'runtime.signIn.action')}
+              onPress={() => void submit()}
+              operational
+              showSpinner
+              testID="sign-in-submit"
+              variant="primary"
+            />
+          </View>
           {forgotUrl ? (
             <MotionPressable
               accessibilityRole="link"
@@ -255,7 +284,7 @@ export function MobileSignIn({
               style={styles.link}
               testID="sign-in-forgot-password"
             >
-              <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.linkLabel, { color: palette.action }]}>
+              <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.linkLabel, { color: palette.actionText }]}>
                 {t('runtime.signIn.forgotPassword')}
               </Text>
             </MotionPressable>
@@ -278,7 +307,7 @@ export function MobileSignIn({
             style={styles.link}
             testID="sign-in-privacy"
           >
-            <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.linkLabel, { color: palette.action }]}>
+            <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.footnoteLink, { color: palette.actionText }]}>
               {t('runtime.signIn.privacy')}
             </Text>
           </MotionPressable>
@@ -289,24 +318,29 @@ export function MobileSignIn({
 }
 
 const styles = StyleSheet.create({
-  appName: { fontSize: 24, fontWeight: '800', textAlign: 'center', writingDirection: 'auto' },
-  body: { fontSize: 16, lineHeight: 24, textAlign: 'auto', writingDirection: 'auto' },
-  card: { borderRadius: 24, borderWidth: 1, gap: 20, padding: 20 },
+  action: { paddingTop: 20 },
+  appName: { fontWeight: '700', textAlign: 'center', writingDirection: 'auto' },
+  body: { fontSize: 16, lineHeight: 21, textAlign: 'auto', writingDirection: 'auto' },
   eye: { alignItems: 'center', justifyContent: 'center', minHeight: 48, minWidth: 48 },
-  field: { gap: 8 },
-  fieldError: { fontSize: 14, fontWeight: '700', lineHeight: 21, textAlign: 'auto', writingDirection: 'auto' },
-  footer: { alignItems: 'center', columnGap: 8, flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center' },
-  header: { alignItems: 'center', gap: 8, paddingVertical: 8 },
-  helper: { fontSize: 14, lineHeight: 20, textAlign: 'center', writingDirection: 'auto' },
-  input: { flex: 1, fontSize: 17, minHeight: 52, paddingHorizontal: 4, paddingVertical: 12, textAlign: 'auto', writingDirection: 'auto' },
-  inputRow: { alignItems: 'center', borderWidth: 2, flexDirection: 'row', paddingStart: 14 },
-  label: { fontSize: 16, fontWeight: '700', textAlign: 'auto', writingDirection: 'auto' },
-  leadingIcon: { marginEnd: 8 },
-  link: { alignItems: 'center', alignSelf: 'center', justifyContent: 'center', minHeight: 48, paddingHorizontal: 8 },
-  linkLabel: { fontSize: 15, fontWeight: '700', textAlign: 'center', writingDirection: 'auto' },
-  mark: { borderRadius: 16, height: 64, width: 64 },
-  screen: { gap: 20 },
-  tagline: { fontSize: 15, lineHeight: 22, textAlign: 'center', writingDirection: 'auto' },
-  title: { fontSize: 24, fontWeight: '800', textAlign: 'auto', writingDirection: 'auto' },
-  validationSummary: { borderRadius: 10, borderWidth: 2, gap: 4, padding: 12 },
+  fieldError: { fontSize: 13, fontWeight: '600', lineHeight: 18, textAlign: 'auto', writingDirection: 'auto' },
+  footer: { alignItems: 'center', gap: 2, paddingTop: 32 },
+  footnoteLink: { fontSize: 13, fontWeight: '500', lineHeight: 18, textAlign: 'center', writingDirection: 'auto' },
+  form: { gap: 12, paddingTop: 28 },
+  group: { overflow: 'hidden' },
+  header: { alignItems: 'center', gap: 20, paddingTop: 8 },
+  helper: { fontSize: 13, lineHeight: 18, textAlign: 'center', writingDirection: 'auto' },
+  input: { flex: 1, fontSize: 17, minHeight: 48, paddingVertical: 8, textAlign: 'auto', writingDirection: 'auto' },
+  link: { alignItems: 'center', alignSelf: 'center', justifyContent: 'center', minHeight: 48, paddingHorizontal: 12 },
+  linkLabel: { fontSize: 15, fontWeight: '500', lineHeight: 20, textAlign: 'center', writingDirection: 'auto' },
+  mark: { borderRadius: 22, height: 92, width: 92 },
+  markShadow: { borderRadius: 22, height: 92, width: 92 },
+  messages: { gap: 4, paddingHorizontal: 16 },
+  remembered: { fontSize: 13, lineHeight: 18, textAlign: 'auto', writingDirection: 'auto' },
+  row: { alignItems: 'center', borderWidth: 2, flexDirection: 'row', gap: 12, paddingEnd: 12, paddingStart: 14 },
+  screen: { paddingHorizontal: 8 },
+  separator: { height: StyleSheet.hairlineWidth, marginStart: ROW_INSET },
+  summaryTitle: { fontSize: 16, fontWeight: '600', lineHeight: 21, textAlign: 'auto', writingDirection: 'auto' },
+  tagline: { maxWidth: 280, textAlign: 'center', writingDirection: 'auto' },
+  titleBlock: { alignItems: 'center', gap: 6 },
+  validationSummary: { borderRadius: 14, gap: 4, padding: 12 },
 });

@@ -111,14 +111,14 @@ export function AppScaffold({
           accessibilityRole="button"
           onPress={() => Keyboard.dismiss()}
           style={({ pressed }) => [styles.keyboardDismiss, {
-            backgroundColor: pressed ? palette.border : palette.surface,
-            borderColor: palette.border,
+            backgroundColor: pressed ? palette.surfaceAlt : palette.surface,
+            borderColor: palette.separator,
             minHeight: tokens.size.minimumTouchTarget,
           }]}
           testID="dismiss-keyboard"
         >
-          <Ionicons accessible={false} name="chevron-down" size={20} color={palette.action} />
-          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={{ color: palette.action, fontSize: 16, fontWeight: '700', flexShrink: 1 }}>
+          <Ionicons accessible={false} name="chevron-down" size={20} color={palette.actionText} />
+          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={{ color: palette.actionText, fontSize: 16, fontWeight: '600', flexShrink: 1 }}>
             {t('accessibility.dismissKeyboard')}
           </Text>
         </MotionPressable>
@@ -160,9 +160,9 @@ export function AppScaffold({
               onFocus={() => setThemeButtonFocused(true)}
               onPress={() => setThemePreference(mode === 'dark' ? 'light' : 'dark')}
               style={({ pressed }) => [styles.themeButton, {
-                backgroundColor: pressed ? palette.border : palette.surface,
-                borderColor: themeButtonFocused ? palette.focus : palette.border,
-                borderWidth: themeButtonFocused ? tokens.accessibility.focusIndicatorWidth : 1,
+                backgroundColor: pressed ? palette.border : palette.fill,
+                borderColor: palette.focus,
+                borderWidth: themeButtonFocused ? tokens.accessibility.focusIndicatorWidth : 0,
                 minHeight: tokens.size.minimumTouchTarget,
                 minWidth: tokens.size.minimumTouchTarget,
               }]}
@@ -173,9 +173,9 @@ export function AppScaffold({
           {showHeading && !chromeless && titleKey !== 'runtime.signIn.title' ? (
             <View style={styles.headingCopy}>
               <Text accessibilityRole="header" allowFontScaling maxFontSizeMultiplier={tokens.type.maximumScale}
-                style={[styles.title, { color: palette.text }]}>{t(titleKey)}</Text>
+                style={[styles.title, tokens.typography.largeTitle, { color: palette.text }]}>{t(titleKey)}</Text>
               <Text allowFontScaling maxFontSizeMultiplier={tokens.type.maximumScale}
-                style={[styles.subtitle, { color: palette.mutedText }]}>{t(subtitleKey)}</Text>
+                style={[styles.subtitle, tokens.typography.callout, { color: palette.mutedText }]}>{t(subtitleKey)}</Text>
             </View>
           ) : null}
           {settingsErrorCode ? (
@@ -218,7 +218,7 @@ const styles = StyleSheet.create({
   taskContent: { paddingBottom: 0, paddingTop: 8 },
   keyboardDismiss: {
     alignItems: 'center',
-    borderBottomWidth: 1,
+    borderBottomWidth: StyleSheet.hairlineWidth,
     flexDirection: 'row',
     flexShrink: 0,
     gap: 8,
@@ -237,9 +237,9 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   brand: { alignItems: 'center', flexDirection: 'row', flex: 1, gap: 10, minWidth: 0 },
-  brandIcon: { width: 34, height: 34, borderRadius: 7 },
+  brandIcon: { width: 34, height: 34, borderRadius: 8 },
   brandRow: { alignItems: 'center', flexDirection: 'row', gap: 12, justifyContent: 'space-between' },
-  wordmark: { flexShrink: 1, fontSize: 20, fontWeight: '800', textAlign: 'auto', writingDirection: 'auto' },
+  wordmark: { flexShrink: 1, fontSize: 20, fontWeight: '700', textAlign: 'auto', writingDirection: 'auto' },
   safeArea: {
     flex: 1,
   },
@@ -248,8 +248,6 @@ const styles = StyleSheet.create({
     paddingTop: 16,
   },
   subtitle: {
-    fontSize: 16,
-    lineHeight: 24,
     textAlign: 'auto',
     writingDirection: 'auto',
   },
@@ -271,7 +269,7 @@ const styles = StyleSheet.create({
   },
   themeButton: {
     alignItems: 'center',
-    borderRadius: 8,
+    borderRadius: 999,
     justifyContent: 'center',
     paddingHorizontal: 12,
   },
@@ -280,9 +278,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   title: {
-    fontSize: 28,
-    fontWeight: '800',
-    lineHeight: 40,
+    fontWeight: '700',
     textAlign: 'auto',
     writingDirection: 'auto',
   },

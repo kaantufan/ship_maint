@@ -24,16 +24,21 @@ export const useAppTheme = () => {
   const themePreference = useUIStore((state) => state.themePreference);
   const mode = resolveColorMode(themePreference, systemMode);
   const palette = tokens.color[mode];
-  const { surface, borderColor, ...cardShadow } = tokens.elevation[mode].card;
+  const { surface, ...cardShadow } = tokens.elevation[mode].card;
+  const { raised, tile, thumb, brand } = tokens.elevation[mode];
 
   return {
     mode,
     palette,
     tokens,
-    // Ready-to-spread View styles: `card` for shared card surfaces, `raised` for the primary action.
+    // Ready-to-spread View styles. `card` is a borderless white-on-gray surface; the rest are the only soft shadows
+    // the system allows: `raised` (primary button), `tile` (selected answer tile), `thumb` (segmented control), `brand` (logo).
     elevation: {
-      card: { ...cardShadow, backgroundColor: palette[surface as keyof typeof palette], borderColor },
-      raised: tokens.elevation[mode].raised,
+      card: { ...cardShadow, backgroundColor: palette[surface as keyof typeof palette] },
+      raised,
+      tile,
+      thumb,
+      brand,
     },
   };
 };

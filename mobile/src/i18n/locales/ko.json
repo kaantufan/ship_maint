@@ -450,7 +450,8 @@
       "tagline": "정비 작업을 손안에, 오프라인에서도.",
       "forgotPassword": "비밀번호를 잊으셨나요?",
       "organisationAccount": "계정은 소속 조직에서 제공합니다.",
-      "privacy": "개인정보"
+      "privacy": "개인정보",
+      "remembered": "저장됨"
     },
     "assignedWorkUnavailable": {
       "title": "할당 작업을 사용할 수 없음",

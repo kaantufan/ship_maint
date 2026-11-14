@@ -205,7 +205,7 @@ export function WorkOrderDetail({ workOrderId, mode = 'work' }: { workOrderId: s
               onChangeText={setReviewComment}
               placeholder={t('field.work.reviewCommentPlaceholder')}
               placeholderTextColor={palette.mutedText}
-              style={[styles.input, { borderColor: palette.border, color: palette.text }]}
+              style={[styles.input, { borderColor: palette.fieldBorder, color: palette.text }]}
               testID="work-review-comment"
               value={reviewComment}
             />
@@ -259,7 +259,7 @@ export function WorkOrderDetail({ workOrderId, mode = 'work' }: { workOrderId: s
             onChangeText={setReviewComment}
             placeholder={t('field.work.reviewCommentPlaceholder')}
             placeholderTextColor={palette.mutedText}
-            style={[styles.input, { borderColor: palette.border, color: palette.text }]}
+            style={[styles.input, { borderColor: palette.fieldBorder, color: palette.text }]}
             testID="work-review-comment"
             value={reviewComment}
           />

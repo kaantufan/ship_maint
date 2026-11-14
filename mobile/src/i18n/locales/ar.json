@@ -450,7 +450,8 @@
       "tagline": "أعمال الصيانة بين يديك، حتى بدون اتصال.",
       "forgotPassword": "هل نسيت كلمة المرور؟",
       "organisationAccount": "مؤسستك هي التي توفّر حسابك.",
-      "privacy": "الخصوصية"
+      "privacy": "الخصوصية",
+      "remembered": "محفوظ"
     },
     "assignedWorkUnavailable": {
       "title": "العمل المعيّن غير متاح",

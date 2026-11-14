@@ -450,7 +450,8 @@
       "tagline": "El trabajo de mantenimiento en tu mano, incluso sin conexión.",
       "forgotPassword": "¿Olvidaste tu contraseña?",
       "organisationAccount": "Tu organización proporciona tu cuenta.",
-      "privacy": "Privacidad"
+      "privacy": "Privacidad",
+      "remembered": "Recordado"
     },
     "assignedWorkUnavailable": {
       "title": "Trabajo asignado no disponible",

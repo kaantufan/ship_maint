@@ -107,10 +107,10 @@ export function TabSelectionIndicator({
       style={tabStyles.tabIconWrapper}
       testID={testID}
     >
-      <Ionicons accessible={false} name={TAB_ICONS[routeId]} size={23} color={selected ? palette.focus : palette.mutedText} />
+      <Ionicons accessible={false} name={TAB_ICONS[routeId]} size={23} color={selected ? palette.action : palette.mutedText} />
       <View style={[tabStyles.tabIndicator, {
-        backgroundColor: selected ? palette.focus : 'transparent',
-        borderColor: selected ? palette.focus : 'transparent',
+        backgroundColor: selected ? palette.action : 'transparent',
+        borderColor: selected ? palette.action : 'transparent',
         borderWidth: selected ? tokens.accessibility.focusIndicatorWidth : 0,
       }]} testID={`${testID}-indicator`} />
     </View>
@@ -121,7 +121,7 @@ const tabStyles = StyleSheet.create({
   tabIconWrapper: { height: 28, alignItems: 'center', justifyContent: 'flex-start' },
   tabIndicator: { position: 'absolute', bottom: 0, borderRadius: 999, height: 3, width: 14 },
   tabLabel: {
-    flexShrink: 1, fontSize: 12, fontWeight: '700', includeFontPadding: false,
+    flexShrink: 1, fontSize: 11, fontWeight: '600', includeFontPadding: false,
     lineHeight: TAB_BAR_GEOMETRY.labelLineHeight, textAlign: 'center', width: '100%', writingDirection: 'auto',
   },
 });

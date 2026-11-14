@@ -450,7 +450,8 @@
       "tagline": "Bakım işlerin elinin altında, çevrimdışıyken bile.",
       "forgotPassword": "Parolanı unuttun mu?",
       "organisationAccount": "Hesabını kurumun sağlar.",
-      "privacy": "Gizlilik"
+      "privacy": "Gizlilik",
+      "remembered": "Hatırlandı"
     },
     "assignedWorkUnavailable": {
       "title": "Atanmış iş kullanılamıyor",

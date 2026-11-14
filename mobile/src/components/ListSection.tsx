@@ -8,6 +8,10 @@ import { MotionPressable } from './motion';
 
 type IconName = ComponentProps<typeof Ionicons>['name'];
 
+// Row padding (14) and, with an icon, the 32pt tile plus its 12pt gap.
+const ROW_INSET = 14;
+const ROW_ICON_INSET = 58;
+
 export function ListSection({ title, footer, testID, bare = false, radioGroup, children }: {
   title?: string;
   footer?: string;
@@ -36,11 +40,12 @@ export function ListSection({ title, footer, testID, bare = false, radioGroup, c
       {bare ? children : (
         <View
           {...(isRadioGroup ? { accessibilityRole: 'radiogroup' as const } : {})}
-          style={[styles.group, { backgroundColor: palette.surfaceAlt, borderRadius: tokens.radius.card }]}
+          style={[styles.group, { backgroundColor: palette.surface, borderRadius: tokens.radius.card }]}
         >
           {rows.map((row, index) => (
             <View key={index}>
-              {index > 0 ? <View style={[styles.separator, { backgroundColor: palette.border }]} /> : null}
+              {/* Inset hairline: it starts at the text column, so it clears the row's icon tile when there is one. */}
+              {index > 0 ? <View style={[styles.separator, { backgroundColor: palette.separator, marginStart: isValidElement<{ icon?: IconName }>(row) && row.props.icon ? ROW_ICON_INSET : ROW_INSET }]} /> : null}
               {row}
             </View>
           ))}
@@ -87,7 +92,11 @@ export function ListRow({
   const radio = role === 'radio';
   const body = (
     <>
-      {icon ? <Ionicons accessible={false} color={disabled ? palette.disabledText : palette.action} name={icon} size={22} /> : null}
+      {icon ? (
+        <View style={[styles.iconTile, { backgroundColor: disabled ? palette.neutralBg : palette.infoBg }]}>
+          <Ionicons accessible={false} color={disabled ? palette.disabledText : palette.action} name={icon} size={18} />
+        </View>
+      ) : null}
       <View style={styles.copy}>
         <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.rowTitle, { color: textColor }]}>{title}</Text>
         {subtitle ? <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.subtitle, { color: mutedColor }]}>{subtitle}</Text> : null}
@@ -98,7 +107,7 @@ export function ListRow({
       {radio ? (
         <Ionicons accessible={false} color={selected && !disabled ? palette.action : mutedColor} name={selected ? 'radio-button-on' : 'radio-button-off'} size={22} />
       ) : onPress ? (
-        <Ionicons accessible={false} color={mutedColor} name={I18nManager.isRTL ? 'chevron-back' : 'chevron-forward'} size={20} />
+        <Ionicons accessible={false} color={disabled ? palette.disabledText : palette.tertiary} name={I18nManager.isRTL ? 'chevron-back' : 'chevron-forward'} size={16} />
       ) : null}
     </>
   );
@@ -121,13 +130,14 @@ export function ListRow({
 
 const styles = StyleSheet.create({
   copy: { flex: 1, gap: 2 },
-  footer: { fontSize: 13, lineHeight: 18, paddingHorizontal: 4, textAlign: 'auto', writingDirection: 'auto' },
+  footer: { fontSize: 13, lineHeight: 18, paddingHorizontal: 16, textAlign: 'auto', writingDirection: 'auto' },
   group: { overflow: 'hidden' },
-  row: { alignItems: 'center', flexDirection: 'row', gap: 12, paddingHorizontal: 16, paddingVertical: 12 },
-  rowTitle: { fontSize: 17, fontWeight: '600', lineHeight: 22, textAlign: 'auto', writingDirection: 'auto' },
+  iconTile: { alignItems: 'center', borderRadius: 8, height: 32, justifyContent: 'center', width: 32 },
+  row: { alignItems: 'center', flexDirection: 'row', gap: 12, paddingEnd: 12, paddingStart: 14, paddingVertical: 12 },
+  rowTitle: { fontSize: 17, fontWeight: '400', letterSpacing: -0.2, lineHeight: 22, textAlign: 'auto', writingDirection: 'auto' },
   section: { gap: 8 },
   separator: { height: StyleSheet.hairlineWidth },
   subtitle: { fontSize: 15, lineHeight: 20, textAlign: 'auto', writingDirection: 'auto' },
-  title: { fontSize: 13, fontWeight: '700', lineHeight: 18, paddingHorizontal: 4, textAlign: 'auto', writingDirection: 'auto' },
+  title: { fontSize: 13, fontWeight: '600', lineHeight: 18, paddingHorizontal: 16, textAlign: 'auto', writingDirection: 'auto' },
   value: { fontSize: 15, lineHeight: 20, textAlign: 'auto', writingDirection: 'auto' },
 });

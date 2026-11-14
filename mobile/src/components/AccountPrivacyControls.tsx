@@ -81,7 +81,7 @@ export function AccountPrivacyControls({ online, onRequestDeletion }: {
         maxLength={1024}
         onChangeText={setCurrentPassword}
         secureTextEntry
-        style={[styles.input, { borderColor: palette.border, color: palette.text, minHeight: tokens.size.minimumTouchTarget }]}
+        style={[styles.input, { borderColor: palette.fieldBorder, color: palette.text, minHeight: tokens.size.minimumTouchTarget }]}
         testID="deletion-current-password"
         textContentType="password"
         value={currentPassword}
@@ -94,7 +94,7 @@ export function AccountPrivacyControls({ online, onRequestDeletion }: {
         maxLength={MAX_REASON_LENGTH}
         multiline
         onChangeText={setReason}
-        style={[styles.input, styles.reason, { borderColor: palette.border, color: palette.text }]}
+        style={[styles.input, styles.reason, { borderColor: palette.fieldBorder, color: palette.text }]}
         testID="deletion-reason"
         value={reason}
       />

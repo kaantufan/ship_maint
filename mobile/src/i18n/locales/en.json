@@ -450,7 +450,8 @@
       "tagline": "Maintenance work in your hand, even offline.",
       "forgotPassword": "Forgot password?",
       "organisationAccount": "Your organisation provides your account.",
-      "privacy": "Privacy"
+      "privacy": "Privacy",
+      "remembered": "Remembered"
     },
     "assignedWorkUnavailable": {
       "title": "Assigned work unavailable",

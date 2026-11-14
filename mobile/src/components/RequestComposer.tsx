@@ -81,7 +81,7 @@ export function RequestComposer() {
             onChangeText={field.onChange}
             placeholder={t('field.requests.titlePlaceholder')}
             placeholderTextColor={palette.mutedText}
-            style={[styles.input, { borderColor: fieldState.error ? palette.critical : palette.border, color: palette.text, minHeight: tokens.size.minimumTouchTarget }]}
+            style={[styles.input, { borderColor: fieldState.error ? palette.critical : palette.fieldBorder, color: palette.text, minHeight: tokens.size.minimumTouchTarget }]}
             testID="request-title"
             value={field.value}
           />
@@ -97,7 +97,7 @@ export function RequestComposer() {
             onChangeText={field.onChange}
             placeholder={t('field.requests.descriptionPlaceholder')}
             placeholderTextColor={palette.mutedText}
-            style={[styles.input, styles.multiline, { borderColor: fieldState.error ? palette.critical : palette.border, color: palette.text }]}
+            style={[styles.input, styles.multiline, { borderColor: fieldState.error ? palette.critical : palette.fieldBorder, color: palette.text }]}
             testID="request-description"
             value={field.value}
           />

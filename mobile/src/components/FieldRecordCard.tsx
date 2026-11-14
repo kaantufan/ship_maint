@@ -25,7 +25,7 @@ export function FieldRecordCard({ children, title, detail, status, statusTone = 
   const content = (
     <>
       <Text accessibilityRole="header" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.title, tokens.typography.headline, { color: palette.text }]}>{title}</Text>
-      {detail ? <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.detail, tokens.typography.callout, { color: palette.mutedText }]}>{detail}</Text> : null}
+      {detail ? <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.detail, tokens.typography.subhead, { color: palette.mutedText }]}>{detail}</Text> : null}
       {status ? <StatusLabel label={status} tone={statusTone} /> : reserveStatus ? (
         <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" pointerEvents="none" style={styles.reserved}>
           <StatusLabel label={reserveStatus} tone="neutral" />
@@ -34,13 +34,20 @@ export function FieldRecordCard({ children, title, detail, status, statusTone = 
       {children}
     </>
   );
-  const style = { ...elevation.card, ...(selected ? { backgroundColor: palette.infoBg, borderColor: palette.action } : null), borderRadius: tokens.radius.card, minHeight: tokens.size.minimumOperationalRow };
+  // Borderless white card on the gray page; the 2pt edge is transparent unless the row is selected (so selection never shifts layout).
+  const style = {
+    ...elevation.card,
+    borderColor: selected ? palette.action : 'transparent',
+    borderRadius: tokens.radius.card,
+    minHeight: tokens.size.minimumOperationalRow,
+    ...(selected ? { backgroundColor: palette.infoBg } : null),
+  };
   return (
     <EnterTransition>
       {onPress ? (
-        <MotionPressable accessibilityRole="button" accessibilityState={{ selected }} {...(actionLabel ? { accessibilityHint: actionLabel } : {})} onPress={onPress} style={({ pressed }) => [styles.card, styles.pressable, style, pressed && { borderColor: palette.action }]} testID={testID}>
+        <MotionPressable accessibilityRole="button" accessibilityState={{ selected }} {...(actionLabel ? { accessibilityHint: actionLabel } : {})} onPress={onPress} style={({ pressed }) => [styles.card, styles.pressable, style, pressed && { backgroundColor: palette.surfaceAlt }]} testID={testID}>
           <View style={styles.content}>{content}</View>
-          <Ionicons accessible={false} color={palette.mutedText} name={I18nManager.isRTL ? 'chevron-back' : 'chevron-forward'} size={20} />
+          <Ionicons accessible={false} color={palette.tertiary} name={I18nManager.isRTL ? 'chevron-back' : 'chevron-forward'} size={18} />
         </MotionPressable>
       ) : <View accessibilityRole="summary" style={[styles.card, style]} testID={testID}>{content}</View>}
     </EnterTransition>
@@ -48,10 +55,10 @@ export function FieldRecordCard({ children, title, detail, status, statusTone = 
 }
 
 const styles = StyleSheet.create({
-  card: { borderWidth: 1, gap: 10, padding: 16 },
-  content: { flex: 1, gap: 10 },
+  card: { borderWidth: 2, gap: 8, padding: 14 },
+  content: { flex: 1, gap: 8 },
   pressable: { alignItems: 'center', flexDirection: 'row' },
   detail: { textAlign: 'auto', writingDirection: 'auto' },
   reserved: { opacity: 0 },
-  title: { fontWeight: '800', textAlign: 'auto', writingDirection: 'auto' },
+  title: { fontWeight: '600', textAlign: 'auto', writingDirection: 'auto' },
 });

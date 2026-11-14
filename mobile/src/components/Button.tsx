@@ -6,7 +6,8 @@ import { AppText as Text } from './AppText';
 import { useAppTheme } from '@/design/theme';
 import { MotionPressable } from './motion';
 
-// destructive is an outline (arming an irreversible action); danger is the filled confirmation.
+// primary: tint fill. secondary: neutral fill. tertiary: plain tint text. destructive is the soft red tint
+// (arming an irreversible action); danger is the filled confirmation.
 export type ButtonVariant = 'primary' | 'secondary' | 'tertiary' | 'destructive' | 'danger';
 
 export function Button({
@@ -40,7 +41,7 @@ export function Button({
   accessibilityLabel?: string | undefined;
   onPressIn?: (() => void) | undefined;
   onError?: (() => void) | undefined;
-  // Operational (field-work) actions use the 56pt row height instead of the 48pt touch target.
+  // Operational (field-work) actions use the 54pt button height instead of the 48pt touch target.
   operational?: boolean;
 }) {
   const { palette, tokens, elevation } = useAppTheme();
@@ -48,15 +49,15 @@ export function Button({
   const inactive = disabled || busy;
   // Busy labels ("Creating…") are status text, so they stay at full text contrast; only truly disabled labels are muted.
   const colors = inactive
-    ? { background: palette.disabledBg, border: palette.disabledBg, text: disabled ? palette.disabledText : palette.text }
+    ? { background: palette.disabledBg, text: disabled ? palette.disabledText : palette.text }
     : {
-        primary: { background: palette.action, border: palette.action, text: palette.onAction },
-        secondary: { background: palette.surface, border: palette.border, text: palette.action },
-        tertiary: { background: 'transparent', border: 'transparent', text: palette.action },
-        destructive: { background: 'transparent', border: palette.critical, text: palette.critical },
-        danger: { background: palette.critical, border: palette.critical, text: palette.onAction },
+        primary: { background: palette.action, text: palette.onAction },
+        secondary: { background: palette.fill, text: palette.text },
+        tertiary: { background: 'transparent', text: palette.actionText },
+        destructive: { background: palette.criticalBg, text: palette.critical },
+        danger: { background: palette.criticalFill, text: palette.onAction },
       }[variant];
-  const minHeight = operational ? tokens.size.minimumOperationalRow : tokens.size.minimumTouchTarget;
+  const minHeight = operational || variant === 'primary' ? tokens.size.button : tokens.size.minimumTouchTarget;
   // Without onError the caller owns failures: a throw or rejection propagates exactly as it would from a bare handler.
   const reportError = () => {
     try { onError?.(); } catch { /* error reporting must never raise a second failure */ }
@@ -87,9 +88,9 @@ export function Button({
         {...(onPressIn ? { onPressIn } : {})}
         style={[styles.button, {
           backgroundColor: colors.background,
-          borderColor: focused ? palette.focus : colors.border,
-          borderRadius: tokens.radius.card,
-          borderWidth: focused ? tokens.accessibility.focusIndicatorWidth : 1,
+          borderColor: palette.focus,
+          borderRadius: tokens.radius.control,
+          borderWidth: focused ? tokens.accessibility.focusIndicatorWidth : 0,
           minHeight,
           minWidth: iconOnly ? minHeight : tokens.size.minimumTouchTarget,
           paddingHorizontal: iconOnly ? 0 : 16,
@@ -122,6 +123,6 @@ export function Button({
 
 const styles = StyleSheet.create({
   button: { alignItems: 'center', flexDirection: 'row', gap: 8, justifyContent: 'center', paddingVertical: 8 },
-  label: { flexShrink: 1, fontSize: 16, fontWeight: '800', textAlign: 'center', writingDirection: 'auto' },
+  label: { flexShrink: 1, fontSize: 17, fontWeight: '600', letterSpacing: -0.2, lineHeight: 22, textAlign: 'center', writingDirection: 'auto' },
   reason: { fontSize: 13, lineHeight: 18, paddingTop: 4, textAlign: 'auto', writingDirection: 'auto' },
 });

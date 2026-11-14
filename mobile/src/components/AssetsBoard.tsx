@@ -134,7 +134,7 @@ export function AssetsBoard({ onOpen, selectedId = null }: { onOpen?: (assetId: 
           placeholder={t('field.assets.searchPlaceholder')}
           placeholderTextColor={palette.mutedText}
           returnKeyType="search"
-          style={[styles.input, { borderColor: palette.border, color: palette.text, minHeight: tokens.size.minimumTouchTarget }]}
+          style={[styles.input, { borderColor: palette.fieldBorder, color: palette.text, minHeight: tokens.size.minimumTouchTarget }]}
           value={input}
         />
         <Button operational icon="search" iconOnly label={t('field.assets.search')} onPress={() => setSearch(input.trim())} testID="asset-search" />

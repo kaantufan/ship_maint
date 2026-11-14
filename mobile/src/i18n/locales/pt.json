@@ -450,7 +450,8 @@
       "tagline": "O trabalho de manutenção na sua mão, mesmo offline.",
       "forgotPassword": "Esqueceu a senha?",
       "organisationAccount": "A sua organização fornece a sua conta.",
-      "privacy": "Privacidade"
+      "privacy": "Privacidade",
+      "remembered": "Lembrado"
     },
     "assignedWorkUnavailable": {
       "title": "Trabalho atribuído indisponível",

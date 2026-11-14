@@ -95,6 +95,7 @@ export function OperationalContext({
   const facilityName = context.facilityName ?? t('context.noActiveFacility');
   const identityName = context.identityName ?? t('context.notSignedIn');
   const identity = roleName ? t('context.identityValue', { name: identityName, role: roleName }) : identityName;
+  const initials = identityInitials(context.identityName);
   const saveStateTone = context.saveState === 'saved'
     ? 'success'
     : context.saveState === 'needsAction'
@@ -102,23 +103,25 @@ export function OperationalContext({
       : context.saveState === 'syncing'
         ? 'active'
         : 'neutral';
+  // The visible capsule is 36pt; the pressable around it keeps the 48pt touch target.
   const facilityBody = (
-    <>
-      <View style={styles.facilityLine}>
+    <View style={[styles.capsule, { backgroundColor: palette.surface }]}>
+      <Ionicons accessible={false} name="business-outline" size={16} color={palette.action} />
+      <View style={styles.capsuleCopy}>
         <Text
           maxFontSizeMultiplier={tokens.type.maximumScale}
           style={[styles.facilityName, { color: palette.text }]}
         >
           {facilityName}
         </Text>
-        {onFacilityPress ? <Ionicons accessible={false} name="chevron-down" size={18} color={palette.action} /> : null}
+        {context.sectorName ? (
+          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.caption, { color: palette.mutedText }]}>
+            {context.sectorName}
+          </Text>
+        ) : null}
       </View>
-      {context.sectorName ? (
-        <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.caption, { color: palette.mutedText }]}>
-          {context.sectorName}
-        </Text>
-      ) : null}
-    </>
+      {onFacilityPress ? <Ionicons accessible={false} name="chevron-down" size={12} color={palette.mutedText} /> : null}
+    </View>
   );
   const pillBody = (
     <View style={styles.pillBody} testID="connection-context">
@@ -134,7 +137,7 @@ export function OperationalContext({
   return (
     <View
       accessibilityLabel={t('context.heading')}
-      style={[styles.container, { borderColor: palette.border }]}
+      style={styles.container}
       testID="operational-context"
     >
       <View style={[styles.identityColumn, scaledText && styles.identityColumnScaled]}>
@@ -160,15 +163,8 @@ export function OperationalContext({
             {facilityBody}
           </View>
         )}
-        <Text
-          accessibilityLabel={`${t('context.identity')}: ${identity}`}
-          maxFontSizeMultiplier={tokens.type.maximumScale}
-          style={[styles.caption, { color: palette.mutedText }]}
-          testID="identity-context"
-        >
-          {identity}
-        </Text>
       </View>
+      <View style={styles.trailingGroup}>
       {onSyncPress ? (
         <Pressable
           accessibilityHint={t('context.openSyncCenter')}
@@ -195,18 +191,49 @@ export function OperationalContext({
           <StatusLabel label={t(`states.${context.saveState}.label`)} tone={saveStateTone} testID="save-state-context" />
         ) : null}
       {trailing}
+      {/* The avatar stands for the signed-in identity: initials for sighted users, the full name and role for assistive tech. */}
+      <View
+        accessible
+        accessibilityLabel={`${t('context.identity')}: ${identity}`}
+        style={[styles.avatar, { backgroundColor: palette.infoBg }]}
+        testID="identity-context"
+      >
+        {initials ? (
+          <Text
+            accessibilityElementsHidden
+            importantForAccessibility="no"
+            maxFontSizeMultiplier={1.3}
+            style={[styles.initials, { color: palette.actionPressed }]}
+          >
+            {initials}
+          </Text>
+        ) : <Ionicons accessible={false} name="person-outline" size={18} color={palette.actionPressed} />}
+      </View>
+      </View>
     </View>
   );
 }
 
+// First letters of the first and last word of the name ("Ömer Kaya" -> "ÖK").
+function identityInitials(name: string | null): string {
+  const words = (name ?? '').trim().split(/\s+/u).filter(Boolean);
+  if (words.length === 0) return '';
+  const letters = [words[0]!, ...(words.length > 1 ? [words[words.length - 1]!] : [])];
+  return letters.map((word) => Array.from(word)[0] ?? '').join('').toLocaleUpperCase();
+}
+
 const styles = StyleSheet.create({
-  caption: { fontSize: 13, lineHeight: 18, textAlign: 'auto', writingDirection: 'auto' },
-  container: { alignItems: 'center', borderBottomWidth: 1, columnGap: 8, flexDirection: 'row', flexWrap: 'wrap', paddingBottom: 8, rowGap: 4 },
+  avatar: { alignItems: 'center', borderRadius: 18, height: 36, justifyContent: 'center', width: 36 },
+  capsule: { alignItems: 'center', alignSelf: 'flex-start', borderRadius: 18, flexDirection: 'row', flexShrink: 1, gap: 6, maxWidth: '100%', minHeight: 36, paddingEnd: 12, paddingStart: 10, paddingVertical: 4 },
+  capsuleCopy: { flexShrink: 1 },
+  caption: { fontSize: 12, lineHeight: 16, textAlign: 'auto', writingDirection: 'auto' },
+  container: { alignItems: 'center', columnGap: 8, flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 4 },
   facility: { justifyContent: 'center' },
-  facilityLine: { alignItems: 'center', flexDirection: 'row', gap: 4 },
-  facilityName: { flexShrink: 1, fontSize: 17, fontWeight: '600', lineHeight: 22, textAlign: 'auto', writingDirection: 'auto' },
+  facilityName: { flexShrink: 1, fontSize: 15, fontWeight: '600', lineHeight: 20, textAlign: 'auto', writingDirection: 'auto' },
   identityColumn: { flexBasis: 160, flexGrow: 1, flexShrink: 1, minWidth: 0 },
   identityColumnScaled: { flexBasis: '100%' },
+  initials: { fontSize: 14, fontWeight: '700', lineHeight: 18, textAlign: 'center' },
   pill: { flexShrink: 1, justifyContent: 'center', maxWidth: '100%' },
   pillBody: { flexShrink: 1 },
+  trailingGroup: { alignItems: 'center', columnGap: 8, flexDirection: 'row', flexShrink: 1, flexWrap: 'wrap', justifyContent: 'flex-end', rowGap: 4 },
 });

@@ -450,7 +450,8 @@
       "tagline": "维护工作尽在掌握，离线也能用。",
       "forgotPassword": "忘记密码？",
       "organisationAccount": "您的账户由所在组织提供。",
-      "privacy": "隐私"
+      "privacy": "隐私",
+      "remembered": "已记住"
     },
     "assignedWorkUnavailable": {
       "title": "无法使用已分配工作",

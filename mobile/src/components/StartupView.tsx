@@ -41,11 +41,13 @@ function PulseDots() {
 // Shown while the runtime attaches (and when attaching failed): the brand instead of a bare spinner.
 export function StartupView({ failed, onRetry }: Readonly<{ failed: boolean; onRetry(): void }>) {
   const { t } = useTranslation();
-  const { palette, tokens } = useAppTheme();
+  const { palette, tokens, elevation } = useAppTheme();
   return (
     <View style={[styles.screen, { backgroundColor: palette.background }]} testID="runtime-attachment-pending">
-      <Image accessible={false} source={require('../../assets/brand-mark.png')} style={styles.mark} />
-      <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.name, { color: palette.text }]}>{t('app.name')}</Text>
+      <View style={[styles.mark, elevation.brand, { backgroundColor: palette.brandMark }]}>
+        <Image accessible={false} source={require('../../assets/brand-mark.png')} style={styles.markImage} />
+      </View>
+      <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.name, tokens.typography.largeTitle, { color: palette.text }]}>{t('app.name')}</Text>
       <Text
         accessibilityLiveRegion="polite"
         maxFontSizeMultiplier={tokens.type.maximumScale}
@@ -57,7 +59,7 @@ export function StartupView({ failed, onRetry }: Readonly<{ failed: boolean; onR
         <MotionPressable
           accessibilityRole="button"
           onPress={onRetry}
-          style={[styles.retry, { backgroundColor: palette.action, minHeight: Math.max(56, tokens.size.minimumTouchTarget) }]}
+          style={[styles.retry, { backgroundColor: palette.action, borderRadius: tokens.radius.control, minHeight: tokens.size.button }]}
           testID="runtime-attachment-retry"
         >
           <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.retryLabel, { color: palette.onAction }]}>{t('actions.retry')}</Text>
@@ -70,10 +72,11 @@ export function StartupView({ failed, onRetry }: Readonly<{ failed: boolean; onR
 const styles = StyleSheet.create({
   dot: { borderRadius: 5, height: 10, width: 10 },
   dots: { flexDirection: 'row', gap: 8, paddingTop: 8 },
-  mark: { borderRadius: 22, height: 88, width: 88 },
-  message: { fontSize: 15, lineHeight: 22, textAlign: 'center' },
-  name: { fontSize: 24, fontWeight: '800', textAlign: 'center' },
-  retry: { alignItems: 'center', borderRadius: 14, justifyContent: 'center', paddingHorizontal: 24 },
-  retryLabel: { fontSize: 16, fontWeight: '800' },
+  mark: { borderRadius: 22, height: 92, width: 92 },
+  markImage: { borderRadius: 22, height: 92, width: 92 },
+  message: { fontSize: 17, lineHeight: 22, textAlign: 'center' },
+  name: { fontWeight: '700', textAlign: 'center' },
+  retry: { alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24 },
+  retryLabel: { fontSize: 17, fontWeight: '600' },
   screen: { alignItems: 'center', flex: 1, gap: 12, justifyContent: 'center', padding: 24 },
 });

@@ -989,7 +989,9 @@ test('app bar keeps identity, role and one sync pill visible without a details t
   />);
   expect(within(view.getByTestId('facility-context')).getByText('Facility A')).toBeOnTheScreen();
   expect(within(view.getByTestId('facility-context')).getByText('Maritime')).toBeOnTheScreen();
-  expect(view.getByTestId('identity-context')).toHaveTextContent('Technician A · Technician');
+  // The avatar shows the initials; the full identity (name and role) is its accessible name.
+  expect(view.getByTestId('identity-context')).toHaveProp('accessibilityLabel', 'Signed in: Technician A · Technician');
+  expect(within(view.getByTestId('identity-context')).getByText('TA', { includeHiddenElements: true })).toBeTruthy();
   expect(view.getByTestId('connection-context')).toBeOnTheScreen();
   expect(within(view.getByTestId('last-sync-context')).getByText('Offline · waiting to send')).toBeOnTheScreen();
   expect(view.getByTestId('save-state-context')).toBeOnTheScreen();

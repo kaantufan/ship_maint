@@ -394,7 +394,7 @@ function WorkExecutionRunnerSession({
       >
         <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.title, { color: palette.text }]}>{visible.title}</Text>
         <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>{visible.assetName}</Text>
-        <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.link, { color: palette.action }]}>{t('workExecution.card.open')}</Text>
+        <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.link, { color: palette.actionText }]}>{t('workExecution.card.open')}</Text>
       </Pressable>
     );
   }
@@ -675,7 +675,7 @@ function WorkExecutionRunnerSession({
             })); }}
             placeholder={t('workExecution.meter.placeholder')}
             placeholderTextColor={palette.mutedText}
-            style={[styles.input, { borderColor: palette.border, color: palette.text, minHeight: tokens.size.minimumTouchTarget }]}
+            style={[styles.input, { borderColor: palette.fieldBorder, color: palette.text, minHeight: tokens.size.minimumTouchTarget }]}
             testID="meter-input"
             value={textOverlays.meter?.value ?? meter.value}
           />
@@ -723,7 +723,7 @@ function WorkExecutionRunnerSession({
         })); }}
         placeholder={t('workExecution.comment.placeholder')}
         placeholderTextColor={palette.mutedText}
-        style={[styles.input, styles.comment, { borderColor: palette.border, color: palette.text }]}
+        style={[styles.input, styles.comment, { borderColor: palette.fieldBorder, color: palette.text }]}
         testID="work-comment"
         value={textOverlays.comment?.value ?? draft.comment}
       />
@@ -773,7 +773,7 @@ function WorkExecutionRunnerSession({
                     })); }}
                     placeholder={t('workExecution.inventory.quantityPlaceholder')}
                     placeholderTextColor={palette.mutedText}
-                    style={[styles.input, { borderColor: palette.border, color: palette.text, minHeight: tokens.size.minimumTouchTarget }]}
+                    style={[styles.input, { borderColor: palette.fieldBorder, color: palette.text, minHeight: tokens.size.minimumTouchTarget }]}
                     testID={`inventory-quantity-${item.id}`}
                     value={textOverlays[`quantity:${item.id}`]?.value ?? selected.quantity}
                   />

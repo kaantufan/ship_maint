@@ -450,7 +450,8 @@
       "tagline": "Wartungsaufträge in Ihrer Hand – auch offline.",
       "forgotPassword": "Passwort vergessen?",
       "organisationAccount": "Ihr Konto wird von Ihrer Organisation bereitgestellt.",
-      "privacy": "Datenschutz"
+      "privacy": "Datenschutz",
+      "remembered": "Gemerkt"
     },
     "assignedWorkUnavailable": {
       "title": "Zugewiesene Arbeit nicht verfügbar",

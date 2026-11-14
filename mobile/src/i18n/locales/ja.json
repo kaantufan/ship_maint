@@ -450,7 +450,8 @@
       "tagline": "整備作業を手元に。オフラインでも。",
       "forgotPassword": "パスワードをお忘れですか？",
       "organisationAccount": "アカウントはお使いの組織から提供されます。",
-      "privacy": "プライバシー"
+      "privacy": "プライバシー",
+      "remembered": "記憶済み"
     },
     "assignedWorkUnavailable": {
       "title": "割り当て作業を利用できません",

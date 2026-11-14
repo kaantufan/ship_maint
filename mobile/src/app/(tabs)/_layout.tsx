@@ -37,15 +37,17 @@ export default function TabLayout() {
   // Width only (no height): a left rail spans the screen, a bottom bar is sized by its content.
   const tabBarStyle = railPlacement
     ? {
-        backgroundColor: palette.surface,
-        borderColor: palette.border,
+        backgroundColor: palette.chrome,
+        borderColor: palette.separator,
         paddingEnd: TAB_RAIL.edgePadding,
         paddingStart: TAB_RAIL.edgePadding,
         width: resolveTabRailWidth({ width, height, fontScale }),
       }
     : {
-        backgroundColor: palette.surface,
-        borderTopColor: palette.border,
+        // Near-opaque chrome with a 0.5pt top hairline (no blur library: expo-blur is not installed).
+        backgroundColor: palette.chrome,
+        borderTopColor: palette.separator,
+        borderTopWidth: StyleSheet.hairlineWidth,
         ...tabBarLayout,
       };
   const tabRoutes = getNativeTabRoutes();
@@ -128,7 +130,7 @@ export default function TabLayout() {
               screenOptions={{
                 headerShown: false,
                 sceneStyle: { backgroundColor: palette.background },
-                tabBarActiveTintColor: palette.focus,
+                tabBarActiveTintColor: palette.action,
                 tabBarIconStyle: { height: TAB_BAR_GEOMETRY.iconWrapperHeight },
                 tabBarInactiveTintColor: palette.mutedText,
                 tabBarItemStyle: {
@@ -208,13 +210,13 @@ function FacilityDeviceRecoveryEntry({ onPress }: Readonly<{ onPress(): void }>)
 const styles = StyleSheet.create({
   recoveryAction: {
     alignItems: 'center',
-    borderRadius: 10,
+    borderRadius: 14,
     justifyContent: 'center',
     paddingHorizontal: 16,
   },
   recoveryLabel: {
-    fontSize: 16,
-    fontWeight: '800',
+    fontSize: 17,
+    fontWeight: '600',
     textAlign: 'center',
     writingDirection: 'auto',
   },

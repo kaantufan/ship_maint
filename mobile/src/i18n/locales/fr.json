@@ -450,7 +450,8 @@
       "tagline": "Vos travaux de maintenance à portée de main, même hors ligne.",
       "forgotPassword": "Mot de passe oublié ?",
       "organisationAccount": "Votre organisation fournit votre compte.",
-      "privacy": "Confidentialité"
+      "privacy": "Confidentialité",
+      "remembered": "Mémorisé"
     },
     "assignedWorkUnavailable": {
       "title": "Travail assigné indisponible",

@@ -51,6 +51,38 @@ test('shows the brand header with the value line above the card', () => {
   expect(view.getByTestId('sign-in-organisation-note')).toHaveTextContent('Your organisation provides your account.');
 });
 
+test('the three fields are 56pt rows of one white borderless group; the title stays available to screen readers', () => {
+  const view = render(<MobileSignIn />);
+  const ancestor = (node: { parent: unknown; props: { style?: unknown } } | null, key: string) => {
+    let current = node;
+    while (current && (StyleSheet.flatten(current.props.style as never) as Record<string, unknown> | undefined)?.[key] === undefined) current = current.parent as typeof node;
+    return current!;
+  };
+  const rows = ['workspace', 'identifier', 'password'].map((field) => ancestor(view.getByTestId(`sign-in-${field}`), 'borderColor'));
+  for (const row of rows) expect(StyleSheet.flatten(row.props.style as never)).toMatchObject({ minHeight: 56, borderColor: 'transparent' });
+  const groups = new Set(rows.map((row) => ancestor(row.parent as typeof row, 'borderRadius')));
+  expect(groups.size).toBe(1);
+  expect(StyleSheet.flatten([...groups][0]!.props.style as never)).toMatchObject({ backgroundColor: '#FFFFFF', borderRadius: 16 });
+  expect(view.getByText('Neryth CMMS')).toHaveProp('accessibilityRole', 'header');
+  expect(view.getByText('Neryth CMMS')).toHaveProp('accessibilityLabel', 'Sign in to Neryth');
+  expect(view.getByTestId('sign-in-submit')).toBeOnTheScreen();
+  expect(StyleSheet.flatten(view.getByTestId('sign-in-submit').props.style as never).minHeight).toBe(54);
+});
+
+test('shows a small "remembered" hint only while the remembered workspace is in the field', () => {
+  const empty = render(<MobileSignIn />);
+  expect(empty.queryByTestId('sign-in-workspace-remembered')).toBeNull();
+  empty.unmount();
+
+  mockReadLastWorkspace.mockReturnValue('acme-fleet');
+  const view = render(<MobileSignIn />);
+  expect(view.getByTestId('sign-in-workspace-remembered')).toHaveTextContent('Remembered');
+  fireEvent.changeText(view.getByTestId('sign-in-workspace'), 'harbour-yard');
+  expect(view.queryByTestId('sign-in-workspace-remembered')).toBeNull();
+  fireEvent.changeText(view.getByTestId('sign-in-workspace'), 'acme-fleet');
+  expect(view.getByTestId('sign-in-workspace-remembered')).toBeOnTheScreen();
+});
+
 test('offers no sign-up, pricing or upgrade path', () => {
   process.env.EXPO_PUBLIC_NERYTH_API_ORIGIN = 'https://app.example.com';
   process.env.EXPO_PUBLIC_NERYTH_PRIVACY_URL = 'https://example.com/privacy';

@@ -33,6 +33,8 @@ export function AccessibleStateMessage({
   const accent = tone === 'critical'
     ? palette.critical
     : tone === 'warning' ? palette.warning : palette.action;
+  // Soft tinted panel. Warnings and errors keep a 2pt accent frame (with the icon glyph and the title) so they never rely on colour alone.
+  const surface = tone === 'critical' ? palette.criticalBg : tone === 'warning' ? palette.warningBg : palette.surface;
 
   useEffect(() => {
     if (Platform.OS !== 'ios' || lastSpokenMessage.current === spokenMessage) return;
@@ -57,7 +59,7 @@ export function AccessibleStateMessage({
       accessibilityLiveRegion={announcement}
       accessibilityRole={announcement === 'assertive' ? 'alert' : 'summary'}
       accessible
-      style={[styles.container, { backgroundColor: palette.surface, borderColor: accent }]}
+      style={[styles.container, { backgroundColor: surface, borderColor: tone === 'informational' ? 'transparent' : accent }]}
       testID={testID}
     >
       <Text
@@ -65,7 +67,7 @@ export function AccessibleStateMessage({
         allowFontScaling={false}
         importantForAccessibility="no"
         maxFontSizeMultiplier={1}
-        style={[styles.icon, { borderColor: accent, color: accent }]}
+        style={[styles.icon, { backgroundColor: accent, color: palette.onAction }]}
         testID={`${testID}-icon`}
       >
         {TONE_SYMBOL[tone]}
@@ -91,33 +93,33 @@ export function AccessibleStateMessage({
 const styles = StyleSheet.create({
   container: {
     alignItems: 'flex-start',
-    borderRadius: 12,
+    borderRadius: 16,
     borderWidth: 2,
     flexDirection: 'row',
     gap: 12,
-    padding: 16,
+    padding: 14,
   },
   copy: { flex: 1, gap: 4 },
   icon: {
     borderRadius: 999,
-    borderWidth: 2,
     fontSize: 16,
-    fontWeight: '900',
+    fontWeight: '700',
     height: 28,
-    lineHeight: 24,
+    lineHeight: 28,
+    overflow: 'hidden',
     textAlign: 'center',
     width: 28,
   },
   message: {
     fontSize: 16,
-    lineHeight: 24,
+    lineHeight: 21,
     textAlign: 'auto',
     writingDirection: 'auto',
   },
   title: {
     fontSize: 17,
-    fontWeight: '800',
-    lineHeight: 24,
+    fontWeight: '600',
+    lineHeight: 22,
     textAlign: 'auto',
     writingDirection: 'auto',
   },
