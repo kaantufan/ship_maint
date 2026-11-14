@@ -9,6 +9,7 @@ const queryState = vi.hoisted(() => ({
     workOrders: undefined as any,
     facilities: undefined as any,
     personnel: undefined as any,
+    board: undefined as any,
     workOrdersKey: undefined as readonly unknown[] | undefined,
 }));
 
@@ -18,6 +19,9 @@ vi.mock('@tanstack/react-query', async (importOriginal) => {
         ...actual,
         useQuery: ({ queryKey }: { queryKey: readonly unknown[] }) => {
             const root = queryKey[0];
+            if (root === 'workOrders' && (queryKey[2] as { view?: string } | undefined)?.view === 'board') {
+                return { data: queryState.board, isLoading: false };
+            }
             if (root === 'workOrders') {
                 queryState.workOrdersKey = queryKey;
                 return { data: queryState.workOrders, isLoading: false };
@@ -88,6 +92,7 @@ function renderFor(user: User, path = '/work-orders?create=true') {
 
 beforeEach(() => {
     queryState.workOrders = undefined;
+    queryState.board = undefined;
     queryState.facilities = { data: [{ id: 'facility-1', name: 'North Plant' }] };
     queryState.personnel = { data: [] };
     useAuthStore.setState({ user: null, isAuthenticated: false, token: null, refreshToken: null });
@@ -126,6 +131,7 @@ describe('WorkOrders premium task surface', () => {
             }],
             stats: null,
         };
+        queryState.board = { OPEN: { items: queryState.workOrders.workOrders, total: 1 } };
         renderFor(makeUser('TECHNICIAN', ['WORK_ORDER_CREATE']), '/work-orders');
 
         const listLink = screen.getByRole('link', { name: /Replace hydraulic pump/ });
@@ -244,6 +250,11 @@ describe('WorkOrders direct create guard', () => {
         queryState.workOrders = {
             workOrders: [row('wo-open', 'OPEN'), row('wo-draft', 'DRAFT'), row('wo-hold', 'ON_HOLD')],
             stats: null,
+        };
+        queryState.board = {
+            OPEN: { items: [queryState.workOrders.workOrders[0]], total: 1 },
+            DRAFT: { items: [queryState.workOrders.workOrders[1]], total: 1 },
+            ON_HOLD: { items: [queryState.workOrders.workOrders[2]], total: 1 },
         };
         renderFor(makeUser('ADMIN'), '/work-orders');
 

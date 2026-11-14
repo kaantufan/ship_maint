@@ -162,13 +162,13 @@ describe('WorkOrderCreateModal deterministic component cascade', () => {
         mocks.clientGet.mockReturnValueOnce(pending.promise);
         renderModal();
 
-        await user.selectOptions(screen.getByRole('combobox', { name: /^Facility \*$/ }), 'facility-1');
+        await user.selectOptions(screen.getByRole('combobox', { name: /^Facility$/ }), 'facility-1');
         expect(await screen.findByText('components.systemsLoading')).toBeInTheDocument();
         pending.resolve({ data: { data: [] } });
         expect(await screen.findByText('components.systemsEmpty')).toBeInTheDocument();
 
         mocks.clientGet.mockRejectedValueOnce(new Error('systems unavailable'));
-        await user.selectOptions(screen.getByRole('combobox', { name: /^Facility \*$/ }), 'facility-2');
+        await user.selectOptions(screen.getByRole('combobox', { name: /^Facility$/ }), 'facility-2');
         expect(await screen.findByText('components.systemsLoadError')).toBeInTheDocument();
         mocks.clientGet.mockResolvedValueOnce({ data: { data: [{ id: 'system-1', name: 'Engine' }] } });
         await user.click(screen.getByRole('button', { name: 'components.retry' }));
@@ -182,7 +182,7 @@ describe('WorkOrderCreateModal deterministic component cascade', () => {
             : [{ id: 'part-1', name: 'Spark Plug' }] } }));
         const view = renderModal();
 
-        await user.selectOptions(screen.getByRole('combobox', { name: /^Facility \*$/ }), 'facility-1');
+        await user.selectOptions(screen.getByRole('combobox', { name: /^Facility$/ }), 'facility-1');
         await user.selectOptions(await screen.findByRole('combobox', { name: 'System' }), 'system-1');
         await screen.findByRole('option', { name: 'Spark Plug' });
 
@@ -199,7 +199,7 @@ describe('WorkOrderCreateModal deterministic component cascade', () => {
         });
         renderModal();
 
-        await user.selectOptions(screen.getByRole('combobox', { name: /^Facility \*$/ }), 'facility-1');
+        await user.selectOptions(screen.getByRole('combobox', { name: /^Facility$/ }), 'facility-1');
         expect(screen.getByRole('combobox', { name: 'Part' })).toHaveTextContent('components.selectSystemFirst');
         await user.selectOptions(await screen.findByRole('combobox', { name: 'System' }), 'system-1');
         expect(await screen.findByText('components.partsLoading')).toBeInTheDocument();
@@ -225,7 +225,7 @@ describe('WorkOrderCreateModal deterministic component cascade', () => {
             : Promise.reject(apiError(403)));
         renderModal();
 
-        await user.selectOptions(screen.getByRole('combobox', { name: /^Facility \*$/ }), 'facility-1');
+        await user.selectOptions(screen.getByRole('combobox', { name: /^Facility$/ }), 'facility-1');
         await user.type(screen.getByPlaceholderText('workOrders.workOrderTitle'), 'Revoked component access');
         const system = await screen.findByRole('combobox', { name: 'System' });
         await user.selectOptions(system, 'system-1');
@@ -245,7 +245,7 @@ describe('WorkOrderCreateModal deterministic component cascade', () => {
         mocks.clientGet.mockRejectedValue(apiError(403));
         renderModal();
 
-        await user.selectOptions(screen.getByRole('combobox', { name: /^Facility \*$/ }), 'facility-1');
+        await user.selectOptions(screen.getByRole('combobox', { name: /^Facility$/ }), 'facility-1');
 
         expect(await screen.findByText('components.accessChanged')).toBeInTheDocument();
         expect(screen.getByRole('combobox', { name: 'System' })).toHaveValue('');
@@ -268,7 +268,7 @@ describe('WorkOrderCreateModal deterministic component cascade', () => {
         });
         const view = renderModal();
 
-        const facility = screen.getByRole('combobox', { name: /^Facility \*$/ });
+        const facility = screen.getByRole('combobox', { name: /^Facility$/ });
         await user.selectOptions(facility, 'facility-1');
         await user.selectOptions(facility, 'facility-2');
         expect(await screen.findByRole('option', { name: 'South Engine' })).toBeInTheDocument();
@@ -353,7 +353,7 @@ describe('WorkOrderCreateModal deterministic component cascade', () => {
         });
         renderModal();
 
-        const facility = screen.getByRole('combobox', { name: /^Facility \*$/ });
+        const facility = screen.getByRole('combobox', { name: /^Facility$/ });
         const system = screen.getByRole('combobox', { name: 'System' });
         const part = screen.getByRole('combobox', { name: 'Part' });
         await user.selectOptions(facility, 'facility-1');
@@ -377,7 +377,7 @@ describe('WorkOrderCreateModal deterministic component cascade', () => {
             : [{ id: 'part-1', name: 'Spark Plug' }] } }));
         const view = renderModal();
 
-        await user.selectOptions(screen.getByRole('combobox', { name: /^Facility \*$/ }), 'facility-1');
+        await user.selectOptions(screen.getByRole('combobox', { name: /^Facility$/ }), 'facility-1');
         await user.selectOptions(await screen.findByRole('combobox', { name: 'System' }), 'system-1');
         await user.selectOptions(await screen.findByRole('combobox', { name: 'Part' }), 'part-1');
         await user.type(screen.getByPlaceholderText('workOrders.workOrderTitle'), 'Replace spark plug');
@@ -414,7 +414,7 @@ describe('WorkOrderCreateModal deterministic component cascade', () => {
             : [{ id: 'part-1', name: 'Spark Plug' }] } }));
         const view = renderModal();
 
-        await user.selectOptions(screen.getByRole('combobox', { name: /^Facility \*$/ }), 'facility-1');
+        await user.selectOptions(screen.getByRole('combobox', { name: /^Facility$/ }), 'facility-1');
         const system = await screen.findByRole('combobox', { name: 'System' });
         const part = screen.getByRole('combobox', { name: 'Part' });
         await user.selectOptions(system, 'system-1');
@@ -442,7 +442,7 @@ describe('WorkOrderCreateModal deterministic component cascade', () => {
             : [{ id: 'part-1', name: 'Spark Plug' }] } }));
         const view = renderModal();
 
-        await user.selectOptions(screen.getByRole('combobox', { name: /^Facility \*$/ }), 'facility-1');
+        await user.selectOptions(screen.getByRole('combobox', { name: /^Facility$/ }), 'facility-1');
         await user.selectOptions(await screen.findByRole('combobox', { name: 'System' }), 'system-1');
         const part = await screen.findByRole('combobox', { name: 'Part' });
         await user.selectOptions(part, 'part-1');
@@ -476,7 +476,7 @@ describe('WorkOrderCreateModal deterministic component cascade', () => {
         });
         const view = renderModal();
 
-        await user.selectOptions(screen.getByRole('combobox', { name: /^Facility \*$/ }), 'facility-1');
+        await user.selectOptions(screen.getByRole('combobox', { name: /^Facility$/ }), 'facility-1');
         await user.selectOptions(await screen.findByRole('combobox', { name: 'System' }), 'system-1');
         const part = await screen.findByRole('combobox', { name: 'Part' });
         await user.selectOptions(part, 'part-1');
@@ -519,14 +519,44 @@ describe('WorkOrderCreateModal deterministic component cascade', () => {
             : [{ id: 'part-1', name: 'Spark Plug' }] } }));
         const view = renderModal();
 
-        await user.selectOptions(screen.getByRole('combobox', { name: /^Facility \*$/ }), 'facility-1');
+        await user.selectOptions(screen.getByRole('combobox', { name: /^Facility$/ }), 'facility-1');
         await user.selectOptions(await screen.findByRole('combobox', { name: 'System' }), 'system-1');
         await user.selectOptions(await screen.findByRole('combobox', { name: 'Part' }), 'part-1');
         view.rerenderModal({ isOpen: false });
         view.rerenderModal({ isOpen: true });
 
-        expect(screen.getByRole('combobox', { name: /^Facility \*$/ })).toHaveValue('');
+        expect(screen.getByRole('combobox', { name: /^Facility$/ })).toHaveValue('');
         expect(screen.getByRole('combobox', { name: 'System' })).toHaveValue('');
         expect(screen.getByRole('combobox', { name: 'Part' })).toHaveValue('');
+    });
+
+    it('associates every field with its label and marks required fields programmatically (A11Y-02)', () => {
+        renderModal();
+
+        const title = screen.getByLabelText(/^workOrders\.workOrderTitle/);
+        expect(title).toBeRequired();
+        expect(screen.getByLabelText(/^Facility/)).toBeRequired();
+        for (const label of [
+            'workOrders.type', 'workOrders.priority', 'common.description',
+            'workOrders.scheduledDate', 'workOrders.dueDate', 'workOrders.estimatedDuration',
+            'workOrders.checklist', 'common.notes',
+        ]) {
+            expect(screen.getByLabelText(label), label).toBeInTheDocument();
+        }
+    });
+
+    it('explains why the submit button is disabled and removes the hint once valid (UX-16)', async () => {
+        const user = userEvent.setup();
+        renderModal();
+        const submit = screen.getByRole('button', { name: 'common.create' });
+
+        expect(submit).toBeDisabled();
+        expect(submit).toHaveAccessibleDescription('workOrders.requiredFieldsHint');
+
+        await user.type(screen.getByLabelText(/^workOrders\.workOrderTitle/), 'Replace seal');
+        await user.selectOptions(screen.getByLabelText(/^Facility/), 'facility-1');
+
+        expect(submit).toBeEnabled();
+        expect(screen.queryByText('workOrders.requiredFieldsHint')).not.toBeInTheDocument();
     });
 });

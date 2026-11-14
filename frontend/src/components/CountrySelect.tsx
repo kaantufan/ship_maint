@@ -102,7 +102,8 @@ export default function CountrySelect({
                         <button
                             type="button"
                             onClick={handleClear}
-                            className="p-0.5 rounded hover:bg-n-panel-alt transition-colors duration-150"
+                            aria-label={t('common.clear')}
+                            className="p-2.5 -m-2 rounded hover:bg-n-panel-alt transition-colors duration-150"
                         >
                             <X className="w-3.5 h-3.5 text-n-muted" />
                         </button>

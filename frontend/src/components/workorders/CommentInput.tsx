@@ -168,8 +168,10 @@ export function CommentInput({
                                 </div>
                             )}
                             <button
+                                type="button"
                                 onClick={() => removeAttachment(index)}
-                                className="absolute -top-1 -right-1 w-5 h-5 bg-n-crit text-white rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
+                                aria-label={`${t('common.remove')}: ${attachment.name}`}
+                                className="absolute -top-1 -right-1 w-5 h-5 bg-n-crit text-[rgb(var(--n-on-crit))] rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity before:absolute before:-inset-3 before:content-['']"
                             >
                                 <X size={12} />
                             </button>
@@ -202,11 +204,13 @@ export function CommentInput({
                 </div>
 
                 <button
+                    type="button"
                     onClick={handleSubmit}
                     disabled={!canSubmit}
+                    aria-label={t('common.send')}
                     className={`p-3 rounded-lg transition-colors ${
                         canSubmit
-                            ? 'bg-n-accent text-white hover:bg-n-accent-light'
+                            ? 'bg-n-accent text-[rgb(var(--n-on-accent))] hover:bg-n-accent-light'
                             : 'bg-n-border text-n-muted cursor-not-allowed'
                     }`}
                 >

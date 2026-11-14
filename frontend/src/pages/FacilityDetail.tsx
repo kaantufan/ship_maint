@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -66,6 +66,8 @@ export default function FacilityDetail() {
     const user = useAuthStore((state) => state.user);
     const t = useTerminology();
     const { t: i18t } = useTranslation();
+    const uid = useId();
+    const fid = (name: string) => `${uid}-${name}`;
     const canManage = isAdmin(user);
     const { can: canUseCapability } = useCapabilities(facilityId);
     const canConfigureSla = canUseCapability(CAPABILITY_KEYS.SLA_CONFIGURE);
@@ -90,6 +92,7 @@ export default function FacilityDetail() {
     const [rhReading, setRhReading] = useState('');
     const [rhNotes, setRhNotes] = useState('');
     const [rhLoading, setRhLoading] = useState(false);
+    const [rhError, setRhError] = useState('');
 
     // Manual measurement modal state
     const [measurementModal, setMeasurementModal] = useState<{ isOpen: boolean; part?: any }>({ isOpen: false });
@@ -349,13 +352,14 @@ export default function FacilityDetail() {
         if (!runningHoursModal.part || !rhReading) return;
         const reading = parseFloat(rhReading);
         if (isNaN(reading) || reading < 0) {
-            toast.error(i18t('runningHours.invalidValue'));
+            setRhError(i18t('runningHours.invalidValue'));
             return;
         }
         if (reading < (runningHoursModal.part.currentRunningHours || 0)) {
-            toast.error(i18t('runningHours.valueTooLow', { current: runningHoursModal.part.currentRunningHours }));
+            setRhError(i18t('runningHours.valueTooLow', { current: runningHoursModal.part.currentRunningHours }));
             return;
         }
+        setRhError('');
         setRhLoading(true);
         try {
             await runningHoursAPI.update(runningHoursModal.part.id, reading, rhNotes || undefined);
@@ -640,7 +644,7 @@ export default function FacilityDetail() {
                                                         {/* Running Hours Update Button */}
                                                         {part.runningHoursEnabled && (
                                                             <button
-                                                                onClick={() => { setRunningHoursModal({ isOpen: true, part }); setRhReading(''); setRhNotes(''); }}
+                                                                onClick={() => { setRunningHoursModal({ isOpen: true, part }); setRhReading(''); setRhNotes(''); setRhError(''); }}
                                                                 className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-[var(--n-radius-btn)] text-n-accent transition-colors duration-150 hover:bg-n-accent/10"
                                                                 title={i18t('runningHours.updateCounter')}
                                                                 aria-label={`${i18t('runningHours.updateCounter')}: ${part.name}`}
@@ -674,12 +678,12 @@ export default function FacilityDetail() {
             <Modal isOpen={systemModal.isOpen} onClose={() => setSystemModal({ isOpen: false })} title={`${systemModal.editing ? i18t('common.edit') : i18t('common.new')} ${t.system}`}>
                 <form onSubmit={systemForm.handleSubmit(handleSystemSubmit)} className="space-y-4">
                     <div>
-                        <label className="label">{i18t('facilities.systemNameLabel', { system: t.system })} *</label>
-                        <input {...systemForm.register('name', { required: true })} className="input" placeholder={i18t('facilities.systemNamePlaceholder', { system: t.system })} />
+                        <label className="label" htmlFor={fid('sys-name')}>{i18t('facilities.systemNameLabel', { system: t.system })} <span aria-hidden="true">*</span></label>
+                        <input id={fid('sys-name')} aria-required="true" {...systemForm.register('name', { required: true })} className="input" placeholder={i18t('facilities.systemNamePlaceholder', { system: t.system })} />
                     </div>
                     <div>
-                        <label className="label">{i18t('common.description')}</label>
-                        <textarea {...systemForm.register('description')} className="input" rows={3} />
+                        <label className="label" htmlFor={fid('sys-desc')}>{i18t('common.description')}</label>
+                        <textarea id={fid('sys-desc')} {...systemForm.register('description')} className="input" rows={3} />
                     </div>
                     <div className="flex justify-end gap-3 pt-4">
                         <button type="button" onClick={() => setSystemModal({ isOpen: false })} className="btn-secondary">{i18t('common.cancel')}</button>
@@ -700,17 +704,17 @@ export default function FacilityDetail() {
             <Modal isOpen={partModal.isOpen} onClose={() => setPartModal({ isOpen: false })} title={`${partModal.editing ? i18t('common.edit') : i18t('common.new')} ${t.part}`}>
                 <form onSubmit={partForm.handleSubmit(handlePartSubmit)} className="space-y-4">
                     <div>
-                        <label className="label">{i18t('facilities.partNameLabel', { part: t.part })} *</label>
-                        <input {...partForm.register('name', { required: true })} className="input" placeholder={i18t('facilities.partNamePlaceholder')} />
+                        <label className="label" htmlFor={fid('part-name')}>{i18t('facilities.partNameLabel', { part: t.part })} <span aria-hidden="true">*</span></label>
+                        <input id={fid('part-name')} aria-required="true" {...partForm.register('name', { required: true })} className="input" placeholder={i18t('facilities.partNamePlaceholder')} />
                     </div>
                     <div className="grid grid-cols-2 gap-4">
                         <div>
-                            <label className="label">{i18t('facilities.partNumberLabel', { part: t.part })}</label>
-                            <input {...partForm.register('partNumber')} className="input" />
+                            <label className="label" htmlFor={fid('part-number')}>{i18t('facilities.partNumberLabel', { part: t.part })}</label>
+                            <input id={fid('part-number')} {...partForm.register('partNumber')} className="input" />
                         </div>
                         <div>
-                            <label className="label">{i18t('parts.criticality')}</label>
-                            <select {...partForm.register('criticality')} className="input">
+                            <label className="label" htmlFor={fid('part-crit')}>{i18t('parts.criticality')}</label>
+                            <select id={fid('part-crit')} {...partForm.register('criticality')} className="input">
                                 <option value="LOW">{i18t('workOrders.low')}</option>
                                 <option value="MEDIUM">{i18t('workOrders.medium')}</option>
                                 <option value="HIGH">{i18t('workOrders.high')}</option>
@@ -720,12 +724,12 @@ export default function FacilityDetail() {
                     </div>
                     <div className="grid grid-cols-2 gap-4">
                         <div>
-                            <label className="label">{i18t('parts.maintIntervalDays')}</label>
-                            <input type="number" {...partForm.register('maintenanceIntervalDays', { valueAsNumber: true })} className="input" />
+                            <label className="label" htmlFor={fid('part-int-days')}>{i18t('parts.maintIntervalDays')}</label>
+                            <input id={fid('part-int-days')} type="number" {...partForm.register('maintenanceIntervalDays', { valueAsNumber: true })} className="input" />
                         </div>
                         <div>
-                            <label className="label">{i18t('parts.warningDays')}</label>
-                            <input type="number" {...partForm.register('warningDaysBefore', { valueAsNumber: true })} className="input" />
+                            <label className="label" htmlFor={fid('part-warn-days')}>{i18t('parts.warningDays')}</label>
+                            <input id={fid('part-warn-days')} type="number" {...partForm.register('warningDaysBefore', { valueAsNumber: true })} className="input" />
                         </div>
                     </div>
 
@@ -747,17 +751,17 @@ export default function FacilityDetail() {
                             <div className="space-y-3 ml-6 bg-n-accent/5 p-3 rounded-lg border border-n-accent/10">
                                 <div className="grid grid-cols-2 gap-3">
                                     <div>
-                                        <label className="label text-xs">{i18t('runningHours.currentCounter')}</label>
-                                        <input type="number" step="0.1" {...partForm.register('currentRunningHours', { valueAsNumber: true })} className="input" placeholder="0" />
+                                        <label className="label text-xs" htmlFor={fid('part-rh-current')}>{i18t('runningHours.currentCounter')}</label>
+                                        <input id={fid('part-rh-current')} type="number" step="0.1" {...partForm.register('currentRunningHours', { valueAsNumber: true })} className="input" placeholder="0" />
                                     </div>
                                     <div>
-                                        <label className="label text-xs">{i18t('runningHours.maintIntervalHours')}</label>
-                                        <input type="number" step="0.1" {...partForm.register('maintenanceIntervalHours', { valueAsNumber: true })} className="input" placeholder="500" />
+                                        <label className="label text-xs" htmlFor={fid('part-rh-int')}>{i18t('runningHours.maintIntervalHours')}</label>
+                                        <input id={fid('part-rh-int')} type="number" step="0.1" {...partForm.register('maintenanceIntervalHours', { valueAsNumber: true })} className="input" placeholder="500" />
                                     </div>
                                 </div>
                                 <div>
-                                    <label className="label text-xs">{i18t('runningHours.warningThreshold')}</label>
-                                    <input type="number" step="0.1" {...partForm.register('warningHoursBefore', { valueAsNumber: true })} className="input w-1/2" placeholder="50" />
+                                    <label className="label text-xs" htmlFor={fid('part-rh-warn')}>{i18t('runningHours.warningThreshold')}</label>
+                                    <input id={fid('part-rh-warn')} type="number" step="0.1" {...partForm.register('warningHoursBefore', { valueAsNumber: true })} className="input w-1/2" placeholder="50" />
                                     <p className="text-xs text-n-muted mt-1">{i18t('runningHours.warningHint')}</p>
                                 </div>
                             </div>
@@ -769,19 +773,19 @@ export default function FacilityDetail() {
                         <p className="text-sm font-medium text-n-text mb-3">{i18t('parts.substituteInfo')}</p>
                         <div className="grid grid-cols-2 gap-4">
                             <div>
-                                <label className="label text-xs">{i18t('parts.substituteNumber')}</label>
-                                <input {...partForm.register('substitutePartNumber')} className="input" placeholder={i18t('parts.substituteNumberPlaceholder')} />
+                                <label className="label text-xs" htmlFor={fid('part-sub-no')}>{i18t('parts.substituteNumber')}</label>
+                                <input id={fid('part-sub-no')} {...partForm.register('substitutePartNumber')} className="input" placeholder={i18t('parts.substituteNumberPlaceholder')} />
                             </div>
                             <div className="col-span-2">
-                                <label className="label text-xs">{i18t('parts.substituteNote')}</label>
-                                <textarea {...partForm.register('substitutePartNote')} className="input" rows={2} placeholder={i18t('parts.substituteNotePlaceholder')} />
+                                <label className="label text-xs" htmlFor={fid('part-sub-note')}>{i18t('parts.substituteNote')}</label>
+                                <textarea id={fid('part-sub-note')} {...partForm.register('substitutePartNote')} className="input" rows={2} placeholder={i18t('parts.substituteNotePlaceholder')} />
                             </div>
                         </div>
                     </div>
 
                     <div>
-                        <label className="label">{i18t('common.description')}</label>
-                        <textarea {...partForm.register('description')} className="input" rows={2} />
+                        <label className="label" htmlFor={fid('part-desc')}>{i18t('common.description')}</label>
+                        <textarea id={fid('part-desc')} {...partForm.register('description')} className="input" rows={2} />
                     </div>
                     <div className="flex justify-end gap-3 pt-4">
                         <button type="button" onClick={() => setPartModal({ isOpen: false })} className="btn-secondary">{i18t('common.cancel')}</button>
@@ -815,20 +819,27 @@ export default function FacilityDetail() {
                         </div>
                     )}
                     <div>
-                        <label className="label">{i18t('runningHours.newValueLabel')} *</label>
+                        <label className="label" htmlFor={fid('rh-reading')}>{i18t('runningHours.newValueLabel')} <span aria-hidden="true">*</span></label>
                         <input
+                            id={fid('rh-reading')}
                             type="number"
+                            inputMode="decimal"
                             step="0.1"
+                            required
+                            aria-invalid={rhError ? true : undefined}
+                            aria-describedby={rhError ? fid('rh-error') : undefined}
                             value={rhReading}
-                            onChange={(e) => setRhReading(e.target.value)}
+                            onChange={(e) => { setRhReading(e.target.value); setRhError(''); }}
                             className="input"
                             placeholder={`>= ${Math.round(runningHoursModal.part?.currentRunningHours || 0)}`}
                             min={runningHoursModal.part?.currentRunningHours || 0}
                         />
+                        {rhError && <p id={fid('rh-error')} role="alert" className="mt-1 text-xs text-n-crit">{rhError}</p>}
                     </div>
                     <div>
-                        <label className="label">{i18t('measurements.note')}</label>
+                        <label className="label" htmlFor={fid('rh-notes')}>{i18t('measurements.note')}</label>
                         <input
+                            id={fid('rh-notes')}
                             value={rhNotes}
                             onChange={(e) => setRhNotes(e.target.value)}
                             className="input"
@@ -897,6 +908,7 @@ export default function FacilityDetail() {
                                             onClick={() => handleBomDelete(bom.id)}
                                             className="p-1.5 text-n-muted hover:text-n-crit hover:bg-n-crit/10 rounded-lg transition-colors duration-200 ease-maritime flex-shrink-0"
                                             title={i18t('common.remove')}
+                                            aria-label={`${i18t('common.remove')}: ${bom.inventoryItem?.name ?? ''}`}
                                         >
                                             <X className="w-4 h-4" />
                                         </button>
@@ -911,8 +923,10 @@ export default function FacilityDetail() {
                         <h4 className="text-sm font-medium text-n-text-sub mb-2">{i18t('bom.addMaterial')}</h4>
                         <div className="space-y-3">
                             <div>
-                                <label className="label text-xs">{i18t('bom.inventoryItem')} *</label>
+                                <label className="label text-xs" htmlFor={fid('bom-item')}>{i18t('bom.inventoryItem')} <span aria-hidden="true">*</span></label>
                                 <select
+                                    id={fid('bom-item')}
+                                    required
                                     value={bomNewItemId}
                                     onChange={(e) => setBomNewItemId(e.target.value)}
                                     className="input"
@@ -930,8 +944,10 @@ export default function FacilityDetail() {
                             </div>
                             <div className="grid grid-cols-2 gap-3">
                                 <div>
-                                    <label className="label text-xs">{i18t('purchaseOrders.item.quantity')} *</label>
+                                    <label className="label text-xs" htmlFor={fid('bom-qty')}>{i18t('purchaseOrders.item.quantity')} <span aria-hidden="true">*</span></label>
                                     <input
+                                        id={fid('bom-qty')}
+                                        required
                                         type="text"
                                         inputMode="decimal"
                                         value={bomNewQty}
@@ -940,8 +956,9 @@ export default function FacilityDetail() {
                                     />
                                 </div>
                                 <div>
-                                    <label className="label text-xs">{i18t('common.note')}</label>
+                                    <label className="label text-xs" htmlFor={fid('bom-notes')}>{i18t('common.note')}</label>
                                     <input
+                                        id={fid('bom-notes')}
                                         value={bomNewNotes}
                                         onChange={(e) => setBomNewNotes(e.target.value)}
                                         className="input"

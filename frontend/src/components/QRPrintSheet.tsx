@@ -132,7 +132,7 @@ export default function QRPrintSheet({ facilityId: propFacilityId, onClose }: QR
                     </h3>
                 </div>
                 {onClose && (
-                    <button onClick={onClose} className="p-1 rounded hover:bg-n-panel-alt text-n-muted">
+                    <button type="button" onClick={onClose} aria-label={i18t('common.close')} className="p-3 -m-2 rounded hover:bg-n-panel-alt text-n-muted">
                         <X className="h-4 w-4" />
                     </button>
                 )}
@@ -218,7 +218,7 @@ export default function QRPrintSheet({ facilityId: propFacilityId, onClose }: QR
                             <button
                                 onClick={handlePrint}
                                 disabled={printing}
-                                className="flex-1 flex items-center justify-center gap-2 text-sm bg-n-accent text-white px-4 py-2 rounded-lg hover:bg-n-accent/90 disabled:opacity-50 transition-colors duration-200"
+                                className="flex-1 flex items-center justify-center gap-2 text-sm bg-n-accent text-[rgb(var(--n-on-accent))] px-4 py-2 rounded-lg hover:bg-n-accent/90 disabled:opacity-50 transition-colors duration-200"
                             >
                                 <Printer className="h-4 w-4" />
                                 {printing ? i18t('qrPrint.preparing') : i18t('qrPrint.printCount', { count: printLabels.length })}

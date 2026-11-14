@@ -155,7 +155,6 @@ describe('PurchaseOrderDetail procurement workflow', () => {
         state.purchaseOrdersAPI.reopen.mockResolvedValue({ data: makeOrder('DRAFT', 5) });
         state.purchaseOrdersAPI.getPdf.mockResolvedValue(new Blob(['pdf'], { type: 'application/pdf' }));
         state.inventoryAPI.getAll.mockResolvedValue({ data: [{ id: 'inventory-1', name: 'Spark Plug stock', currentStock: '8', unit: 'pcs' }] });
-        vi.stubGlobal('confirm', vi.fn(() => true));
         vi.stubGlobal('URL', { createObjectURL: vi.fn(() => 'blob:test'), revokeObjectURL: vi.fn() });
     });
 
@@ -180,6 +179,9 @@ describe('PurchaseOrderDetail procurement workflow', () => {
         await user.click(screen.getByRole('button', { name: 'purchaseOrders.actions.submit' }));
         await waitFor(() => expect(state.purchaseOrdersAPI.submit).toHaveBeenCalledWith('po-1', { expectedVersion: 4, idempotencyKey: 'purchase-order-submit:test-key' }));
         await user.click(screen.getByRole('button', { name: 'purchaseOrders.actions.cancel' }));
+        expect(state.purchaseOrdersAPI.cancel).not.toHaveBeenCalled();
+        const confirmDialog = await screen.findByRole('dialog', { name: 'purchaseOrders.confirmCancelTitle' });
+        await user.click(within(confirmDialog).getByRole('button', { name: 'purchaseOrders.confirmCancelAction' }));
         await waitFor(() => expect(state.purchaseOrdersAPI.cancel).toHaveBeenCalledWith('po-1', { expectedVersion: 4, idempotencyKey: 'purchase-order-cancel:test-key' }));
     });
 

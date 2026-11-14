@@ -131,8 +131,10 @@ export default function QRCodeButton({
                             >
                                 {/* Close */}
                                 <button
+                                    type="button"
                                     onClick={() => setOpen(false)}
-                                    className="absolute top-3 right-3 p-1 rounded-lg hover:bg-n-panel-alt text-n-muted"
+                                    aria-label={t('common.close')}
+                                    className="absolute top-1 right-1 p-3 rounded-lg hover:bg-n-panel-alt text-n-muted"
                                 >
                                     <X className="h-5 w-5" />
                                 </button>

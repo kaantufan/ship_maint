@@ -5,6 +5,7 @@ import { maintenanceAPI, facilitiesAPI, systemsAPI, partsAPI, maintenanceTypesAP
 import { queryKeys } from '../services/queryKeys';
 import { canApprove, canWriteWithPermission, isAdmin, useAuthStore } from '../store/authStore';
 import { useTerminology } from '../hooks/useTerminology';
+import { usePageClamp } from '../hooks/usePageClamp';
 import { resolveIdentityLabel } from '../config/routeLabelRegistry';
 import {
     Wrench,
@@ -341,6 +342,7 @@ export default function Maintenance() {
 
     const records = recordsData?.data || [];
     const pagination = recordsData?.pagination;
+    usePageClamp(page, setPage, pagination?.total, limit);
 
     const facilities = facilitiesData?.data || [];
     const maintenanceTypes = maintenanceTypesData?.data || [];
@@ -444,13 +446,13 @@ export default function Maintenance() {
                         <table className="w-full">
                             <thead>
                                 <tr className="border-b border-n-border">
-                                    <th className="text-left px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider">{i18t('common.date')}</th>
-                                    <th className="text-left px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider">{t.facility} / {t.system}</th>
-                                    <th className="text-left px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider">{t.part}</th>
-                                    <th className="text-left px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider">{i18t('maintenance.operation')}</th>
-                                    <th className="text-left px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider">{i18t('maintenance.performedBy')}</th>
-                                    <th className="text-center px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider">{i18t('common.status')}</th>
-                                    <th className="text-right px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider"></th>
+                                    <th scope="col" className="text-left px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider">{i18t('common.date')}</th>
+                                    <th scope="col" className="text-left px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider">{t.facility} / {t.system}</th>
+                                    <th scope="col" className="text-left px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider">{t.part}</th>
+                                    <th scope="col" className="text-left px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider">{i18t('maintenance.operation')}</th>
+                                    <th scope="col" className="text-left px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider">{i18t('maintenance.performedBy')}</th>
+                                    <th scope="col" className="text-center px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider">{i18t('common.status')}</th>
+                                    <th scope="col" className="text-right px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider"></th>
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-n-border/50">

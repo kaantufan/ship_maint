@@ -132,7 +132,9 @@ export default function ResetPassword() {
                                         <button
                                             type="button"
                                             onClick={() => setShowPassword(!showPassword)}
-                                            className="absolute end-3 top-1/2 -translate-y-1/2 text-n-muted hover:text-n-text-sub transition-colors duration-200"
+                                            aria-label={showPassword ? t('common.hidePassword') : t('common.showPassword')}
+                                            aria-pressed={showPassword}
+                                            className="absolute end-3 top-1/2 -translate-y-1/2 text-n-muted hover:text-n-text-sub transition-colors duration-200 before:absolute before:-inset-3 before:content-['']"
                                         >
                                             {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                                         </button>

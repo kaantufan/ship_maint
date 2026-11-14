@@ -6,6 +6,7 @@ import { inventoryAPI, purchaseOrdersAPI } from '../services/api';
 import type { PurchaseOrder, PurchaseOrderAllowedAction } from '../services/api/purchaseOrders';
 import { createProcurementIdempotencyKey } from '../services/api/materialRequests';
 import { useNetworkStore } from '../store/networkStore';
+import ConfirmDialog from '../components/ConfirmDialog';
 import { useCapabilities } from '../hooks/useCapabilities';
 import { CAPABILITY_KEYS } from '../config/capabilityRegistry';
 import { queryKeys } from '../services/queryKeys';
@@ -79,6 +80,7 @@ export default function PurchaseOrderDetail() {
   const canSeeCommercial = canManage;
 
   const [isReceiveOpen, setIsReceiveOpen] = useState(false);
+  const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false);
   const [receivedItems, setReceivedItems] = useState<Record<string, { receivedQty: string; inventoryItemId?: string }>>({});
   const [mappingInventoryIds, setMappingInventoryIds] = useState<Record<string, string>>({});
   const [isRejectOpen, setIsRejectOpen] = useState(false);
@@ -291,7 +293,7 @@ export default function PurchaseOrderDetail() {
   };
 
   const handleCancel = async () => {
-    if (!window.confirm(t('purchaseOrders.confirmCancel'))) return;
+    setCancelConfirmOpen(false);
     if (!isOnline) { toast.error(t('offline.onlineRequired', 'An internet connection is required to make changes.')); return; }
     await cancelMutation.mutateAsync({ purchaseOrderId: po.id, expectedVersion, idempotencyKey: createProcurementIdempotencyKey('purchase-order-cancel') });
   };
@@ -321,20 +323,20 @@ export default function PurchaseOrderDetail() {
     
     if (po.status === 'DRAFT') {
       if (allows('SUBMIT', canWrite)) actions.push({ label: t('purchaseOrders.actions.submit'), onClick: handleSubmit, variant: 'premium' });
-      if (allows('CANCEL', canManage)) actions.push({ label: t('purchaseOrders.actions.cancel'), onClick: handleCancel, variant: 'destructive' });
+      if (allows('CANCEL', canManage)) actions.push({ label: t('purchaseOrders.actions.cancel'), onClick: () => setCancelConfirmOpen(true), variant: 'destructive' });
     } else if (po.status === 'PENDING_APPROVAL') {
       if (allows('APPROVE', canManage)) actions.push({ label: t('purchaseOrders.actions.approve'), onClick: handleApprove, variant: 'gradient' });
       if (allows('REJECT', canManage)) actions.push({ label: t('procurement.rejectRequest', 'Reject request'), onClick: () => setIsRejectOpen(true), variant: 'destructive' });
-      if (allows('CANCEL', canManage)) actions.push({ label: t('purchaseOrders.actions.cancel'), onClick: handleCancel, variant: 'destructive' });
+      if (allows('CANCEL', canManage)) actions.push({ label: t('purchaseOrders.actions.cancel'), onClick: () => setCancelConfirmOpen(true), variant: 'destructive' });
     } else if (po.status === 'REJECTED') {
       if (allows('REOPEN', canManage)) actions.push({ label: t('purchaseOrders.actions.reopen'), onClick: handleReopen, variant: 'premium' });
-      if (allows('CANCEL', canManage)) actions.push({ label: t('purchaseOrders.actions.cancel'), onClick: handleCancel, variant: 'destructive' });
+      if (allows('CANCEL', canManage)) actions.push({ label: t('purchaseOrders.actions.cancel'), onClick: () => setCancelConfirmOpen(true), variant: 'destructive' });
     } else if (po.status === 'APPROVED') {
       if (allows('ORDER', canManage)) actions.push({ label: t('purchaseOrders.actions.order'), onClick: handleOrder, variant: 'premium' });
-      if (allows('CANCEL', canManage)) actions.push({ label: t('purchaseOrders.actions.cancel'), onClick: handleCancel, variant: 'destructive' });
+      if (allows('CANCEL', canManage)) actions.push({ label: t('purchaseOrders.actions.cancel'), onClick: () => setCancelConfirmOpen(true), variant: 'destructive' });
     } else if (po.status === 'SENT' || po.status === 'PARTIALLY_RECEIVED') {
       if (allows('RECEIVE', canWrite)) actions.push({ label: t('purchaseOrders.actions.receive'), onClick: () => setIsReceiveOpen(true), variant: 'gradient' });
-      if (allows('CANCEL', canManage)) actions.push({ label: t('purchaseOrders.actions.cancel'), onClick: handleCancel, variant: 'destructive' });
+      if (allows('CANCEL', canManage)) actions.push({ label: t('purchaseOrders.actions.cancel'), onClick: () => setCancelConfirmOpen(true), variant: 'destructive' });
     }
     
     return actions;
@@ -344,7 +346,7 @@ export default function PurchaseOrderDetail() {
     <div className="space-y-6">
       {/* Header */}
       <div className="flex items-center gap-4">
-        <Button variant="ghost" size="sm" onClick={() => navigate('/purchase-orders')}>
+        <Button variant="ghost" size="sm" aria-label={t('common.back')} onClick={() => navigate('/purchase-orders')}>
           <ArrowLeft className="w-4 h-4" />
         </Button>
         <div className="flex-1">
@@ -377,7 +379,7 @@ export default function PurchaseOrderDetail() {
                   <div className={`flex flex-col items-center ${isActive ? 'text-n-accent' : 'text-n-muted'}`}>
                     <div className={`w-10 h-10 rounded-full flex items-center justify-center ${
                       isCurrent 
-                        ? 'bg-n-accent text-white' 
+                        ? 'bg-n-accent text-[rgb(var(--n-on-accent))]' 
                         : isActive 
                           ? 'bg-n-accent/20' 
                           : 'bg-n-panel-alt'
@@ -441,19 +443,19 @@ export default function PurchaseOrderDetail() {
                 <table className="w-full">
                   <thead>
                     <tr className="border-b border-n-border">
-                      <th className="text-left py-2 px-3 text-[10px] font-semibold text-n-muted uppercase tracking-wider font-mono">
+                      <th scope="col" className="text-left py-2 px-3 text-[10px] font-semibold text-n-muted uppercase tracking-wider font-mono">
                         {t('purchaseOrders.item.description')}
                       </th>
-                      <th className="text-right py-2 px-3 text-[10px] font-semibold text-n-muted uppercase tracking-wider font-mono">
+                      <th scope="col" className="text-right py-2 px-3 text-[10px] font-semibold text-n-muted uppercase tracking-wider font-mono">
                         {t('purchaseOrders.item.quantity')}
                       </th>
-                      {canSeeCommercial && <th className="text-right py-2 px-3 text-[10px] font-semibold text-n-muted uppercase tracking-wider font-mono">
+                      {canSeeCommercial && <th scope="col" className="text-right py-2 px-3 text-[10px] font-semibold text-n-muted uppercase tracking-wider font-mono">
                         {t('purchaseOrders.item.unitPrice')}
                       </th>}
-                      {canSeeCommercial && <th className="text-right py-2 px-3 text-[10px] font-semibold text-n-muted uppercase tracking-wider font-mono">
+                      {canSeeCommercial && <th scope="col" className="text-right py-2 px-3 text-[10px] font-semibold text-n-muted uppercase tracking-wider font-mono">
                         {t('purchaseOrders.item.total')}
                       </th>}
-                      <th className="text-right py-2 px-3 text-[10px] font-semibold text-n-muted uppercase tracking-wider font-mono">
+                      <th scope="col" className="text-right py-2 px-3 text-[10px] font-semibold text-n-muted uppercase tracking-wider font-mono">
                         {t('purchaseOrders.item.received')}
                       </th>
                     </tr>
@@ -689,6 +691,17 @@ export default function PurchaseOrderDetail() {
           </div>
         </DialogContent>
       </Dialog>
+
+      <ConfirmDialog
+        isOpen={cancelConfirmOpen}
+        onClose={() => setCancelConfirmOpen(false)}
+        onConfirm={() => void handleCancel()}
+        title={t('purchaseOrders.confirmCancelTitle')}
+        message={t('purchaseOrders.confirmCancel')}
+        confirmText={t('purchaseOrders.confirmCancelAction')}
+        cancelText={t('purchaseOrders.confirmCancelKeep')}
+        isDestructive
+      />
     </div>
   );
 }

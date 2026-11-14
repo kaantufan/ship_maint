@@ -16,6 +16,7 @@ import { queryKeys } from '../services/queryKeys';
 import { useAuthStore, isAdmin, canWriteWithPermission } from '../store/authStore';
 import { useFacilityStore } from '../store/facilityStore';
 import { useTerminology } from '../hooks/useTerminology';
+import { usePageClamp } from '../hooks/usePageClamp';
 import { resolveIdentityLabel } from '../config/routeLabelRegistry';
 import WorkOrderCreateModal from '../components/WorkOrderCreateModal';
 import EmptyState from '../components/EmptyState';
@@ -43,6 +44,11 @@ const TYPE_KEYS: Record<string, { key: string; color: string }> = {
     CORRECTIVE: { key: 'workOrders.corrective', color: 'text-n-warn' },
     EMERGENCY: { key: 'workOrders.emergency', color: 'text-n-crit' }
 };
+
+// Board columns, in workflow order. DRAFT is included so freshly created orders are visible.
+const BOARD_COLUMNS = ['DRAFT', 'OPEN', 'IN_PROGRESS', 'ON_HOLD', 'COMPLETED'] as const;
+// The API caps ?limit at 100 (backend routes/workOrders.ts); columns beyond it show "showing N of M".
+const BOARD_PAGE_SIZE = 100;
 
 interface WorkOrder {
     id: string;
@@ -132,12 +138,15 @@ export default function WorkOrders() {
     }, [canCreate, searchParams, setSearchParams]);
 
     // React Query: fetch work orders
-    const workOrderParams = {
-        ...(statusFilter && { status: statusFilter }),
+    const filterParams = {
         ...(typeFilter && { type: typeFilter }),
         ...(priorityFilter && { priority: priorityFilter }),
         ...(facilityFilter && { facilityId: facilityFilter }),
         ...(searchQuery && { search: searchQuery }),
+    };
+    const workOrderParams = {
+        ...(statusFilter && { status: statusFilter }),
+        ...filterParams,
         page,
     };
 
@@ -159,9 +168,28 @@ export default function WorkOrders() {
         },
     });
 
+    // Kanban board: one capped query per status column so no column is built from a
+    // single mixed page (FUN-07). Only runs while the board is visible.
+    const { data: boardData, isLoading: boardLoading } = useQuery({
+        queryKey: queryKeys.workOrders.list({ ...filterParams, status: statusFilter, view: 'board' }),
+        enabled: viewMode === 'kanban',
+        queryFn: async () => {
+            const entries = await Promise.all(BOARD_COLUMNS.map(async (status) => {
+                if (statusFilter && statusFilter !== status) return [status, { items: [], total: 0 }] as const;
+                const res = await workOrdersAPI.getAll({ ...filterParams, status, page: 1, limit: BOARD_PAGE_SIZE });
+                const items: WorkOrder[] = res.data || [];
+                return [status, { items, total: Number(res.pagination?.total ?? items.length) }] as const;
+            }));
+            return Object.fromEntries(entries) as Record<string, { items: WorkOrder[]; total: number }>;
+        },
+    });
+
     const workOrders: WorkOrder[] = workOrdersData?.workOrders || [];
+    const isKanban = viewMode === 'kanban';
+    const boardIsEmpty = BOARD_COLUMNS.every((c) => !boardData?.[c]?.total);
     const stats = workOrdersData?.stats || null;
     const pagination = workOrdersData?.pagination as { limit: number; total: number } | undefined;
+    usePageClamp(page, setPage, pagination?.total, pagination?.limit ?? 20);
 
     // React Query: fetch facilities
     const { data: facilitiesData } = useQuery({
@@ -202,9 +230,6 @@ export default function WorkOrders() {
         const completed = checklist.filter(c => c.isCompleted).length;
         return { completed, total: checklist.length, percent: Math.round((completed / checklist.length) * 100) };
     };
-
-    // Kanban columns
-    const kanbanColumns = ['OPEN', 'IN_PROGRESS', 'ON_HOLD', 'COMPLETED'];
 
     return (
         <div className="space-y-6">
@@ -296,7 +321,7 @@ export default function WorkOrders() {
                             <Filter size={18} />
                             {i18t('common.filter')}
                             {activeFilterCount > 0 && (
-                                <span className="inline-flex min-w-5 h-5 items-center justify-center rounded-full bg-n-accent text-white dark:text-n-bg text-[11px] font-semibold tabular-nums">
+                                <span className="inline-flex min-w-5 h-5 items-center justify-center rounded-full bg-n-accent text-[rgb(var(--n-on-accent))] text-[11px] font-semibold tabular-nums">
                                     {activeFilterCount}
                                 </span>
                             )}
@@ -346,18 +371,18 @@ export default function WorkOrders() {
             </div>
 
             {/* Content */}
-            {loading ? (
+            {(isKanban ? boardLoading : loading) ? (
                 <div className="flex justify-center py-16">
                     <div className="w-8 h-8 border-2 border-n-accent border-t-transparent rounded-full animate-spin" />
                 </div>
-            ) : workOrders.length === 0 ? (
+            ) : (isKanban ? boardIsEmpty : workOrders.length === 0) ? (
                 <EmptyState
                     icon={ClipboardList}
                     title={i18t('workOrders.noWorkOrders')}
                     headingLevel={2}
                     description={i18t('workOrders.noWorkOrdersDesc')}
                 />
-            ) : viewMode === 'list' ? (
+            ) : !isKanban ? (
                 /* LIST VIEW */
                 <div className="space-y-3">
                     {workOrders.map((wo) => {
@@ -367,7 +392,7 @@ export default function WorkOrders() {
                             <Link
                                 key={wo.id}
                                 to={`/work-orders/${wo.id}`}
-                                className="card block p-4 border-s-[3px] hover:shadow-panel-hover transition-shadow duration-120 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-n-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-n-bg"
+                                className="card block p-4 border-s-[3px] hover:shadow-panel-hover transition-shadow duration-120 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-n-accent focus-visible:ring-offset-2 focus-visible:ring-offset-n-bg"
                                 style={{
                                     borderLeftColor: overdue
                                         ? 'rgb(var(--n-crit))'
@@ -443,15 +468,21 @@ export default function WorkOrders() {
                 </div>
             ) : (
                 /* KANBAN VIEW */
-                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
-                    {kanbanColumns.map((colStatus) => {
-                        const colWOs = workOrders.filter(wo => wo.status === colStatus);
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-4">
+                    {BOARD_COLUMNS.map((colStatus) => {
+                        const colWOs = boardData?.[colStatus]?.items ?? [];
+                        const colTotal = boardData?.[colStatus]?.total ?? 0;
                         return (
                             <div key={colStatus} className="space-y-3">
                                 <div className="flex items-center justify-between px-3 py-2 rounded-md" style={{ background: 'rgb(var(--n-bg-deep))' }}>
                                     <StatusBadge status={colStatus} size="sm" />
-                                    <span className="text-xs font-medium text-n-muted">{colWOs.length}</span>
+                                    <span className="text-xs font-medium text-n-muted">{colTotal}</span>
                                 </div>
+                                {colTotal > colWOs.length && (
+                                    <p className="px-1 text-xs text-n-muted">
+                                        {i18t('workOrders.columnShowing', { shown: colWOs.length, total: colTotal })}
+                                    </p>
+                                )}
                                 <div className="space-y-2 min-h-[100px]">
                                     {colWOs.map((wo) => {
                                         const overdue = isOverdue(wo);
@@ -460,7 +491,7 @@ export default function WorkOrders() {
                                             <Link
                                                 key={wo.id}
                                                 to={`/work-orders/${wo.id}`}
-                                                className={`card block ${overdue ? '!border-n-crit' : ''} p-3 hover:shadow-panel-hover transition-shadow duration-120 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-n-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-n-bg`}
+                                                className={`card block ${overdue ? '!border-n-crit' : ''} p-3 hover:shadow-panel-hover transition-shadow duration-120 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-n-accent focus-visible:ring-offset-2 focus-visible:ring-offset-n-bg`}
                                             >
                                                 <div className="flex items-center gap-2 mb-1.5">
                                                     <span className="text-[10px] font-mono text-n-muted">{wo.workOrderNumber}</span>
@@ -504,7 +535,7 @@ export default function WorkOrders() {
                 </div>
             )}
 
-            {pagination && pagination.total > pagination.limit && (
+            {!isKanban && pagination && pagination.total > pagination.limit && (
                 <div className="flex items-center justify-between">
                     <p className="text-sm text-n-muted">
                         {i18t('common.showing')} {(page - 1) * pagination.limit + 1} - {Math.min(page * pagination.limit, pagination.total)} {i18t('common.of')} {pagination.total}

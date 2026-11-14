@@ -246,8 +246,10 @@ export default function CommandPalette({ capabilities }: { capabilities?: Capabi
                                     autoFocus
                                 />
                                 <button
+                                    type="button"
                                     onClick={() => setIsOpen(false)}
-                                    className="p-1.5 rounded-lg hover:bg-n-panel-alt text-n-muted hover:text-n-text transition-colors"
+                                    aria-label={t('common.close')}
+                                    className="p-3 -m-1.5 rounded-lg hover:bg-n-panel-alt text-n-muted hover:text-n-text transition-colors"
                                 >
                                     <X className="w-4 h-4" />
                                 </button>

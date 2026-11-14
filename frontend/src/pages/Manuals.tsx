@@ -340,8 +340,10 @@ export default function Manuals() {
                                     <Download className="w-3.5 h-3.5 mr-1" /> {t('manuals.download')}
                                 </button>
                                 <button
+                                    type="button"
                                     onClick={() => setDeleteId(manual.id)}
-                                    className="btn-sm text-n-crit hover:bg-n-crit/10 rounded-lg transition-colors duration-200 ease-maritime"
+                                    aria-label={`${t('common.delete')}: ${manual.title}`}
+                                    className="btn-sm min-w-11 inline-flex items-center justify-center text-n-crit hover:bg-n-crit/10 rounded-lg transition-colors duration-200 ease-maritime"
                                 >
                                     <Trash2 className="w-3.5 h-3.5" />
                                 </button>

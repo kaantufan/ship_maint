@@ -111,3 +111,18 @@ export function safeNavigationPath(value: unknown, origin = browserOrigin()): st
 
     return `${parsed.pathname}${parsed.search}${parsed.hash}`;
 }
+
+/**
+ * Returns a normalized absolute http(s) URL, or null for any other scheme or malformed input.
+ * Use before rendering a user-supplied URL as a link; `new URL` strips embedded tabs/newlines,
+ * so scheme-obfuscated values like "java\tscript:" are rejected as well.
+ */
+export function safeExternalUrl(value: unknown): string | null {
+    if (typeof value !== 'string') return null;
+    try {
+        const parsed = new URL(value.trim());
+        return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.href : null;
+    } catch {
+        return null;
+    }
+}

@@ -116,7 +116,7 @@ export function CommentItem({ comment, isOwn, onEdit, onDelete }: CommentItemPro
                 <div
                     className={`max-w-[80%] rounded-lg px-3 py-2 ${
                         isOwn
-                            ? 'bg-n-accent text-white rounded-br-none'
+                            ? 'bg-n-accent text-[rgb(var(--n-on-accent))] rounded-br-none'
                             : 'bg-n-panel-alt text-n-text rounded-bl-none border border-n-border'
                     }`}
                 >
@@ -131,14 +131,18 @@ export function CommentItem({ comment, isOwn, onEdit, onDelete }: CommentItemPro
                             />
                             <div className="flex justify-end gap-1">
                                 <button
+                                    type="button"
                                     onClick={handleSaveEdit}
-                                    className="p-1 hover:bg-white/20 rounded"
+                                    aria-label={t('common.save')}
+                                    className="p-3 hover:bg-white/20 rounded"
                                 >
                                     <Check size={14} />
                                 </button>
                                 <button
+                                    type="button"
                                     onClick={handleCancelEdit}
-                                    className="p-1 hover:bg-white/20 rounded"
+                                    aria-label={t('common.cancel')}
+                                    className="p-3 hover:bg-white/20 rounded"
                                 >
                                     <X size={14} />
                                 </button>

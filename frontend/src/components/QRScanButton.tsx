@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { QrCode } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
+import toast from "react-hot-toast";
 
 /**
  * QRScanButton — Top-bar QR/Barcode scan trigger (Audit S5-T47).
@@ -45,11 +46,11 @@ export default function QRScanButton({ onScan, label }: QRScanButtonProps) {
                 // Auto-stop after 30s
                 setTimeout(() => { stream.getTracks().forEach((t) => t.stop()); setBusy(false); }, 30000);
             } else {
-                alert(t("scan.unsupported"));
+                toast.error(t("scan.unsupported"));
                 setBusy(false);
             }
         } catch (e: any) {
-            alert(t("scan.error", { msg: e.message }));
+            toast.error(t("scan.error", { msg: e.message }));
             setBusy(false);
         }
     };

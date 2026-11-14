@@ -39,10 +39,10 @@ export default function TrialBanner({ trialEndsAt, status }: TrialBannerProps) {
         <div className={`
             relative flex items-center justify-between px-4 py-2 text-sm
             ${isExpired
-                ? 'bg-n-crit text-white'
+                ? 'bg-n-crit text-[rgb(var(--n-on-crit))]'
                 : isUrgent
                     ? 'bg-n-warn text-amber-950'
-                    : 'bg-n-accent text-white'
+                    : 'bg-n-accent text-[rgb(var(--n-on-accent))]'
             }
         `}>
             <div className="flex items-center gap-2 mx-auto">

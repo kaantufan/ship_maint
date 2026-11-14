@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 
@@ -9,6 +9,7 @@ const {
     mockPartsAPI,
     mockInventoryAPI,
     mockBomAPI,
+    mockRunningHoursAPI,
     mockAuthState,
     mockCapabilities,
     mockToast,
@@ -18,6 +19,7 @@ const {
     mockPartsAPI: { create: vi.fn(), update: vi.fn(), delete: vi.fn() },
     mockInventoryAPI: { getAll: vi.fn() },
     mockBomAPI: { getByPart: vi.fn(), create: vi.fn(), delete: vi.fn() },
+    mockRunningHoursAPI: { update: vi.fn() },
     mockAuthState: {
         user: {
             id: 'admin-1',
@@ -36,7 +38,7 @@ vi.mock('../services/api', () => ({
     facilitiesAPI: mockFacilitiesAPI,
     systemsAPI: mockSystemsAPI,
     partsAPI: mockPartsAPI,
-    runningHoursAPI: { update: vi.fn() },
+    runningHoursAPI: mockRunningHoursAPI,
     bomAPI: mockBomAPI,
     inventoryAPI: mockInventoryAPI,
     qrAPI: { getQRInfo: vi.fn() },
@@ -217,6 +219,32 @@ describe('FacilityDetail responsive hierarchy actions', () => {
         const partQr = screen.getByRole('button', { name: `QR Code: ${partName}` });
         expect(partQr).toHaveClass('min-h-11', 'min-w-11');
         expect(partQr.parentElement).toHaveClass('flex-wrap', 'w-full', 'sm:w-auto');
+    });
+
+    it('associates the running-hours fields and ties validation errors to the field (A11Y-02, UX-07)', async () => {
+        renderPage();
+        fireEvent.click(await screen.findByRole('button', { expanded: false }));
+        const partName = facility.systems[0].parts[0].name;
+        fireEvent.click(await screen.findByRole('button', { name: `Update counter: ${partName}` }));
+
+        const dialog = await screen.findByRole('dialog');
+        const reading = within(dialog).getByLabelText(/^runningHours\.newValueLabel/);
+        expect(reading).toBeRequired();
+        expect(reading).toHaveAttribute('inputmode', 'decimal');
+        expect(within(dialog).getByLabelText('measurements.note')).toBeInTheDocument();
+        expect(reading).not.toHaveAttribute('aria-invalid');
+
+        fireEvent.change(reading, { target: { value: '5' } });
+        fireEvent.click(within(dialog).getByRole('button', { name: 'common.update' }));
+
+        const alert = await within(dialog).findByRole('alert');
+        expect(reading).toHaveAttribute('aria-invalid', 'true');
+        expect(reading).toHaveAccessibleDescription(alert.textContent ?? '');
+        expect(mockRunningHoursAPI.update).not.toHaveBeenCalled();
+
+        fireEvent.change(reading, { target: { value: '130' } });
+        expect(within(dialog).queryByRole('alert')).toBeNull();
+        expect(reading).not.toHaveAttribute('aria-invalid');
     });
 
     it('shows the SLA module toggle only for the authoritative configure capability', async () => {

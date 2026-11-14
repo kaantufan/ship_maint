@@ -42,7 +42,7 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
             'inline-flex items-center justify-center gap-2 whitespace-nowrap',
             'rounded-btn text-sm font-semibold',
             'transition-[background-color,border-color,color,transform] duration-150 ease-cinematic',
-            'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--n-accent))]/25',
+            'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--n-accent))] focus-visible:ring-offset-2 focus-visible:ring-offset-[rgb(var(--n-bg-0))]',
             'disabled:pointer-events-none disabled:opacity-50 disabled:cursor-not-allowed',
 
             // Physical press (no lift, no scale)
@@ -105,16 +105,16 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
 
             // Destructive - solid crit
             destructive: cn(
-                'bg-[rgb(var(--n-crit))] text-white font-semibold',
+                'bg-[rgb(var(--n-crit))] text-[rgb(var(--n-on-crit))] font-semibold',
                 'border border-transparent',
-                'hover:bg-[rgb(var(--n-crit))]/90',
+                'hover:brightness-95',
             ),
 
             // Success - solid ok
             success: cn(
-                'bg-[rgb(var(--n-ok))] text-white dark:text-[#04222B] font-semibold',
+                'bg-[rgb(var(--n-ok-strong))] text-[rgb(var(--n-on-ok))] font-semibold',
                 'border border-transparent',
-                'hover:bg-[rgb(var(--n-ok))]/90',
+                'hover:brightness-95',
             ),
         };
 

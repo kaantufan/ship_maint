@@ -60,9 +60,9 @@ export default function ConfirmDialog({
                         type="button"
                         onClick={onConfirm}
                         disabled={isLoading}
-                        className={`min-h-11 px-4 py-2 rounded-lg font-medium text-white transition-colors duration-200 ${effectiveVariant === 'danger'
-                                ? 'bg-n-crit hover:bg-n-crit/80'
-                                : 'bg-n-warn hover:bg-n-warn/80'
+                        className={`min-h-11 px-4 py-2 rounded-lg font-medium transition-colors duration-200 hover:brightness-90 ${effectiveVariant === 'danger'
+                                ? 'bg-n-crit text-[rgb(var(--n-on-crit))]'
+                                : 'bg-n-warn text-[rgb(var(--n-on-warn))]'
                             }`}
                     >
                         {isLoading ? (

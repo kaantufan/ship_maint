@@ -146,7 +146,7 @@ export default function AdminLogin() {
             <main className="mx-auto grid min-h-screen w-full max-w-6xl items-center gap-10 px-6 py-20 lg:grid-cols-[minmax(0,1fr)_440px] lg:px-12">
                 <section className="hidden max-w-xl lg:block">
                     <div className="mb-8 flex items-center gap-3">
-                        <span className="flex h-10 w-10 items-center justify-center rounded-btn bg-n-accent text-white">
+                        <span className="flex h-10 w-10 items-center justify-center rounded-btn bg-n-accent text-[rgb(var(--n-on-accent))]">
                             <NerythLogo size={25} aria-hidden="true" />
                         </span>
                         <span className="text-xl font-semibold">Neryth</span>
@@ -179,7 +179,7 @@ export default function AdminLogin() {
 
                 <motion.div initial={false} animate={{ opacity: 1, y: 0 }} className="w-full">
                     <div className="mb-6 flex items-center gap-3 lg:hidden">
-                        <span className="flex h-10 w-10 items-center justify-center rounded-btn bg-n-accent text-white">
+                        <span className="flex h-10 w-10 items-center justify-center rounded-btn bg-n-accent text-[rgb(var(--n-on-accent))]">
                             <NerythLogo size={25} aria-hidden="true" />
                         </span>
                         <span className="text-xl font-semibold">Neryth</span>

@@ -867,13 +867,13 @@ export default function Inventory() {
                     <div data-testid="inventory-desktop" className="card hidden overflow-x-auto md:block">
                         <table className="w-full">
                             <thead><tr className="border-b border-n-border text-left text-xs uppercase text-n-muted">
-                                <th className="px-4 py-3">{t('inventory.item')}</th>
-                                <th className="px-4 py-3">{t('inventory.facility')}</th>
-                                <th className="px-4 py-3">{t('inventory.partNo')}</th>
-                                <th className="px-4 py-3 text-center">{t('inventory.stock')}</th>
-                                <th className="px-4 py-3 text-center">{t('inventory.min')}</th>
-                                <th className="px-4 py-3">{t('inventory.location')}</th>
-                                <th className="px-4 py-3"><span className="sr-only">{t('common.actions')}</span></th>
+                                <th scope="col" className="px-4 py-3">{t('inventory.item')}</th>
+                                <th scope="col" className="px-4 py-3">{t('inventory.facility')}</th>
+                                <th scope="col" className="px-4 py-3">{t('inventory.partNo')}</th>
+                                <th scope="col" className="px-4 py-3 text-center">{t('inventory.stock')}</th>
+                                <th scope="col" className="px-4 py-3 text-center">{t('inventory.min')}</th>
+                                <th scope="col" className="px-4 py-3">{t('inventory.location')}</th>
+                                <th scope="col" className="px-4 py-3"><span className="sr-only">{t('common.actions')}</span></th>
                             </tr></thead>
                             <tbody className="divide-y divide-n-border/50">
                                 {items.map((item) => (
