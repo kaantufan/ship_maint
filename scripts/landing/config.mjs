@@ -116,8 +116,8 @@ export const V61_PAGES = Object.freeze({
   mobile: page({
     source: 'pages/mobile.html', styles: ['css/v6.css', 'css/pages.css', 'css/motion.css'],
     titleTr: 'Mobil uygulama | Android ve iPhone | Neryth', titleEn: 'Mobile app | Android and iPhone | Neryth',
-    descriptionTr: 'Gemideki ekip için Neryth mobil uygulaması. Android pilot sürümünü doğrudan indirin; iPhone ve iPad için Apple TestFlight davetini isteyin.',
-    descriptionEn: 'The Neryth mobile app for the crew on board. Download the Android pilot build directly, or ask for an Apple TestFlight invitation for iPhone and iPad.',
+    descriptionTr: 'Gemideki ekip için Neryth mobil uygulaması. Android pilot sürümünü doğrudan indirin; iPhone için Apple TestFlight davetini isteyin.',
+    descriptionEn: 'The Neryth mobile app for the crew on board. Download the Android pilot build directly, or ask for an Apple TestFlight invitation for iPhone.',
   }),
 });
 
@@ -144,11 +144,11 @@ export const PAGE_LASTMOD = Object.freeze({
 // The APK itself is never part of landing_page/ or the image.
 export const MOBILE_APP = Object.freeze({
   android: Object.freeze({
-    fileName: 'neryth-cmms-1.0.0-1.apk',
+    fileName: 'neryth-cmms-1.0.0-2.apk',
     version: '1.0.0',
-    build: 1,
-    sizeBytes: 124264271,
-    sha256: '92d5c78a7873b41bd5faa7c9161ab9daaa807630cb45a858220aa13e039ca0ae',
+    build: 2,
+    sizeBytes: 122268647,
+    sha256: '0c71a7d2665707304ec1177c32afd9f79011b4ff0681109711ac5118a5caa7f4',
     minAndroid: 10,
   }),
 });

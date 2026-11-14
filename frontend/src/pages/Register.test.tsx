@@ -128,9 +128,9 @@ describe('Register public evaluation surface', () => {
             password: 'StrongPass123',
             turnstileToken: 'turnstile-token',
             acceptedTerms: true,
-            termsVersion: '2026-08-24',
+            termsVersion: '2026-11-14',
             acceptedPrivacy: true,
-            privacyVersion: '2026-08-24',
+            privacyVersion: '2026-11-14',
             marketingConsent: true,
         }));
         expect(screen.getByRole('heading', { name: 'register.pendingTitle' })).toBeInTheDocument();

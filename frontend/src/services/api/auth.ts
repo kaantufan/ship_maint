@@ -37,7 +37,7 @@ export interface ForgotPasswordRequest {
     organization?: string;
 }
 
-export const SELF_REGISTRATION_LEGAL_VERSION = '2026-08-24' as const;
+export const SELF_REGISTRATION_LEGAL_VERSION = '2026-11-14' as const;
 
 export interface RegistrationRequest {
     companyName: string;

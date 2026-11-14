@@ -5,7 +5,13 @@ The APK is never committed, never part of `landing_page/`, never in the Docker i
 `/home/nerythdeploy/neryth/downloads/android/` on the host and reaches Caddy through a read-only bind mount
 (`./downloads:/srv/downloads:ro` on the `frontend` service).
 
-Build under publication (single source of truth: `MOBILE_APP` in `scripts/landing/config.mjs`):
+**Update 2026-11-14: build 2 supersedes build 1.** `MOBILE_APP` now points at `neryth-cmms-1.0.0-2.apk`
+(versionCode 2, 122,268,647 bytes, SHA-256 `0c71a7d2665707304ec1177c32afd9f79011b4ff0681109711ac5118a5caa7f4`, same signing
+certificate, built with the Firebase config so Android push works). Everywhere below, substitute the build 2 file name,
+size and SHA-256 for the build 1 values; the procedure is unchanged. Upload build 2 BEFORE deploying the landing that links to it,
+and keep build 1 on the host until build 2 is confirmed. Details: `30-deliverables/mobile/android/BUILD-INFO.md`.
+
+Build 1 (original table, kept for the first-publication steps):
 
 | Field | Value |
 | --- | --- |
