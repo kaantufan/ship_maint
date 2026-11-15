@@ -94,6 +94,18 @@ test('signature pad keeps the drag for itself: claims the responder, locks the s
   expect(onDrawingChange).toHaveBeenLastCalledWith(false);
 });
 
+test('a stroke survives when the last move and the touch end are handled before React renders', () => {
+  // On device the final move and the lift arrive in one batch; the stroke must not be read back from a ref the lift clears.
+  const view = render(<EvidenceSignature onCancel={jest.fn()} onUseSignature={jest.fn()} />);
+  const pad = view.getByTestId('signature-pad');
+  act(() => {
+    pad.props.onTouchStart({ nativeEvent: { locationX: 10, locationY: 20 } });
+    pad.props.onTouchMove({ nativeEvent: { locationX: 40, locationY: 60 } });
+    pad.props.onTouchEnd({ nativeEvent: { locationX: 40, locationY: 60 } });
+  });
+  expect(view.getByTestId('signature-use')).toBeEnabled();
+});
+
 test('signature capture exposes a screen-reader alternative, direct-touch guidance, focus boundary, RTL-safe copy, and 200% text', async () => {
   await i18n.changeLanguage('ar');
   const focus = jest.fn();
