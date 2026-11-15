@@ -5,7 +5,8 @@ import {
   type MobileRefreshV2Response,
 } from '@neryth/shared/mobile';
 import { scopedSecretName, type SecureSecretStore } from '@/security/secureStore';
-import { isRetryablePreDispatchTransportError } from '@/runtime/authGateway';
+import { MobileApiError } from '@/api/client';
+import { MobilePublicAuthTransportError, isRetryablePreDispatchTransportError } from '@/runtime/authGateway';
 
 type MobileSessionLoginResponse = Extract<MobileLoginV2Response, { outcome: 'SESSION' }>;
 type MobileSessionAccountAccess = MobileSessionLoginResponse['accountAccess'];
@@ -420,6 +421,28 @@ function isOrdinaryTransportOutage(error: unknown): boolean {
   return isRetryablePreDispatchTransportError(error);
 }
 
+/**
+ * A refresh outcome that proves no server decision (no HTTP response, edge 5xx, or a
+ * contract-carrying 5xx/429) keeps the session and stored token: if the server did
+ * commit a rotation whose response was lost, the next refresh replays the old token
+ * and the server revokes the device (mobileAuthService.ts REFRESH_REPLAY/CAS_LOSS),
+ * so fail-closed is kept server-side. A 2xx that cannot be read stays terminal.
+ */
+function transientRefreshFailure(error: unknown): MobilePublicAuthTransportError | null {
+  if (error instanceof MobilePublicAuthTransportError) {
+    return error.successResponseReceived ? null : error;
+  }
+  if (error instanceof MobileApiError && (error.status >= 500 || error.status === 429)) {
+    return new MobilePublicAuthTransportError('DISPATCHED');
+  }
+  return null;
+}
+
+function isNonTerminalRefreshFailure(error: unknown): boolean {
+  return isOrdinaryTransportOutage(error)
+    || (error instanceof MobilePublicAuthTransportError && !error.successResponseReceived);
+}
+
 function isSessionGenerationChanged(error: unknown): boolean {
   return error instanceof Error && error.message === 'SESSION_GENERATION_CHANGED';
 }
@@ -604,6 +627,8 @@ export class MemoryAccessSession {
       } catch (cause) {
         if (isExplicitRefreshRejection(cause)) throw cause;
         if (isOrdinaryTransportOutage(cause)) throw cause;
+        const transient = transientRefreshFailure(cause);
+        if (transient) throw transient;
         throw new Error('REFRESH_AMBIGUOUS', { cause });
       }
       let parsed: MobileRefreshV2Response;
@@ -653,7 +678,7 @@ export class MemoryAccessSession {
       }
       return parsed.accessToken;
     })().catch((error) => {
-      if (generation === this.generation && !isOrdinaryTransportOutage(error)
+      if (generation === this.generation && !isNonTerminalRefreshFailure(error)
         && !isSessionGenerationChanged(error)) {
         this.requireSignIn();
       }

@@ -231,7 +231,7 @@
       "revokedTitle": "Cihaz erişimi iptal edildi",
       "revokedBody": "Bağlanıp yeniden giriş yap. Yerel veriler sessizce silinmez.",
       "keyUnavailableTitle": "Kanıt anahtarı kullanılamıyor",
-      "keyUnavailableBody": "Bu cihazda kayıtlı işler şu anda açılamıyor. Neryth’i kapatıp yeniden açarak tekrar dene. Sorun sürerse yöneticinle iletişime geç.",
+      "keyUnavailableBody": "Bu cihazda kayıtlı işler şu anda açılamıyor. Tekrar dene. Sorun sürerse Neryth’i kapatıp yeniden aç veya yöneticinle iletişime geç.",
       "biometricInvalidatedTitle": "Biyometrik kilidin doğrulanması gerekiyor",
       "biometricInvalidatedBody": "Çevrimdışı çalışmaların hâlâ koruma altında. Erişimi geri yüklemek veya biyometriyi yeniden kurmak için parolanla tekrar giriş yap.",
       "biometricRetryTitle": "Biyometrik kilit açılamadı",

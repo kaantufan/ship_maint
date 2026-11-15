@@ -16,6 +16,7 @@ import {
   reserveVaultSlot,
   type ActiveVaultSlot,
 } from '@/runtime/sessionLocator';
+import { MobileApiError, MobileTransportError } from '@/api/client';
 import { MobilePublicAuthGateway, MobilePublicAuthTransportError } from '@/runtime/authGateway';
 import * as SecureStore from '@/security/secureStore';
 
@@ -904,8 +905,117 @@ describe('mobile token session', () => {
     expect(refreshRequest).toHaveBeenCalledTimes(2);
   });
 
+  describe('refresh failures that prove no server decision', () => {
+    const sessionWith = (refreshRequest: (token: string) => Promise<unknown>) => {
+      const store = createSessionStore();
+      return { store, session: new MemoryAccessSession(scope, store, refreshRequest) };
+    };
+    const contractHeaders = () => new Headers({ 'x-neryth-mobile-contract-version': '2' });
+    const apiError = (status: number) => new MobileApiError(status, 'UPSTREAM', 'upstream', null);
+
+    it('keeps the session and stored refresh token when the refresh gets no HTTP response', async () => {
+      const refreshRequest = jest.fn()
+        .mockRejectedValueOnce(new MobilePublicAuthTransportError('DISPATCHED'))
+        .mockResolvedValueOnce(refreshV2('after-outage'));
+      const { store, session } = sessionWith(refreshRequest);
+      await session.publishLogin(loginV2('old'));
+
+      const error = await session.refresh().catch((cause: unknown) => cause);
+      expect(error).toBeInstanceOf(MobileTransportError);
+      expect(session.currentState()).toBe('AUTHENTICATED');
+      expect(session.currentAccountAccess()).toEqual(fullAccess);
+      expect(store.read()).toBe('refresh-old');
+      expect(store.remove).not.toHaveBeenCalled();
+
+      await expect(session.refresh()).resolves.toBe('access-after-outage');
+      expect(refreshRequest).toHaveBeenNthCalledWith(2, 'refresh-old');
+      expect(store.read()).toBe('refresh-after-outage');
+    });
+
+    it.each([500, 502, 503, 504, 429])(
+      'keeps the session for a contract-carrying HTTP %i',
+      async (status) => {
+        const refreshRequest = jest.fn()
+          .mockRejectedValueOnce(apiError(status))
+          .mockResolvedValueOnce(refreshV2('after-upstream'));
+        const { store, session } = sessionWith(refreshRequest);
+        await session.publishLogin(loginV2('old'));
+
+        const error = await session.refresh().catch((cause: unknown) => cause);
+        expect(error).toBeInstanceOf(MobileTransportError);
+        expect(session.currentState()).toBe('AUTHENTICATED');
+        expect(store.read()).toBe('refresh-old');
+        await expect(session.refresh()).resolves.toBe('access-after-upstream');
+      },
+    );
+
+    it.each([
+      ['no HTTP response', () => Promise.reject(new Error('socket hang up'))],
+      ['an edge 502 without the contract header', () => ({
+        ok: false, status: 502, headers: new Headers(), json: async () => { throw new Error('html'); },
+      })],
+      ['an edge 521 without the contract header', () => ({
+        ok: false, status: 521, headers: new Headers(), json: async () => { throw new Error('html'); },
+      })],
+    ])('survives through the real gateway for %s', async (_label, respond) => {
+      const fetcher = jest.fn(async () => respond() as unknown as Response);
+      const gateway = new MobilePublicAuthGateway('https://api.neryth.test', fetcher as typeof fetch);
+      const { store, session } = sessionWith((token) => gateway.refresh(token));
+      await session.publishLogin(loginV2('old'));
+
+      const error = await session.refresh().catch((cause: unknown) => cause);
+      // The gateway surfaces every no-decision outcome as one bounded transport error.
+      expect(error).toBeInstanceOf(MobilePublicAuthTransportError);
+      expect(session.currentState()).toBe('AUTHENTICATED');
+      expect(store.read()).toBe('refresh-old');
+    });
+
+    it.each([
+      ['an explicit 401', () => apiError(401), 401],
+      ['an explicit 403', () => apiError(403), 403],
+    ])('stays terminal for %s', async (_label, create, status) => {
+      const { session } = sessionWith(jest.fn(async () => { throw create(); }));
+      await session.publishLogin(loginV2('old'));
+
+      await expect(session.refresh()).rejects.toMatchObject({ status });
+      expect(session.currentState()).toBe('SIGN_IN_REQUIRED');
+      await expect(session.refresh()).rejects.toThrow('REAUTHENTICATION_REQUIRED');
+    });
+
+    it.each([400, 404, 409, 426])('stays terminal for a contract-carrying HTTP %i', async (status) => {
+      const { session } = sessionWith(jest.fn(async () => { throw apiError(status); }));
+      await session.publishLogin(loginV2('old'));
+
+      await expect(session.refresh()).rejects.toThrow('REFRESH_AMBIGUOUS');
+      expect(session.currentState()).toBe('SIGN_IN_REQUIRED');
+    });
+
+    it('stays terminal when a 2xx arrives with the contract header but cannot be parsed', async () => {
+      const fetcher = jest.fn(async () => ({
+        ok: true, status: 200, headers: contractHeaders(), json: async () => ({ accessToken: 'only' }),
+      } as unknown as Response));
+      const gateway = new MobilePublicAuthGateway('https://api.neryth.test', fetcher as typeof fetch);
+      const { session } = sessionWith((token) => gateway.refresh(token));
+      await session.publishLogin(loginV2('old'));
+
+      await expect(session.refresh()).rejects.toThrow('REFRESH_AMBIGUOUS');
+      expect(session.currentState()).toBe('SIGN_IN_REQUIRED');
+    });
+
+    it('stays terminal when a headerless response is not a 5xx', async () => {
+      const fetcher = jest.fn(async () => ({
+        ok: true, status: 200, headers: new Headers(), json: async () => ({}),
+      } as unknown as Response));
+      const gateway = new MobilePublicAuthGateway('https://api.neryth.test', fetcher as typeof fetch);
+      const { session } = sessionWith((token) => gateway.refresh(token));
+      await session.publishLogin(loginV2('old'));
+
+      await expect(session.refresh()).rejects.toThrow('REFRESH_AMBIGUOUS');
+      expect(session.currentState()).toBe('SIGN_IN_REQUIRED');
+    });
+  });
+
   it.each([
-    ['public constructor', () => new MobilePublicAuthTransportError('NOT_DISPATCHED')],
     ['plain structural object', () => Object.assign(new Error('forged pre-dispatch'), {
       code: 'MOBILE_TRANSPORT_UNAVAILABLE', requestDispatchState: 'NOT_DISPATCHED',
     })],
@@ -963,25 +1073,19 @@ describe('mobile token session', () => {
     }
   });
 
-  it('treats a real refresh response-loss rejection as bounded terminal ambiguity', async () => {
-    let stored = '';
-    const store = {
-      get: jest.fn(async () => stored || null),
-      set: jest.fn(async (_name: string, value: string) => { stored = value; }),
-      remove: jest.fn(),
-    };
+  it('surfaces a real refresh response-loss rejection as a bounded transient transport error', async () => {
+    const store = createSessionStore();
     const fetcher = jest.fn(async () => { throw new Error('raw response loss with secret refresh-old'); });
     const gateway = new MobilePublicAuthGateway('https://api.neryth.test', fetcher as typeof fetch);
     const session = new MemoryAccessSession(scope, store, (token) => gateway.refresh(token));
     await session.publishLogin(loginV2('old'));
 
     const error = await session.refresh().catch((cause: unknown) => cause);
-    expect(error).toMatchObject({ message: 'REFRESH_AMBIGUOUS' });
-    expect(error).not.toBeInstanceOf(MobilePublicAuthTransportError);
+    expect(error).toBeInstanceOf(MobilePublicAuthTransportError);
     expect(String(error)).not.toContain('raw response loss');
     expect(String(error)).not.toContain('refresh-old');
-    await expect(session.refresh()).rejects.toThrow('REAUTHENTICATION_REQUIRED');
-    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(session.currentState()).toBe('AUTHENTICATED');
+    expect(store.read()).toBe('refresh-old');
   });
 
 

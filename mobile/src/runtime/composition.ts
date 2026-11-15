@@ -8301,8 +8301,9 @@ export class ProductionMobileRuntime {
       // failure in /me or bootstrap is no longer pre-authority. Keep the
       // write-ahead marker as the restart fence; an ordinary offline fallback
       // here could reopen a cached FULL graph while the replacement authority
-      // is unknown.
-      if (startupSecurityOwner !== null
+      // is unknown. A dispatched refresh that got no server decision is the
+      // same case: the request may have reached the server, so the marker stays.
+      if ((startupSecurityOwner !== null || !preResponseTransportFailure)
         && this.pendingAuthoritativeAuthorityOwner !== null
         && isOrdinaryTransportOutage(error)) {
         if (!isStartCatchCurrent()) return;
@@ -10641,6 +10642,16 @@ export class ProductionMobileRuntime {
             break;
           } catch (error) {
             await assertUnlockCurrent();
+            if (error instanceof VaultError && error.code === 'DATABASE_MISSING' && journalBoundSlot === null) {
+              // The keychain outlived the app sandbox (uninstall/reinstall): the key
+              // exists but its database file does not, so no local data is left to
+              // open. Drop the orphan key and fall through to the create-fresh-slot
+              // branch; the new slot becomes active. The dead slot stays in the
+              // directory because a write-ahead authority marker may still name it.
+              try { await this.secrets.remove(`neryth.vault-slot.${candidate}`); } catch { /* The orphan key protects no data. */ }
+              await assertUnlockCurrent();
+              continue;
+            }
             if (!(error instanceof VaultError) || error.code !== 'VAULT_SCOPE_MISMATCH') throw error;
           }
         }

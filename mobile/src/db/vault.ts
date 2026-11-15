@@ -179,7 +179,9 @@ async function loadVaultKey(input: {
   }
   if (!/^[a-f0-9]{64}$/.test(key)) throw new VaultError('KEY_INVALIDATED', 'The device vault key is invalid');
   if (!input.databaseExists) {
-    throw new VaultError('INTEGRITY_FAILED', 'The vault key exists but its encrypted database is missing');
+    // Distinct from INTEGRITY_FAILED: the file is absent (for example after an
+    // uninstall, which keeps the keychain), so no local data exists to protect.
+    throw new VaultError('DATABASE_MISSING', 'The vault key exists but its encrypted database is missing');
   }
   return { key, created: false };
 }

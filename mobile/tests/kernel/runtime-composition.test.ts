@@ -3918,7 +3918,7 @@ describe('production mobile runtime cold start', () => {
     expect(fixture.dependencies.openVault).not.toHaveBeenCalled();
   });
 
-  it('retains the marker and blocks offline recovery for a dispatched refresh ambiguity', async () => {
+  it('keeps the session signed in and retains the marker when a dispatched refresh gets no response', async () => {
     const slot = '10000000-0000-4000-8000-000000000001';
     const pendingAuthorityKey = 'neryth.pending-authority.v1';
     const secrets = new Map([
@@ -3928,9 +3928,11 @@ describe('production mobile runtime cold start', () => {
         version: 2, slot, slots: [slot], offlineDeny: null,
       })],
     ]);
-    // A dispatched public-auth transport timeout is intentionally not the
-    // branded NOT_DISPATCHED retry outcome. Session wraps it as
-    // REFRESH_AMBIGUOUS, so the write-ahead receipt must remain durable.
+    // A dispatched public-auth transport failure is not the branded
+    // NOT_DISPATCHED outcome, so the write-ahead receipt must stay durable. It
+    // proves no server decision either: the stored refresh token is kept and
+    // the user is not signed out (a committed-but-lost rotation is fenced
+    // server-side by the replay revocation on the next refresh).
     const refresh = jest.fn(async () => {
       throw new MobilePublicAuthTransportError('DISPATCHED');
     });
@@ -3952,16 +3954,59 @@ describe('production mobile runtime cold start', () => {
     expect(authoritativeMe).not.toHaveBeenCalled();
     expect(authoritativeBootstrap).not.toHaveBeenCalled();
     expect(secrets.get(pendingAuthorityKey)).toEqual(expect.stringContaining('VERIFYING_UNSCOPED'));
+    expect(secrets.get(ACTIVE_REFRESH_TOKEN_KEY)).toBe('refresh-old');
+    expect(JSON.parse(secrets.get('neryth.active-vault-slot.v1')!)).toMatchObject({ offlineDeny: null });
     expect(runtime.getSnapshot()).toMatchObject({
-      phase: 'REAUTHENTICATION_REQUIRED',
+      phase: 'LOCKED',
       online: true,
+      errorCode: 'MOBILE_ONLINE_AUTHORITY_RECOVERY_REQUIRED',
       writeAuthority: 'FROZEN',
-      errorCode: 'REAUTHENTICATION_REQUIRED',
     });
-
     runtime.setOnline(false);
-    await expect(runtime.unlock()).rejects.toThrow('REAUTHENTICATION_REQUIRED');
+
+    // The marker still blocks an offline vault open until online authority recovery.
+    await expect(runtime.unlock()).rejects.toThrow('MOBILE_ONLINE_AUTHORITY_RECOVERY_REQUIRED');
     expect(fixture.dependencies.openVault).not.toHaveBeenCalled();
+  });
+
+  it('signs in normally on the next launch after a transient cold-start refresh failure', async () => {
+    const slot = '10000000-0000-4000-8000-000000000001';
+    const secrets = new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      [`neryth.vault-slot.${slot}`, '11'.repeat(32)],
+      ['neryth.active-vault-slot.v1', JSON.stringify({
+        version: 2, slot, slots: [slot], offlineDeny: null,
+      })],
+    ]);
+    const api = () => ({
+      me: jest.fn(async () => me as unknown as MobileMeV2Response),
+      bootstrap: jest.fn(async () => bootstrap as unknown as MobileBootstrapV2Response),
+      logout: jest.fn(async () => undefined),
+    }) as never;
+    const failing = dependencies({
+      secrets,
+      refresh: jest.fn(async () => { throw new MobilePublicAuthTransportError('DISPATCHED'); }),
+    });
+    const first = new ProductionMobileRuntime({ ...failing.dependencies, createApi: api });
+    await first.start();
+    expect(first.getSnapshot().phase).toBe('LOCKED');
+
+    const refresh = jest.fn(async () => ({
+      accessToken: 'access-rotated',
+      refreshToken: 'refresh-rotated',
+      tokenType: 'Bearer' as const,
+      expiresInSeconds: 900,
+      accountAccess: fullAccess,
+      accountAccessRevision: ACCOUNT_REVISION_R1,
+    }));
+    const recovered = dependencies({ secrets, refresh });
+    const second = new ProductionMobileRuntime({ ...recovered.dependencies, createApi: api });
+    await second.start();
+
+    expect(refresh).toHaveBeenCalledWith('refresh-old');
+    expect(second.getSnapshot().phase).not.toBe('REAUTHENTICATION_REQUIRED');
+    expect(second.getSnapshot().phase).not.toBe('SIGNED_OUT');
+    expect(secrets.get(ACTIVE_REFRESH_TOKEN_KEY)).toBe('refresh-rotated');
   });
 
   it('retains the scoped marker when bootstrap fails after authoritative me', async () => {
@@ -7713,6 +7758,84 @@ describe('production mobile runtime cold start', () => {
       expect(runtime.getSnapshot().phase).toBe('READY');
     },
   );
+
+  describe('keychain outliving the app sandbox (reinstall)', () => {
+    const deadSlot = '10000000-0000-4000-8000-000000000001';
+    const freshSlot = '10000000-0000-4000-8000-000000000011';
+
+    async function startLockedRuntime(
+      openVaultFor: (slot: string, vault: Record<string, unknown>) => Promise<unknown>,
+    ) {
+      const signingKeyName = await scopedSecretName('SIGNING_KEY', ids.companyId, ids.principalId);
+      const signingMarkerName = await scopedSecretName('PROVISIONING_MARKER', ids.companyId, ids.principalId);
+      const durable = new Map([
+        [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+        [`neryth.vault-slot.${deadSlot}`, '11'.repeat(32)],
+        ['neryth.active-vault-slot.v1', JSON.stringify({
+          version: 2, slot: deadSlot, slots: [deadSlot], offlineDeny: null,
+        })],
+        [signingKeyName, '01'.repeat(32)],
+        [signingMarkerName, 'neryth-signing-v1'],
+      ]);
+      const processStore = freshProcessSecretStore(durable);
+      const fixture = dependencies({ secretStore: processStore.store });
+      const vault = {
+        database: new RuntimeEvidenceDatabase(),
+        databaseName: `neryth-slot-${freshSlot}.db`,
+        vaultId: freshSlot,
+        scope: { companyId: ids.companyId, principalId: ids.principalId },
+        lock: jest.fn(async () => undefined),
+      };
+      fixture.dependencies.openVault.mockImplementation(async (input) => openVaultFor(input.slot, vault));
+      const runtime = new ProductionMobileRuntime({
+        ...fixture.dependencies,
+        randomId: () => freshSlot,
+        createApi: () => ({
+          me: jest.fn(async () => me as unknown as MobileMeV2Response),
+          bootstrap: jest.fn(async () => bootstrap as unknown as MobileBootstrapV2Response),
+          myWork: jest.fn(async (_facilityId: string, cursor: string | null) => ({
+            protocolVersion: 2, schemaVersion: 1, cursor, nextCursor: null, changes: [],
+          })),
+          logout: jest.fn(async () => undefined),
+        }) as never,
+      });
+      await runtime.start();
+      return { runtime, vault, processStore, openVault: fixture.dependencies.openVault };
+    }
+
+    it('provisions a fresh vault, drops the orphan key and keeps the user signed in', async () => {
+      const { runtime, vault, processStore, openVault } = await startLockedRuntime(async (slot, fresh) => {
+        if (slot === deadSlot) throw new VaultError('DATABASE_MISSING', 'database file absent');
+        return fresh;
+      });
+      expect(runtime.getSnapshot().phase).toBe('LOCKED');
+
+      await expect(runtime.unlock()).resolves.toBe(vault);
+
+      expect(openVault.mock.calls.map(([input]) => input.slot)).toEqual([deadSlot, freshSlot]);
+      expect(processStore.state.has(`neryth.vault-slot.${deadSlot}`)).toBe(false);
+      expect(await loadActiveVaultSlot(processStore.store)).toMatchObject({
+        slot: freshSlot, offlineDeny: null,
+      });
+      expect(processStore.state.has('neryth.pending-authority.v1')).toBe(false);
+      expect(processStore.state.get(ACTIVE_REFRESH_TOKEN_KEY)).toBe('refresh-rotated');
+      expect(runtime.getSnapshot().phase).toBe('READY');
+    });
+
+    it('does not widen to corruption: INTEGRITY_FAILED keeps the key and the slot', async () => {
+      const { runtime, processStore, openVault } = await startLockedRuntime(async () => {
+        throw new VaultError('INTEGRITY_FAILED', 'The encrypted vault failed its integrity check');
+      });
+      const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+
+      await expect(runtime.unlock()).rejects.toMatchObject({ code: 'INTEGRITY_FAILED' });
+
+      expect(openVault).toHaveBeenCalledTimes(1);
+      expect(processStore.state.has(`neryth.vault-slot.${deadSlot}`)).toBe(true);
+      expect(await loadActiveVaultSlot(processStore.store)).toMatchObject({ slot: deadSlot, slots: [deadSlot] });
+      consoleError.mockRestore();
+    });
+  });
 
   it('rebinds a prior-process unscoped marker from a retained candidate slot to the active slot', async () => {
     const markerSlot = '10000000-0000-4000-8000-000000000001';

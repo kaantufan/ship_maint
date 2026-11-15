@@ -231,7 +231,7 @@
       "revokedTitle": "Device access revoked",
       "revokedBody": "Connect and sign in again. Local data will not be silently erased.",
       "keyUnavailableTitle": "Evidence key unavailable",
-      "keyUnavailableBody": "The work saved on this device cannot be opened right now. Close and reopen Neryth to try again. If it keeps happening, contact your administrator.",
+      "keyUnavailableBody": "The work saved on this device cannot be opened right now. Try again. If it keeps happening, close and reopen Neryth or contact your administrator.",
       "biometricInvalidatedTitle": "Biometric unlock needs attention",
       "biometricInvalidatedBody": "Your offline work is still protected. Sign in with your password again to restore access or set up biometrics again.",
       "biometricRetryTitle": "Biometric unlock was not completed",
