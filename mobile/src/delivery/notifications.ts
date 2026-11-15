@@ -220,10 +220,22 @@ export function parseNotificationPayload(value: unknown): MobilePushPayload {
   return parsed.data;
 }
 
+// A push from anything but Neryth (a plain test push, another sender) has no `neryth` envelope and none of the
+// payload's own fields. It is not ours to validate, so it must not flag the Account tab. A `neryth` envelope or a
+// payload carrying our fields that fails validation is still a contract problem.
+const NERYTH_PAYLOAD_FIELDS = ['neryth', 'protocolVersion', 'eventId', 'eventType'] as const;
+
+function isForeignPush(value: unknown): boolean {
+  if (value === null || value === undefined) return true;
+  if (typeof value !== 'object' || Array.isArray(value)) return false;
+  return !NERYTH_PAYLOAD_FIELDS.some((field) => field in value);
+}
+
 export function dispatchDirectPushPayload(
   value: unknown,
   onPayload: (payload: MobilePushPayload) => void | Promise<void>,
 ): Promise<void> {
+  if (isForeignPush(value)) return Promise.resolve();
   let payload: MobilePushPayload;
   try {
     payload = parseNotificationPayload(value);
@@ -238,12 +250,16 @@ export function dispatchDirectPushPayload(
     });
 }
 
-export function addDirectPushListeners(onPayload: (payload: MobilePushPayload) => void | Promise<void>): () => void {
+// `tapped` is false for a notification that merely arrived while the app was in the foreground and true for one
+// the user tapped: only a tap may navigate.
+export function addDirectPushListeners(
+  onPayload: (payload: MobilePushPayload, tapped: boolean) => void | Promise<void>,
+): () => void {
   const received = Notifications.addNotificationReceivedListener((notification) => (
-    dispatchDirectPushPayload(notification.request.content.data, onPayload)
+    dispatchDirectPushPayload(notification.request.content.data, (payload) => onPayload(payload, false))
   ));
   const responded = Notifications.addNotificationResponseReceivedListener((response) => (
-    dispatchDirectPushPayload(response.notification.request.content.data, onPayload)
+    dispatchDirectPushPayload(response.notification.request.content.data, (payload) => onPayload(payload, true))
   ));
   return () => {
     received.remove();

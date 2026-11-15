@@ -613,6 +613,7 @@
       "qrInstructions": "Placez un code QR Neryth autorisé dans le cadre.",
       "authorizingQr": "Autorisation du QR pour le site actif",
       "qrRejected": "Ce code QR est invalide ou non autorisé pour le site actif.",
+      "qrNotAsset": "Cette étiquette correspond à un site ou à un système. Scannez ici une étiquette d'équipement.",
       "systemValue": "Système : {{system}}",
       "partNumberValue": "Référence : {{number}}",
       "meterValue": "Compteur : {{value}}",

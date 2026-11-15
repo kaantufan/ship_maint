@@ -613,6 +613,7 @@
       "qrInstructions": "请将获授权的 Neryth 二维码置于取景框内。",
       "authorizingQr": "正在根据当前设施验证二维码",
       "qrRejected": "此二维码无效或未获授权用于当前设施。",
+      "qrNotAsset": "此标签属于设施或系统。请在此处扫描资产标签。",
       "systemValue": "系统：{{system}}",
       "partNumberValue": "零件编号：{{number}}",
       "meterValue": "仪表：{{value}}",

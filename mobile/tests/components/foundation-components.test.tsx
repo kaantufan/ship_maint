@@ -251,6 +251,46 @@ test('authorized production assets expose contextual QR scanning without gallery
   expect(view.getByText('Place an authorized Neryth QR code inside the frame.')).toBeOnTheScreen();
 });
 
+test.each(['FACILITY', 'SYSTEM'] as const)(
+  'a %s label scanned from Assets explains it needs an asset label and keeps the scanner open',
+  async (target) => {
+    const camera = jest.requireMock('expo-camera') as { CameraView: unknown };
+    const originalCamera = camera.CameraView;
+    let scan: (result: { data: string }) => void = () => undefined;
+    const ScannerStub = (props: { onBarcodeScanned: typeof scan }) => { scan = props.onBarcodeScanned; return null; };
+    ScannerStub.displayName = 'ScannerStub';
+    camera.CameraView = ScannerStub;
+    const assetId = '00000000-0000-4000-8000-000000000010';
+    try {
+      const view = renderWithQuery(<AssetsRoute />);
+      await waitFor(() => expect(view.getByTestId('contextual-qr-action')).toBeEnabled());
+      fireEvent.press(view.getByTestId('contextual-qr-action'));
+      await waitFor(() => expect(view.getByTestId('contextual-qr-scanner')).toBeOnTheScreen());
+
+      mockAssetTransport.authorizeQr.mockResolvedValueOnce({
+        target, recordId: '00000000-0000-4000-8000-000000000011', displayName: 'Vessel A', authorized: true,
+      });
+      await act(async () => scan({ data: `https://app.neryth.test/scan/${target.toLowerCase()}/00000000-0000-4000-8000-000000000011` }));
+      await waitFor(() => expect(view.getByText('This label is for a facility or system. Scan an asset label here.')).toBeOnTheScreen());
+      expect(view.getByTestId('contextual-qr-scanner')).toBeOnTheScreen();
+      expect(mockRouter.push).not.toHaveBeenCalled();
+
+      // Cancelling and reopening starts clean rather than repeating the last message.
+      fireEvent.press(view.getByTestId('qr-cancel'));
+      fireEvent.press(view.getByTestId('contextual-qr-action'));
+      await waitFor(() => expect(view.getByText('Place an authorized Neryth QR code inside the frame.')).toBeOnTheScreen());
+
+      // The scanner is still live: an asset label opens the asset and closes the scanner.
+      mockAssetTransport.authorizeQr.mockResolvedValueOnce({ target: 'ASSET', recordId: assetId, displayName: 'Bilge pump', authorized: true });
+      await act(async () => scan({ data: `https://app.neryth.test/scan/asset/${assetId}` }));
+      await waitFor(() => expect(mockRouter.push).toHaveBeenCalledWith({ pathname: '/(tabs)/assets/[recordId]', params: { recordId: assetId } }));
+      expect(view.queryByTestId('contextual-qr-scanner')).toBeNull();
+    } finally {
+      camera.CameraView = originalCamera;
+    }
+  },
+);
+
 test('a QR camera permission that cannot be asked again offers Open Settings on iOS', async () => {
   const camera = jest.requireMock('expo-camera') as { useCameraPermissions: unknown };
   const original = camera.useCameraPermissions;

@@ -613,6 +613,7 @@
       "qrInstructions": "Coloca un código QR autorizado de Neryth dentro del marco.",
       "authorizingQr": "Autorizando el QR para la instalación activa",
       "qrRejected": "Este código QR no es válido o no está autorizado para la instalación activa.",
+      "qrNotAsset": "Esta etiqueta es de una instalación o un sistema. Escanee aquí una etiqueta de activo.",
       "systemValue": "Sistema: {{system}}",
       "partNumberValue": "Número de pieza: {{number}}",
       "meterValue": "Contador: {{value}}",

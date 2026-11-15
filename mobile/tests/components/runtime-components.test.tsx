@@ -13,6 +13,7 @@ import { useNavigationStore } from '@/store/navigationStore';
 
 const mockRouter = { push: jest.fn(), replace: jest.fn() };
 let mockNotificationReceived: ((notification: any) => void | Promise<void>) | null = null;
+let mockNotificationResponse: ((response: any) => void | Promise<void>) | null = null;
 let mockLinkListener: ((event: { url: string }) => void) | null = null;
 let mockInitialUrl: string | null = null;
 let mockPushDeliveryDisabled: boolean | undefined = false;
@@ -28,7 +29,10 @@ jest.mock('expo-notifications', () => ({
     mockNotificationReceived = listener;
     return { remove: jest.fn() };
   },
-  addNotificationResponseReceivedListener: () => ({ remove: jest.fn() }),
+  addNotificationResponseReceivedListener: (listener: (response: any) => void | Promise<void>) => {
+    mockNotificationResponse = listener;
+    return { remove: jest.fn() };
+  },
   addPushTokenListener: () => ({ remove: jest.fn() }),
   getLastNotificationResponseAsync: jest.fn(async () => null),
   getPermissionsAsync: jest.fn(async () => ({ granted: false })),
@@ -240,6 +244,7 @@ beforeEach(async () => {
   mockRuntimeListeners.clear();
   jest.clearAllMocks();
   mockNotificationReceived = null;
+  mockNotificationResponse = null;
   mockLinkListener = null;
   mockInitialUrl = null;
   mockPushDeliveryDisabled = false;
@@ -1729,6 +1734,9 @@ test('a newer warm link retires an older authorization even if its response arri
 });
 
 
+// A tap arrives through the response listener, which wraps the notification.
+const tapped = (notification: unknown) => ({ notification });
+
 const directRecordPush = (eventId = '10000000-0000-4000-8000-000000000002') => ({
   request: { content: { data: {
     protocolVersion: 2, eventId, eventType: 'RECORD_CHANGED',
@@ -1739,16 +1747,16 @@ const directRecordPush = (eventId = '10000000-0000-4000-8000-000000000002') => (
 test('retains one direct push while locked and consumes the duplicate event only once after unlock', async () => {
   mockSnapshot = requesterSnapshot({ phase: 'LOCKED' });
   const { view, element } = renderWithQuery(<DeliveryBridge />);
-  await waitFor(() => expect(mockNotificationReceived).not.toBeNull());
-  await act(async () => { await mockNotificationReceived!(directRecordPush()); });
-  await act(async () => { await mockNotificationReceived!(directRecordPush()); });
+  await waitFor(() => expect(mockNotificationResponse).not.toBeNull());
+  await act(async () => { await mockNotificationResponse!(tapped(directRecordPush())); });
+  await act(async () => { await mockNotificationResponse!(tapped(directRecordPush())); });
   expect(mockRuntime.field.authorizeDeepLink).not.toHaveBeenCalled();
   mockSnapshot = requesterSnapshot();
   view.rerender(element(<DeliveryBridge />));
   await waitFor(() => expect(mockRouter.push).toHaveBeenCalledTimes(1));
   expect(mockRuntime.field.authorizeDeepLink).toHaveBeenCalledWith({ target: 'WORK_ORDER', recordId: nativeRecordId });
   expect(mockRouter.push).toHaveBeenCalledWith({ pathname: '/(tabs)/(home)/work-order/[recordId]', params: { recordId: nativeRecordId } });
-  await act(async () => { await mockNotificationReceived!(directRecordPush()); });
+  await act(async () => { await mockNotificationResponse!(tapped(directRecordPush())); });
   expect(mockRuntime.field.authorizeDeepLink).toHaveBeenCalledTimes(1);
 });
 
@@ -1757,8 +1765,8 @@ test.each(['offline', 'disabled', 'unknown-switch'] as const)('does not queue a 
   if (state === 'disabled') mockPushDeliveryDisabled = true;
   if (state === 'unknown-switch') mockPushDeliveryDisabled = undefined;
   const { view, element } = renderWithQuery(<DeliveryBridge />);
-  await waitFor(() => expect(mockNotificationReceived).not.toBeNull());
-  await act(async () => { await mockNotificationReceived!(directRecordPush()); });
+  await waitFor(() => expect(mockNotificationResponse).not.toBeNull());
+  await act(async () => { await mockNotificationResponse!(tapped(directRecordPush())); });
   mockPushDeliveryDisabled = false;
   mockSnapshot = requesterSnapshot();
   view.rerender(element(<DeliveryBridge />));
@@ -1772,8 +1780,8 @@ test.each(['principal', 'facility', 'logout', 'expired'] as const)('retires a pe
   try {
     mockSnapshot = requesterSnapshot({ phase: 'LOCKED' });
     const { view, element } = renderWithQuery(<DeliveryBridge />);
-    await waitFor(() => expect(mockNotificationReceived).not.toBeNull());
-    await act(async () => { await mockNotificationReceived!(directRecordPush()); });
+    await waitFor(() => expect(mockNotificationResponse).not.toBeNull());
+    await act(async () => { await mockNotificationResponse!(tapped(directRecordPush())); });
     mockSnapshot = requesterSnapshot();
     if (change === 'principal') mockSnapshot.principal = { ...mockSnapshot.principal!, principalId: nativeRecordId };
     if (change === 'facility') mockSnapshot.activeFacility = { ...mockSnapshot.activeFacility!, id: nativeRecordId };
@@ -1795,8 +1803,8 @@ test.each(['pending', 'in-flight'] as const)('an unrendered A-B-A facility chang
     finish = () => resolve({ authorized: true, path: '/work' });
   }));
   const { view, element } = renderWithQuery(<DeliveryBridge />);
-  await waitFor(() => expect(mockNotificationReceived).not.toBeNull());
-  await act(async () => { await mockNotificationReceived!(directRecordPush()); });
+  await waitFor(() => expect(mockNotificationResponse).not.toBeNull());
+  await act(async () => { await mockNotificationResponse!(tapped(directRecordPush())); });
   const original = mockSnapshot;
   act(() => {
     mockSnapshot = { ...original, activeFacility: { ...original.activeFacility!, id: nativeRecordId } };
@@ -1819,8 +1827,8 @@ test.each(['pending', 'in-flight', 'unobserved-in-flight'] as const)('revoked pu
     finish = () => resolve({ authorized: true, path: '/work' });
   }));
   const { view, element } = renderWithQuery(<DeliveryBridge />);
-  await waitFor(() => expect(mockNotificationReceived).not.toBeNull());
-  await act(async () => { await mockNotificationReceived!(directRecordPush()); });
+  await waitFor(() => expect(mockNotificationResponse).not.toBeNull());
+  await act(async () => { await mockNotificationResponse!(tapped(directRecordPush())); });
   act(() => {
     mockPushDeliveryDisabled = true;
     if (phase !== 'unobserved-in-flight') {
@@ -1848,8 +1856,8 @@ test('a newer link replaces a pending push even while the earlier cache invalida
   const invalidation = jest.spyOn(client, 'invalidateQueries').mockImplementationOnce(() => new Promise<void>((resolve) => {
     finishInvalidation = resolve;
   }));
-  await waitFor(() => expect(mockNotificationReceived).not.toBeNull());
-  act(() => { void mockNotificationReceived!(directRecordPush()); });
+  await waitFor(() => expect(mockNotificationResponse).not.toBeNull());
+  act(() => { void mockNotificationResponse!(tapped(directRecordPush())); });
   await waitFor(() => expect(invalidation).toHaveBeenCalledTimes(1));
   act(() => mockLinkListener!({ url: 'neryth://inbox' }));
   mockSnapshot = requesterSnapshot();
@@ -1864,8 +1872,8 @@ test('a failed push cache invalidation cannot later release its pending navigati
   mockSnapshot = requesterSnapshot({ phase: 'LOCKED' });
   const { view, element, client } = renderWithQuery(<DeliveryBridge />);
   jest.spyOn(client, 'invalidateQueries').mockRejectedValueOnce(new Error('cache failure'));
-  await waitFor(() => expect(mockNotificationReceived).not.toBeNull());
-  await act(async () => { await mockNotificationReceived!(directRecordPush()); });
+  await waitFor(() => expect(mockNotificationResponse).not.toBeNull());
+  await act(async () => { await mockNotificationResponse!(tapped(directRecordPush())); });
   expect(useDeliveryStore.getState().errorCode).toBe('MOBILE_PUSH_DELIVERY_FAILED');
   mockSnapshot = requesterSnapshot();
   view.rerender(element(<DeliveryBridge />));
@@ -1882,8 +1890,8 @@ test('a locked push waits for its cache invalidation even if unlock becomes read
   const invalidation = jest.spyOn(client, 'invalidateQueries').mockImplementationOnce(() => new Promise<void>((resolve) => {
     finishInvalidation = resolve;
   }));
-  await waitFor(() => expect(mockNotificationReceived).not.toBeNull());
-  act(() => { void mockNotificationReceived!(directRecordPush()); });
+  await waitFor(() => expect(mockNotificationResponse).not.toBeNull());
+  act(() => { void mockNotificationResponse!(tapped(directRecordPush())); });
   await waitFor(() => expect(invalidation).toHaveBeenCalledTimes(1));
   mockSnapshot = requesterSnapshot();
   view.rerender(element(<DeliveryBridge />));
@@ -1980,5 +1988,46 @@ describe('live work refresh on a record-change event', () => {
     await receive(0);
     await advance(10_000);
     expect(mockRuntime.resumeOnline).not.toHaveBeenCalled();
+  });
+});
+
+describe('foreground push receipt never navigates', () => {
+  const tapId = '10000000-0000-4000-8000-000000000201';
+
+  test('a push that merely arrives while the app is open refreshes but does not open the record', async () => {
+    jest.useFakeTimers();
+    try {
+      mockSnapshot = requesterSnapshot();
+      const { client } = renderWithQuery(<DeliveryBridge />);
+      const invalidate = jest.spyOn(client, 'invalidateQueries');
+      await act(async () => { await mockNotificationReceived!(directRecordPush(tapId)); });
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: ['mobile-field'] });
+      expect(mockRuntime.field.authorizeDeepLink).not.toHaveBeenCalled();
+      expect(mockRouter.push).not.toHaveBeenCalled();
+      await act(async () => { jest.advanceTimersByTime(2_000); });
+      expect(mockRuntime.resumeOnline).toHaveBeenCalledTimes(1);
+      expect(mockRouter.push).not.toHaveBeenCalled();
+    } finally { jest.useRealTimers(); }
+  });
+
+  test('tapping that notification opens the record, even after it was already received', async () => {
+    mockSnapshot = requesterSnapshot();
+    renderWithQuery(<DeliveryBridge />);
+    await act(async () => { await mockNotificationReceived!(directRecordPush(tapId)); });
+    expect(mockRouter.push).not.toHaveBeenCalled();
+    await act(async () => { await mockNotificationResponse!(tapped(directRecordPush(tapId))); });
+    await waitFor(() => expect(mockRouter.push).toHaveBeenCalledTimes(1));
+    expect(mockRouter.push).toHaveBeenCalledWith({
+      pathname: '/(tabs)/(home)/work-order/[recordId]', params: { recordId: nativeRecordId },
+    });
+  });
+
+  test('a push from another sender leaves the delivery state alone', async () => {
+    mockSnapshot = requesterSnapshot();
+    renderWithQuery(<DeliveryBridge />);
+    await act(async () => { await mockNotificationReceived!({ request: { content: { data: {} } } }); });
+    await act(async () => { await mockNotificationResponse!({ notification: { request: { content: { data: {} } } } }); });
+    expect(useDeliveryStore.getState().push).not.toBe('needsAction');
+    expect(useDeliveryStore.getState().errorCode).toBeNull();
   });
 });

@@ -54,6 +54,9 @@ test('facility authority is explicit, durable, CAS-bound, and query cleanup is o
   assert.doesNotMatch(runtime, /authorityRefreshRequired: Readonly<\{[\s\S]{0,120}generation: number/);
   assert.match(runtime, /if \(this\.authorityRefreshRequired\) \{[\s\S]*writeAuthority: 'VERIFYING'[\s\S]*return true/);
   assert.match(delivery, /payload\.eventType !== 'RECORD_CHANGED'[\s\S]*await runtime\.handleAuthorityEvent\(payload\.eventType\)[\s\S]*return;/);
+  // Only a user tap opens a record; a payload that merely arrives (realtime, foreground push) never navigates.
+  assert.match(delivery, /tapped && target/);
+  assert.doesNotMatch(delivery, /if \(target\) await authorizeAndNavigate\(target\)/);
   assert.match(gate, /<SafeAreaView[\s\S]*<KeyboardAvoidingView[\s\S]*<ScrollView/);
   assert.match(gate, /<\/ScrollView>[\s\S]*testID="facility-selection-confirm"/);
 });
