@@ -19073,6 +19073,77 @@ describe('production mobile runtime cold start', () => {
     });
   });
 
+  describe('draft provenance across an ordinary sync flight', () => {
+    async function armDraftRuntime() {
+      const database = new RuntimeEvidenceDatabase();
+      const draft: WorkExecutionDraft = { ...pendingEvidenceDraft(), status: 'LOCAL_DRAFT' };
+      await persistWorkDraft(database, draft);
+      const armed = await armOnlinePipelineRuntime({ database });
+      const workItems: CachedAssignedWork[] = [{
+        companyId: draft.companyId,
+        principalId: draft.principalId,
+        authzVersion: draft.authzVersion,
+        facilityId: draft.facilityId,
+        localId: draft.localId,
+        workOrderId: draft.workOrderId,
+        baseVersion: draft.baseVersion,
+        title: draft.title,
+        assetName: draft.assetName,
+        checklistItems: draft.checklist.map(({ id, description, expectedCompleted }) => ({
+          id, description, expectedCompleted,
+        })),
+        meteredPartId: draft.meter?.partId ?? null,
+        meterExpectedVersion: draft.meter?.expectedVersion ?? null,
+        updatedAt: draft.updatedAt,
+      }];
+      Object.assign(armed.runtime as unknown as Record<string, unknown>, {
+        snapshot: { ...armed.runtime.getSnapshot(), workItems },
+      });
+      return { ...armed, draft };
+    }
+
+    it('keeps a draft saved in this runtime CURRENT across resumeOnline()', async () => {
+      const { runtime, draft } = await armDraftRuntime();
+      await runtime.selectWork(draft.localId);
+      await runtime.persistDraft({ ...draft, comment: 'typed in this session' }, draft);
+      expect(runtime.getSnapshot()).toMatchObject({ draft: { comment: 'typed in this session' }, draftOrigin: 'CURRENT' });
+
+      await runtime.resumeOnline();
+
+      expect(runtime.getSnapshot()).toMatchObject({
+        draft: { comment: 'typed in this session' },
+        draftOrigin: 'CURRENT',
+      });
+      await stopOnlineTestRuntime(runtime);
+    });
+
+    it('still reports a persisted draft this process never touched as RESTORED after a flight', async () => {
+      const { runtime, draft } = await armDraftRuntime();
+      await runtime.selectWork(draft.localId);
+      expect(runtime.getSnapshot().draftOrigin).toBe('RESTORED');
+
+      await runtime.resumeOnline();
+
+      expect(runtime.getSnapshot()).toMatchObject({ draft: { localId: draft.localId }, draftOrigin: 'RESTORED' });
+      await stopOnlineTestRuntime(runtime);
+    });
+
+    it('resets provenance when an authorization change requires an authority refresh', async () => {
+      const { runtime, draft } = await armDraftRuntime();
+      await runtime.selectWork(draft.localId);
+      await runtime.persistDraft({ ...draft, comment: 'typed in this session' }, draft);
+      expect(runtime.getSnapshot().draftOrigin).toBe('CURRENT');
+
+      runtime.requireAuthorityRefresh('AUTHORIZATION_CHANGED');
+
+      // The fence forgets this runtime's marks; the next publication of the draft reports RESTORED.
+      expect((runtime as unknown as { currentRuntimeDraftScopes: Set<string> }).currentRuntimeDraftScopes.size).toBe(0);
+      expect((runtime as unknown as { draftOriginFor(d: WorkExecutionDraft): string }).draftOriginFor(draft))
+        .toBe('RESTORED');
+      await stopOnlineTestRuntime(runtime);
+    });
+  });
+
   it('keeps a newer work selection published when an older draft persistence completes late', async () => {
     const database = new RuntimeEvidenceDatabase();
     const draftA = { ...pendingEvidenceDraft(), status: 'LOCAL_DRAFT' as const, comment: 'Late A update' };

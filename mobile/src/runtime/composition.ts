@@ -4833,6 +4833,9 @@ export class ProductionMobileRuntime {
   private fenceWriteRuntime(
     publishState = true,
     securityFence = false,
+    // An ordinary sync flight revokes write capability but interrupts nothing: keep the marks of
+    // drafts saved in this runtime so they are not reported as recovered work.
+    preserveDraftOrigins = false,
   ): number {
     // Once an exact security rejection has synchronously fenced the runtime,
     // unrelated lifecycle callbacks must not advance its owner generation or
@@ -4848,7 +4851,7 @@ export class ProductionMobileRuntime {
     this.pendingSigningEnrollmentIdentity = null;
     this.passwordAuthentication = null;
     this.biometricVault?.clearBinding();
-    this.clearDraftOrigins();
+    if (!preserveDraftOrigins) this.clearDraftOrigins();
     this.deviceLeaseManager.disarm();
     this.clearPrivacyStatusCredentials();
     this.stopSyncProgress();
@@ -12529,7 +12532,7 @@ export class ProductionMobileRuntime {
         return;
       }
       this.unregisterPendingAuthoritativeAuthorityMutationPeer();
-      generation = this.fenceWriteRuntime(false);
+      generation = this.fenceWriteRuntime(false, false, true);
       if (unlockHandoff) {
         const handoffOwnsFence = !unlockHandoff.invalid
           && unlockHandoff.attempt === onlineAttempt
