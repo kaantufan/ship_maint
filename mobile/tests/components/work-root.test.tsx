@@ -1,5 +1,5 @@
-import { fireEvent, render } from '@testing-library/react-native';
-import { Dimensions, ScrollView } from 'react-native';
+import { act, fireEvent, render } from '@testing-library/react-native';
+import { Dimensions, RefreshControl, ScrollView } from 'react-native';
 
 import MyWorkRoute from '@/app/(tabs)/(home)';
 import '@/i18n';
@@ -8,6 +8,8 @@ let mockRole = 'TECHNICIAN';
 let mockCapabilities: Record<string, boolean> = { 'work-orders.read': true, 'work-orders.write': true };
 let mockMounts = 0;
 const mockPush = jest.fn();
+const mockResumeOnline = jest.fn<Promise<void>, []>(() => Promise.resolve());
+const mockRequestsRefetch = jest.fn<Promise<unknown>, []>(() => Promise.resolve());
 
 jest.mock('expo-router', () => ({
   useRouter: () => ({ push: mockPush, navigate: jest.fn() }),
@@ -16,6 +18,7 @@ jest.mock('@/runtime/context', () => ({
   isDevelopmentPreviewEnabled: () => false,
   useMobileRuntime: () => ({
     runtime: {
+      resumeOnline: () => mockResumeOnline(),
       field: {
         context: () => ({
           principal: { role: mockRole },
@@ -47,13 +50,19 @@ jest.mock('@/components/WorkBoard', () => {
     RequestDetail: ({ requestId }: { requestId: string }) => React.createElement(Native.Text, { testID: 'request-detail' }, requestId),
     WorkOrderDetail: ({ workOrderId }: { workOrderId: string }) => React.createElement(Native.Text, { testID: 'work-detail' }, workOrderId),
     FacilityWorkList: () => React.createElement(Native.Text, { testID: 'facility-list' }, 'facility'),
-    RequestList: ({ onOpen }: { onOpen(id: string): void }) => React.createElement(
-      Native.Text, { onPress: () => onOpen('r1'), testID: 'request-list' }, 'requests',
-    ),
+    RequestList: ({ onOpen }: { onOpen(id: string): void }) => {
+      // Registers like the real list so the tests can see which handler owns the shared pull.
+      jest.requireActual<typeof import('@/components/ScaffoldRefresh')>('@/components/ScaffoldRefresh')
+        .useScaffoldRefresh(() => mockRequestsRefetch());
+      return React.createElement(Native.Text, { onPress: () => onOpen('r1'), testID: 'request-list' }, 'requests');
+    },
   };
 });
 
-beforeEach(() => { mockRole = 'TECHNICIAN'; mockCapabilities = { 'work-orders.read': true, 'work-orders.write': true }; mockMounts = 0; mockPush.mockClear(); });
+beforeEach(() => { mockRole = 'TECHNICIAN'; mockCapabilities = { 'work-orders.read': true, 'work-orders.write': true }; mockMounts = 0; mockPush.mockClear();
+  mockResumeOnline.mockReset().mockImplementation(() => Promise.resolve());
+  mockRequestsRefetch.mockClear();
+});
 
 test('technicians get assigned and request segments and ProductionMyWork stays mounted across segments', () => {
   const view = render(<MyWorkRoute />);
@@ -137,4 +146,50 @@ test('tablets open requests beside the list without pushing a route or remountin
   } finally {
     Dimensions.set({ window: original });
   }
+});
+
+const pull = async (view: ReturnType<typeof render>) => {
+  await act(async () => { view.UNSAFE_getByType(RefreshControl).props.onRefresh(); });
+};
+
+test('pulling on the Assigned segment runs one sync flight and the spinner lasts for it', async () => {
+  let finish!: () => void;
+  mockResumeOnline.mockReturnValueOnce(new Promise<void>((resolve) => { finish = resolve; }));
+  const view = render(<MyWorkRoute />);
+  const control = () => view.UNSAFE_getByType(RefreshControl);
+  act(() => control().props.onRefresh());
+  expect(mockResumeOnline).toHaveBeenCalledTimes(1);
+  expect(control().props.refreshing).toBe(true);
+  await act(async () => { finish(); });
+  expect(control().props.refreshing).toBe(false);
+  expect(mockRequestsRefetch).not.toHaveBeenCalled();
+});
+
+test('a failed sync flight ends the spinner without an unhandled rejection', async () => {
+  mockResumeOnline.mockRejectedValueOnce(new Error('MOBILE_ONLINE_FAILED'));
+  const view = render(<MyWorkRoute />);
+  await pull(view);
+  expect(mockResumeOnline).toHaveBeenCalledTimes(1);
+  expect(view.UNSAFE_getByType(RefreshControl).props.refreshing).toBe(false);
+});
+
+test('Assigned -> Requests -> Assigned hands the pull to the right handler each time', async () => {
+  const view = render(<MyWorkRoute />);
+  await pull(view);
+  expect([mockResumeOnline.mock.calls.length, mockRequestsRefetch.mock.calls.length]).toEqual([1, 0]);
+
+  fireEvent.press(view.getByTestId('work-segments-requests'));
+  await pull(view);
+  expect([mockResumeOnline.mock.calls.length, mockRequestsRefetch.mock.calls.length]).toEqual([1, 1]);
+
+  fireEvent.press(view.getByTestId('work-segments-assigned'));
+  await pull(view);
+  expect([mockResumeOnline.mock.calls.length, mockRequestsRefetch.mock.calls.length]).toEqual([2, 1]);
+});
+
+test('requesters keep their request board refresh instead of a work sync', async () => {
+  mockRole = 'REQUESTER';
+  const view = render(<MyWorkRoute />);
+  await pull(view);
+  expect(mockResumeOnline).not.toHaveBeenCalled();
 });
