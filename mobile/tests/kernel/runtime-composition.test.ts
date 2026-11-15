@@ -1,5 +1,6 @@
 import { MobileApiClient, MobileApiError, MobileTransportError } from '@/api/client';
 import { DatabaseSync } from 'node:sqlite';
+import * as Crypto from 'expo-crypto';
 import type { CameraCapturedPicture } from 'expo-camera';
 import type {
   MobileBootstrapV2Response,
@@ -361,9 +362,11 @@ describe('public process-scope authority transition races', () => {
     const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
     try {
       await aUnlock.catch(() => undefined);
+      // The sanitised code, plus the raw bounded code when it differs from it.
       expect(consoleError).toHaveBeenCalledWith(
         'NERYTH_MOBILE_VAULT_UNLOCK_FAILED',
         expect.any(String),
+        expect.stringMatching(/^[A-Z][A-Z0-9_]+$/),
       );
     } finally {
       consoleError.mockRestore();
@@ -2527,6 +2530,24 @@ class RealSqliteRuntimeDatabase implements SqlDatabase {
   }
 }
 
+/** Real node:sqlite behind the vault opener; only the SQLCipher PRAGMAs are emulated. */
+class SqlCipherShimDatabase extends RealSqliteRuntimeDatabase {
+  override async execAsync(sql: string): Promise<void> {
+    if (sql.startsWith('PRAGMA key')) return;
+    return super.execAsync(sql);
+  }
+
+  override async getFirstAsync<T>(sql: string, ...params: any[]): Promise<T | null> {
+    if (sql === 'PRAGMA cipher_version') return { cipher_version: '4.5.7' } as T;
+    return super.getFirstAsync<T>(sql, ...params);
+  }
+
+  override async getAllAsync<T>(sql: string, ...params: any[]): Promise<T[]> {
+    if (sql === 'PRAGMA cipher_integrity_check') return [];
+    return super.getAllAsync<T>(sql, ...params);
+  }
+}
+
 function cloneJson<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
@@ -3918,7 +3939,7 @@ describe('production mobile runtime cold start', () => {
     expect(fixture.dependencies.openVault).not.toHaveBeenCalled();
   });
 
-  it('retains the marker and blocks offline recovery for a dispatched refresh ambiguity', async () => {
+  it('keeps the session signed in and retains the marker when a dispatched refresh gets no response', async () => {
     const slot = '10000000-0000-4000-8000-000000000001';
     const pendingAuthorityKey = 'neryth.pending-authority.v1';
     const secrets = new Map([
@@ -3928,9 +3949,11 @@ describe('production mobile runtime cold start', () => {
         version: 2, slot, slots: [slot], offlineDeny: null,
       })],
     ]);
-    // A dispatched public-auth transport timeout is intentionally not the
-    // branded NOT_DISPATCHED retry outcome. Session wraps it as
-    // REFRESH_AMBIGUOUS, so the write-ahead receipt must remain durable.
+    // A dispatched public-auth transport failure is not the branded
+    // NOT_DISPATCHED outcome, so the write-ahead receipt must stay durable. It
+    // proves no server decision either: the stored refresh token is kept and
+    // the user is not signed out (a committed-but-lost rotation is fenced
+    // server-side by the replay revocation on the next refresh).
     const refresh = jest.fn(async () => {
       throw new MobilePublicAuthTransportError('DISPATCHED');
     });
@@ -3952,16 +3975,59 @@ describe('production mobile runtime cold start', () => {
     expect(authoritativeMe).not.toHaveBeenCalled();
     expect(authoritativeBootstrap).not.toHaveBeenCalled();
     expect(secrets.get(pendingAuthorityKey)).toEqual(expect.stringContaining('VERIFYING_UNSCOPED'));
+    expect(secrets.get(ACTIVE_REFRESH_TOKEN_KEY)).toBe('refresh-old');
+    expect(JSON.parse(secrets.get('neryth.active-vault-slot.v1')!)).toMatchObject({ offlineDeny: null });
     expect(runtime.getSnapshot()).toMatchObject({
-      phase: 'REAUTHENTICATION_REQUIRED',
+      phase: 'LOCKED',
       online: true,
+      errorCode: 'MOBILE_ONLINE_AUTHORITY_RECOVERY_REQUIRED',
       writeAuthority: 'FROZEN',
-      errorCode: 'REAUTHENTICATION_REQUIRED',
     });
-
     runtime.setOnline(false);
-    await expect(runtime.unlock()).rejects.toThrow('REAUTHENTICATION_REQUIRED');
+
+    // The marker still blocks an offline vault open until online authority recovery.
+    await expect(runtime.unlock()).rejects.toThrow('MOBILE_ONLINE_AUTHORITY_RECOVERY_REQUIRED');
     expect(fixture.dependencies.openVault).not.toHaveBeenCalled();
+  });
+
+  it('signs in normally on the next launch after a transient cold-start refresh failure', async () => {
+    const slot = '10000000-0000-4000-8000-000000000001';
+    const secrets = new Map([
+      [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+      [`neryth.vault-slot.${slot}`, '11'.repeat(32)],
+      ['neryth.active-vault-slot.v1', JSON.stringify({
+        version: 2, slot, slots: [slot], offlineDeny: null,
+      })],
+    ]);
+    const api = () => ({
+      me: jest.fn(async () => me as unknown as MobileMeV2Response),
+      bootstrap: jest.fn(async () => bootstrap as unknown as MobileBootstrapV2Response),
+      logout: jest.fn(async () => undefined),
+    }) as never;
+    const failing = dependencies({
+      secrets,
+      refresh: jest.fn(async () => { throw new MobilePublicAuthTransportError('DISPATCHED'); }),
+    });
+    const first = new ProductionMobileRuntime({ ...failing.dependencies, createApi: api });
+    await first.start();
+    expect(first.getSnapshot().phase).toBe('LOCKED');
+
+    const refresh = jest.fn(async () => ({
+      accessToken: 'access-rotated',
+      refreshToken: 'refresh-rotated',
+      tokenType: 'Bearer' as const,
+      expiresInSeconds: 900,
+      accountAccess: fullAccess,
+      accountAccessRevision: ACCOUNT_REVISION_R1,
+    }));
+    const recovered = dependencies({ secrets, refresh });
+    const second = new ProductionMobileRuntime({ ...recovered.dependencies, createApi: api });
+    await second.start();
+
+    expect(refresh).toHaveBeenCalledWith('refresh-old');
+    expect(second.getSnapshot().phase).not.toBe('REAUTHENTICATION_REQUIRED');
+    expect(second.getSnapshot().phase).not.toBe('SIGNED_OUT');
+    expect(secrets.get(ACTIVE_REFRESH_TOKEN_KEY)).toBe('refresh-rotated');
   });
 
   it('retains the scoped marker when bootstrap fails after authoritative me', async () => {
@@ -7713,6 +7779,268 @@ describe('production mobile runtime cold start', () => {
       expect(runtime.getSnapshot().phase).toBe('READY');
     },
   );
+
+  describe('keychain outliving the app sandbox (reinstall)', () => {
+    const deadSlot = '10000000-0000-4000-8000-000000000001';
+    const freshSlot = '10000000-0000-4000-8000-000000000011';
+
+    async function slotFallbackAlias(purpose: string, slot: string, legacyName = ''): Promise<string> {
+      const digest = await Crypto.digestStringAsync(
+        Crypto.CryptoDigestAlgorithm.SHA256,
+        `neryth-biometric-v1\u0000${purpose}\u0000${slot.toLowerCase()}\u0000${legacyName}`,
+        { encoding: Crypto.CryptoEncoding.HEX },
+      );
+      return `neryth.biometric.${purpose}.${digest}`;
+    }
+
+    async function startLockedRuntime(
+      openVaultFor: (slot: string, vault: Record<string, unknown>) => Promise<unknown>,
+    ) {
+      const signingKeyName = await scopedSecretName('SIGNING_KEY', ids.companyId, ids.principalId);
+      const signingMarkerName = await scopedSecretName('PROVISIONING_MARKER', ids.companyId, ids.principalId);
+      const durable = new Map([
+        [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+        [`neryth.vault-slot.${deadSlot}`, '11'.repeat(32)],
+        ['neryth.active-vault-slot.v1', JSON.stringify({
+          version: 2, slot: deadSlot, slots: [deadSlot], offlineDeny: null,
+        })],
+        [signingKeyName, '01'.repeat(32)],
+        [signingMarkerName, 'neryth-signing-v1'],
+      ]);
+      const processStore = freshProcessSecretStore(durable);
+      const fixture = dependencies({ secretStore: processStore.store });
+      const vault = {
+        database: new RuntimeEvidenceDatabase(),
+        databaseName: `neryth-slot-${freshSlot}.db`,
+        vaultId: freshSlot,
+        scope: { companyId: ids.companyId, principalId: ids.principalId },
+        lock: jest.fn(async () => undefined),
+      };
+      fixture.dependencies.openVault.mockImplementation(async (input) => openVaultFor(input.slot, vault));
+      const runtime = new ProductionMobileRuntime({
+        ...fixture.dependencies,
+        randomId: () => freshSlot,
+        createApi: () => ({
+          me: jest.fn(async () => me as unknown as MobileMeV2Response),
+          bootstrap: jest.fn(async () => bootstrap as unknown as MobileBootstrapV2Response),
+          myWork: jest.fn(async (_facilityId: string, cursor: string | null) => ({
+            protocolVersion: 2, schemaVersion: 1, cursor, nextCursor: null, changes: [],
+          })),
+          logout: jest.fn(async () => undefined),
+        }) as never,
+      });
+      await runtime.start();
+      return { runtime, vault, processStore, openVault: fixture.dependencies.openVault };
+    }
+
+    it('provisions a fresh vault, keeps the orphan key and keeps the user signed in', async () => {
+      const { runtime, vault, processStore, openVault } = await startLockedRuntime(async (slot, fresh) => {
+        if (slot === deadSlot) throw new VaultError('DATABASE_MISSING', 'database file absent');
+        return fresh;
+      });
+      expect(runtime.getSnapshot().phase).toBe('LOCKED');
+
+      await expect(runtime.unlock()).resolves.toBe(vault);
+
+      expect(openVault.mock.calls.map(([input]) => input.slot)).toEqual([deadSlot, freshSlot]);
+      expect(processStore.state.has(`neryth.vault-slot.${deadSlot}`)).toBe(true);
+      expect(await loadActiveVaultSlot(processStore.store)).toMatchObject({
+        slot: freshSlot, offlineDeny: null,
+      });
+      expect(processStore.state.has('neryth.pending-authority.v1')).toBe(false);
+      expect(processStore.state.get(ACTIVE_REFRESH_TOKEN_KEY)).toBe('refresh-rotated');
+      expect(runtime.getSnapshot().phase).toBe('READY');
+    });
+
+    it.each(['fake evidence database', 'real SQL schema'] as const)('reinstall through the real start() and the real vault opener ends UNLOCKED on a fresh vault (%s)', async (databaseKind) => {
+      // A device that signed in on this build stores both keys only under the
+      // slot-scoped fallback aliases (the legacy aliases are never written).
+      const signingLegacy = await scopedSecretName('SIGNING_KEY', ids.companyId, ids.principalId);
+      const signingMarkerName = await scopedSecretName('PROVISIONING_MARKER', ids.companyId, ids.principalId);
+      const processStore = freshProcessSecretStore(new Map([
+        [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+        [await slotFallbackAlias('fallback-vault', deadSlot), '11'.repeat(32)],
+        [await slotFallbackAlias('fallback-signing', deadSlot, signingLegacy), '01'.repeat(32)],
+        ['neryth.active-vault-slot.v1', JSON.stringify({
+          version: 2, slot: deadSlot, slots: [deadSlot], offlineDeny: null,
+        })],
+        [signingMarkerName, 'neryth-signing-v1'],
+      ]));
+      // The sandbox is empty: no SQLite file exists until the opener creates one.
+      const files = new Set<string>();
+      const databaseOpener = {
+        exists: jest.fn(async (name: string) => files.has(name)),
+        open: jest.fn(async (name: string) => {
+          files.add(name);
+          return databaseKind === 'real SQL schema' ? new SqlCipherShimDatabase() : new RuntimeEvidenceDatabase();
+        }),
+      };
+      const fixture = dependencies({ secretStore: processStore.store });
+      fixture.dependencies.openVault.mockImplementation((input) => openOpaquePrincipalVault({
+        ...input,
+        databaseOpener,
+      }));
+      const runtime = new ProductionMobileRuntime({
+        ...fixture.dependencies,
+        randomId: () => freshSlot,
+        createApi: () => ({
+          me: jest.fn(async () => me as unknown as MobileMeV2Response),
+          bootstrap: jest.fn(async () => bootstrap as unknown as MobileBootstrapV2Response),
+          myWork: jest.fn(async (_facilityId: string, cursor: string | null) => ({
+            protocolVersion: 2, schemaVersion: 1, cursor, nextCursor: null, changes: [],
+          })),
+          logout: jest.fn(async () => undefined),
+        }) as never,
+      });
+      const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+
+      try {
+        await runtime.start();
+        expect(runtime.getSnapshot().phase).toBe('LOCKED');
+        const unlocked = await runtime.unlock().then((vault) => vault, (error: unknown) => error);
+
+        expect(consoleError.mock.calls.map((call) => call.slice(1))).toEqual([]);
+        expect(unlocked).toMatchObject({ vaultId: freshSlot });
+        expect(runtime.getSnapshot().phase).toBe('READY');
+        expect(processStore.state.get(ACTIVE_REFRESH_TOKEN_KEY)).toBe('refresh-rotated');
+        expect(await loadActiveVaultSlot(processStore.store)).toMatchObject({ slot: freshSlot, offlineDeny: null });
+        // The dead slot's keys stay (a false-negative file check must not destroy a
+        // readable vault) and the device signing key was carried to the fresh slot.
+        expect(processStore.state.get(await slotFallbackAlias('fallback-vault', deadSlot))).toBe('11'.repeat(32));
+        expect(processStore.state.get(await slotFallbackAlias('fallback-signing', freshSlot, signingLegacy)))
+          .toBe('01'.repeat(32));
+
+        // A second unlock after recovery opens the fresh slot first and never revisits the dead one.
+        await (unlocked as { lock(): Promise<void> }).lock();
+        await runtime.lockVault(unlocked as never);
+        databaseOpener.open.mockClear();
+        const openedSlots: string[] = [];
+        fixture.dependencies.openVault.mockImplementation((input) => {
+          openedSlots.push(input.slot);
+          return openOpaquePrincipalVault({ ...input, databaseOpener });
+        });
+        const again = await runtime.unlock().then((vault) => vault, (error: unknown) => error);
+        expect(openedSlots).toEqual([freshSlot]);
+        expect(again).toMatchObject({ vaultId: freshSlot });
+        expect(consoleError.mock.calls.map((call) => call.slice(1))).toEqual([]);
+        consoleError.mockRestore();
+        await (again as { lock(): Promise<void> }).lock();
+      } finally {
+        // The runtime owns a periodic sync timer once READY; stop it like the online tests do.
+        await stopOnlineTestRuntime(runtime);
+      }
+    });
+
+    it('does not widen to corruption: INTEGRITY_FAILED keeps the key and the slot', async () => {
+      const { runtime, processStore, openVault } = await startLockedRuntime(async () => {
+        throw new VaultError('INTEGRITY_FAILED', 'The encrypted vault failed its integrity check');
+      });
+      const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+
+      await expect(runtime.unlock()).rejects.toMatchObject({ code: 'INTEGRITY_FAILED' });
+
+      expect(openVault).toHaveBeenCalledTimes(1);
+      expect(processStore.state.has(`neryth.vault-slot.${deadSlot}`)).toBe(true);
+      expect(await loadActiveVaultSlot(processStore.store)).toMatchObject({ slot: deadSlot, slots: [deadSlot] });
+      consoleError.mockRestore();
+    });
+  });
+
+  describe('in-process recovery after a transient cold-start refresh failure', () => {
+    const slot = '10000000-0000-4000-8000-000000000001';
+    const rotated = {
+      accessToken: 'access-rotated',
+      refreshToken: 'refresh-rotated',
+      tokenType: 'Bearer' as const,
+      expiresInSeconds: 900,
+      accountAccess: fullAccess,
+      accountAccessRevision: ACCOUNT_REVISION_R1,
+    };
+
+    async function startAfterTransientFailure(laterRefreshes: ('transient' | 'rejected' | 'ok')[]) {
+      const signingKeyName = await scopedSecretName('SIGNING_KEY', ids.companyId, ids.principalId);
+      const signingMarkerName = await scopedSecretName('PROVISIONING_MARKER', ids.companyId, ids.principalId);
+      const secrets = new Map([
+        [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+        [`neryth.vault-slot.${slot}`, '11'.repeat(32)],
+        ['neryth.active-vault-slot.v1', JSON.stringify({
+          version: 2, slot, slots: [slot], offlineDeny: null,
+        })],
+        [signingKeyName, '01'.repeat(32)],
+        [signingMarkerName, 'neryth-signing-v1'],
+      ]);
+      const refresh = jest.fn().mockRejectedValueOnce(new MobilePublicAuthTransportError('DISPATCHED'));
+      for (const outcome of laterRefreshes) {
+        if (outcome === 'ok') refresh.mockResolvedValueOnce(rotated);
+        else if (outcome === 'rejected') refresh.mockRejectedValueOnce(new MobileApiError(401, 'MOBILE_REFRESH_INVALID', 'invalid', null));
+        else refresh.mockRejectedValueOnce(new MobilePublicAuthTransportError('DISPATCHED'));
+      }
+      const processStore = freshProcessSecretStore(secrets);
+      const fixture = dependencies({ secretStore: processStore.store, refresh });
+      const vault = {
+        database: new RuntimeEvidenceDatabase(),
+        databaseName: 'neryth-recovery.db',
+        vaultId: slot,
+        scope: { companyId: ids.companyId, principalId: ids.principalId },
+        lock: jest.fn(async () => undefined),
+      };
+      fixture.dependencies.openVault.mockResolvedValue(vault);
+      const runtime = new ProductionMobileRuntime({
+        ...fixture.dependencies,
+        createApi: () => ({
+          me: jest.fn(async () => me as unknown as MobileMeV2Response),
+          bootstrap: jest.fn(async () => bootstrap as unknown as MobileBootstrapV2Response),
+          myWork: jest.fn(async (_facilityId: string, cursor: string | null) => ({
+            protocolVersion: 2, schemaVersion: 1, cursor, nextCursor: null, changes: [],
+          })),
+          logout: jest.fn(async () => undefined),
+        }) as never,
+      });
+      await runtime.start();
+      expect(runtime.getSnapshot()).toMatchObject({
+        phase: 'LOCKED', errorCode: 'MOBILE_ONLINE_AUTHORITY_RECOVERY_REQUIRED',
+      });
+      return { runtime, vault, refresh, processStore };
+    }
+
+    it('unlocks on the first attempt once the backend is back, without killing the process', async () => {
+      const { runtime, vault, refresh, processStore } = await startAfterTransientFailure(['ok']);
+
+      await expect(runtime.unlock()).resolves.toBe(vault);
+
+      expect(refresh).toHaveBeenCalledTimes(2);
+      expect(refresh).toHaveBeenLastCalledWith('refresh-old');
+      expect(runtime.getSnapshot().phase).toBe('READY');
+      expect((runtime as unknown as { unsubscribeAuthority: unknown }).unsubscribeAuthority).not.toBeNull();
+      expect(processStore.state.get(ACTIVE_REFRESH_TOKEN_KEY)).toBe('refresh-rotated');
+      expect(processStore.state.has('neryth.pending-authority.v1')).toBe(false);
+    });
+
+    it('stays retryable while the backend is still down and unlocks on the next attempt', async () => {
+      const { runtime, vault, refresh, processStore } = await startAfterTransientFailure(['transient', 'ok']);
+      const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+
+      await expect(runtime.unlock()).rejects.toThrow('MOBILE_ONLINE_AUTHORITY_RECOVERY_REQUIRED');
+      expect(runtime.getSnapshot()).toMatchObject({ phase: 'LOCKED', online: true });
+      expect(processStore.state.get(ACTIVE_REFRESH_TOKEN_KEY)).toBe('refresh-old');
+
+      await expect(runtime.unlock()).resolves.toBe(vault);
+      expect(refresh).toHaveBeenCalledTimes(3);
+      expect(runtime.getSnapshot().phase).toBe('READY');
+      consoleError.mockRestore();
+    });
+
+    it('routes an explicit rejection during the restore into the terminal re-authentication state', async () => {
+      const { runtime, processStore } = await startAfterTransientFailure(['rejected']);
+      const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+
+      await expect(runtime.unlock()).rejects.toThrow('REAUTHENTICATION_REQUIRED');
+
+      expect(runtime.getSnapshot().phase).toBe('REAUTHENTICATION_REQUIRED');
+      expect(processStore.state.has(ACTIVE_REFRESH_TOKEN_KEY)).toBe(false);
+      consoleError.mockRestore();
+    });
+  });
 
   it('rebinds a prior-process unscoped marker from a retained candidate slot to the active slot', async () => {
     const markerSlot = '10000000-0000-4000-8000-000000000001';

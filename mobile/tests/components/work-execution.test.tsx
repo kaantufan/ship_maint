@@ -256,7 +256,7 @@ test('pending authority evidence offers an explicit retry without revealing work
 });
 
 test.each(['EVIDENCE_KEY_MISSING', 'EVIDENCE_KEY_INVALID', 'SIGNING_KEY_MISSING'])(
-  'a key failure still keeps secure unlock unavailable (%s)', async (code) => {
+  'a key failure keeps the vault closed but offers a retry (%s)', async (code) => {
     const unlock = jest.fn().mockRejectedValue(new Error(code));
     const view = render(<SecureUnlockGate unlock={unlock}><Text>Secret work</Text></SecureUnlockGate>);
     fireEvent.press(view.getByTestId('secure-unlock-action'));
@@ -264,9 +264,34 @@ test.each(['EVIDENCE_KEY_MISSING', 'EVIDENCE_KEY_INVALID', 'SIGNING_KEY_MISSING'
     expect(view.queryByText('Secret work')).toBeNull();
     expect(view.queryByText('Uploading evidence')).toBeNull();
     expect(view.queryByTestId('secure-unlock-evidence-retry')).toBeNull();
-    expect(view.queryByTestId('secure-unlock-action')).toBeNull();
+    expect(view.getByTestId('secure-unlock-action')).toHaveProp('accessibilityLabel', i18n.t('actions.retry'));
+    expect(view.getByTestId('secure-unlock-action')).toBeEnabled();
   },
 );
+
+test('the key-unavailable retry unlocks once the cause is gone, with no restart', async () => {
+  const unlock = jest.fn()
+    .mockRejectedValueOnce(new Error('MOBILE_ONLINE_AUTHORITY_RECOVERY_REQUIRED'))
+    .mockResolvedValueOnce({
+      database: {} as never,
+      databaseName: 'vault.db',
+      vaultId: 'vault',
+      scope: { companyId: ids.companyId, principalId: ids.principalId },
+      lock: jest.fn(async () => undefined),
+    });
+  const view = render(<SecureUnlockGate unlock={unlock}><Text>Secret work</Text></SecureUnlockGate>);
+  fireEvent.press(view.getByTestId('secure-unlock-action'));
+  await waitFor(() => expect(view.getByText('Evidence key unavailable')).toBeOnTheScreen());
+
+  fireEvent.press(view.getByTestId('secure-unlock-action'));
+  await waitFor(() => expect(view.getByText('Secret work')).toBeOnTheScreen());
+  expect(unlock).toHaveBeenCalledTimes(2);
+});
+
+test('a revoked gate stays without any unlock action', () => {
+  const view = render(<SecureUnlockGate initialState="REVOKED" unlock={jest.fn()}><Text>Secret work</Text></SecureUnlockGate>);
+  expect(view.queryByTestId('secure-unlock-action')).toBeNull();
+});
 
 test('secure unlock gate closes the vault once on background and stays gated after foreground', async () => {
   let onAppStateChange: ((state: AppStateStatus) => void) | undefined;

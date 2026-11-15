@@ -27,6 +27,8 @@ export const MOBILE_PUBLIC_AUTH_MAX_TIMEOUT_MS = 60_000;
 
 export type MobileRequestDispatchState = 'NOT_DISPATCHED' | 'DISPATCHED';
 
+type PublicAuthDispatch = { started: boolean; successResponse?: boolean };
+
 export type PasswordAuthenticatedSessionResult = Extract<
   import('@neryth/shared/mobile').MobileLoginV2Response,
   { outcome: 'SESSION' }
@@ -60,7 +62,14 @@ export function consumePasswordAuthenticatedSessionResult(
 const RETRYABLE_PRE_DISPATCH_TRANSPORT_ERRORS = new WeakSet<object>();
 
 export class MobilePublicAuthTransportError extends MobileTransportError {
-  constructor(public readonly requestDispatchState: MobileRequestDispatchState) {
+  /**
+   * True when a 2xx status line arrived before the deadline fired. The server
+   * may then have committed the request, so the outcome is not "no decision".
+   */
+  constructor(
+    public readonly requestDispatchState: MobileRequestDispatchState,
+    public readonly successResponseReceived = false,
+  ) {
     super();
     this.name = 'MobilePublicAuthTransportError';
   }
@@ -68,8 +77,9 @@ export class MobilePublicAuthTransportError extends MobileTransportError {
 
 function createPublicAuthTransportError(
   requestDispatchState: MobileRequestDispatchState,
+  successResponseReceived = false,
 ): MobilePublicAuthTransportError {
-  const error = new MobilePublicAuthTransportError(requestDispatchState);
+  const error = new MobilePublicAuthTransportError(requestDispatchState, successResponseReceived);
   if (requestDispatchState === 'NOT_DISPATCHED') {
     RETRYABLE_PRE_DISPATCH_TRANSPORT_ERRORS.add(error);
   }
@@ -128,7 +138,7 @@ export class MobilePublicAuthGateway {
 
   private async withDeadline<T>(
     callerSignal: AbortSignal | undefined,
-    dispatch: { started: boolean },
+    dispatch: PublicAuthDispatch,
     task: (signal: AbortSignal) => Promise<T>,
   ): Promise<T> {
     if (callerSignal?.aborted) throw new MobileRequestAbortedError();
@@ -145,7 +155,10 @@ export class MobilePublicAuthGateway {
     const abortFromCaller = () => failBoundary(new MobileRequestAbortedError());
     callerSignal?.addEventListener('abort', abortFromCaller, { once: true });
     const timeout = setTimeout(() => failBoundary(
-      createPublicAuthTransportError(dispatch.started ? 'DISPATCHED' : 'NOT_DISPATCHED'),
+      createPublicAuthTransportError(
+        dispatch.started ? 'DISPATCHED' : 'NOT_DISPATCHED',
+        dispatch.successResponse === true,
+      ),
     ), this.timeoutMs);
     try {
       return await Promise.race([task(controller.signal), cancellationBoundary]);
@@ -163,7 +176,7 @@ export class MobilePublicAuthGateway {
     body: unknown,
     accessToken: string | undefined,
     signal: AbortSignal,
-    dispatch: { started: boolean },
+    dispatch: PublicAuthDispatch,
   ): Promise<unknown> {
     let response: Response;
     try {
@@ -185,6 +198,14 @@ export class MobilePublicAuthGateway {
       throw createPublicAuthTransportError('DISPATCHED');
     }
     throwIfPublicAuthAborted(signal);
+    dispatch.successResponse = response.ok;
+    // An edge or proxy error page (Caddy, Cloudflare) proves nothing about the
+    // server's decision. Contract-less 5xx is transport; any other contract-less
+    // response stays a protocol violation.
+    if (response.status >= 500
+      && response.headers.get('x-neryth-mobile-contract-version') === null) {
+      throw createPublicAuthTransportError('DISPATCHED');
+    }
     assertCurrentMobileContract(response);
     let decoded: unknown;
     try {
@@ -208,7 +229,7 @@ export class MobilePublicAuthGateway {
     accessToken?: string,
     callerSignal?: AbortSignal,
   ): Promise<unknown> {
-    const dispatch = { started: false };
+    const dispatch: PublicAuthDispatch = { started: false };
     return this.withDeadline(callerSignal, dispatch, (signal) => (
       this.requestWithinDeadline(path, body, accessToken, signal, dispatch)
     ));

@@ -682,7 +682,7 @@ describe('SQLCipher vault', () => {
     const store = { get: jest.fn().mockResolvedValue('ef'.repeat(32)), set: jest.fn(), remove: jest.fn() };
     const opener = { exists: jest.fn().mockResolvedValue(false), open: jest.fn().mockResolvedValue(database) };
     await expect(openPrincipalVault({ ...scope, secretStore: store, databaseOpener: opener }))
-      .rejects.toMatchObject({ code: 'INTEGRITY_FAILED', recoveryState: 'CORRUPT' });
+      .rejects.toMatchObject({ code: 'DATABASE_MISSING', recoveryState: 'CORRUPT' });
     expect(store.set).not.toHaveBeenCalled();
     expect(opener.open).not.toHaveBeenCalled();
   });

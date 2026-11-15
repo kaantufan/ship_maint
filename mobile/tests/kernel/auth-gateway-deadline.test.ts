@@ -113,6 +113,44 @@ describe.each(publicAuthInvocations)('public auth $name operation deadline', ({ 
     expect(jest.getTimerCount()).toBe(0);
   });
 
+  it.each([
+    ['a 2xx status line followed by a hung body', true, 200, true],
+    ['a contract-carrying 503 followed by a hung body', false, 503, false],
+  ])('records whether a success response arrived before the deadline for %s', async (_label, ok, status, expected) => {
+    const response = {
+      ok,
+      status,
+      headers: contractHeaders(),
+      json: () => new Promise<unknown>(() => undefined),
+    } as unknown as Response;
+    const gateway = new MobilePublicAuthGateway(
+      'https://api.neryth.test',
+      jest.fn(async () => response) as typeof fetch,
+      5_000,
+    );
+
+    const observed = observeRejection(gateway.refresh('refresh-secret-never-log'));
+    await jest.advanceTimersByTimeAsync(5_000);
+    await flushMicrotasks();
+
+    expect(observed.read()).toBeInstanceOf(MobilePublicAuthTransportError);
+    expect(observed.read()).toMatchObject({ requestDispatchState: 'DISPATCHED', successResponseReceived: expected });
+  });
+
+  it('maps a contract-less 5xx edge page to transport and any other contract-less response to a protocol error', async () => {
+    const respond = (status: number) => new MobilePublicAuthGateway(
+      'https://api.neryth.test',
+      jest.fn(async () => ({
+        ok: status < 400, status, headers: new Headers(), json: async () => ({}),
+      } as unknown as Response)) as typeof fetch,
+    ).refresh('refresh-secret-never-log').catch((error: unknown) => error);
+
+    expect(await respond(502)).toBeInstanceOf(MobilePublicAuthTransportError);
+    expect(await respond(521)).toBeInstanceOf(MobilePublicAuthTransportError);
+    expect(await respond(404)).toBeInstanceOf(MobileProtocolError);
+    expect(await respond(200)).toBeInstanceOf(MobileProtocolError);
+  });
+
   it('keeps the deadline active while a non-2xx response body hangs', async () => {
     const response = {
       ok: false,

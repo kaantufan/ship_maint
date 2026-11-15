@@ -108,7 +108,8 @@ export function SecureUnlockGate({
   }, [closeSession, initialState]);
 
   const unlockVault = async () => {
-    if (effectiveState !== 'LOCKED' && effectiveState !== 'BIOMETRIC_RETRY' && effectiveState !== 'EVIDENCE_RETRY') return;
+    if (effectiveState !== 'LOCKED' && effectiveState !== 'BIOMETRIC_RETRY' && effectiveState !== 'EVIDENCE_RETRY'
+      && effectiveState !== 'KEY_UNAVAILABLE') return;
     const attemptGeneration = unlockGeneration.current;
     setGate({ observedInitialState: initialState, state: 'UNLOCKING' });
     try {
@@ -159,9 +160,11 @@ export function SecureUnlockGate({
   const biometricRetry = effectiveState === 'BIOMETRIC_RETRY';
   const evidenceRetry = effectiveState === 'EVIDENCE_RETRY';
   const unavailable = effectiveState === 'REVOKED' || effectiveState === 'KEY_UNAVAILABLE' || biometricInvalidated;
+  // A key failure is not always permanent (vault open, authority and network errors share it), so it keeps a retry.
+  const keyRetry = effectiveState === 'KEY_UNAVAILABLE' && initialState === 'LOCKED';
   const actionLabel = t(effectiveState === 'UNLOCKING'
     ? 'workExecution.unlock.unlocking'
-    : evidenceRetry ? 'actions.retry'
+    : evidenceRetry || keyRetry ? 'actions.retry'
       : biometricRetry ? 'workExecution.unlock.retry' : 'workExecution.unlock.action');
   const titleKey = evidenceRetry
     ? 'workExecution.receipts.PENDING_EVIDENCE.label'
@@ -199,7 +202,7 @@ export function SecureUnlockGate({
           >
             {t(bodyKey)}
           </Text>
-          {!unavailable ? (
+          {!unavailable || keyRetry ? (
             <Button
               accessibilityLabel={actionLabel}
               busy={effectiveState === 'UNLOCKING'}
