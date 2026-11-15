@@ -75,7 +75,7 @@ import {
 } from '@/features/work-execution';
 import { DeviceSigningKey, type SigningAdoptionJournalRecord } from '@/security/deviceSigning';
 import type { SecureSecretStore } from '@/security/secureStore';
-import { expoSecureSecretStore } from '@/security/secureStore';
+import { expoSecureSecretStore, scopedSecretName } from '@/security/secureStore';
 import {
   DeletionReceiptStore,
   type DeletionScope,
@@ -10386,7 +10386,13 @@ export class ProductionMobileRuntime {
         // failure. An error-level log would cover that UI with native LogBox.
         console.warn('NERYTH_MOBILE_EVIDENCE_RECOVERY_PENDING');
       } else {
-        console.error('NERYTH_MOBILE_VAULT_UNLOCK_FAILED', code);
+        // The third argument is the unsanitised code only when it is a bounded
+        // identifier (VaultError enum or an UPPER_SNAKE runtime code); free-form
+        // native messages stay out of the log.
+        const rawCode = error instanceof VaultError
+          ? error.code
+          : error instanceof Error && /^[A-Z][A-Z0-9_]{2,127}$/.test(error.message) ? error.message : null;
+        console.error('NERYTH_MOBILE_VAULT_UNLOCK_FAILED', code, ...(rawCode && rawCode !== code ? [rawCode] : []));
       }
       if (requiresPasswordReauthentication && errorCode(error) === 'MOBILE_PASSWORD_REAUTH_REQUIRED') {
         throw new Error('REAUTHENTICATION_REQUIRED', { cause: error });
@@ -10522,6 +10528,7 @@ export class ProductionMobileRuntime {
         generation,
         session,
         captureUnlockPendingAuthorityMutation,
+        exclusion,
       );
       // The refresh path may legitimately create/upgrade/clear its own
       // pending-authority receipt. Rebind only when this exact call chain
@@ -10622,6 +10629,7 @@ export class ProductionMobileRuntime {
         await assertUnlockCurrent();
       } else {
         const candidateSlots = journalBoundSlot === null ? slot.slots : [journalBoundSlot];
+        let carriedSigningKey: string | null = null;
         for (const candidate of candidateSlots) {
           try {
             await this.bindBiometricSlot({
@@ -10645,10 +10653,25 @@ export class ProductionMobileRuntime {
             if (error instanceof VaultError && error.code === 'DATABASE_MISSING' && journalBoundSlot === null) {
               // The keychain outlived the app sandbox (uninstall/reinstall): the key
               // exists but its database file does not, so no local data is left to
-              // open. Drop the orphan key and fall through to the create-fresh-slot
-              // branch; the new slot becomes active. The dead slot stays in the
-              // directory because a write-ahead authority marker may still name it.
-              try { await this.secrets.remove(`neryth.vault-slot.${candidate}`); } catch { /* The orphan key protects no data. */ }
+              // open. Fall through to the create-fresh-slot branch; the new slot
+              // becomes active. The orphan key stays (a file-exists false negative
+              // must never destroy a readable vault), and so does the dead slot's
+              // directory entry, which a write-ahead authority marker may still name.
+              // shortcut: every reinstall without a sign-out leaves one dead slot in
+              // the 16-slot directory (sessionLocator.reserveVaultSlot); prune dead
+              // slots once the marker rebind is observable, before ~15 reinstalls.
+              // The device signing key is stored under a slot-scoped alias, so the
+              // fresh slot cannot see it; carry it over (plain alias only, never
+              // out of a biometric-protected bundle) or the unlock ends in
+              // SIGNING_KEY_MISSING, which the device cannot recreate on its own.
+              if (carriedSigningKey === null && await this.biometricVault.currentState() === 'OFF') {
+                try {
+                  carriedSigningKey = await this.secrets.get(
+                    await scopedSecretName('SIGNING_KEY', expectedScope.companyId, expectedScope.principalId),
+                    'SIGNING_KEY',
+                  );
+                } catch { carriedSigningKey = null; }
+              }
               await assertUnlockCurrent();
               continue;
             }
@@ -10679,6 +10702,14 @@ export class ProductionMobileRuntime {
             isCurrent: isUnlockRuntimeCurrent,
           });
           await assertUnlockCurrent();
+          if (carriedSigningKey !== null) {
+            await this.secrets.set(
+              await scopedSecretName('SIGNING_KEY', expectedScope.companyId, expectedScope.principalId),
+              carriedSigningKey,
+              'SIGNING_KEY',
+            );
+            await assertUnlockCurrent();
+          }
           openedVault = await this.dependencies.openVault({
             slot: created,
             expectedScope,
@@ -11313,6 +11344,7 @@ export class ProductionMobileRuntime {
     generation: number,
     session: MemoryAccessSession | null,
     onMutationCompleted?: (receipt: PendingAuthoritativeAuthorityMutationReceipt) => void,
+    exclusion?: Promise<unknown>,
   ): Promise<number> {
     let currentGeneration = generation;
     // A locked runtime with an outstanding bootstrap-refresh marker must load
@@ -11321,10 +11353,40 @@ export class ProductionMobileRuntime {
     // below; routing both signals through this helper would dispatch /me
     // twice and break the single-flight refresh contract.
     if (!this.authorityBootstrapRefreshRequired) return currentGeneration;
-    if (!session || session !== this.session || session.currentState() !== 'AUTHENTICATED') {
+    // An ANONYMOUS session is a cold start whose refresh got no server decision
+    // (the stored token and write-ahead marker were retained); restore it here
+    // exactly like start() does, then bind the authority listener start() never
+    // reached.
+    const restoringAnonymousSession = Boolean(session && session === this.session
+      && session.currentState() === 'ANONYMOUS');
+    if (!session || session !== this.session
+      || (!restoringAnonymousSession && session.currentState() !== 'AUTHENTICATED')) {
       throw new Error('SIGN_IN_REQUIRED');
     }
     if (!this.snapshot.online) throw new Error('MOBILE_ONLINE_AUTHORITY_RECOVERY_REQUIRED');
+    if (restoringAnonymousSession) {
+      try {
+        await session.refresh();
+      } catch (error) {
+        if (isTerminalRefreshFailure(error) || isExplicitAuthorizationRejection(error)) {
+          await this.enterTerminalRefreshState(
+            undefined,
+            isExplicitAuthorizationRejection(error) ? 'EXPLICIT_AUTH_REJECTION' : 'TERMINAL_REFRESH',
+            'NO_LEASE',
+            exclusion,
+          );
+          throw new Error('REAUTHENTICATION_REQUIRED', { cause: error });
+        }
+        // A transient failure stays retryable: keep the runtime online so Retry refreshes again.
+        if (isOrdinaryTransportOutage(error)) {
+          throw new Error('MOBILE_ONLINE_AUTHORITY_RECOVERY_REQUIRED', { cause: error });
+        }
+        throw error;
+      }
+      if (!this.foreground || !this.isRuntimeGenerationCurrent(currentGeneration, null, session)) {
+        throw new Error('MOBILE_RUNTIME_GENERATION_STALE');
+      }
+    }
     try {
       const authoritativeSession = await this.loadAuthoritativeSession(
         currentGeneration,
@@ -11351,6 +11413,7 @@ export class ProductionMobileRuntime {
     if (!this.sessionAuthorityMatchesBootstrap(session)) {
       throw new Error('MOBILE_ONLINE_AUTHORITY_RECOVERY_REQUIRED');
     }
+    if (restoringAnonymousSession) this.bindAuthoritySession(session);
     this.authorityBootstrapRefreshRequired = this.pendingAuthoritativeAuthorityOwner !== null;
     return currentGeneration;
   }

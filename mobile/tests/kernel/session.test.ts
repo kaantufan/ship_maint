@@ -17,7 +17,11 @@ import {
   type ActiveVaultSlot,
 } from '@/runtime/sessionLocator';
 import { MobileApiError, MobileTransportError } from '@/api/client';
-import { MobilePublicAuthGateway, MobilePublicAuthTransportError } from '@/runtime/authGateway';
+import {
+  MobilePublicAuthGateway,
+  MobilePublicAuthTransportError,
+  isRetryablePreDispatchTransportError,
+} from '@/runtime/authGateway';
 import * as SecureStore from '@/security/secureStore';
 
 const scope = {
@@ -930,6 +934,33 @@ describe('mobile token session', () => {
       await expect(session.refresh()).resolves.toBe('access-after-outage');
       expect(refreshRequest).toHaveBeenNthCalledWith(2, 'refresh-old');
       expect(store.read()).toBe('refresh-after-outage');
+    });
+
+    it('treats an unbranded public NOT_DISPATCHED transport error as transient, never as authority', async () => {
+      // The public constructor does not create the trusted pre-dispatch brand; the
+      // session simply does not sign the user out for any gateway transport error.
+      const forged = new MobilePublicAuthTransportError('NOT_DISPATCHED');
+      const refreshRequest = jest.fn()
+        .mockRejectedValueOnce(forged)
+        .mockResolvedValueOnce(refreshV2('after-forged'));
+      const { store, session } = sessionWith(refreshRequest);
+      await session.publishLogin(loginV2('old'));
+
+      await expect(session.refresh()).rejects.toBe(forged);
+      expect(isRetryablePreDispatchTransportError(forged)).toBe(false);
+      expect(session.currentState()).toBe('AUTHENTICATED');
+      expect(store.read()).toBe('refresh-old');
+      await expect(session.refresh()).resolves.toBe('access-after-forged');
+    });
+
+    it('stays terminal when a 2xx status line arrived before the deadline fired', async () => {
+      const refreshRequest = jest.fn(async () => { throw new MobilePublicAuthTransportError('DISPATCHED', true); });
+      const { store, session } = sessionWith(refreshRequest);
+      await session.publishLogin(loginV2('old'));
+
+      await expect(session.refresh()).rejects.toThrow('REFRESH_AMBIGUOUS');
+      expect(session.currentState()).toBe('SIGN_IN_REQUIRED');
+      expect(store.read()).toBe('refresh-old');
     });
 
     it.each([500, 502, 503, 504, 429])(
