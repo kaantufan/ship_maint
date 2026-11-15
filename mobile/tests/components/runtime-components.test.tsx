@@ -1096,6 +1096,51 @@ test('production My Work enables an authorized technician runner only for online
   expect(view.queryByTestId('work-read-only-detail')).toBeNull();
 });
 
+test.each(['LOADING', 'UNCONFIRMED'] as const)(
+  'production My Work does not call the cached list stale while a normal online flight is %s',
+  (assignedProjectionState) => {
+    mockSnapshot = technicianSnapshot({
+      phase: 'READY',
+      online: true,
+      onlineSyncState: 'RUNNING',
+      onlineStage: 'ASSIGNED_PULL',
+      assignedProjectionState,
+    });
+    const { view } = renderWithQuery(<ProductionMyWork />);
+
+    expect(view.queryByTestId('assigned-work-retained-stale')).toBeNull();
+    expect(view.queryByText('Local copy may be stale')).toBeNull();
+    // The cached work stays on screen throughout the flight.
+    expect(view.getByTestId('work-navigation-surface')).toBeOnTheScreen();
+  },
+);
+
+test.each([
+  ['a COMPLETE flight left the projection STALE', { onlineSyncState: 'COMPLETE', assignedProjectionState: 'STALE' }],
+  ['the flight FAILED', { onlineSyncState: 'FAILED', assignedProjectionState: 'STALE', errorCode: 'MOBILE_ONLINE_FAILED' }],
+  ['the projection is UNAVAILABLE', { onlineSyncState: 'COMPLETE', assignedProjectionState: 'UNAVAILABLE' }],
+  ['a flight is cancelled stale', { onlineSyncState: 'CANCELLED_STALE', assignedProjectionState: 'STALE' }],
+] as const)('production My Work still warns the cached list is stale when %s', (_case, patch) => {
+  mockSnapshot = technicianSnapshot({ phase: 'READY', online: true, onlineStage: 'ASSIGNED_PULL', ...patch });
+  const { view } = renderWithQuery(<ProductionMyWork />);
+
+  expect(view.getByTestId('assigned-work-retained-stale')).toBeOnTheScreen();
+  expect(view.getByText('Local copy may be stale')).toBeOnTheScreen();
+});
+
+test('production My Work shows the offline cached-work notice, not a running flight, while offline', () => {
+  mockSnapshot = technicianSnapshot({
+    phase: 'OFFLINE_READY',
+    online: false,
+    onlineSyncState: 'FAILED',
+    onlineStage: 'ASSIGNED_PULL',
+    assignedProjectionState: 'STALE',
+  });
+  const { view } = renderWithQuery(<ProductionMyWork />);
+
+  expect(view.getByTestId('offline-cached-work-label')).toBeOnTheScreen();
+});
+
 test('production My Work preserves offline execution only for a valid OFFLINE_READY lease', () => {
   mockSnapshot = technicianSnapshot({
     phase: 'OFFLINE_READY',
