@@ -9,7 +9,7 @@ import i18n from '@/i18n';
 
 jest.mock('@react-native-community/netinfo', () => ({
   __esModule: true,
-  default: { addEventListener: jest.fn(() => jest.fn()) },
+  default: { addEventListener: jest.fn(() => jest.fn()), configure: jest.fn() },
 }));
 
 jest.mock('expo-constants', () => ({

@@ -1,7 +1,7 @@
 import { act, fireEvent, render, waitFor, within } from '@testing-library/react-native';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import * as Linking from 'expo-linking';
-import { Dimensions, ScrollView, StyleSheet, Text } from 'react-native';
+import { Dimensions, Linking as NativeLinking, ScrollView, StyleSheet, Text } from 'react-native';
 
 import AssetsRoute from '@/app/(tabs)/assets';
 import { AssetDetail } from '@/components/AssetsBoard';
@@ -249,6 +249,25 @@ test('authorized production assets expose contextual QR scanning without gallery
   fireEvent.press(view.getByTestId('contextual-qr-action'));
   await waitFor(() => expect(view.getByTestId('contextual-qr-scanner')).toBeOnTheScreen());
   expect(view.getByText('Place an authorized Neryth QR code inside the frame.')).toBeOnTheScreen();
+});
+
+test('a QR camera permission that cannot be asked again offers Open Settings on iOS', async () => {
+  const camera = jest.requireMock('expo-camera') as { useCameraPermissions: unknown };
+  const original = camera.useCameraPermissions;
+  camera.useCameraPermissions = () => [{ granted: false, canAskAgain: false, status: 'denied' }, jest.fn()];
+  const openSettings = jest.spyOn(NativeLinking, 'openSettings').mockResolvedValue(undefined);
+  try {
+    const view = renderWithQuery(<AssetsRoute />);
+    await waitFor(() => expect(view.getByTestId('contextual-qr-action')).toBeEnabled());
+    fireEvent.press(view.getByTestId('contextual-qr-action'));
+    await waitFor(() => expect(view.getByTestId('qr-permission-denied')).toBeOnTheScreen());
+    expect(view.queryByTestId('qr-request-permission')).toBeNull();
+    fireEvent.press(view.getByTestId('qr-open-settings'));
+    expect(openSettings).toHaveBeenCalledTimes(1);
+  } finally {
+    camera.useCameraPermissions = original;
+    openSettings.mockRestore();
+  }
 });
 
 test('Account root groups settings into sections and opens security and privacy as sub-pages', () => {

@@ -116,7 +116,7 @@ name: P1 multipart relaunch and conflict recovery
     label: "At most two typed evidence retries"
     commands:
       - assertVisible:
-          text: "^(Evidence upload pending|Kanıt aktarımı bekleniyor)$"
+          text: "^(Uploading evidence|Kanıt yükleniyor)$"
           above:
             id: secure-unlock-evidence-retry
       - assertVisible:

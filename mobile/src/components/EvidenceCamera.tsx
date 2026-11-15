@@ -1,6 +1,6 @@
 import { CameraView, useCameraPermissions, type CameraCapturedPicture } from 'expo-camera';
 import { useEffect, useRef, useState } from 'react';
-import { Image, StyleSheet, View, useWindowDimensions } from 'react-native';
+import { Image, Linking, Platform, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { AppText as Text } from './AppText';
 import { useTranslation } from 'react-i18next';
 import { useAppTheme } from '@/design/theme';
@@ -112,6 +112,7 @@ export function EvidenceCamera({
           {t(permission.canAskAgain ? 'workExecution.camera.permissionBody' : 'workExecution.camera.permissionRevoked')}
         </Text>
         {permission.canAskAgain ? <Action label={t('workExecution.camera.allow')} onPress={requestPermission} testID="camera-permission-action" /> : null}
+        {!permission.canAskAgain && Platform.OS === 'ios' ? <Action label={t('actions.openSettings')} onPress={() => Linking.openSettings()} testID="camera-open-settings" /> : null}
         <Action label={t('actions.cancel')} onPress={onCancel} secondary testID="camera-cancel" />
       </View>
     );

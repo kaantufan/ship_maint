@@ -1,7 +1,7 @@
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'expo-camera';
 import { useMutation } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
-import { StyleSheet, TextInput, View, useWindowDimensions } from 'react-native';
+import { Linking, Platform, StyleSheet, TextInput, View, useWindowDimensions } from 'react-native';
 import { AppText as Text } from './AppText';
 import { useState } from 'react';
 import type { TFunction } from 'i18next';
@@ -100,6 +100,7 @@ export function AssetsBoard({ onOpen, selectedId = null }: { onOpen?: (assetId: 
           <FieldStatePanel state="permissionDenied" testID="qr-permission-denied" />
           {/* After a system denial iOS never prompts again, so a retry button would do nothing. */}
           {permission?.canAskAgain === false ? null : <Button operational variant="primary" label={t('field.assets.allowCamera')} onPress={() => void requestPermission()} testID="qr-request-permission" />}
+          {permission?.canAskAgain === false && Platform.OS === 'ios' ? <Button operational variant="primary" label={t('actions.openSettings')} onPress={() => void Linking.openSettings().catch(() => undefined)} testID="qr-open-settings" /> : null}
           <Button operational variant="tertiary" label={t('actions.cancel')} onPress={() => setScannerOpen(false)} testID="qr-cancel" />
         </View>
       );

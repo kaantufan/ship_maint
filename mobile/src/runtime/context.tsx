@@ -188,6 +188,14 @@ function ConnectedRuntimeProvider({ runtime, owner, lease, retryStartup, onStart
       void Linking.getInitialURL().then((url) => { if (url) apply(url); });
       linkSubscription = Linking.addEventListener('url', ({ url }) => apply(url));
     } else {
+      // NetInfo's default reachability probe is a Google URL; probe our own API instead.
+      if (apiOrigin) {
+        NetInfo.configure({
+          reachabilityUrl: new URL('/api/health', apiOrigin).toString(),
+          reachabilityMethod: 'GET',
+          reachabilityTest: async (response) => response.status === 200,
+        });
+      }
       networkSubscription = NetInfo.addEventListener((state) => arbiter.publishNetwork(state));
     }
 

@@ -9,7 +9,7 @@
     "userInterfaceStyle": "automatic",
     "ios": {
       "bundleIdentifier": "com.neryth.cmms",
-      "buildNumber": "6",
+      "buildNumber": "7",
       "supportsTablet": false,
       "deploymentTarget": "16.4",
       "infoPlist": {

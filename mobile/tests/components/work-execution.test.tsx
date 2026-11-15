@@ -1,5 +1,5 @@
 import { act, fireEvent, render, waitFor, within } from '@testing-library/react-native';
-import { AppState, StyleSheet, Text, type AppStateStatus } from 'react-native';
+import { AppState, Linking, StyleSheet, Text, type AppStateStatus } from 'react-native';
 import type { ReactTestInstance } from 'react-test-renderer';
 import { EvidenceCamera } from '@/components/EvidenceCamera';
 import { EvidenceSignature } from '@/components/EvidenceSignature';
@@ -243,7 +243,7 @@ test('pending authority evidence offers an explicit retry without revealing work
     .mockResolvedValueOnce(session);
   const view = render(<SecureUnlockGate unlock={unlock}><Text>Secret work</Text></SecureUnlockGate>);
   fireEvent.press(view.getByTestId('secure-unlock-action'));
-  await waitFor(() => expect(view.getByText('Evidence upload pending')).toBeOnTheScreen());
+  await waitFor(() => expect(view.getByText('Uploading evidence')).toBeOnTheScreen());
   expect(view.queryByText('Secret work')).toBeNull();
   expect(view.queryByText('Evidence key unavailable')).toBeNull();
   expect(view.getByTestId('secure-unlock-evidence-retry')).toBeOnTheScreen();
@@ -262,7 +262,7 @@ test.each(['EVIDENCE_KEY_MISSING', 'EVIDENCE_KEY_INVALID', 'SIGNING_KEY_MISSING'
     fireEvent.press(view.getByTestId('secure-unlock-action'));
     await waitFor(() => expect(view.getByText('Evidence key unavailable')).toBeOnTheScreen());
     expect(view.queryByText('Secret work')).toBeNull();
-    expect(view.queryByText('Evidence upload pending')).toBeNull();
+    expect(view.queryByText('Uploading evidence')).toBeNull();
     expect(view.queryByTestId('secure-unlock-evidence-retry')).toBeNull();
     expect(view.queryByTestId('secure-unlock-action')).toBeNull();
   },
@@ -290,6 +290,12 @@ test('secure unlock gate closes the vault once on background and stays gated aft
   );
   fireEvent.press(view.getByTestId('secure-unlock-action'));
   await waitFor(() => expect(view.getByText('Secret work')).toBeOnTheScreen());
+
+  // A system alert (inactive -> active) never reaches background and must not lock.
+  act(() => onAppStateChange?.('inactive'));
+  act(() => onAppStateChange?.('active'));
+  expect(view.getByText('Secret work')).toBeOnTheScreen();
+  expect(lock).not.toHaveBeenCalled();
 
   act(() => onAppStateChange?.('inactive'));
   act(() => onAppStateChange?.('background'));
@@ -331,7 +337,7 @@ test('secure unlock gate invalidates an in-flight unlock across a background cyc
   );
   fireEvent.press(view.getByTestId('secure-unlock-action'));
   expect(view.getByTestId('secure-unlock-action')).toBeDisabled();
-  act(() => onAppStateChange?.('inactive'));
+  act(() => onAppStateChange?.('background'));
   act(() => onAppStateChange?.('active'));
   await act(async () => { release(session); });
 
@@ -370,7 +376,7 @@ test('secure unlock gate waits for background vault closure before a fresh unloc
   );
   fireEvent.press(view.getByTestId('secure-unlock-action'));
   await waitFor(() => expect(view.getByText('Secret work')).toBeOnTheScreen());
-  act(() => onAppStateChange?.('inactive'));
+  act(() => onAppStateChange?.('background'));
   act(() => onAppStateChange?.('active'));
   await waitFor(() => expect(lock).toHaveBeenCalledTimes(1));
   fireEvent.press(view.getByTestId('secure-unlock-action'));
@@ -405,14 +411,17 @@ test('camera requests the system permission directly when undetermined, with no 
 
 test('camera still explains a denied permission and never re-requests it', () => {
   const requestPermission = jest.fn();
+  const openSettings = jest.spyOn(Linking, 'openSettings').mockResolvedValue(undefined);
   const restore = withCameraPermission({ granted: false, canAskAgain: false, status: 'denied' }, requestPermission);
   try {
     const view = render(<EvidenceCamera onCancel={jest.fn()} onPlaintextCleanupFailure={jest.fn()} onUsePhoto={jest.fn()} />);
     expect(view.getByTestId('camera-permission-state')).toHaveTextContent(/revoked/i);
     expect(view.queryByTestId('camera-permission-action')).toBeNull();
     expect(requestPermission).not.toHaveBeenCalled();
+    fireEvent.press(view.getByTestId('camera-open-settings'));
+    expect(openSettings).toHaveBeenCalledTimes(1);
     view.unmount();
-  } finally { restore(); }
+  } finally { restore(); openSettings.mockRestore(); }
 });
 
 test('camera captures only after ready and deletes owned plaintext after use', async () => {
@@ -1190,7 +1199,7 @@ test('viewer mutation is disabled and receipt truth never equates accepted with 
   expect(view.getByTestId('work-mutation-denied')).toBeOnTheScreen();
   expect(view.queryByTestId('start-work')).toBeNull();
   const receipt = render(<SyncCenter state="ACCEPTED" />);
-  expect(within(receipt.getByTestId('receipt-server-received')).getByText('Server is processing')).toBeOnTheScreen();
+  expect(within(receipt.getByTestId('receipt-server-received')).getByText('Sent, processing')).toBeOnTheScreen();
   expect(receipt.queryByText('Saved to server')).toBeNull();
 });
 

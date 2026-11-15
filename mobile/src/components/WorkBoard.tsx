@@ -351,8 +351,8 @@ export function FacilityWorkList({ onOpen, selectedId = null }: { onOpen(recordI
     <View style={styles.stack}>
       {['ADMIN', 'SUPER_ADMIN'].includes(role ?? '') && operational.query.data ? (
         <FieldRecordCard detail={t('field.work.operationalSummary', {
-          approvals: operational.query.data.pendingApprovals,
-          sync: operational.query.data.syncAttention,
+          approvals: t('field.work.approvalsCount', { count: operational.query.data.pendingApprovals }),
+          sync: t('field.work.syncAttentionCount', { count: operational.query.data.syncAttention }),
           stock: operational.query.data.outOfStockItems,
         })} testID="operational-projection" title={t('field.work.operationsTitle')} />
       ) : null}

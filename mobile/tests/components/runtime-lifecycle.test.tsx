@@ -10,7 +10,7 @@ import i18n from '@/i18n';
 
 jest.mock('@react-native-community/netinfo', () => ({
   __esModule: true,
-  default: { addEventListener: jest.fn(() => jest.fn()) },
+  default: { addEventListener: jest.fn(() => jest.fn()), configure: jest.fn() },
 }));
 
 jest.mock('expo-constants', () => ({
@@ -67,6 +67,39 @@ afterEach(() => {
   restoreAppState();
 });
 
+test('provider points the NetInfo reachability probe at the configured API origin, never at a third party', async () => {
+  const original = process.env.EXPO_PUBLIC_NERYTH_API_ORIGIN;
+  process.env.EXPO_PUBLIC_NERYTH_API_ORIGIN = 'https://app.neryth.com';
+  jest.mocked(NetInfo.configure).mockClear();
+  try {
+    const view = render(
+      <MobileRuntimeProvider runtime={createRuntime()}>
+        <Text testID="provider-child">Provider child</Text>
+      </MobileRuntimeProvider>,
+    );
+    expect(NetInfo.configure).toHaveBeenCalledTimes(1);
+    const config = jest.mocked(NetInfo.configure).mock.calls[0]![0];
+    expect(config.reachabilityUrl).toBe('https://app.neryth.com/api/health');
+    expect(config.reachabilityMethod).toBe('GET');
+    await expect(config.reachabilityTest!({ status: 200 } as Response)).resolves.toBe(true);
+    await expect(config.reachabilityTest!({ status: 204 } as Response)).resolves.toBe(false);
+    await expect(config.reachabilityTest!({ status: 503 } as Response)).resolves.toBe(false);
+    view.unmount();
+
+    delete process.env.EXPO_PUBLIC_NERYTH_API_ORIGIN;
+    jest.mocked(NetInfo.configure).mockClear();
+    render(
+      <MobileRuntimeProvider runtime={createRuntime()}>
+        <Text>Provider child</Text>
+      </MobileRuntimeProvider>,
+    );
+    expect(NetInfo.configure).not.toHaveBeenCalled();
+  } finally {
+    if (original === undefined) delete process.env.EXPO_PUBLIC_NERYTH_API_ORIGIN;
+    else process.env.EXPO_PUBLIC_NERYTH_API_ORIGIN = original;
+  }
+});
+
 test.each([null, 'unknown'] as const)(
   'provider treats an unresolved initial AppState (%s) as operational foreground',
   (initialState) => {
@@ -90,9 +123,12 @@ test.each([null, 'unknown'] as const)(
   },
 );
 
-test.each(['inactive', 'background'] as const)(
-  'provider classifies explicit %s as non-foreground and accepts a later active event',
-  (initialState) => {
+test.each([
+  ['inactive', true, false],
+  ['background', false, true],
+] as const)(
+  'provider classifies explicit %s as foreground=%s and accepts a later transition',
+  (initialState, expectedFirst, expectedSecond) => {
     setCurrentState(initialState);
     const runtime = createRuntime();
     let onAppStateChange: ((state: AppStateStatus) => void) | undefined;
@@ -108,9 +144,9 @@ test.each(['inactive', 'background'] as const)(
       </MobileRuntimeProvider>,
     );
 
-    expect(runtime.setForeground).toHaveBeenNthCalledWith(1, false);
-    act(() => onAppStateChange?.('active'));
-    expect(runtime.setForeground).toHaveBeenNthCalledWith(2, true);
+    expect(runtime.setForeground).toHaveBeenNthCalledWith(1, expectedFirst);
+    act(() => onAppStateChange?.(expectedFirst ? 'background' : 'active'));
+    expect(runtime.setForeground).toHaveBeenNthCalledWith(2, expectedSecond);
     view.unmount();
     expect(remove).toHaveBeenCalledTimes(1);
   },
@@ -216,7 +252,7 @@ test.each([null, 'unknown', 'extension', 'active'] as const)(
   },
 );
 
-test('unlock gate ignores unknown and extension events, then fences once for inactive/background', async () => {
+test('unlock gate ignores unknown and extension events, then fences once for background (inactive alone never locks)', async () => {
   setCurrentState('active');
   let onAppStateChange: ((state: AppStateStatus) => void) | undefined;
   const remove = jest.fn();
@@ -239,6 +275,8 @@ test('unlock gate ignores unknown and extension events, then fences once for ina
   expect(lock).not.toHaveBeenCalled();
 
   act(() => onAppStateChange?.('inactive'));
+  expect(view.getByText('Secret work')).toBeOnTheScreen();
+  expect(lock).not.toHaveBeenCalled();
   act(() => onAppStateChange?.('background'));
   await waitFor(() => expect(lock).toHaveBeenCalledTimes(1));
   expect(view.queryByText('Secret work')).toBeNull();
@@ -249,7 +287,7 @@ test('unlock gate ignores unknown and extension events, then fences once for ina
   expect(remove).toHaveBeenCalledTimes(1);
 });
 
-test.each(['inactive', 'background'] as const)(
+test.each(['background'] as const)(
   'keeps a stale unlock rejection locked after %s and allows a later retry',
   async (backgroundState) => {
     setCurrentState('active');
