@@ -75,7 +75,7 @@ export default function MyWorkRoute() {
       subtitleKey="screens.myWorkSubtitle"
     >
       {!developmentPreview && !taskMode && !workOpen ? <WorkHomeHeader /> : null}
-      {segmented && !taskMode ? <SegmentedControl<WorkSegment> onChange={setSegment} segments={segments} testID="work-segments" value={active} /> : null}
+      {segmented && !taskMode && !workOpen ? <SegmentedControl<WorkSegment> onChange={setSegment} segments={segments} testID="work-segments" value={active} /> : null}
       {/* Always mounted: unmounting would drop the runner's in-flight edits and evidence lock. */}
       <View style={[segmented && active !== 'assigned' && styles.hidden, (taskMode || workOpen) && styles.fill]}>
         {developmentPreview && DevelopmentMyWorkPreview

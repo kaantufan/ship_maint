@@ -179,6 +179,14 @@ describe('resolveSyncPill', () => {
     expect(timeOnly).not.toBe(dateAndTime);
   });
 
+  test('marks only a sync today as time-only, so the visible pill drops the "Synced" word', () => {
+    const synced = new Date(2026, 7, 5, 10, 0, 0);
+    const context = { ...base, lastSuccessfulSync: synced.toISOString() };
+    expect(resolveSyncPill(context, 'en', new Date(2026, 7, 5, 23, 59)).timeOnly).toBe(true);
+    expect(resolveSyncPill(context, 'en', new Date(2026, 7, 6, 0, 1)).timeOnly).toBeUndefined();
+    expect(resolveSyncPill({ ...context, connection: 'offline' }, 'en').timeOnly).toBeUndefined();
+  });
+
   test('carries the localized time only for the synced state', () => {
     expect(resolveSyncPill(base, 'en').params?.time).toEqual(expect.any(String));
     expect(resolveSyncPill({ ...base, connection: 'offline' }, 'en').params).toBeUndefined();

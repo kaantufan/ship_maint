@@ -41,6 +41,8 @@ export interface SyncPillState {
   tone: PillTone;
   labelKey: string;
   params?: { time: string };
+  // Show only the time (the checkmark already says "synced"); the full sentence stays the accessibility label.
+  timeOnly?: boolean;
   icon?: IconName;
 }
 
@@ -64,7 +66,7 @@ export function resolveSyncPill(context: OperationalContextSnapshot, locale = 'e
     : INVALID_LOCALIZED_VALUE;
   return time === INVALID_LOCALIZED_VALUE
     ? { tone: 'neutral', labelKey: 'context.neverSynced' }
-    : { tone: 'success', labelKey: 'context.syncedAt', params: { time } };
+    : { tone: 'success', labelKey: 'context.syncedAt', params: { time }, ...(sameDay ? { timeOnly: true } : {}) };
 }
 
 interface OperationalContextProps {
@@ -127,7 +129,8 @@ export function OperationalContext({
     <View style={styles.pillBody} testID="connection-context">
       <StatusLabel
         {...(pill.icon ? { icon: pill.icon } : {})}
-        label={pillLabel}
+        accessibilityLabel={pillLabel}
+        label={pill.timeOnly && pill.params ? pill.params.time : pillLabel}
         testID="last-sync-context"
         tone={pill.tone}
       />

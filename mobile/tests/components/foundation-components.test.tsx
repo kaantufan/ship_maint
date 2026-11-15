@@ -1021,6 +1021,16 @@ test('app bar keeps identity, role and one sync pill visible without a details t
   expect(onFacilityPress).toHaveBeenCalledTimes(1);
 });
 
+test('a sync from today shows the time alone in the pill while the accessibility label stays the full sentence', () => {
+  const view = render(<OperationalContext
+    context={{ facilityName: 'Facility A', identityName: 'Technician A', connection: 'online', lastSuccessfulSync: new Date().toISOString(), saveState: 'saved' }}
+  />);
+  const pill = view.getByTestId('last-sync-context');
+  expect(within(pill).getByText(/^\d{1,2}:\d{2}/)).toBeOnTheScreen();
+  expect(within(pill).queryByText(/Synced/)).toBeNull();
+  expect(pill).toHaveProp('accessibilityLabel', expect.stringMatching(/^Synced \d{1,2}:\d{2}/));
+});
+
 test('the app bar is fixed above the body, but scrolls with it at large text so it never covers content', () => {
   const original = Dimensions.get('window');
   const context = { facilityName: 'Vessel A', identityName: 'Mara', connection: 'online' as const, lastSuccessfulSync: null, saveState: null };

@@ -623,7 +623,7 @@
       "noPendingDescription": "İşlem gerektiren etkin bir cihaz kaydı yok.",
       "syncNow": "Şimdi eşitle",
       "facilityTitle": "Etkin tesis",
-      "facilityDescription": "Tesis değiştirildiğinde yetenek, iş ve yetki kapsamı yeniden yüklenir.",
+      "facilityDescription": "Tesis değiştirince işlerin ve yetkilerin yeniden yüklenir.",
       "facilitySwitched": "{{facility}} tesisine geçildi.",
       "languageTitle": "Dil ve yön",
       "languageDescription": "Arapça seçildiğinde yeniden başlatmadan sonra yerel arayüz RTL olur.",
@@ -751,7 +751,7 @@
     },
     "profile": {
       "title": "Profil",
-      "verifiedDescription": "Aşağıda gösterilen zamanda doğrulanmış hesap özetindeki kimlik bilgileri.",
+      "verifiedDescription": "Hesap bilgilerin, aşağıdaki saatte son kez doğrulandığı haliyle.",
       "cachedDescription": "Çevrimdışı önbelleğe alınmış kimlik bilgileri. Yeni erişim yetkisi vermez.",
       "name": "Ad",
       "email": "E-posta",

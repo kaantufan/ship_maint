@@ -113,6 +113,16 @@ test('opening and closing a work item toggles task mode, and the runner is never
   expect(mockRunnerMounts).toBe(1);
 });
 
+test('an open work item that is not being executed also hides the segments', () => {
+  mockDraft = null;
+  const view = render(<MyWorkRoute />);
+  expect(useNavigationStore.getState()).toEqual(expect.objectContaining({ taskMode: false, workOpen: true }));
+  expect(view.queryByTestId('work-segments')).toBeNull();
+  fireEvent.press(view.getByTestId('assigned-work-browse'));
+  expect(useNavigationStore.getState().workOpen).toBe(false);
+  expect(view.getByTestId('work-segments')).toBeOnTheScreen();
+});
+
 test('leaving the screen clears task mode so the tab bar returns', () => {
   const view = render(<MyWorkRoute />);
   expect(useNavigationStore.getState().taskMode).toBe(true);

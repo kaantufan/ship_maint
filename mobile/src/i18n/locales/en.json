@@ -623,7 +623,7 @@
       "noPendingDescription": "No active device operation needs attention.",
       "syncNow": "Sync now",
       "facilityTitle": "Active facility",
-      "facilityDescription": "Changing facility reloads capability, work and authorization scope.",
+      "facilityDescription": "Switching facility reloads your work and permissions.",
       "facilitySwitched": "Switched to {{facility}}.",
       "languageTitle": "Language and direction",
       "languageDescription": "Arabic switches the native interface to RTL after restart.",
@@ -751,7 +751,7 @@
     },
     "profile": {
       "title": "Profile",
-      "verifiedDescription": "Identity details from the account snapshot verified at the time shown below.",
+      "verifiedDescription": "Your account details, as last confirmed at the time below.",
       "cachedDescription": "Offline cached identity details. They do not grant new access.",
       "name": "Name",
       "email": "Email",

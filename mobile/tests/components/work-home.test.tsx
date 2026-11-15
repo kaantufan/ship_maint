@@ -58,6 +58,17 @@ test('summary tiles count only the assigned work whose due dates say so, and fil
   expect(view.getAllByTestId(/^assigned-work-item-/)).toHaveLength(4);
 });
 
+test('rows are sorted by due date: overdue first, undated last, ties keep the incoming order', () => {
+  const undatedA = item(1);
+  const later = item(2, new Date(2026, 10, 16, 9, 0, 0));
+  const overdue = item(3, new Date(2026, 10, 13, 9, 0, 0));
+  const undatedB = item(4);
+  const view = render(<AssignedWorkList onSelect={jest.fn()} selectedWorkLocalId={null} workItems={[undatedA, later, overdue, undatedB]} />);
+  expect(view.getAllByTestId(/^assigned-work-item-[0-9a-f-]+$/).map((row) => row.props.testID)).toEqual(
+    [overdue, later, undatedA, undatedB].map((work) => `assigned-work-item-${work.workOrderId}`),
+  );
+});
+
 test('a tile with nothing behind it is a plain summary, not a button', () => {
   const view = render(<AssignedWorkList onSelect={jest.fn()} selectedWorkLocalId={null} workItems={[item(1), item(2)]} />);
   for (const key of ['today', 'overdue']) {
