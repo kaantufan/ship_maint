@@ -7952,7 +7952,7 @@ describe('production mobile runtime cold start', () => {
       accountAccessRevision: ACCOUNT_REVISION_R1,
     };
 
-    async function startAfterTransientFailure(laterRefreshes: Array<'transient' | 'rejected' | 'ok'>) {
+    async function startAfterTransientFailure(laterRefreshes: ('transient' | 'rejected' | 'ok')[]) {
       const signingKeyName = await scopedSecretName('SIGNING_KEY', ids.companyId, ids.principalId);
       const signingMarkerName = await scopedSecretName('PROVISIONING_MARKER', ids.companyId, ids.principalId);
       const secrets = new Map([
