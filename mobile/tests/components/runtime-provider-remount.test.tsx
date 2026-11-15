@@ -4,7 +4,7 @@ import { AppState, Text } from 'react-native';
 import { MobileRuntimeProvider, useMobileRuntime } from '@/runtime/context';
 import { createProductionMobileRuntime, type ProductionMobileRuntime } from '@/runtime/composition';
 
-jest.mock('@react-native-community/netinfo', () => ({ __esModule: true, default: { addEventListener: jest.fn(() => jest.fn()) } }));
+jest.mock('@react-native-community/netinfo', () => ({ __esModule: true, default: { addEventListener: jest.fn(() => jest.fn()), configure: jest.fn() } }));
 jest.mock('expo-constants', () => ({ __esModule: true, default: { expoConfig: { version: 'test' } } }));
 jest.mock('expo-linking', () => ({ __esModule: true, addEventListener: jest.fn(() => ({ remove: jest.fn() })), getInitialURL: jest.fn(async () => null) }));
 jest.mock('@/runtime/composition', () => ({ createProductionMobileRuntime: jest.fn() }));

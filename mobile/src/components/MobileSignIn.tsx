@@ -263,7 +263,9 @@ export function MobileSignIn({
             <Text accessibilityLiveRegion="assertive" accessibilityRole="alert" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.critical }]} testID="sign-in-error">
               {t(snapshot.errorCode === 'MOBILE_TRANSPORT_UNAVAILABLE' && !submitFailed
                 ? 'runtime.signIn.connectionFailed'
-                : safeErrorTranslationKey('signInFailed'))}
+                : /^MOBILE_(AUTH_)?RATE_LIMITED$/.test(snapshot.errorCode ?? '')
+                  ? 'runtime.signIn.rateLimited'
+                  : safeErrorTranslationKey('signInFailed'))}
             </Text>
           ) : null}
           <View style={styles.action}>

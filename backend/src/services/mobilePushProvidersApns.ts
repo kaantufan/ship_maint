@@ -29,6 +29,8 @@ export type ApnsMobilePushSigner = (input: Buffer, key: KeyObject) => Buffer;
 const APNS_ORIGINS = new Set(['https://api.push.apple.com', 'https://api.development.push.apple.com']);
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9-]*(?:\.[A-Za-z0-9][A-Za-z0-9-]*)+$/;
 
+const APNS_ALERT = { title: 'Neryth CMMS', body: 'You have a new work update.' } as const;
+
 function base64urlJson(value: Record<string, unknown>): string {
     return Buffer.from(JSON.stringify(value)).toString('base64url');
 }
@@ -175,7 +177,10 @@ export function createApnsMobilePushAdapter(dependencies: {
                 throw new MobilePushProviderError('MOBILE_PUSH_TOKEN_TERMINAL', 'TERMINAL_TOKEN', 'APNs token is invalid');
             }
 
-            const requestBody = JSON.stringify({ aps: { 'content-available': 1 }, neryth: payload });
+            // Generic text only: tenant data stays out of the push.
+            // shortcut: English only, no per-user language is stored and the app has no Localizable.strings; upgrade when either exists.
+            // expo-notifications exposes only the top-level `body` object of a remote push as the notification data.
+            const requestBody = JSON.stringify({ aps: { alert: APNS_ALERT, sound: 'default' }, body: { neryth: payload } });
             assertProviderPayloadSize(requestBody, 'APNs');
             const at = now();
             const credential = validateCredential(privateKey, dependencies.config);
@@ -198,8 +203,8 @@ export function createApnsMobilePushAdapter(dependencies: {
                         authorization: `bearer ${cachedProviderToken.value}`,
                         'content-type': 'application/json',
                         'apns-topic': dependencies.config.bundleId,
-                        'apns-push-type': 'background',
-                        'apns-priority': '5',
+                        'apns-push-type': 'alert',
+                        'apns-priority': '10',
                     },
                     body: requestBody,
                     connectTimeoutMs: dependencies.config.connectTimeoutMs,

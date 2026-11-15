@@ -299,6 +299,23 @@ test('sign-in exposes connectivity only for the exact safe transport code', () =
   expect(view.queryByText('unknown-workspace-private-detail')).toBeNull();
 });
 
+test('the facility summary counts agree in number', () => {
+  const en = i18n.getFixedT('en');
+  expect(en('field.work.approvalsCount', { count: 1 })).toBe('1 approval');
+  expect(en('field.work.approvalsCount', { count: 2 })).toBe('2 approvals');
+  expect(en('field.work.syncAttentionCount', { count: 1 })).toBe('1 sync item needs attention');
+  expect(en('field.work.syncAttentionCount', { count: 0 })).toBe('0 sync items need attention');
+  expect(en('field.work.operationalSummary', { approvals: '1 approval', sync: '0 sync items need attention', stock: 0 }))
+    .toBe('1 approval · 0 sync items need attention · 0 out of stock');
+});
+
+test.each(['MOBILE_AUTH_RATE_LIMITED', 'MOBILE_RATE_LIMITED'])('sign-in shows a distinct rate-limit message for %s', (errorCode) => {
+  mockSnapshot = { ...signedOut(), errorCode };
+  const view = render(<MobileSignIn />);
+  expect(view.getByTestId('sign-in-error').props.children).toBe(i18n.t('runtime.signIn.rateLimited'));
+  expect(i18n.t('runtime.signIn.rateLimited')).not.toBe(i18n.t('errors.signInFailed'));
+});
+
 test('sign-in catches rejected runtime calls without leaking the exception or retrying automatically', async () => {
   mockRuntime.signIn.mockRejectedValueOnce(new Error('private-credential-detail') as never);
   const view = render(<MobileSignIn />);

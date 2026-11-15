@@ -103,7 +103,8 @@
     "previewRetry": "Preview retry",
     "previewReview": "Preview review",
     "cancel": "Cancel",
-    "back": "Back"
+    "back": "Back",
+    "openSettings": "Open Settings"
   },
   "workspace": {
     "heading": "Workspace preview",
@@ -223,14 +224,14 @@
   },
   "workExecution": {
     "unlock": {
-      "title": "Unlock offline work",
-      "body": "Your device vault must be unlocked before local work is shown.",
+      "title": "Unlock Neryth",
+      "body": "Unlock to see the work saved on this device.",
       "action": "Unlock",
       "unlocking": "Unlocking",
       "revokedTitle": "Device access revoked",
       "revokedBody": "Connect and sign in again. Local data will not be silently erased.",
       "keyUnavailableTitle": "Evidence key unavailable",
-      "keyUnavailableBody": "Protected evidence cannot be opened. Recovery or quarantine is required.",
+      "keyUnavailableBody": "The work saved on this device cannot be opened right now. Close and reopen Neryth to try again. If it keeps happening, contact your administrator.",
       "biometricInvalidatedTitle": "Biometric unlock needs attention",
       "biometricInvalidatedBody": "Your offline work is still protected. Sign in with your password again to restore access or set up biometrics again.",
       "biometricRetryTitle": "Biometric unlock was not completed",
@@ -328,7 +329,7 @@
       "delta": "Change since last: {{value}}"
     },
     "time": {
-      "capture": "Add active work time to the time ledger"
+      "capture": "Add my working time to this job"
     },
     "comment": {
       "label": "Optional field comment",
@@ -349,13 +350,13 @@
         "RETRYABLE": "Retry",
         "CONFLICT": "Conflict",
         "REJECTED": "Rejected",
-        "QUARANTINED": "Quarantined",
+        "QUARANTINED": "Needs attention",
         "RECOVERED": "Recovered"
       },
       "retryAt": "Retry after {{time}}",
       "receiptAt": "Recorded {{time}}",
       "outcomes": {
-        "REQUEUED": "Requeued",
+        "REQUEUED": "Will retry",
         "DEFERRED": "Deferred",
         "CORRECTION_REQUIRED": "Correction ready to edit",
         "OMITTED": "Omitted"
@@ -367,20 +368,20 @@
         "description": "Saved only in this encrypted device vault."
       },
       "PENDING_EVIDENCE": {
-        "label": "Evidence upload pending",
-        "description": "Saved on this device; evidence must upload before a server operation can be queued."
+        "label": "Uploading evidence",
+        "description": "Saved on this device. Your evidence is still uploading."
       },
       "QUEUED": {
         "label": "Waiting to send",
-        "description": "Durably saved on this device; the server has not received it."
+        "description": "Saved on this device. It will be sent when you are online."
       },
       "SYNCING": {
         "label": "Sending",
         "description": "Transfer is in progress. This does not mean the change was applied."
       },
       "ACCEPTED": {
-        "label": "Server is processing",
-        "description": "The server durably accepted the operation and is still processing it."
+        "label": "Sent, processing",
+        "description": "The server received your work and is processing it."
       },
       "APPLIED": {
         "label": "Saved to server",
@@ -399,8 +400,8 @@
         "description": "The server rejected this operation. Local evidence remains protected."
       },
       "QUARANTINED": {
-        "label": "Quarantined",
-        "description": "Sync stopped because integrity or authorization needs attention."
+        "label": "Needs attention",
+        "description": "This item could not be sent. Open it to see what to do."
       }
     },
     "preview": {
@@ -456,6 +457,7 @@
       "showPassword": "Show password",
       "hidePassword": "Hide password",
       "connectionFailed": "Cannot connect. Check your internet connection and try again.",
+      "rateLimited": "Too many attempts. Wait a few minutes and try again.",
       "tagline": "Maintenance work in your hand, even offline.",
       "forgotPassword": "Forgot password?",
       "organisationAccount": "Your organisation provides your account.",
@@ -464,10 +466,10 @@
     },
     "assignedWorkUnavailable": {
       "title": "Assigned work unavailable",
-      "description": "The server did not provide an executable assigned-work projection. No sample work was substituted."
+      "description": "Your assigned work could not be loaded. Try again."
     },
     "authorizationBlocked": {
-      "title": "Authorization refresh required",
+      "title": "Sign in again to continue",
       "description": "Work is locked because device, facility, or authorization access changed. Reconnect and sign in again."
     },
     "offlineCachedWork": "Offline — showing authorized work cached in this device vault."
@@ -565,10 +567,24 @@
       "reviewCommentPlaceholder": "Required when requesting a correction",
       "approve": "Approve field completion",
       "requestCorrection": "Request correction",
-      "approvalUnavailable": "Approval and correction commands are unavailable in this mobile release. Use the web workspace; no change was sent.",
+      "approvalUnavailable": "Approvals are not available in the app right now. Use the web workspace. Nothing was changed.",
       "commandFailed": "The work-order command was not applied. Refresh before retrying.",
       "operationsTitle": "Field operations",
-      "operationalSummary": "{{approvals}} approvals · {{sync}} sync items need attention · {{stock}} out of stock",
+      "operationalSummary": "{{approvals}} · {{sync}} · {{stock}} out of stock",
+      "approvalsCount": "{{count}} approvals",
+      "approvalsCount_zero": "{{count}} approvals",
+      "approvalsCount_one": "{{count}} approval",
+      "approvalsCount_two": "{{count}} approvals",
+      "approvalsCount_few": "{{count}} approvals",
+      "approvalsCount_many": "{{count}} approvals",
+      "approvalsCount_other": "{{count}} approvals",
+      "syncAttentionCount": "{{count}} sync items need attention",
+      "syncAttentionCount_zero": "{{count}} sync items need attention",
+      "syncAttentionCount_one": "{{count}} sync item needs attention",
+      "syncAttentionCount_two": "{{count}} sync items need attention",
+      "syncAttentionCount_few": "{{count}} sync items need attention",
+      "syncAttentionCount_many": "{{count}} sync items need attention",
+      "syncAttentionCount_other": "{{count}} sync items need attention",
       "segments": {
         "assigned": "Assigned",
         "facility": "Facility",
@@ -595,7 +611,7 @@
       "allowCamera": "Allow camera",
       "qrCameraLabel": "QR scanner camera",
       "qrInstructions": "Place an authorized Neryth QR code inside the frame.",
-      "authorizingQr": "Authorizing QR against the active facility",
+      "authorizingQr": "Checking the QR code…",
       "qrRejected": "This QR code is invalid or is not authorized for the active facility.",
       "systemValue": "System: {{system}}",
       "partNumberValue": "Part number: {{number}}",
@@ -636,6 +652,7 @@
       "lowStorageDescription": "Free device storage before capturing or syncing more evidence. Existing local work remains on this device; do not delete app data.",
       "actionFailed": "The action could not be completed. No local data was silently removed.",
       "deliveryTitle": "Notifications and realtime",
+      "securityRowSubtitle": "Biometrics, notifications and live updates",
       "deliveryDescription": "Push: {{push}} · Realtime: {{realtime}}",
       "enablePush": "Enable operational notifications",
       "pushEnabled": "Operational notifications enabled",
@@ -649,7 +666,7 @@
       "currentPassword": "Current password",
       "deletionReason": "Reason (optional)",
       "confirmDeletion": "Confirm deletion request",
-      "deletionAccepted": "Your deletion request was securely accepted. Follow the limited privacy status flow for updates.",
+      "deletionAccepted": "Your deletion request was received. You can follow its status here.",
       "deletionFailed": "The deletion request was not accepted. No local data was silently removed.",
       "signOut": "Sign out",
       "biometric": {
@@ -759,14 +776,14 @@
       "facility": "Active facility"
     },
     "subscription": {
-      "activeTitle": "Full access snapshot",
-      "activeDescription": "This account snapshot recorded full operational access at the verification time shown below.",
+      "activeTitle": "Account access",
+      "activeDescription": "Your account has full access. Last checked at the time below.",
       "trialTitle": "Trial access snapshot",
       "trialDescription": "These trial dates were recorded in the account snapshot verified at the time shown below.",
       "trialStarted": "Trial started: {{date}}",
       "trialEnds": "Trial ends: {{date}}",
-      "readOnlyTitle": "Read-only access snapshot",
-      "readOnlyDescription": "This account snapshot recorded read-only access at the verification time shown below.",
+      "readOnlyTitle": "Read-only access",
+      "readOnlyDescription": "Your account has read-only access. Last checked at the time below.",
       "readOnlyEnds": "Read-only access ends: {{date}}"
     },
     "settings": {

@@ -103,7 +103,8 @@
     "previewRetry": "Yeniden denemeyi önizle",
     "previewReview": "İncelemeyi önizle",
     "cancel": "İptal",
-    "back": "Geri"
+    "back": "Geri",
+    "openSettings": "Ayarları aç"
   },
   "workspace": {
     "heading": "Çalışma alanı önizlemesi",
@@ -223,14 +224,14 @@
   },
   "workExecution": {
     "unlock": {
-      "title": "Çevrimdışı işleri aç",
-      "body": "Yerel işler gösterilmeden önce cihaz kasası açılmalıdır.",
+      "title": "Neryth kilidini aç",
+      "body": "Bu cihazda kayıtlı işleri görmek için kilidi aç.",
       "action": "Kilidi aç",
       "unlocking": "Kilit açılıyor",
       "revokedTitle": "Cihaz erişimi iptal edildi",
       "revokedBody": "Bağlanıp yeniden giriş yap. Yerel veriler sessizce silinmez.",
       "keyUnavailableTitle": "Kanıt anahtarı kullanılamıyor",
-      "keyUnavailableBody": "Korumalı kanıt açılamıyor. Kurtarma veya karantina işlemi gerekli.",
+      "keyUnavailableBody": "Bu cihazda kayıtlı işler şu anda açılamıyor. Neryth’i kapatıp yeniden açarak tekrar dene. Sorun sürerse yöneticinle iletişime geç.",
       "biometricInvalidatedTitle": "Biyometrik kilidin doğrulanması gerekiyor",
       "biometricInvalidatedBody": "Çevrimdışı çalışmaların hâlâ koruma altında. Erişimi geri yüklemek veya biyometriyi yeniden kurmak için parolanla tekrar giriş yap.",
       "biometricRetryTitle": "Biyometrik kilit açılamadı",
@@ -328,7 +329,7 @@
       "delta": "Son kayıttan fark: {{value}}"
     },
     "time": {
-      "capture": "Etkin çalışma süresini süre kaydına ekle"
+      "capture": "Çalışma süremi bu işe ekle"
     },
     "comment": {
       "label": "İsteğe bağlı saha yorumu",
@@ -349,13 +350,13 @@
         "RETRYABLE": "Yeniden denenecek",
         "CONFLICT": "Çakışma",
         "REJECTED": "Reddedildi",
-        "QUARANTINED": "Karantinada",
+        "QUARANTINED": "Dikkat gerekiyor",
         "RECOVERED": "Kurtarıldı"
       },
       "retryAt": "{{time}} sonrasında yeniden denenecek",
       "receiptAt": "{{time}} tarihinde kaydedildi",
       "outcomes": {
-        "REQUEUED": "Yeniden sıraya alındı",
+        "REQUEUED": "Yeniden denenecek",
         "DEFERRED": "Ertelendi",
         "CORRECTION_REQUIRED": "Düzeltme düzenlemeye hazır",
         "OMITTED": "Atlandı"
@@ -367,20 +368,20 @@
         "description": "Yalnızca bu cihazın şifreli kasasına kaydedildi."
       },
       "PENDING_EVIDENCE": {
-        "label": "Kanıt aktarımı bekleniyor",
-        "description": "Bu cihaza kaydedildi; sunucu işlemi sıraya alınmadan önce kanıt yüklenmeli."
+        "label": "Kanıt yükleniyor",
+        "description": "Bu cihaza kaydedildi. Kanıt hâlâ yükleniyor."
       },
       "QUEUED": {
         "label": "Gönderilmeyi bekliyor",
-        "description": "Bu cihaza kalıcı kaydedildi; sunucu henüz teslim almadı."
+        "description": "Bu cihaza kaydedildi. Çevrimiçi olduğunda gönderilecek."
       },
       "SYNCING": {
         "label": "Gönderiliyor",
         "description": "Aktarım sürüyor. Bu, değişikliğin uygulandığı anlamına gelmez."
       },
       "ACCEPTED": {
-        "label": "Sunucu işliyor",
-        "description": "Sunucu işlemi kalıcı olarak kabul etti ve hâlâ işliyor."
+        "label": "Gönderildi, işleniyor",
+        "description": "Sunucu işini aldı ve işliyor."
       },
       "APPLIED": {
         "label": "Sunucuya kaydedildi",
@@ -399,8 +400,8 @@
         "description": "Sunucu işlemi reddetti. Yerel kanıt korunmaya devam ediyor."
       },
       "QUARANTINED": {
-        "label": "Karantinada",
-        "description": "Bütünlük veya yetki incelemesi gerektiği için eşitleme durdu."
+        "label": "Dikkat gerekiyor",
+        "description": "Bu kayıt gönderilemedi. Ne yapılacağını görmek için aç."
       }
     },
     "preview": {
@@ -456,6 +457,7 @@
       "showPassword": "Şifreyi göster",
       "hidePassword": "Şifreyi gizle",
       "connectionFailed": "Bağlantı kurulamadı. İnternet bağlantını kontrol edip yeniden dene.",
+      "rateLimited": "Çok fazla deneme yapıldı. Birkaç dakika bekleyip tekrar deneyin.",
       "tagline": "Bakım işlerin elinin altında, çevrimdışıyken bile.",
       "forgotPassword": "Parolanı unuttun mu?",
       "organisationAccount": "Hesabını kurumun sağlar.",
@@ -464,10 +466,10 @@
     },
     "assignedWorkUnavailable": {
       "title": "Atanmış iş kullanılamıyor",
-      "description": "Sunucu yürütülebilir bir atanmış iş görünümü sağlamadı. Yerine örnek iş gösterilmedi."
+      "description": "Atanan işlerin yüklenemedi. Yeniden dene."
     },
     "authorizationBlocked": {
-      "title": "Yetki yenilemesi gerekiyor",
+      "title": "Devam etmek için yeniden oturum aç",
       "description": "Cihaz, tesis veya yetki erişimi değiştiği için işler kilitlendi. Bağlanıp yeniden giriş yap."
     },
     "offlineCachedWork": "Çevrimdışı — bu cihaz kasasında önbelleğe alınmış yetkili işler gösteriliyor."
@@ -565,10 +567,24 @@
       "reviewCommentPlaceholder": "Düzeltme isterken zorunludur",
       "approve": "Saha tamamlamasını onayla",
       "requestCorrection": "Düzeltme iste",
-      "approvalUnavailable": "Onay ve düzeltme komutları bu mobil sürümde kullanılamıyor. Web çalışma alanını kullan; sunucuya değişiklik gönderilmedi.",
+      "approvalUnavailable": "Onaylar şu anda uygulamada kullanılamıyor. Web çalışma alanını kullan. Hiçbir değişiklik yapılmadı.",
       "commandFailed": "İş emri komutu uygulanmadı. Yeniden denemeden önce görünümü yenile.",
       "operationsTitle": "Saha operasyonları",
-      "operationalSummary": "{{approvals}} onay · {{sync}} eşitleme kaydı işlem bekliyor · {{stock}} stokta yok",
+      "operationalSummary": "{{approvals}} · {{sync}} · {{stock}} stokta yok",
+      "approvalsCount": "{{count}} onay",
+      "approvalsCount_zero": "{{count}} onay",
+      "approvalsCount_one": "{{count}} onay",
+      "approvalsCount_two": "{{count}} onay",
+      "approvalsCount_few": "{{count}} onay",
+      "approvalsCount_many": "{{count}} onay",
+      "approvalsCount_other": "{{count}} onay",
+      "syncAttentionCount": "{{count}} eşitleme kaydı işlem bekliyor",
+      "syncAttentionCount_zero": "{{count}} eşitleme kaydı işlem bekliyor",
+      "syncAttentionCount_one": "{{count}} eşitleme kaydı işlem bekliyor",
+      "syncAttentionCount_two": "{{count}} eşitleme kaydı işlem bekliyor",
+      "syncAttentionCount_few": "{{count}} eşitleme kaydı işlem bekliyor",
+      "syncAttentionCount_many": "{{count}} eşitleme kaydı işlem bekliyor",
+      "syncAttentionCount_other": "{{count}} eşitleme kaydı işlem bekliyor",
       "segments": {
         "assigned": "Atanan",
         "facility": "Tesis",
@@ -595,7 +611,7 @@
       "allowCamera": "Kameraya izin ver",
       "qrCameraLabel": "QR tarayıcı kamerası",
       "qrInstructions": "Yetkili bir Neryth QR kodunu çerçevenin içine getir.",
-      "authorizingQr": "QR etkin tesise göre yetkilendiriliyor",
+      "authorizingQr": "QR kod kontrol ediliyor…",
       "qrRejected": "Bu QR kodu geçersiz veya etkin tesis için yetkili değil.",
       "systemValue": "Sistem: {{system}}",
       "partNumberValue": "Parça numarası: {{number}}",
@@ -636,6 +652,7 @@
       "lowStorageDescription": "Daha fazla kanıt çekmeden veya eşitlemeden önce cihazda yer aç. Mevcut yerel işler bu cihazda kalır; uygulama verilerini silme.",
       "actionFailed": "İşlem tamamlanamadı. Hiçbir yerel veri sessizce kaldırılmadı.",
       "deliveryTitle": "Bildirimler ve gerçek zamanlı bağlantı",
+      "securityRowSubtitle": "Biyometri, bildirimler ve canlı güncellemeler",
       "deliveryDescription": "Push: {{push}} · Gerçek zamanlı: {{realtime}}",
       "enablePush": "Operasyon bildirimlerini aç",
       "pushEnabled": "Operasyon bildirimleri açık",
@@ -649,7 +666,7 @@
       "currentPassword": "Mevcut parola",
       "deletionReason": "Neden (isteğe bağlı)",
       "confirmDeletion": "Silme talebini onayla",
-      "deletionAccepted": "Silme talebiniz güvenli biçimde alındı. Güncellemeler için sınırlı gizlilik durumu akışını izleyin.",
+      "deletionAccepted": "Silme talebin alındı. Durumunu buradan takip edebilirsin.",
       "deletionFailed": "Silme talebi kabul edilmedi. Hiçbir yerel veri sessizce kaldırılmadı.",
       "signOut": "Çıkış yap",
       "biometric": {
@@ -759,14 +776,14 @@
       "facility": "Etkin tesis"
     },
     "subscription": {
-      "activeTitle": "Tam erişim özeti",
-      "activeDescription": "Bu hesap özeti, aşağıda gösterilen doğrulama zamanında tam operasyonel erişim kaydetmiştir.",
+      "activeTitle": "Hesap erişimi",
+      "activeDescription": "Hesabında tam erişim var. Son kontrol aşağıdaki zamanda yapıldı.",
       "trialTitle": "Deneme erişimi özeti",
       "trialDescription": "Bu deneme tarihleri, aşağıda gösterilen zamanda doğrulanmış hesap özetine kaydedilmiştir.",
       "trialStarted": "Deneme başlangıcı: {{date}}",
       "trialEnds": "Deneme bitişi: {{date}}",
-      "readOnlyTitle": "Salt okunur erişim özeti",
-      "readOnlyDescription": "Bu hesap özeti, aşağıda gösterilen doğrulama zamanında salt okunur erişim kaydetmiştir.",
+      "readOnlyTitle": "Salt okunur erişim",
+      "readOnlyDescription": "Hesabında salt okunur erişim var. Son kontrol aşağıdaki zamanda yapıldı.",
       "readOnlyEnds": "Salt okunur erişim bitişi: {{date}}"
     },
     "settings": {

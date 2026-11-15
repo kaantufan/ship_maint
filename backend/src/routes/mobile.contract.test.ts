@@ -4,7 +4,7 @@ import path from 'path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { UserRole } from '@prisma/client';
 import { MobilePushRegistrationSchema } from '@neryth/shared/mobile';
-import router, { createMobilePublicLimiter, requestedMobileContractVersion } from './mobile';
+import router, { createMobilePublicLimiter, mobileLoginLimiter, mobileLoginLimiterPolicy, requestedMobileContractVersion } from './mobile';
 import { MOBILE_CHALLENGE_TOKEN_MAX_LENGTH } from '../services/mobileTokenService';
 import { mobileAuthorizationService } from '../services/mobileAuthorizationService';
 import { mobileSyncService } from '../services/mobileSyncService';
@@ -1660,5 +1660,27 @@ describe('mobile route contract', () => {
                 },
             });
         }
+    });
+
+    it('counts only failed mobile logins so shared egress IPs are not locked out by successful sign-ins', async () => {
+        const app = express();
+        app.set('trust proxy', 1);
+        // 401 on a wrong password, 200 otherwise, mirroring the login route's status codes.
+        app.post('/login', mobileLoginLimiter, (req, res) => {
+            res.status(req.header('x-test-outcome') === 'fail' ? 401 : 200).json({});
+        });
+        const server = app.listen(0);
+        servers.push(server);
+        await new Promise<void>((resolve) => server.once('listening', resolve));
+        const address = server.address();
+        if (!address || typeof address === 'string') throw new Error('test server failed');
+        const url = `http://127.0.0.1:${address.port}/login`;
+        const post = (outcome: 'ok' | 'fail') => fetch(url, { method: 'POST', headers: { 'x-test-outcome': outcome } });
+        const { loginMax } = mobileLoginLimiterPolicy;
+
+        for (let attempt = 0; attempt < loginMax * 3; attempt += 1) expect((await post('ok')).status).toBe(200);
+        for (let attempt = 0; attempt < loginMax; attempt += 1) expect((await post('fail')).status).toBe(401);
+        expect((await post('fail')).status).toBe(429);
+        expect((await post('ok')).status).toBe(429);
     });
 });

@@ -117,7 +117,7 @@ export function MorePanel() {
         <ListRow
           icon="shield-checkmark-outline"
           onPress={() => router.push('/(tabs)/more/security')}
-          subtitle={t('field.more.deliveryTitle')}
+          subtitle={t('field.more.securityRowSubtitle')}
           testID="account-row-security"
           title={t('field.more.biometric.title')}
           trailing={securityNeedsAction ? <StatusLabel label={t('states.needsAction.label')} tone="warning" /> : undefined}

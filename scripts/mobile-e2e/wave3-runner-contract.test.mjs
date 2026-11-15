@@ -563,7 +563,7 @@ test('multipart relaunch retries only the typed evidence state at most twice bef
   assert.match(online, /id: "tab-label-more\|secure-unlock-evidence-retry"/);
   assert.equal((repeat.match(/times: 2/g) ?? []).length, 1);
   assert.match(repeat, /while:\n {6}visible:\n {8}id: secure-unlock-evidence-retry/);
-  assert.ok(repeat.includes('assertVisible:\n          text: "^(Evidence upload pending|Kanıt aktarımı bekleniyor)$"\n          above:\n            id: secure-unlock-evidence-retry'));
+  assert.ok(repeat.includes('assertVisible:\n          text: "^(Uploading evidence|Kanıt yükleniyor)$"\n          above:\n            id: secure-unlock-evidence-retry'));
   assert.match(repeat, /assertVisible:\n {10}id: secure-unlock-action\n {10}text: "\^\(Retry\|Yeniden dene\)\$"\n {10}enabled: true/);
   assert.equal((repeat.match(/- tapOn:/g) ?? []).length, 1);
   assert.match(repeat, /label: "Retry typed pending evidence"/);

@@ -164,10 +164,10 @@ function requiredAttachmentProtocolVersion(req: Request): number {
     return version;
 }
 
-export function createMobilePublicLimiter(max: number, name = 'mobile-public') {
+export function createMobilePublicLimiter(max: number, name = 'mobile-public', skipSuccessfulRequests = false) {
     return rateLimit({
         windowMs: 15 * 60 * 1_000, max, standardHeaders: true, legacyHeaders: false, validate: false,
-        store: createRateLimitStore(name),
+        store: createRateLimitStore(name), skipSuccessfulRequests,
         handler: (_req, res) => res.status(429).json(mobileErrorBody('MOBILE_AUTH_RATE_LIMITED', 'Mobile authentication is temporarily unavailable')),
     });
 }
@@ -175,7 +175,7 @@ export function createMobilePublicLimiter(max: number, name = 'mobile-public') {
 export const mobileWorkspaceLimiter = createMobilePublicLimiter(20, 'mobile-workspace');
 export const mobileChallengeLimiter = createMobilePublicLimiter(20, 'mobile-challenge');
 export const mobileLoginLimiterPolicy = resolveMobileAuthLimiterPolicy(createDisposableMobileE2eAttestation());
-export const mobileLoginLimiter = createMobilePublicLimiter(mobileLoginLimiterPolicy.loginMax, 'mobile-login');
+export const mobileLoginLimiter = createMobilePublicLimiter(mobileLoginLimiterPolicy.loginMax, 'mobile-login', true);
 export const mobileRefreshLimiter = createMobilePublicLimiter(20, 'mobile-refresh');
 
 function route(handler: (req: Request, res: Response) => Promise<void>) {
