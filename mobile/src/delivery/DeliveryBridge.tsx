@@ -9,6 +9,7 @@ import { useMobileRuntime } from '@/runtime/context';
 import { fieldAuthorizationFingerprint } from '@/field/projectionCache';
 import { fieldProjectionScope } from '@/runtime/fieldOperations';
 import { useDeliveryStore } from '@/store/deliveryStore';
+import { useNavigationStore } from '@/store/navigationStore';
 import { DeliveryNotice } from '@/components/DeliveryNotice';
 import { parseDevelopmentE2ePushControl } from '@/e2e/developmentE2e';
 import {
@@ -17,6 +18,7 @@ import {
   dispatchDirectPushPayload,
   registerDirectPushIfAlreadyGranted,
 } from './notifications';
+import { createLiveRefreshScheduler } from './liveRefresh';
 import { MobileRealtimeClient } from './realtime';
 import {
   navigationTargetFromPush,
@@ -42,6 +44,7 @@ export function DeliveryBridge() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const realtime = useRef<MobileRealtimeClient | null>(null);
+  const liveRefresh = useRef<ReturnType<typeof createLiveRefreshScheduler> | null>(null);
   const handledEvents = useRef(new Set<string>());
   const pendingNativeLink = useRef<PendingNativeLink | null>(null);
   const navigationEpoch = useRef(0);
@@ -82,6 +85,30 @@ export function DeliveryBridge() {
     && deliveryContext.killSwitches?.fieldOperationsDisabled === false
     && deliveryContext.killSwitches?.pushRegistrationDisabled === false
     && deliveryContext.killSwitches?.pushDeliveryDisabled === false;
+
+  // A record change (realtime or foreground push) re-runs the sync flight so web-assigned work appears without
+  // a pull. The flight fences write authority and briefly turns the runner read-only (a mid-edit write would be
+  // rejected), so it waits while a work item is open and runs once when it closes.
+  useEffect(() => {
+    const scheduler = createLiveRefreshScheduler({
+      canRun: () => !useNavigationStore.getState().workOpen,
+      run: async () => {
+        // resumeOnline joins a running flight, which may predate the change: follow it with a fresh one.
+        const joinsRunningFlight = runtime.getSnapshot().onlineSyncState === 'RUNNING';
+        await runtime.resumeOnline();
+        if (joinsRunningFlight) await runtime.resumeOnline();
+      },
+    });
+    liveRefresh.current = scheduler;
+    const unsubscribe = useNavigationStore.subscribe((state, previous) => {
+      if (previous.workOpen && !state.workOpen) scheduler.recheck();
+    });
+    return () => {
+      unsubscribe();
+      scheduler.dispose();
+      if (liveRefresh.current === scheduler) liveRefresh.current = null;
+    };
+  }, [runtime]);
 
   useLayoutEffect(() => runtime.registerQueryScopeCleaner(async () => {
     navigationEpoch.current += 1;
@@ -275,6 +302,8 @@ export function DeliveryBridge() {
       || current.killSwitches?.fieldOperationsDisabled !== false) {
       return;
     }
+    // Offline or backgrounded, the reconnect or resume flight covers it (resumeOnline would no-op anyway).
+    if (runtime.getSnapshot().online) liveRefresh.current?.request();
     const target = navigationTargetFromPush(payload);
     if (fromPush && target) {
       // Reserve arrival order before invalidation so a later link cannot be overwritten.

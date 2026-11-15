@@ -9,6 +9,7 @@ import { DeliveryBridge } from '@/delivery/DeliveryBridge';
 import type { MobileRuntimeSnapshot } from '@/runtime/composition';
 import i18n from '@/i18n';
 import { useDeliveryStore } from '@/store/deliveryStore';
+import { useNavigationStore } from '@/store/navigationStore';
 
 const mockRouter = { push: jest.fn(), replace: jest.fn() };
 let mockNotificationReceived: ((notification: any) => void | Promise<void>) | null = null;
@@ -1863,4 +1864,76 @@ test('a push-only kill-switch change does not retire an authorized ordinary link
   await act(async () => finish());
   expect(mockRouter.push).toHaveBeenCalledWith('/(tabs)/inbox');
   expect(mockRouter.push).toHaveBeenCalledTimes(1);
+});
+
+describe('live work refresh on a record-change event', () => {
+  const eventId = (index: number) => `10000000-0000-4000-8000-${String(index + 100).padStart(12, '0')}`;
+  const receive = (index: number) => act(async () => { await mockNotificationReceived!(directRecordPush(eventId(index))); });
+  const advance = (ms: number) => act(async () => { jest.advanceTimersByTime(ms); });
+
+  beforeEach(() => { jest.useFakeTimers(); });
+  afterEach(() => {
+    useNavigationStore.getState().setWorkOpen(false);
+    jest.useRealTimers();
+  });
+
+  test('ten events cause one resumeOnline after the debounce', async () => {
+    mockSnapshot = requesterSnapshot();
+    renderWithQuery(<DeliveryBridge />);
+    expect(mockNotificationReceived).not.toBeNull();
+    for (let index = 0; index < 10; index += 1) await receive(index);
+    expect(mockRuntime.resumeOnline).not.toHaveBeenCalled();
+    await advance(2_000);
+    expect(mockRuntime.resumeOnline).toHaveBeenCalledTimes(1);
+    await advance(30_000);
+    expect(mockRuntime.resumeOnline).toHaveBeenCalledTimes(1);
+  });
+
+  test('an event during a flight leads to exactly one follow-up flight', async () => {
+    mockSnapshot = requesterSnapshot();
+    let finish!: () => void;
+    mockRuntime.resumeOnline.mockImplementationOnce(() => new Promise<undefined>((resolve) => { finish = () => resolve(undefined); }));
+    renderWithQuery(<DeliveryBridge />);
+    await receive(0);
+    await advance(2_000);
+    expect(mockRuntime.resumeOnline).toHaveBeenCalledTimes(1);
+    await receive(1);
+    await receive(2);
+    await advance(10_000);
+    expect(mockRuntime.resumeOnline).toHaveBeenCalledTimes(1);
+    await act(async () => finish());
+    await advance(2_000);
+    expect(mockRuntime.resumeOnline).toHaveBeenCalledTimes(2);
+    await advance(30_000);
+    expect(mockRuntime.resumeOnline).toHaveBeenCalledTimes(2);
+  });
+
+  test('an event while another flight is running waits for it and then starts a fresh one', async () => {
+    mockSnapshot = requesterSnapshot({ onlineSyncState: 'RUNNING' });
+    renderWithQuery(<DeliveryBridge />);
+    await receive(0);
+    await advance(2_000);
+    // The first call only joins the running flight, which may predate the change; the second is fresh.
+    expect(mockRuntime.resumeOnline).toHaveBeenCalledTimes(2);
+  });
+
+  test('an open work item defers the refresh until it closes', async () => {
+    mockSnapshot = requesterSnapshot();
+    useNavigationStore.getState().setWorkOpen(true);
+    renderWithQuery(<DeliveryBridge />);
+    await receive(0);
+    await advance(10_000);
+    expect(mockRuntime.resumeOnline).not.toHaveBeenCalled();
+    act(() => useNavigationStore.getState().setWorkOpen(false));
+    await advance(2_000);
+    expect(mockRuntime.resumeOnline).toHaveBeenCalledTimes(1);
+  });
+
+  test('events while offline never start a flight', async () => {
+    mockSnapshot = requesterSnapshot({ online: false });
+    renderWithQuery(<DeliveryBridge />);
+    await receive(0);
+    await advance(10_000);
+    expect(mockRuntime.resumeOnline).not.toHaveBeenCalled();
+  });
 });
