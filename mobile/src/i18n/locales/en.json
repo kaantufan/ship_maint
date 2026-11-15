@@ -613,6 +613,7 @@
       "qrInstructions": "Place an authorized Neryth QR code inside the frame.",
       "authorizingQr": "Checking the QR code…",
       "qrRejected": "This QR code is invalid or is not authorized for the active facility.",
+      "qrNotAsset": "This label is for a facility or system. Scan an asset label here.",
       "systemValue": "System: {{system}}",
       "partNumberValue": "Part number: {{number}}",
       "meterValue": "Meter: {{value}}",

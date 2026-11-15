@@ -85,9 +85,11 @@ export function AssetsBoard({ onOpen, selectedId = null }: { onOpen?: (assetId: 
   const qr = useMutation({
     mutationFn: (value: string) => runtime.field.authorizeQr(value),
     onSuccess: (result) => {
-      setScannerOpen(false);
       setScanLocked(false);
-      if (result.target === 'ASSET') openAsset(result.recordId);
+      // A facility or system label is authorized but is not an asset: stay in the scanner and say so.
+      if (result.target !== 'ASSET') return;
+      setScannerOpen(false);
+      openAsset(result.recordId);
     },
     onError: () => setScanLocked(false),
   });
@@ -118,8 +120,8 @@ export function AssetsBoard({ onOpen, selectedId = null }: { onOpen?: (assetId: 
           onBarcodeScanned={onBarcodeScanned}
           style={[styles.camera, qrFrame]}
         />
-        <Text accessibilityLiveRegion="polite" style={[styles.body, { color: qr.isError ? palette.critical : palette.mutedText }]}>
-          {qr.isPending ? t('field.assets.authorizingQr') : qr.isError ? t('field.assets.qrRejected') : t('field.assets.qrInstructions')}
+        <Text accessibilityLiveRegion="polite" style={[styles.body, { color: qr.isError || (qr.data && qr.data.target !== 'ASSET') ? palette.critical : palette.mutedText }]}>
+          {qr.isPending ? t('field.assets.authorizingQr') : qr.isError ? t('field.assets.qrRejected') : qr.data && qr.data.target !== 'ASSET' ? t('field.assets.qrNotAsset') : t('field.assets.qrInstructions')}
         </Text>
         <Button operational variant="tertiary" label={t('actions.cancel')} onPress={() => { setScannerOpen(false); setScanLocked(false); }} testID="qr-cancel" />
       </View>
@@ -142,6 +144,8 @@ export function AssetsBoard({ onOpen, selectedId = null }: { onOpen?: (assetId: 
         <Button operational icon="search" iconOnly label={t('field.assets.search')} onPress={() => setSearch(input.trim())} testID="asset-search" />
         {snapshot.online ? <Button operational icon="qr-code-outline" iconOnly label={t('actions.openQr')} onPress={async () => {
           if (!permission?.granted) await requestPermission();
+          // A reopened scanner starts clean instead of repeating the last scan's message.
+          qr.reset();
           setScannerOpen(true);
         }} testID="contextual-qr-action" /> : null}
       </View>

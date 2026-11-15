@@ -613,6 +613,7 @@
       "qrInstructions": "Yetkili bir Neryth QR kodunu çerçevenin içine getir.",
       "authorizingQr": "QR kod kontrol ediliyor…",
       "qrRejected": "Bu QR kodu geçersiz veya etkin tesis için yetkili değil.",
+      "qrNotAsset": "Bu etiket bir tesise veya sisteme ait. Burada bir varlık etiketi okutun.",
       "systemValue": "Sistem: {{system}}",
       "partNumberValue": "Parça numarası: {{number}}",
       "meterValue": "Sayaç: {{value}}",
