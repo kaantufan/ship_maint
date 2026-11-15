@@ -309,6 +309,22 @@ describe('direct native push token registration', () => {
     expect(JSON.stringify(useDeliveryStore.getState())).not.toContain(token.data);
   });
 
+  test('accepts variable-length APNs tokens and rejects malformed hex', async () => {
+    if (Platform.OS !== 'ios') return;
+    mockGetPermissionsAsync.mockResolvedValue({ granted: true });
+    const long = pushRuntime();
+    mockGetDevicePushTokenAsync.mockResolvedValue({ type: 'ios', data: 'ab'.repeat(80) });
+    await registerDirectPushIfAlreadyGranted(long.runtime);
+    expect(long.registerPush).toHaveBeenCalledWith(expect.objectContaining({ token: 'ab'.repeat(80) }));
+
+    for (const data of ['ab'.repeat(31), 'a'.repeat(65), 'zz'.repeat(32)]) {
+      const rejected = pushRuntime();
+      mockGetDevicePushTokenAsync.mockResolvedValue({ type: 'ios', data });
+      await registerDirectPushIfAlreadyGranted(rejected.runtime);
+      expect(rejected.registerPush).not.toHaveBeenCalled();
+    }
+  });
+
   test('rejects foreign token formats and does not register after device revocation', async () => {
     const foreign = pushRuntime();
     mockGetPermissionsAsync.mockResolvedValue({ granted: true });

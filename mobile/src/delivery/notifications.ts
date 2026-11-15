@@ -50,7 +50,8 @@ function normalizeNativeToken(value: unknown, platform: MobilePushPlatform): str
     ? value.replace(/[<>\s]/g, '')
     : value.trim();
   const valid = platform === MobilePushPlatform.APNS
-    ? /^[a-fA-F0-9]{64}$/.test(token)
+    // APNs tokens are variable-length hex (Apple: do not hard-code the size); simulators issue 80-byte tokens.
+    ? /^(?:[a-fA-F0-9]{2}){32,100}$/.test(token)
     : token.length >= 32 && token.length <= 4_096 && /^[A-Za-z0-9_:.-]+$/.test(token);
   if (!valid) throw new MobileNotificationError('MOBILE_PUSH_TOKEN_INVALID');
   return token;

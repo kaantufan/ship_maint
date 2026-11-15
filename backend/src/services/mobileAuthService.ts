@@ -1062,7 +1062,8 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
             throw new MobileApiError(426, 'MOBILE_SCHEMA_UNSUPPORTED', 'Mobile schema version is unsupported');
         }
         if (registration.deviceId !== auth.device.id) throw new MobileApiError(404, 'MOBILE_DEVICE_NOT_FOUND', 'Mobile device not found');
-        if ((registration.platform === 'APNS' && !/^[a-fA-F0-9]{64}$/.test(registration.token))
+        // APNs tokens are variable-length hex (Apple: do not hard-code the size).
+        if ((registration.platform === 'APNS' && !/^(?:[a-fA-F0-9]{2}){32,100}$/.test(registration.token))
             || (registration.platform === 'FCM'
                 && (registration.token.length < 32 || !/^[A-Za-z0-9_:.-]+$/.test(registration.token)))) {
             throw new MobileApiError(400, 'MOBILE_PUSH_REGISTRATION_INVALID', 'Push registration is invalid');
