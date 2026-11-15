@@ -95,10 +95,9 @@ export function ProductionMyWork() {
   // for an offline target; that target must remain visibly stale/unavailable,
   // never an endless spinner or an inferred empty projection.
   const onlineReconciliation = snapshot.online && snapshot.onlineSyncState === 'RUNNING';
-  const projectionLoading = (snapshot.workItems.length === 0 || requester) && (
-    onlineReconciliation
-    && (assignedProjectionState === 'UNCONFIRMED' || assignedProjectionState === 'LOADING')
-  );
+  const projectionReconciling = onlineReconciliation
+    && (assignedProjectionState === 'UNCONFIRMED' || assignedProjectionState === 'LOADING');
+  const projectionLoading = (snapshot.workItems.length === 0 || requester) && projectionReconciling;
   const loading = snapshot.phase === 'STARTING'
     || snapshot.phase === 'UNLOCKING'
     || projectionLoading;
@@ -205,7 +204,9 @@ export function ProductionMyWork() {
   const retainedWorkStale = snapshot.workItems.length > 0 && (
     runtimeError
     || snapshot.phase === 'ASSIGNED_WORK_UNAVAILABLE'
-    || (snapshot.online && assignedProjectionState !== 'CURRENT')
+    // Every online flight starts the projection at LOADING, so the retained list is not stale while one runs
+    // (the Syncing chip shows that); a failed or cancelled flight leaves STALE/UNAVAILABLE and warns.
+    || (snapshot.online && assignedProjectionState !== 'CURRENT' && !projectionReconciling)
   );
   // Do not even hand a hidden/requester/blocked selection to the detail query.
   // The query has its own role/phase guard, but this boundary keeps a future
