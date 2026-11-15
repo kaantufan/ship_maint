@@ -8042,6 +8042,113 @@ describe('production mobile runtime cold start', () => {
     });
   });
 
+  describe('background -> unlock after an interrupted online flight', () => {
+    const freshSlot = '10000000-0000-4000-8000-000000000011';
+    const deadSlot = '10000000-0000-4000-8000-000000000001';
+    const pendingKey = 'neryth.pending-authority.v1';
+
+    async function boot(hold: { me: Promise<void> | null; bootstrap: Promise<void> | null }) {
+      const signingLegacy = await scopedSecretName('SIGNING_KEY', ids.companyId, ids.principalId);
+      const signingMarkerName = await scopedSecretName('PROVISIONING_MARKER', ids.companyId, ids.principalId);
+      const store = freshProcessSecretStore(new Map([
+        [ACTIVE_REFRESH_TOKEN_KEY, 'refresh-old'],
+        [`neryth.vault-slot.${freshSlot}`, '22'.repeat(32)],
+        [signingLegacy, '01'.repeat(32)],
+        ['neryth.active-vault-slot.v1', JSON.stringify({
+          version: 2, slot: freshSlot, slots: [freshSlot, deadSlot], offlineDeny: null,
+        })],
+        [signingMarkerName, 'neryth-signing-v1'],
+      ]));
+      const databases = new Map<string, RuntimeEvidenceDatabase>([
+        [`neryth-slot-${freshSlot}.db`, new RuntimeEvidenceDatabase()],
+      ]);
+      const databaseOpener = {
+        exists: jest.fn(async (name: string) => databases.has(name)),
+        open: jest.fn(async (name: string) => {
+          if (!databases.has(name)) databases.set(name, new RuntimeEvidenceDatabase());
+          return databases.get(name)!;
+        }),
+      };
+      let refreshes = 0;
+      const refresh = jest.fn(async () => {
+        refreshes += 1;
+        return {
+          accessToken: `access-${refreshes}`, refreshToken: `refresh-${refreshes}`, tokenType: 'Bearer' as const,
+          expiresInSeconds: 900, accountAccess: fullAccess, accountAccessRevision: ACCOUNT_REVISION_R1,
+        };
+      });
+      const fixture = dependencies({ secretStore: store.store, refresh });
+      fixture.dependencies.openVault.mockImplementation((input) => openOpaquePrincipalVault({ ...input, databaseOpener }));
+      let nonce = 0;
+      const runtime = new ProductionMobileRuntime({
+        ...fixture.dependencies,
+        logoutQuiescenceTimeoutMs: 1_000,
+        randomId: () => `20000000-0000-4000-8000-0000000001${String(++nonce).padStart(2, '0')}`,
+        createApi: () => ({
+          me: jest.fn(async () => { if (hold.me) await hold.me; return me as unknown as MobileMeV2Response; }),
+          bootstrap: jest.fn(async () => {
+            if (hold.bootstrap) await hold.bootstrap;
+            return bootstrap as unknown as MobileBootstrapV2Response;
+          }),
+          myWork: jest.fn(async (_facilityId: string, cursor: string | null) => ({
+            protocolVersion: 2, schemaVersion: 1, cursor, nextCursor: null, changes: [],
+          })),
+          logout: jest.fn(async () => undefined),
+        }) as never,
+      });
+      return { runtime, store, refresh };
+    }
+
+    async function interruptedFlight(heldStage: 'me' | 'bootstrap') {
+      const hold: { me: Promise<void> | null; bootstrap: Promise<void> | null } = { me: null, bootstrap: null };
+      const { runtime, store, refresh } = await boot(hold);
+      await runtime.start();
+      const vault = await runtime.unlock();
+      expect(runtime.getSnapshot().phase).toBe('READY');
+      let release!: () => void;
+      hold[heldStage] = new Promise<void>((resolve) => { release = resolve; });
+      const flight = runtime.resumeOnline();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const heldMarker = JSON.parse(store.state.get(pendingKey)!) as { kind: string; vaultSlot: string };
+      expect(heldMarker).toMatchObject({
+        kind: heldStage === 'me' ? 'VERIFYING_UNSCOPED' : 'SCOPED_CANDIDATE',
+        vaultSlot: freshSlot,
+      });
+      runtime.setForeground(false);
+      await runtime.lockVault(vault);
+      release();
+      hold[heldStage] = null;
+      await flight.catch(() => undefined);
+      runtime.setForeground(true);
+      expect(store.state.has(pendingKey)).toBe(true);
+      return { runtime, store, refresh };
+    }
+
+    it('E2: unlocks after HOME interrupted a flight that had only pre-armed its marker', async () => {
+      const { runtime, store } = await interruptedFlight('me');
+      const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+
+      const outcome = await runtime.unlock().then(() => 'UNLOCKED', (error: unknown) => String(error));
+
+      expect(consoleError.mock.calls.map((call) => call.slice(1))).toEqual([]);
+      expect(outcome).toBe('UNLOCKED');
+      expect(runtime.getSnapshot().phase).toBe('READY');
+      expect(store.state.has(pendingKey)).toBe(false);
+      consoleError.mockRestore();
+      await stopOnlineTestRuntime(runtime);
+    });
+
+    it('E4 (control): unlocks after HOME interrupted a flight whose marker was already scoped', async () => {
+      const { runtime, store } = await interruptedFlight('bootstrap');
+
+      await expect(runtime.unlock()).resolves.toBeDefined();
+
+      expect(runtime.getSnapshot().phase).toBe('READY');
+      expect(store.state.has(pendingKey)).toBe(false);
+      await stopOnlineTestRuntime(runtime);
+    });
+  });
+
   it('rebinds a prior-process unscoped marker from a retained candidate slot to the active slot', async () => {
     const markerSlot = '10000000-0000-4000-8000-000000000001';
     const activeSlot = '10000000-0000-4000-8000-000000000002';

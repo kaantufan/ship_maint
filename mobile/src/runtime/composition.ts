@@ -10508,9 +10508,12 @@ export class ProductionMobileRuntime {
       // result.  Unlock still has to open, configure, clear and claim that
       // exact candidate, but must not launch a second reconnect pipeline whose
       // assigned-work API can publish over (or invalidate) the candidate.
+      // Only a SCOPED owner has been verified by /me. An unscoped marker is a flight's
+      // pre-arm that background interrupted before /me; it must take the normal online path.
       let verifiedColdStartCandidate = pendingAuthorityMarker !== null
         && !this.authorityBootstrapRefreshRequired
         && this.pendingAuthoritativeAuthorityOwner?.origin === 'CREATED_THIS_RUNTIME'
+        && isPendingAuthoritativeAuthorityScopedMarker(this.pendingAuthoritativeAuthorityOwner.marker)
         && this.pendingAuthoritativeAuthorityOwner.runtimeOwner === this.pendingAuthoritativeAuthorityProcessOwner;
       if (pendingAuthorityMarker && !this.snapshot.online) {
         throw new Error('MOBILE_ONLINE_AUTHORITY_RECOVERY_REQUIRED');
