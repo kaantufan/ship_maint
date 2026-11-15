@@ -63,15 +63,18 @@ export function EvidenceSignature({
         onTouchMove={(event) => {
           if (busy || !currentPath.current) return;
           const { locationX, locationY } = event.nativeEvent;
-          currentPath.current += ` L ${locationX} ${locationY}`;
-          setPaths((existing) => [...existing.slice(0, -1), currentPath.current]);
+          // The updater runs at render time, which can be after touch end has cleared the ref: pass the value, not the ref.
+          const stroke = `${currentPath.current} L ${locationX} ${locationY}`;
+          currentPath.current = stroke;
+          setPaths((existing) => [...existing.slice(0, -1), stroke]);
         }}
         onTouchStart={(event) => {
           if (busy) return;
           onDrawingChange?.(true);
           const { locationX, locationY } = event.nativeEvent;
-          currentPath.current = `M ${locationX} ${locationY}`;
-          setPaths((existing) => [...existing, currentPath.current]);
+          const stroke = `M ${locationX} ${locationY}`;
+          currentPath.current = stroke;
+          setPaths((existing) => [...existing, stroke]);
         }}
         ref={captureTarget}
         style={[styles.pad, { backgroundColor: palette.surface, borderRadius: tokens.radius.card }]}
