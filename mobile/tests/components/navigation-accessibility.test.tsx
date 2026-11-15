@@ -87,6 +87,9 @@ test.each([
   expect(label).toHaveTextContent(expected);
   expect(label).toHaveProp('numberOfLines', 2);
   expect(label).not.toHaveProp('numberOfLines', 1);
+  // A single long word cannot wrap, so it shrinks to fit instead of ending in an ellipsis.
+  expect(label).toHaveProp('adjustsFontSizeToFit', true);
+  expect(label).toHaveProp('minimumFontScale', 0.75);
   expect(label).toHaveProp('maxFontSizeMultiplier', tokens.type.maximumScale);
   expect(label).toHaveStyle({ textAlign: 'center', writingDirection: 'auto', width: '100%' });
 });

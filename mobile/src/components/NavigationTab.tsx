@@ -77,7 +77,10 @@ export function LocalizedTabLabel({
   const { tokens } = useAppTheme();
   return (
     <Text
+      // A one-word label cannot wrap, so a narrow tab (iPhone app in an iPad window) shrinks it instead of ellipsizing.
+      adjustsFontSizeToFit
       maxFontSizeMultiplier={tokens.type.maximumScale}
+      minimumFontScale={0.75}
       numberOfLines={2}
       style={[tabStyles.tabLabel, { color }]}
       testID={testID}
