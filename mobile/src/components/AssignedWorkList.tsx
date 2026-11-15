@@ -2,7 +2,7 @@ import { I18nManager, StyleSheet, View } from 'react-native';
 import { AppText as Text } from './AppText';
 import { useTranslation } from 'react-i18next';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useEffect, useRef, useState, type ComponentProps } from 'react';
+import { useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
 import { useAppTheme } from '@/design/theme';
 import type { CachedAssignedWork, WorkExecutionDraft, WorkExecutionReceiptState } from '@/features/work-execution';
 import { formatLocalizedDateTime, INVALID_LOCALIZED_VALUE } from '@/presentation/localizedFormatters';
@@ -138,6 +138,14 @@ export function AssignedWorkList({
     const timer = setTimeout(() => setEntered(true), STAGGER_ROWS * STAGGER_MS + ENTRANCE_MS);
     return () => clearTimeout(timer);
   }, [hasRows]);
+  // Earliest due date first (overdue on top); no or unreadable date last. Array.sort is stable, so ties keep the incoming order.
+  const byDue = useMemo(() => {
+    const at = (work: CachedAssignedWork) => {
+      const time = work.dueDate ? Date.parse(work.dueDate) : Number.NaN;
+      return Number.isFinite(time) ? time : Number.POSITIVE_INFINITY;
+    };
+    return [...workItems].sort((a, b) => (at(a) === at(b) ? 0 : at(a) < at(b) ? -1 : 1));
+  }, [workItems]);
   if (loading) {
     return <Text accessibilityLiveRegion="polite" maxFontSizeMultiplier={tokens.type.maximumScale}
       style={[styles.body, { color: palette.mutedText }]} testID="assigned-work-list-loading">
@@ -158,7 +166,7 @@ export function AssignedWorkList({
     overdue: workItems.filter((work) => due.get(work.localId) === 'overdue').length,
   };
   const filter = requestedFilter !== null && counts[requestedFilter] > 0 ? requestedFilter : null;
-  const visible = filter === null ? workItems : workItems.filter((work) => due.get(work.localId) === filter);
+  const visible = filter === null ? byDue : byDue.filter((work) => due.get(work.localId) === filter);
   return (
     <View style={styles.stack} testID="assigned-work-list">
       <WorkSummaryTiles active={filter} counts={counts} onToggle={(key) => setFilter((current) => (current === key ? null : key))} />

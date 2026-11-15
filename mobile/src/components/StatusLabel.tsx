@@ -12,6 +12,8 @@ interface StatusLabelProps {
   label: string;
   tone: 'neutral' | 'active' | 'warning' | 'critical' | 'success';
   icon?: IconName;
+  // Spoken label when the visible one is shortened; defaults to `label`.
+  accessibilityLabel?: string;
   testID?: string;
 }
 
@@ -24,7 +26,7 @@ const TONE_ICONS: Record<StatusLabelProps['tone'], IconName> = {
 };
 
 // Status chip: tonal background plus a tone icon, so state never relies on colour alone.
-export function StatusLabel({ label, tone, icon, testID }: StatusLabelProps) {
+export function StatusLabel({ label, tone, icon, accessibilityLabel, testID }: StatusLabelProps) {
   const { palette, tokens } = useAppTheme();
   const { color, background } = {
     neutral: { color: palette.neutralText, background: palette.neutralBg },
@@ -37,7 +39,7 @@ export function StatusLabel({ label, tone, icon, testID }: StatusLabelProps) {
   return (
     // The chip eases between states (a retry becoming "Saved to server") instead of snapping.
     <StateTransition
-      accessibilityLabel={label}
+      accessibilityLabel={accessibilityLabel ?? label}
       accessibilityRole="text"
       stateKey={`${tone}:${label}`}
       style={[styles.container, { backgroundColor: background, borderRadius: tokens.radius.pill }]}
