@@ -7894,36 +7894,41 @@ describe('production mobile runtime cold start', () => {
       });
       const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
 
-      await runtime.start();
-      expect(runtime.getSnapshot().phase).toBe('LOCKED');
-      const unlocked = await runtime.unlock().then((vault) => vault, (error: unknown) => error);
+      try {
+        await runtime.start();
+        expect(runtime.getSnapshot().phase).toBe('LOCKED');
+        const unlocked = await runtime.unlock().then((vault) => vault, (error: unknown) => error);
 
-      expect(consoleError.mock.calls.map((call) => call.slice(1))).toEqual([]);
-      expect(unlocked).toMatchObject({ vaultId: freshSlot });
-      expect(runtime.getSnapshot().phase).toBe('READY');
-      expect(processStore.state.get(ACTIVE_REFRESH_TOKEN_KEY)).toBe('refresh-rotated');
-      expect(await loadActiveVaultSlot(processStore.store)).toMatchObject({ slot: freshSlot, offlineDeny: null });
-      // The dead slot's keys stay (a false-negative file check must not destroy a
-      // readable vault) and the device signing key was carried to the fresh slot.
-      expect(processStore.state.get(await slotFallbackAlias('fallback-vault', deadSlot))).toBe('11'.repeat(32));
-      expect(processStore.state.get(await slotFallbackAlias('fallback-signing', freshSlot, signingLegacy)))
-        .toBe('01'.repeat(32));
+        expect(consoleError.mock.calls.map((call) => call.slice(1))).toEqual([]);
+        expect(unlocked).toMatchObject({ vaultId: freshSlot });
+        expect(runtime.getSnapshot().phase).toBe('READY');
+        expect(processStore.state.get(ACTIVE_REFRESH_TOKEN_KEY)).toBe('refresh-rotated');
+        expect(await loadActiveVaultSlot(processStore.store)).toMatchObject({ slot: freshSlot, offlineDeny: null });
+        // The dead slot's keys stay (a false-negative file check must not destroy a
+        // readable vault) and the device signing key was carried to the fresh slot.
+        expect(processStore.state.get(await slotFallbackAlias('fallback-vault', deadSlot))).toBe('11'.repeat(32));
+        expect(processStore.state.get(await slotFallbackAlias('fallback-signing', freshSlot, signingLegacy)))
+          .toBe('01'.repeat(32));
 
-      // A second unlock after recovery opens the fresh slot first and never revisits the dead one.
-      await (unlocked as { lock(): Promise<void> }).lock();
-      await runtime.lockVault(unlocked as never);
-      databaseOpener.open.mockClear();
-      const openedSlots: string[] = [];
-      fixture.dependencies.openVault.mockImplementation((input) => {
-        openedSlots.push(input.slot);
-        return openOpaquePrincipalVault({ ...input, databaseOpener });
-      });
-      const again = await runtime.unlock().then((vault) => vault, (error: unknown) => error);
-      expect(openedSlots).toEqual([freshSlot]);
-      expect(again).toMatchObject({ vaultId: freshSlot });
-      expect(consoleError.mock.calls.map((call) => call.slice(1))).toEqual([]);
-      consoleError.mockRestore();
-      await (again as { lock(): Promise<void> }).lock();
+        // A second unlock after recovery opens the fresh slot first and never revisits the dead one.
+        await (unlocked as { lock(): Promise<void> }).lock();
+        await runtime.lockVault(unlocked as never);
+        databaseOpener.open.mockClear();
+        const openedSlots: string[] = [];
+        fixture.dependencies.openVault.mockImplementation((input) => {
+          openedSlots.push(input.slot);
+          return openOpaquePrincipalVault({ ...input, databaseOpener });
+        });
+        const again = await runtime.unlock().then((vault) => vault, (error: unknown) => error);
+        expect(openedSlots).toEqual([freshSlot]);
+        expect(again).toMatchObject({ vaultId: freshSlot });
+        expect(consoleError.mock.calls.map((call) => call.slice(1))).toEqual([]);
+        consoleError.mockRestore();
+        await (again as { lock(): Promise<void> }).lock();
+      } finally {
+        // The runtime owns a periodic sync timer once READY; stop it like the online tests do.
+        await stopOnlineTestRuntime(runtime);
+      }
     });
 
     it('does not widen to corruption: INTEGRITY_FAILED keeps the key and the slot', async () => {

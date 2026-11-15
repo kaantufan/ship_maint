@@ -549,7 +549,8 @@ test('native receipt assertions bind English and Turkish labels to their rendere
     }
   }
   const gate = read('mobile/src/components/SecureUnlockGate.tsx');
-  assert.match(gate, /evidenceRetry \? 'actions.retry'/);
+  assert.match(gate, /evidenceRetry \|\| keyRetry \? 'actions\.retry'/);
+  assert.match(gate, /const keyRetry = effectiveState === 'KEY_UNAVAILABLE' && initialState === 'LOCKED';/);
   assert.match(gate, /const titleKey = evidenceRetry\s*\? 'workExecution.receipts.PENDING_EVIDENCE.label'/);
   assert.match(renderedSources.syncCenter, /label=\{t\(`workExecution.receipts.\$\{item.state\}.label`\)\}/);
 });
