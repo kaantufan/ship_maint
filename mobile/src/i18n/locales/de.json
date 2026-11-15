@@ -18,7 +18,7 @@
     "work": "Arbeit",
     "approvals": "Freigaben",
     "assets": "Anlagen",
-    "notifications": "Benachrichtigungen",
+    "notifications": "Mitteilungen",
     "account": "Konto"
   },
   "accessibility": {
@@ -613,6 +613,7 @@
       "qrInstructions": "Autorisierten Neryth-QR-Code in den Rahmen halten.",
       "authorizingQr": "QR wird für den aktiven Standort autorisiert",
       "qrRejected": "QR ist ungültig oder für den aktiven Standort nicht autorisiert.",
+      "qrNotAsset": "Dieses Etikett gehört zu einem Standort oder System. Scannen Sie hier ein Anlagenetikett.",
       "systemValue": "System: {{system}}",
       "partNumberValue": "Teilenummer: {{number}}",
       "meterValue": "Zähler: {{value}}",

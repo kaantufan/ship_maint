@@ -277,9 +277,13 @@ export function DeliveryBridge() {
     return pending;
   }, [nativeLinkIdentity, runtime]);
 
-  const onPayload = useCallback(async (payload: MobilePushPayload, fromPush = false) => {
-    if (handledEvents.current.has(payload.eventId)) return;
-    handledEvents.current.add(payload.eventId);
+  // `tapped`: the user tapped the notification. A payload that merely arrives (realtime, or a push received while
+  // the app is open) refreshes the data but never opens a record: it would pull a technician out of their task.
+  const onPayload = useCallback(async (payload: MobilePushPayload, tapped = false) => {
+    // A tap is its own user action: it must work even if the same event already arrived by realtime.
+    const handledKey = tapped ? `tap:${payload.eventId}` : payload.eventId;
+    if (handledEvents.current.has(handledKey)) return;
+    handledEvents.current.add(handledKey);
     if (handledEvents.current.size > HANDLED_EVENT_LIMIT) {
       const oldest = handledEvents.current.values().next().value as string | undefined;
       if (oldest) handledEvents.current.delete(oldest);
@@ -305,7 +309,7 @@ export function DeliveryBridge() {
     // Offline or backgrounded, the reconnect or resume flight covers it (resumeOnline would no-op anyway).
     if (runtime.getSnapshot().online) liveRefresh.current?.request();
     const target = navigationTargetFromPush(payload);
-    if (fromPush && target) {
+    if (tapped && target) {
       // Reserve arrival order before invalidation so a later link cannot be overwritten.
       const pending = reservePendingNativeLink(target, true);
       if (!pending) return;
@@ -322,10 +326,11 @@ export function DeliveryBridge() {
       return;
     }
     await queryClient.invalidateQueries({ queryKey: ['mobile-field'] });
-    if (target) await authorizeAndNavigate(target);
-  }, [authorizeAndNavigate, openPendingNativeLink, queryClient, reservePendingNativeLink, runtime]);
+  }, [openPendingNativeLink, queryClient, reservePendingNativeLink, runtime]);
 
-  const onDirectPushPayload = useCallback(async (payload: MobilePushPayload) => {
+  // Direct callers (cold-start last response, development control) are user-initiated opens; the
+  // foreground listener passes tapped = false.
+  const onDirectPushPayload = useCallback(async (payload: MobilePushPayload, tapped = true) => {
     if (payload.eventType !== 'RECORD_CHANGED') {
       await onPayload(payload);
       return;
@@ -337,7 +342,7 @@ export function DeliveryBridge() {
       useDeliveryStore.getState().setPush('disabled');
       return;
     }
-    await onPayload(payload, true);
+    await onPayload(payload, tapped);
   }, [onPayload, runtime]);
 
   const handleNativeUrl = useCallback((value: string) => {

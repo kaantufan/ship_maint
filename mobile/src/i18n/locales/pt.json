@@ -613,6 +613,7 @@
       "qrInstructions": "Coloque um código QR autorizado da Neryth dentro do quadro.",
       "authorizingQr": "Autorizando o QR para a instalação ativa",
       "qrRejected": "Este código QR é inválido ou não está autorizado para a instalação ativa.",
+      "qrNotAsset": "Esta etiqueta é de uma instalação ou de um sistema. Digitalize aqui uma etiqueta de ativo.",
       "systemValue": "Sistema: {{system}}",
       "partNumberValue": "Número da peça: {{number}}",
       "meterValue": "Medidor: {{value}}",

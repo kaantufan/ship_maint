@@ -210,11 +210,15 @@ describe('direct native push token registration', () => {
   let receivedListener: ((notification: {
     request: { content: { data: unknown } };
   }) => void | Promise<void>) | null;
+  let responseListener: ((response: {
+    notification: { request: { content: { data: unknown } } };
+  }) => void | Promise<void>) | null;
   const remove = jest.fn();
 
   beforeEach(() => {
     tokenListener = null;
     receivedListener = null;
+    responseListener = null;
     remove.mockReset();
     mockGetPermissionsAsync.mockReset();
     mockRequestPermissionsAsync.mockReset();
@@ -230,7 +234,10 @@ describe('direct native push token registration', () => {
       receivedListener = listener;
       return { remove: jest.fn() };
     });
-    mockAddNotificationResponseReceivedListener.mockReturnValue({ remove: jest.fn() });
+    mockAddNotificationResponseReceivedListener.mockImplementation((listener) => {
+      responseListener = listener;
+      return { remove: jest.fn() };
+    });
     useDeliveryStore.getState().reset();
   });
 
@@ -302,6 +309,22 @@ describe('direct native push token registration', () => {
     expect(JSON.stringify(useDeliveryStore.getState())).not.toContain(token.data);
   });
 
+  test('accepts variable-length APNs tokens and rejects malformed hex', async () => {
+    if (Platform.OS !== 'ios') return;
+    mockGetPermissionsAsync.mockResolvedValue({ granted: true });
+    const long = pushRuntime();
+    mockGetDevicePushTokenAsync.mockResolvedValue({ type: 'ios', data: 'ab'.repeat(80) });
+    await registerDirectPushIfAlreadyGranted(long.runtime);
+    expect(long.registerPush).toHaveBeenCalledWith(expect.objectContaining({ token: 'ab'.repeat(80) }));
+
+    for (const data of ['ab'.repeat(31), 'a'.repeat(65), 'zz'.repeat(32)]) {
+      const rejected = pushRuntime();
+      mockGetDevicePushTokenAsync.mockResolvedValue({ type: 'ios', data });
+      await registerDirectPushIfAlreadyGranted(rejected.runtime);
+      expect(rejected.registerPush).not.toHaveBeenCalled();
+    }
+  });
+
   test('rejects foreign token formats and does not register after device revocation', async () => {
     const foreign = pushRuntime();
     mockGetPermissionsAsync.mockResolvedValue({ granted: true });
@@ -321,6 +344,46 @@ describe('direct native push token registration', () => {
     await registerDirectPushIfAlreadyGranted(revoked.runtime);
     expect(revoked.registerPush).not.toHaveBeenCalled();
     expect(mockGetDevicePushTokenAsync).not.toHaveBeenCalled();
+  });
+
+  test('tells the handler whether a payload was only received in the foreground or tapped by the user', async () => {
+    const handler = jest.fn(async () => undefined);
+    addDirectPushListeners(handler);
+    const data = {
+      protocolVersion: 2, eventId, eventType: 'RECORD_CHANGED',
+      deepLinkHint: { target: 'WORK_ORDER', recordId },
+    };
+    await receivedListener!({ request: { content: { data } } });
+    expect(handler).toHaveBeenLastCalledWith(data, false);
+    await responseListener!({ notification: { request: { content: { data } } } });
+    expect(handler).toHaveBeenLastCalledWith(data, true);
+  });
+
+  test.each([
+    ['an empty data object', {}],
+    ['no data', undefined],
+    ['foreign keys only', { aps: { alert: 'hello' }, campaign: 'test' }],
+  ])('ignores a non-Neryth push with %s without touching the delivery state', async (_label, data) => {
+    const handler = jest.fn(async () => undefined);
+    addDirectPushListeners(handler);
+    await receivedListener!({ request: { content: { data } } });
+    await responseListener!({ notification: { request: { content: { data } } } });
+    expect(handler).not.toHaveBeenCalled();
+    expect(useDeliveryStore.getState()).toEqual(expect.objectContaining({ push: 'disabled', errorCode: null }));
+  });
+
+  test.each([
+    ['a neryth envelope that fails validation', { neryth: { protocolVersion: 2, eventId, eventType: 'RECORD_CHANGED', person: 'Chief' } }],
+    ['a neryth envelope that is not JSON', { neryth: 'not json' }],
+    ['a neryth-shaped payload with an unknown field', { protocolVersion: 2, eventId, eventType: 'RECORD_CHANGED', message: 'leak' }],
+  ])('still flags %s as a contract problem', async (_label, data) => {
+    const handler = jest.fn(async () => undefined);
+    addDirectPushListeners(handler);
+    await receivedListener!({ request: { content: { data } } });
+    expect(handler).not.toHaveBeenCalled();
+    expect(useDeliveryStore.getState()).toEqual(expect.objectContaining({
+      push: 'needsAction', errorCode: 'MOBILE_PUSH_PAYLOAD_INVALID',
+    }));
   });
 
   test('contains asynchronous notification handler failures without exposing their errors', async () => {

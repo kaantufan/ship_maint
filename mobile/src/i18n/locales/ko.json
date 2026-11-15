@@ -613,6 +613,7 @@
       "qrInstructions": "승인된 Neryth QR 코드를 프레임 안에 맞추세요.",
       "authorizingQr": "현재 시설에 대한 QR 권한 확인 중",
       "qrRejected": "이 QR 코드는 유효하지 않거나 현재 시설에서 허용되지 않습니다.",
+      "qrNotAsset": "이 라벨은 시설 또는 시스템용입니다. 여기에서는 자산 라벨을 스캔하세요.",
       "systemValue": "시스템: {{system}}",
       "partNumberValue": "부품 번호: {{number}}",
       "meterValue": "계기: {{value}}",

@@ -4833,6 +4833,9 @@ export class ProductionMobileRuntime {
   private fenceWriteRuntime(
     publishState = true,
     securityFence = false,
+    // An ordinary sync flight revokes write capability but interrupts nothing: keep the marks of
+    // drafts saved in this runtime so they are not reported as recovered work.
+    preserveDraftOrigins = false,
   ): number {
     // Once an exact security rejection has synchronously fenced the runtime,
     // unrelated lifecycle callbacks must not advance its owner generation or
@@ -4848,7 +4851,7 @@ export class ProductionMobileRuntime {
     this.pendingSigningEnrollmentIdentity = null;
     this.passwordAuthentication = null;
     this.biometricVault?.clearBinding();
-    this.clearDraftOrigins();
+    if (!preserveDraftOrigins) this.clearDraftOrigins();
     this.deviceLeaseManager.disarm();
     this.clearPrivacyStatusCredentials();
     this.stopSyncProgress();
@@ -10508,9 +10511,12 @@ export class ProductionMobileRuntime {
       // result.  Unlock still has to open, configure, clear and claim that
       // exact candidate, but must not launch a second reconnect pipeline whose
       // assigned-work API can publish over (or invalidate) the candidate.
+      // Only a SCOPED owner has been verified by /me. An unscoped marker is a flight's
+      // pre-arm that background interrupted before /me; it must take the normal online path.
       let verifiedColdStartCandidate = pendingAuthorityMarker !== null
         && !this.authorityBootstrapRefreshRequired
         && this.pendingAuthoritativeAuthorityOwner?.origin === 'CREATED_THIS_RUNTIME'
+        && isPendingAuthoritativeAuthorityScopedMarker(this.pendingAuthoritativeAuthorityOwner.marker)
         && this.pendingAuthoritativeAuthorityOwner.runtimeOwner === this.pendingAuthoritativeAuthorityProcessOwner;
       if (pendingAuthorityMarker && !this.snapshot.online) {
         throw new Error('MOBILE_ONLINE_AUTHORITY_RECOVERY_REQUIRED');
@@ -12526,7 +12532,7 @@ export class ProductionMobileRuntime {
         return;
       }
       this.unregisterPendingAuthoritativeAuthorityMutationPeer();
-      generation = this.fenceWriteRuntime(false);
+      generation = this.fenceWriteRuntime(false, false, true);
       if (unlockHandoff) {
         const handoffOwnsFence = !unlockHandoff.invalid
           && unlockHandoff.attempt === onlineAttempt

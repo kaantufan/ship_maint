@@ -613,6 +613,7 @@
       "qrInstructions": "ضع رمز QR معتمداً من Neryth داخل الإطار.",
       "authorizingQr": "جارٍ التحقق من الرمز ضمن المنشأة النشطة",
       "qrRejected": "رمز QR غير صالح أو غير مصرح به للمنشأة النشطة.",
+      "qrNotAsset": "هذا الملصق خاص بمنشأة أو نظام. امسح ملصق أصل هنا.",
       "systemValue": "النظام: {{system}}",
       "partNumberValue": "رقم القطعة: {{number}}",
       "meterValue": "العداد: {{value}}",

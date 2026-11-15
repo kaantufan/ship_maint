@@ -1744,6 +1744,12 @@ describe('mobile auth service hostile boundaries', () => {
                 userNameSnapshot: 'Crew Member',
             }),
         });
+
+        // An 80-byte token (as iOS simulators issue) is accepted: APNs token length is not fixed.
+        await expect(service.registerPushToken(auth, {
+            protocolVersion: 2, schemaVersion: 1,
+            deviceId: DEVICE_ID, platform: MobilePushPlatform.APNS, token: 'ab'.repeat(80), registeredAt: NOW.toISOString(),
+        }, { ipAddress: '127.0.0.1', userAgent: 'test' })).resolves.toEqual({ deviceId: DEVICE_ID, platform: 'APNS', status: 'REGISTERED' });
     });
 
     it('denies an exact current-device replay when live account authority became read only', async () => {
@@ -1908,6 +1914,11 @@ describe('mobile auth service hostile boundaries', () => {
             .rejects.toMatchObject({ code: 'MOBILE_DEVICE_KEY_ROTATION_REQUIRES_REENROLLMENT' });
         await expect(service.registerPushToken(auth, { protocolVersion: 2, schemaVersion: 1, deviceId: DEVICE_ID, platform: MobilePushPlatform.FCM, token: 'x', registeredAt: 'invalid' }, { ipAddress: 'x', userAgent: 'test' }))
             .rejects.toMatchObject({ code: 'MOBILE_PUSH_REGISTRATION_INVALID' });
+        // APNs tokens are variable-length even hex: too short, odd length, non-hex and over-long are rejected.
+        for (const token of ['ab'.repeat(31), 'a'.repeat(65), 'zz'.repeat(32), 'ab'.repeat(101)]) {
+            await expect(service.registerPushToken(auth, { protocolVersion: 2, schemaVersion: 1, deviceId: DEVICE_ID, platform: MobilePushPlatform.APNS, token, registeredAt: NOW.toISOString() }, { ipAddress: 'x', userAgent: 'test' }))
+                .rejects.toMatchObject({ code: 'MOBILE_PUSH_REGISTRATION_INVALID' });
+        }
 
         tx.mobilePushToken.findFirst.mockRejectedValueOnce({ code: 'P2002' });
         await expect(service.registerPushToken(auth, {

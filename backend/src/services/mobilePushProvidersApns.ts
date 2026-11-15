@@ -173,7 +173,8 @@ export function createApnsMobilePushAdapter(dependencies: {
                 if (isMobilePushProviderError(error)) throw error;
                 throw new MobilePushProviderError('MOBILE_PUSH_PROVIDER_NOT_READY', 'NOT_READY', 'APNs secrets are not ready');
             }
-            if (!/^[a-fA-F0-9]{64}$/.test(deviceToken)) {
+            // APNs tokens are variable-length hex (Apple: do not hard-code the size).
+            if (!/^(?:[a-fA-F0-9]{2}){32,100}$/.test(deviceToken)) {
                 throw new MobilePushProviderError('MOBILE_PUSH_TOKEN_TERMINAL', 'TERMINAL_TOKEN', 'APNs token is invalid');
             }
 
