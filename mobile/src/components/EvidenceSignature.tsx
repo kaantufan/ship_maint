@@ -9,10 +9,13 @@ import { Button } from './Button';
 export function EvidenceSignature({
   focusHeading = focusSignatureHeading,
   onCancel,
+  onDrawingChange,
   onUseSignature,
 }: {
   focusHeading?(target: RNText | null): void;
   onCancel(): void;
+  // True while a finger is down on the pad, so the enclosing scroll view can stand still.
+  onDrawingChange?(drawing: boolean): void;
   onUseSignature(target: View): Promise<void> | void;
 }) {
   const { t } = useTranslation();
@@ -28,6 +31,8 @@ export function EvidenceSignature({
   useEffect(() => {
     focusHeading(titleTarget.current);
   }, [focusHeading]);
+  useEffect(() => () => onDrawingChange?.(false), [onDrawingChange]);
+  const endStroke = () => { currentPath.current = ''; onDrawingChange?.(false); };
 
   return (
     <View accessibilityViewIsModal importantForAccessibility="yes" style={styles.stack} testID="signature-capture">
@@ -50,7 +55,11 @@ export function EvidenceSignature({
         accessibilityHint={t('workExecution.evidence.signaturePadHint')}
         accessibilityLabel={t('workExecution.evidence.signaturePadLabel')}
         collapsable={false}
-        onTouchEnd={() => { currentPath.current = ''; }}
+        // The pad claims the JS responder and refuses to give it up, so no ancestor takes the drag over.
+        onResponderTerminationRequest={() => false}
+        onStartShouldSetResponder={() => true}
+        onTouchCancel={endStroke}
+        onTouchEnd={endStroke}
         onTouchMove={(event) => {
           if (busy || !currentPath.current) return;
           const { locationX, locationY } = event.nativeEvent;
@@ -59,6 +68,7 @@ export function EvidenceSignature({
         }}
         onTouchStart={(event) => {
           if (busy) return;
+          onDrawingChange?.(true);
           const { locationX, locationY } = event.nativeEvent;
           currentPath.current = `M ${locationX} ${locationY}`;
           setPaths((existing) => [...existing, currentPath.current]);
@@ -67,7 +77,7 @@ export function EvidenceSignature({
         style={[styles.pad, { backgroundColor: palette.surface, borderRadius: tokens.radius.card }]}
         testID="signature-pad"
       >
-        <Svg height="100%" width="100%">
+        <Svg height="100%" pointerEvents="none" width="100%">
           {paths.map((path, index) => <Path d={path} fill="none" key={`${index}-${path.length}`} stroke={palette.text} strokeLinecap="round" strokeWidth={3} />)}
         </Svg>
       </View>

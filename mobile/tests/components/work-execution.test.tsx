@@ -79,6 +79,21 @@ test('signature capture requires a drawn stroke and exposes clear and protected-
   expect(view.getByTestId('signature-use')).toBeDisabled();
 });
 
+test('signature pad keeps the drag for itself: claims the responder, locks the surrounding scroll while drawing, and draws a segment', () => {
+  const onDrawingChange = jest.fn();
+  const view = render(<EvidenceSignature onCancel={jest.fn()} onDrawingChange={onDrawingChange} onUseSignature={jest.fn()} />);
+  const pad = view.getByTestId('signature-pad');
+  expect(pad.props.onStartShouldSetResponder()).toBe(true);
+  expect(pad.props.onResponderTerminationRequest()).toBe(false);
+  fireEvent(pad, 'touchStart', { nativeEvent: { locationX: 5, locationY: 5 } });
+  expect(onDrawingChange).toHaveBeenLastCalledWith(true);
+  expect(view.getByTestId('signature-use')).toBeDisabled();
+  fireEvent(pad, 'touchMove', { nativeEvent: { locationX: 30, locationY: 40 } });
+  expect(view.getByTestId('signature-use')).toBeEnabled();
+  fireEvent(pad, 'touchCancel', { nativeEvent: { locationX: 30, locationY: 40 } });
+  expect(onDrawingChange).toHaveBeenLastCalledWith(false);
+});
+
 test('signature capture exposes a screen-reader alternative, direct-touch guidance, focus boundary, RTL-safe copy, and 200% text', async () => {
   await i18n.changeLanguage('ar');
   const focus = jest.fn();
@@ -355,6 +370,37 @@ test('secure unlock gate waits for background vault closure before a fresh unloc
   await waitFor(() => expect(view.getByText('Secret work')).toBeOnTheScreen());
   view.unmount();
   appStateSpy.mockRestore();
+});
+
+function withCameraPermission(permission: Record<string, unknown>, requestPermission: jest.Mock) {
+  const camera = jest.requireMock('expo-camera') as { useCameraPermissions: unknown };
+  const original = camera.useCameraPermissions;
+  camera.useCameraPermissions = () => [permission, requestPermission];
+  return () => { camera.useCameraPermissions = original; };
+}
+
+test('camera requests the system permission directly when undetermined, with no screen of our own', () => {
+  const requestPermission = jest.fn(async () => ({ granted: false }));
+  const restore = withCameraPermission({ granted: false, canAskAgain: true, status: 'undetermined' }, requestPermission);
+  try {
+    const view = render(<EvidenceCamera onCancel={jest.fn()} onPlaintextCleanupFailure={jest.fn()} onUsePhoto={jest.fn()} />);
+    expect(requestPermission).toHaveBeenCalledTimes(1);
+    expect(view.queryByTestId('camera-permission-state')).toBeNull();
+    expect(view.queryByTestId('camera-permission-action')).toBeNull();
+    view.unmount();
+  } finally { restore(); }
+});
+
+test('camera still explains a denied permission and never re-requests it', () => {
+  const requestPermission = jest.fn();
+  const restore = withCameraPermission({ granted: false, canAskAgain: false, status: 'denied' }, requestPermission);
+  try {
+    const view = render(<EvidenceCamera onCancel={jest.fn()} onPlaintextCleanupFailure={jest.fn()} onUsePhoto={jest.fn()} />);
+    expect(view.getByTestId('camera-permission-state')).toHaveTextContent(/revoked/i);
+    expect(view.queryByTestId('camera-permission-action')).toBeNull();
+    expect(requestPermission).not.toHaveBeenCalled();
+    view.unmount();
+  } finally { restore(); }
 });
 
 test('camera captures only after ready and deletes owned plaintext after use', async () => {

@@ -145,6 +145,7 @@ function WorkExecutionRunnerSession({
   const [localDraft, setLocalDraft] = useState<WorkExecutionDraft | null>(initialDraft);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [signatureOpen, setSignatureOpen] = useState(false);
+  const [signatureDrawing, setSignatureDrawing] = useState(false);
   const [reviewing, setReviewing] = useState(false);
   const [step, setStep] = useState(() => firstRequiredWorkStep(initialDraft));
   const stepRef = useRef(step);
@@ -499,8 +500,9 @@ function WorkExecutionRunnerSession({
     /></PinnedFrame>;
   }
   if (signatureOpen && onProtectSignature && presentationActive) {
-    return <PinnedFrame>{closeControl ? <WorkTopBar closeControl={closeControl} saved={false} title={draft.title} /> : null}<EvidenceSignature
+    return <PinnedFrame scrollEnabled={!signatureDrawing}>{closeControl ? <WorkTopBar closeControl={closeControl} saved={false} title={draft.title} /> : null}<EvidenceSignature
       onCancel={() => setSignatureOpen(false)}
+      onDrawingChange={setSignatureDrawing}
       onUseSignature={async (target) => {
         await appendProtectedEvidence(() => onProtectSignature(target));
         if (draftRef.current?.status === 'LOCAL_DRAFT') {
