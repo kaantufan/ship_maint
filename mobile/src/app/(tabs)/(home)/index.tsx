@@ -6,6 +6,7 @@ import { AppScaffold } from '@/components/AppScaffold';
 import { Button } from '@/components/Button';
 import { ProductionMyWork } from '@/components/ProductionMyWork';
 import { useRuntimeAppBar } from '@/components/RuntimeScaffold';
+import { useScaffoldRefresh } from '@/components/ScaffoldRefresh';
 import { SegmentedControl } from '@/components/SegmentedControl';
 import { WorkHomeHeader } from '@/components/WorkHome';
 import { ListDetailLayout, useIsListDetail, useListSelection } from '@/components/ListDetailLayout';
@@ -22,6 +23,16 @@ const DevelopmentMyWorkPreview = __DEV__
   : null;
 
 type WorkSegment = 'assigned' | 'facility' | 'requests';
+
+// The scaffold keeps a single pull-to-refresh handler, so this is mounted only while the Assigned segment is
+// active: the Facility and Requests lists register theirs on mount and the registry clears on unmount.
+// Same call as the More tab's "Sync now"; resumeOnline resolves at once when offline or backgrounded, and the
+// scaffold swallows a rejection, so the spinner always ends.
+function AssignedPullRefresh() {
+  const { runtime } = useMobileRuntime();
+  useScaffoldRefresh(() => runtime.resumeOnline());
+  return null;
+}
 
 export default function MyWorkRoute() {
   const { t } = useTranslation();
@@ -74,6 +85,8 @@ export default function MyWorkRoute() {
       titleKey="screens.myWorkTitle"
       subtitleKey="screens.myWorkSubtitle"
     >
+      {/* Requesters' board (inside ProductionMyWork) registers its own refresh; this would override it. */}
+      {!developmentPreview && !requester && active === 'assigned' ? <AssignedPullRefresh /> : null}
       {!developmentPreview && !taskMode && !workOpen ? <WorkHomeHeader /> : null}
       {segmented && !taskMode && !workOpen ? <SegmentedControl<WorkSegment> onChange={setSegment} segments={segments} testID="work-segments" value={active} /> : null}
       {/* Always mounted: unmounting would drop the runner's in-flight edits and evidence lock. */}
