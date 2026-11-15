@@ -76,13 +76,18 @@ function preconditionFailed(error: unknown): boolean {
     const name = (error as { name?: string } | null)?.name;
     return httpStatus(error) === 412 || httpStatus(error) === 409 || name === 'PreconditionFailed' || name === 'ConditionalRequestConflict';
 }
+function notImplemented(error: unknown): boolean {
+    const { name, Code } = (error ?? {}) as { name?: string; Code?: string };
+    return httpStatus(error) === 501 || name === 'NotImplemented' || Code === 'NotImplemented';
+}
 
 /**
  * Private S3 custody for mobile attachments. The bucket is only ever reached through this process: parts arrive over
  * the capability-signed `/mobile-private/<hex>` route, and no S3 URL or credential is ever handed to a client.
  * Ledger entries (record, owner claim, parts, lock, absent/completed markers) are S3 objects so that no database
  * migration is needed. Create-once semantics use If-None-Match plus a head check; the head check and an in-process
- * queue are the exclusion on stores that ignore the header, so this provider assumes a single backend process.
+ * queue are the exclusion on stores that ignore the header or reject it as unimplemented (Backblaze B2 answers 501,
+ * after which the header is dropped for this instance), so this provider assumes a single backend process.
  */
 export function createMobileS3AttachmentProvider(options: MobileS3AttachmentOptions): {
     provider: MobileMultipartProvider;
@@ -102,6 +107,7 @@ export function createMobileS3AttachmentProvider(options: MobileS3AttachmentOpti
     }
 
     // ---- S3 primitives -------------------------------------------------------------------------------------
+    let conditionalPut = true; // flips off once the store rejects If-None-Match, e.g. Backblaze B2 answers 501
     const send = client.send.bind(client) as unknown as (command: object, options?: { abortSignal: AbortSignal }) => Promise<Record<string, unknown>>;
     const call = (command: object, signal?: AbortSignal) => send(command, signal ? { abortSignal: signal } : undefined);
     async function head(key: string, signal?: AbortSignal): Promise<{ size: number } | null> {
@@ -128,11 +134,16 @@ export function createMobileS3AttachmentProvider(options: MobileS3AttachmentOpti
     /** false means the key already existed; nothing was written. */
     async function putOnce(key: string, body: Buffer | string, contentType: string, signal?: AbortSignal): Promise<boolean> {
         if (await head(key, signal)) return false;
+        const write = (conditional: boolean) => call(new PutObjectCommand({
+            Bucket: bucket, Key: key, Body: typeof body === 'string' ? Buffer.from(body) : body, ContentType: contentType,
+            CacheControl: 'private, no-store', ...(conditional ? { IfNoneMatch: '*' } : {}),
+        }), signal);
         try {
-            await call(new PutObjectCommand({
-                Bucket: bucket, Key: key, Body: typeof body === 'string' ? Buffer.from(body) : body, ContentType: contentType,
-                CacheControl: 'private, no-store', IfNoneMatch: '*',
-            }), signal);
+            if (conditionalPut) {
+                try { await write(true); return true; }
+                catch (error) { if (!notImplemented(error)) throw error; conditionalPut = false; }
+            }
+            await write(false);
             return true;
         } catch (error) { if (preconditionFailed(error)) return false; throw error; }
     }

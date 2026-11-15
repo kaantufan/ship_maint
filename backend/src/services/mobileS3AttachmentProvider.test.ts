@@ -30,7 +30,7 @@ const PDF = Buffer.from('%PDF-1.7\n1 0 obj\n<<>>\nendobj\n%%EOF\n');
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 0xff, 0xd9]);
 
 type Entry = { id: string; body: Buffer | null };
-type FakeOptions = { versioned?: boolean; ignoreConditional?: boolean; pageSize?: number };
+type FakeOptions = { versioned?: boolean; ignoreConditional?: boolean; rejectConditional?: boolean; pageSize?: number };
 function s3Error(status: number, name: string): Error {
     return Object.assign(new Error(name), { name, $metadata: { httpStatusCode: status } });
 }
@@ -46,6 +46,7 @@ function fakeS3(options: FakeOptions = {}) {
             if (requestOptions?.abortSignal?.aborted) throw new Error('aborted');
             const injected = hooks.fail?.(name, input); if (injected) throw injected;
             if (command instanceof PutObjectCommand) {
+                if (input.IfNoneMatch !== undefined && options.rejectConditional) throw Object.assign(s3Error(501, 'NotImplemented'), { Code: 'NotImplemented' });
                 if (input.IfNoneMatch === '*' && !options.ignoreConditional && current(key)) throw s3Error(412, 'PreconditionFailed');
                 const entry = { id: options.versioned ? `v${++counter}` : 'null', body: Buffer.from(input.Body as Buffer) };
                 store.set(key, options.versioned ? [...(store.get(key) ?? []), entry] : [entry]);
@@ -299,6 +300,30 @@ describe('normal private S3 multipart custody', () => {
         const other = { ...init(), allocationId: '55555555-5555-4555-8555-555555555555' };
         await expect(runtime.provider.initialize(other)).rejects.toThrow('AMBIGUOUS');
         expect(fake.keys().filter((key) => key.endsWith('record.json')).length).toBe(1);
+    });
+    it('retries a put without If-None-Match once the store answers NotImplemented, then stops sending the header', async () => {
+        const { runtime, fake } = setup({ rejectConditional: true });
+        const puts = () => fake.client.send.mock.calls.map(([command]) => command as { input: Record<string, unknown> })
+            .filter((command) => command instanceof PutObjectCommand).map((command) => command.input);
+        const uploaded = await upload(runtime);
+        await expect(runtime.provider.complete(uploaded.complete)).resolves.toMatchObject({ byteSize: PNG.length });
+        expect(fake.raw(objectKey)?.equals(PNG)).toBe(true);
+        const sent = puts();
+        expect(sent.filter((input) => input.IfNoneMatch !== undefined)).toHaveLength(1); // only the first, rejected attempt
+        expect(sent[0]).toMatchObject({ Key: ownerKeyOf, IfNoneMatch: '*' });
+        expect(sent[1]).toMatchObject({ Key: ownerKeyOf }); expect(sent[1]).not.toHaveProperty('IfNoneMatch');
+        // The head check is still the create-once exclusion on such a store.
+        const other = { ...init(), allocationId: '55555555-5555-4555-8555-555555555555' };
+        await expect(runtime.provider.initialize(other)).rejects.toThrow('AMBIGUOUS');
+    });
+    it('propagates a NotImplemented answer to the unconditional retry and every other put error without retrying', async () => {
+        const { runtime, fake } = setup({ rejectConditional: true });
+        fake.hooks.fail = (name, input) => (name === 'PutObjectCommand' && input.IfNoneMatch === undefined ? s3Error(501, 'NotImplemented') : undefined);
+        await expect(runtime.provider.initialize(init())).rejects.toThrow('NotImplemented');
+        const broken = setup();
+        broken.fake.hooks.fail = (name) => (name === 'PutObjectCommand' ? s3Error(500, 'InternalError') : undefined);
+        await expect(broken.runtime.provider.initialize(init())).rejects.toThrow('InternalError');
+        expect(broken.fake.hooks.log.filter((entry) => entry.startsWith('PutObjectCommand'))).toHaveLength(1);
     });
     it('treats a precondition failure on a part write as a replay and compares bytes', async () => {
         const { runtime, fake } = setup(); const initialized = await runtime.provider.initialize(init());

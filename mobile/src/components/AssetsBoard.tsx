@@ -98,7 +98,8 @@ export function AssetsBoard({ onOpen, selectedId = null }: { onOpen?: (assetId: 
       return (
         <View style={styles.stack}>
           <FieldStatePanel state="permissionDenied" testID="qr-permission-denied" />
-          <Button operational variant="primary" label={t('field.assets.allowCamera')} onPress={() => void requestPermission()} testID="qr-request-permission" />
+          {/* After a system denial iOS never prompts again, so a retry button would do nothing. */}
+          {permission?.canAskAgain === false ? null : <Button operational variant="primary" label={t('field.assets.allowCamera')} onPress={() => void requestPermission()} testID="qr-request-permission" />}
           <Button operational variant="tertiary" label={t('actions.cancel')} onPress={() => setScannerOpen(false)} testID="qr-cancel" />
         </View>
       );

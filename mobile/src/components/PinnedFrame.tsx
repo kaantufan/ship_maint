@@ -16,11 +16,13 @@ export const ScaffoldViewportContext = createContext<{
 
 // Scrolling body with an action footer pinned below it, so the primary action never scrolls away.
 // `resetKey` scrolls the body to the top when the content changes.
-export function PinnedFrame({ children, footer, testID, resetKey }: {
+export function PinnedFrame({ children, footer, testID, resetKey, scrollEnabled = true }: {
   children: ReactNode;
   footer?: ReactNode;
   testID?: string;
   resetKey?: string;
+  // False while a child (the signature pad) needs the finger drag for itself.
+  scrollEnabled?: boolean;
 }) {
   const { palette } = useAppTheme();
   const root = useRef<View>(null);
@@ -106,6 +108,7 @@ export function PinnedFrame({ children, footer, testID, resetKey }: {
         contentContainerStyle={[styles.body, footer ? { paddingBottom: footerHeight + 8 } : null]}
         keyboardShouldPersistTaps="handled"
         ref={scroll}
+        scrollEnabled={scrollEnabled}
         style={styles.fill}
       >
         {children}

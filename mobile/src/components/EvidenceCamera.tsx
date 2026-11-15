@@ -26,6 +26,15 @@ export function EvidenceCamera({
   const { width, height, fontScale } = useWindowDimensions();
   const captureFrame = resolveCaptureFrame({ width, height, fontScale }, 'photo');
   const [permission, requestPermission] = useCameraPermissions();
+  // Not yet asked: the system prompt (with our purpose string) is requested straight away on the user's
+  // tap, with no screen of our own in between. The explanation below is for denied only.
+  const undetermined = !captureOverride && permission !== null && String(permission.status) === 'undetermined';
+  const promptRequested = useRef(false);
+  useEffect(() => {
+    if (!undetermined || promptRequested.current) return;
+    promptRequested.current = true;
+    void requestPermission().catch(() => undefined);
+  }, [undetermined, requestPermission]);
   const camera = useRef<CameraView>(null);
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -93,7 +102,7 @@ export function EvidenceCamera({
   };
 
   const developmentFixtureEnabled = Boolean(captureOverride);
-  if (!developmentFixtureEnabled && !permission) {
+  if (!developmentFixtureEnabled && (!permission || undetermined)) {
     return <Text accessibilityLiveRegion="polite" style={{ color: palette.text }}>{t('workExecution.camera.checkingPermission')}</Text>;
   }
   if (!developmentFixtureEnabled && permission && !permission.granted) {
