@@ -1262,8 +1262,18 @@ describe('mobile durable-sync reads', () => {
         const requesterService = createMobileSyncService({ tenantDb: () => requesterState.db, tokenService: fixture.tokenService, cursorSecret: 'cursor-secret-at-least-32-characters', now: () => NOW });
         await expect(requesterService.getMyWork(context(UserRole.REQUESTER), ids.facility, {})).resolves.toMatchObject({ changes: expect.any(Array) });
         expect((requesterState.db as unknown as { workOrder: { findMany: ReturnType<typeof vi.fn> } }).workOrder.findMany).toHaveBeenCalledWith(expect.objectContaining({
-            where: expect.objectContaining({ createdById: ids.user }),
+            where: expect.objectContaining({ createdById: ids.user, status: { notIn: ['COMPLETED', 'CANCELLED'] } }),
         }));
+
+        // Executors never receive unreleased DRAFT work: the app's first operation (WORK_ORDER_START) needs OPEN.
+        for (const role of [UserRole.ADMIN, UserRole.TECHNICIAN]) {
+            const executorState = changesDatabase();
+            const executorService = createMobileSyncService({ tenantDb: () => executorState.db, tokenService: fixture.tokenService, cursorSecret: 'cursor-secret-at-least-32-characters', now: () => NOW });
+            await executorService.getMyWork(context(role), ids.facility, {});
+            expect((executorState.db as unknown as { workOrder: { findMany: ReturnType<typeof vi.fn> } }).workOrder.findMany).toHaveBeenCalledWith(expect.objectContaining({
+                where: expect.objectContaining({ status: { notIn: ['DRAFT', 'COMPLETED', 'CANCELLED'] } }),
+            }));
+        }
     });
 
     it('reprojects incremental operation events into strict My Work payloads and truthful tombstones', async () => {

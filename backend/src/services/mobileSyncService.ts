@@ -92,6 +92,14 @@ function myWorkVisibility(auth: MobileAuthContext): Record<string, unknown> {
         : { assignedToId: auth.user.id };
 }
 
+// The app always starts work with WORK_ORDER_START, which needs OPEN; a DRAFT is not released yet
+// (web promotes DRAFT -> OPEN on assignment), so only a requester's own DRAFT requests are listed.
+function myWorkStatusFilter(auth: MobileAuthContext): Prisma.EnumWorkOrderStatusFilter {
+    return auth.user.role === UserRole.REQUESTER
+        ? { notIn: ['COMPLETED', 'CANCELLED'] }
+        : { notIn: ['DRAFT', 'COMPLETED', 'CANCELLED'] };
+}
+
 const MY_WORK_ORDER_SELECT = {
     id: true,
     version: true,
@@ -905,7 +913,7 @@ export function createMobileSyncService(dependencies: {
                     where: {
                         facilityId,
                         deletedAt: null,
-                        status: { notIn: ['COMPLETED', 'CANCELLED'] },
+                        status: myWorkStatusFilter(auth),
                         ...myWorkVisibility(auth),
                     },
                     select: MY_WORK_ORDER_SELECT,
@@ -1162,7 +1170,7 @@ export function createMobileSyncService(dependencies: {
                 where: {
                     facilityId,
                     deletedAt: null,
-                    status: { notIn: ['COMPLETED', 'CANCELLED'] },
+                    status: myWorkStatusFilter(auth),
                     ...myWorkVisibility(auth),
                     OR: [
                         ...(directWorkOrderIds.size > 0 ? [{ id: { in: [...directWorkOrderIds] } }] : []),
