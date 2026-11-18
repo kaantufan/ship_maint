@@ -7,13 +7,13 @@ import {
 } from '@prisma/client';
 import { prisma } from '../config/database';
 import { planService } from './planService';
+import { AI_ASSIST_ROLLING_MONTH_MS as ROLLING_MONTH_MS, resolveAiAssistAllowance } from './aiAssistAllowanceService';
 import {
     LEGACY_MAINTENANCE_PHOTO_RESERVATION_BYTES,
     LEGACY_PENDING_STORAGE_RESERVATION_BYTES,
     LEGACY_BRANDING_ASSET_RESERVATION_BYTES,
 } from './tenantQuotaService';
 
-const ROLLING_MONTH_MS = 30 * 24 * 60 * 60 * 1000;
 const BYTES_PER_MIB = 1024 * 1024;
 
 type SubscriptionUsageDb = Prisma.TransactionClient | typeof prisma;
@@ -221,6 +221,7 @@ export async function measureSubscriptionUsage(
         collectSubscriptionUsage(companyId, measuredAt, db),
         planService.getEffectiveLimits(companyId, db),
     ]);
+    const { allowance: maxAiAssists } = await resolveAiAssistAllowance(companyId, limits.maxAiAssistsPerUser, db);
     const data = {
         companyId: usage.companyId,
         subscriptionId: usage.subscriptionId,
@@ -267,13 +268,13 @@ export async function measureSubscriptionUsage(
             maxUsers: limits.maxUsers,
             maxFacilities: limits.maxFacilities,
             maxStorageBytes: String(maxStorageBytes),
-            maxAiAssists: limits.maxAiAssists,
+            maxAiAssists,
         },
         percentages: {
             users: percentage(usage.activeUsers, limits.maxUsers),
             facilities: percentage(usage.facilities, limits.maxFacilities),
             storage: percentage(protectedStorageBytes, maxStorageBytes),
-            ai: percentage(usage.aiAssistsRollingMonth, limits.maxAiAssists),
+            ai: percentage(usage.aiAssistsRollingMonth, maxAiAssists),
         },
         measuredAt: usage.measuredAt.toISOString(),
     };
@@ -311,7 +312,7 @@ export async function assertEntitlement(
         max = limits.maxStorageMB * BYTES_PER_MIB;
     } else {
         current = usage.aiAssistsRollingMonth;
-        max = limits.maxAiAssists;
+        max = (await resolveAiAssistAllowance(companyId, limits.maxAiAssistsPerUser, db)).allowance;
     }
 
     if (max !== null && current + requested > max) {
@@ -372,8 +373,9 @@ export async function consumeAiAssistEntitlement(
                 occurredAt: { gte: rollingStart, lte: occurredAt },
             },
         });
-        if (limits.maxAiAssists !== null && current >= limits.maxAiAssists) {
-            throw new SubscriptionEntitlementError('ai', current, limits.maxAiAssists, 1);
+        const { allowance } = await resolveAiAssistAllowance(companyId, limits.maxAiAssistsPerUser, tx);
+        if (current >= allowance) {
+            throw new SubscriptionEntitlementError('ai', current, allowance, 1);
         }
         await tx.subscriptionEvent.create({
             data: {
@@ -394,7 +396,7 @@ export async function consumeAiAssistEntitlement(
             allowed: true as const,
             resource: 'ai' as const,
             current,
-            max: limits.maxAiAssists,
+            max: allowance,
             requested: 1,
         };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });

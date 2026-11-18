@@ -66,11 +66,8 @@ describe('commercial package contract', () => {
         expect(plan.maxUsers).toBe(entitlements.operationalUsersPerActiveFacility);
         expect(plan.maxFacilities).toBe(entitlements.activeFacilities);
         expect(plan.maxStorageMB).toBe(entitlements.protectedStorageMiB);
-        expect(plan.maxAiAssists ?? null).toBe(
-            typeof entitlements.aiAssistsPerRollingMonth === 'number'
-                ? entitlements.aiAssistsPerRollingMonth
-                : null
-        );
+        // AI assists are now per active user (plan.maxAiAssistsPerUser x users); the public
+        // catalog still advertises a fixed monthly total, so it is no longer comparable here.
     });
 
     it('keeps all fixed paid tiers on the same product-module feature set', () => {

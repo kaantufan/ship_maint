@@ -3982,16 +3982,20 @@ model AiCostLog {
 }
 
 model AiUsageQuota {
-  id                  String   @id @default(uuid())
-  companyId           String
-  userId              String?
-  monthlyTokenLimit   Int?
-  monthlyCostLimitUsd Float?
-  hardStop            Boolean  @default(true)
-  enabled             Boolean  @default(true)
-  createdByAdminId    String?
-  createdAt           DateTime @default(now())
-  updatedAt           DateTime @updatedAt
+  id                       String   @id @default(uuid())
+  companyId                String
+  userId                   String?
+  monthlyTokenLimit        Int?
+  monthlyCostLimitUsd      Float?
+  // Company-level row only: per-user monthly AI-assist override (null = plan default)
+  // and a cap on the company total (null = none). Independent of token/USD ceilings.
+  aiAssistsPerUserOverride Int?
+  aiAssistsCompanyCap      Int?
+  hardStop                 Boolean  @default(true)
+  enabled                  Boolean  @default(true)
+  createdByAdminId         String?
+  createdAt                DateTime @default(now())
+  updatedAt                DateTime @updatedAt
 
   company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 

@@ -83,7 +83,7 @@ export class PlanService {
             maxUsers: company.maxUsers || planDefaults.maxUsers,
             maxFacilities: company.maxFacilities || planDefaults.maxFacilities,
             maxStorageMB: planDefaults.maxStorageMB,
-            maxAiAssists: planDefaults.maxAiAssists ?? null,
+            maxAiAssistsPerUser: planDefaults.maxAiAssistsPerUser,
             features: {
                 ...planDefaults.features,
                 ...(typeof company.features === 'object' && company.features !== null ? company.features as Record<string, boolean> : {}),

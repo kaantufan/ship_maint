@@ -108,7 +108,7 @@ describe('PlanService', () => {
                 maxUsers: 2,
                 maxFacilities: 1,
                 maxStorageMB: 250,
-                maxAiAssists: 25,
+                maxAiAssistsPerUser: 10,
                 features: {
                     customDomain: false,
                     apiAccess: false,
@@ -123,7 +123,7 @@ describe('PlanService', () => {
                 maxUsers: 2,
                 maxFacilities: 1,
                 maxStorageMB: 250,
-                maxAiAssists: 100,
+                maxAiAssistsPerUser: 50,
                 features: {
                     customDomain: true,
                     apiAccess: true,
@@ -138,7 +138,7 @@ describe('PlanService', () => {
                 maxUsers: 6,
                 maxFacilities: 2,
                 maxStorageMB: 1024,
-                maxAiAssists: 500,
+                maxAiAssistsPerUser: 80,
                 features: {
                     customDomain: true,
                     apiAccess: true,
@@ -153,7 +153,7 @@ describe('PlanService', () => {
                 maxUsers: 11,
                 maxFacilities: 3,
                 maxStorageMB: 5120,
-                maxAiAssists: 1500,
+                maxAiAssistsPerUser: 130,
                 features: {
                     customDomain: true,
                     apiAccess: true,
@@ -168,6 +168,7 @@ describe('PlanService', () => {
                 maxUsers: 999,
                 maxFacilities: 999,
                 maxStorageMB: 102400,
+                maxAiAssistsPerUser: 200,
                 features: {
                     customDomain: true,
                     apiAccess: true,
@@ -200,12 +201,12 @@ describe('PlanService', () => {
             expect(limits.maxUsers).toBe(2);
             expect(limits.maxFacilities).toBe(1);
             expect(limits.maxStorageMB).toBe(250);
-            expect(limits.maxAiAssists).toBe(100);
+            expect(limits.maxAiAssistsPerUser).toBe(50);
             expect(limits.features.customDomain).toBe(true);
             expect(limits.features.apiAccess).toBe(true);
         });
 
-        it('should return exact evaluation limits including monthly AI assists', async () => {
+        it('should return exact evaluation limits including per-user monthly AI assists', async () => {
             mockPrisma.company.findUnique.mockResolvedValue(mockCompany({
                 plan: 'evaluation',
                 maxUsers: 2,
@@ -219,7 +220,7 @@ describe('PlanService', () => {
                 maxUsers: 2,
                 maxFacilities: 1,
                 maxStorageMB: 250,
-                maxAiAssists: 25,
+                maxAiAssistsPerUser: 10,
             });
         });
 
@@ -232,21 +233,22 @@ describe('PlanService', () => {
             expect(limits.maxUsers).toBe(11);
             expect(limits.maxFacilities).toBe(3);
             expect(limits.maxStorageMB).toBe(5120);
-            expect(limits.maxAiAssists).toBe(1500);
+            expect(limits.maxAiAssistsPerUser).toBe(130);
             expect(limits.features.customDomain).toBe(true);
             expect(limits.features.apiAccess).toBe(true);
         });
 
         it.each([
-            ['basic', 'Starter', 100],
-            ['team', 'Team', 500],
-            ['pro', 'Pro', 1500],
-        ])('should preserve the fixed AI assist limit for the %s (%s) package', async (plan, _name, expected) => {
+            ['basic', 'Starter', 50],
+            ['team', 'Team', 80],
+            ['pro', 'Pro', 130],
+            ['enterprise', 'Enterprise', 200],
+        ])('should expose the per-user AI assist default for the %s (%s) package', async (plan, _name, expected) => {
             mockPrisma.company.findUnique.mockResolvedValue(mockCompany({ plan }));
 
             const limits = await service.getEffectiveLimits('company-1');
 
-            expect(limits.maxAiAssists).toBe(expected);
+            expect(limits.maxAiAssistsPerUser).toBe(expected);
         });
 
         it('should use DB overrides when company has custom maxUsers/maxFacilities', async () => {
@@ -696,7 +698,7 @@ describe('PlanService', () => {
                 maxUsers: 3,
                 maxFacilities: 1,
                 maxStorageMB: 250,
-                maxAiAssists: 25,
+                maxAiAssistsPerUser: 10,
                 features: { customDomain: false, apiAccess: false, advancedReports: false, twoFactor: false },
             });
         });
@@ -726,7 +728,7 @@ describe('PlanService', () => {
         it('falls back to the free plan table when the company overrides are empty and keeps API access off', async () => {
             mockPrisma.company.findUnique.mockResolvedValue(mockCompany({ plan: 'free' }));
             const limits = await service.getEffectiveLimits('company-1');
-            expect(limits).toMatchObject({ maxUsers: 3, maxFacilities: 1, maxStorageMB: 250, maxAiAssists: 25 });
+            expect(limits).toMatchObject({ maxUsers: 3, maxFacilities: 1, maxStorageMB: 250, maxAiAssistsPerUser: 10 });
             expect(limits.features.apiAccess).toBe(false);
         });
     });
