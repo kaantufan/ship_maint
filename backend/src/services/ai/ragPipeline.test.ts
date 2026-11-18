@@ -1248,6 +1248,11 @@ describe('RAG Pipeline Service', () => {
                 expect(tight.content.length).toBeLessThanOrEqual(150);
                 expect(tight.content).not.toContain('Description:');
                 expect(tight.sources).toHaveLength(1);
+
+                // The chunk fits whole only without the header: the header goes, the evidence stays intact.
+                const fitsWithoutHeader = assembleContext([chunk], 400);
+                expect(fitsWithoutHeader.content).not.toContain('Description:');
+                expect(fitsWithoutHeader.sources[0].content).toHaveLength(300);
             });
 
             it('sanitizes injection and markers in header fields like chunk text', () => {

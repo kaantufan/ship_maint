@@ -102,6 +102,8 @@ export default function Manuals() {
         },
         enabled: isModalOpen && Boolean(watchFacilityId),
         retry: false,
+        staleTime: 0,
+        refetchOnMount: 'always',
     });
 
     const uploadMutation = useMutation({

@@ -1343,13 +1343,13 @@ export function assembleContext(
         const sourceMarker = `[Source ${i + 1}${safeSource ? `: ${safeSource}` : ''}${pageMarker}]\n`;
         const separator = contextParts.length > 0 ? '\n\n' : '';
         const available = boundedMaxLength - currentLength - separator.length;
-        // The header is shown once per document and only if the budget still
-        // leaves room for chunk text; it is context, never a citation.
+        // The header is shown once per document and only if the whole chunk still
+        // fits beside it, so it never truncates evidence; it is context, never a citation.
         const documentKey = result.sourceKey ?? `result:${result.id}`;
         let header = safeHeader && !headedDocuments.has(documentKey)
             ? `${safeHeader}\n`
             : '';
-        if (available <= sourceMarker.length + header.length) header = '';
+        if (available < sourceMarker.length + header.length + safeContent.length) header = '';
         if (available <= sourceMarker.length) break;
         if (header) headedDocuments.add(documentKey);
 
