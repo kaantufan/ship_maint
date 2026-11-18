@@ -1310,6 +1310,28 @@ export function assembleContext(
 }
 
 /**
+ * Union of per-query results by chunk id, keeping the higher similarity.
+ * shortcut: merged order is raw similarity, so the per-query lexical/adjacency
+ * rerank order is not preserved; revisit if topK ever truncates merged results.
+ */
+function mergeVectorSearchResults(
+    resultLists: readonly VectorSearchResult[][],
+    requestedTopK: number | undefined,
+): VectorSearchResult[] {
+    const byId = new Map<string, VectorSearchResult>();
+    for (const result of resultLists.flat()) {
+        const existing = byId.get(result.id);
+        if (!existing || result.similarity > existing.similarity) byId.set(result.id, result);
+    }
+    return [...byId.values()]
+        .sort((left, right) => (
+            right.similarity - left.similarity
+            || compareStableIds(left.id, right.id)
+        ))
+        .slice(0, normalizeRequestedTopK(requestedTopK));
+}
+
+/**
  * Complete RAG retrieval: search + assemble.
  *
  * @param query - User query
@@ -1329,14 +1351,33 @@ export async function retrieveContext(
         providerContextProjection?: ProviderContextProjection;
         /** Internal deterministic release-test seam; never populated from an HTTP request. */
         queryEmbedding?: readonly number[];
+        /**
+         * Extra retrieval queries (for example an English translation of a
+         * non-English question). Each runs the full tenant-scoped search and the
+         * results merge by chunk, keeping the higher similarity. A failing extra
+         * query is skipped; only the primary query can fail the retrieval.
+         */
+        additionalQueries?: readonly string[];
     }
 ): Promise<RAGContext> {
     const {
         providerContextProjection,
         maxContextLength,
+        additionalQueries = [],
         ...searchOptions
     } = options;
-    const results = await searchVectors(query, companyId, searchOptions);
+    const primarySearch = searchVectors(query, companyId, searchOptions);
+    const additionalSearches = additionalQueries.map(additionalQuery => (
+        searchVectors(additionalQuery, companyId, searchOptions)
+            .catch((): VectorSearchResult[] => [])
+    ));
+    const primaryResults = await primarySearch;
+    const results = additionalSearches.length === 0
+        ? primaryResults
+        : mergeVectorSearchResults(
+            [primaryResults, ...await Promise.all(additionalSearches)],
+            searchOptions.topK,
+        );
     return assembleContext(
         results,
         maxContextLength,

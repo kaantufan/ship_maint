@@ -91,7 +91,7 @@ export interface LogAiCostInput {
     userId?: string;
     provider: AIProvider;
     model: string;
-    operation: 'chat' | 'embedding';
+    operation: 'chat' | 'embedding' | 'query_translation';
     chatbotType?: 'HELP' | 'MANUAL' | 'MAINTENANCE';
     inputTokens: number;
     outputTokens?: number;

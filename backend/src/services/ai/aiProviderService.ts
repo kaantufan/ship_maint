@@ -775,13 +775,20 @@ export function resetRateLimitStateForTesting(): void {
  *
  * @param streaming - Whether to enable streaming responses
  * @param temperature - Sampling temperature (0-2, default 0.3)
+ * @param maxOutputTokens - Output cap; may only tighten the runtime limit
  * @returns Configured chat model instance
  */
 export function createChatModel(
     streaming: boolean = true,
-    temperature: number = 0.3
+    temperature: number = 0.3,
+    maxOutputTokens: number = AI_PROVIDER_RUNTIME_LIMITS.maxOutputTokens,
 ): BaseChatModel {
     const config = getAIConfig();
+    // A caller may only tighten the output cap, never raise it.
+    const outputTokenLimit = Math.min(
+        AI_PROVIDER_RUNTIME_LIMITS.maxOutputTokens,
+        Math.max(1, Math.floor(maxOutputTokens)),
+    );
 
     try {
         switch (config.provider) {
@@ -792,7 +799,7 @@ export function createChatModel(
                     streaming,
                     apiKey: config.openai.apiKey,
                     timeout: AI_PROVIDER_RUNTIME_LIMITS.requestTimeoutMs,
-                    maxTokens: AI_PROVIDER_RUNTIME_LIMITS.maxOutputTokens,
+                    maxTokens: outputTokenLimit,
                     ...PROVIDER_RETRY_OPTIONS,
                     ...(config.openai.baseUrl && {
                         configuration: { baseURL: config.openai.baseUrl },
@@ -806,7 +813,7 @@ export function createChatModel(
                     temperature,
                     streaming,
                     apiKey: config.anthropic.apiKey,
-                    maxTokens: AI_PROVIDER_RUNTIME_LIMITS.maxOutputTokens,
+                    maxTokens: outputTokenLimit,
                     clientOptions: {
                         timeout: AI_PROVIDER_RUNTIME_LIMITS.requestTimeoutMs,
                     },
@@ -822,7 +829,7 @@ export function createChatModel(
                     model: config.ollama.chatModel,
                     temperature,
                     baseUrl: config.ollama.baseUrl,
-                    numPredict: AI_PROVIDER_RUNTIME_LIMITS.maxOutputTokens,
+                    numPredict: outputTokenLimit,
                     fetch: boundedProviderFetch,
                     ...PROVIDER_RETRY_OPTIONS,
                 }) as unknown as BaseChatModel;

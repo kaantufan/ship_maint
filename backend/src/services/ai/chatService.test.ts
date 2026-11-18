@@ -246,6 +246,7 @@ import {
     ChatServiceError,
     parseExplicitSourceCitations,
 } from './chatService';
+import { AI_PROMPT_MAX_INPUT_TOKENS } from './promptBudget';
 
 describe('Chat Service', () => {
     const mockPrisma = {
@@ -356,6 +357,22 @@ describe('Chat Service', () => {
         return () => assembledContext;
     }
 
+    function arrangeEvidenceConversation(id: string) {
+        mockRAGPipeline.retrieveContext.mockResolvedValue({
+            content: '[Source 1: manual.pdf]\nImpeller nut: 46 Nm.',
+            sources: [{ content: 'Impeller nut: 46 Nm.', similarity: 0.62, sourceDocument: 'manual.pdf' }],
+            totalTokens: 10,
+        });
+        mockPrisma.ragConversation.findFirst.mockResolvedValue({
+            id,
+            companyId: 'company-1',
+            userId: 'user-1',
+            messages: [],
+        });
+        mockPrisma.ragConversation.create.mockResolvedValue({ id });
+        mockPrisma.ragConversation.update.mockResolvedValue({ id });
+    }
+
     // ==========================================
     // Chat Completion Tests
     // ==========================================
@@ -412,6 +429,135 @@ describe('Chat Service', () => {
                 sources: [sources[0]],
                 invalidMarker: true,
             });
+        });
+    });
+
+    describe('cross-language retrieval query', () => {
+        const TURKISH_QUESTION = 'P-101 pompasında titreşim kaç mm/s olunca pompayı hemen durdurmalıyım? Çark somununun sıkma torku nedir?';
+        const ENGLISH_QUERY = 'At what vibration in mm/s must pump P-101 be stopped immediately? What is the impeller nut torque?';
+
+        it('translates a non-English MANUAL question once and retrieves with both queries', async () => {
+            arrangeEvidenceConversation('conv-translate');
+            const invoke = vi.fn()
+                .mockResolvedValueOnce({
+                    content: `  ${ENGLISH_QUERY}\n`,
+                    usage_metadata: { input_tokens: 90, output_tokens: 30, total_tokens: 120 },
+                })
+                .mockResolvedValueOnce({ content: 'Nut torque is 46 Nm [Source 1].' });
+            mockAIProviderService.createChatModel.mockReturnValue({ invoke });
+
+            const result = await chat(
+                TURKISH_QUESTION,
+                'MANUAL',
+                'company-1',
+                'user-1',
+                { facilityId: 'facility-1', systemKbLanguage: 'tr' },
+            );
+
+            expect(invoke).toHaveBeenCalledTimes(2);
+            expect(mockAIProviderService.createChatModel).toHaveBeenNthCalledWith(1, false, 0, expect.any(Number));
+            const translationMessages = invoke.mock.calls[0][0] as Array<{ content: string }>;
+            expect(translationMessages[0].content).toMatch(/translat/i);
+            expect(translationMessages[1].content).toContain('pompasında');
+            // The extra call is metered by the in-process limiter with its own small estimate.
+            const translationCharge = (mockAIProviderService.withRateLimit.mock.calls[0] as unknown[])[1] as number;
+            expect(translationCharge).toBeGreaterThan(256);
+            expect(translationCharge).toBeLessThan(1_000);
+            expect(mockRAGPipeline.retrieveContext).toHaveBeenCalledWith(
+                TURKISH_QUESTION,
+                'company-1',
+                expect.objectContaining({
+                    facilityId: 'facility-1',
+                    additionalQueries: [ENGLISH_QUERY],
+                }),
+            );
+            // The answer call still receives the user's own wording, never the translation.
+            const answerPayload = JSON.stringify(invoke.mock.calls[1][0]);
+            expect(answerPayload).toContain('pompasında');
+            expect(answerPayload).not.toContain('impeller nut torque?');
+            expect(result.content).toContain('46 Nm');
+            expect(mockLogAiCost).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    operation: 'query_translation',
+                    chatbotType: 'MANUAL',
+                    inputTokens: 90,
+                    outputTokens: 30,
+                    success: true,
+                }),
+                { strict: false },
+            );
+        });
+
+        it('falls back to original-query retrieval without throwing when translation fails', async () => {
+            arrangeEvidenceConversation('conv-translate-fail');
+            const invoke = vi.fn()
+                .mockRejectedValueOnce(new Error('provider timeout'))
+                .mockResolvedValueOnce({ content: 'Nut torque is 46 Nm [Source 1].' });
+            mockAIProviderService.createChatModel.mockReturnValue({ invoke });
+
+            const result = await chat(
+                TURKISH_QUESTION,
+                'MANUAL',
+                'company-1',
+                'user-1',
+                { facilityId: 'facility-1', systemKbLanguage: 'tr' },
+            );
+
+            expect(result.content).toContain('46 Nm');
+            const retrievalOptions = mockRAGPipeline.retrieveContext.mock.calls[0][2];
+            expect(retrievalOptions).not.toHaveProperty('additionalQueries');
+            expect(mockLogAiCost).toHaveBeenCalledWith(
+                expect.objectContaining({ operation: 'query_translation', success: false }),
+            );
+        });
+
+        it.each([
+            ['an explicit English request language', 'What is the impeller nut torque?', { systemKbLanguage: 'en' }],
+            ['an absent language with an ASCII question', 'What is the impeller nut torque?', {}],
+        ])('makes no translation call for %s', async (_label, question, extra) => {
+            arrangeEvidenceConversation('conv-english');
+            const invoke = vi.fn().mockResolvedValue({ content: 'Nut torque is 46 Nm [Source 1].' });
+            mockAIProviderService.createChatModel.mockReturnValue({ invoke });
+
+            await chat(question, 'MANUAL', 'company-1', 'user-1', { facilityId: 'facility-1', ...extra });
+
+            expect(invoke).toHaveBeenCalledTimes(1);
+            expect(mockRAGPipeline.retrieveContext.mock.calls[0][2]).not.toHaveProperty('additionalQueries');
+        });
+
+        it('falls back to a non-ASCII heuristic only when the client sent no language', async () => {
+            arrangeEvidenceConversation('conv-heuristic');
+            const invoke = vi.fn()
+                .mockResolvedValueOnce({ content: ENGLISH_QUERY })
+                .mockResolvedValueOnce({ content: 'Nut torque is 46 Nm [Source 1].' });
+            mockAIProviderService.createChatModel.mockReturnValue({ invoke });
+
+            await chat(TURKISH_QUESTION, 'MANUAL', 'company-1', 'user-1', { facilityId: 'facility-1' });
+
+            expect(invoke).toHaveBeenCalledTimes(2);
+            expect(mockRAGPipeline.retrieveContext.mock.calls[0][2].additionalQueries).toEqual([ENGLISH_QUERY]);
+        });
+
+        it('applies the same translation to the streaming path', async () => {
+            arrangeEvidenceConversation('conv-translate-stream');
+            const invoke = vi.fn().mockResolvedValue({ content: ENGLISH_QUERY });
+            const stream = vi.fn().mockResolvedValue((async function* () {
+                yield { content: 'Nut torque is 46 Nm [Source 1].' };
+            })());
+            mockAIProviderService.createChatModel.mockReturnValue({ invoke, stream });
+
+            for await (const _chunk of streamChat(
+                TURKISH_QUESTION,
+                'MANUAL',
+                'company-1',
+                'user-1',
+                { facilityId: 'facility-1', systemKbLanguage: 'tr' },
+            )) {
+                // Consume the stream.
+            }
+
+            expect(invoke).toHaveBeenCalledTimes(1);
+            expect(mockRAGPipeline.retrieveContext.mock.calls[0][2].additionalQueries).toEqual([ENGLISH_QUERY]);
         });
     });
 
@@ -1075,7 +1221,7 @@ describe('Chat Service', () => {
                 role: index % 2 === 0 ? 'user' : 'assistant',
                 content: `${index === 0 ? 'oldest-sentinel' : ''}${
                     index === 19 ? 'newest-sentinel' : ''
-                }${'h'.repeat(700)}`,
+                }${'h'.repeat(1_500)}`,
                 timestamp: new Date().toISOString(),
             }));
             mockPrisma.ragConversation.findFirst.mockResolvedValue({
@@ -1097,17 +1243,76 @@ describe('Chat Service', () => {
             const providerMessages = invoke.mock.calls[0][0] as Array<{ content: string }>;
             const providerText = providerMessages.map(item => item.content).join('');
             expect(Buffer.byteLength(providerText, 'utf8') + 10)
-                .toBeLessThanOrEqual(4_000);
+                .toBeLessThanOrEqual(AI_PROMPT_MAX_INPUT_TOKENS);
             expect(providerText).toContain('newest-sentinel');
             expect(providerText).not.toContain('oldest-sentinel');
         });
 
+        it('sends every retrieved evidence chunk of a normal MANUAL question to the provider', async () => {
+            // Real MANUAL prompt: the mocked "System prompt here" would hide the budget squeeze.
+            const { CHATBOT_SYSTEM_PROMPTS } = await vi.importActual<
+                typeof import('../../config/aiConfig')
+            >('../../config/aiConfig');
+            mockAIProviderService.getSystemPrompt.mockReturnValue(CHATBOT_SYSTEM_PROMPTS.MANUAL);
+            const actualPipeline = await vi.importActual<typeof import('./ragPipeline')>(
+                './ragPipeline',
+            );
+            const facts = ['vibration limit 7.1 mm/s', 'impeller nut 46 Nm', 'bearing grease 12 g', 'seal flush 2.5 bar'];
+            const results = facts.map((fact, index) => ({
+                id: `chunk-${index}`,
+                content: `${fact}. ${`Section ${index} detail text. `.repeat(14)}`.slice(0, 450),
+                similarity: 0.64 - index * 0.04,
+                metadata: { sourceDocument: 'aquaflow-cp-80.pdf', pageNumber: 1 },
+            }));
+            mockRAGPipeline.retrieveContext.mockImplementation(async (
+                _query: string,
+                _companyId: string,
+                options: {
+                    maxContextLength?: number;
+                    providerContextProjection?: (value: string) => string;
+                },
+            ) => actualPipeline.assembleContext(
+                results,
+                options.maxContextLength,
+                options.providerContextProjection,
+            ));
+            const invoke = vi.fn().mockResolvedValue({
+                content: 'Stop at 7.1 mm/s [Source 1]; the nut is 46 Nm [Source 2].',
+            });
+            mockAIProviderService.createChatModel.mockReturnValue({ invoke });
+            mockPrisma.ragConversation.findFirst.mockResolvedValue({
+                id: 'conv-wide-context',
+                companyId: 'company-1',
+                userId: 'user-1',
+                messages: [],
+            });
+            mockPrisma.ragConversation.create.mockResolvedValue({ id: 'conv-wide-context' });
+            mockPrisma.ragConversation.update.mockResolvedValue({ id: 'conv-wide-context' });
+
+            await chat(
+                'At what vibration level in mm/s must the CP-80 pump be stopped immediately, and what is the impeller nut torque?',
+                'MANUAL',
+                'company-1',
+                'user-1',
+                { facilityId: 'facility-1' },
+            );
+
+            const options = mockRAGPipeline.retrieveContext.mock.calls[0][2];
+            expect(options.maxContextLength).toBeGreaterThanOrEqual(3_500);
+            const systemMessage = (invoke.mock.calls[0][0] as Array<{ content: string }>)[0].content;
+            for (const fact of facts) expect(systemMessage).toContain(fact);
+            expect(systemMessage).toContain('[Source 4');
+        });
+
         it.each([
-            ['CJK', '海'.repeat(2_000)],
-            ['emoji', '🚢'.repeat(2_000)],
-            ['combining marks', 'e\u0301'.repeat(2_000)],
-        ])('fails closed before provider admission for an oversized %s request', async (_label, message) => {
-            const invoke = vi.fn();
+            ['CJK', '海'.repeat(6_000)],
+            ['emoji', '🚢'.repeat(5_000)],
+            ['combining marks', 'e\u0301'.repeat(6_000)],
+        ])('keeps a maximal %s request inside the hard provider input cap', async (_label, message) => {
+            // sanitizeUserInput caps a message at 2_000 UTF-16 units (at most 6_000
+            // bytes), so the 16_000-unit cap can no longer be exceeded by user text
+            // alone; promptBudget.test.ts covers the fail-closed throw directly.
+            const invoke = vi.fn().mockResolvedValue({ content: 'Verified [Source 1].' });
             mockAIProviderService.createChatModel.mockReturnValue({ invoke });
             mockRAGPipeline.retrieveContext.mockResolvedValue({
                 content: '[Source 1]\nverified evidence',
@@ -1122,14 +1327,14 @@ describe('Chat Service', () => {
                 messages: [],
             });
 
-            await expect(chat(
-                message,
-                'MANUAL',
-                'company-1',
-                'user-1',
-                { facilityId: 'facility-1' },
-            )).rejects.toThrow('Chat completion failed');
-            expect(invoke).not.toHaveBeenCalled();
+            await chat(message, 'MANUAL', 'company-1', 'user-1', { facilityId: 'facility-1' });
+
+            const providerMessages = invoke.mock.calls[0][0] as Array<{ content: string }>;
+            const providerBytes = Buffer.byteLength(
+                providerMessages.map(item => item.content).join(''),
+                'utf8',
+            );
+            expect(providerBytes).toBeLessThanOrEqual(AI_PROMPT_MAX_INPUT_TOKENS);
         });
 
         it('keeps hostile normal-response citations identical to the sanitized provider evidence', async () => {
@@ -1508,7 +1713,7 @@ describe('Chat Service', () => {
                 'MAINTENANCE',
                 'company-1',
                 'user-1',
-                { conversationId: 'existing-conv', facilityId: 'facility-1' },
+                { conversationId: 'existing-conv', facilityId: 'facility-1', systemKbLanguage: 'en' },
             );
 
             const providerPayload = JSON.stringify(invoke.mock.calls[0][0]);
@@ -1527,7 +1732,7 @@ describe('Chat Service', () => {
                 providerContextProjection: expect.any(Function),
             });
             expect(mockRAGPipeline.retrieveContext.mock.calls[0][2].maxContextLength)
-                .toBeLessThanOrEqual(1_000);
+                .toBeLessThanOrEqual(Math.floor(AI_PROMPT_MAX_INPUT_TOKENS / 4));
         });
 
         it('does not echo provider-bound text through chat errors or logs', async () => {
@@ -1704,6 +1909,7 @@ describe('Chat Service', () => {
                 {
                     conversationId: 'unicode-quota-chat',
                     facilityId: 'facility-1',
+                    systemKbLanguage: 'en',
                     quotaReservation: { release, retainUntilExpiry, resize },
                 },
             );

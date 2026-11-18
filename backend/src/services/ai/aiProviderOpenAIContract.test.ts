@@ -131,6 +131,11 @@ describe('AI provider constructor integration contracts', () => {
         expect(model.apiUrl).toBe('https://configured-anthropic-chat.example');
     });
 
+    it('lets a caller tighten but never raise the chat output cap', () => {
+        expect((createChatModel(false, 0, 256) as unknown as OpenAIChatInternals).maxTokens).toBe(256);
+        expect((createChatModel(false, 0, 50_000) as unknown as OpenAIChatInternals).maxTokens).toBe(1_000);
+    });
+
     it('pins the OpenAI request timeout, total attempts, output cap, and embedding timeout', () => {
         const chat = createChatModel() as unknown as OpenAIChatInternals;
         const embeddings = createEmbeddingModel() as unknown as OpenAIEmbeddingRuntimeInternals;
@@ -138,7 +143,7 @@ describe('AI provider constructor integration contracts', () => {
         expect(AI_PROVIDER_RUNTIME_LIMITS).toEqual({
             requestTimeoutMs: 30_000,
             maxAttempts: 3,
-            maxInputTokens: 4_000,
+            maxInputTokens: 16_000,
             maxOutputTokens: 1_000,
             streamChunkTimeoutMs: 30_000,
             streamTotalTimeoutMs: 90_000,

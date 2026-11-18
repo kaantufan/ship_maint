@@ -1684,6 +1684,81 @@ describe('RAG Pipeline Service', () => {
             expect(context.sources).toBeDefined();
             expect(context.totalTokens).toBeGreaterThanOrEqual(0);
         });
+
+        describe('additionalQueries (cross-language retrieval)', () => {
+            const ORIGINAL_VECTOR = Array(1536).fill(0.1);
+            const ENGLISH_VECTOR = Array(1536).fill(0.2);
+            const rowsByVector = new Map<string, Array<{
+                id: string;
+                content: string;
+                metadata: string;
+                similarity: number;
+            }>>();
+
+            function mockTwoQueryCorpus(failEnglish = false) {
+                rowsByVector.set(`[${ORIGINAL_VECTOR.join(',')}]`, [
+                    { id: 'shared', content: 'Shared grease interval is 2000 h.', metadata: '{}', similarity: 0.55 },
+                    { id: 'english-only', content: 'Impeller nut: 46 Nm.', metadata: '{}', similarity: 0.42 },
+                ]);
+                rowsByVector.set(`[${ENGLISH_VECTOR.join(',')}]`, [
+                    { id: 'english-only', content: 'Impeller nut: 46 Nm.', metadata: '{}', similarity: 0.62 },
+                    { id: 'shared', content: 'Shared grease interval is 2000 h.', metadata: '{}', similarity: 0.61 },
+                ]);
+                mockEmbeddingService.generateEmbedding.mockImplementation(
+                    async (text: string) => ORIGINAL_VECTOR.map(value => (
+                        text.startsWith('english') ? value * 2 : value
+                    )),
+                );
+                mockPrisma.$queryRawUnsafe.mockImplementation(async (sql: string, vector: string) => {
+                    if (sql.includes('scoped_anchors')) return [];
+                    if (failEnglish && vector === `[${ENGLISH_VECTOR.join(',')}]`) {
+                        throw new Error('database unavailable');
+                    }
+                    return rowsByVector.get(vector) ?? [];
+                });
+            }
+
+            it('retrieves with every query and merges by chunk keeping the higher similarity', async () => {
+                mockTwoQueryCorpus();
+
+                const context = await retrieveContext('original turkish question', 'company-1', {
+                    facilityId: 'facility-1',
+                    topK: 5,
+                    additionalQueries: ['english translated question'],
+                });
+
+                expect(mockEmbeddingService.generateEmbedding.mock.calls.map(call => call[0]))
+                    .toEqual(['original turkish question', 'english translated question']);
+                expect(context.sources.map(source => [source.content, source.similarity])).toEqual([
+                    ['Impeller nut: 46 Nm.', 0.62],
+                    ['Shared grease interval is 2000 h.', 0.61],
+                ]);
+            });
+
+            it('still applies the similarity threshold to every query', async () => {
+                mockTwoQueryCorpus();
+
+                const context = await retrieveContext('original turkish question', 'company-1', {
+                    facilityId: 'facility-1',
+                    additionalQueries: ['english translated question'],
+                    similarityThreshold: 0.615,
+                });
+
+                expect(context.sources.map(source => source.content)).toEqual(['Impeller nut: 46 Nm.']);
+            });
+
+            it('falls back to the original query when an additional query fails', async () => {
+                mockTwoQueryCorpus(true);
+
+                const context = await retrieveContext('original turkish question', 'company-1', {
+                    facilityId: 'facility-1',
+                    additionalQueries: ['english translated question'],
+                });
+
+                expect(context.sources.map(source => source.content))
+                    .toEqual(['Shared grease interval is 2000 h.']);
+            });
+        });
     });
 
     // ==========================================
