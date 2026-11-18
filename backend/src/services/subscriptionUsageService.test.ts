@@ -8,6 +8,7 @@ const { mockPrisma, mockPlanService } = vi.hoisted(() => ({
         subscription: { findFirst: vi.fn() },
         subscriptionEvent: { count: vi.fn(), create: vi.fn() },
         user: { count: vi.fn() },
+        aiUsageQuota: { findFirst: vi.fn() },
         facility: { count: vi.fn() },
         system: { count: vi.fn() },
         document: { aggregate: vi.fn() },
@@ -55,6 +56,7 @@ describe('subscriptionUsageService', () => {
             status: 'TRIALING',
         });
         mockPrisma.user.count.mockResolvedValue(2);
+        mockPrisma.aiUsageQuota.findFirst.mockResolvedValue(null);
         mockPrisma.facility.count.mockResolvedValue(1);
         mockPrisma.system.count.mockResolvedValue(8);
         mockPrisma.document.aggregate.mockResolvedValue({ _sum: { fileSize: 1024 } });
@@ -79,7 +81,7 @@ describe('subscriptionUsageService', () => {
             maxUsers: 2,
             maxFacilities: 1,
             maxStorageMB: 250,
-            maxAiAssists: 25,
+            maxAiAssistsPerUser: 10,
             features: {},
             status: 'trial',
         });
@@ -96,6 +98,10 @@ describe('subscriptionUsageService', () => {
         });
         expect(mockPrisma.user.count).toHaveBeenCalledWith({
             where: { companyId: 'company-1', isActive: true, deletedAt: null },
+        });
+        // AI allowance counts only approved, active, non-deleted users.
+        expect(mockPrisma.user.count).toHaveBeenCalledWith({
+            where: { companyId: 'company-1', status: 'APPROVED', isActive: true, deletedAt: null },
         });
         expect(mockPrisma.facility.count).toHaveBeenCalledWith({
             where: { companyId: 'company-1', isActive: true, deletedAt: null },
@@ -184,13 +190,16 @@ describe('subscriptionUsageService', () => {
                 maxUsers: 2,
                 maxFacilities: 1,
                 maxStorageBytes: String(250 * 1024 * 1024),
-                maxAiAssists: 25,
+                maxAiAssists: 20,
+                aiAssistsPerUser: 10,
+                aiAssistsActiveUsers: 2,
+                aiAssistsCompanyCap: null,
             },
             percentages: {
                 users: 100,
                 facilities: 100,
                 storage: 0,
-                ai: 28,
+                ai: 35,
             },
             measuredAt: '2026-08-23T14:15:16.000Z',
         });
@@ -250,7 +259,7 @@ describe('subscriptionUsageService', () => {
             maxUsers: 2,
             maxFacilities: 1,
             maxStorageMB: 250,
-            maxAiAssists: 25,
+            maxAiAssistsPerUser: 10,
         },
         {
             publicName: 'Core',
@@ -258,7 +267,7 @@ describe('subscriptionUsageService', () => {
             maxUsers: 10,
             maxFacilities: 2,
             maxStorageMB: 1024,
-            maxAiAssists: null,
+            maxAiAssistsPerUser: 50,
         },
         {
             publicName: 'Complete',
@@ -266,14 +275,14 @@ describe('subscriptionUsageService', () => {
             maxUsers: 30,
             maxFacilities: 2,
             maxStorageMB: 10240,
-            maxAiAssists: null,
+            maxAiAssistsPerUser: 130,
         },
     ])('enforces the exact $publicName entitlement boundaries', async ({
         planCode,
         maxUsers,
         maxFacilities,
         maxStorageMB,
-        maxAiAssists,
+        maxAiAssistsPerUser,
     }) => {
         const maxStorageBytes = BigInt(maxStorageMB) * 1024n * 1024n;
         mockPrisma.subscription.findFirst.mockResolvedValue({
@@ -287,7 +296,7 @@ describe('subscriptionUsageService', () => {
             maxUsers,
             maxFacilities,
             maxStorageMB,
-            maxAiAssists,
+            maxAiAssistsPerUser,
             features: {},
             status: planCode === 'evaluation' ? 'trial' : 'active',
         });
@@ -325,18 +334,14 @@ describe('subscriptionUsageService', () => {
                 requested: 2,
             });
 
-        if (maxAiAssists === null) {
-            mockPrisma.subscriptionEvent.count.mockResolvedValue(1_000_000);
-            await expect(assertEntitlement('company-1', { resource: 'ai', amount: 1_000 }, measuredAt))
-                .resolves.toMatchObject({ allowed: true, current: 1_000_000, max: null, requested: 1_000 });
-        } else {
-            mockPrisma.subscriptionEvent.count.mockResolvedValue(maxAiAssists - 1);
-            await expect(assertEntitlement('company-1', { resource: 'ai' }, measuredAt))
-                .resolves.toMatchObject({ allowed: true, current: maxAiAssists - 1, max: maxAiAssists });
-            mockPrisma.subscriptionEvent.count.mockResolvedValue(maxAiAssists);
-            await expect(assertEntitlement('company-1', { resource: 'ai' }, measuredAt))
-                .rejects.toMatchObject({ resource: 'ai', current: maxAiAssists, max: maxAiAssists });
-        }
+        // Company pool = per-user allowance x active users (maxUsers - 1 here).
+        const maxAiAssists = maxAiAssistsPerUser * (maxUsers - 1);
+        mockPrisma.subscriptionEvent.count.mockResolvedValue(maxAiAssists - 1);
+        await expect(assertEntitlement('company-1', { resource: 'ai' }, measuredAt))
+            .resolves.toMatchObject({ allowed: true, current: maxAiAssists - 1, max: maxAiAssists });
+        mockPrisma.subscriptionEvent.count.mockResolvedValue(maxAiAssists);
+        await expect(assertEntitlement('company-1', { resource: 'ai' }, measuredAt))
+            .rejects.toMatchObject({ resource: 'ai', current: maxAiAssists, max: maxAiAssists });
     });
 
     it('enforces evaluation users, facilities, storage, and AI assist limits', async () => {
@@ -364,22 +369,22 @@ describe('subscriptionUsageService', () => {
         });
 
         mockPrisma.document.aggregate.mockResolvedValue({ _sum: { fileSize: 0 } });
-        mockPrisma.subscriptionEvent.count.mockResolvedValue(25);
+        mockPrisma.subscriptionEvent.count.mockResolvedValue(10);
         await expect(assertEntitlement('company-1', { resource: 'ai' }, measuredAt)).rejects.toMatchObject({
             resource: 'ai',
-            current: 25,
-            max: 25,
+            current: 10,
+            max: 10,
         });
     });
 
     it('serializes and durably consumes the final evaluation AI-assist slot', async () => {
-        mockPrisma.subscriptionEvent.count.mockResolvedValue(24);
+        mockPrisma.subscriptionEvent.count.mockResolvedValue(19);
 
         await expect(consumeAiAssistEntitlement(
             'company-1',
             'user-1',
             measuredAt,
-        )).resolves.toMatchObject({ allowed: true, current: 24, max: 25 });
+        )).resolves.toMatchObject({ allowed: true, current: 19, max: 20 });
 
         expect(mockPrisma.$queryRaw).toHaveBeenCalled();
         expect(mockPrisma.subscriptionEvent.create).toHaveBeenCalledWith({
@@ -394,7 +399,7 @@ describe('subscriptionUsageService', () => {
         });
     });
 
-    it('records AI usage even when the active plan has no AI ceiling', async () => {
+    it('gives enterprise 200 assists per active user and rejects at the pooled allowance', async () => {
         mockPrisma.subscription.findFirst.mockResolvedValue({
             id: 'subscription-1',
             companyId: 'company-1',
@@ -402,23 +407,42 @@ describe('subscriptionUsageService', () => {
             status: 'ACTIVE',
             trialEndsAt: null,
         });
-        mockPrisma.subscriptionEvent.count.mockResolvedValue(41);
+        mockPrisma.user.count.mockResolvedValue(3);
         mockPlanService.getEffectiveLimits.mockResolvedValue({
             plan: 'enterprise',
             maxUsers: 1000,
             maxFacilities: 1000,
             maxStorageMB: 102400,
-            maxAiAssists: null,
+            maxAiAssistsPerUser: 200,
             features: {},
             status: 'active',
         });
 
-        await expect(consumeAiAssistEntitlement(
-            'company-1',
-            'user-1',
-            measuredAt,
-        )).resolves.toMatchObject({ allowed: true, current: 41, max: null, requested: 1 });
+        mockPrisma.subscriptionEvent.count.mockResolvedValue(599);
+        await expect(consumeAiAssistEntitlement('company-1', 'user-1', measuredAt))
+            .resolves.toMatchObject({ allowed: true, current: 599, max: 600, requested: 1 });
         expect(mockPrisma.subscriptionEvent.create).toHaveBeenCalledTimes(1);
+
+        mockPrisma.subscriptionEvent.count.mockResolvedValue(600);
+        await expect(consumeAiAssistEntitlement('company-1', 'user-1', measuredAt))
+            .rejects.toMatchObject({ resource: 'ai', current: 600, max: 600 });
+        expect(mockPrisma.subscriptionEvent.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('applies the admin per-user override and company cap to the pooled allowance', async () => {
+        mockPrisma.user.count.mockResolvedValue(4);
+        mockPrisma.aiUsageQuota.findFirst.mockResolvedValue({ aiAssistsPerUserOverride: 25, aiAssistsCompanyCap: 60 });
+
+        mockPrisma.subscriptionEvent.count.mockResolvedValue(59);
+        await expect(consumeAiAssistEntitlement('company-1', 'user-1', measuredAt))
+            .resolves.toMatchObject({ allowed: true, max: 60 });
+        expect(mockPrisma.aiUsageQuota.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+            where: { companyId: 'company-1', userId: null },
+        }));
+
+        mockPrisma.subscriptionEvent.count.mockResolvedValue(60);
+        await expect(consumeAiAssistEntitlement('company-1', 'user-1', measuredAt))
+            .rejects.toMatchObject({ resource: 'ai', current: 60, max: 60 });
     });
 
     it('rejects an expired evaluation and never records an AI assist', async () => {

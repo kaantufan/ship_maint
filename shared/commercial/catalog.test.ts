@@ -39,7 +39,7 @@ test('free is the permanent no-card open-sign-up plan and never has a duration',
     operationalUsersPerActiveFacility: 3,
     activeFacilities: 1,
     protectedStorageMiB: 250,
-    aiAssistsPerRollingMonth: 25,
+    aiAssistsPerUserPerMonth: 10,
   });
 });
 
@@ -52,7 +52,7 @@ test('evaluation is a bounded 30-day no-card offer rather than a permanent free 
     operationalUsersPerActiveFacility: 2,
     activeFacilities: 1,
     protectedStorageMiB: 250,
-    aiAssistsPerRollingMonth: 25,
+    aiAssistsPerUserPerMonth: 10,
   });
   expect(JSON.stringify(evaluation)).not.toMatch(/free.forever|lifetime|unlimited/i);
 });
@@ -69,19 +69,19 @@ test('paid offers disclose fixed limits without public prices or checkout', () =
     operationalUsersPerActiveFacility: 2,
     activeFacilities: 1,
     protectedStorageMiB: 250,
-    aiAssistsPerRollingMonth: 100,
+    aiAssistsPerUserPerMonth: 50,
   });
   expect(team.entitlements).toStrictEqual({
     operationalUsersPerActiveFacility: 6,
     activeFacilities: 2,
     protectedStorageMiB: 1024,
-    aiAssistsPerRollingMonth: 500,
+    aiAssistsPerUserPerMonth: 80,
   });
   expect(pro.entitlements).toStrictEqual({
     operationalUsersPerActiveFacility: 11,
     activeFacilities: 3,
     protectedStorageMiB: 5120,
-    aiAssistsPerRollingMonth: 1500,
+    aiAssistsPerUserPerMonth: 130,
   });
   expect(starter.extraUsers.maximum).toBe(2);
   expect(team.extraUsers.maximum).toBe(4);

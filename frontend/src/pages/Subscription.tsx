@@ -10,9 +10,10 @@ type UsageCardProps = {
     label: string;
     value: string;
     percentage: number | null;
+    detail?: string;
 };
 
-function UsageCard({ label, value, percentage }: UsageCardProps) {
+function UsageCard({ label, value, percentage, detail }: UsageCardProps) {
     const hasPercentage = typeof percentage === 'number' && Number.isFinite(percentage);
     const boundedPercentage = Math.min(100, Math.max(0, hasPercentage ? percentage : 0));
     return (
@@ -24,6 +25,7 @@ function UsageCard({ label, value, percentage }: UsageCardProps) {
             <div className="mt-3 h-2 overflow-hidden rounded-full bg-n-panel-alt" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={hasPercentage ? Math.round(boundedPercentage) : undefined}>
                 <div className="h-full rounded-full bg-n-accent" style={{ width: `${boundedPercentage}%` }} />
             </div>
+            {detail && <p className="mt-2 text-xs text-n-muted">{detail}</p>}
         </article>
     );
 }
@@ -68,6 +70,15 @@ export default function Subscription() {
                 ? formatNumber(usage.usage.aiAssistsRollingMonth)
                 : `${formatNumber(usage.usage.aiAssistsRollingMonth)} / ${formatNumber(usage.limits.maxAiAssists)}`,
             percentage: usage.percentages.ai,
+            detail: usage.limits.maxAiAssists === null ? undefined : t(
+                usage.limits.aiAssistsCompanyCap === null ? 'subscription.aiAllowance' : 'subscription.aiAllowanceCapped',
+                {
+                    perUser: formatNumber(usage.limits.aiAssistsPerUser),
+                    users: formatNumber(usage.limits.aiAssistsActiveUsers),
+                    cap: usage.limits.aiAssistsCompanyCap === null ? undefined : formatNumber(usage.limits.aiAssistsCompanyCap),
+                    total: formatNumber(usage.limits.maxAiAssists),
+                },
+            ),
         },
     ];
 

@@ -2186,7 +2186,7 @@
     "feature5": "Gestão de estoque",
     "feature6": "Relatórios avançados",
     "openTitle": "Crie seu espaço de trabalho gratuito",
-    "openSummary": "Plano gratuito: sem cartão e sem limite de tempo. Até {{users}} usuários, {{facilities}} embarcação ou instalação, {{storageMiB}} MiB de armazenamento e {{aiAssists}} assistências de IA por mês. Verifique seu e-mail e seu espaço de trabalho fica pronto na hora.",
+    "openSummary": "Plano gratuito: sem cartão e sem limite de tempo. Até {{users}} usuários, {{facilities}} embarcação ou instalação, {{storageMiB}} MiB de armazenamento e {{aiAssists}} assistências de IA por usuário por mês. Verifique seu e-mail e seu espaço de trabalho fica pronto na hora.",
     "openFormLabel": "Cadastro no plano gratuito",
     "openCreateAccount": "Criar espaço de trabalho gratuito",
     "unavailableTitle": "O cadastro não está aberto",
@@ -2998,6 +2998,23 @@
         "fallback": "A platform activity occurred."
       }
     },
+    "aiAllowance": {
+      "title": "Cota de IA da empresa",
+      "selectCompany": "Selecione uma empresa para ver ou alterar a cota de IA.",
+      "plan": "Plano",
+      "activeUsers": "Usuários ativos",
+      "used": "Usado neste mês: {{used}} / {{allowance}} perguntas",
+      "perUser": "Perguntas de IA por usuário por mês",
+      "planDefault": "Padrão do plano ({{value}})",
+      "cap": "Limite mensal da empresa (opcional)",
+      "noCap": "Sem limite",
+      "ceilingsNote": "Os limites de tokens e de USD abaixo permanecem iguais e continuam valendo separadamente.",
+      "reset": "Restaurar padrão",
+      "save": "Salvar",
+      "saved": "Cota de IA salva.",
+      "saveFailed": "Não foi possível salvar a cota de IA.",
+      "loadFailed": "Não foi possível carregar a cota de IA."
+    },
     "usage": {
       "title": "Carga do sistema",
       "subtitle": "Veja a carga da API por empresa, usuário e rota.",
@@ -3558,6 +3575,8 @@
     "facilities": "Instalações",
     "storage": "Armazenamento protegido",
     "aiAssists": "Assistências de IA neste mês",
+    "aiAllowance": "{{perUser}} por usuário × {{users}} usuários = {{total}} neste mês",
+    "aiAllowanceCapped": "{{perUser}} por usuário × {{users}} usuários, limitado a {{cap}} = {{total}} neste mês",
     "needMore": "Precisa de outros limites?",
     "contactOnly": "As assinaturas pagas ainda não estão ativas. Esta área será habilitada assim que a preparação operacional for concluída.",
     "contactUpgrade": "Ver opções de plano",

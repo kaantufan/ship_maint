@@ -1965,7 +1965,7 @@
     "feature5": "Bestandsverwaltung",
     "feature6": "Erweiterte Berichterstattung",
     "openTitle": "Kostenlosen Arbeitsbereich erstellen",
-    "openSummary": "Kostenloser Tarif: keine Karte, keine zeitliche Begrenzung. Bis zu {{users}} Benutzer, {{facilities}} Schiff oder Standort, {{storageMiB}} MiB Speicher und {{aiAssists}} KI-Unterstützungen pro Monat. Bestätigen Sie Ihre E-Mail-Adresse, und Ihr Arbeitsbereich ist sofort einsatzbereit.",
+    "openSummary": "Kostenloser Tarif: keine Karte, keine zeitliche Begrenzung. Bis zu {{users}} Benutzer, {{facilities}} Schiff oder Standort, {{storageMiB}} MiB Speicher und {{aiAssists}} KI-Unterstützungen pro Benutzer und Monat. Bestätigen Sie Ihre E-Mail-Adresse, und Ihr Arbeitsbereich ist sofort einsatzbereit.",
     "openFormLabel": "Registrierung für den kostenlosen Tarif",
     "openCreateAccount": "Kostenlosen Arbeitsbereich erstellen",
     "unavailableTitle": "Registrierung ist nicht geöffnet",
@@ -2998,6 +2998,23 @@
         "fallback": "A platform activity occurred."
       }
     },
+    "aiAllowance": {
+      "title": "KI-Kontingent des Unternehmens",
+      "selectCompany": "Wähle ein Unternehmen, um sein KI-Kontingent zu sehen oder zu ändern.",
+      "plan": "Tarif",
+      "activeUsers": "Aktive Benutzer",
+      "used": "Diesen Monat genutzt: {{used}} / {{allowance}} Fragen",
+      "perUser": "KI-Fragen pro Benutzer und Monat",
+      "planDefault": "Tarif-Standard ({{value}})",
+      "cap": "Monatliches Unternehmenslimit (optional)",
+      "noCap": "Kein Limit",
+      "ceilingsNote": "Die Token- und USD-Obergrenzen unten bleiben unverändert und gelten weiterhin separat.",
+      "reset": "Auf Standard zurücksetzen",
+      "save": "Speichern",
+      "saved": "KI-Kontingent gespeichert.",
+      "saveFailed": "KI-Kontingent konnte nicht gespeichert werden.",
+      "loadFailed": "KI-Kontingent konnte nicht geladen werden."
+    },
     "usage": {
       "title": "Systemlast",
       "subtitle": "API-Last nach Unternehmen, Benutzer und Route überwachen.",
@@ -3562,6 +3579,8 @@
     "facilities": "Standorte",
     "storage": "Geschützter Speicher",
     "aiAssists": "KI-Unterstützungen diesen Monat",
+    "aiAllowance": "{{perUser}} pro Benutzer × {{users}} Benutzer = {{total}} in diesem Monat",
+    "aiAllowanceCapped": "{{perUser}} pro Benutzer × {{users}} Benutzer, begrenzt auf {{cap}} = {{total}} in diesem Monat",
     "needMore": "Benötigen Sie andere Limits?",
     "contactOnly": "Kostenpflichtige Abonnements sind noch nicht aktiv. Dieser Bereich wird nach Abschluss der betrieblichen Vorbereitung so bald wie möglich freigeschaltet.",
     "contactUpgrade": "Tarifoptionen ansehen",

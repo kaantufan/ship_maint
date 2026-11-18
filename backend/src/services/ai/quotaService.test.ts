@@ -41,6 +41,15 @@ describe('assertAiQuotaAvailable', () => {
         await expect(assertAiQuotaAvailable('company-1', 'user-1', 10)).resolves.toBeNull();
     });
 
+    it('ignores an allowance-only company row that has no token or USD ceiling', async () => {
+        mockDb.aiUsageQuota.findFirst.mockResolvedValue({
+            userId: null, hardStop: true, monthlyTokenLimit: null, monthlyCostLimitUsd: null,
+            aiAssistsPerUserOverride: 25, aiAssistsCompanyCap: null,
+        });
+        await expect(assertAiQuotaAvailable('company-1', 'user-1', 10)).resolves.toBeNull();
+        expect(mockRedis.eval).not.toHaveBeenCalled();
+    });
+
     it.each([NaN, Infinity, -1, Number.MAX_VALUE])(
         'rejects unsafe estimated token input %s before Redis mutation',
         async (estimatedTokens) => {

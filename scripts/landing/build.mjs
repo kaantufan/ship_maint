@@ -342,26 +342,28 @@ function applyCommercialCatalog(body) {
   const starter = commercialOffer('starter');
   const team = commercialOffer('team');
   const pro = commercialOffer('pro');
+  const enterprise = commercialOffer('enterprise');
   const replacements = Object.freeze({
     '{{FREE_TOTAL_USERS}}': free.entitlements.operationalUsersPerActiveFacility,
     '{{FREE_FACILITIES}}': free.entitlements.activeFacilities,
     '{{FREE_STORAGE_MIB}}': free.entitlements.protectedStorageMiB,
-    '{{FREE_AI_ASSISTS}}': free.entitlements.aiAssistsPerRollingMonth,
+    '{{FREE_AI_ASSISTS}}': free.entitlements.aiAssistsPerUserPerMonth,
     '{{STARTER_TOTAL_USERS}}': starter.entitlements.operationalUsersPerActiveFacility,
     '{{STARTER_FACILITIES}}': starter.entitlements.activeFacilities,
     '{{STARTER_STORAGE_MIB}}': starter.entitlements.protectedStorageMiB,
-    '{{STARTER_AI_ASSISTS}}': starter.entitlements.aiAssistsPerRollingMonth,
+    '{{STARTER_AI_ASSISTS}}': starter.entitlements.aiAssistsPerUserPerMonth,
     '{{STARTER_EXTRA_USERS}}': starter.extraUsers.maximum,
     '{{TEAM_TOTAL_USERS}}': team.entitlements.operationalUsersPerActiveFacility,
     '{{TEAM_FACILITIES}}': team.entitlements.activeFacilities,
     '{{TEAM_STORAGE_MIB}}': team.entitlements.protectedStorageMiB,
-    '{{TEAM_AI_ASSISTS}}': team.entitlements.aiAssistsPerRollingMonth,
+    '{{TEAM_AI_ASSISTS}}': team.entitlements.aiAssistsPerUserPerMonth,
     '{{TEAM_EXTRA_USERS}}': team.extraUsers.maximum,
     '{{PRO_TOTAL_USERS}}': pro.entitlements.operationalUsersPerActiveFacility,
     '{{PRO_FACILITIES}}': pro.entitlements.activeFacilities,
     '{{PRO_STORAGE_MIB}}': pro.entitlements.protectedStorageMiB,
-    '{{PRO_AI_ASSISTS}}': pro.entitlements.aiAssistsPerRollingMonth,
+    '{{PRO_AI_ASSISTS}}': pro.entitlements.aiAssistsPerUserPerMonth,
     '{{PRO_EXTRA_USERS}}': pro.extraUsers.maximum,
+    '{{ENTERPRISE_AI_ASSISTS}}': enterprise.entitlements.aiAssistsPerUserPerMonth,
   });
   let rendered = body;
   for (const [token, value] of Object.entries(replacements)) rendered = rendered.replaceAll(token, String(value));

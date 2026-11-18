@@ -49,6 +49,6 @@ export function freePlanLimits() {
         users: entitlements?.operationalUsersPerActiveFacility ?? 3,
         facilities: entitlements?.activeFacilities ?? 1,
         storageMiB: entitlements?.protectedStorageMiB ?? 250,
-        aiAssists: entitlements?.aiAssistsPerRollingMonth ?? 25,
+        aiAssists: entitlements?.aiAssistsPerUserPerMonth ?? 10,
     };
 }

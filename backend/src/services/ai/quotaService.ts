@@ -214,6 +214,8 @@ export async function assertAiQuotaAvailable(
     const userQuota = await quotaDelegate.findFirst({ where: { companyId, userId, enabled: true } });
     const quota = userQuota ?? await quotaDelegate.findFirst({ where: { companyId, userId: null, enabled: true } });
     if (!quota || !quota.hardStop) return null;
+    // An allowance-only row (per-seat AI-assist overrides) carries no token/USD ceiling to reserve against.
+    if (quota.monthlyTokenLimit === null && quota.monthlyCostLimitUsd === null) return null;
     if (quota.monthlyCostLimitUsd !== null && !Number.isFinite(estimatedCostUsd)) {
         throw new Error('AI_QUOTA_UNAVAILABLE');
     }

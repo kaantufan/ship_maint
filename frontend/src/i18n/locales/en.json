@@ -1541,7 +1541,7 @@
       "contact": "Questions? Email"
     },
     "openTitle": "Create your free workspace",
-    "openSummary": "Free plan: no card and no time limit. Up to {{users}} users, {{facilities}} vessel or facility, {{storageMiB}} MiB of storage and {{aiAssists}} AI assists a month. Verify your email and your workspace is ready right away.",
+    "openSummary": "Free plan: no card and no time limit. Up to {{users}} users, {{facilities}} vessel or facility, {{storageMiB}} MiB of storage and {{aiAssists}} AI assists per user per month. Verify your email and your workspace is ready right away.",
     "openFormLabel": "Free plan registration",
     "openCreateAccount": "Create free workspace",
     "unavailableTitle": "Registration is not open",
@@ -2998,6 +2998,23 @@
         "fallback": "A platform activity occurred."
       }
     },
+    "aiAllowance": {
+      "title": "Company AI allowance",
+      "selectCompany": "Select a company to see or change its AI allowance.",
+      "plan": "Plan",
+      "activeUsers": "Active users",
+      "used": "Used this month: {{used}} / {{allowance}} questions",
+      "perUser": "AI questions per user per month",
+      "planDefault": "Plan default ({{value}})",
+      "cap": "Company monthly cap (optional)",
+      "noCap": "No cap",
+      "ceilingsNote": "The token and USD ceilings below are unchanged and still apply separately.",
+      "reset": "Reset to default",
+      "save": "Save",
+      "saved": "AI allowance saved.",
+      "saveFailed": "AI allowance could not be saved.",
+      "loadFailed": "AI allowance could not be loaded."
+    },
     "usage": {
       "title": "System load",
       "subtitle": "See API load by company, user, and route before it becomes an incident.",
@@ -3562,6 +3579,8 @@
     "facilities": "Facilities",
     "storage": "Protected storage",
     "aiAssists": "AI assists this month",
+    "aiAllowance": "{{perUser}} per user × {{users}} users = {{total}} this month",
+    "aiAllowanceCapped": "{{perUser}} per user × {{users}} users, capped at {{cap}} = {{total}} this month",
     "needMore": "Need different limits?",
     "contactOnly": "Paid subscriptions are not active yet. This area will be enabled as soon as the operational setup is complete.",
     "contactUpgrade": "Review plan options",

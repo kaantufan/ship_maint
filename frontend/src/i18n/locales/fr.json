@@ -2186,7 +2186,7 @@
     "feature5": "Gestion des stocks",
     "feature6": "Rapports avancés",
     "openTitle": "Créez votre espace de travail gratuit",
-    "openSummary": "Offre gratuite : sans carte et sans limite de durée. Jusqu’à {{users}} utilisateurs, {{facilities}} navire ou installation, {{storageMiB}} Mio de stockage et {{aiAssists}} assistances IA par mois. Vérifiez votre e-mail et votre espace de travail est prêt immédiatement.",
+    "openSummary": "Offre gratuite : sans carte et sans limite de durée. Jusqu’à {{users}} utilisateurs, {{facilities}} navire ou installation, {{storageMiB}} Mio de stockage et {{aiAssists}} assistances IA par utilisateur et par mois. Vérifiez votre e-mail et votre espace de travail est prêt immédiatement.",
     "openFormLabel": "Inscription à l’offre gratuite",
     "openCreateAccount": "Créer l’espace de travail gratuit",
     "unavailableTitle": "L’inscription n’est pas ouverte",
@@ -2998,6 +2998,23 @@
         "fallback": "A platform activity occurred."
       }
     },
+    "aiAllowance": {
+      "title": "Quota d'IA de l'entreprise",
+      "selectCompany": "Sélectionnez une entreprise pour voir ou modifier son quota d'IA.",
+      "plan": "Offre",
+      "activeUsers": "Utilisateurs actifs",
+      "used": "Utilisé ce mois-ci : {{used}} / {{allowance}} questions",
+      "perUser": "Questions IA par utilisateur et par mois",
+      "planDefault": "Valeur de l'offre ({{value}})",
+      "cap": "Plafond mensuel de l'entreprise (facultatif)",
+      "noCap": "Aucun plafond",
+      "ceilingsNote": "Les plafonds de jetons et en USD ci-dessous restent inchangés et s'appliquent séparément.",
+      "reset": "Rétablir la valeur par défaut",
+      "save": "Enregistrer",
+      "saved": "Quota d'IA enregistré.",
+      "saveFailed": "Impossible d'enregistrer le quota d'IA.",
+      "loadFailed": "Impossible de charger le quota d'IA."
+    },
     "usage": {
       "title": "Charge système",
       "subtitle": "Suivez la charge API par entreprise, utilisateur et route.",
@@ -3562,6 +3579,8 @@
     "facilities": "Installations",
     "storage": "Stockage protégé",
     "aiAssists": "Assistances IA ce mois-ci",
+    "aiAllowance": "{{perUser}} par utilisateur × {{users}} utilisateurs = {{total}} ce mois-ci",
+    "aiAllowanceCapped": "{{perUser}} par utilisateur × {{users}} utilisateurs, plafonné à {{cap}} = {{total}} ce mois-ci",
     "needMore": "Besoin d’autres limites ?",
     "contactOnly": "Les abonnements payants ne sont pas encore actifs. Cet espace sera ouvert dès que la préparation opérationnelle sera terminée.",
     "contactUpgrade": "Voir les offres",

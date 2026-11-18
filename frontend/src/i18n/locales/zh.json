@@ -2186,7 +2186,7 @@
     "feature5": "库存管理",
     "feature6": "高级报表",
     "openTitle": "创建您的免费工作区",
-    "openSummary": "免费版：无需信用卡，无时间限制。最多 {{users}} 位用户、{{facilities}} 艘船舶或设施、{{storageMiB}} MiB 存储空间，每月 {{aiAssists}} 次 AI 辅助。验证邮箱后，工作区即刻可用。",
+    "openSummary": "免费版：无需信用卡，无时间限制。最多 {{users}} 位用户、{{facilities}} 艘船舶或设施、{{storageMiB}} MiB 存储空间，每位用户每月 {{aiAssists}} 次 AI 辅助。验证邮箱后，工作区即刻可用。",
     "openFormLabel": "免费版注册",
     "openCreateAccount": "创建免费工作区",
     "unavailableTitle": "暂未开放注册",
@@ -2998,6 +2998,23 @@
         "fallback": "A platform activity occurred."
       }
     },
+    "aiAllowance": {
+      "title": "公司 AI 额度",
+      "selectCompany": "选择一家公司以查看或修改其 AI 额度。",
+      "plan": "套餐",
+      "activeUsers": "活跃用户",
+      "used": "本月已用：{{used}} / {{allowance}} 个问题",
+      "perUser": "每位用户每月 AI 提问数",
+      "planDefault": "套餐默认值（{{value}}）",
+      "cap": "公司每月上限（可选）",
+      "noCap": "无上限",
+      "ceilingsNote": "下方的令牌和美元上限保持不变，并继续单独生效。",
+      "reset": "恢复默认",
+      "save": "保存",
+      "saved": "AI 额度已保存。",
+      "saveFailed": "无法保存 AI 额度。",
+      "loadFailed": "无法加载 AI 额度。"
+    },
     "usage": {
       "title": "系统负载",
       "subtitle": "按公司、用户和路由查看 API 负载。",
@@ -3558,6 +3575,8 @@
     "facilities": "设施",
     "storage": "受保护存储",
     "aiAssists": "本月 AI 辅助次数",
+    "aiAllowance": "每位用户 {{perUser}} 次 × {{users}} 位用户 = 本月 {{total}} 次",
+    "aiAllowanceCapped": "每位用户 {{perUser}} 次 × {{users}} 位用户，上限 {{cap}} 次 = 本月 {{total}} 次",
     "needMore": "需要其他限制？",
     "contactOnly": "付费订阅尚未启用。运营准备完成后，我们会尽快开放此区域。",
     "contactUpgrade": "查看方案",
