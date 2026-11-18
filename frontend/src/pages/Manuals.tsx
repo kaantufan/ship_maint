@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { manualsAPI, facilitiesAPI } from '../services/api';
+import { manualsAPI, facilitiesAPI, systemsAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import {
     ArrowsClockwise,
@@ -68,7 +68,7 @@ export default function Manuals() {
     const [facilityFilter, setFacilityFilter] = useState('');
     const [selectedFile, setSelectedFile] = useState<File | null>(null);
 
-    const { register, handleSubmit, reset, watch } = useForm<ManualForm>();
+    const { register, handleSubmit, reset, watch, setValue } = useForm<ManualForm>();
     const watchFacilityId = watch('facilityId');
 
     const { data: manualsData, isLoading } = useQuery({
@@ -91,6 +91,19 @@ export default function Manuals() {
     const { data: facilitiesData } = useQuery({
         queryKey: queryKeys.facilities.all(),
         queryFn: () => facilitiesAPI.getAll()
+    });
+
+    // Same query key and array shape as the other facility-scoped system pickers.
+    const { data: systemsData, isLoading: systemsLoading } = useQuery({
+        queryKey: queryKeys.systems.byFacility(watchFacilityId || undefined),
+        queryFn: async () => {
+            const response = await systemsAPI.getAll(watchFacilityId);
+            return response.data || [];
+        },
+        enabled: isModalOpen && Boolean(watchFacilityId),
+        retry: false,
+        staleTime: 0,
+        refetchOnMount: 'always',
     });
 
     const uploadMutation = useMutation({
@@ -148,6 +161,7 @@ export default function Manuals() {
     );
 
     const facilities = (facilitiesData?.data || []) as Array<{ id: string; name: string }>;
+    const systems = (systemsData || []) as Array<{ id: string; name: string }>;
     const manualCategoryLabel = (category: ManualCategory) => {
         const definition = SUPPORTED_MANUAL_CATEGORIES.find(
             (candidate) => candidate.value === category,
@@ -381,8 +395,11 @@ export default function Manuals() {
                     <div className="grid grid-cols-2 gap-3">
                         <div>
                             <label className="label">{term.facility}</label>
-                            <select {...register('facilityId')} className="select">
-                                <option value="">{t('manuals.general')} ({t('manuals.notTied')} {term.facility.toLowerCase()})</option>
+                            <select
+                                {...register('facilityId', { onChange: () => setValue('systemId', '') })}
+                                className="select"
+                            >
+                                <option value="">{t('manuals.general')} ({t('manuals.notTied')})</option>
                                 {facilities.map((f) => (
                                     <option key={f.id} value={f.id}>{f.name}</option>
                                 ))}
@@ -390,10 +407,21 @@ export default function Manuals() {
                         </div>
                         <div>
                             <label className="label">{term.system}</label>
-                            <select {...register('systemId')} className="select" disabled={!watchFacilityId}>
+                            <select
+                                {...register('systemId')}
+                                className="select"
+                                disabled={!watchFacilityId || systemsLoading}
+                            >
                                 <option value="">{t('common.select')}</option>
+                                {systems.map((system) => (
+                                    <option key={system.id} value={system.id}>{system.name}</option>
+                                ))}
                             </select>
-                            <p className="text-xs text-n-muted mt-0.5">{t('manuals.selectFirst')} {term.facility.toLowerCase()}</p>
+                            {!watchFacilityId && (
+                                <p className="text-xs text-n-muted mt-0.5">
+                                    {t('manuals.selectFirst', { item: term.facility.toLowerCase() })}
+                                </p>
+                            )}
                         </div>
                     </div>
                     <div>

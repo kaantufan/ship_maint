@@ -163,6 +163,17 @@ const MAX_CONVERSATION_HISTORY = 20;
 /** Minimum confidence threshold for RAG responses */
 const MIN_CONFIDENCE_THRESHOLD = 0.5;
 
+/**
+ * Confidence bands on the TOP source similarity. Calibrated for
+ * text-embedding-3-small, where correct evidence measures 0.52-0.64.
+ */
+const CONFIDENCE_TOP_SIMILARITY = { high: 0.6, medium: 0.52 } as const;
+const CONFIDENCE_LEVEL = { high: 0.9, medium: 0.7, low: 0.5, none: 0.3 } as const;
+
+function isLowConfidence(confidence: number): boolean {
+    return confidence < CONFIDENCE_LEVEL.medium;
+}
+
 /** Maximum characters for assembled context */
 const MAX_CONTEXT_CHARS = 6000;
 const MAX_EVIDENCE_BOUND_RESPONSE_CHARS = 32_000;
@@ -772,21 +783,13 @@ async function retrieveEvidenceContext(
  * @returns Confidence score (0-1)
  */
 function calculateConfidence(context: RAGContext): number {
-    if (!context.sources || context.sources.length === 0) {
-        return 0.3; // No context - low confidence
-    }
+    if (!context.sources || context.sources.length === 0) return CONFIDENCE_LEVEL.none;
 
-    const avgSimilarity = context.sources.reduce((sum, s) => sum + s.similarity, 0) / context.sources.length;
-    const hasHighSimilarity = context.sources.some(s => s.similarity > 0.8);
-
-    if (hasHighSimilarity && avgSimilarity > 0.7) {
-        return 0.9;
-    } else if (avgSimilarity > 0.6) {
-        return 0.7;
-    } else if (avgSimilarity > MIN_CONFIDENCE_THRESHOLD) {
-        return 0.5;
-    }
-    return 0.4;
+    // Extra context chunks drag an average down, so only the best source counts.
+    const topSimilarity = Math.max(...context.sources.map(source => source.similarity));
+    if (topSimilarity >= CONFIDENCE_TOP_SIMILARITY.high) return CONFIDENCE_LEVEL.high;
+    if (topSimilarity >= CONFIDENCE_TOP_SIMILARITY.medium) return CONFIDENCE_LEVEL.medium;
+    return CONFIDENCE_LEVEL.low;
 }
 
 /**
@@ -1267,7 +1270,7 @@ export async function chat(
         let finalContent = evidenceAnswerRejected
             ? INSUFFICIENT_EVIDENCE_MESSAGE
             : citationSelection.content;
-        if (!evidenceAnswerRejected && confidence < 0.6 && enableRAG) {
+        if (!evidenceAnswerRejected && isLowConfidence(confidence) && enableRAG) {
             finalContent = `⚠️ Low confidence match: ${citationSelection.content}`;
         }
 
@@ -1638,7 +1641,7 @@ export async function* streamChat(
         }
 
         // Add warning for low confidence only to substantive answers.
-        if (!evidenceAnswerRejected && confidence < 0.6 && enableRAG) {
+        if (!evidenceAnswerRejected && isLowConfidence(confidence) && enableRAG) {
             const warning = '\n\n⚠️ Low confidence match';
             fullContent += warning;
             yield {
