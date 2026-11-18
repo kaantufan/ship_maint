@@ -12,7 +12,7 @@ describe('provider prompt budget', () => {
             currentUserMessage: 'current-user',
             history: Array.from({ length: 20 }, (_, index) => ({
                 role: index % 2 === 0 ? 'user' as const : 'assistant' as const,
-                content: `${index}:${'x'.repeat(600)}`,
+                content: `${index}:${'x'.repeat(2_400)}`,
             })),
         });
 
@@ -30,14 +30,14 @@ describe('provider prompt budget', () => {
             systemPrompt: 's'.repeat(16_000),
             currentUserMessage: 'user',
             history: [],
-        })).toThrow('AI prompt mandatory content exceeds 4000 tokens');
+        })).toThrow(`AI prompt mandatory content exceeds ${AI_PROMPT_MAX_INPUT_TOKENS} tokens`);
     });
 
     it.each([
-        ['CJK', '海'.repeat(4_000)],
-        ['emoji', '🚢'.repeat(4_000)],
-        ['combining marks', 'e\u0301'.repeat(4_000)],
-        ['mixed adversarial text', '海🚢e\u0301A'.repeat(1_000)],
+        ['CJK', '海'.repeat(6_000)],
+        ['emoji', '🚢'.repeat(5_000)],
+        ['combining marks', 'e\u0301'.repeat(6_000)],
+        ['mixed adversarial text', '海🚢e\u0301A'.repeat(1_500)],
     ])('fails closed for mandatory %s payloads that exceed the hard cap', (_label, value) => {
         expect(estimateProviderTextTokenUpperBound(value)).toBeGreaterThanOrEqual(
             Buffer.byteLength(value, 'utf8'),
@@ -46,7 +46,7 @@ describe('provider prompt budget', () => {
             systemPrompt: 'system',
             currentUserMessage: value,
             history: [],
-        })).toThrow('AI prompt mandatory content exceeds 4000 tokens');
+        })).toThrow(`AI prompt mandatory content exceeds ${AI_PROMPT_MAX_INPUT_TOKENS} tokens`);
     });
 
     it('drops Unicode-heavy history before it can cross the hard input cap', () => {
@@ -54,8 +54,8 @@ describe('provider prompt budget', () => {
             systemPrompt: 'system',
             currentUserMessage: '現在の質問',
             history: [
-                { role: 'user', content: '海'.repeat(2_000) },
-                { role: 'assistant', content: '🚢'.repeat(1_000) },
+                { role: 'user', content: '海'.repeat(8_000) },
+                { role: 'assistant', content: '🚢'.repeat(4_000) },
                 { role: 'user', content: '正常な履歴' },
             ],
         });
@@ -79,7 +79,7 @@ describe('provider prompt budget', () => {
             systemPrompt: 'system',
             currentUserMessage: 'user',
             history: [],
-            maxInputTokens: 4_001,
-        })).toThrow('AI prompt token budget cannot exceed 4000 tokens');
+            maxInputTokens: AI_PROMPT_MAX_INPUT_TOKENS + 1,
+        })).toThrow(`AI prompt token budget cannot exceed ${AI_PROMPT_MAX_INPUT_TOKENS} tokens`);
     });
 });

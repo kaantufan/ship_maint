@@ -1,4 +1,7 @@
-export const AI_PROMPT_MAX_INPUT_TOKENS = 4_000;
+// Despite the name this is a byte-based upper bound (1 unit per UTF-8 byte, see
+// estimateProviderTextTokenUpperBound), so 16_000 units is about 4_000 real
+// English tokens, far below the model context window.
+export const AI_PROMPT_MAX_INPUT_TOKENS = 16_000;
 
 export interface ProviderPromptHistoryMessage {
     role: 'user' | 'assistant';

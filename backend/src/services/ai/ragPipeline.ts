@@ -1310,6 +1310,38 @@ export function assembleContext(
 }
 
 /**
+ * Primary results keep their own reranked order; results from additional
+ * queries are appended in their own order unless the chunk (id) or its
+ * normalized content is already present. A chunk found by both keeps the
+ * primary position with the higher similarity. topK applies last, so a
+ * lexically promoted primary chunk is never evicted by a translated hit.
+ */
+function mergeVectorSearchResults(
+    primaryResults: readonly VectorSearchResult[],
+    additionalResultLists: readonly VectorSearchResult[][],
+    requestedTopK: number | undefined,
+): VectorSearchResult[] {
+    const merged = [...primaryResults];
+    const indexById = new Map(merged.map((result, index) => [result.id, index] as const));
+    const seenContent = new Set(merged.map(result => normalizeDedupeText(result.content)));
+    for (const result of additionalResultLists.flat()) {
+        const index = indexById.get(result.id);
+        if (index !== undefined) {
+            if (result.similarity > merged[index].similarity) {
+                merged[index] = { ...merged[index], similarity: result.similarity };
+            }
+            continue;
+        }
+        const contentKey = normalizeDedupeText(result.content);
+        if (seenContent.has(contentKey)) continue;
+        seenContent.add(contentKey);
+        indexById.set(result.id, merged.length);
+        merged.push(result);
+    }
+    return merged.slice(0, normalizeRequestedTopK(requestedTopK));
+}
+
+/**
  * Complete RAG retrieval: search + assemble.
  *
  * @param query - User query
@@ -1329,14 +1361,34 @@ export async function retrieveContext(
         providerContextProjection?: ProviderContextProjection;
         /** Internal deterministic release-test seam; never populated from an HTTP request. */
         queryEmbedding?: readonly number[];
+        /**
+         * Extra retrieval queries (for example an English translation of a
+         * non-English question). Each runs the full tenant-scoped search and the
+         * results merge by chunk, keeping the higher similarity. A failing extra
+         * query is skipped; only the primary query can fail the retrieval.
+         */
+        additionalQueries?: readonly string[];
     }
 ): Promise<RAGContext> {
     const {
         providerContextProjection,
         maxContextLength,
+        additionalQueries = [],
         ...searchOptions
     } = options;
-    const results = await searchVectors(query, companyId, searchOptions);
+    const primarySearch = searchVectors(query, companyId, searchOptions);
+    const additionalSearches = additionalQueries.map(additionalQuery => (
+        searchVectors(additionalQuery, companyId, searchOptions)
+            .catch((): VectorSearchResult[] => [])
+    ));
+    const primaryResults = await primarySearch;
+    const results = additionalSearches.length === 0
+        ? primaryResults
+        : mergeVectorSearchResults(
+            primaryResults,
+            await Promise.all(additionalSearches),
+            searchOptions.topK,
+        );
     return assembleContext(
         results,
         maxContextLength,

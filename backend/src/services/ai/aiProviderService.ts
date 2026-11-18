@@ -488,8 +488,13 @@ async function acquireRateLimitLease(
 /**
  * Execute a function with rate limiting.
  */
-export async function withRateLimit<T>(fn: () => Promise<T>, estimatedTokens?: number): Promise<T> {
-    const lease = await acquireRateLimitLease(estimatedTokens);
+export async function withRateLimit<T>(
+    fn: () => Promise<T>,
+    estimatedTokens?: number,
+    options: { signal?: AbortSignal } = {},
+): Promise<T> {
+    // The signal only bounds queue admission; fn must honour it once dispatched.
+    const lease = await acquireRateLimitLease(estimatedTokens, options.signal);
 
     try {
         // Invocation is the last boundary we can prove before an SDK may send
@@ -775,13 +780,30 @@ export function resetRateLimitStateForTesting(): void {
  *
  * @param streaming - Whether to enable streaming responses
  * @param temperature - Sampling temperature (0-2, default 0.3)
+ * @param maxOutputTokens - Output cap; may only tighten the runtime limit
+ * @param maxAttempts - Total SDK attempts; may only tighten the runtime limit
  * @returns Configured chat model instance
  */
 export function createChatModel(
     streaming: boolean = true,
-    temperature: number = 0.3
+    temperature: number = 0.3,
+    maxOutputTokens: number = AI_PROVIDER_RUNTIME_LIMITS.maxOutputTokens,
+    maxAttempts: number = AI_PROVIDER_RUNTIME_LIMITS.maxAttempts,
 ): BaseChatModel {
     const config = getAIConfig();
+    // A caller may only tighten the output cap, never raise it.
+    const outputTokenLimit = Math.min(
+        AI_PROVIDER_RUNTIME_LIMITS.maxOutputTokens,
+        Math.max(1, Math.floor(maxOutputTokens)),
+    );
+    // Likewise attempts can only shrink; 1 means a single dispatch with no SDK retry.
+    const retryOptions = {
+        ...PROVIDER_RETRY_OPTIONS,
+        maxRetries: Math.min(
+            AI_PROVIDER_RUNTIME_LIMITS.maxAttempts,
+            Math.max(1, Math.floor(maxAttempts)),
+        ) - 1,
+    };
 
     try {
         switch (config.provider) {
@@ -792,8 +814,8 @@ export function createChatModel(
                     streaming,
                     apiKey: config.openai.apiKey,
                     timeout: AI_PROVIDER_RUNTIME_LIMITS.requestTimeoutMs,
-                    maxTokens: AI_PROVIDER_RUNTIME_LIMITS.maxOutputTokens,
-                    ...PROVIDER_RETRY_OPTIONS,
+                    maxTokens: outputTokenLimit,
+                    ...retryOptions,
                     ...(config.openai.baseUrl && {
                         configuration: { baseURL: config.openai.baseUrl },
                     }),
@@ -806,11 +828,11 @@ export function createChatModel(
                     temperature,
                     streaming,
                     apiKey: config.anthropic.apiKey,
-                    maxTokens: AI_PROVIDER_RUNTIME_LIMITS.maxOutputTokens,
+                    maxTokens: outputTokenLimit,
                     clientOptions: {
                         timeout: AI_PROVIDER_RUNTIME_LIMITS.requestTimeoutMs,
                     },
-                    ...PROVIDER_RETRY_OPTIONS,
+                    ...retryOptions,
                     ...(config.anthropic.baseUrl && {
                         anthropicApiUrl: config.anthropic.baseUrl,
                     }),
@@ -822,9 +844,9 @@ export function createChatModel(
                     model: config.ollama.chatModel,
                     temperature,
                     baseUrl: config.ollama.baseUrl,
-                    numPredict: AI_PROVIDER_RUNTIME_LIMITS.maxOutputTokens,
+                    numPredict: outputTokenLimit,
                     fetch: boundedProviderFetch,
-                    ...PROVIDER_RETRY_OPTIONS,
+                    ...retryOptions,
                 }) as unknown as BaseChatModel;
             }
 
