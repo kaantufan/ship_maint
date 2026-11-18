@@ -134,10 +134,7 @@ export interface ChatOptions {
     abortSignal?: AbortSignal;
     /** Internal deterministic release-test seam; never populated from an HTTP request. */
     retrievalQueryEmbedding?: readonly number[];
-    /**
-     * Validated route language. Drives the English retrieval query for
-     * non-English evidence-bound chats and the System KB fallback language.
-     */
+    /** Validated route language used only if tenant-scoped evidence is insufficient. */
     systemKbLanguage?: string;
 }
 
@@ -230,13 +227,14 @@ function extractProviderTokenUsage(
 
 function buildConservativeChatQuotaBudget(
     estimatedInputTokens: number,
-    maxOutputTokens: number = AI_PROVIDER_RUNTIME_LIMITS.maxOutputTokens,
+    limits: { maxOutputTokens: number; maxAttempts: number } = {
+        maxOutputTokens: AI_PROVIDER_RUNTIME_LIMITS.maxOutputTokens,
+        maxAttempts: AI_PROVIDER_RUNTIME_LIMITS.maxAttempts,
+    },
 ): ConservativeChatQuotaBudget {
     const modelInfo = getModelInfo();
-    const inputTokens = estimatedInputTokens
-        * AI_PROVIDER_RUNTIME_LIMITS.maxAttempts;
-    const outputTokens = maxOutputTokens
-        * AI_PROVIDER_RUNTIME_LIMITS.maxAttempts;
+    const inputTokens = estimatedInputTokens * limits.maxAttempts;
+    const outputTokens = limits.maxOutputTokens * limits.maxAttempts;
     return {
         inputTokens,
         outputTokens,
@@ -535,19 +533,18 @@ function assembleSystemKbFallbackContext(
     });
 }
 
-function isNonEnglishQuestion(message: string, language: string | undefined): boolean {
-    if (SYSTEM_KB_LANGUAGES.includes(language as SystemKbLanguage)) return language !== 'en';
-    // shortcut: no client language, so any non-ASCII letter counts as non-English
-    // (a false positive only costs one extra translation call).
-    return /(?=\P{ASCII})\p{L}/u.test(message);
-}
+const normalizeQueryText = (value: string): string => (
+    value.replace(/\s+/g, ' ').trim().toLowerCase()
+);
 
 /**
- * Translate a non-English question into an English retrieval query with the
- * configured chat provider. The result is used only as an extra embedding
- * query, never shown to the answering model. Fails soft: any quota, provider
- * or timeout problem returns null and retrieval proceeds with the original
- * question alone. Usage is metered like the answering call.
+ * Translate a question into an English retrieval query with the configured
+ * chat provider. Used only as a fallback when retrieval with the original
+ * question found no sufficient evidence; the result is an extra embedding
+ * query and never reaches the answering model. Fails soft: any quota,
+ * provider or timeout problem returns null. It is one non-retried call, so
+ * after a persisted success the quota reservation is released like any
+ * non-ambiguous chat.
  */
 async function translateRetrievalQuery(
     preparedMessage: string,
@@ -563,14 +560,16 @@ async function translateRetrievalQuery(
     const estimatedInputTokens = 2
         + estimateProviderTextTokenUpperBound(QUERY_TRANSLATION_SYSTEM_PROMPT)
         + estimateProviderTextTokenUpperBound(preparedMessage);
-    const budget = buildConservativeChatQuotaBudget(
-        estimatedInputTokens,
-        QUERY_TRANSLATION_MAX_OUTPUT_TOKENS,
-    );
+    const budget = buildConservativeChatQuotaBudget(estimatedInputTokens, {
+        maxOutputTokens: QUERY_TRANSLATION_MAX_OUTPUT_TOKENS,
+        maxAttempts: 1,
+    });
     let reservation: AiQuotaReservation | null = null;
     let providerAttempted = false;
     let costPersisted = false;
-    let retryBillingAmbiguous = false;
+    const deadline = new AbortController();
+    const abortDeadline = () => deadline.abort();
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
         await assertAiAssistEntitlement(scope.companyId, scope.userId);
         reservation = await assertAiQuotaAvailable(
@@ -579,24 +578,39 @@ async function translateRetrievalQuery(
             budget.totalTokens,
             budget.estimatedCostUsd,
         );
-        const model = createChatModel(false, 0, QUERY_TRANSLATION_MAX_OUTPUT_TOKENS);
-        const timeout = AbortSignal.timeout(QUERY_TRANSLATION_TIMEOUT_MS);
-        const signal = scope.abortSignal
-            ? AbortSignal.any([scope.abortSignal, timeout])
-            : timeout;
-        const response = await withRateLimit(
+        const model = createChatModel(false, 0, QUERY_TRANSLATION_MAX_OUTPUT_TOKENS, 1);
+
+        // One deadline covers limiter queue wait and the provider request.
+        timer = setTimeout(abortDeadline, QUERY_TRANSLATION_TIMEOUT_MS);
+        if (scope.abortSignal?.aborted) abortDeadline();
+        scope.abortSignal?.addEventListener('abort', abortDeadline, { once: true });
+        const expired = new Promise<never>((_resolve, reject) => {
+            const fail = () => reject(new Error('Query translation deadline exceeded'));
+            if (deadline.signal.aborted) fail();
+            else deadline.signal.addEventListener('abort', fail, { once: true });
+        });
+        expired.catch(() => undefined);
+        const call = withRateLimit(
             () => {
+                // A slot granted after the deadline must never dispatch.
+                if (deadline.signal.aborted) {
+                    throw new Error('Query translation deadline exceeded');
+                }
                 providerAttempted = true;
                 return model.invoke(
                     [
                         new SystemMessage(QUERY_TRANSLATION_SYSTEM_PROMPT),
                         new HumanMessage(preparedMessage),
                     ],
-                    { signal },
+                    { signal: deadline.signal },
                 );
             },
             estimatedInputTokens + QUERY_TRANSLATION_MAX_OUTPUT_TOKENS,
-        ) as { content: string | unknown; usage_metadata?: unknown };
+            { signal: deadline.signal },
+        ) as Promise<{ content: string | unknown; usage_metadata?: unknown }>;
+        call.catch(() => undefined);
+        const response = await Promise.race([call, expired]);
+
         const content = typeof response.content === 'string' ? response.content : '';
         const usage = extractProviderTokenUsage(response, budget);
         const modelInfo = getModelInfo();
@@ -616,20 +630,21 @@ async function translateRetrievalQuery(
             success: true,
         }, { strict: reservation !== null });
         costPersisted = true;
-        retryBillingAmbiguous = usage !== null && AI_PROVIDER_RUNTIME_LIMITS.maxAttempts > 1;
 
         const translated = content.replace(/\s+/g, ' ').trim().slice(0, QUERY_TRANSLATION_MAX_CHARS);
-        return translated && translated.toLowerCase() !== preparedMessage.toLowerCase()
+        return translated
+            && normalizeQueryText(translated) !== normalizeQueryText(preparedMessage)
             ? translated
             : null;
     } catch {
         if (providerAttempted) {
+            const failedModelInfo = getModelInfo();
             await logAiCost({
                 companyId: scope.companyId,
                 facilityId: scope.facilityId,
                 userId: scope.userId,
-                provider: getModelInfo().provider,
-                model: getModelInfo().chatModel,
+                provider: failedModelInfo.provider,
+                model: failedModelInfo.chatModel,
                 operation: 'query_translation',
                 chatbotType: scope.chatbotType,
                 inputTokens: 0,
@@ -645,12 +660,13 @@ async function translateRetrievalQuery(
         });
         return null;
     } finally {
+        if (timer) clearTimeout(timer);
+        scope.abortSignal?.removeEventListener('abort', abortDeadline);
         if (reservation) {
-            if (providerAttempted && (!costPersisted || retryBillingAmbiguous)) {
-                reservation.retainUntilExpiry();
-            } else {
-                await reservation.release();
-            }
+            // Single attempt: usage is unambiguous once persisted. After dispatch
+            // without a persisted cost row, keep the reservation (existing rule).
+            if (providerAttempted && !costPersisted) reservation.retainUntilExpiry();
+            else await reservation.release();
         }
     }
 }
@@ -669,11 +685,33 @@ async function retrieveEvidenceContext(
     providerContextBudget: number,
     providerContextProjection: ProviderContextProjection,
 ): Promise<RAGContext> {
-    // Manuals are mostly English and embeddings match poorly across languages,
-    // so a non-English question is also searched with an English translation.
-    const englishQuery = !options.retrievalQueryEmbedding
-        && isNonEnglishQuestion(message, options.systemKbLanguage)
-        ? await translateRetrievalQuery(
+    const retrieveTenantContext = async (
+        additionalQueries?: readonly string[],
+    ): Promise<RAGContext> => enforceProviderContextBoundary(
+        await retrieveContext(message, companyId, {
+            facilityId: options.facilityId!,
+            topK: options.topK || 5,
+            maxContextLength: providerContextBudget,
+            providerContextProjection,
+            ...(additionalQueries ? { additionalQueries } : {}),
+            ...(options.retrievalQueryEmbedding
+                ? { queryEmbedding: options.retrievalQueryEmbedding }
+                : {}),
+        }),
+        providerContextBudget,
+        providerContextProjection,
+    );
+    let tenantContext = await retrieveTenantContext();
+    if (hasSufficientEvidence(tenantContext)) return tenantContext;
+
+    // Manuals are mostly English and embeddings match poorly across languages.
+    // Only when the original question found no sufficient evidence, search once
+    // more with an English translation and merge.
+    if (
+        (chatbotType === 'MANUAL' || chatbotType === 'MAINTENANCE')
+        && !options.retrievalQueryEmbedding
+    ) {
+        const englishQuery = await translateRetrievalQuery(
             providerContextProjection(sanitizeUserInput(message)),
             {
                 companyId,
@@ -682,23 +720,19 @@ async function retrieveEvidenceContext(
                 chatbotType,
                 abortSignal: options.abortSignal,
             },
-        )
-        : null;
-    const tenantContext = enforceProviderContextBoundary(
-        await retrieveContext(message, companyId, {
-            facilityId: options.facilityId!,
-            topK: options.topK || 5,
-            maxContextLength: providerContextBudget,
-            providerContextProjection,
-            ...(englishQuery ? { additionalQueries: [englishQuery] } : {}),
-            ...(options.retrievalQueryEmbedding
-                ? { queryEmbedding: options.retrievalQueryEmbedding }
-                : {}),
-        }),
-        providerContextBudget,
-        providerContextProjection,
-    );
-    if (hasSufficientEvidence(tenantContext)) return tenantContext;
+        );
+        if (englishQuery) {
+            try {
+                tenantContext = await retrieveTenantContext([englishQuery]);
+            } catch {
+                logger.info('RAG translated retrieval unavailable', {
+                    event: 'AI_CHAT_TRANSLATED_RETRIEVAL_UNAVAILABLE',
+                    chatbotType,
+                });
+            }
+            if (hasSufficientEvidence(tenantContext)) return tenantContext;
+        }
+    }
 
     const language = resolveSystemKbLanguage(options.systemKbLanguage);
     try {

@@ -332,6 +332,31 @@ describe('AI Provider Service', () => {
             expect(result).toBe('result');
         });
 
+        it('abandons a queued request without dispatch or token charge when its signal aborts', async () => {
+            Object.assign(mockConfig.rateLimit, { maxConcurrent: 1, maxQueueWaitMs: 120000 });
+            const activeGate = createDeferred<void>();
+            const active = withRateLimit(() => activeGate.promise, 60);
+            await Promise.resolve();
+
+            const controller = new AbortController();
+            const queuedFn = vi.fn().mockResolvedValue('late');
+            const queued = withRateLimit(queuedFn, 40, { signal: controller.signal });
+            await Promise.resolve();
+            expect(getRateLimitStatus().queuedRequests).toBe(1);
+
+            controller.abort();
+            await expect(queued).rejects.toThrow('AI provider request aborted');
+            activeGate.resolve();
+            await active;
+
+            expect(queuedFn).not.toHaveBeenCalled();
+            expect(getRateLimitStatus()).toMatchObject({
+                queuedRequests: 0,
+                tokensToday: 180,
+                reservedTokensToday: 0,
+            });
+        });
+
         it('charges the rounded worst-case token exposure for all three attempts', async () => {
             await withRateLimit(vi.fn().mockResolvedValue('result'), 1.2);
 

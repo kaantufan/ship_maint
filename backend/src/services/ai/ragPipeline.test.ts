@@ -1688,21 +1688,15 @@ describe('RAG Pipeline Service', () => {
         describe('additionalQueries (cross-language retrieval)', () => {
             const ORIGINAL_VECTOR = Array(1536).fill(0.1);
             const ENGLISH_VECTOR = Array(1536).fill(0.2);
-            const rowsByVector = new Map<string, Array<{
-                id: string;
-                content: string;
-                metadata: string;
-                similarity: number;
-            }>>();
+            type Row = { id: string; content: string; metadata: string; similarity: number };
+            const row = (id: string, content: string, similarity: number): Row => (
+                { id, content, metadata: '{}', similarity }
+            );
 
-            function mockTwoQueryCorpus(failEnglish = false) {
-                rowsByVector.set(`[${ORIGINAL_VECTOR.join(',')}]`, [
-                    { id: 'shared', content: 'Shared grease interval is 2000 h.', metadata: '{}', similarity: 0.55 },
-                    { id: 'english-only', content: 'Impeller nut: 46 Nm.', metadata: '{}', similarity: 0.42 },
-                ]);
-                rowsByVector.set(`[${ENGLISH_VECTOR.join(',')}]`, [
-                    { id: 'english-only', content: 'Impeller nut: 46 Nm.', metadata: '{}', similarity: 0.62 },
-                    { id: 'shared', content: 'Shared grease interval is 2000 h.', metadata: '{}', similarity: 0.61 },
+            function mockTwoQueryCorpus(primaryRows: Row[], englishRows: Row[], failEnglish = false) {
+                const rowsByVector = new Map<string, Row[]>([
+                    [`[${ORIGINAL_VECTOR.join(',')}]`, primaryRows],
+                    [`[${ENGLISH_VECTOR.join(',')}]`, englishRows],
                 ]);
                 mockEmbeddingService.generateEmbedding.mockImplementation(
                     async (text: string) => ORIGINAL_VECTOR.map(value => (
@@ -1718,8 +1712,14 @@ describe('RAG Pipeline Service', () => {
                 });
             }
 
-            it('retrieves with every query and merges by chunk keeping the higher similarity', async () => {
-                mockTwoQueryCorpus();
+            const sharedRow = row('shared', 'Shared grease interval is 2000 h.', 0.55);
+            const nutRow = row('english-only', 'Impeller nut: 46 Nm.', 0.62);
+
+            it('searches with every query, keeps the primary order and the higher similarity', async () => {
+                mockTwoQueryCorpus(
+                    [sharedRow, row('english-only', 'Impeller nut: 46 Nm.', 0.42)],
+                    [nutRow, row('shared', sharedRow.content, 0.61)],
+                );
 
                 const context = await retrieveContext('original turkish question', 'company-1', {
                     facilityId: 'facility-1',
@@ -1730,13 +1730,16 @@ describe('RAG Pipeline Service', () => {
                 expect(mockEmbeddingService.generateEmbedding.mock.calls.map(call => call[0]))
                     .toEqual(['original turkish question', 'english translated question']);
                 expect(context.sources.map(source => [source.content, source.similarity])).toEqual([
-                    ['Impeller nut: 46 Nm.', 0.62],
                     ['Shared grease interval is 2000 h.', 0.61],
+                    ['Impeller nut: 46 Nm.', 0.62],
                 ]);
             });
 
             it('still applies the similarity threshold to every query', async () => {
-                mockTwoQueryCorpus();
+                mockTwoQueryCorpus(
+                    [row('english-only', nutRow.content, 0.42)],
+                    [nutRow, row('shared', sharedRow.content, 0.61)],
+                );
 
                 const context = await retrieveContext('original turkish question', 'company-1', {
                     facilityId: 'facility-1',
@@ -1748,7 +1751,7 @@ describe('RAG Pipeline Service', () => {
             });
 
             it('falls back to the original query when an additional query fails', async () => {
-                mockTwoQueryCorpus(true);
+                mockTwoQueryCorpus([sharedRow], [nutRow], true);
 
                 const context = await retrieveContext('original turkish question', 'company-1', {
                     facilityId: 'facility-1',
@@ -1757,6 +1760,55 @@ describe('RAG Pipeline Service', () => {
 
                 expect(context.sources.map(source => source.content))
                     .toEqual(['Shared grease interval is 2000 h.']);
+            });
+
+            it('does not let higher-similarity additional hits evict a lexically promoted primary chunk', async () => {
+                // Identifier match promotes the lower-similarity chunk to rank 1.
+                const promoted = row('promoted', 'Pump P-101 vibration stop limit is 7.1 mm/s.', 0.52);
+                const generic = row('generic', 'General vibration guidance for rotating machinery.', 0.53);
+                const primaryRows = [generic, promoted];
+                mockTwoQueryCorpus(primaryRows, [
+                    row('t1', 'Translated hit one about seal flush.', 0.9),
+                    row('t2', 'Translated hit two about bearing grease.', 0.85),
+                    row('t3', 'Translated hit three about coupling.', 0.8),
+                ]);
+                const primaryOnly = await retrieveContext('pump P-101 vibration stop limit', 'company-1', {
+                    facilityId: 'facility-1',
+                    topK: 3,
+                });
+                expect(primaryOnly.sources[0].content).toContain('P-101');
+
+                const merged = await retrieveContext('pump P-101 vibration stop limit', 'company-1', {
+                    facilityId: 'facility-1',
+                    topK: 3,
+                    additionalQueries: ['english pump P-101 vibration stop limit'],
+                });
+
+                expect(merged.sources.map(source => source.content)).toEqual([
+                    promoted.content,
+                    generic.content,
+                    'Translated hit one about seal flush.',
+                ]);
+            });
+
+            it('gives identical-content chunks from two documents a single slot', async () => {
+                mockTwoQueryCorpus(
+                    [row('doc1-nut', 'Impeller nut: 46 Nm.', 0.55)],
+                    [
+                        row('doc2-nut', '  impeller NUT: 46 Nm. ', 0.7),
+                        row('other', 'Seal flush pressure is 2.5 bar.', 0.6),
+                    ],
+                );
+
+                const context = await retrieveContext('original turkish question', 'company-1', {
+                    facilityId: 'facility-1',
+                    additionalQueries: ['english translated question'],
+                });
+
+                expect(context.sources.map(source => source.content)).toEqual([
+                    'Impeller nut: 46 Nm.',
+                    'Seal flush pressure is 2.5 bar.',
+                ]);
             });
         });
     });

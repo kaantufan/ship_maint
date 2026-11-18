@@ -1310,25 +1310,35 @@ export function assembleContext(
 }
 
 /**
- * Union of per-query results by chunk id, keeping the higher similarity.
- * shortcut: merged order is raw similarity, so the per-query lexical/adjacency
- * rerank order is not preserved; revisit if topK ever truncates merged results.
+ * Primary results keep their own reranked order; results from additional
+ * queries are appended in their own order unless the chunk (id) or its
+ * normalized content is already present. A chunk found by both keeps the
+ * primary position with the higher similarity. topK applies last, so a
+ * lexically promoted primary chunk is never evicted by a translated hit.
  */
 function mergeVectorSearchResults(
-    resultLists: readonly VectorSearchResult[][],
+    primaryResults: readonly VectorSearchResult[],
+    additionalResultLists: readonly VectorSearchResult[][],
     requestedTopK: number | undefined,
 ): VectorSearchResult[] {
-    const byId = new Map<string, VectorSearchResult>();
-    for (const result of resultLists.flat()) {
-        const existing = byId.get(result.id);
-        if (!existing || result.similarity > existing.similarity) byId.set(result.id, result);
+    const merged = [...primaryResults];
+    const indexById = new Map(merged.map((result, index) => [result.id, index] as const));
+    const seenContent = new Set(merged.map(result => normalizeDedupeText(result.content)));
+    for (const result of additionalResultLists.flat()) {
+        const index = indexById.get(result.id);
+        if (index !== undefined) {
+            if (result.similarity > merged[index].similarity) {
+                merged[index] = { ...merged[index], similarity: result.similarity };
+            }
+            continue;
+        }
+        const contentKey = normalizeDedupeText(result.content);
+        if (seenContent.has(contentKey)) continue;
+        seenContent.add(contentKey);
+        indexById.set(result.id, merged.length);
+        merged.push(result);
     }
-    return [...byId.values()]
-        .sort((left, right) => (
-            right.similarity - left.similarity
-            || compareStableIds(left.id, right.id)
-        ))
-        .slice(0, normalizeRequestedTopK(requestedTopK));
+    return merged.slice(0, normalizeRequestedTopK(requestedTopK));
 }
 
 /**
@@ -1375,7 +1385,8 @@ export async function retrieveContext(
     const results = additionalSearches.length === 0
         ? primaryResults
         : mergeVectorSearchResults(
-            [primaryResults, ...await Promise.all(additionalSearches)],
+            primaryResults,
+            await Promise.all(additionalSearches),
             searchOptions.topK,
         );
     return assembleContext(
