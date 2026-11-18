@@ -57,6 +57,7 @@ import {
     SYSTEM_KB_LANGUAGES,
     type SystemKbLanguage,
 } from './systemKbIngestionService';
+import { insufficientEvidenceMessage } from './insufficientEvidenceMessage';
 import { ErrorCode } from '../../utils/errors';
 import { HttpError } from '../../utils/errors';
 import { assertAiQuotaAvailable, type AiQuotaReservation } from './quotaService';
@@ -287,7 +288,6 @@ async function reserveFinalChatQuota(
 }
 
 export const INSUFFICIENT_EVIDENCE_CODE = 'INSUFFICIENT_EVIDENCE' as const;
-const INSUFFICIENT_EVIDENCE_MESSAGE = 'There is not enough relevant facility evidence to answer this question.';
 const PROVIDER_ABSTENTION_PATTERN = /^\s*INSUFFICIENT_EVIDENCE(?:\s*:|\s*$)/iu;
 const ZERO_TOKENS = Object.freeze({ prompt: 0, completion: 0, total: 0 });
 const DEFAULT_SYSTEM_KB_LANGUAGE: SystemKbLanguage = 'en';
@@ -1070,6 +1070,7 @@ export async function chat(
 ): Promise<ChatCompletionResult> {
     const startTime = Date.now();
     const stageTimings = createStageTimings();
+    const insufficientEvidenceText = insufficientEvidenceMessage(message, resolveSystemKbLanguage(options.systemKbLanguage));
     let quotaReservation: AiQuotaReservation | null = options.quotaReservation ?? null;
     let providerAttempted = false;
     let costPersisted = false;
@@ -1166,7 +1167,7 @@ export async function chat(
                     companyId,
                     userId,
                     message,
-                    INSUFFICIENT_EVIDENCE_MESSAGE,
+                    insufficientEvidenceText,
                     [],
                     options.facilityId,
                 );
@@ -1182,7 +1183,7 @@ export async function chat(
                 stageTimingsMs: buildStageTimingLog(startTime, stageTimings),
             });
             return {
-                content: INSUFFICIENT_EVIDENCE_MESSAGE,
+                content: insufficientEvidenceText,
                 sources: [],
                 confidence: 0,
                 conversationId,
@@ -1268,7 +1269,7 @@ export async function chat(
 
         // Add warning indicator for low confidence only to substantive answers.
         let finalContent = evidenceAnswerRejected
-            ? INSUFFICIENT_EVIDENCE_MESSAGE
+            ? insufficientEvidenceText
             : citationSelection.content;
         if (!evidenceAnswerRejected && isLowConfidence(confidence) && enableRAG) {
             finalContent = `⚠️ Low confidence match: ${citationSelection.content}`;
@@ -1414,6 +1415,7 @@ export async function* streamChat(
 ): AsyncGenerator<StreamingChunk> {
     const startTime = Date.now();
     const stageTimings = createStageTimings();
+    const insufficientEvidenceText = insufficientEvidenceMessage(message, resolveSystemKbLanguage(options.systemKbLanguage));
     let quotaReservation: AiQuotaReservation | null = options.quotaReservation ?? null;
     let providerAttempted = false;
     let costPersisted = false;
@@ -1512,7 +1514,7 @@ export async function* streamChat(
                     companyId,
                     userId,
                     message,
-                    INSUFFICIENT_EVIDENCE_MESSAGE,
+                    insufficientEvidenceText,
                     [],
                     options.facilityId,
                 );
@@ -1528,7 +1530,7 @@ export async function* streamChat(
                 stageTimingsMs: buildStageTimingLog(startTime, stageTimings),
             });
             yield {
-                content: INSUFFICIENT_EVIDENCE_MESSAGE,
+                content: insufficientEvidenceText,
                 done: true,
                 sources: [],
                 confidence: 0,
@@ -1632,7 +1634,7 @@ export async function* streamChat(
 
         if (evidenceBoundChat) {
             fullContent = evidenceAnswerRejected
-                ? INSUFFICIENT_EVIDENCE_MESSAGE
+                ? insufficientEvidenceText
                 : citationSelection.content;
             yield {
                 content: fullContent,
