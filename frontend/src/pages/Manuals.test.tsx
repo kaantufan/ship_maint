@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { mockManualsAPI, mockFacilitiesAPI, mockToast } = vi.hoisted(() => ({
+const { mockManualsAPI, mockFacilitiesAPI, mockSystemsAPI, mockToast } = vi.hoisted(() => ({
     mockManualsAPI: {
         getAll: vi.fn(),
         upload: vi.fn(),
@@ -10,20 +10,22 @@ const { mockManualsAPI, mockFacilitiesAPI, mockToast } = vi.hoisted(() => ({
         openDownload: vi.fn(),
     },
     mockFacilitiesAPI: { getAll: vi.fn() },
+    mockSystemsAPI: { getAll: vi.fn() },
     mockToast: { success: vi.fn(), error: vi.fn() },
 }));
 
 vi.mock('../services/api', () => ({
     manualsAPI: mockManualsAPI,
     facilitiesAPI: mockFacilitiesAPI,
+    systemsAPI: mockSystemsAPI,
 }));
 vi.mock('react-hot-toast', () => ({ default: mockToast }));
 vi.mock('react-i18next', () => ({
     useTranslation: () => ({
-        t: (key: string) => ({
+        t: (key: string, options?: { item?: string }) => ({
             'manuals.download': 'Download',
             'common.downloadFailed': 'Download failed',
-        } as Record<string, string>)[key] ?? key,
+        } as Record<string, string>)[key] ?? (options?.item ? `${key}[${options.item}]` : key),
     }),
 }));
 vi.mock('../hooks/useTerminology', () => ({
@@ -104,5 +106,57 @@ describe('Manuals downloads', () => {
         expect(uploadValues).toEqual(supportedValues);
         expect(filterValues.filter((value) => value === 'TECHNICAL_MANUAL')).toHaveLength(1);
         expect(uploadValues.filter((value) => value === 'TECHNICAL_MANUAL')).toHaveLength(1);
+    });
+
+    describe('upload form facility and system pickers', () => {
+        const selectNamed = (name: string) => document.querySelector(`select[name="${name}"]`) as HTMLSelectElement;
+
+        beforeEach(() => {
+            mockFacilitiesAPI.getAll.mockResolvedValue({
+                data: [{ id: 'facility-1', name: 'Main plant' }, { id: 'facility-2', name: 'Annex' }],
+            });
+            mockSystemsAPI.getAll.mockImplementation(async (facilityId: string) => ({
+                data: facilityId === 'facility-1'
+                    ? [{ id: 'system-1', name: 'Cooling loop' }]
+                    : [{ id: 'system-2', name: 'Boiler' }],
+            }));
+        });
+
+        async function openUploadModal() {
+            renderManuals();
+            fireEvent.click(await screen.findByRole('button', { name: 'manuals.upload' }));
+            await waitFor(() => expect(within(selectNamed('facilityId')).getByText('Main plant')).toBeInTheDocument());
+        }
+
+        it('loads the selected facility systems into the System select and clears a stale choice', async () => {
+            await openUploadModal();
+            const systemSelect = selectNamed('systemId');
+            expect(systemSelect).toBeDisabled();
+            expect(mockSystemsAPI.getAll).not.toHaveBeenCalled();
+
+            fireEvent.change(selectNamed('facilityId'), { target: { value: 'facility-1' } });
+            await waitFor(() => expect(within(systemSelect).getByText('Cooling loop')).toBeInTheDocument());
+            expect(mockSystemsAPI.getAll).toHaveBeenCalledWith('facility-1');
+            expect(systemSelect).toBeEnabled();
+
+            fireEvent.change(systemSelect, { target: { value: 'system-1' } });
+            expect(systemSelect.value).toBe('system-1');
+            fireEvent.change(selectNamed('facilityId'), { target: { value: 'facility-2' } });
+            await waitFor(() => expect(within(systemSelect).getByText('Boiler')).toBeInTheDocument());
+            expect(within(systemSelect).queryByText('Cooling loop')).not.toBeInTheDocument();
+            expect(systemSelect.value).toBe('');
+        });
+
+        it('words the general option and the hint without duplicated or uninterpolated text', async () => {
+            await openUploadModal();
+
+            expect(within(selectNamed('facilityId')).getAllByRole('option')[0])
+                .toHaveTextContent('manuals.general (manuals.notTied)');
+            expect(screen.getByText('manuals.selectFirst[facility]')).toBeInTheDocument();
+            expect(document.body.textContent).not.toContain('{{item}}');
+
+            fireEvent.change(selectNamed('facilityId'), { target: { value: 'facility-1' } });
+            await waitFor(() => expect(screen.queryByText('manuals.selectFirst[facility]')).not.toBeInTheDocument());
+        });
     });
 });
