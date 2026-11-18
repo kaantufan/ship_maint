@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('../config/database', () => ({ prisma: {} }));
 vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma: vi.fn() }));
 
-import { getAiAssistAllowanceOverview, saveAiAssistAllowance } from './aiUsageAnalyticsService';
+import { deleteAiQuota, getAiAssistAllowanceOverview, saveAiAssistAllowance } from './aiUsageAnalyticsService';
 
 function fakeDb(overrides: Record<string, unknown> = {}) {
     return {
@@ -62,5 +62,30 @@ describe('saveAiAssistAllowance', () => {
     it.each([-1, 1.5, 1_000_001, Number.NaN])('rejects %s and unknown companies', async (bad) => {
         await expect(saveAiAssistAllowance({ companyId: 'company-1', aiAssistsPerUserOverride: bad, aiAssistsCompanyCap: null }, fakeDb())).rejects.toThrow('INVALID_AI_ALLOWANCE');
         await expect(saveAiAssistAllowance({ companyId: 'x', aiAssistsPerUserOverride: 1, aiAssistsCompanyCap: null }, fakeDb({ company: { findUnique: vi.fn().mockResolvedValue(null) } }))).rejects.toThrow('COMPANY_NOT_FOUND');
+    });
+});
+
+describe('deleteAiQuota keeps per-seat allowance overrides', () => {
+    it('clears only the token/USD ceiling when the company row also holds allowance overrides', async () => {
+        const db = fakeDb({ aiUsageQuota: {
+            findFirst: vi.fn().mockResolvedValue({ id: 'q-1', companyId: 'company-1', userId: null, aiAssistsPerUserOverride: 25, aiAssistsCompanyCap: null }),
+            update: vi.fn().mockResolvedValue({}), delete: vi.fn(),
+        } });
+        await deleteAiQuota('q-1', 'company-1', db);
+        expect(db.aiUsageQuota.delete).not.toHaveBeenCalled();
+        expect(db.aiUsageQuota.update).toHaveBeenCalledWith({
+            where: { id: 'q-1', companyId: 'company-1' },
+            data: { monthlyTokenLimit: null, monthlyCostLimitUsd: null },
+        });
+    });
+
+    it('deletes the row when no allowance override is set', async () => {
+        const db = fakeDb({ aiUsageQuota: {
+            findFirst: vi.fn().mockResolvedValue({ id: 'q-2', companyId: 'company-1', userId: null, aiAssistsPerUserOverride: null, aiAssistsCompanyCap: null }),
+            update: vi.fn(), delete: vi.fn().mockResolvedValue({}),
+        } });
+        await deleteAiQuota('q-2', 'company-1', db);
+        expect(db.aiUsageQuota.delete).toHaveBeenCalledWith({ where: { id: 'q-2', companyId: 'company-1' } });
+        expect(db.aiUsageQuota.update).not.toHaveBeenCalled();
     });
 });

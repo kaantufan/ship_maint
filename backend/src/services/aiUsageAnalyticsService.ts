@@ -82,6 +82,12 @@ export async function saveAiQuota(input: AiQuotaInput, db: AiUsageAnalyticsDb = 
 }
 
 export async function deleteAiQuota(id: string, companyId: string, db: AiUsageAnalyticsDb = prisma): Promise<void> {
+    const row = await db.aiUsageQuota.findFirst({ where: { id, companyId } });
+    // The company row also carries the per-seat allowance overrides; removing the token/USD ceiling must not drop them.
+    if (row && row.userId === null && (row.aiAssistsPerUserOverride !== null || row.aiAssistsCompanyCap !== null)) {
+        await db.aiUsageQuota.update({ where: { id, companyId }, data: { monthlyTokenLimit: null, monthlyCostLimitUsd: null } });
+        return;
+    }
     await db.aiUsageQuota.delete({ where: { id, companyId } });
 }
 
