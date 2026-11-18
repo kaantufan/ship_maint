@@ -221,7 +221,8 @@ export async function measureSubscriptionUsage(
         collectSubscriptionUsage(companyId, measuredAt, db),
         planService.getEffectiveLimits(companyId, db),
     ]);
-    const { allowance: maxAiAssists } = await resolveAiAssistAllowance(companyId, limits.maxAiAssistsPerUser, db);
+    const aiAllowance = await resolveAiAssistAllowance(companyId, limits.maxAiAssistsPerUser, db);
+    const maxAiAssists = aiAllowance.allowance;
     const data = {
         companyId: usage.companyId,
         subscriptionId: usage.subscriptionId,
@@ -269,6 +270,10 @@ export async function measureSubscriptionUsage(
             maxFacilities: limits.maxFacilities,
             maxStorageBytes: String(maxStorageBytes),
             maxAiAssists,
+            // Effective per-user figure (override or plan default) behind the pooled total; no admin-only detail.
+            aiAssistsPerUser: aiAllowance.perUserOverride ?? aiAllowance.perUserDefault,
+            aiAssistsActiveUsers: aiAllowance.activeUsers,
+            aiAssistsCompanyCap: aiAllowance.companyCap,
         },
         percentages: {
             users: percentage(usage.activeUsers, limits.maxUsers),

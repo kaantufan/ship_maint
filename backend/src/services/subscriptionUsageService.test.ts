@@ -191,6 +191,9 @@ describe('subscriptionUsageService', () => {
                 maxFacilities: 1,
                 maxStorageBytes: String(250 * 1024 * 1024),
                 maxAiAssists: 20,
+                aiAssistsPerUser: 10,
+                aiAssistsActiveUsers: 2,
+                aiAssistsCompanyCap: null,
             },
             percentages: {
                 users: 100,

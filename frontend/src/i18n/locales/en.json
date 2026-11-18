@@ -1541,7 +1541,7 @@
       "contact": "Questions? Email"
     },
     "openTitle": "Create your free workspace",
-    "openSummary": "Free plan: no card and no time limit. Up to {{users}} users, {{facilities}} vessel or facility, {{storageMiB}} MiB of storage and {{aiAssists}} AI assists a month. Verify your email and your workspace is ready right away.",
+    "openSummary": "Free plan: no card and no time limit. Up to {{users}} users, {{facilities}} vessel or facility, {{storageMiB}} MiB of storage and {{aiAssists}} AI assists per user per month. Verify your email and your workspace is ready right away.",
     "openFormLabel": "Free plan registration",
     "openCreateAccount": "Create free workspace",
     "unavailableTitle": "Registration is not open",
@@ -3579,6 +3579,8 @@
     "facilities": "Facilities",
     "storage": "Protected storage",
     "aiAssists": "AI assists this month",
+    "aiAllowance": "{{perUser}} per user × {{users}} users = {{total}} this month",
+    "aiAllowanceCapped": "{{perUser}} per user × {{users}} users, capped at {{cap}} = {{total}} this month",
     "needMore": "Need different limits?",
     "contactOnly": "Paid subscriptions are not active yet. This area will be enabled as soon as the operational setup is complete.",
     "contactUpgrade": "Review plan options",

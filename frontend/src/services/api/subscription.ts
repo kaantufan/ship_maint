@@ -54,6 +54,9 @@ export interface SubscriptionUsage {
         maxFacilities: number;
         maxStorageBytes: string;
         maxAiAssists: number | null;
+        aiAssistsPerUser: number;
+        aiAssistsActiveUsers: number;
+        aiAssistsCompanyCap: number | null;
     };
     percentages: {
         users: number;

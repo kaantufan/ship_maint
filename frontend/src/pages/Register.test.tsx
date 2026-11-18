@@ -240,7 +240,7 @@ describe('Register public evaluation surface', () => {
             mockAuthAPI.registerConfig.mockResolvedValue({ mode: 'open', plan: 'free' });
             await renderPage();
 
-            expect(tCalls).toContainEqual(['register.openSummary', { users: 3, facilities: 1, storageMiB: 250, aiAssists: 25 }]);
+            expect(tCalls).toContainEqual(['register.openSummary', { users: 3, facilities: 1, storageMiB: 250, aiAssists: 10 }]);
         });
 
         it('open: the generic 202 still ends on the unchanged check-your-inbox screen', async () => {

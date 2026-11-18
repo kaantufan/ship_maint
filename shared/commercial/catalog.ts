@@ -1,13 +1,13 @@
 export type CommercialOfferId = 'free' | 'evaluation' | 'starter' | 'team' | 'pro' | 'enterprise';
 export type InternalPlanCode = 'free' | 'evaluation' | 'basic' | 'team' | 'pro' | 'enterprise';
 export type CommercialLimit = number | 'contract';
-export type AiCommercialLimit = number | 'contract';
 
 export interface CommercialEntitlements {
   readonly operationalUsersPerActiveFacility: CommercialLimit;
   readonly activeFacilities: CommercialLimit;
   readonly protectedStorageMiB: CommercialLimit;
-  readonly aiAssistsPerRollingMonth: AiCommercialLimit;
+  /** Monthly AI assists per active user; mirrors backend PLAN_DEFINITIONS.maxAiAssistsPerUser. */
+  readonly aiAssistsPerUserPerMonth: number;
 }
 
 export interface CommercialExtraUsers {

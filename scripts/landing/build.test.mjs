@@ -135,7 +135,7 @@ test('pricing publishes deferred paid offers and keeps proposed prices out of pu
   const result = await buildLanding({ outDir, publish: false });
   for (const file of ['tr/fiyatlandirma/index.html', 'en/pricing/index.html']) {
     const html = await readFile(path.join(outDir, file), 'utf8');
-    assert.match(html, /30 (?:gün|days)/i);
+    assert.match(html, /(?:kullanıcı başına ayda|per user per month)/i);
     assert.match(html, /<strong>Free<\/strong>/);
     assert.match(html, /class="pricing-table__plan pricing-table__plan--free"/);
     assert.match(html, /(?:süre sınırı yok|no time limit)/i);
@@ -259,9 +259,9 @@ test('register CTAs say Start free, and the Free plan limits come from the comme
     }
   }
   const pricing = await readFile(path.join(outDir, 'en/pricing/index.html'), 'utf8');
-  const { operationalUsersPerActiveFacility: users, activeFacilities, protectedStorageMiB, aiAssistsPerRollingMonth } = free.entitlements;
+  const { operationalUsersPerActiveFacility: users, activeFacilities, protectedStorageMiB, aiAssistsPerUserPerMonth } = free.entitlements;
   assert.match(pricing, new RegExp(`<strong>Free</strong>[\\s\\S]*?<strong>${activeFacilities}</strong></td>\\s*<td><strong>\\d+</strong></td>`));
   assert.match(pricing, new RegExp(`<td><strong>${users}</strong></td>`));
   assert.match(pricing, new RegExp(`<td>${protectedStorageMiB} MiB</td>`));
-  assert.match(pricing, new RegExp(`${aiAssistsPerRollingMonth} per 30 days`));
+  assert.match(pricing, new RegExp(`${aiAssistsPerUserPerMonth} per user per month`));
 });

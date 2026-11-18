@@ -52,7 +52,7 @@ describe('subscription offer presentation contract', () => {
     });
 
     it('reads the Free plan limits from the catalog', () => {
-        expect(freePlanLimits()).toEqual({ users: 3, facilities: 1, storageMiB: 250, aiAssists: 25 });
+        expect(freePlanLimits()).toEqual({ users: 3, facilities: 1, storageMiB: 250, aiAssists: 10 });
     });
 
     it('keeps numeric and contract user limits distinguishable', () => {

@@ -19,7 +19,7 @@ export const COMMERCIAL_OFFERS = Object.freeze([
     salesAssisted: false,
     pricingAvailability: 'announced_later',
     price: null,
-    entitlements: { operationalUsersPerActiveFacility: 3, activeFacilities: 1, protectedStorageMiB: 250, aiAssistsPerRollingMonth: 25 },
+    entitlements: { operationalUsersPerActiveFacility: 3, activeFacilities: 1, protectedStorageMiB: 250, aiAssistsPerUserPerMonth: 10 },
     extraUsers: { maximum: 0, publicPrice: null },
     publicClaims: [
       'Free plan with no card and no time limit; verify your email and start right away.',
@@ -39,7 +39,7 @@ export const COMMERCIAL_OFFERS = Object.freeze([
     salesAssisted: false,
     pricingAvailability: 'announced_later',
     price: null,
-    entitlements: { operationalUsersPerActiveFacility: 2, activeFacilities: 1, protectedStorageMiB: 250, aiAssistsPerRollingMonth: 25 },
+    entitlements: { operationalUsersPerActiveFacility: 2, activeFacilities: 1, protectedStorageMiB: 250, aiAssistsPerUserPerMonth: 10 },
     extraUsers: { maximum: 0, publicPrice: null },
     publicClaims: [
       '30-day evaluation with no card and no automatic renewal.',
@@ -59,7 +59,7 @@ export const COMMERCIAL_OFFERS = Object.freeze([
     salesAssisted: false,
     pricingAvailability: 'announced_later',
     price: null,
-    entitlements: { operationalUsersPerActiveFacility: 2, activeFacilities: 1, protectedStorageMiB: 250, aiAssistsPerRollingMonth: 100 },
+    entitlements: { operationalUsersPerActiveFacility: 2, activeFacilities: 1, protectedStorageMiB: 250, aiAssistsPerUserPerMonth: 50 },
     extraUsers: { maximum: 2, publicPrice: null },
     publicClaims: [
       'All paid tiers include the same product modules and differ by limits, onboarding, and contracted support.',
@@ -79,7 +79,7 @@ export const COMMERCIAL_OFFERS = Object.freeze([
     salesAssisted: false,
     pricingAvailability: 'announced_later',
     price: null,
-    entitlements: { operationalUsersPerActiveFacility: 6, activeFacilities: 2, protectedStorageMiB: 1024, aiAssistsPerRollingMonth: 500 },
+    entitlements: { operationalUsersPerActiveFacility: 6, activeFacilities: 2, protectedStorageMiB: 1024, aiAssistsPerUserPerMonth: 80 },
     extraUsers: { maximum: 4, publicPrice: null },
     publicClaims: [
       'All paid tiers include the same product modules and differ by limits, onboarding, and contracted support.',
@@ -99,7 +99,7 @@ export const COMMERCIAL_OFFERS = Object.freeze([
     salesAssisted: false,
     pricingAvailability: 'announced_later',
     price: null,
-    entitlements: { operationalUsersPerActiveFacility: 11, activeFacilities: 3, protectedStorageMiB: 5120, aiAssistsPerRollingMonth: 1500 },
+    entitlements: { operationalUsersPerActiveFacility: 11, activeFacilities: 3, protectedStorageMiB: 5120, aiAssistsPerUserPerMonth: 130 },
     extraUsers: { maximum: 4, publicPrice: null },
     publicClaims: [
       'All paid tiers include the same product modules and differ by limits, onboarding, and contracted support.',
@@ -119,7 +119,7 @@ export const COMMERCIAL_OFFERS = Object.freeze([
     salesAssisted: true,
     pricingAvailability: 'announced_later',
     price: null,
-    entitlements: { operationalUsersPerActiveFacility: 'contract', activeFacilities: 'contract', protectedStorageMiB: 'contract', aiAssistsPerRollingMonth: 'contract' },
+    entitlements: { operationalUsersPerActiveFacility: 'contract', activeFacilities: 'contract', protectedStorageMiB: 'contract', aiAssistsPerUserPerMonth: 200 },
     extraUsers: { maximum: 'contract', publicPrice: null },
     publicClaims: [
       'Enterprise scope, onboarding, support, and limits are set by contract.',

@@ -16,7 +16,7 @@ interface Offer {
         operationalUsersPerActiveFacility: number | 'contract';
         activeFacilities: number | 'contract';
         protectedStorageMiB: number | 'contract';
-        aiAssistsPerRollingMonth: number | 'fair_use' | 'contract';
+        aiAssistsPerUserPerMonth: number;
     };
 }
 
@@ -66,8 +66,7 @@ describe('commercial package contract', () => {
         expect(plan.maxUsers).toBe(entitlements.operationalUsersPerActiveFacility);
         expect(plan.maxFacilities).toBe(entitlements.activeFacilities);
         expect(plan.maxStorageMB).toBe(entitlements.protectedStorageMiB);
-        // AI assists are now per active user (plan.maxAiAssistsPerUser x users); the public
-        // catalog still advertises a fixed monthly total, so it is no longer comparable here.
+        expect(plan.maxAiAssistsPerUser).toBe(entitlements.aiAssistsPerUserPerMonth);
     });
 
     it('keeps all fixed paid tiers on the same product-module feature set', () => {
@@ -91,8 +90,9 @@ describe('commercial package contract', () => {
             operationalUsersPerActiveFacility: 'contract',
             activeFacilities: 'contract',
             protectedStorageMiB: 'contract',
-            aiAssistsPerRollingMonth: 'contract',
+            aiAssistsPerUserPerMonth: 200,
         });
+        expect(PLAN_DEFINITIONS.enterprise.maxAiAssistsPerUser).toBe(enterprise.entitlements.aiAssistsPerUserPerMonth);
         expect(PAID_CHECKOUT_ENABLED).toBe(false);
         expect(paidOffers).toHaveLength(4);
         for (const offer of paidOffers) {

@@ -5,7 +5,11 @@ import { MemoryRouter } from 'react-router-dom';
 const { mockUseSubscription } = vi.hoisted(() => ({ mockUseSubscription: vi.fn() }));
 vi.mock('../hooks/useSubscription', () => ({ useSubscription: mockUseSubscription }));
 vi.mock('react-i18next', () => ({
-    useTranslation: () => ({ t: (key: string) => key }),
+    useTranslation: () => ({
+        t: (key: string, options?: Record<string, unknown>) => (options && 'perUser' in options
+            ? `${key}|${options.perUser}|${options.users}|${options.total}${options.cap === undefined ? '' : `|cap${options.cap}`}`
+            : key),
+    }),
 }));
 vi.mock('../lib/format', () => ({
     formatDateTime: (value: string) => `date:${value}`,
@@ -52,7 +56,7 @@ const usage = {
         distinctActiveUsersRollingMonth: 1,
         lastActivityAt: '2026-08-23T09:00:00.000Z',
     },
-    limits: { maxUsers: 2, maxFacilities: 1, maxStorageBytes: '262144000', maxAiAssists: 25 },
+    limits: { maxUsers: 2, maxFacilities: 1, maxStorageBytes: '262144000', maxAiAssists: 10, aiAssistsPerUser: 10, aiAssistsActiveUsers: 1, aiAssistsCompanyCap: null },
     percentages: { users: 50, facilities: 100, storage: 0.4, ai: 20 },
 };
 
@@ -70,7 +74,8 @@ describe('Subscription page', () => {
         expect(screen.getByText('1 / 2')).toBeInTheDocument();
         expect(screen.getByText('1 / 1')).toBeInTheDocument();
         expect(screen.getByText('bytes:1048576 / bytes:262144000')).toBeInTheDocument();
-        expect(screen.getByText('5 / 25')).toBeInTheDocument();
+        expect(screen.getByText('5 / 10')).toBeInTheDocument();
+        expect(screen.getByText('subscription.aiAllowance|10|1|10')).toBeInTheDocument();
         expect(screen.getByText('subscription.lastActivity')).toBeInTheDocument();
         expect(screen.getByRole('link', { name: 'subscription.manageAction' })).toHaveAttribute('href', '/settings/subscription/unavailable');
         expect(document.body.textContent).not.toMatch(/checkout|card charged|payment successful/i);
@@ -84,7 +89,7 @@ describe('Subscription page', () => {
                 planCode: 'free',
                 status: 'ACTIVE',
                 usage: { ...usage.usage, activeUsers: 2, aiAssistsRollingMonth: 7 },
-                limits: { maxUsers: 3, maxFacilities: 1, maxStorageBytes: '262144000', maxAiAssists: 25 },
+                limits: { maxUsers: 3, maxFacilities: 1, maxStorageBytes: '262144000', maxAiAssists: 20, aiAssistsPerUser: 10, aiAssistsActiveUsers: 2, aiAssistsCompanyCap: null },
                 percentages: { users: 67, facilities: 100, storage: 0.4, ai: 28 },
             },
             isLoading: false,
@@ -97,12 +102,26 @@ describe('Subscription page', () => {
         expect(screen.getByText('subscription.state.ACTIVE')).toBeInTheDocument();
         expect(screen.getByText('2 / 3')).toBeInTheDocument();
         expect(screen.getByText('1 / 1')).toBeInTheDocument();
-        expect(screen.getByText('7 / 25')).toBeInTheDocument();
+        expect(screen.getByText('7 / 20')).toBeInTheDocument();
+        expect(screen.getByText('subscription.aiAllowance|10|2|20')).toBeInTheDocument();
         expect(screen.getByText('subscription.accessPeriod')).toBeInTheDocument();
         expect(screen.getByText('subscription.noTimeLimit')).toBeInTheDocument();
         expect(screen.queryByText('subscription.expiry')).not.toBeInTheDocument();
         expect(screen.queryByText('subscription.notScheduled')).not.toBeInTheDocument();
         expect(document.body.textContent).not.toMatch(/EXPIRED|TRIALING|trial|checkout|date:/i);
+    });
+
+    it('shows the per-user x users breakdown with the company cap when one is set', () => {
+        mockUseSubscription.mockReturnValue({
+            summary,
+            usage: { ...usage, limits: { ...usage.limits, maxAiAssists: 60, aiAssistsPerUser: 50, aiAssistsActiveUsers: 4, aiAssistsCompanyCap: 60 } },
+            isLoading: false,
+            isError: false,
+            refetch: vi.fn(),
+        });
+        render(<MemoryRouter><Subscription /></MemoryRouter>);
+
+        expect(screen.getByText('subscription.aiAllowanceCapped|50|4|60|cap60')).toBeInTheDocument();
     });
 
     it('tells a Free tenant to contact support for more seats, with a pre-addressed mail', () => {

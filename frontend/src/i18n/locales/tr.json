@@ -1541,7 +1541,7 @@
       "contact": "Sorunuz mu var? E-posta:"
     },
     "openTitle": "Ücretsiz çalışma alanınızı oluşturun",
-    "openSummary": "Ücretsiz plan: kart gerekmez, süre sınırı yoktur. En fazla {{users}} kullanıcı, {{facilities}} gemi veya tesis, {{storageMiB}} MiB depolama ve ayda {{aiAssists}} AI yardımı. E-postanızı doğrulayın, çalışma alanınız hemen hazır olsun.",
+    "openSummary": "Ücretsiz plan: kart gerekmez, süre sınırı yoktur. En fazla {{users}} kullanıcı, {{facilities}} gemi veya tesis, {{storageMiB}} MiB depolama ve kullanıcı başına ayda {{aiAssists}} AI yardımı. E-postanızı doğrulayın, çalışma alanınız hemen hazır olsun.",
     "openFormLabel": "Ücretsiz plan kaydı",
     "openCreateAccount": "Ücretsiz çalışma alanı oluştur",
     "unavailableTitle": "Kayıt açık değil",
@@ -3579,6 +3579,8 @@
     "facilities": "Tesisler",
     "storage": "Korumalı depolama",
     "aiAssists": "Bu ayki AI yardımları",
+    "aiAllowance": "Kullanıcı başına {{perUser}} × {{users}} kullanıcı = bu ay {{total}}",
+    "aiAllowanceCapped": "Kullanıcı başına {{perUser}} × {{users}} kullanıcı, en fazla {{cap}} = bu ay {{total}}",
     "needMore": "Farklı sınırlara mı ihtiyacınız var?",
     "contactOnly": "Ücretli abonelikler henüz aktif değil. Operasyonel hazırlık tamamlanınca bu alan en kısa zamanda açılacaktır.",
     "contactUpgrade": "Paket seçeneklerini incele",
