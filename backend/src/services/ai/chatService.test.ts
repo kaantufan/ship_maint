@@ -686,6 +686,7 @@ describe('Chat Service', () => {
             const result = await chat(TURKISH_QUESTION, 'MANUAL', 'company-1', 'user-1', chatOptions);
 
             expect(result.code).toBe('INSUFFICIENT_EVIDENCE');
+            expect(result.content).toMatch(/^Bu soruyu yanıtlamak/);
             expect(mockRAGPipeline.retrieveContext).toHaveBeenCalledOnce();
             expect(translationRows()).toEqual([[
                 expect.objectContaining({ success: false, inputTokens: 0 }),
