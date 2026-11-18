@@ -2998,6 +2998,23 @@
         "fallback": "A platform activity occurred."
       }
     },
+    "aiAllowance": {
+      "title": "公司 AI 额度",
+      "selectCompany": "选择一家公司以查看或修改其 AI 额度。",
+      "plan": "套餐",
+      "activeUsers": "活跃用户",
+      "used": "本月已用：{{used}} / {{allowance}} 个问题",
+      "perUser": "每位用户每月 AI 提问数",
+      "planDefault": "套餐默认值（{{value}}）",
+      "cap": "公司每月上限（可选）",
+      "noCap": "无上限",
+      "ceilingsNote": "下方的令牌和美元上限保持不变，并继续单独生效。",
+      "reset": "恢复默认",
+      "save": "保存",
+      "saved": "AI 额度已保存。",
+      "saveFailed": "无法保存 AI 额度。",
+      "loadFailed": "无法加载 AI 额度。"
+    },
     "usage": {
       "title": "系统负载",
       "subtitle": "按公司、用户和路由查看 API 负载。",

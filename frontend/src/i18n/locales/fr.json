@@ -2998,6 +2998,23 @@
         "fallback": "A platform activity occurred."
       }
     },
+    "aiAllowance": {
+      "title": "Quota d'IA de l'entreprise",
+      "selectCompany": "Sélectionnez une entreprise pour voir ou modifier son quota d'IA.",
+      "plan": "Offre",
+      "activeUsers": "Utilisateurs actifs",
+      "used": "Utilisé ce mois-ci : {{used}} / {{allowance}} questions",
+      "perUser": "Questions IA par utilisateur et par mois",
+      "planDefault": "Valeur de l'offre ({{value}})",
+      "cap": "Plafond mensuel de l'entreprise (facultatif)",
+      "noCap": "Aucun plafond",
+      "ceilingsNote": "Les plafonds de jetons et en USD ci-dessous restent inchangés et s'appliquent séparément.",
+      "reset": "Rétablir la valeur par défaut",
+      "save": "Enregistrer",
+      "saved": "Quota d'IA enregistré.",
+      "saveFailed": "Impossible d'enregistrer le quota d'IA.",
+      "loadFailed": "Impossible de charger le quota d'IA."
+    },
     "usage": {
       "title": "Charge système",
       "subtitle": "Suivez la charge API par entreprise, utilisateur et route.",

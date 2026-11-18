@@ -2998,6 +2998,23 @@
         "fallback": "A platform activity occurred."
       }
     },
+    "aiAllowance": {
+      "title": "会社のAI利用枠",
+      "selectCompany": "会社を選択すると、AI利用枠を確認・変更できます。",
+      "plan": "プラン",
+      "activeUsers": "アクティブユーザー",
+      "used": "今月の使用量：{{used}} / {{allowance}} 件",
+      "perUser": "ユーザーあたりの月間AI質問数",
+      "planDefault": "プランの既定値（{{value}}）",
+      "cap": "会社の月間上限（任意）",
+      "noCap": "上限なし",
+      "ceilingsNote": "下記のトークン上限とUSD上限は変更されず、引き続き別々に適用されます。",
+      "reset": "既定値に戻す",
+      "save": "保存",
+      "saved": "AI利用枠を保存しました。",
+      "saveFailed": "AI利用枠を保存できませんでした。",
+      "loadFailed": "AI利用枠を読み込めませんでした。"
+    },
     "usage": {
       "title": "システム負荷",
       "subtitle": "会社、ユーザー、ルート別にAPI負荷を確認します。",

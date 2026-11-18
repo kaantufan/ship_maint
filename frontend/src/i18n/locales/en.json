@@ -2998,6 +2998,23 @@
         "fallback": "A platform activity occurred."
       }
     },
+    "aiAllowance": {
+      "title": "Company AI allowance",
+      "selectCompany": "Select a company to see or change its AI allowance.",
+      "plan": "Plan",
+      "activeUsers": "Active users",
+      "used": "Used this month: {{used}} / {{allowance}} questions",
+      "perUser": "AI questions per user per month",
+      "planDefault": "Plan default ({{value}})",
+      "cap": "Company monthly cap (optional)",
+      "noCap": "No cap",
+      "ceilingsNote": "The token and USD ceilings below are unchanged and still apply separately.",
+      "reset": "Reset to default",
+      "save": "Save",
+      "saved": "AI allowance saved.",
+      "saveFailed": "AI allowance could not be saved.",
+      "loadFailed": "AI allowance could not be loaded."
+    },
     "usage": {
       "title": "System load",
       "subtitle": "See API load by company, user, and route before it becomes an incident.",

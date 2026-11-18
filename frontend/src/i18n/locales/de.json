@@ -2998,6 +2998,23 @@
         "fallback": "A platform activity occurred."
       }
     },
+    "aiAllowance": {
+      "title": "KI-Kontingent des Unternehmens",
+      "selectCompany": "Wähle ein Unternehmen, um sein KI-Kontingent zu sehen oder zu ändern.",
+      "plan": "Tarif",
+      "activeUsers": "Aktive Benutzer",
+      "used": "Diesen Monat genutzt: {{used}} / {{allowance}} Fragen",
+      "perUser": "KI-Fragen pro Benutzer und Monat",
+      "planDefault": "Tarif-Standard ({{value}})",
+      "cap": "Monatliches Unternehmenslimit (optional)",
+      "noCap": "Kein Limit",
+      "ceilingsNote": "Die Token- und USD-Obergrenzen unten bleiben unverändert und gelten weiterhin separat.",
+      "reset": "Auf Standard zurücksetzen",
+      "save": "Speichern",
+      "saved": "KI-Kontingent gespeichert.",
+      "saveFailed": "KI-Kontingent konnte nicht gespeichert werden.",
+      "loadFailed": "KI-Kontingent konnte nicht geladen werden."
+    },
     "usage": {
       "title": "Systemlast",
       "subtitle": "API-Last nach Unternehmen, Benutzer und Route überwachen.",

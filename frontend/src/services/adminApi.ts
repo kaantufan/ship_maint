@@ -588,10 +588,14 @@ export interface AdminAiUsageOverview {
 
 export interface AdminAiUsageQuota { id: string; companyId: string; userId?: string | null; monthlyTokenLimit?: number | null; monthlyCostLimitUsd?: number | null; hardStop: boolean; enabled: boolean; }
 
+export interface AdminAiAllowance { plan: string; activeUsers: number; perUserDefault: number; perUserOverride: number | null; companyCap: number | null; allowance: number; usedThisMonth: number; }
+
 export const adminAiUsageAPI = {
     overview: async (params: { companyId?: string; userId?: string; startDate?: string; endDate?: string } = {}) => extractAdminData<AdminAiUsageOverview>((await adminApi.get('/admin/ai-usage/overview', { params })).data),
     quotas: async (companyId?: string) => extractAdminData<AdminAiUsageQuota[]>((await adminApi.get('/admin/ai-usage/quotas', { params: companyId ? { companyId } : undefined })).data),
     saveQuota: async (data: Record<string, unknown>) => extractAdminData<AdminAiUsageQuota>((await adminApi.post('/admin/ai-usage/quotas', data)).data),
+    allowance: async (companyId: string) => extractAdminData<AdminAiAllowance>((await adminApi.get('/admin/ai-usage/allowance', { params: { companyId } })).data),
+    saveAllowance: async (data: { companyId: string; aiAssistsPerUserOverride: number | null; aiAssistsCompanyCap: number | null }) => extractAdminData<{ aiAssistsPerUserOverride: number | null; aiAssistsCompanyCap: number | null }>((await adminApi.post('/admin/ai-usage/allowance', data)).data),
 };
 
 export const adminSupportAPI = {

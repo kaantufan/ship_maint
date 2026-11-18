@@ -2998,6 +2998,23 @@
         "fallback": "Bir platform aktivitesi gerçekleşti."
       }
     },
+    "aiAllowance": {
+      "title": "Şirket yapay zekâ kotası",
+      "selectCompany": "Yapay zekâ kotasını görmek veya değiştirmek için bir şirket seç.",
+      "plan": "Paket",
+      "activeUsers": "Aktif kullanıcı",
+      "used": "Bu ay kullanılan: {{used}} / {{allowance}} soru",
+      "perUser": "Kişi başı aylık soru",
+      "planDefault": "Paket varsayılanı ({{value}})",
+      "cap": "Şirket aylık üst sınırı (isteğe bağlı)",
+      "noCap": "Sınır yok",
+      "ceilingsNote": "Aşağıdaki token ve dolar tavanları aynen kalır ve ayrıca uygulanır.",
+      "reset": "Varsayılana dön",
+      "save": "Kaydet",
+      "saved": "Yapay zekâ kotası kaydedildi.",
+      "saveFailed": "Yapay zekâ kotası kaydedilemedi.",
+      "loadFailed": "Yapay zekâ kotası yüklenemedi."
+    },
     "usage": {
       "title": "Sistem yükü",
       "subtitle": "Olay haline gelmeden API yükünü şirket, kullanıcı ve rota bazında gör.",

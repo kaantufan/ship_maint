@@ -2998,6 +2998,23 @@
         "fallback": "A platform activity occurred."
       }
     },
+    "aiAllowance": {
+      "title": "Cuota de IA de la empresa",
+      "selectCompany": "Selecciona una empresa para ver o cambiar su cuota de IA.",
+      "plan": "Plan",
+      "activeUsers": "Usuarios activos",
+      "used": "Usado este mes: {{used}} / {{allowance}} preguntas",
+      "perUser": "Preguntas de IA por usuario al mes",
+      "planDefault": "Valor del plan ({{value}})",
+      "cap": "Límite mensual de la empresa (opcional)",
+      "noCap": "Sin límite",
+      "ceilingsNote": "Los topes de tokens y USD de abajo no cambian y se siguen aplicando por separado.",
+      "reset": "Restablecer al valor predeterminado",
+      "save": "Guardar",
+      "saved": "Cuota de IA guardada.",
+      "saveFailed": "No se pudo guardar la cuota de IA.",
+      "loadFailed": "No se pudo cargar la cuota de IA."
+    },
     "usage": {
       "title": "Carga del sistema",
       "subtitle": "Consulta la carga de API por empresa, usuario y ruta.",

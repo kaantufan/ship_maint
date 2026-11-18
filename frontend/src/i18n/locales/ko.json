@@ -2998,6 +2998,23 @@
         "fallback": "A platform activity occurred."
       }
     },
+    "aiAllowance": {
+      "title": "회사 AI 할당량",
+      "selectCompany": "회사를 선택하면 AI 할당량을 보거나 변경할 수 있습니다.",
+      "plan": "요금제",
+      "activeUsers": "활성 사용자",
+      "used": "이번 달 사용량: {{used}} / {{allowance}}개 질문",
+      "perUser": "사용자당 월간 AI 질문 수",
+      "planDefault": "요금제 기본값 ({{value}})",
+      "cap": "회사 월간 상한 (선택 사항)",
+      "noCap": "상한 없음",
+      "ceilingsNote": "아래의 토큰 및 USD 상한은 그대로 유지되며 별도로 적용됩니다.",
+      "reset": "기본값으로 되돌리기",
+      "save": "저장",
+      "saved": "AI 할당량을 저장했습니다.",
+      "saveFailed": "AI 할당량을 저장할 수 없습니다.",
+      "loadFailed": "AI 할당량을 불러올 수 없습니다."
+    },
     "usage": {
       "title": "시스템 부하",
       "subtitle": "회사, 사용자, 경로별 API 부하를 확인합니다.",
