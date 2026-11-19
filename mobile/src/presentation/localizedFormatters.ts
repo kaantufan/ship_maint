@@ -1,3 +1,5 @@
+import type { TFunction } from 'i18next';
+
 export const INVALID_LOCALIZED_VALUE = '—';
 
 const FILE_SIZE_UNITS = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'] as const;
@@ -37,6 +39,27 @@ export function formatLocalizedNumber(
     return new Intl.NumberFormat(locale, options).format(value);
   } catch {
     return INVALID_LOCALIZED_VALUE;
+  }
+}
+
+// Meter hours as one string everywhere: no thousands separator (a technician copying "1.262" would otherwise type
+// a decimal in locales where "." groups) and always with the unit.
+export function formatMeterHours(t: TFunction, value: number, locale: string): string {
+  const formatted = formatLocalizedNumber(value, locale, { maximumFractionDigits: 3, useGrouping: false });
+  return formatted === INVALID_LOCALIZED_VALUE ? formatted : t('workExecution.meter.hours', { value: formatted });
+}
+
+// "4 days overdue" for a due instant at least one device-calendar day in the past; null otherwise (the caller shows the date).
+export function formatOverdueDays(t: TFunction, dueDate: string | null | undefined, locale: string, now: number): string | null {
+  const due = dueDate ? Date.parse(dueDate) : Number.NaN;
+  if (!Number.isFinite(due) || due >= now) return null;
+  const startOfDay = (ms: number) => { const day = new Date(ms); return new Date(day.getFullYear(), day.getMonth(), day.getDate()).getTime(); };
+  const days = Math.round((startOfDay(now) - startOfDay(due)) / 86_400_000);
+  if (days < 1) return null;
+  try {
+    return t('assignedWorkList.overdueDays', { duration: new Intl.NumberFormat(locale, { style: 'unit', unit: 'day', unitDisplay: 'long' }).format(days) });
+  } catch {
+    return null;
   }
 }
 

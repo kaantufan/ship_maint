@@ -38,12 +38,16 @@ const mockAssetTransport = {
 };
 let mockFieldContext: MobileFieldContext;
 let mockSnapshot: MobileRuntimeSnapshot;
+// The switcher (and the app bar's facility tap) exist only when the user can pick between facilities.
+let mockSecondFacility = false;
 const mockRuntime = {
   field: new MobileFieldOperationsRuntime({
     getApi: () => mockAssetTransport as never,
     getContext: () => mockFieldContext,
   }),
-  availableFacilities: jest.fn(() => mockFieldContext.facility ? [mockFieldContext.facility] : []),
+  availableFacilities: jest.fn(() => mockFieldContext.facility
+    ? [mockFieldContext.facility, ...(mockSecondFacility ? [{ ...mockFieldContext.facility, id: '00000000-0000-4000-8000-0000000000f2', name: 'Vessel B' }] : [])]
+    : []),
   logout: jest.fn(async () => undefined),
   requestAccountDeletion: jest.fn(async () => undefined),
   resumeOnline: jest.fn(async () => undefined),
@@ -178,6 +182,7 @@ function renderWithQuery(ui: React.ReactElement) {
 beforeEach(async () => {
   await i18n.changeLanguage('en');
   useUIStore.setState({ themePreference: 'light', motionPreference: 'system', settingsErrorCode: null });
+  mockSecondFacility = false;
   mockAssetTransport.searchAssets.mockClear();
   mockAssetTransport.getAsset.mockClear();
   mockAssetTransport.authorizeQr.mockClear();
@@ -311,18 +316,22 @@ test('a QR camera permission that cannot be asked again offers Open Settings on 
 });
 
 test('Account root groups settings into sections and opens security and privacy as sub-pages', () => {
+  mockSecondFacility = true;
   const view = renderWithQuery(<MorePanel />);
   // Pinned Maestro anchors stay inline on the root.
   for (const testID of ['account-profile-card', 'sync-center', 'sync-now', 'facility-switcher', 'account-settings-card', 'device-recovery-guidance', 'sign-out']) {
     expect(view.getByTestId(testID)).toBeOnTheScreen();
   }
   expect(view.getByRole('radio', { name: 'Vessel A · Maritime' })).toBeOnTheScreen();
+  // The security row says what it holds (biometrics and notifications), not just "biometric".
+  expect(within(view.getByTestId('account-row-security')).getByText('Security & notifications')).toBeOnTheScreen();
+  expect(within(view.getByTestId('device-recovery-guidance')).getByText('Unsynced work lives only on this device')).toBeOnTheScreen();
   expect(view.queryByTestId('arm-deletion')).toBeNull();
   expect(view.queryByTestId('subscription-details-card')).toBeNull();
   fireEvent.press(view.getByTestId('account-row-security'));
   fireEvent.press(view.getByTestId('account-row-privacy'));
   fireEvent.press(view.getByTestId('device-recovery-guidance'));
-  expect(mockRouter.push.mock.calls.map(([path]) => path)).toEqual(['/(tabs)/more/security', '/(tabs)/more/privacy', '/(tabs)/devices']);
+  expect(mockRouter.push.mock.calls.map(([path]) => path)).toEqual(['/(tabs)/more/security', '/(tabs)/more/privacy', '/(tabs)/more/devices']);
   view.unmount();
 });
 
@@ -332,14 +341,17 @@ test('settings lay the locale choices out as a two-column grid on wide screens a
   try {
     Dimensions.set({ window: { ...original, width: 1024, height: 768, fontScale: 1 } });
     const wide = renderWithQuery(<MorePanel />);
+    fireEvent.press(wide.getByTestId('settings-language-row'));
     expect(widthOf(wide)).toBe('50%');
     wide.unmount();
     Dimensions.set({ window: { ...original, width: 1024, height: 768, fontScale: 2 } });
     const large = renderWithQuery(<MorePanel />);
+    fireEvent.press(large.getByTestId('settings-language-row'));
     expect(widthOf(large)).toBe('100%');
     large.unmount();
     Dimensions.set({ window: { ...original, width: 360, height: 800, fontScale: 1 } });
     const phone = renderWithQuery(<MorePanel />);
+    fireEvent.press(phone.getByTestId('settings-language-row'));
     expect(widthOf(phone)).toBe('100%');
     phone.unmount();
   } finally {
@@ -357,7 +369,7 @@ test('asset detail shows a criticality chip and grouped system, part number and 
     partNumber: 'BP-1',
     criticality: 'HIGH',
     runningHoursEnabled: true,
-    currentRunningHours: 123,
+    currentRunningHours: 1262,
     version: 1,
     updatedAt: null,
     system: { id: '00000000-0000-4000-8000-000000000011', name: 'Bilge' },
@@ -367,7 +379,20 @@ test('asset detail shows a criticality chip and grouped system, part number and 
   expect(within(view.getByTestId('asset-detail')).getByText('Criticality: High')).toBeOnTheScreen();
   expect(view.getByTestId('asset-system')).toHaveTextContent(/System:.*Bilge/);
   expect(view.getByTestId('asset-part-number')).toHaveTextContent(/Part number:.*BP-1/);
-  expect(view.getByTestId('asset-meter')).toHaveTextContent(/123/);
+  // One format everywhere: no thousands separator (it reads as a decimal in other locales) and always the unit.
+  expect(view.getByTestId('asset-meter')).toHaveTextContent(/Meter:\D*1262\D*h/);
+  view.unmount();
+});
+
+test('the keyboard search key on the asset search field runs the search like the magnifier', async () => {
+  mockAssetTransport.searchAssets.mockResolvedValue({ assets: [] } as never);
+  const view = renderWithQuery(<AssetsRoute />);
+  await waitFor(() => expect(mockAssetTransport.searchAssets).toHaveBeenCalled());
+  mockAssetTransport.searchAssets.mockClear();
+  fireEvent.changeText(view.getByLabelText('Search assets'), '  pump ');
+  expect(mockAssetTransport.searchAssets).not.toHaveBeenCalled();
+  fireEvent(view.getByLabelText('Search assets'), 'submitEditing');
+  await waitFor(() => expect(mockAssetTransport.searchAssets).toHaveBeenCalledWith(expect.anything(), 'pump', 50, expect.anything()));
   view.unmount();
 });
 
@@ -405,10 +430,11 @@ test('runtime and facility settings show localized sectors and honest device rec
   expect(runtimeView.queryByText('MARITIME')).toBeNull();
   runtimeView.unmount();
 
+  mockSecondFacility = true;
   const more = renderWithQuery(<MorePanel />);
   expect(more.getByText('Vessel A · Maritime')).toBeOnTheScreen();
   expect(within(more.getByTestId('device-recovery-guidance')).getByText('Offline recovery limits')).toBeOnTheScreen();
-  expect(within(more.getByTestId('device-recovery-guidance')).getByText(/cannot be recovered/)).toBeOnTheScreen();
+  expect(within(more.getByTestId('device-recovery-guidance')).getByText(/only on this device/)).toBeOnTheScreen();
 });
 
 test('More renders only the reviewed profile fields and marks an offline snapshot as cached', () => {
@@ -579,6 +605,7 @@ test('More keeps requested theme and motion unpublished and alerts when either d
 });
 
 test('More routes facility choices through the atomic switch receipt and fences double taps', async () => {
+  mockSecondFacility = true;
   const client = new QueryClient({
     defaultOptions: { queries: { gcTime: Infinity, retry: false }, mutations: { gcTime: Infinity, retry: false } },
   });
@@ -1080,14 +1107,143 @@ test('app bar keeps identity, role and one sync pill visible without a details t
   expect(onFacilityPress).toHaveBeenCalledTimes(1);
 });
 
-test('a sync from today shows the time alone in the pill while the accessibility label stays the full sentence', () => {
-  const view = render(<OperationalContext
-    context={{ facilityName: 'Facility A', identityName: 'Technician A', connection: 'online', lastSuccessfulSync: new Date().toISOString(), saveState: 'saved' }}
-  />);
-  const pill = view.getByTestId('last-sync-context');
-  expect(within(pill).getByText(/^\d{1,2}:\d{2}/)).toBeOnTheScreen();
-  expect(within(pill).queryByText(/Synced/)).toBeNull();
-  expect(pill).toHaveProp('accessibilityLabel', expect.stringMatching(/^Synced \d{1,2}:\d{2}/));
+const syncedToday = { facilityName: 'Facility A', identityName: 'Technician A', connection: 'online' as const, lastSuccessfulSync: new Date().toISOString(), saveState: 'saved' as const };
+
+test('on a narrow screen a sync from today shows the time alone in the pill while the accessibility label stays the full sentence', () => {
+  const original = Dimensions.get('window');
+  try {
+    Dimensions.set({ window: { ...original, width: 360, height: 800, fontScale: 1 } });
+    const view = render(<OperationalContext context={syncedToday} />);
+    const pill = view.getByTestId('last-sync-context');
+    expect(within(pill).getByText(/^\d{1,2}:\d{2}/)).toBeOnTheScreen();
+    expect(within(pill).queryByText(/Last updated/)).toBeNull();
+    expect(pill).toHaveProp('accessibilityLabel', expect.stringMatching(/^Last updated \d{1,2}:\d{2}/));
+  } finally {
+    Dimensions.set({ window: original });
+  }
+});
+
+test('when the width allows, the pill says what the time is instead of showing a bare clock', () => {
+  const original = Dimensions.get('window');
+  try {
+    Dimensions.set({ window: { ...original, width: 430, height: 900, fontScale: 1 } });
+    const view = render(<OperationalContext context={syncedToday} />);
+    expect(within(view.getByTestId('last-sync-context')).getByText(/^Last updated \d{1,2}:\d{2}/)).toBeOnTheScreen();
+  } finally {
+    Dimensions.set({ window: original });
+  }
+});
+
+test('the app bar facility capsule is a tappable switcher only when there is more than one facility', () => {
+  const bar = () => render(<RuntimeScaffold titleKey="screens.myWorkTitle" subtitleKey="screens.myWorkSubtitle"><Text>Content</Text></RuntimeScaffold>);
+  const single = bar();
+  expect(single.getByTestId('facility-context')).not.toHaveProp('accessibilityHint');
+  fireEvent.press(single.getByTestId('facility-context'));
+  expect(mockRouter.navigate).not.toHaveBeenCalled();
+  single.unmount();
+
+  mockSecondFacility = true;
+  const several = bar();
+  expect(several.getByTestId('facility-context')).toHaveProp('accessibilityHint', 'Change facility');
+  fireEvent.press(several.getByTestId('facility-context'));
+  expect(mockRouter.navigate).toHaveBeenCalledWith('/(tabs)/more');
+  several.unmount();
+});
+
+test('Account hides the facility switcher when the user has a single facility', () => {
+  const view = renderWithQuery(<MorePanel />);
+  expect(view.queryByTestId('facility-switcher')).toBeNull();
+  expect(view.getByTestId('account-settings-card')).toBeOnTheScreen();
+  view.unmount();
+});
+
+test('Account shows the language as one row with the current language and opens the choices on demand', () => {
+  const view = renderWithQuery(<MorePanel />);
+  expect(within(view.getByTestId('settings-language-row')).getByText('English')).toBeOnTheScreen();
+  expect(view.queryByTestId('settings-locale-tr')).toBeNull();
+  fireEvent.press(view.getByTestId('settings-language-row'));
+  expect(view.getByTestId('settings-locale-tr')).toBeOnTheScreen();
+  view.unmount();
+});
+
+test('asset detail offers to report a problem for this asset and carries the asset into the request composer', async () => {
+  const assetId = '00000000-0000-4000-8000-000000000010';
+  const asset = {
+    id: assetId, name: 'Bilge pump', description: null, lastMaintenanceDate: null, nextMaintenanceDate: null,
+    partNumber: null, criticality: 'HIGH', runningHoursEnabled: false, currentRunningHours: 0, version: 1, updatedAt: null,
+    system: { id: '00000000-0000-4000-8000-000000000011', name: 'Bilge' },
+  };
+  mockAssetTransport.getAsset.mockResolvedValueOnce(asset as never);
+  const view = renderWithQuery(<AssetDetail assetId={assetId} />);
+  await waitFor(() => expect(view.getByTestId('asset-create-request')).toBeOnTheScreen());
+  expect(within(view.getByTestId('asset-create-request')).getByText('Create a request for this asset')).toBeOnTheScreen();
+  fireEvent.press(view.getByTestId('asset-create-request'));
+  expect(mockRouter.push).toHaveBeenCalledWith({
+    pathname: '/(tabs)/(home)/request/new', params: { assetId, assetName: 'Bilge pump' },
+  });
+  view.unmount();
+
+  setAssetScope('VIEWER', true);
+  mockAssetTransport.getAsset.mockResolvedValueOnce(asset as never);
+  const viewer = renderWithQuery(<AssetDetail assetId={assetId} />);
+  await waitFor(() => expect(viewer.getByTestId('asset-detail')).toBeOnTheScreen());
+  expect(viewer.queryByTestId('asset-create-request')).toBeNull();
+  viewer.unmount();
+});
+
+test('Notifications show a banner while push is off, with a way to turn it on, and drop it once push is ready', async () => {
+  const view = renderWithQuery(<InboxBoard />);
+  const banner = await waitFor(() => view.getByTestId('inbox-push-banner'));
+  expect(within(banner).getByText("Notifications are off. Don't miss new work.")).toBeOnTheScreen();
+  expect(within(banner).getByTestId('inbox-enable-push')).toBeEnabled();
+  fireEvent.press(within(banner).getByTestId('inbox-enable-push'));
+  await waitFor(() => expect(useDeliveryStore.getState().push).not.toBe('disabled'));
+  act(() => { useDeliveryStore.getState().setPush('ready'); });
+  expect(view.queryByTestId('inbox-push-banner')).toBeNull();
+  act(() => { useDeliveryStore.getState().reset(); });
+  view.unmount();
+});
+
+test('Notifications cannot turn push on while offline', async () => {
+  mockSnapshot = { ...mockSnapshot, online: false };
+  const view = renderWithQuery(<InboxBoard />);
+  expect(view.getByTestId('inbox-enable-push')).toBeDisabled();
+  view.unmount();
+});
+
+test('Notifications rows carry a priority chip and a state chip in the state tone', async () => {
+  const workId = '00000000-0000-4000-8000-000000000020';
+  mockAssetTransport.inbox.mockResolvedValueOnce({ items: [
+    { kind: 'WORK_ORDER', recordId: workId, title: 'Inspect pump', state: 'COMPLETED', priority: 'CRITICAL',
+      updatedAt: '2026-08-05T10:00:00.000Z', allowedActions: ['OPEN'] },
+  ] } as never);
+  const view = renderWithQuery(<InboxBoard />);
+  const row = await waitFor(() => within(view.getByTestId(`inbox-${workId}`)));
+  expect(row.getByText('Critical')).toBeOnTheScreen();
+  expect(row.getByText('Completed')).toBeOnTheScreen();
+  view.unmount();
+});
+
+test('the pre-login theme button steps through device, light and dark instead of pinning light', () => {
+  const previous = useUIStore.getState();
+  useUIStore.setState({
+    themePreference: 'system',
+    setThemePreference: (themePreference) => {
+      useUIStore.setState({ themePreference });
+      return { ok: true, settings: { locale: 'en', themePreference, motionPreference: 'system' } } as const;
+    },
+  });
+  const view = render(<AppScaffold titleKey="runtime.signIn.title" subtitleKey="runtime.signIn.description"><Text>Body</Text></AppScaffold>);
+  const button = () => view.getByLabelText(/^Change color theme/);
+  expect(button()).toHaveProp('accessibilityLabel', expect.stringContaining('Use device setting'));
+  fireEvent.press(button());
+  expect(useUIStore.getState().themePreference).toBe('light');
+  fireEvent.press(button());
+  expect(useUIStore.getState().themePreference).toBe('dark');
+  fireEvent.press(button());
+  expect(useUIStore.getState().themePreference).toBe('system');
+  view.unmount();
+  useUIStore.setState({ setThemePreference: previous.setThemePreference });
 });
 
 test('the app bar is fixed above the body, but scrolls with it at large text so it never covers content', () => {

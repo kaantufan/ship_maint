@@ -4,10 +4,12 @@ import { BackHandler, Pressable, StyleSheet, View } from 'react-native';
 import { AppText as Text } from './AppText';
 import { useIsFocused } from 'expo-router';
 import { useTranslation } from 'react-i18next';
+import { Button } from './Button';
 import { FoundationPanel } from './FoundationPanel';
 import { WorkExecutionRunner } from './WorkExecutionRunner';
 import { useAppTheme } from '@/design/theme';
 import { useMobileRuntime } from '@/runtime/context';
+import { useConnectivityRecheck } from '@/runtime/connectivity';
 import { useWorkDetail } from '@/field/queries';
 import { WorkBoard } from './WorkBoard';
 import { SubscriptionStatusCard } from './SubscriptionStatusCard';
@@ -57,6 +59,7 @@ export function ProductionMyWork() {
   const { palette, tokens } = useAppTheme();
   const [browseFocused, setBrowseFocused] = useState(false);
   const { runtime, snapshot } = useMobileRuntime();
+  const recheckConnectivity = useConnectivityRecheck();
   const selectedWork = snapshot.selectedWorkLocalId === null
     ? null
     : snapshot.workItems.find((work) => work.localId === snapshot.selectedWorkLocalId) ?? null;
@@ -329,6 +332,8 @@ export function ProductionMyWork() {
         onQueue={(draft) => runtime.queueWork(draft)}
         role={(snapshot.principal?.role ?? 'VIEWER')}
         writeEnabled={writeEnabled}
+        online={snapshot.online}
+        onDone={() => setNavigation({ scope: selectedScope, browsing: true, evidenceBusy: false })}
       />
     </>
   ) : null;
@@ -416,9 +421,12 @@ export function ProductionMyWork() {
       ) : (
         <>
           {snapshot.phase === 'OFFLINE_READY' ? (
-            <Text accessibilityRole="alert" style={{ color: palette.warning }} testID="offline-cached-work-label">
-              {t('runtime.offlineCachedWork')}
-            </Text>
+            <View style={styles.offlineBanner}>
+              <Text accessibilityRole="alert" style={{ color: palette.warning }} testID="offline-cached-work-label">
+                {t('runtime.offlineCachedWork')}
+              </Text>
+              <Button label={t('runtime.checkConnection')} onPress={() => { void recheckConnectivity(); }} testID="offline-check-connection" variant="tertiary" />
+            </View>
           ) : null}
           {retainedWorkStale || (requester && stale)
             ? <FieldStatePanel state="stale" testID="assigned-work-retained-stale" />
@@ -433,6 +441,8 @@ export function ProductionMyWork() {
 const styles = StyleSheet.create({
   fill: { flex: 1 },
   hidden: { display: 'none' },
+  // The gap below separates the banner from the summary tiles that follow it.
+  offlineBanner: { alignItems: 'flex-start', gap: 4, marginBottom: 12 },
   runnerSurface: { gap: 12 },
   browseAction: { alignSelf: 'flex-start', alignItems: 'center', flexDirection: 'row', gap: 8, justifyContent: 'center', paddingHorizontal: 4, borderRadius: 24 },
   browseLabel: { fontSize: 16, fontWeight: '600', flexShrink: 1, textAlign: 'auto', writingDirection: 'auto' },

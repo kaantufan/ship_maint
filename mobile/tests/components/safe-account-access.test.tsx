@@ -122,7 +122,7 @@ test('offers trusted-device recovery only for read-only access and keeps the rou
   const view = render(boundary());
 
   fireEvent.press(view.getByTestId('account-manage-devices'));
-  expect(mockPush).toHaveBeenCalledWith('/(tabs)/devices');
+  expect(mockPush).toHaveBeenCalledWith('/(tabs)/more/devices');
 
   mockSegments = ['(tabs)', 'devices'];
   view.rerender(boundary());

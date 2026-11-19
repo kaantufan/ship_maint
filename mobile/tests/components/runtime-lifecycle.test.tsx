@@ -5,12 +5,13 @@ import { AppState, Text, type AppStateStatus } from 'react-native';
 import { SecureUnlockGate } from '@/components/SecureUnlockGate';
 import type { PrincipalVaultSession } from '@/db/vault';
 import { MobileRuntimeProvider } from '@/runtime/context';
+import { ConnectivityRecheckContext } from '@/runtime/connectivity';
 import type { ProductionMobileRuntime } from '@/runtime/composition';
 import i18n from '@/i18n';
 
 jest.mock('@react-native-community/netinfo', () => ({
   __esModule: true,
-  default: { addEventListener: jest.fn(() => jest.fn()), configure: jest.fn() },
+  default: { addEventListener: jest.fn(() => jest.fn()), configure: jest.fn(), refresh: jest.fn() },
 }));
 
 jest.mock('expo-constants', () => ({
@@ -36,15 +37,23 @@ function setCurrentState(state: AppStateStatus | null): void {
   });
 }
 
-function createRuntime(sequence: string[] = []): ProductionMobileRuntime & {
+function createRuntime(sequence: string[] = [], initiallyOnline = true): ProductionMobileRuntime & {
   start: jest.Mock;
   setForeground: jest.Mock;
   setOnline: jest.Mock;
 } {
+  let online = initiallyOnline;
+  const listeners = new Set<() => void>();
   return {
     start: jest.fn(async () => { sequence.push('start'); }),
     setForeground: jest.fn((foreground: boolean) => { sequence.push(`foreground:${foreground}`); }),
-    setOnline: jest.fn((online: boolean) => { sequence.push(`online:${online}`); }),
+    setOnline: jest.fn((next: boolean) => {
+      sequence.push(`online:${next}`);
+      online = next;
+      listeners.forEach((listener) => listener());
+    }),
+    getSnapshot: () => ({ online }),
+    subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
   } as unknown as ProductionMobileRuntime & {
     start: jest.Mock;
     setForeground: jest.Mock;
@@ -82,7 +91,8 @@ test('provider points the NetInfo reachability probe at the configured API origi
     expect(config.reachabilityUrl).toBe('https://app.neryth.com/api/health');
     expect(config.reachabilityMethod).toBe('GET');
     await expect(config.reachabilityTest!({ status: 200 } as Response)).resolves.toBe(true);
-    await expect(config.reachabilityTest!({ status: 204 } as Response)).resolves.toBe(false);
+    await expect(config.reachabilityTest!({ status: 204 } as Response)).resolves.toBe(true);
+    await expect(config.reachabilityTest!({ status: 301 } as Response)).resolves.toBe(false);
     await expect(config.reachabilityTest!({ status: 503 } as Response)).resolves.toBe(false);
     view.unmount();
 
@@ -217,6 +227,75 @@ test('provider reconciles explicit background before runtime start and synchrono
   expect(remove).toHaveBeenCalledTimes(1);
 });
 
+describe('offline re-probe (the runtime goes offline on a transport error but NetInfo only emits on a network change)', () => {
+  const reachable = { type: 'wifi', isConnected: true, isInternetReachable: true, details: null } as unknown as NetInfoState;
+  const unreachable = { ...reachable, isInternetReachable: false } as NetInfoState;
+
+  beforeEach(() => { jest.useFakeTimers(); jest.mocked(NetInfo.refresh).mockReset(); });
+  afterEach(() => { jest.useRealTimers(); });
+
+  test('probes again after 15 s, then every 60 s, and stops once online', async () => {
+    const runtime = createRuntime([], false);
+    jest.mocked(NetInfo.refresh).mockResolvedValueOnce(unreachable).mockResolvedValueOnce(unreachable).mockResolvedValue(reachable);
+    const view = render(<MobileRuntimeProvider runtime={runtime}><Text>child</Text></MobileRuntimeProvider>);
+
+    expect(NetInfo.refresh).not.toHaveBeenCalled();
+    await act(async () => { await jest.advanceTimersByTimeAsync(14_999); });
+    expect(NetInfo.refresh).not.toHaveBeenCalled();
+    await act(async () => { await jest.advanceTimersByTimeAsync(1); });
+    expect(NetInfo.refresh).toHaveBeenCalledTimes(1);
+    expect(runtime.setOnline).toHaveBeenLastCalledWith(false);
+
+    await act(async () => { await jest.advanceTimersByTimeAsync(59_999); });
+    expect(NetInfo.refresh).toHaveBeenCalledTimes(1);
+    await act(async () => { await jest.advanceTimersByTimeAsync(1); });
+    expect(NetInfo.refresh).toHaveBeenCalledTimes(2);
+
+    await act(async () => { await jest.advanceTimersByTimeAsync(60_000); });
+    expect(NetInfo.refresh).toHaveBeenCalledTimes(3);
+    expect(runtime.setOnline).toHaveBeenLastCalledWith(true);
+    await act(async () => { await jest.advanceTimersByTimeAsync(300_000); });
+    expect(NetInfo.refresh).toHaveBeenCalledTimes(3);
+    view.unmount();
+  });
+
+  test('returning to the foreground probes at once while offline and never while online', async () => {
+    let onAppStateChange: ((state: AppStateStatus) => void) | undefined;
+    jest.spyOn(AppState, 'addEventListener').mockImplementation((_type, listener) => {
+      onAppStateChange = listener;
+      return { remove: jest.fn() } as ReturnType<typeof AppState.addEventListener>;
+    });
+    jest.mocked(NetInfo.refresh).mockResolvedValue(reachable);
+    const online = render(<MobileRuntimeProvider runtime={createRuntime()}><Text>child</Text></MobileRuntimeProvider>);
+    await act(async () => { onAppStateChange?.('active'); });
+    expect(NetInfo.refresh).not.toHaveBeenCalled();
+    online.unmount();
+
+    const runtime = createRuntime([], false);
+    const offline = render(<MobileRuntimeProvider runtime={runtime}><Text>child</Text></MobileRuntimeProvider>);
+    await act(async () => { onAppStateChange?.('active'); });
+    expect(NetInfo.refresh).toHaveBeenCalledTimes(1);
+    expect(runtime.setOnline).toHaveBeenLastCalledWith(true);
+    offline.unmount();
+  });
+
+  test('a failing probe keeps the runtime offline without throwing', async () => {
+    let onAppStateChange: ((state: AppStateStatus) => void) | undefined;
+    jest.spyOn(AppState, 'addEventListener').mockImplementation((_type, listener) => {
+      onAppStateChange = listener;
+      return { remove: jest.fn() } as ReturnType<typeof AppState.addEventListener>;
+    });
+    jest.mocked(NetInfo.refresh).mockRejectedValue(new Error('boom'));
+    const runtime = createRuntime([], false);
+    const view = render(<MobileRuntimeProvider runtime={runtime}><Text>child</Text></MobileRuntimeProvider>);
+    runtime.setOnline.mockClear();
+    await act(async () => { onAppStateChange?.('active'); });
+    expect(NetInfo.refresh).toHaveBeenCalledTimes(1);
+    expect(runtime.setOnline).not.toHaveBeenCalled();
+    view.unmount();
+  });
+});
+
 function session(lock: jest.Mock): PrincipalVaultSession {
   return {
     database: {} as never,
@@ -327,3 +406,37 @@ test.each(['background'] as const)(
     expect(remove).toHaveBeenCalledTimes(1);
   },
 );
+
+describe('unlock gate when the server cannot be reached', () => {
+  beforeEach(() => {
+    jest.spyOn(AppState, 'addEventListener').mockImplementation((_type, _listener) => ({
+      remove: jest.fn(),
+    }) as ReturnType<typeof AppState.addEventListener>);
+  });
+
+  test('shows the connection state, not the key failure, and retry re-probes connectivity before unlocking', async () => {
+    const order: string[] = [];
+    const recheck = jest.fn(async () => { order.push('recheck'); });
+    const unlock = jest.fn(async () => {
+      order.push('unlock');
+      if (unlock.mock.calls.length === 1) throw new Error('MOBILE_ONLINE_AUTHORITY_RECOVERY_REQUIRED');
+      return session(jest.fn(async () => undefined));
+    });
+    const view = render(
+      <ConnectivityRecheckContext.Provider value={recheck}>
+        <SecureUnlockGate unlock={unlock}><Text>Secret work</Text></SecureUnlockGate>
+      </ConnectivityRecheckContext.Provider>,
+    );
+
+    fireEvent.press(view.getByTestId('secure-unlock-action'));
+    await waitFor(() => expect(view.getByText(i18n.t('workExecution.unlock.onlineRequiredTitle'))).toBeOnTheScreen());
+    expect(view.getByText(i18n.t('workExecution.unlock.onlineRequiredBody'))).toBeOnTheScreen();
+    expect(view.queryByText(i18n.t('workExecution.unlock.keyUnavailableTitle'))).toBeNull();
+    expect(recheck).not.toHaveBeenCalled();
+
+    fireEvent.press(view.getByTestId('secure-unlock-action'));
+    await waitFor(() => expect(view.getByText('Secret work')).toBeOnTheScreen());
+    expect(order).toEqual(['unlock', 'recheck', 'unlock']);
+  });
+
+});

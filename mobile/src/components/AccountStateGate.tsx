@@ -40,7 +40,7 @@ export function AccountStateGate({ children }: PropsWithChildren) {
       <AppScaffold titleKey="accountAccess.shell.title" subtitleKey="accountAccess.shell.description">
         <AccountAccessPanel
           access={snapshot.accountAccess}
-          {...(readOnlyRecovery ? { onManageDevices: () => router.push('/(tabs)/devices') } : {})}
+          {...(readOnlyRecovery ? { onManageDevices: () => router.push('/(tabs)/more/devices') } : {})}
           onSignOut={() => runtime.logout()}
         />
       </AppScaffold>

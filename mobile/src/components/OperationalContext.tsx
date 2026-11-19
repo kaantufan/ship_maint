@@ -1,5 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import type { ComponentProps, ReactNode } from 'react';
+import type { ComponentProps } from 'react';
 import { Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { AppText as Text } from './AppText';
 import { useTranslation } from 'react-i18next';
@@ -69,12 +69,14 @@ export function resolveSyncPill(context: OperationalContextSnapshot, locale = 'e
     : { tone: 'success', labelKey: 'context.syncedAt', params: { time }, ...(sameDay ? { timeOnly: true } : {}) };
 }
 
+// Below this width a bare time ("19:19") is all the pill can afford; wider screens say what the time is ("Last updated 19:19").
+const FULL_SYNC_LABEL_WIDTH = 390;
+
 interface OperationalContextProps {
   context?: OperationalContextSnapshot | undefined;
   roleName?: string | null | undefined;
   onFacilityPress?: (() => void) | undefined;
   onSyncPress?: (() => void) | undefined;
-  trailing?: ReactNode;
 }
 
 // App bar: facility + identity on the left, the sync pill (and a draft chip) on the right.
@@ -83,12 +85,12 @@ export function OperationalContext({
   roleName,
   onFacilityPress,
   onSyncPress,
-  trailing,
 }: OperationalContextProps) {
   const { t, i18n } = useTranslation();
   const { palette, tokens } = useAppTheme();
   // At large text the facility name takes the full row and the sync pill wraps beneath it.
-  const scaledText = useWindowDimensions().fontScale >= RESPONSIVE_LIMITS.scaledTextThreshold;
+  const { fontScale, width } = useWindowDimensions();
+  const scaledText = fontScale >= RESPONSIVE_LIMITS.scaledTextThreshold;
   const connectionLabel = context.connection === 'unknown'
     ? t('context.connectionUnknown')
     : t(`context.${context.connection}`);
@@ -112,12 +114,13 @@ export function OperationalContext({
       <View style={styles.capsuleCopy}>
         <Text
           maxFontSizeMultiplier={tokens.type.maximumScale}
+          numberOfLines={scaledText ? undefined : 1}
           style={[styles.facilityName, { color: palette.text }]}
         >
           {facilityName}
         </Text>
         {context.sectorName ? (
-          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.caption, { color: palette.mutedText }]}>
+          <Text maxFontSizeMultiplier={tokens.type.maximumScale} numberOfLines={scaledText ? undefined : 1} style={[styles.caption, { color: palette.mutedText }]}>
             {context.sectorName}
           </Text>
         ) : null}
@@ -130,7 +133,7 @@ export function OperationalContext({
       <StatusLabel
         {...(pill.icon ? { icon: pill.icon } : {})}
         accessibilityLabel={pillLabel}
-        label={pill.timeOnly && pill.params ? pill.params.time : pillLabel}
+        label={pill.timeOnly && pill.params && width < FULL_SYNC_LABEL_WIDTH ? pill.params.time : pillLabel}
         testID="last-sync-context"
         tone={pill.tone}
       />
@@ -140,7 +143,7 @@ export function OperationalContext({
   return (
     <View
       accessibilityLabel={t('context.heading')}
-      style={styles.container}
+      style={[styles.container, scaledText && styles.wrap]}
       testID="operational-context"
     >
       <View style={[styles.identityColumn, scaledText && styles.identityColumnScaled]}>
@@ -167,7 +170,7 @@ export function OperationalContext({
           </View>
         )}
       </View>
-      <View style={styles.trailingGroup}>
+      <View style={[styles.trailingGroup, scaledText && styles.wrap]}>
       {onSyncPress ? (
         <Pressable
           accessibilityHint={t('context.openSyncCenter')}
@@ -193,7 +196,6 @@ export function OperationalContext({
         : context.saveState ? (
           <StatusLabel label={t(`states.${context.saveState}.label`)} tone={saveStateTone} testID="save-state-context" />
         ) : null}
-      {trailing}
       {/* The avatar stands for the signed-in identity: initials for sighted users, the full name and role for assistive tech. */}
       <View
         accessible
@@ -230,13 +232,15 @@ const styles = StyleSheet.create({
   capsule: { alignItems: 'center', alignSelf: 'flex-start', borderRadius: 18, flexDirection: 'row', flexShrink: 1, gap: 6, maxWidth: '100%', minHeight: 36, paddingEnd: 12, paddingStart: 10, paddingVertical: 4 },
   capsuleCopy: { flexShrink: 1 },
   caption: { fontSize: 12, lineHeight: 16, textAlign: 'auto', writingDirection: 'auto' },
-  container: { alignItems: 'center', columnGap: 8, flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 4 },
+  container: { alignItems: 'center', columnGap: 8, flexDirection: 'row', justifyContent: 'space-between', rowGap: 4 },
   facility: { justifyContent: 'center' },
   facilityName: { flexShrink: 1, fontSize: 15, fontWeight: '600', lineHeight: 20, textAlign: 'auto', writingDirection: 'auto' },
-  identityColumn: { flexBasis: 160, flexGrow: 1, flexShrink: 1, minWidth: 0 },
+  // One row at every sync state: the facility name gives way (ellipsis), the sync pill and avatar keep their size.
+  identityColumn: { flexBasis: 0, flexGrow: 1, flexShrink: 1, minWidth: 72 },
   identityColumnScaled: { flexBasis: '100%' },
   initials: { fontSize: 14, fontWeight: '700', lineHeight: 18, textAlign: 'center' },
   pill: { flexShrink: 1, justifyContent: 'center', maxWidth: '100%' },
   pillBody: { flexShrink: 1 },
-  trailingGroup: { alignItems: 'center', columnGap: 8, flexDirection: 'row', flexShrink: 1, flexWrap: 'wrap', justifyContent: 'flex-end', rowGap: 4 },
+  trailingGroup: { alignItems: 'center', columnGap: 8, flexDirection: 'row', flexShrink: 1, justifyContent: 'flex-end', rowGap: 4 },
+  wrap: { flexWrap: 'wrap' },
 });

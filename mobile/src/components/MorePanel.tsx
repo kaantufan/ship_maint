@@ -91,7 +91,8 @@ export function MorePanel() {
           <Text accessibilityRole="alert" style={[styles.body, { color: palette.warning }]}>{t('field.more.lowStorageDescription')}</Text>
         </FieldRecordCard>
       ) : null}
-      <ListSection radioGroup footer={t('field.more.facilityDescription')} testID="facility-switcher" title={t('field.more.sections.facility')}>
+      {/* With a single facility there is nothing to switch, so the radio list would only be noise. */}
+      {facilities.length > 1 ? <ListSection radioGroup footer={t('field.more.facilityDescription')} testID="facility-switcher" title={t('field.more.sections.facility')}>
         {facilities.map((facility) => (
           <Choice
             key={facility.id}
@@ -108,7 +109,7 @@ export function MorePanel() {
             }}
           />
         ))}
-      </ListSection>
+      </ListSection> : null}
       {switchedFacilityId !== null && switchedFacilityId === snapshot.activeFacility?.id ? (
         <SuccessNotice message={t('field.more.facilitySwitched', { facility: snapshot.activeFacility.name })} testID="facility-switched" />
       ) : null}
@@ -119,12 +120,12 @@ export function MorePanel() {
           onPress={() => router.push('/(tabs)/more/security')}
           subtitle={t('field.more.securityRowSubtitle')}
           testID="account-row-security"
-          title={t('field.more.biometric.title')}
+          title={t('field.more.securityRowTitle')}
           trailing={securityNeedsAction ? <StatusLabel label={t('states.needsAction.label')} tone="warning" /> : undefined}
         />
         <ListRow
           icon="phone-portrait-outline"
-          onPress={() => router.push('/(tabs)/devices')}
+          onPress={() => router.push('/(tabs)/more/devices')}
           subtitle={t('field.more.deviceRecoveryDescription')}
           testID="device-recovery-guidance"
           title={t('field.more.deviceRecoveryTitle')}
@@ -201,6 +202,7 @@ export function MoreSecuritySection() {
           <Action
             label={t('field.more.biometric.enable')}
             disabled={biometricBusy || !canConfigureBiometrics}
+            disabledReason={canConfigureBiometrics ? undefined : t('field.more.biometric.unavailableReason')}
             onPress={() => changeBiometrics(true)}
             testID="enable-biometrics"
           />
@@ -208,6 +210,7 @@ export function MoreSecuritySection() {
           <Action
             label={t('field.more.biometric.disable')}
             disabled={biometricBusy || !canConfigureBiometrics}
+            disabledReason={canConfigureBiometrics ? undefined : t('field.more.biometric.unavailableReason')}
             onPress={() => changeBiometrics(false)}
             testID="disable-biometrics"
           />
@@ -274,11 +277,11 @@ function Choice({ label, selected, onPress, onError, testID, disabled = false }:
 }
 
 // Thin adapter over the shared Button. The logout diagnostic sequencing below is contract-pinned and must stay verbatim.
-function Action({ label, onPress, onError, diagnostic, testID, disabled = false, variant }: {
-  label: string; onPress(): void | Promise<unknown>; onError?(): void; testID: string; disabled?: boolean; variant?: 'primary' | 'secondary';
+function Action({ label, onPress, onError, diagnostic, testID, disabled = false, disabledReason, variant }: {
+  label: string; onPress(): void | Promise<unknown>; onError?(): void; testID: string; disabled?: boolean; disabledReason?: string | undefined; variant?: 'primary' | 'secondary';
   diagnostic?: (event: SettingsDiagnosticEvent) => void;
 }) {
-  return <Button label={label} disabled={disabled} {...(variant ? { variant } : {})} onPressIn={diagnostic ? () => diagnostic('LOGOUT_PRESS_IN') : undefined} onPress={() => {
+  return <Button label={label} disabled={disabled} disabledReason={disabledReason} {...(variant ? { variant } : {})} onPressIn={diagnostic ? () => diagnostic('LOGOUT_PRESS_IN') : undefined} onPress={() => {
     if (!diagnostic) {
       void Promise.resolve().then(onPress).catch(() => onError?.());
       return;

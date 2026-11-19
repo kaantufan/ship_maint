@@ -18,6 +18,7 @@ jest.mock('@/runtime/context', () => ({
   isDevelopmentPreviewEnabled: () => false,
   useMobileRuntime: () => ({
     runtime: {
+      availableFacilities: () => [],
       resumeOnline: () => mockResumeOnline(),
       field: {
         context: () => ({

@@ -9,7 +9,7 @@ import { expoSecureSecretStore } from '@/security/secureStore';
 import { StartupView } from '@/components/StartupView';
 import { getRuntimeProviderOwner, type RuntimeProviderLease, type RuntimeProviderOwner } from './providerOwner';
 import { createProductionMobileRuntime, type ProductionMobileRuntime } from './composition';
-import { createRuntimeConnectivityArbiter } from './connectivity';
+import { ConnectivityRecheckContext, createRuntimeConnectivityArbiter, startOfflineReprobe } from './connectivity';
 import {
   createDevelopmentE2eFetch,
   recordDevelopmentE2eEvidenceDiagnostic,
@@ -66,7 +66,8 @@ function ProcessRuntimeProvider({ children }: PropsWithChildren) {
           ...input,
         }),
         platform: Platform.OS === 'ios' ? 'IOS' : 'ANDROID',
-        deviceName: Platform.OS === 'ios' ? 'Neryth iOS device' : 'Neryth Android device',
+        // The user-given device name when the platform shares one; the generic label otherwise (the server needs 1-160 characters).
+        deviceName: Constants.deviceName?.trim().slice(0, 160) || (Platform.OS === 'ios' ? 'Neryth iOS device' : 'Neryth Android device'),
         osVersion: String(Platform.Version),
         ...(Constants.expoConfig?.version ? { appVersion: Constants.expoConfig.version } : {}),
         ...(e2eSecretStore ? {
@@ -131,6 +132,12 @@ function ConnectedRuntimeProvider({ runtime, owner, lease, retryStartup, onStart
   onStartupFailure?: () => void;
 }>) {
   const apiOrigin = process.env.EXPO_PUBLIC_NERYTH_API_ORIGIN;
+  // Set by the connectivity effect below (inert under the disposable E2E transport control).
+  const probeRef = useRef<() => Promise<void>>(() => Promise.resolve());
+  const recheck = useCallback(
+    () => (runtime.getSnapshot().online ? Promise.resolve() : probeRef.current()),
+    [runtime],
+  );
 
   useEffect(() => {
     let observedEvent = false;
@@ -138,10 +145,11 @@ function ConnectedRuntimeProvider({ runtime, owner, lease, retryStartup, onStart
       if (lease && !lease.isCurrent()) return;
       observedEvent = true;
       runtime.setForeground(isOperationalForeground(state));
+      if (state === 'active') void recheck();
     });
     if (!observedEvent) runtime.setForeground(isOperationalForeground(AppState.currentState));
     return () => subscription.remove();
-  }, [runtime, lease]);
+  }, [runtime, lease, recheck]);
   useEffect(() => {
     // A persistent disposable transport fault is a startup security input,
     // not merely a later connectivity notification. Seed the runtime's
@@ -163,6 +171,7 @@ function ConnectedRuntimeProvider({ runtime, owner, lease, retryStartup, onStart
     );
     let networkSubscription: (() => void) | undefined;
     let linkSubscription: ReturnType<typeof Linking.addEventListener> | undefined;
+    let stopReprobe: (() => void) | undefined;
 
     if (disposableE2e) {
       const e2eControlFetch = apiOrigin ? createDevelopmentE2eFetch({ apiOrigin }) : null;
@@ -193,19 +202,32 @@ function ConnectedRuntimeProvider({ runtime, owner, lease, retryStartup, onStart
         NetInfo.configure({
           reachabilityUrl: new URL('/api/health', apiOrigin).toString(),
           reachabilityMethod: 'GET',
-          reachabilityTest: async (response) => response.status === 200,
+          reachabilityTest: async (response) => response.status >= 200 && response.status < 300,
         });
       }
       networkSubscription = NetInfo.addEventListener((state) => arbiter.publishNetwork(state));
+      probeRef.current = () => Promise.resolve().then(() => NetInfo.refresh())
+        .then((state) => arbiter.publishNetwork(state)).catch(() => undefined);
+      stopReprobe = startOfflineReprobe({
+        subscribe: runtime.subscribe,
+        isOnline: () => runtime.getSnapshot().online,
+        probe: () => probeRef.current(),
+      });
     }
 
     return () => {
+      stopReprobe?.();
+      probeRef.current = () => Promise.resolve();
       arbiter.dispose();
       networkSubscription?.();
       linkSubscription?.remove();
     };
   }, [apiOrigin, runtime, lease]);
-  return <MobileRuntimeContext.Provider value={runtime}>{children}</MobileRuntimeContext.Provider>;
+  return (
+    <MobileRuntimeContext.Provider value={runtime}>
+      <ConnectivityRecheckContext.Provider value={recheck}>{children}</ConnectivityRecheckContext.Provider>
+    </MobileRuntimeContext.Provider>
+  );
 }
 
 export function useMobileRuntime(): {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type PropsWithChildren, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type PropsWithChildren } from 'react';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image, Keyboard, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { AppText as Text } from './AppText';
@@ -12,12 +12,18 @@ import { PULL_TO_REFRESH, ScaffoldPullContext, ScaffoldRefreshContext } from './
 import { resolveResponsiveLayout } from '@/design/responsive';
 import { useAppTheme } from '@/design/theme';
 import { getLocaleDirectionStatus } from '@/i18n';
+import { useConnectivityRecheck } from '@/runtime/connectivity';
 import { useUIStore } from '@/store/uiStore';
 
 // tab: fixed app bar + scrolling body. tabFixed: same, but the body does not scroll (it owns its panes).
 // stack: pushed detail under a native header (no app bar, no top inset). stackFixed: same, but the body owns its
 // scrolling (a pinned action footer). task: full-bleed task mode (top inset only).
 // The wrapper element types are identical in every presentation so a presentation change never remounts children.
+// The pre-login theme button steps through every preference (device -> light -> dark -> device), so it never
+// silently pins light/dark over a "follow the device" default.
+const NEXT_THEME = { system: 'light', light: 'dark', dark: 'system' } as const;
+const THEME_ICONS = { system: 'contrast-outline', light: 'sunny-outline', dark: 'moon-outline' } as const;
+
 export type ScaffoldPresentation = 'tab' | 'tabFixed' | 'stack' | 'stackFixed' | 'task';
 
 interface AppScaffoldProps extends PropsWithChildren {
@@ -27,20 +33,20 @@ interface AppScaffoldProps extends PropsWithChildren {
   showHeading?: boolean;
   presentation?: ScaffoldPresentation;
   roleName?: string | null;
-  onFacilityPress?: () => void;
+  onFacilityPress?: (() => void) | undefined;
   onSyncPress?: () => void;
-  appBarTrailing?: ReactNode;
   // The screen draws its own brand header (sign-in), so only the theme toggle stays in the top row.
   showBrand?: boolean;
 }
 
 export function AppScaffold({
   children, operationalContext, titleKey, subtitleKey, showHeading = true,
-  presentation = 'tab', roleName, onFacilityPress, onSyncPress, appBarTrailing, showBrand = true,
+  presentation = 'tab', roleName, onFacilityPress, onSyncPress, showBrand = true,
 }: AppScaffoldProps) {
   const { t, i18n } = useTranslation();
   const { width, height, fontScale } = useWindowDimensions();
-  const { mode, palette, tokens } = useAppTheme();
+  const { palette, tokens } = useAppTheme();
+  const themePreference = useUIStore((state) => state.themePreference);
   const setThemePreference = useUIStore((state) => state.setThemePreference);
   const settingsErrorCode = useUIStore((state) => state.settingsErrorCode);
   const directionStatus = getLocaleDirectionStatus(i18n.language);
@@ -56,7 +62,6 @@ export function AppScaffold({
         onFacilityPress={onFacilityPress}
         onSyncPress={onSyncPress}
         roleName={roleName}
-        trailing={appBarTrailing}
       />
     </View>
   ) : null;
@@ -82,6 +87,7 @@ export function AppScaffold({
   // Pull-to-refresh: the list on screen registers its refetch (see ScaffoldRefresh); the spinner lasts as long as it runs.
   const refreshHandler = useRef<(() => Promise<unknown>) | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const recheckConnectivity = useConnectivityRecheck();
   const refreshRegistry = useMemo(() => ({
     set: (refresh: () => Promise<unknown>) => { refreshHandler.current = refresh; },
     clear: (refresh: () => Promise<unknown>) => { if (refreshHandler.current === refresh) refreshHandler.current = null; },
@@ -89,10 +95,13 @@ export function AppScaffold({
   const pull = {
     refreshing,
     onRefresh: () => {
+      // While offline this re-reads connectivity (it resolves at once online); coming back online re-enables the
+      // list's own gated query, and the spinner lasts for the probe as well.
+      const probe = recheckConnectivity();
       const handler = refreshHandler.current;
       if (!handler) return;
       setRefreshing(true);
-      void handler().catch(() => undefined /* the list shows its own error state */).finally(() => setRefreshing(false));
+      void Promise.all([probe, handler()]).catch(() => undefined /* the list shows its own error state */).finally(() => setRefreshing(false));
     },
   };
 
@@ -153,12 +162,12 @@ export function AppScaffold({
               </View>
             ) : <View style={styles.brand} />}
             <MotionPressable
-              accessibilityLabel={t('accessibility.themeButton')}
+              accessibilityLabel={`${t('accessibility.themeButton')}: ${t(`accountDetails.settings.themeOptions.${themePreference}`)}`}
               accessibilityRole="button"
               hitSlop={4}
               onBlur={() => setThemeButtonFocused(false)}
               onFocus={() => setThemeButtonFocused(true)}
-              onPress={() => setThemePreference(mode === 'dark' ? 'light' : 'dark')}
+              onPress={() => setThemePreference(NEXT_THEME[themePreference])}
               style={({ pressed }) => [styles.themeButton, {
                 backgroundColor: pressed ? palette.border : palette.fill,
                 borderColor: palette.focus,
@@ -167,7 +176,7 @@ export function AppScaffold({
                 minWidth: tokens.size.minimumTouchTarget,
               }]}
             >
-              <Ionicons accessible={false} name={mode === 'dark' ? 'sunny-outline' : 'moon-outline'} size={22} color={palette.text} />
+              <Ionicons accessible={false} name={THEME_ICONS[themePreference]} size={22} color={palette.text} testID="theme-button-icon" />
             </MotionPressable>
           </View> : null}
           {showHeading && !chromeless && titleKey !== 'runtime.signIn.title' ? (

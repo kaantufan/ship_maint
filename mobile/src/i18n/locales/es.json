@@ -55,7 +55,7 @@
     "showDetails": "Detalles de cuenta y sincronización",
     "hideDetails": "Ocultar detalles",
     "details": "Detalles",
-    "syncedAt": "Sincronizado {{time}}",
+    "syncedAt": "Última actualización {{time}}",
     "offlineWaiting": "Sin conexión · pendiente de envío",
     "openSyncCenter": "Abrir estado de sincronización",
     "changeFacility": "Cambiar de instalación",
@@ -214,6 +214,7 @@
     "backToList": "Mostrar trabajos asignados",
     "due": "Vence {{date}}",
     "overdue": "Vencida desde {{date}}",
+    "overdueDays": "Vencida hace {{duration}}",
     "progress": "{{done}} / {{total}}",
     "summary": {
       "today": "Hoy",
@@ -231,8 +232,10 @@
       "unlocking": "Desbloqueando",
       "revokedTitle": "Acceso del dispositivo revocado",
       "revokedBody": "Conéctate e inicia sesión de nuevo. Los datos locales no se borrarán en silencio.",
-      "keyUnavailableTitle": "Clave de evidencia no disponible",
+      "keyUnavailableTitle": "No se puede abrir el trabajo guardado",
       "keyUnavailableBody": "La evidencia protegida requiere recuperación o cuarentena.",
+      "onlineRequiredTitle": "No se puede conectar con el servidor",
+      "onlineRequiredBody": "Tu trabajo guardado está seguro en este dispositivo. Abrirlo requiere conexión en este momento. Revisa tu conexión e inténtalo de nuevo.",
       "biometricInvalidatedTitle": "El desbloqueo biométrico requiere atención",
       "biometricInvalidatedBody": "Tu trabajo sin conexión sigue protegido. Inicia sesión de nuevo con tu contraseña para recuperar el acceso o configurar la biometría otra vez.",
       "biometricRetryTitle": "El desbloqueo biométrico no se completó",
@@ -280,6 +283,8 @@
       "protected": "La evidencia está cifrada y guardada en este dispositivo.",
       "remove": "Eliminar",
       "removeNamed": "Eliminar {{name}}",
+      "removeConfirmTitle": "¿Eliminar esta evidencia?",
+      "removeConfirm": "Eliminar",
       "limitReached": "Se alcanzó el límite de evidencias. El elemento adicional se descartó de forma segura.",
       "updateFailed": "No se pudo actualizar la lista de evidencias. Inténtalo de nuevo.",
       "signatureTitle": "Capturar firma",
@@ -305,7 +310,9 @@
       "pause": "Pausar",
       "resume": "Reanudar",
       "review": "Revisar finalización",
-      "submit": "Guardar en este dispositivo"
+      "submit": "Completar y enviar",
+      "submitOffline": "Guardar en este dispositivo",
+      "backToWork": "Volver a mi trabajo"
     },
     "review": {
       "title": "Revisar y enviar",
@@ -324,13 +331,17 @@
     },
     "meter": {
       "label": "Lectura del contador",
+      "labelRequired": "Lectura del contador (obligatoria)",
       "placeholder": "Introduce un valor numérico",
       "previous": "Último valor registrado: {{value}}",
       "hours": "{{value}} h",
-      "delta": "Cambio desde el último valor: {{value}}"
+      "delta": "Cambio desde el último valor: {{value}}",
+      "groupedInput": "No uses separador de miles, p. ej. 1262,5",
+      "invalid": "Introduce un número, p. ej. 1262,5"
     },
     "time": {
-      "capture": "Registrar la hora actual"
+      "capture": "Registrar la hora actual",
+      "captureHelp": "El tiempo que trabajaste activamente (sin pausas) se añade como registro de tiempo a este trabajo."
     },
     "comment": {
       "label": "Comentario del trabajo",
@@ -432,7 +443,7 @@
     "task": {
       "close": "Cerrar",
       "closeHint": "Tu borrador sigue guardado en este dispositivo",
-      "stepsCount": "Pasos: {{count}}"
+      "stepsCount": "{{count}} pasos"
     }
   },
   "fixtures": {
@@ -444,6 +455,7 @@
       "title": "Iniciar sesión en Neryth",
       "description": "Usa tu espacio de trabajo y credenciales. El acceso del dispositivo se verifica antes del trabajo sin conexión.",
       "workspace": "Espacio de trabajo",
+      "workspaceHelp": "Tu administrador te da el código del espacio de trabajo",
       "identifier": "Correo o usuario",
       "password": "Contraseña",
       "working": "Iniciando sesión",
@@ -473,7 +485,8 @@
       "title": "Hay que renovar la autorización",
       "description": "El trabajo está bloqueado porque cambió el acceso del dispositivo, instalación o autorización. Vuelve a conectarte e iniciar sesión."
     },
-    "offlineCachedWork": "Sin conexión — se muestra trabajo autorizado guardado en la bóveda del dispositivo."
+    "offlineCachedWork": "Sin conexión — se muestra trabajo autorizado guardado en la bóveda del dispositivo.",
+    "checkConnection": "Comprobar conexión"
   },
   "logoutRecovery": {
     "shellTitle": "Cierre de sesión seguro",
@@ -550,12 +563,15 @@
       "titlePlaceholder": "¿Qué necesita atención?",
       "descriptionLabel": "Descripción",
       "descriptionPlaceholder": "Describe el problema y la ubicación",
+      "titleRequired": "Título obligatorio",
+      "descriptionRequired": "Descripción obligatoria",
       "priorityLabel": "Prioridad",
       "create": "Crear solicitud",
       "creating": "Creando solicitud",
       "createFailed": "No se creó la solicitud. Revisa la conexión e inténtalo de nuevo.",
       "created": "Solicitud creada y recibida por el servidor.",
-      "emptyTitle": "Aún no hay solicitudes"
+      "emptyTitle": "Aún no hay solicitudes",
+      "forAsset": "Para el activo: {{asset}}"
     },
     "work": {
       "priorityValue": "Prioridad: {{priority}}",
@@ -568,6 +584,8 @@
       "reviewCommentPlaceholder": "Obligatorio al solicitar una corrección",
       "approve": "Aprobar finalización en campo",
       "requestCorrection": "Solicitar corrección",
+      "approved": "Aprobada",
+      "correctionRequested": "Corrección solicitada",
       "approvalUnavailable": "Los comandos de aprobación y corrección no están disponibles en esta versión móvil. Usa el espacio de trabajo web; no se envió ningún cambio.",
       "commandFailed": "No se aplicó el comando de la orden de trabajo. Actualiza antes de reintentarlo.",
       "operationsTitle": "Operaciones de campo",
@@ -595,6 +613,8 @@
       "correctionNoteRequired": "Escribe una nota para solicitar una corrección",
       "reviewOnlineRequired": "Se necesita conexión para revisar",
       "checklistSummary": "Verificaciones: {{done}}/{{total}}",
+      "checkDone": "Hecho",
+      "checkOpen": "Pendiente",
       "commentsValue": "Comentarios: {{count}}",
       "facilityEmptyTitle": "No hay órdenes de trabajo",
       "reviewReceived": "El servidor recibió tu decisión."
@@ -620,7 +640,8 @@
       "meterValue": "Contador: {{value}}",
       "notAvailable": "No disponible",
       "emptyTitle": "No se encontraron activos",
-      "criticalityValue": "Criticidad: {{value}}"
+      "criticalityValue": "Criticidad: {{value}}",
+      "createRequest": "Crear una solicitud para este activo"
     },
     "inbox": {
       "updatedAt": "Actualizado {{time}}",
@@ -635,10 +656,12 @@
       "allowedActions": "Acciones de recuperación disponibles: {{actions}}",
       "actionNeeded": "Requiere acción",
       "recent": "Actualizado recientemente",
-      "emptyTitle": "Aún no hay notificaciones"
+      "emptyTitle": "Aún no hay notificaciones",
+      "pushOff": "Las notificaciones están desactivadas. No te pierdas el trabajo nuevo.",
+      "pushTurnOn": "Activar"
     },
     "more": {
-      "noPendingDescription": "Ninguna operación activa del dispositivo requiere atención.",
+      "noPendingDescription": "No hay nada pendiente",
       "syncNow": "Sincronizar ahora",
       "facilityTitle": "Instalación activa",
       "facilityDescription": "Al cambiar de instalación se recargan las capacidades, el trabajo y el ámbito de autorización.",
@@ -648,13 +671,14 @@
       "accessibilityTitle": "Accesibilidad",
       "accessibilityDescription": "Se respetan el escalado de texto del sistema, los lectores de pantalla, el control por interruptor, el movimiento reducido y el contraste alto.",
       "deviceRecoveryTitle": "Límites de recuperación sin conexión",
-      "deviceRecoveryDescription": "El trabajo guardado después de la última sincronización correcta existe solo en este dispositivo. Si el dispositivo se pierde o queda inutilizable mientras está totalmente sin conexión, ese trabajo sin sincronizar no se puede recuperar.",
+      "deviceRecoveryDescription": "El trabajo sin sincronizar solo está en este dispositivo",
       "manageDevices": "Gestionar dispositivos de confianza",
       "lowStorageTitle": "Poco espacio en el dispositivo",
       "lowStorageDescription": "Libera espacio antes de capturar o sincronizar más pruebas. El trabajo local existente permanece en este dispositivo; no borres los datos de la aplicación.",
       "actionFailed": "No se pudo completar la acción. No se eliminó ningún dato local sin avisar.",
       "deliveryTitle": "Notificaciones y tiempo real",
       "securityRowSubtitle": "Biometría, notificaciones y actualizaciones en vivo",
+      "securityRowTitle": "Seguridad y notificaciones",
       "deliveryDescription": "Push: {{push}} · Tiempo real: {{realtime}}",
       "enablePush": "Activar notificaciones operativas",
       "pushEnabled": "Notificaciones operativas activadas",
@@ -679,11 +703,12 @@
         "enable": "Activar desbloqueo biométrico",
         "disable": "Desactivar desbloqueo biométrico",
         "reEnable": "Configurar biometría de nuevo",
-        "actionFailed": "No se pudo cambiar la configuración biométrica. Tus datos locales siguen protegidos."
+        "actionFailed": "No se pudo cambiar la configuración biométrica. Tus datos locales siguen protegidos.",
+        "unavailableReason": "No hay Face ID ni Touch ID configurado en este dispositivo"
       },
       "sections": {
         "sync": "Sincronización",
-        "facility": "Buque / instalación",
+        "facility": "Instalación",
         "appearance": "Apariencia e idioma",
         "security": "Seguridad y dispositivos",
         "privacy": "Privacidad y eliminación de la cuenta"

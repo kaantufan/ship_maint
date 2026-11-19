@@ -55,7 +55,7 @@
     "showDetails": "تفاصيل الحساب والمزامنة",
     "hideDetails": "إخفاء التفاصيل",
     "details": "التفاصيل",
-    "syncedAt": "تمت المزامنة {{time}}",
+    "syncedAt": "آخر تحديث {{time}}",
     "offlineWaiting": "غير متصل · بانتظار الإرسال",
     "openSyncCenter": "فتح حالة المزامنة",
     "changeFacility": "تغيير المنشأة",
@@ -214,6 +214,7 @@
     "backToList": "إظهار الأعمال المسندة",
     "due": "الاستحقاق {{date}}",
     "overdue": "متأخر منذ {{date}}",
+    "overdueDays": "متأخر بمقدار {{duration}}",
     "progress": "{{done}} / {{total}}",
     "summary": {
       "today": "اليوم",
@@ -231,8 +232,10 @@
       "unlocking": "جارٍ الفتح",
       "revokedTitle": "أُلغي وصول الجهاز",
       "revokedBody": "اتصل وسجّل الدخول مجدداً. لن تُحذف البيانات المحلية دون إشعار.",
-      "keyUnavailableTitle": "مفتاح الدليل غير متاح",
+      "keyUnavailableTitle": "تعذّر فتح الأعمال المحفوظة",
       "keyUnavailableBody": "لا يمكن فتح الدليل المحمي. يلزم الاسترداد أو العزل.",
+      "onlineRequiredTitle": "تعذّر الوصول إلى الخادم",
+      "onlineRequiredBody": "أعمالك المحفوظة آمنة على هذا الجهاز. يتطلب فتحها اتصالاً الآن. تحقق من اتصالك وحاول مجدداً.",
       "biometricInvalidatedTitle": "يتطلب فتح القفل البيومتري انتباهك",
       "biometricInvalidatedBody": "يبقى العمل دون اتصال محميًا. سجّل الدخول مجددًا بكلمة المرور لاستعادة الوصول أو إعداد القياسات الحيوية من جديد.",
       "biometricRetryTitle": "لم يكتمل فتح القفل البيومتري",
@@ -280,6 +283,8 @@
       "protected": "شُفّر الدليل وحُفظ على هذا الجهاز.",
       "remove": "إزالة",
       "removeNamed": "إزالة {{name}}",
+      "removeConfirmTitle": "هل تريد حذف هذا الدليل؟",
+      "removeConfirm": "حذف",
       "limitReached": "تم بلوغ الحد الأقصى للأدلة. حُذف العنصر الإضافي بأمان.",
       "updateFailed": "تعذّر تحديث قائمة الأدلة. حاول مرة أخرى.",
       "signatureTitle": "التقاط التوقيع",
@@ -305,7 +310,9 @@
       "pause": "إيقاف مؤقت",
       "resume": "متابعة",
       "review": "مراجعة الإكمال",
-      "submit": "حفظ على هذا الجهاز"
+      "submit": "إكمال وإرسال",
+      "submitOffline": "حفظ على هذا الجهاز",
+      "backToWork": "العودة إلى عملي"
     },
     "review": {
       "title": "مراجعة وإرسال",
@@ -324,13 +331,17 @@
     },
     "meter": {
       "label": "قراءة العداد",
+      "labelRequired": "قراءة العداد (مطلوبة)",
       "placeholder": "أدخل قراءة رقمية",
       "previous": "آخر قيمة مسجّلة: {{value}}",
       "hours": "{{value}} ساعة",
-      "delta": "التغيير منذ آخر قيمة: {{value}}"
+      "delta": "التغيير منذ آخر قيمة: {{value}}",
+      "groupedInput": "لا تستخدم فاصل الآلاف، مثال: 1262.5",
+      "invalid": "أدخل رقماً، مثال: 1262.5"
     },
     "time": {
-      "capture": "إضافة وقت العمل النشط إلى سجل الوقت"
+      "capture": "إضافة وقت العمل النشط إلى سجل الوقت",
+      "captureHelp": "تُضاف مدة عملك الفعلية (دون فترات الإيقاف المؤقت) كسجل وقت إلى هذه المهمة."
     },
     "comment": {
       "label": "تعليق ميداني اختياري",
@@ -444,6 +455,7 @@
       "title": "تسجيل الدخول إلى Neryth",
       "description": "استخدم مساحة العمل وبيانات الحساب. يُتحقق من وصول الجهاز قبل فتح العمل دون اتصال.",
       "workspace": "مساحة العمل",
+      "workspaceHelp": "يزوّدك مسؤولك برمز مساحة العمل",
       "identifier": "البريد الإلكتروني أو اسم المستخدم",
       "password": "كلمة المرور",
       "working": "جارٍ تسجيل الدخول",
@@ -473,7 +485,8 @@
       "title": "يلزم تحديث الصلاحية",
       "description": "قُفل العمل بسبب تغير وصول الجهاز أو المنشأة أو الصلاحيات. أعد الاتصال وسجّل الدخول."
     },
-    "offlineCachedWork": "غير متصل — تُعرض الأعمال المصرح بها والمحفوظة في خزنة هذا الجهاز."
+    "offlineCachedWork": "غير متصل — تُعرض الأعمال المصرح بها والمحفوظة في خزنة هذا الجهاز.",
+    "checkConnection": "تحقق من الاتصال"
   },
   "logoutRecovery": {
     "shellTitle": "تسجيل خروج آمن",
@@ -550,12 +563,15 @@
       "titlePlaceholder": "ما الذي يحتاج إلى تدخل؟",
       "descriptionLabel": "الوصف",
       "descriptionPlaceholder": "صف المشكلة وموقعها",
+      "titleRequired": "العنوان مطلوب",
+      "descriptionRequired": "الوصف مطلوب",
       "priorityLabel": "الأولوية",
       "create": "إنشاء الطلب",
       "creating": "جارٍ إنشاء الطلب",
       "createFailed": "لم يُنشأ الطلب. تحقق من الاتصال وحاول مجدداً.",
       "created": "أُنشئ الطلب واستلمه الخادم.",
-      "emptyTitle": "لا توجد طلبات بعد"
+      "emptyTitle": "لا توجد طلبات بعد",
+      "forAsset": "للأصل: {{asset}}"
     },
     "work": {
       "priorityValue": "الأولوية: {{priority}}",
@@ -568,6 +584,8 @@
       "reviewCommentPlaceholder": "مطلوب عند طلب التصحيح",
       "approve": "اعتماد إكمال العمل الميداني",
       "requestCorrection": "طلب تصحيح",
+      "approved": "تم الاعتماد",
+      "correctionRequested": "تم طلب التصحيح",
       "approvalUnavailable": "أوامر الاعتماد والتصحيح غير متاحة في هذا الإصدار من تطبيق الهاتف. استخدم مساحة العمل على الويب؛ لم يُرسل أي تغيير.",
       "commandFailed": "لم يُطبّق أمر العمل. حدّث البيانات قبل إعادة المحاولة.",
       "operationsTitle": "العمليات الميدانية",
@@ -595,6 +613,8 @@
       "correctionNoteRequired": "اكتب ملاحظة لطلب التصحيح",
       "reviewOnlineRequired": "تتطلب المراجعة اتصالاً",
       "checklistSummary": "الفحوصات: {{done}}/{{total}}",
+      "checkDone": "تم",
+      "checkOpen": "لم يتم",
       "commentsValue": "التعليقات: {{count}}",
       "facilityEmptyTitle": "لا توجد أوامر عمل",
       "reviewReceived": "استلم الخادم قرارك."
@@ -620,7 +640,8 @@
       "meterValue": "العداد: {{value}}",
       "notAvailable": "غير متوفر",
       "emptyTitle": "لم يتم العثور على أصول",
-      "criticalityValue": "درجة الحرجية: {{value}}"
+      "criticalityValue": "درجة الحرجية: {{value}}",
+      "createRequest": "إنشاء طلب لهذا الأصل"
     },
     "inbox": {
       "updatedAt": "حُدّث في {{time}}",
@@ -635,10 +656,12 @@
       "allowedActions": "إجراءات الاسترداد المتاحة: {{actions}}",
       "actionNeeded": "يتطلب إجراءً",
       "recent": "حُدّث مؤخراً",
-      "emptyTitle": "لا توجد إشعارات بعد"
+      "emptyTitle": "لا توجد إشعارات بعد",
+      "pushOff": "الإشعارات متوقفة. لا تفوّت الأعمال الجديدة.",
+      "pushTurnOn": "تفعيل"
     },
     "more": {
-      "noPendingDescription": "لا توجد عملية جهاز نشطة تحتاج إلى تدخل.",
+      "noPendingDescription": "لا شيء يحتاج إلى تدخل",
       "syncNow": "المزامنة الآن",
       "facilityTitle": "المنشأة النشطة",
       "facilityDescription": "يؤدي تغيير المنشأة إلى إعادة تحميل القدرات والعمل ونطاق الصلاحية.",
@@ -648,13 +671,14 @@
       "accessibilityTitle": "إمكانية الوصول",
       "accessibilityDescription": "يُحترم تكبير نص النظام وقارئات الشاشة والتحكم بالتبديل وتقليل الحركة والتباين العالي.",
       "deviceRecoveryTitle": "حدود الاسترداد دون اتصال",
-      "deviceRecoveryDescription": "لا يوجد العمل المحفوظ بعد آخر مزامنة ناجحة إلا على هذا الجهاز. إذا فُقد الجهاز أو تعذر استخدامه وهو غير متصل بالكامل، فلا يمكن استرداد العمل غير المتزامن.",
+      "deviceRecoveryDescription": "الأعمال غير المتزامنة موجودة على هذا الجهاز فقط",
       "manageDevices": "إدارة الأجهزة الموثوقة",
       "lowStorageTitle": "مساحة تخزين الجهاز منخفضة",
       "lowStorageDescription": "وفّر مساحة قبل التقاط مزيد من الأدلة أو مزامنتها. يبقى العمل المحلي الحالي على هذا الجهاز؛ لا تحذف بيانات التطبيق.",
       "actionFailed": "تعذر إكمال الإجراء. لم تُحذف أي بيانات محلية بصمت.",
       "deliveryTitle": "الإشعارات والاتصال الفوري",
       "securityRowSubtitle": "المصادقة الحيوية والإشعارات والتحديثات المباشرة",
+      "securityRowTitle": "الأمان والإشعارات",
       "deliveryDescription": "الدفع: {{push}} · الفوري: {{realtime}}",
       "enablePush": "تفعيل إشعارات العمليات",
       "pushEnabled": "إشعارات العمليات مفعلة",
@@ -679,11 +703,12 @@
         "enable": "تفعيل فتح القفل البيومتري",
         "disable": "تعطيل فتح القفل البيومتري",
         "reEnable": "إعداد القياسات الحيوية من جديد",
-        "actionFailed": "تعذر تغيير إعدادات القياسات الحيوية. تظل بياناتك المحلية محمية."
+        "actionFailed": "تعذر تغيير إعدادات القياسات الحيوية. تظل بياناتك المحلية محمية.",
+        "unavailableReason": "لم يتم إعداد Face ID أو Touch ID على هذا الجهاز"
       },
       "sections": {
         "sync": "المزامنة",
-        "facility": "السفينة / المنشأة",
+        "facility": "المنشأة",
         "appearance": "المظهر واللغة",
         "security": "الأمان والأجهزة",
         "privacy": "الخصوصية وحذف الحساب"

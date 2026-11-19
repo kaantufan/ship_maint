@@ -55,7 +55,7 @@
     "showDetails": "계정 및 동기화 세부 정보",
     "hideDetails": "세부 정보 숨기기",
     "details": "세부 정보",
-    "syncedAt": "{{time}} 동기화",
+    "syncedAt": "마지막 업데이트 {{time}}",
     "offlineWaiting": "오프라인 · 전송 대기 중",
     "openSyncCenter": "동기화 상태 열기",
     "changeFacility": "시설 변경",
@@ -214,6 +214,7 @@
     "backToList": "배정된 작업 보기",
     "due": "기한 {{date}}",
     "overdue": "{{date}}부터 기한 초과",
+    "overdueDays": "{{duration}} 기한 초과",
     "progress": "{{done}} / {{total}}",
     "summary": {
       "today": "오늘",
@@ -231,8 +232,10 @@
       "unlocking": "해제 중",
       "revokedTitle": "기기 접근 취소됨",
       "revokedBody": "연결 후 다시 로그인하세요. 로컬 데이터는 몰래 삭제되지 않습니다.",
-      "keyUnavailableTitle": "증거 키를 사용할 수 없음",
+      "keyUnavailableTitle": "저장된 작업을 열 수 없음",
       "keyUnavailableBody": "보호된 증거는 복구 또는 격리가 필요합니다.",
+      "onlineRequiredTitle": "서버에 연결할 수 없습니다",
+      "onlineRequiredBody": "저장된 작업은 이 기기에 안전하게 보관되어 있습니다. 지금은 열려면 연결이 필요합니다. 연결을 확인한 후 다시 시도하세요.",
       "biometricInvalidatedTitle": "생체 인증 잠금 해제에 확인이 필요합니다",
       "biometricInvalidatedBody": "오프라인 작업은 계속 보호됩니다. 비밀번호로 다시 로그인하여 액세스를 복원하거나 생체 인증을 다시 설정하세요.",
       "biometricRetryTitle": "생체 인증 잠금 해제가 완료되지 않았습니다",
@@ -280,6 +283,8 @@
       "protected": "증빙이 암호화되어 이 기기에 저장되었습니다.",
       "remove": "제거",
       "removeNamed": "{{name}} 제거",
+      "removeConfirmTitle": "이 증빙을 삭제할까요?",
+      "removeConfirm": "삭제",
       "limitReached": "증빙 한도에 도달했습니다. 추가 항목은 안전하게 삭제되었습니다.",
       "updateFailed": "증빙 목록을 업데이트하지 못했습니다. 다시 시도하세요.",
       "signatureTitle": "서명 받기",
@@ -305,7 +310,9 @@
       "pause": "일시 중지",
       "resume": "재개",
       "review": "완료 검토",
-      "submit": "이 기기에 저장"
+      "submit": "완료하고 전송",
+      "submitOffline": "이 기기에 저장",
+      "backToWork": "내 작업으로 돌아가기"
     },
     "review": {
       "title": "검토 및 제출",
@@ -324,13 +331,17 @@
     },
     "meter": {
       "label": "계기 값",
+      "labelRequired": "계기 값(필수)",
       "placeholder": "숫자 입력",
       "previous": "마지막 기록 값: {{value}}",
       "hours": "{{value}}시간",
-      "delta": "지난 값 대비 변화: {{value}}"
+      "delta": "지난 값 대비 변화: {{value}}",
+      "groupedInput": "천 단위 구분 기호를 사용하지 마세요. 예: 1262.5",
+      "invalid": "숫자를 입력하세요. 예: 1262.5"
     },
     "time": {
-      "capture": "현재 시간 기록"
+      "capture": "현재 시간 기록",
+      "captureHelp": "실제로 작업한 시간(일시정지 제외)이 이 작업의 시간 기록으로 추가됩니다."
     },
     "comment": {
       "label": "작업 의견",
@@ -432,7 +443,7 @@
     "task": {
       "close": "닫기",
       "closeHint": "초안은 이 기기에 계속 저장됩니다",
-      "stepsCount": "단계: {{count}}"
+      "stepsCount": "{{count}}단계"
     }
   },
   "fixtures": {
@@ -444,6 +455,7 @@
       "title": "Neryth 로그인",
       "description": "작업 공간과 계정 정보를 사용하세요. 오프라인 작업을 열기 전에 기기 접근을 확인합니다.",
       "workspace": "작업 공간",
+      "workspaceHelp": "작업 공간 코드는 관리자가 알려 줍니다",
       "identifier": "이메일 또는 사용자 이름",
       "password": "비밀번호",
       "working": "로그인 중",
@@ -473,7 +485,8 @@
       "title": "권한 갱신 필요",
       "description": "기기, 시설 또는 권한 접근이 변경되어 작업이 잠겼습니다. 다시 연결하고 로그인하세요."
     },
-    "offlineCachedWork": "오프라인 — 이 기기 보관함에 캐시된 승인 작업을 표시합니다."
+    "offlineCachedWork": "오프라인 — 이 기기 보관함에 캐시된 승인 작업을 표시합니다.",
+    "checkConnection": "연결 확인"
   },
   "logoutRecovery": {
     "shellTitle": "안전하게 로그아웃 중",
@@ -550,12 +563,15 @@
       "titlePlaceholder": "어떤 조치가 필요한가요?",
       "descriptionLabel": "설명",
       "descriptionPlaceholder": "문제와 위치를 설명하세요",
+      "titleRequired": "제목이 필요합니다",
+      "descriptionRequired": "설명이 필요합니다",
       "priorityLabel": "우선순위",
       "create": "요청 만들기",
       "creating": "요청 만드는 중",
       "createFailed": "요청을 만들지 못했습니다. 연결을 확인한 후 다시 시도하세요.",
       "created": "요청이 생성되어 서버에 수신되었습니다.",
-      "emptyTitle": "아직 요청이 없습니다"
+      "emptyTitle": "아직 요청이 없습니다",
+      "forAsset": "대상 자산: {{asset}}"
     },
     "work": {
       "priorityValue": "우선순위: {{priority}}",
@@ -568,6 +584,8 @@
       "reviewCommentPlaceholder": "수정을 요청할 때 필수입니다",
       "approve": "현장 완료 승인",
       "requestCorrection": "수정 요청",
+      "approved": "승인됨",
+      "correctionRequested": "수정 요청됨",
       "approvalUnavailable": "이 모바일 릴리스에서는 승인 및 수정 명령을 사용할 수 없습니다. 웹 작업 공간을 사용하세요. 변경 사항은 전송되지 않았습니다.",
       "commandFailed": "작업 지시 명령이 적용되지 않았습니다. 새로고침한 후 다시 시도하세요.",
       "operationsTitle": "현장 작업",
@@ -595,6 +613,8 @@
       "correctionNoteRequired": "수정을 요청하려면 메모를 작성하세요",
       "reviewOnlineRequired": "검토하려면 연결이 필요합니다",
       "checklistSummary": "점검: {{done}}/{{total}}",
+      "checkDone": "완료",
+      "checkOpen": "미완료",
       "commentsValue": "댓글: {{count}}",
       "facilityEmptyTitle": "작업 지시서가 없습니다",
       "reviewReceived": "결정이 서버에 수신되었습니다."
@@ -620,7 +640,8 @@
       "meterValue": "계기: {{value}}",
       "notAvailable": "사용할 수 없음",
       "emptyTitle": "자산을 찾을 수 없습니다",
-      "criticalityValue": "중요도: {{value}}"
+      "criticalityValue": "중요도: {{value}}",
+      "createRequest": "이 자산에 대한 요청 만들기"
     },
     "inbox": {
       "updatedAt": "{{time}} 업데이트",
@@ -635,10 +656,12 @@
       "allowedActions": "사용 가능한 복구 작업: {{actions}}",
       "actionNeeded": "조치 필요",
       "recent": "최근 업데이트",
-      "emptyTitle": "아직 알림이 없습니다"
+      "emptyTitle": "아직 알림이 없습니다",
+      "pushOff": "알림이 꺼져 있습니다. 새 작업을 놓치지 마세요.",
+      "pushTurnOn": "켜기"
     },
     "more": {
-      "noPendingDescription": "확인이 필요한 활성 기기 작업이 없습니다.",
+      "noPendingDescription": "확인이 필요한 항목이 없습니다",
       "syncNow": "지금 동기화",
       "facilityTitle": "현재 시설",
       "facilityDescription": "시설을 변경하면 기능, 작업 및 권한 범위를 다시 불러옵니다.",
@@ -648,13 +671,14 @@
       "accessibilityTitle": "접근성",
       "accessibilityDescription": "시스템 글자 크기 조절, 화면 읽기 프로그램, 스위치 제어, 동작 줄이기 및 고대비 설정을 지원합니다.",
       "deviceRecoveryTitle": "오프라인 복구 한계",
-      "deviceRecoveryDescription": "마지막 동기화 성공 후 저장한 작업은 이 기기에만 있습니다. 완전히 오프라인인 동안 기기를 분실하거나 사용할 수 없게 되면 동기화되지 않은 작업은 복구할 수 없습니다.",
+      "deviceRecoveryDescription": "동기화되지 않은 작업은 이 기기에만 있습니다",
       "manageDevices": "신뢰할 수 있는 기기 관리",
       "lowStorageTitle": "기기 저장 공간 부족",
       "lowStorageDescription": "증거를 더 촬영하거나 동기화하기 전에 저장 공간을 확보하세요. 기존 로컬 작업은 이 기기에 남아 있으므로 앱 데이터를 삭제하지 마세요.",
       "actionFailed": "작업을 완료하지 못했습니다. 로컬 데이터가 알림 없이 삭제되지는 않았습니다.",
       "deliveryTitle": "알림 및 실시간 연결",
       "securityRowSubtitle": "생체 인식, 알림, 실시간 업데이트",
+      "securityRowTitle": "보안 및 알림",
       "deliveryDescription": "푸시: {{push}} · 실시간: {{realtime}}",
       "enablePush": "작업 알림 사용",
       "pushEnabled": "작업 알림 사용 중",
@@ -679,11 +703,12 @@
         "enable": "생체 인증 잠금 해제 켜기",
         "disable": "생체 인증 잠금 해제 끄기",
         "reEnable": "생체 인증 다시 설정",
-        "actionFailed": "생체 인증 설정을 변경하지 못했습니다. 로컬 데이터는 계속 보호됩니다."
+        "actionFailed": "생체 인증 설정을 변경하지 못했습니다. 로컬 데이터는 계속 보호됩니다.",
+        "unavailableReason": "이 기기에 Face ID 또는 Touch ID가 설정되어 있지 않습니다"
       },
       "sections": {
         "sync": "동기화",
-        "facility": "선박 / 시설",
+        "facility": "시설",
         "appearance": "화면 및 언어",
         "security": "보안 및 기기",
         "privacy": "개인정보 및 계정 삭제"

@@ -55,7 +55,7 @@
     "showDetails": "Account and sync details",
     "hideDetails": "Hide details",
     "details": "Details",
-    "syncedAt": "Synced {{time}}",
+    "syncedAt": "Last updated {{time}}",
     "offlineWaiting": "Offline · waiting to send",
     "openSyncCenter": "Open sync status",
     "changeFacility": "Change facility",
@@ -214,6 +214,7 @@
     "backToList": "Show assigned work",
     "due": "Due {{date}}",
     "overdue": "Overdue since {{date}}",
+    "overdueDays": "{{duration}} overdue",
     "progress": "{{done}} / {{total}}",
     "summary": {
       "today": "Today",
@@ -231,8 +232,10 @@
       "unlocking": "Unlocking",
       "revokedTitle": "Device access revoked",
       "revokedBody": "Connect and sign in again. Local data will not be silently erased.",
-      "keyUnavailableTitle": "Evidence key unavailable",
+      "keyUnavailableTitle": "Saved work can't be opened",
       "keyUnavailableBody": "The work saved on this device cannot be opened right now. Try again. If it keeps happening, close and reopen Neryth or contact your administrator.",
+      "onlineRequiredTitle": "Can't reach the server",
+      "onlineRequiredBody": "Your saved work is safe on this device. Opening it needs a connection right now. Check your connection and try again.",
       "biometricInvalidatedTitle": "Biometric unlock needs attention",
       "biometricInvalidatedBody": "Your offline work is still protected. Sign in with your password again to restore access or set up biometrics again.",
       "biometricRetryTitle": "Biometric unlock was not completed",
@@ -280,6 +283,8 @@
       "protected": "Evidence is encrypted and saved on this device.",
       "remove": "Remove",
       "removeNamed": "Remove {{name}}",
+      "removeConfirmTitle": "Delete this evidence?",
+      "removeConfirm": "Delete",
       "limitReached": "The evidence limit has been reached. The extra item was safely discarded.",
       "updateFailed": "The evidence list could not be updated. Try again.",
       "signatureTitle": "Capture signature",
@@ -305,7 +310,9 @@
       "pause": "Pause",
       "resume": "Resume",
       "review": "Review completion",
-      "submit": "Save on this device"
+      "submit": "Complete and send",
+      "submitOffline": "Save to this device",
+      "backToWork": "Back to my work"
     },
     "review": {
       "title": "Review and submit",
@@ -324,13 +331,17 @@
     },
     "meter": {
       "label": "Meter reading",
+      "labelRequired": "Meter reading (required)",
       "placeholder": "Enter a numeric reading",
       "previous": "Last recorded value: {{value}}",
       "hours": "{{value}} h",
-      "delta": "Change since last: {{value}}"
+      "delta": "Change since last: {{value}}",
+      "groupedInput": "Don't use thousand separators, e.g. 1262.5",
+      "invalid": "Enter a number, e.g. 1262.5"
     },
     "time": {
-      "capture": "Add my working time to this job"
+      "capture": "Add my working time to this job",
+      "captureHelp": "Adds the time you actively worked (pauses excluded) as a time entry on this job."
     },
     "comment": {
       "label": "Optional field comment",
@@ -381,7 +392,7 @@
         "description": "Transfer is in progress. This does not mean the change was applied."
       },
       "ACCEPTED": {
-        "label": "Sent, processing",
+        "label": "Sent, server is checking",
         "description": "The server received your work and is processing it."
       },
       "APPLIED": {
@@ -432,7 +443,7 @@
     "task": {
       "close": "Close",
       "closeHint": "Your draft stays saved on this device",
-      "stepsCount": "Steps: {{count}}"
+      "stepsCount": "{{count}} steps"
     }
   },
   "fixtures": {
@@ -444,6 +455,7 @@
       "title": "Sign in to Neryth",
       "description": "Use your workspace and account credentials. Device access is verified before offline work is unlocked.",
       "workspace": "Workspace",
+      "workspaceHelp": "Your administrator gives you the workspace code",
       "identifier": "Email or username",
       "password": "Password",
       "working": "Signing in",
@@ -473,7 +485,8 @@
       "title": "Sign in again to continue",
       "description": "Work is locked because device, facility, or authorization access changed. Reconnect and sign in again."
     },
-    "offlineCachedWork": "Offline — showing authorized work cached in this device vault."
+    "offlineCachedWork": "Offline — showing authorized work cached in this device vault.",
+    "checkConnection": "Check connection"
   },
   "logoutRecovery": {
     "shellTitle": "Signing out safely",
@@ -550,12 +563,15 @@
       "titlePlaceholder": "What needs attention?",
       "descriptionLabel": "Description",
       "descriptionPlaceholder": "Describe the issue and location",
+      "titleRequired": "Title required",
+      "descriptionRequired": "Description required",
       "priorityLabel": "Priority",
       "create": "Create request",
       "creating": "Creating request",
       "createFailed": "The request was not created. Review the connection and try again.",
       "created": "Request created and received by the server.",
-      "emptyTitle": "No requests yet"
+      "emptyTitle": "No requests yet",
+      "forAsset": "For asset: {{asset}}"
     },
     "work": {
       "priorityValue": "Priority: {{priority}}",
@@ -568,6 +584,8 @@
       "reviewCommentPlaceholder": "Required when requesting a correction",
       "approve": "Approve field completion",
       "requestCorrection": "Request correction",
+      "approved": "Approved",
+      "correctionRequested": "Correction requested",
       "approvalUnavailable": "Approvals are not available in the app right now. Use the web workspace. Nothing was changed.",
       "commandFailed": "The work-order command was not applied. Refresh before retrying.",
       "operationsTitle": "Field operations",
@@ -595,6 +613,8 @@
       "correctionNoteRequired": "Write a note to request a correction",
       "reviewOnlineRequired": "A connection is required to review",
       "checklistSummary": "Checks: {{done}}/{{total}}",
+      "checkDone": "Done",
+      "checkOpen": "Not done",
       "commentsValue": "Comments: {{count}}",
       "facilityEmptyTitle": "No work orders",
       "reviewReceived": "Your decision was received by the server."
@@ -620,7 +640,8 @@
       "meterValue": "Meter: {{value}}",
       "notAvailable": "Not available",
       "emptyTitle": "No assets found",
-      "criticalityValue": "Criticality: {{value}}"
+      "criticalityValue": "Criticality: {{value}}",
+      "createRequest": "Create a request for this asset"
     },
     "inbox": {
       "updatedAt": "Updated {{time}}",
@@ -635,10 +656,12 @@
       "allowedActions": "Available recovery actions: {{actions}}",
       "actionNeeded": "Action needed",
       "recent": "Recently updated",
-      "emptyTitle": "No notifications yet"
+      "emptyTitle": "No notifications yet",
+      "pushOff": "Notifications are off. Don't miss new work.",
+      "pushTurnOn": "Turn on"
     },
     "more": {
-      "noPendingDescription": "No active device operation needs attention.",
+      "noPendingDescription": "Nothing needs your attention",
       "syncNow": "Sync now",
       "facilityTitle": "Active facility",
       "facilityDescription": "Switching facility reloads your work and permissions.",
@@ -648,13 +671,14 @@
       "accessibilityTitle": "Accessibility",
       "accessibilityDescription": "System text scaling, screen readers, switch control, reduced motion and high contrast are respected.",
       "deviceRecoveryTitle": "Offline recovery limits",
-      "deviceRecoveryDescription": "Work saved after the last successful sync exists only on this device. If the device is lost or becomes unusable while fully offline, that unsynced work cannot be recovered.",
+      "deviceRecoveryDescription": "Unsynced work lives only on this device",
       "manageDevices": "Manage trusted devices",
       "lowStorageTitle": "Low device storage",
       "lowStorageDescription": "Free device storage before capturing or syncing more evidence. Existing local work remains on this device; do not delete app data.",
       "actionFailed": "The action could not be completed. No local data was silently removed.",
       "deliveryTitle": "Notifications and realtime",
       "securityRowSubtitle": "Biometrics, notifications and live updates",
+      "securityRowTitle": "Security & notifications",
       "deliveryDescription": "Push: {{push}} · Realtime: {{realtime}}",
       "enablePush": "Enable operational notifications",
       "pushEnabled": "Operational notifications enabled",
@@ -679,11 +703,12 @@
         "enable": "Enable biometric unlock",
         "disable": "Disable biometric unlock",
         "reEnable": "Set up biometrics again",
-        "actionFailed": "Biometric settings could not be changed. Your local data remains protected."
+        "actionFailed": "Biometric settings could not be changed. Your local data remains protected.",
+        "unavailableReason": "No Face ID or Touch ID set up on this device"
       },
       "sections": {
         "sync": "Sync",
-        "facility": "Vessel / facility",
+        "facility": "Facility",
         "appearance": "Appearance and language",
         "security": "Security and devices",
         "privacy": "Privacy and account deletion"

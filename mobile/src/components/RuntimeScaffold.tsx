@@ -13,7 +13,7 @@ import { useMobileRuntime } from '@/runtime/context';
 export function useRuntimeAppBar() {
   const { t } = useTranslation();
   const router = useRouter();
-  const { snapshot } = useMobileRuntime();
+  const { runtime, snapshot } = useMobileRuntime();
   const draft = snapshot.draft;
   const sector = snapshot.activeFacility?.manifest?.sector;
   const profile = resolveAccountProfile(snapshot.principal, snapshot.activeFacility, snapshot.online);
@@ -34,7 +34,8 @@ export function useRuntimeAppBar() {
   return {
     operationalContext,
     roleName: profile ? t(profile.roleKey) : null,
-    onFacilityPress: openAccount,
+    // A single facility has nothing to switch: no chevron, no dead-end tap (the sync pill still opens Account).
+    onFacilityPress: runtime.availableFacilities().length > 1 ? openAccount : undefined,
     onSyncPress: openAccount,
   };
 }

@@ -260,7 +260,7 @@ test.each(['EVIDENCE_KEY_MISSING', 'EVIDENCE_KEY_INVALID', 'SIGNING_KEY_MISSING'
     const unlock = jest.fn().mockRejectedValue(new Error(code));
     const view = render(<SecureUnlockGate unlock={unlock}><Text>Secret work</Text></SecureUnlockGate>);
     fireEvent.press(view.getByTestId('secure-unlock-action'));
-    await waitFor(() => expect(view.getByText('Evidence key unavailable')).toBeOnTheScreen());
+    await waitFor(() => expect(view.getByText("Saved work can't be opened")).toBeOnTheScreen());
     expect(view.queryByText('Secret work')).toBeNull();
     expect(view.queryByText('Uploading evidence')).toBeNull();
     expect(view.queryByTestId('secure-unlock-evidence-retry')).toBeNull();
@@ -269,7 +269,7 @@ test.each(['EVIDENCE_KEY_MISSING', 'EVIDENCE_KEY_INVALID', 'SIGNING_KEY_MISSING'
   },
 );
 
-test('the key-unavailable retry unlocks once the cause is gone, with no restart', async () => {
+test('an unreachable server reads as a connection problem and the retry unlocks once it is back, with no restart', async () => {
   const unlock = jest.fn()
     .mockRejectedValueOnce(new Error('MOBILE_ONLINE_AUTHORITY_RECOVERY_REQUIRED'))
     .mockResolvedValueOnce({
@@ -281,7 +281,7 @@ test('the key-unavailable retry unlocks once the cause is gone, with no restart'
     });
   const view = render(<SecureUnlockGate unlock={unlock}><Text>Secret work</Text></SecureUnlockGate>);
   fireEvent.press(view.getByTestId('secure-unlock-action'));
-  await waitFor(() => expect(view.getByText('Evidence key unavailable')).toBeOnTheScreen());
+  await waitFor(() => expect(view.getByText("Can't reach the server")).toBeOnTheScreen());
 
   fireEvent.press(view.getByTestId('secure-unlock-action'));
   await waitFor(() => expect(view.getByText('Secret work')).toBeOnTheScreen());
@@ -529,7 +529,7 @@ test('camera keeps its plaintext while photo protection is still running', async
 
 test.each([
   ['en', 'Photo could not be added', 'Take another photo and try again.'],
-  ['tr', 'Fotoğraf eklenemedi', 'Yeniden fotoğraf çekip deneyin.'],
+  ['tr', 'Fotoğraf eklenemedi', 'Yeniden fotoğraf çekip dene.'],
 ])('camera offers a readable retry after protection failure in %s', async (language, title, body) => {
   await i18n.changeLanguage(language);
   const deleteCapturedFile = jest.fn();
@@ -659,7 +659,7 @@ test('task mode pins the dock outside the scrolling body and shows the overview,
     await act(async () => { fireEvent.press(view.getByTestId(`checklist-${index}-affirmative`)); });
     fireEvent.press(view.getByTestId('guided-continue'));
   }
-  expect(view.getByTestId('meter-previous')).toHaveTextContent('Last recorded value: 4,812');
+  expect(view.getByTestId('meter-previous')).toHaveTextContent('Last recorded value: 4812');
   expect(view.queryByTestId('meter-delta')).toBeNull();
 });
 
@@ -681,7 +681,7 @@ test('the meter step shows the cached last reading with its unit and the change 
     await act(async () => { fireEvent.press(view.getByTestId(`checklist-${index}-affirmative`)); });
     fireEvent.press(view.getByTestId('guided-continue'));
   }
-  expect(view.getByTestId('meter-previous')).toHaveTextContent('Last recorded value: 4,812 h');
+  expect(view.getByTestId('meter-previous')).toHaveTextContent('Last recorded value: 4812 h');
   await act(async () => { fireEvent.changeText(view.getByTestId('meter-input'), '4820,5'); });
   expect(view.getByTestId('meter-delta')).toHaveTextContent('Change since last: +8.5 h');
   await act(async () => { fireEvent.changeText(view.getByTestId('meter-input'), '4800'); });
@@ -690,6 +690,13 @@ test('the meter step shows the cached last reading with its unit and the change 
   expect(view.getByTestId('meter-delta')).toHaveTextContent('Change since last: +0 h');
   await act(async () => { fireEvent.changeText(view.getByTestId('meter-input'), '48.'); });
   expect(view.queryByTestId('meter-delta')).toBeNull();
+  // "1.262" copied from a grouped display would silently record 1.262 h: it is refused with a hint, not read as a decimal.
+  await act(async () => { fireEvent.changeText(view.getByTestId('meter-input'), '4.820'); });
+  expect(view.getByTestId('meter-grouped-error')).toHaveTextContent("Don't use thousand separators, e.g. 1262.5");
+  expect(view.queryByTestId('meter-delta')).toBeNull();
+  expect(view.getByTestId('guided-continue')).toBeDisabled();
+  await act(async () => { fireEvent.changeText(view.getByTestId('meter-input'), '4820.5'); });
+  expect(view.queryByTestId('meter-grouped-error')).toBeNull();
 });
 
 test('non-metered work omits irrelevant controls and exposes an accessible completion action', () => {
@@ -984,6 +991,7 @@ test('appends multiple READY evidence items and discards only an explicitly remo
   ]);
   expect(view.getAllByTestId(/evidence-item-/)).toHaveLength(2);
   fireEvent.press(view.getByTestId('remove-evidence-0'));
+  fireEvent.press(view.getByTestId('confirm-remove-evidence-0'));
   await waitFor(() => expect(events).toEqual([
     `persist:${oldEvidence.localId},${replacement.localId}`,
     `persist:${replacement.localId}`,
@@ -1077,6 +1085,7 @@ test('serializes add/remove against the current draft and never resurrects remov
     fireEvent.press(view.getByTestId('add-document-evidence'));
     fireEvent.press(view.getByTestId('remove-evidence-0'));
   });
+  act(() => { fireEvent.press(view.getByTestId('confirm-remove-evidence-0')); });
   expect(events).toEqual([]);
 
   releaseProtection(added);
@@ -1211,7 +1220,8 @@ test('gives every evidence remove control a distinct accessible name', () => {
   />);
 
   expect(view.getByTestId('remove-evidence-0')).toHaveProp('accessibilityLabel', `Remove ${first.displayName}`);
-  expect(view.getByTestId('remove-evidence-1')).toHaveProp('accessibilityLabel', `Remove ${second.displayName}`);
+  // A signature has no name worth reading: it is announced by what it is.
+  expect(view.getByTestId('remove-evidence-1')).toHaveProp('accessibilityLabel', 'Remove Signature');
   expect(view.getByText(first.displayName!)).toHaveProp('maxFontSizeMultiplier', 2);
   expect(view.getByTestId('remove-evidence-0').findByType(Text).props.maxFontSizeMultiplier).toBe(2);
   expect(view.getByTestId('evidence-ready')).toBeOnTheScreen();
@@ -1224,7 +1234,7 @@ test('viewer mutation is disabled and receipt truth never equates accepted with 
   expect(view.getByTestId('work-mutation-denied')).toBeOnTheScreen();
   expect(view.queryByTestId('start-work')).toBeNull();
   const receipt = render(<SyncCenter state="ACCEPTED" />);
-  expect(within(receipt.getByTestId('receipt-server-received')).getByText('Sent, processing')).toBeOnTheScreen();
+  expect(within(receipt.getByTestId('receipt-server-received')).getByText('Sent, server is checking')).toBeOnTheScreen();
   expect(receipt.queryByText('Saved to server')).toBeNull();
 });
 
@@ -1440,3 +1450,120 @@ function readyForEvidence(): WorkExecutionDraft {
   const draft = startForTest();
   return { ...draft, checklist: draft.checklist.map((item) => ({ ...item, answer: 'YES' })), meter: { ...draft.meter!, value: '901.5' } };
 }
+
+function reviewReadyProps(items: EvidenceRecord[] = [evidenceAt(61)]) {
+  return guidedRunnerProps({ ...readyForEvidence(), evidenceItems: items });
+}
+
+test('the last button says what will happen: complete and send online, save to this device offline', () => {
+  const online = render(<WorkExecutionRunner {...reviewReadyProps()} />);
+  fireEvent.press(online.getByTestId('review-completion'));
+  expect(within(online.getByTestId('offline-submit')).getByText('Complete and send')).toBeOnTheScreen();
+  online.unmount();
+
+  const offline = render(<WorkExecutionRunner {...reviewReadyProps()} online={false} />);
+  fireEvent.press(offline.getByTestId('review-completion'));
+  expect(within(offline.getByTestId('offline-submit')).getByText('Save to this device')).toBeOnTheScreen();
+});
+
+test('once queued, a confirmation names the job and its status and leads back to the list', async () => {
+  const onDone = jest.fn();
+  const props = reviewReadyProps();
+  // The persisted queue transition is newer than the draft the screen opened with.
+  props.onQueue = jest.fn(async (draft: WorkExecutionDraft) => ({
+    ...draft, status: 'PENDING_EVIDENCE' as const, updatedAt: new Date(Date.parse(draft.updatedAt) + 1).toISOString(),
+  }));
+  const view = render(<WorkExecutionRunner {...props} onDone={onDone} />);
+  fireEvent.press(view.getByTestId('review-completion'));
+  await act(async () => { fireEvent.press(view.getByTestId('offline-submit')); });
+  await waitFor(() => expect(view.getByTestId('work-confirmation')).toBeOnTheScreen());
+  expect(within(view.getByTestId('work-confirmation')).getByText('Assigned work')).toBeOnTheScreen();
+  expect(within(view.getByTestId('work-confirmation')).getByText('Pump')).toBeOnTheScreen();
+  expect(view.getByTestId('receipt-pending-evidence')).toBeOnTheScreen();
+  expect(view.queryByTestId('sync-center')).toBeNull();
+  fireEvent.press(view.getByTestId('work-back-to-list'));
+  expect(onDone).toHaveBeenCalledTimes(1);
+});
+
+test('evidence rows are titled by what they are and when they were taken; only a PDF shows its name and size', () => {
+  const pdf = evidenceAt(62);
+  const signature = evidenceAt(63, 'SIGNATURE');
+  const photo = evidenceAt(64, 'PHOTO');
+  const view = render(<WorkExecutionRunner {...reviewReadyProps([pdf, signature, photo])} />);
+
+  const pdfRow = within(view.getByTestId('evidence-item-0'));
+  expect(pdfRow.getByText('manual-62.pdf')).toBeOnTheScreen();
+  expect(pdfRow.getByText(/^PDF document · \d{1,2}:\d{2}/)).toBeOnTheScreen();
+  expect(view.getByTestId('evidence-size-0')).toBeOnTheScreen();
+
+  const signatureRow = within(view.getByTestId('evidence-item-1'));
+  expect(signatureRow.getByText('Signature')).toBeOnTheScreen();
+  expect(signatureRow.getByText(/^\d{1,2}:\d{2}/)).toBeOnTheScreen();
+  expect(signatureRow.queryByText('signature-63.png')).toBeNull();
+  expect(view.queryByTestId('evidence-size-1')).toBeNull();
+
+  expect(within(view.getByTestId('evidence-item-2')).getByText('Photo')).toBeOnTheScreen();
+  expect(view.queryByText('photo-64.jpg')).toBeNull();
+  expect(view.queryByTestId('evidence-size-2')).toBeNull();
+});
+
+test('removing evidence asks first: cancel keeps it, delete discards it', async () => {
+  const first = evidenceAt(65, 'SIGNATURE');
+  const second = evidenceAt(66, 'PHOTO');
+  const props = reviewReadyProps([first, second]);
+  const view = render(<WorkExecutionRunner {...props} />);
+
+  fireEvent.press(view.getByTestId('remove-evidence-0'));
+  expect(view.getByText('Delete this evidence?')).toBeOnTheScreen();
+  expect(view.queryByTestId('remove-evidence-0')).toBeNull();
+  expect(props.onDiscardEvidence).not.toHaveBeenCalled();
+  expect(props.onDraftChange).not.toHaveBeenCalled();
+
+  fireEvent.press(view.getByTestId('cancel-remove-evidence-0'));
+  expect(view.queryByText('Delete this evidence?')).toBeNull();
+  expect(view.getAllByTestId(/^evidence-item-/)).toHaveLength(2);
+  expect(props.onDiscardEvidence).not.toHaveBeenCalled();
+
+  fireEvent.press(view.getByTestId('remove-evidence-0'));
+  await act(async () => { fireEvent.press(view.getByTestId('confirm-remove-evidence-0')); });
+  await waitFor(() => expect(props.onDiscardEvidence).toHaveBeenCalledWith(first));
+  await waitFor(() => expect(view.getAllByTestId(/^evidence-item-/)).toHaveLength(1));
+  expect(view.queryByText('Delete this evidence?')).toBeNull();
+});
+
+test('the details step marks the meter as required, explains a bad value inline and explains the time toggle', async () => {
+  const view = render(<WorkExecutionRunner {...guidedRunnerProps({ ...startForTest(), checklist: startForTest().checklist.map((item) => ({ ...item, answer: 'YES' as const })) })} />);
+  fireEvent.press(view.getByTestId('guided-continue'));
+  expect(view.getByTestId('guided-details')).toBeOnTheScreen();
+  expect(view.getByText('Meter reading (required)')).toBeOnTheScreen();
+  expect(view.getByText("Adds the time you actively worked (pauses excluded) as a time entry on this job.")).toBeOnTheScreen();
+  // Untouched: the label says it is required, nothing is shouted yet.
+  expect(view.queryByTestId('meter-invalid-error')).toBeNull();
+  await act(async () => { fireEvent.changeText(view.getByTestId('meter-input'), 'abc'); });
+  expect(view.getByTestId('meter-invalid-error')).toHaveTextContent('Enter a number, e.g. 1262.5');
+  await act(async () => { fireEvent.changeText(view.getByTestId('meter-input'), '1262.5'); });
+  expect(view.queryByTestId('meter-invalid-error')).toBeNull();
+});
+
+test('the not-started overview marks unanswered checks neutrally, counts steps and flags an overdue due date', () => {
+  const now = jest.spyOn(Date, 'now').mockReturnValue(new Date('2026-11-19T12:00:00.000Z').getTime());
+  try {
+    const view = render(<WorkExecutionRunner
+      cachedWork={work}
+      onCaptureCleanupFailure={jest.fn()}
+      onDraftChange={jest.fn()}
+      onDiscardEvidence={jest.fn()}
+      onProtectPhoto={async () => evidence}
+      onQueue={jest.fn()}
+      role="TECHNICIAN"
+      summary={{ priority: 'HIGH', dueDate: '2026-11-15T09:00:00.000Z', description: null }}
+    />);
+    fireEvent.press(view.getByTestId('assigned-work-card'));
+    expect(view.getByText('6 steps')).toBeOnTheScreen();
+    expect(view.getByTestId('work-overview-check-0').findByProps({ name: 'ellipse-outline' })).toBeTruthy();
+    expect(() => view.getByTestId('work-overview-check-0').findByProps({ name: 'checkmark-circle-outline' })).toThrow();
+    expect(within(view.getByTestId('work-detail')).getByText('4 days overdue')).toBeOnTheScreen();
+  } finally {
+    now.mockRestore();
+  }
+});

@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { useAppTheme } from '@/design/theme';
 import type { PrincipalVaultSession } from '@/db/vault';
 import { isOperationalForeground } from '@/runtime/appState';
+import { useConnectivityRecheck } from '@/runtime/connectivity';
 import { AccountStateFocusHeading } from './AccountStateFocusHeading';
 import { Button } from './Button';
 
@@ -15,6 +16,7 @@ export type UnlockState =
   | 'UNLOCKED'
   | 'REVOKED'
   | 'KEY_UNAVAILABLE'
+  | 'ONLINE_RECOVERY_REQUIRED'
   | 'EVIDENCE_RETRY'
   | 'BIOMETRIC_RETRY'
   | 'BIOMETRIC_INVALIDATED';
@@ -26,6 +28,12 @@ function isTransientBiometricError(error: unknown): boolean {
     'BIOMETRIC_LOCKED_OUT',
     'BIOMETRIC_AUTHENTICATION_FAILED',
   ].includes(error.message);
+}
+
+// Unlock needs the server (authority refresh) and could not reach it: not a key failure.
+function isOnlineRecoveryError(error: unknown): boolean {
+  return error instanceof Error && (error.message === 'MOBILE_ONLINE_AUTHORITY_RECOVERY_REQUIRED'
+    || (error as { code?: unknown }).code === 'MOBILE_TRANSPORT_UNAVAILABLE');
 }
 
 export function SecureUnlockGate({
@@ -41,6 +49,7 @@ export function SecureUnlockGate({
   unlock(): Promise<PrincipalVaultSession>;
 }>) {
   const { t } = useTranslation();
+  const recheckConnectivity = useConnectivityRecheck();
   const { palette, tokens, elevation } = useAppTheme();
   const [gate, setGate] = useState<{ observedInitialState: typeof initialState; state: UnlockState }>({
     observedInitialState: initialState,
@@ -109,12 +118,14 @@ export function SecureUnlockGate({
 
   const unlockVault = async () => {
     if (effectiveState !== 'LOCKED' && effectiveState !== 'BIOMETRIC_RETRY' && effectiveState !== 'EVIDENCE_RETRY'
-      && effectiveState !== 'KEY_UNAVAILABLE') return;
+      && effectiveState !== 'KEY_UNAVAILABLE' && effectiveState !== 'ONLINE_RECOVERY_REQUIRED') return;
     const attemptGeneration = unlockGeneration.current;
     setGate({ observedInitialState: initialState, state: 'UNLOCKING' });
     try {
       const backgroundClose = pendingBackgroundClose.current;
       if (backgroundClose) await backgroundClose;
+      // The runtime may still believe it is offline after a transient outage; unlock fails fast in that state.
+      if (effectiveState === 'ONLINE_RECOVERY_REQUIRED') await recheckConnectivity();
       if (
         !mounted.current
         || !appIsForeground.current
@@ -149,7 +160,8 @@ export function SecureUnlockGate({
           state: attemptIsCurrent
             ? error instanceof Error && error.message === 'MOBILE_AUTHORITY_EVIDENCE_PENDING'
               ? 'EVIDENCE_RETRY'
-              : isTransientBiometricError(error) ? 'BIOMETRIC_RETRY' : 'KEY_UNAVAILABLE'
+              : isTransientBiometricError(error) ? 'BIOMETRIC_RETRY'
+                : isOnlineRecoveryError(error) ? 'ONLINE_RECOVERY_REQUIRED' : 'KEY_UNAVAILABLE'
             : 'LOCKED',
         });
       }
@@ -159,15 +171,18 @@ export function SecureUnlockGate({
   const biometricInvalidated = effectiveState === 'BIOMETRIC_INVALIDATED';
   const biometricRetry = effectiveState === 'BIOMETRIC_RETRY';
   const evidenceRetry = effectiveState === 'EVIDENCE_RETRY';
+  const onlineRecovery = effectiveState === 'ONLINE_RECOVERY_REQUIRED';
   const unavailable = effectiveState === 'REVOKED' || effectiveState === 'KEY_UNAVAILABLE' || biometricInvalidated;
   // A key failure is not always permanent (vault open, authority and network errors share it), so it keeps a retry.
   const keyRetry = effectiveState === 'KEY_UNAVAILABLE' && initialState === 'LOCKED';
   const actionLabel = t(effectiveState === 'UNLOCKING'
     ? 'workExecution.unlock.unlocking'
-    : evidenceRetry || keyRetry ? 'actions.retry'
+    : evidenceRetry || keyRetry || onlineRecovery ? 'actions.retry'
       : biometricRetry ? 'workExecution.unlock.retry' : 'workExecution.unlock.action');
   const titleKey = evidenceRetry
     ? 'workExecution.receipts.PENDING_EVIDENCE.label'
+    : onlineRecovery
+    ? 'workExecution.unlock.onlineRequiredTitle'
     : biometricInvalidated
     ? 'workExecution.unlock.biometricInvalidatedTitle'
     : biometricRetry
@@ -177,6 +192,8 @@ export function SecureUnlockGate({
       : 'workExecution.unlock.title';
   const bodyKey = evidenceRetry
     ? 'workExecution.receipts.PENDING_EVIDENCE.description'
+    : onlineRecovery
+    ? 'workExecution.unlock.onlineRequiredBody'
     : biometricInvalidated
     ? 'workExecution.unlock.biometricInvalidatedBody'
     : biometricRetry

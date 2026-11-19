@@ -7,6 +7,7 @@ import { ProductionMyWork } from '@/components/ProductionMyWork';
 import { RequestComposer } from '@/components/RequestComposer';
 import { DeliveryBridge } from '@/delivery/DeliveryBridge';
 import type { MobileRuntimeSnapshot } from '@/runtime/composition';
+import { ConnectivityRecheckContext } from '@/runtime/connectivity';
 import i18n from '@/i18n';
 import { useDeliveryStore } from '@/store/deliveryStore';
 import { useNavigationStore } from '@/store/navigationStore';
@@ -752,9 +753,13 @@ test('production My Work keeps cached technician work visibly stale after an off
       updatedAt: '2026-08-30T09:00:00.000Z',
     }],
   };
-  const { view } = renderWithQuery(<ProductionMyWork />);
+  const recheck = jest.fn(async () => undefined);
+  const { view } = renderWithQuery(<ConnectivityRecheckContext.Provider value={recheck}><ProductionMyWork /></ConnectivityRecheckContext.Provider>);
 
   expect(view.getByTestId('offline-cached-work-label')).toBeOnTheScreen();
+  // The offline banner can re-probe by hand: a stale offline state no longer needs a force-quit.
+  fireEvent.press(view.getByTestId('offline-check-connection'));
+  expect(recheck).toHaveBeenCalledTimes(1);
   expect(view.getByTestId('assigned-work-list')).toBeOnTheScreen();
   expect(view.getByTestId(`assigned-work-item-${workOrderId}`)).toBeOnTheScreen();
   expect(view.queryByTestId('assigned-work-list-empty')).toBeNull();
@@ -808,6 +813,38 @@ test('the request composer states that creation needs a connection and cannot be
   const { view } = renderWithQuery(<RequestComposer />);
   expect(view.getByText('Request creation requires a connection in this protocol version. Nothing will be queued silently.')).toBeOnTheScreen();
   expect(view.getByTestId('request-submit')).toBeDisabled();
+});
+
+test('a request started from an asset names that asset, sends its id, and drops an id that is not a UUID', async () => {
+  mockSnapshot = requesterSnapshot({
+    accountAccess: {
+      state: 'ACTIVE', mode: 'FULL', checkoutEnabled: false,
+      dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
+      support: { email: null, url: null },
+    },
+    accountAccessRevision: 'a'.repeat(64),
+    writeAuthority: 'FULL',
+  });
+  mockRuntime.field.createRequest.mockReset().mockResolvedValue({ id: 'server-request-asset' });
+  const assetId = '00000000-0000-4000-8000-000000000010';
+  const submit = async (view: ReturnType<typeof renderWithQuery>['view']) => {
+    fireEvent.changeText(view.getByTestId('request-title'), 'Pump leak');
+    fireEvent.changeText(view.getByTestId('request-description'), 'Leak near the aft seal');
+    fireEvent.press(view.getByTestId('request-submit'));
+    await waitFor(() => expect(mockRuntime.field.createRequest).toHaveBeenCalled());
+  };
+
+  const linked = renderWithQuery(<RequestComposer assetId={assetId} assetName="Bilge pump" />);
+  expect(linked.view.getByTestId('request-asset')).toHaveTextContent('For asset: Bilge pump');
+  await submit(linked.view);
+  expect(mockRuntime.field.createRequest.mock.calls[0]![0]).toEqual(expect.objectContaining({ assetId }));
+  linked.view.unmount();
+
+  mockRuntime.field.createRequest.mockClear();
+  const unlinked = renderWithQuery(<RequestComposer assetId="not-a-uuid" assetName="Bilge pump" />);
+  expect(unlinked.view.queryByTestId('request-asset')).toBeNull();
+  await submit(unlinked.view);
+  expect(mockRuntime.field.createRequest.mock.calls[0]![0]).toEqual(expect.objectContaining({ assetId: null }));
 });
 
 test.each([
@@ -1273,12 +1310,16 @@ test('request retries reuse one idempotency ID and mint a new one only after con
     .mockResolvedValueOnce({ id: 'server-request-1' })
     .mockResolvedValueOnce({ id: 'server-request-2' });
   const { view } = renderWithQuery(<RequestComposer />);
+  fireEvent.press(view.getByTestId('request-submit'));
+  await waitFor(() => expect(view.getByTestId('request-title-error')).toHaveTextContent('Title required'));
+  expect(view.getByTestId('request-description-error')).toHaveTextContent('Description required');
+  expect(mockRuntime.field.createRequest).not.toHaveBeenCalled();
   fireEvent.changeText(view.getByTestId('request-title'), 'Pump leak');
   fireEvent.changeText(view.getByTestId('request-description'), 'Leak near the aft seal');
 
   fireEvent.press(view.getByTestId('request-submit'));
   await waitFor(() => expect(mockRuntime.field.createRequest).toHaveBeenCalledTimes(1));
-  await waitFor(() => expect(view.getByText('Needs action')).toBeOnTheScreen());
+  await waitFor(() => expect(view.getByText('The request was not created. Review the connection and try again.')).toBeOnTheScreen());
   const firstId = mockRuntime.field.createRequest.mock.calls[0]![0].requestId;
 
   fireEvent.press(view.getByTestId('request-submit'));

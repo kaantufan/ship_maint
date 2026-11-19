@@ -55,7 +55,7 @@
     "showDetails": "账户与同步详情",
     "hideDetails": "隐藏详情",
     "details": "详情",
-    "syncedAt": "已同步 {{time}}",
+    "syncedAt": "最近更新 {{time}}",
     "offlineWaiting": "离线 · 等待发送",
     "openSyncCenter": "打开同步状态",
     "changeFacility": "切换设施",
@@ -214,6 +214,7 @@
     "backToList": "显示已分配任务",
     "due": "截止 {{date}}",
     "overdue": "自 {{date}} 起逾期",
+    "overdueDays": "已逾期 {{duration}}",
     "progress": "{{done}} / {{total}}",
     "summary": {
       "today": "今天",
@@ -231,8 +232,10 @@
       "unlocking": "正在解锁",
       "revokedTitle": "设备访问已撤销",
       "revokedBody": "请联网并重新登录。本地数据不会被静默删除。",
-      "keyUnavailableTitle": "证据密钥不可用",
+      "keyUnavailableTitle": "无法打开已保存的工作",
       "keyUnavailableBody": "受保护证据需要恢复或隔离。",
+      "onlineRequiredTitle": "无法连接服务器",
+      "onlineRequiredBody": "已保存的工作安全地保存在此设备上。现在打开需要网络连接。请检查网络连接后重试。",
       "biometricInvalidatedTitle": "生物识别解锁需要处理",
       "biometricInvalidatedBody": "离线工作仍受保护。请使用密码重新登录以恢复访问，或重新设置生物识别。",
       "biometricRetryTitle": "生物识别解锁未完成",
@@ -280,6 +283,8 @@
       "protected": "证据已加密并保存到此设备。",
       "remove": "移除",
       "removeNamed": "移除 {{name}}",
+      "removeConfirmTitle": "要删除此证据吗？",
+      "removeConfirm": "删除",
       "limitReached": "已达到证据数量上限。多余项目已安全丢弃。",
       "updateFailed": "无法更新证据列表，请重试。",
       "signatureTitle": "采集签名",
@@ -305,7 +310,9 @@
       "pause": "暂停",
       "resume": "继续",
       "review": "检查完成内容",
-      "submit": "保存到此设备"
+      "submit": "完成并发送",
+      "submitOffline": "保存到此设备",
+      "backToWork": "返回我的工作"
     },
     "review": {
       "title": "检查并提交",
@@ -324,13 +331,17 @@
     },
     "meter": {
       "label": "仪表读数",
+      "labelRequired": "仪表读数（必填）",
       "placeholder": "输入数值",
       "previous": "上次记录值：{{value}}",
       "hours": "{{value}} 小时",
-      "delta": "较上次变化：{{value}}"
+      "delta": "较上次变化：{{value}}",
+      "groupedInput": "请勿使用千位分隔符，例如 1262.5",
+      "invalid": "请输入数字，例如 1262.5"
     },
     "time": {
-      "capture": "记录当前时间"
+      "capture": "记录当前时间",
+      "captureHelp": "你的实际工作时间（不含暂停）将作为工时记录添加到此工作。"
     },
     "comment": {
       "label": "工作备注",
@@ -432,7 +443,7 @@
     "task": {
       "close": "关闭",
       "closeHint": "草稿仍保存在此设备上",
-      "stepsCount": "步骤：{{count}}"
+      "stepsCount": "{{count}} 个步骤"
     }
   },
   "fixtures": {
@@ -444,6 +455,7 @@
       "title": "登录 Neryth",
       "description": "使用工作区和账户凭据。解锁离线工作前会验证设备访问权限。",
       "workspace": "工作区",
+      "workspaceHelp": "工作区代码由你的管理员提供",
       "identifier": "邮箱或用户名",
       "password": "密码",
       "working": "正在登录",
@@ -473,7 +485,8 @@
       "title": "需要刷新授权",
       "description": "设备、设施或授权访问已更改，工作已锁定。请重新联网并登录。"
     },
-    "offlineCachedWork": "离线 — 正在显示此设备保险库中缓存的已授权工作。"
+    "offlineCachedWork": "离线 — 正在显示此设备保险库中缓存的已授权工作。",
+    "checkConnection": "检查网络连接"
   },
   "logoutRecovery": {
     "shellTitle": "正在安全退出",
@@ -550,12 +563,15 @@
       "titlePlaceholder": "什么问题需要处理？",
       "descriptionLabel": "描述",
       "descriptionPlaceholder": "描述问题及其位置",
+      "titleRequired": "请填写标题",
+      "descriptionRequired": "请填写描述",
       "priorityLabel": "优先级",
       "create": "创建请求",
       "creating": "正在创建请求",
       "createFailed": "请求未创建。请检查网络连接后重试。",
       "created": "请求已创建并由服务器接收。",
-      "emptyTitle": "暂无请求"
+      "emptyTitle": "暂无请求",
+      "forAsset": "针对资产：{{asset}}"
     },
     "work": {
       "priorityValue": "优先级：{{priority}}",
@@ -568,6 +584,8 @@
       "reviewCommentPlaceholder": "请求更正时必填",
       "approve": "批准现场完工",
       "requestCorrection": "请求更正",
+      "approved": "已批准",
+      "correctionRequested": "已请求更正",
       "approvalUnavailable": "此移动版本不支持批准和更正命令。请使用 Web 工作区；未发送任何更改。",
       "commandFailed": "工单指令未应用。请刷新后再重试。",
       "operationsTitle": "现场作业",
@@ -595,6 +613,8 @@
       "correctionNoteRequired": "请先填写备注，再请求更正",
       "reviewOnlineRequired": "审核需要网络连接",
       "checklistSummary": "检查项：{{done}}/{{total}}",
+      "checkDone": "已完成",
+      "checkOpen": "未完成",
       "commentsValue": "评论：{{count}}",
       "facilityEmptyTitle": "暂无工单",
       "reviewReceived": "你的决定已由服务器接收。"
@@ -620,7 +640,8 @@
       "meterValue": "仪表：{{value}}",
       "notAvailable": "不可用",
       "emptyTitle": "未找到资产",
-      "criticalityValue": "关键性：{{value}}"
+      "criticalityValue": "关键性：{{value}}",
+      "createRequest": "为此资产创建请求"
     },
     "inbox": {
       "updatedAt": "更新于 {{time}}",
@@ -635,10 +656,12 @@
       "allowedActions": "可用的恢复操作：{{actions}}",
       "actionNeeded": "需要处理",
       "recent": "最近更新",
-      "emptyTitle": "暂无通知"
+      "emptyTitle": "暂无通知",
+      "pushOff": "通知已关闭，别错过新的工作。",
+      "pushTurnOn": "开启"
     },
     "more": {
-      "noPendingDescription": "当前没有需要处理的设备操作。",
+      "noPendingDescription": "没有需要处理的事项",
       "syncNow": "立即同步",
       "facilityTitle": "当前设施",
       "facilityDescription": "切换设施会重新加载功能、工作内容和授权范围。",
@@ -648,13 +671,14 @@
       "accessibilityTitle": "辅助功能",
       "accessibilityDescription": "支持系统文字缩放、屏幕阅读器、切换控制、减少动态效果和高对比度。",
       "deviceRecoveryTitle": "离线恢复限制",
-      "deviceRecoveryDescription": "上次成功同步后保存的工作仅存在于此设备。如果设备在完全离线时丢失或无法使用，则无法恢复这些未同步的工作。",
+      "deviceRecoveryDescription": "未同步的工作仅保存在此设备上",
       "manageDevices": "管理受信任设备",
       "lowStorageTitle": "设备存储空间不足",
       "lowStorageDescription": "请先释放设备空间，再拍摄或同步更多证据。现有本地工作仍保存在此设备上；请勿删除应用数据。",
       "actionFailed": "无法完成此操作。本地数据未在无提示的情况下移除。",
       "deliveryTitle": "通知和实时连接",
       "securityRowSubtitle": "生物识别、通知和实时更新",
+      "securityRowTitle": "安全与通知",
       "deliveryDescription": "推送：{{push}} · 实时：{{realtime}}",
       "enablePush": "启用作业通知",
       "pushEnabled": "作业通知已启用",
@@ -679,11 +703,12 @@
         "enable": "启用生物识别解锁",
         "disable": "关闭生物识别解锁",
         "reEnable": "重新设置生物识别",
-        "actionFailed": "无法更改生物识别设置。本地数据仍受保护。"
+        "actionFailed": "无法更改生物识别设置。本地数据仍受保护。",
+        "unavailableReason": "此设备未设置 Face ID 或 Touch ID"
       },
       "sections": {
         "sync": "同步",
-        "facility": "船舶 / 设施",
+        "facility": "设施",
         "appearance": "外观和语言",
         "security": "安全和设备",
         "privacy": "隐私和账户删除"

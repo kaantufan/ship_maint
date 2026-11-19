@@ -43,14 +43,10 @@ jest.mock('@/runtime/context', () => ({
   isDevelopmentPreviewEnabled: () => false,
   useMobileRuntime: () => ({ runtime: mockRuntime, snapshot: mockSnapshot }),
 }));
-// TabBadgeSync reads these two projections; stub them so the badge counts are the only input.
+// TabBadgeSync reads the inbox projection; stub it so the badge counts are the only input.
 let mockInboxItems: { kind: string; state?: string; approvalStatus?: string | null }[] | undefined;
-let mockPendingApprovals: number | undefined;
 jest.mock('@/field/queries', () => ({
   useInbox: () => ({ query: { data: mockInboxItems ? { data: { items: mockInboxItems } } : undefined } }),
-  useOperationalProjection: () => ({
-    query: { data: mockPendingApprovals === undefined ? undefined : { pendingApprovals: mockPendingApprovals } },
-  }),
 }));
 jest.mock('@/components/SecureUnlockGate', () => ({
   SecureUnlockGate: ({ children }: { children?: import('react').ReactNode }) => children,
@@ -71,7 +67,8 @@ function renderTabs(role: string | null, workWrite = true) {
 describe('role-gated tabs', () => {
   test('keeps five route entries with the merged Work tab first', () => {
     const screens = renderTabs('TECHNICIAN');
-    expect(Object.keys(screens)).toEqual(['devices', '(home)', 'work', 'assets', 'inbox', 'more']);
+    // Device recovery lives under the Account stack, so it is no longer a tab entry of its own.
+    expect(Object.keys(screens)).toEqual(['(home)', 'work', 'assets', 'inbox', 'more']);
   });
 
   test.each(['MANAGER', 'ADMIN', 'SUPER_ADMIN'])('shows Approvals as a plain tab for %s', (role) => {
@@ -97,11 +94,16 @@ describe('role-gated tabs', () => {
 });
 
 describe('tab badges', () => {
-  beforeEach(() => { mockInboxItems = undefined; mockPendingApprovals = undefined; });
+  beforeEach(() => { mockInboxItems = undefined; });
 
-  test('Notifications counts sync items needing action and Approvals shows the admin pending count', () => {
-    mockInboxItems = [{ kind: 'SYNC_ATTENTION' }, { kind: 'SYNC_ATTENTION' }, { kind: 'WORK_ORDER' }];
-    mockPendingApprovals = 3;
+  test('Notifications counts sync items needing action and Approvals counts the list the admin sees', () => {
+    mockInboxItems = [
+      { kind: 'SYNC_ATTENTION' }, { kind: 'SYNC_ATTENTION' },
+      { kind: 'WORK_ORDER', state: 'COMPLETED', approvalStatus: 'PENDING' },
+      { kind: 'WORK_ORDER', state: 'COMPLETED', approvalStatus: 'PENDING' },
+      { kind: 'WORK_ORDER', state: 'COMPLETED', approvalStatus: 'PENDING' },
+      { kind: 'WORK_ORDER', state: 'COMPLETED', approvalStatus: 'APPROVED' },
+    ];
     const screens = renderTabs('ADMIN');
     expect(screens.inbox).toEqual(expect.objectContaining({ tabBarBadge: 2 }));
     expect(screens.inbox!.tabBarAccessibilityLabel).toMatch(/^Open Notifications tab, .*2.* items need attention$/);
@@ -119,7 +121,7 @@ describe('tab badges', () => {
     expect(screens.work).not.toHaveProperty('tabBarBadge');
   });
 
-  test('managers get the pending-approval count from the inbox; non-reviewers get none', () => {
+  test('every reviewer role counts the Approvals list from the inbox; non-reviewers get none', () => {
     mockInboxItems = [
       { kind: 'WORK_ORDER', state: 'COMPLETED', approvalStatus: 'PENDING' },
       { kind: 'WORK_ORDER', state: 'COMPLETED', approvalStatus: 'PENDING' },
@@ -129,8 +131,7 @@ describe('tab badges', () => {
       { kind: 'SYNC_ATTENTION' },
     ];
     expect(renderTabs('MANAGER').work).toEqual(expect.objectContaining({ tabBarBadge: 2 }));
-    // Admins keep the facility-wide projection only; no inbox fallback while it is absent.
-    expect(renderTabs('ADMIN').work).not.toHaveProperty('tabBarBadge');
+    expect(renderTabs('ADMIN').work).toEqual(expect.objectContaining({ tabBarBadge: 2 }));
     expect(renderTabs('MANAGER', false).work).not.toHaveProperty('tabBarBadge');
     expect(renderTabs('TECHNICIAN').work).not.toHaveProperty('tabBarBadge');
   });

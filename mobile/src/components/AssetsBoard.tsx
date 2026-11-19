@@ -8,11 +8,12 @@ import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 
 import { useAppTheme } from '@/design/theme';
+import { formatMeterHours } from '@/presentation/localizedFormatters';
 import { resolveCaptureFrame } from '@/design/responsive';
 import { useAssets, useAssetDetail } from '@/field/queries';
 import { criticalityTranslationKey } from '@/i18n/fieldLabels';
 import { useMobileRuntime } from '@/runtime/context';
-import { canReadAssets } from '@/runtime/fieldOperations';
+import { canCreateRequest, canReadAssets } from '@/runtime/fieldOperations';
 import { Button } from './Button';
 import { FieldRecordCard } from './FieldRecordCard';
 import { FieldProjectionState } from './FieldProjectionState';
@@ -32,8 +33,9 @@ function criticalityLabel(t: TFunction, value: unknown): string {
 }
 
 export function AssetDetail({ assetId }: { assetId: string }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { runtime, snapshot } = useMobileRuntime();
+  const router = useRouter();
   const detail = useAssetDetail(assetId);
   useScaffoldRefresh(() => refetchIfEnabled(detail.query));
   const authorized = canReadAssets(runtime.field.context());
@@ -55,8 +57,17 @@ export function AssetDetail({ assetId }: { assetId: string }) {
           <ListSection>
             <ListRow icon="layers-outline" testID="asset-system" title={t('field.assets.systemValue', { system: asset.system.name })} />
             <ListRow icon="pricetag-outline" testID="asset-part-number" title={t('field.assets.partNumberValue', { number: asset.partNumber ?? t('field.assets.notAvailable') })} />
-            {asset.runningHoursEnabled ? <ListRow icon="speedometer-outline" testID="asset-meter" title={t('field.assets.meterValue', { value: asset.currentRunningHours })} /> : null}
+            {asset.runningHoursEnabled ? <ListRow icon="speedometer-outline" testID="asset-meter" title={t('field.assets.meterValue', { value: formatMeterHours(t, asset.currentRunningHours, i18n.resolvedLanguage ?? i18n.language) })} /> : null}
           </ListSection>
+          {canCreateRequest(runtime.field.context()) ? (
+            <Button
+              label={t('field.assets.createRequest')}
+              onPress={() => router.push({ pathname: '/(tabs)/(home)/request/new', params: { assetId: asset.id, assetName: asset.name } })}
+              operational
+              testID="asset-create-request"
+              variant="primary"
+            />
+          ) : null}
         </View>
       ) : null}
     </FieldProjectionState>
@@ -135,6 +146,7 @@ export function AssetsBoard({ onOpen, selectedId = null }: { onOpen?: (assetId: 
           accessibilityLabel={t('field.assets.searchLabel')}
           maxLength={100}
           onChangeText={setInput}
+          onSubmitEditing={() => setSearch(input.trim())}
           placeholder={t('field.assets.searchPlaceholder')}
           placeholderTextColor={palette.mutedText}
           returnKeyType="search"

@@ -9,6 +9,7 @@ import { useAppTheme } from '@/design/theme';
 import { recordDevelopmentE2eSettingsDiagnostic } from '@/e2e/developmentE2e';
 import type { SettingsDiagnosticEvent } from '@/e2e/settingsDiagnostics';
 import { changeAppLocale, SUPPORTED_LOCALES, type SupportedLocale } from '@/i18n';
+import { ListRow, ListSection } from './ListSection';
 import { useUIStore, type MotionPreference, type ThemePreference } from '@/store/uiStore';
 
 function diagnostic(event: SettingsDiagnosticEvent): void {
@@ -25,6 +26,7 @@ export function AccountSettingsCard() {
   const setMotionPreference = useUIStore((state) => state.setMotionPreference);
   const [writeFailed, setWriteFailed] = useState(false);
   const [localeBusy, setLocaleBusy] = useState(false);
+  const [languageOpen, setLanguageOpen] = useState(false);
   const localeFlight = useRef(false);
 
   useEffect(() => { diagnostic('MOUNT'); }, []);
@@ -61,13 +63,25 @@ export function AccountSettingsCard() {
   return (
     <View style={styles.section} testID="account-settings-card">
       <Text accessibilityRole="header" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.sectionTitle, { color: palette.mutedText }]}>{t('field.more.sections.appearance')}</Text>
-      <SettingGroup label={t('accountDetails.settings.language')}>
-        <View accessibilityRole="radiogroup" style={[styles.grid, { backgroundColor: palette.surface, borderRadius: tokens.radius.card }]}>
-          {SUPPORTED_LOCALES.map((locale, index) => (
-            <RadioChoice columns={columns} disabled={localeBusy} divider={index >= columns} key={locale} label={t(`field.locales.${locale}`)} selected={i18n.language.startsWith(locale)} onPress={() => { diagnostic('LOCALE_PRESS'); return setLocale(locale); }} testID={`settings-locale-${locale}`} />
-          ))}
-        </View>
-      </SettingGroup>
+      {/* One row showing the current language; the eleven choices open only on demand. */}
+      <View style={styles.group}>
+        <ListSection>
+          <ListRow
+            icon="language-outline"
+            onPress={() => setLanguageOpen((open) => !open)}
+            testID="settings-language-row"
+            title={t('accountDetails.settings.language')}
+            value={t(`field.locales.${SUPPORTED_LOCALES.find((locale) => i18n.language.startsWith(locale)) ?? 'en'}`)}
+          />
+        </ListSection>
+        {languageOpen ? (
+          <View accessibilityRole="radiogroup" style={[styles.grid, { backgroundColor: palette.surface, borderRadius: tokens.radius.card }]}>
+            {SUPPORTED_LOCALES.map((locale, index) => (
+              <RadioChoice columns={columns} disabled={localeBusy} divider={index >= columns} key={locale} label={t(`field.locales.${locale}`)} selected={i18n.language.startsWith(locale)} onPress={() => { diagnostic('LOCALE_PRESS'); return setLocale(locale); }} testID={`settings-locale-${locale}`} />
+            ))}
+          </View>
+        ) : null}
+      </View>
       <SettingGroup label={t('accountDetails.settings.theme')}>
         <View accessibilityRole="radiogroup" style={[styles.grid, { backgroundColor: palette.surface, borderRadius: tokens.radius.card }]}>
           {(['system', 'light', 'dark'] as const).map((value, index) => (

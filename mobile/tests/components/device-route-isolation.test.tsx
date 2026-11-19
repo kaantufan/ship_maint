@@ -152,7 +152,7 @@ test('keeps operational routes behind facility selection with the same five-tab 
   }));
   expect(view.queryByTestId('device-recovery-panel')).toBeNull();
   fireEvent.press(view.getByTestId('facility-manage-devices'));
-  expect(mockPush).toHaveBeenCalledWith('/(tabs)/devices');
+  expect(mockPush).toHaveBeenCalledWith('/(tabs)/more/devices');
 });
 
 test('switches to a left material rail on tablets without a fixed height', () => {
@@ -203,5 +203,5 @@ test('keeps operational tabs closed but exposes device recovery when no facility
   // A reviewer or new owner with no facility must read why nothing opens, not only a device button.
   expect(view.getByTestId('facility-unavailable')).toHaveTextContent(/No active facility is assigned/);
   fireEvent.press(view.getByTestId('facility-manage-devices'));
-  expect(mockPush).toHaveBeenCalledWith('/(tabs)/devices');
+  expect(mockPush).toHaveBeenCalledWith('/(tabs)/more/devices');
 });

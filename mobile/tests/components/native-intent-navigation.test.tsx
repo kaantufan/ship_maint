@@ -5,7 +5,7 @@ import { act, fireEvent, renderRouter } from 'expo-router/testing-library';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 import TabLayout from '@/app/(tabs)/_layout';
-import DevicesRoute from '@/app/(tabs)/devices';
+import DevicesRoute from '@/app/(tabs)/more/devices';
 import '@/i18n';
 
 // Match the native effect branch before loading the actual router implementation.
@@ -105,8 +105,9 @@ test.each([[false, false], [true, false], [false, true]])('the actual tab layout
     ...tabRoutes,
     '(tabs)/assets': () => <Text>Assets</Text>,
     '(tabs)/inbox': () => <Text>Inbox</Text>,
-    '(tabs)/more': () => <Text testID="more">More</Text>,
-    '(tabs)/devices': DevicesRoute,
+    '(tabs)/more/_layout': () => <Stack screenOptions={{ animation: 'none' }} />,
+    '(tabs)/more/index': () => <Text testID="more">More</Text>,
+    '(tabs)/more/devices': DevicesRoute,
   });
   await act(async () => fireEvent.press(view.getByTestId('secure-unlock-action')));
   expect(view.getByTestId('home')).toBeOnTheScreen();
@@ -115,12 +116,13 @@ test.each([[false, false], [true, false], [false, true]])('the actual tab layout
   act(() => router.navigate('/(tabs)/more'));
   expect(view.getByTestId('more')).toBeOnTheScreen();
   if (deviceRoute) {
-    await act(async () => router.push('/(tabs)/devices'));
-    expect(view.getByTestId('device-recovery-back')).toBeOnTheScreen();
-    await act(async () => fireEvent.press(view.getByTestId('device-recovery-back')));
+    await act(async () => router.push('/(tabs)/more/devices'));
+    expect(view.getByTestId('device-recovery-sign-out')).toBeOnTheScreen();
+    expect(view.queryByTestId('device-recovery-back')).toBeNull();
+    await act(async () => router.back());
     expect(view.getByTestId('more')).toBeOnTheScreen();
-    await act(async () => router.push('/(tabs)/devices'));
-    expect(view.getByTestId('device-recovery-back')).toBeOnTheScreen();
+    await act(async () => router.push('/(tabs)/more/devices'));
+    expect(view.getByTestId('device-recovery-sign-out')).toBeOnTheScreen();
   }
   await act(async () => { appStateListener('background'); });
   expect(view.getByTestId('secure-unlock-action')).toBeOnTheScreen();

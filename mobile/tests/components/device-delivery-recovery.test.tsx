@@ -69,6 +69,13 @@ test.each([
   }
 });
 
+test('shows the platform in its own spelling, not the wire value', () => {
+  const view = render(<DeviceRecoveryPanel />);
+  const current = within(view.getByTestId(`device-${currentDevice.deviceId}`));
+  expect(current.getByText('Platform: iOS')).toBeOnTheScreen();
+  expect(current.queryByText(/IOS/)).toBeNull();
+});
+
 test('labels lastSeenAt as last verification and remotely revokes only after confirmation', async () => {
   const view = render(<DeviceRecoveryPanel />);
   const remote = within(view.getByTestId(`device-${remoteDevice.deviceId}`));

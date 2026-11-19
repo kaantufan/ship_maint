@@ -51,6 +51,11 @@ test('shows the brand header with the value line above the card', () => {
   expect(view.getByTestId('sign-in-organisation-note')).toHaveTextContent('Your organisation provides your account.');
 });
 
+test('tells people where the workspace code comes from, before they have to ask', () => {
+  const view = render(<MobileSignIn />);
+  expect(view.getByTestId('sign-in-workspace-help')).toHaveTextContent('Your administrator gives you the workspace code');
+});
+
 test('the three fields are 56pt rows of one white borderless group; the title stays available to screen readers', () => {
   const view = render(<MobileSignIn />);
   const ancestor = (node: { parent: unknown; props: { style?: unknown } } | null, key: string) => {

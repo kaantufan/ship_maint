@@ -94,18 +94,18 @@ const appBarContext = {
 };
 
 test.each([
-  [1, 160],
-  [2, '100%'],
-])('app bar gives the facility column %s x text a %s basis so the sync pill wraps beneath it', (fontScale, basis) => {
+  [1, 0, undefined, 1],
+  [2, '100%', 'wrap', undefined],
+])('app bar at %s x text: facility basis %s, flexWrap %s, facility name lines %s', (fontScale, basis, wrap, lines) => {
   withWindow({ width: 402, height: 874, fontScale }, () => {
     const view = render(<OperationalContext context={appBarContext} onSyncPress={() => undefined} roleName="Technician" />);
     // The (non-pressable) facility header sits directly in the facility column.
     let column = view.getByTestId('facility-context').parent;
     while (column && StyleSheet.flatten(column.props.style)?.flexBasis === undefined) column = column.parent;
     expect(StyleSheet.flatten(column!.props.style).flexBasis).toBe(basis);
-    expect(StyleSheet.flatten(view.getByTestId('operational-context').props.style).flexWrap).toBe('wrap');
-    // Titles wrap instead of truncating.
-    expect(view.getByText('MV Atlas Pioneer Long Facility Name')).not.toHaveProp('numberOfLines');
+    // At normal text the bar is one row in every sync state (the facility name gives way); large text wraps.
+    expect(StyleSheet.flatten(view.getByTestId('operational-context').props.style).flexWrap).toBe(wrap);
+    expect(view.getByText('MV Atlas Pioneer Long Facility Name').props.numberOfLines).toBe(lines);
     view.unmount();
   });
 });

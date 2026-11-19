@@ -55,7 +55,7 @@
     "showDetails": "Détails du compte et de la synchronisation",
     "hideDetails": "Masquer les détails",
     "details": "Détails",
-    "syncedAt": "Synchronisé {{time}}",
+    "syncedAt": "Dernière mise à jour {{time}}",
     "offlineWaiting": "Hors ligne · en attente d’envoi",
     "openSyncCenter": "Ouvrir l’état de synchronisation",
     "changeFacility": "Changer de site",
@@ -214,6 +214,7 @@
     "backToList": "Afficher les tâches attribuées",
     "due": "Échéance {{date}}",
     "overdue": "En retard depuis {{date}}",
+    "overdueDays": "En retard de {{duration}}",
     "progress": "{{done}} / {{total}}",
     "summary": {
       "today": "Aujourd’hui",
@@ -231,8 +232,10 @@
       "unlocking": "Déverrouillage",
       "revokedTitle": "Accès de l’appareil révoqué",
       "revokedBody": "Reconnectez-vous. Les données locales ne seront pas supprimées silencieusement.",
-      "keyUnavailableTitle": "Clé de preuve indisponible",
+      "keyUnavailableTitle": "Impossible d’ouvrir les travaux enregistrés",
       "keyUnavailableBody": "La preuve protégée nécessite récupération ou quarantaine.",
+      "onlineRequiredTitle": "Serveur injoignable",
+      "onlineRequiredBody": "Vos travaux enregistrés sont en sécurité sur cet appareil. Pour les ouvrir, une connexion est nécessaire pour le moment. Vérifiez votre connexion et réessayez.",
       "biometricInvalidatedTitle": "Le déverrouillage biométrique nécessite votre attention",
       "biometricInvalidatedBody": "Votre travail hors ligne reste protégé. Reconnectez-vous avec votre mot de passe pour rétablir l’accès ou reconfigurer la biométrie.",
       "biometricRetryTitle": "Le déverrouillage biométrique n’a pas abouti",
@@ -280,6 +283,8 @@
       "protected": "La preuve est chiffrée et enregistrée sur cet appareil.",
       "remove": "Retirer",
       "removeNamed": "Retirer {{name}}",
+      "removeConfirmTitle": "Supprimer cette preuve ?",
+      "removeConfirm": "Supprimer",
       "limitReached": "La limite de preuves est atteinte. L’élément supplémentaire a été supprimé en toute sécurité.",
       "updateFailed": "La liste des preuves n’a pas pu être mise à jour. Réessayez.",
       "signatureTitle": "Recueillir la signature",
@@ -305,7 +310,9 @@
       "pause": "Pause",
       "resume": "Reprendre",
       "review": "Vérifier la fin",
-      "submit": "Enregistrer sur cet appareil"
+      "submit": "Terminer et envoyer",
+      "submitOffline": "Enregistrer sur cet appareil",
+      "backToWork": "Retour à mon travail"
     },
     "review": {
       "title": "Vérifier et envoyer",
@@ -324,13 +331,17 @@
     },
     "meter": {
       "label": "Relevé du compteur",
+      "labelRequired": "Relevé du compteur (obligatoire)",
       "placeholder": "Saisir une valeur numérique",
       "previous": "Dernière valeur enregistrée : {{value}}",
       "hours": "{{value}} h",
-      "delta": "Écart depuis la dernière valeur : {{value}}"
+      "delta": "Écart depuis la dernière valeur : {{value}}",
+      "groupedInput": "N’utilisez pas de séparateur de milliers, p. ex. 1262,5",
+      "invalid": "Saisissez un nombre, p. ex. 1262,5"
     },
     "time": {
-      "capture": "Enregistrer l’heure actuelle"
+      "capture": "Enregistrer l’heure actuelle",
+      "captureHelp": "Le temps travaillé activement (hors pauses) est ajouté comme saisie de temps à ce travail."
     },
     "comment": {
       "label": "Commentaire sur le travail",
@@ -432,7 +443,7 @@
     "task": {
       "close": "Fermer",
       "closeHint": "Votre brouillon reste enregistré sur cet appareil",
-      "stepsCount": "Étapes : {{count}}"
+      "stepsCount": "{{count}} étapes"
     }
   },
   "fixtures": {
@@ -444,6 +455,7 @@
       "title": "Se connecter à Neryth",
       "description": "Utilisez votre espace de travail et vos identifiants. L’accès de l’appareil est vérifié avant le travail hors ligne.",
       "workspace": "Espace de travail",
+      "workspaceHelp": "Votre administrateur vous donne le code de l’espace de travail",
       "identifier": "E-mail ou nom d’utilisateur",
       "password": "Mot de passe",
       "working": "Connexion en cours",
@@ -473,7 +485,8 @@
       "title": "Autorisation à renouveler",
       "description": "Le travail est verrouillé après une modification d’accès à l’appareil, au site ou aux autorisations. Reconnectez-vous."
     },
-    "offlineCachedWork": "Hors ligne — affichage du travail autorisé conservé dans le coffre de cet appareil."
+    "offlineCachedWork": "Hors ligne — affichage du travail autorisé conservé dans le coffre de cet appareil.",
+    "checkConnection": "Vérifier la connexion"
   },
   "logoutRecovery": {
     "shellTitle": "Déconnexion sécurisée",
@@ -550,12 +563,15 @@
       "titlePlaceholder": "Que faut-il prendre en charge ?",
       "descriptionLabel": "Description",
       "descriptionPlaceholder": "Décrivez le problème et son emplacement",
+      "titleRequired": "Titre requis",
+      "descriptionRequired": "Description requise",
       "priorityLabel": "Priorité",
       "create": "Créer la demande",
       "creating": "Création de la demande",
       "createFailed": "La demande n’a pas été créée. Vérifiez la connexion et réessayez.",
       "created": "Demande créée et reçue par le serveur.",
-      "emptyTitle": "Aucune demande pour le moment"
+      "emptyTitle": "Aucune demande pour le moment",
+      "forAsset": "Pour l’équipement : {{asset}}"
     },
     "work": {
       "priorityValue": "Priorité : {{priority}}",
@@ -568,6 +584,8 @@
       "reviewCommentPlaceholder": "Obligatoire pour demander une correction",
       "approve": "Approuver la réalisation sur le terrain",
       "requestCorrection": "Demander une correction",
+      "approved": "Approuvée",
+      "correctionRequested": "Correction demandée",
       "approvalUnavailable": "Les commandes d’approbation et de correction ne sont pas disponibles dans cette version mobile. Utilisez l’espace de travail web ; aucune modification n’a été envoyée.",
       "commandFailed": "La commande de l’ordre de travail n’a pas été appliquée. Actualisez avant de réessayer.",
       "operationsTitle": "Opérations terrain",
@@ -595,6 +613,8 @@
       "correctionNoteRequired": "Rédigez une note pour demander une correction",
       "reviewOnlineRequired": "Une connexion est requise pour vérifier",
       "checklistSummary": "Contrôles : {{done}}/{{total}}",
+      "checkDone": "Fait",
+      "checkOpen": "Non fait",
       "commentsValue": "Commentaires : {{count}}",
       "facilityEmptyTitle": "Aucun ordre de travail",
       "reviewReceived": "Votre décision a été reçue par le serveur."
@@ -620,7 +640,8 @@
       "meterValue": "Compteur : {{value}}",
       "notAvailable": "Indisponible",
       "emptyTitle": "Aucun équipement trouvé",
-      "criticalityValue": "Criticité : {{value}}"
+      "criticalityValue": "Criticité : {{value}}",
+      "createRequest": "Créer une demande pour cet équipement"
     },
     "inbox": {
       "updatedAt": "Mis à jour {{time}}",
@@ -635,10 +656,12 @@
       "allowedActions": "Actions de récupération disponibles : {{actions}}",
       "actionNeeded": "Action requise",
       "recent": "Mis à jour récemment",
-      "emptyTitle": "Aucune notification pour le moment"
+      "emptyTitle": "Aucune notification pour le moment",
+      "pushOff": "Les notifications sont désactivées. Ne manquez aucun nouveau travail.",
+      "pushTurnOn": "Activer"
     },
     "more": {
-      "noPendingDescription": "Aucune opération active de l’appareil ne nécessite d’intervention.",
+      "noPendingDescription": "Rien ne nécessite d’intervention",
       "syncNow": "Synchroniser maintenant",
       "facilityTitle": "Site actif",
       "facilityDescription": "Changer de site recharge les capacités, le travail et le périmètre d’autorisation.",
@@ -648,13 +671,14 @@
       "accessibilityTitle": "Accessibilité",
       "accessibilityDescription": "La mise à l’échelle du texte système, les lecteurs d’écran, le contrôle par contacteur, la réduction des animations et le contraste élevé sont respectés.",
       "deviceRecoveryTitle": "Limites de récupération hors ligne",
-      "deviceRecoveryDescription": "Les travaux enregistrés après la dernière synchronisation réussie existent uniquement sur cet appareil. Si l’appareil est perdu ou devient inutilisable alors qu’il est totalement hors ligne, ces travaux non synchronisés ne peuvent pas être récupérés.",
+      "deviceRecoveryDescription": "Le travail non synchronisé reste uniquement sur cet appareil",
       "manageDevices": "Gérer les appareils de confiance",
       "lowStorageTitle": "Espace de stockage faible",
       "lowStorageDescription": "Libérez de l’espace avant de capturer ou synchroniser d’autres preuves. Le travail local existant reste sur cet appareil ; ne supprimez pas les données de l’application.",
       "actionFailed": "L’action n’a pas pu être effectuée. Aucune donnée locale n’a été supprimée silencieusement.",
       "deliveryTitle": "Notifications et temps réel",
       "securityRowSubtitle": "Biométrie, notifications et mises à jour en direct",
+      "securityRowTitle": "Sécurité et notifications",
       "deliveryDescription": "Push : {{push}} · Temps réel : {{realtime}}",
       "enablePush": "Activer les notifications opérationnelles",
       "pushEnabled": "Notifications opérationnelles activées",
@@ -679,11 +703,12 @@
         "enable": "Activer le déverrouillage biométrique",
         "disable": "Désactiver le déverrouillage biométrique",
         "reEnable": "Reconfigurer la biométrie",
-        "actionFailed": "Les réglages biométriques n’ont pas pu être modifiés. Vos données locales restent protégées."
+        "actionFailed": "Les réglages biométriques n’ont pas pu être modifiés. Vos données locales restent protégées.",
+        "unavailableReason": "Ni Face ID ni Touch ID ne sont configurés sur cet appareil"
       },
       "sections": {
         "sync": "Synchronisation",
-        "facility": "Navire / site",
+        "facility": "Site",
         "appearance": "Apparence et langue",
         "security": "Sécurité et appareils",
         "privacy": "Confidentialité et suppression du compte"

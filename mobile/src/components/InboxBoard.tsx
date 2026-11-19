@@ -5,9 +5,12 @@ import { useTranslation } from 'react-i18next';
 import type { MobileInboxItem } from '@neryth/shared/mobile';
 
 import { useInbox } from '@/field/queries';
-import { syncStateTranslationKey, workStatusTranslationKey } from '@/i18n/fieldLabels';
+import { priorityTone, syncStateTranslationKey, workStatusTone, workStatusTranslationKey } from '@/i18n/fieldLabels';
 import { useMobileRuntime } from '@/runtime/context';
 import { canReadInbox } from '@/runtime/fieldOperations';
+import { enableDirectPush } from '@/delivery';
+import { useDeliveryStore } from '@/store/deliveryStore';
+import { Button } from './Button';
 import { FieldProjectionState } from './FieldProjectionState';
 import { FieldStatePanel } from './FieldStatePanel';
 import { ListRow, ListSection } from './ListSection';
@@ -27,6 +30,7 @@ export function InboxBoard() {
   const router = useRouter();
   const { runtime, snapshot } = useMobileRuntime();
   const inbox = useInbox();
+  const push = useDeliveryStore((state) => state.push);
   useScaffoldRefresh(() => refetchIfEnabled(inbox.query));
   const canRead = canReadInbox(runtime.field.context());
   if (!canRead) return <FieldStatePanel state="permissionDenied" testID="inbox-denied" />;
@@ -39,7 +43,24 @@ export function InboxBoard() {
     const formatted = formatLocalizedDateTime(value, locale);
     return formatted === INVALID_LOCALIZED_VALUE ? t('context.neverSynced') : formatted;
   };
+  const canWrite = snapshot.accountAccess?.mode === 'FULL' && snapshot.writeAuthority === 'FULL';
+  // Push lives under Account > Security; this is where a missed notification hurts, so the way to turn it on is here too.
+  const pushBanner = push === 'disabled' || push === 'needsAction' ? (
+    <View style={[styles.banner, { backgroundColor: palette.infoBg, borderRadius: tokens.radius.card }]} testID="inbox-push-banner">
+      <Text accessibilityRole="alert" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.title, { color: palette.text }]}>{t('field.inbox.pushOff')}</Text>
+      <Button
+        disabled={!snapshot.online || !canWrite}
+        label={t('field.inbox.pushTurnOn')}
+        onError={() => undefined}
+        onPress={() => enableDirectPush(runtime, t('field.more.notificationChannel'))}
+        testID="inbox-enable-push"
+        variant="primary"
+      />
+    </View>
+  ) : null;
   return (
+    <View style={styles.stack}>
+    {pushBanner}
     <FieldProjectionState
       empty={items.length === 0}
       emptyTitle={t('field.inbox.emptyTitle')}
@@ -89,18 +110,26 @@ export function InboxBoard() {
                 subtitle={t('field.inbox.updatedAt', { time: presentInstant(item.updatedAt) })}
                 testID={`inbox-${item.recordId}`}
                 title={item.title}
-                trailing={<StatusLabel label={t(workStatusTranslationKey(item.state))} tone="neutral" />}
+                trailing={(
+                  <View style={styles.chips}>
+                    <StatusLabel label={t(`field.priority.${item.priority}`)} tone={priorityTone(item.priority)} />
+                    <StatusLabel label={t(workStatusTranslationKey(item.state))} tone={workStatusTone(item.state)} />
+                  </View>
+                )}
               />
             ))}
           </ListSection>
         ) : null}
       </View>
     </FieldProjectionState>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   attention: { gap: 8, padding: 16 },
+  banner: { gap: 12, padding: 16 },
+  chips: { alignItems: 'flex-end', gap: 4 },
   meta: { fontSize: 15, lineHeight: 22, textAlign: 'auto', writingDirection: 'auto' },
   stack: { gap: 16 },
   title: { fontSize: 17, fontWeight: '600', lineHeight: 22, textAlign: 'auto', writingDirection: 'auto' },

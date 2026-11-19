@@ -6,6 +6,7 @@ import { FieldProjectionState } from '@/components/FieldProjectionState';
 import { FieldStatePanel } from '@/components/FieldStatePanel';
 import { EnterTransition, MotionContext, MotionPressable, PRESS_OPACITY, PRESS_SCALE } from '@/components/motion';
 import { useScaffoldRefresh } from '@/components/ScaffoldRefresh';
+import { ConnectivityRecheckContext } from '@/runtime/connectivity';
 import { SuccessNotice } from '@/components/SuccessNotice';
 import '@/i18n';
 
@@ -46,6 +47,26 @@ test('pull-to-refresh runs the refetch the list on screen registered, and shows 
   expect(refetch).toHaveBeenCalledTimes(1);
   expect(control().props.refreshing).toBe(true);
   await act(async () => finish());
+  expect(control().props.refreshing).toBe(false);
+});
+
+test('a pull re-reads connectivity, and the spinner lasts for the probe as well as the list refetch', async () => {
+  let finishProbe!: () => void;
+  const recheck = jest.fn(() => new Promise<void>((resolve) => { finishProbe = resolve; }));
+  function List() {
+    useScaffoldRefresh(async () => undefined);
+    return <Text>rows</Text>;
+  }
+  render(
+    <ConnectivityRecheckContext.Provider value={recheck}>
+      <AppScaffold subtitleKey="app.name" titleKey="app.name"><List /></AppScaffold>
+    </ConnectivityRecheckContext.Provider>,
+  );
+  const control = () => screen.UNSAFE_getByType(RefreshControl);
+  await act(async () => { control().props.onRefresh(); });
+  expect(recheck).toHaveBeenCalledTimes(1);
+  expect(control().props.refreshing).toBe(true);
+  await act(async () => finishProbe());
   expect(control().props.refreshing).toBe(false);
 });
 

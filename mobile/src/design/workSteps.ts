@@ -1,8 +1,8 @@
-import { validateCompletionDraft, type WorkExecutionDraft } from '@/features/work-execution';
+import { isValidMeterInput, validateCompletionDraft, type WorkExecutionDraft } from '@/features/work-execution';
 
 // Presentation gates mirror editable detail fields; submission still uses the domain validator.
 export function workDetailsComplete(draft: WorkExecutionDraft): boolean {
-  return (!draft.meter || (/^\d+(?:[.,]\d{1,3})?$/.test(draft.meter.value)
+  return (!draft.meter || (isValidMeterInput(draft.meter.value)
     && Number.isFinite(Number(draft.meter.value.replace(',', '.')))))
     && draft.comment.trim().length <= 10_000
     && draft.inventoryConsumptions.length <= 50

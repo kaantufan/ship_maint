@@ -166,10 +166,20 @@ export function workDraftEvidenceItems(
   return draft.evidence ? [draft.evidence] : [];
 }
 
+// Meters are shown without a thousands separator, so a value typed with one ("1.262" for 1262) would silently be
+// read as 1.262 h. Refuse that shape; plain decimals ("1262.5", "1262,5", "0.125") stay valid.
+export function isGroupedMeterInput(value: string): boolean {
+  return /^[1-9]\d{0,2}(?:[.,]\d{3})+(?:[.,]\d+)?$/.test(value);
+}
+
+export function isValidMeterInput(value: string): boolean {
+  return /^\d+(?:[.,]\d{1,3})?$/.test(value) && !isGroupedMeterInput(value);
+}
+
 export function validateCompletionDraft(draft: WorkExecutionDraft): void {
   if (!draft.checklist.every((item) => item.answer !== null)) throw new Error('CHECKLIST_INCOMPLETE');
   if (draft.meter) {
-    if (!/^\d+(?:[.,]\d{1,3})?$/.test(draft.meter.value)) throw new Error('MEASUREMENT_INVALID');
+    if (!isValidMeterInput(draft.meter.value)) throw new Error('MEASUREMENT_INVALID');
     const value = Number(draft.meter.value.replace(',', '.'));
     if (!Number.isFinite(value) || value < 0) throw new Error('MEASUREMENT_INVALID');
   }

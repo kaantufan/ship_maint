@@ -50,10 +50,10 @@ test('assigned cards show offline priority and due chips only when the snapshot 
   const view = render(<AssignedWorkList onSelect={jest.fn()} selectedWorkLocalId={null} workItems={items} />);
   const card = (index: number) => within(view.getByTestId(`assigned-work-item-${items[index]!.workOrderId}`));
   expect(card(0).getByText('Critical')).toBeOnTheScreen();
-  expect(card(0).getByText(/^Overdue since /)).toBeOnTheScreen();
+  expect(card(0).getByText(/ days overdue$/)).toBeOnTheScreen();
   expect(card(1).getByText('Low')).toBeOnTheScreen();
   expect(card(1).getByText(/^Due /)).toBeOnTheScreen();
-  expect(card(2).queryByText(/^(Due|Overdue since) /)).toBeNull();
+  expect(card(2).queryByText(/^Due | overdue$/)).toBeNull();
   expect(card(2).queryByText('Low')).toBeNull();
 });
 

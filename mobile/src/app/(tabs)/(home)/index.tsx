@@ -71,15 +71,6 @@ export default function MyWorkRoute() {
         facilityName: t('workExecution.preview.facility'), identityName: t('workExecution.preview.identity'),
         connection: 'offline', lastSuccessfulSync: null, saveState: 'pending',
       } : appBar.operationalContext}
-      appBarTrailing={!developmentPreview && canCreateRequest(context) ? (
-        <Button
-          icon="add"
-          iconOnly
-          label={t('field.work.newRequest')}
-          onPress={() => router.push('/(tabs)/(home)/request/new')}
-          testID="work-new-request"
-        />
-      ) : null}
       presentation={taskMode ? 'task' : fixedPanes || (workOpen && active === 'assigned') ? 'tabFixed' : 'tab'}
       showHeading={false}
       titleKey="screens.myWorkTitle"
@@ -87,7 +78,15 @@ export default function MyWorkRoute() {
     >
       {/* Requesters' board (inside ProductionMyWork) registers its own refresh; this would override it. */}
       {!developmentPreview && !requester && active === 'assigned' ? <AssignedPullRefresh /> : null}
-      {!developmentPreview && !taskMode && !workOpen ? <WorkHomeHeader /> : null}
+      {!developmentPreview && !taskMode && !workOpen ? <WorkHomeHeader action={canCreateRequest(context) ? (
+        <Button
+          icon="add"
+          iconOnly
+          label={t('field.work.newRequest')}
+          onPress={() => router.push('/(tabs)/(home)/request/new')}
+          testID="work-new-request"
+        />
+      ) : null} /> : null}
       {segmented && !taskMode && !workOpen ? <SegmentedControl<WorkSegment> onChange={setSegment} segments={segments} testID="work-segments" value={active} /> : null}
       {/* Always mounted: unmounting would drop the runner's in-flight edits and evidence lock. */}
       <View style={[segmented && active !== 'assigned' && styles.hidden, (taskMode || workOpen) && styles.fill]}>

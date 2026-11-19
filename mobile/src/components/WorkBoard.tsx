@@ -9,8 +9,8 @@ import { useTranslation } from 'react-i18next';
 import type { MobileInboxItem } from '@neryth/shared/mobile';
 import { MobileApiError } from '@/api/client';
 import { useAppTheme } from '@/design/theme';
-import { formatLocalizedDateTime, formatLocalizedNumber, INVALID_LOCALIZED_VALUE } from '@/presentation/localizedFormatters';
-import { workStatusTranslationKey } from '@/i18n/fieldLabels';
+import { formatLocalizedDateTime, formatMeterHours, INVALID_LOCALIZED_VALUE } from '@/presentation/localizedFormatters';
+import { priorityTone, workStatusTone, workStatusTranslationKey } from '@/i18n/fieldLabels';
 import {
   canMutateWork,
   canReviewWork,
@@ -190,8 +190,16 @@ export function WorkOrderDetail({ workOrderId, mode = 'work' }: { workOrderId: s
         <ListSection testID="work-review-summary">
           {[
             ...(work.checklistItems.length > 0 ? [<ListRow icon="checkmark-done-outline" key="checks" testID="work-review-checks" title={t('field.work.checklistSummary', { done: work.checklistItems.filter((item) => item.isCompleted).length, total: work.checklistItems.length })} />] : []),
-            ...(work.asset?.meterReading != null ? [<ListRow icon="speedometer-outline" key="meter" testID="work-review-meter" title={t('workExecution.meter.label')} value={formatLocalizedNumber(work.asset.meterReading, locale)} />] : []),
+            // The payload carries a done/not-done flag per item, not the technician's answer text.
+            ...[...work.checklistItems].sort((a, b) => a.sortOrder - b.sortOrder).map((item) => (
+              <ListRow icon={item.isCompleted ? 'checkmark-circle-outline' : 'ellipse-outline'} key={`check-${item.id}`} testID={`work-review-check-${item.id}`} title={item.description} value={t(item.isCompleted ? 'field.work.checkDone' : 'field.work.checkOpen')} />
+            )),
+            ...(work.asset?.meterReading != null ? [<ListRow icon="speedometer-outline" key="meter" testID="work-review-meter" title={t('workExecution.meter.label')} value={formatMeterHours(t, work.asset.meterReading, locale)} />] : []),
             <ListRow icon="chatbubble-outline" key="comments" testID="work-review-comments" title={t('field.work.commentsValue', { count: work.comments.length })} />,
+            ...work.comments.map((comment) => {
+              const when = comment.createdAt ? formatLocalizedDateTime(comment.createdAt, locale) : INVALID_LOCALIZED_VALUE;
+              return <ListRow key={`comment-${comment.id}`} subtitle={[comment.authorName, when === INVALID_LOCALIZED_VALUE ? null : when].filter(Boolean).join(' · ') || null} testID={`work-review-comment-${comment.id}`} title={comment.content} />;
+            }),
           ]}
         </ListSection>
         {reviewAllowed && !visibleReviewReceipt ? (
@@ -215,7 +223,7 @@ export function WorkOrderDetail({ workOrderId, mode = 'work' }: { workOrderId: s
           <View style={styles.review} testID="work-review-receipt">
             <SuccessNotice message={t('field.work.reviewReceived')} />
             <Text style={[styles.meta, { color: palette.success }]}>
-              {t(visibleReviewReceipt.command === 'APPROVE' ? 'field.work.approve' : 'field.work.requestCorrection')}
+              {t(visibleReviewReceipt.command === 'APPROVE' ? 'field.work.approved' : 'field.work.correctionRequested')}
             </Text>
             <Text style={[styles.meta, { color: palette.mutedText }]}>
               {t('workExecution.sync.receiptAt', { time: formatLocalizedDateTime(visibleReviewReceipt.reviewedAt, locale) })}
@@ -225,9 +233,6 @@ export function WorkOrderDetail({ workOrderId, mode = 'work' }: { workOrderId: s
         {command.isError || reviewError ? <Text accessibilityRole="alert" style={[styles.meta, { color: palette.critical }]}>{t('field.work.commandFailed')}</Text> : null}
         {mutateAllowed && work.waitReasonCode ? (
           <Button operational variant="tertiary" label={t('field.work.resume')} busy={busy} onPress={() => command.mutate({ command: 'RESUME', expectedVersion: work.version })} testID="work-resume" />
-        ) : null}
-        {mutateAllowed && !work.waitReasonCode ? (
-          <Button operational variant="tertiary" label={t('field.work.defer')} busy={busy} onPress={() => command.mutate({ command: 'DEFER', expectedVersion: work.version, reasonCode: 'WAITING_OTHER' })} testID="work-defer" />
         ) : null}
       </PinnedFrame>
     );
@@ -245,7 +250,7 @@ export function WorkOrderDetail({ workOrderId, mode = 'work' }: { workOrderId: s
       {mutateAllowed && work.waitReasonCode ? (
         <Button operational label={t('field.work.resume')} busy={busy} onPress={() => command.mutate({ command: 'RESUME', expectedVersion: work.version })} testID="work-resume" />
       ) : null}
-      {mutateAllowed && !work.waitReasonCode ? (
+      {mutateAllowed && !work.waitReasonCode && (work.status === 'OPEN' || work.status === 'IN_PROGRESS') ? (
         <Button operational label={t('field.work.defer')} busy={busy} onPress={() => command.mutate({ command: 'DEFER', expectedVersion: work.version, reasonCode: 'WAITING_OTHER' })} testID="work-defer" />
       ) : null}
       {reviewAllowed && !visibleReviewReceipt ? (
@@ -273,7 +278,7 @@ export function WorkOrderDetail({ workOrderId, mode = 'work' }: { workOrderId: s
         <View style={styles.review} testID="work-review-receipt">
           <SuccessNotice message={t('field.work.reviewReceived')} />
           <Text style={[styles.meta, { color: palette.success }]}>
-            {t(visibleReviewReceipt.command === 'APPROVE' ? 'field.work.approve' : 'field.work.requestCorrection')}
+            {t(visibleReviewReceipt.command === 'APPROVE' ? 'field.work.approved' : 'field.work.correctionRequested')}
           </Text>
           <Text style={[styles.meta, { color: palette.mutedText }]}>
             {t('workExecution.sync.receiptAt', {
@@ -351,7 +356,7 @@ export function FacilityWorkList({ onOpen, selectedId = null }: { onOpen(recordI
     <View style={styles.stack}>
       {['ADMIN', 'SUPER_ADMIN'].includes(role ?? '') && operational.query.data ? (
         <FieldRecordCard detail={t('field.work.operationalSummary', {
-          approvals: t('field.work.approvalsCount', { count: operational.query.data.pendingApprovals }),
+          approvals: t('field.work.approvalsCount', { count: approvalQueueItems(inbox.query.data?.data?.items ?? []).length }),
           sync: t('field.work.syncAttentionCount', { count: operational.query.data.syncAttention }),
           stock: operational.query.data.outOfStockItems,
         })} testID="operational-projection" title={t('field.work.operationsTitle')} />
@@ -366,7 +371,11 @@ export function FacilityWorkList({ onOpen, selectedId = null }: { onOpen(recordI
         state={inbox.query.data?.state}
         testID="facility-work"
       >
-        {records.map((item) => item.kind === 'WORK_ORDER' ? <FieldRecordCard actionLabel={t('actions.open')} key={item.recordId} onPress={() => onOpen(item.recordId)} selected={item.recordId === selectedId} status={t(workStatusTranslationKey(item.state))} testID={`facility-work-${item.recordId}`} title={item.title} /> : null)}
+        {records.map((item) => item.kind === 'WORK_ORDER' ? (
+          <FieldRecordCard actionLabel={t('actions.open')} key={item.recordId} onPress={() => onOpen(item.recordId)} selected={item.recordId === selectedId} status={t(workStatusTranslationKey(item.state))} statusTone={workStatusTone(item.state)} testID={`facility-work-${item.recordId}`} title={item.title}>
+            <StatusLabel label={t(`field.priority.${item.priority}`)} tone={priorityTone(item.priority)} />
+          </FieldRecordCard>
+        ) : null)}
       </FieldProjectionState>
     </View>
   );

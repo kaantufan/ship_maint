@@ -120,7 +120,7 @@ export default function TabLayout() {
           <Text accessibilityLiveRegion="polite" accessibilityRole="summary" style={[styles.unavailable, { color: palette.text }]} testID="facility-unavailable">
             {t('facilitySelection.unavailable')}
           </Text>
-          <FacilityDeviceRecoveryEntry onPress={() => router.push('/(tabs)/devices')} />
+          <FacilityDeviceRecoveryEntry onPress={() => router.push('/(tabs)/more/devices')} />
         </AppScaffold>
       ) : (
         <View style={styles.tabBoundary} testID={`tab-layout-${responsiveLayout}`}>
@@ -146,7 +146,6 @@ export default function TabLayout() {
                 tabBarStyle,
               }}
             >
-              <Tabs.Screen name="devices" options={{ href: null, tabBarStyle: { display: 'none' } }} />
               {tabRoutes.map((route) => (
                 <Tabs.Screen
                   key={route.id}
@@ -177,7 +176,7 @@ export default function TabLayout() {
             </Tabs>
           </FacilitySelectionGate>
           {facilitySelectionRequired ? (
-            <FacilityDeviceRecoveryEntry onPress={() => router.push('/(tabs)/devices')} />
+            <FacilityDeviceRecoveryEntry onPress={() => router.push('/(tabs)/more/devices')} />
           ) : null}
         </View>
       )}
