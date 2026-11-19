@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import i18next from 'i18next';
 import en from '../i18n/locales/en.json';
 import tr from '../i18n/locales/tr.json';
-import { apiErrorCode, apiErrorMessage, apiErrorReason, localizeApiErrorMessage } from './apiError';
+import { aiFailureKey, apiErrorCode, apiErrorMessage, apiErrorReason, localizeApiErrorMessage } from './apiError';
 
 describe('apiError helpers', () => {
     it('extracts canonical and legacy error codes in priority order', () => {
@@ -79,5 +79,29 @@ describe('localizeApiErrorMessage', () => {
         await i18next.changeLanguage('en');
         expect(localizeApiErrorMessage('SOME_UNMAPPED_CODE', 'Quantity exceeds stock')).toBe('Quantity exceeds stock');
         expect(localizeApiErrorMessage('TURNSTILE_FAILED', 'raw')).toBe(en.errors.TURNSTILE_FAILED);
+    });
+
+    it.each(['FACILITY_LIMIT_REACHED', 'USER_LIMIT_REACHED', 'SUBSCRIPTION_AI_LIMIT_REACHED', 'AI_BURST_LIMIT', 'AI_DAILY_LIMIT'])(
+        'gives plan-limit code %s its own Turkish and English message (no generic fallback, no "upgrade")',
+        async (code) => {
+            await i18next.changeLanguage('tr');
+            const turkish = localizeApiErrorMessage(code, 'English backend text');
+            expect(turkish).toBe((tr.errors as Record<string, string>)[code]);
+            expect(turkish).not.toBe(tr.errors.generic);
+
+            await i18next.changeLanguage('en');
+            expect(localizeApiErrorMessage(code, 'x')).toBe((en.errors as Record<string, string>)[code]);
+            expect((en.errors as Record<string, string>)[code]).not.toMatch(/upgrade/i);
+        },
+    );
+});
+
+describe('aiFailureKey', () => {
+    it('maps the AI quota and rate-limit codes and falls back to the caller key otherwise', () => {
+        expect(aiFailureKey('SUBSCRIPTION_AI_LIMIT_REACHED', 'chat.error')).toBe('errors.SUBSCRIPTION_AI_LIMIT_REACHED');
+        expect(aiFailureKey('AI_BURST_LIMIT', 'chat.error')).toBe('errors.AI_BURST_LIMIT');
+        expect(aiFailureKey('AI_DAILY_LIMIT', 'chat.error')).toBe('errors.AI_DAILY_LIMIT');
+        expect(aiFailureKey('RATE_LIMITED', 'chat.error')).toBe('chat.error');
+        expect(aiFailureKey(undefined, 'chat.error')).toBe('chat.error');
     });
 });

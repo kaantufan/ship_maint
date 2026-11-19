@@ -171,7 +171,8 @@
     "disable": "Désactiver",
     "enable": "Activer",
     "hide": "Masquer",
-    "show": "Afficher"
+    "show": "Afficher",
+    "downloadPopupBlocked": "Votre navigateur a bloqué la fenêtre de téléchargement. Autorisez les fenêtres contextuelles pour ce site, puis réessayez."
   },
   "nav": {
     "dashboard": "Tableau de bord",
@@ -338,7 +339,7 @@
     "liveConnection": "Connexion en direct",
     "quickActions": {
       "newFacility": "Nouveau {{facility}}",
-      "newMaintenance": "Nouvelle maintenance",
+      "newMaintenance": "Nouvel enregistrement de maintenance",
       "newPersonnel": "Nouveau personnel",
       "newWO": "Nouvel ordre de travail"
     },
@@ -376,7 +377,7 @@
     "expiringCerts": "Certificats expirants",
     "fleetReadiness": "Disponibilité de la flotte",
     "gridUptime": "Disponibilité du réseau",
-    "healthScore": "Score de santé",
+    "healthScore": "Équipements dans les délais",
     "networkUptime": "Disponibilité du réseau",
     "noEventsThisWeek": "Aucune intervention prévue cette semaine",
     "oeeScore": "TRS",
@@ -405,7 +406,9 @@
     "oeeAvailability": "Disponibilité",
     "oeePerformance": "Performance",
     "oeeQuality": "Qualité",
-    "procurementApprovalHint": "Examinez les demandes de matériel et d’achat qui vous sont attribuées."
+    "procurementApprovalHint": "Examinez les demandes de matériel et d’achat qui vous sont attribuées.",
+    "activityByPerson": "{{name}} – maintenance de {{part}}",
+    "activityMaintenance": "Maintenance de {{part}}"
   },
   "workOrders": {
     "title": "Ordres de travail",
@@ -522,10 +525,10 @@
     "deletedToast": "Ordre de travail supprimé",
     "deleteFailedToast": "Impossible de supprimer l'ordre de travail",
     "notFound": "Ordre de travail introuvable",
-    "start": "Démarrer",
-    "continue": "Continuer",
+    "start": "Libérer",
+    "continue": "Commencer le travail",
     "complete": "Terminer",
-    "cancelAction": "Annuler",
+    "cancelAction": "Annuler l’ordre de travail",
     "requiredFieldsHint": "Le titre et le site sont obligatoires.",
     "addChecklistStep": "Ajouter une étape",
     "deleteChecklistStep": "Supprimer l'étape : {{step}}",
@@ -570,7 +573,8 @@
     "timeHistory": "Historique des entrées de temps",
     "confirmDeleteTimeEntry": "Supprimer cette entrée de temps ?",
     "confirmDeleteTimeEntryTitle": "Supprimer l'entrée de temps ?",
-    "totalTime": "Temps total"
+    "totalTime": "Temps total",
+    "checklistStepRemoved": "Étape supprimée"
   },
   "maintenance": {
     "title": "Registres de maintenance",
@@ -795,7 +799,8 @@
     "deleteItemTitle": "Supprimer l'article : {{name}}",
     "partNumberLabel": "Numéro de {{part}}",
     "mappingNoGuess": "Choisissez uniquement le site vérifié dans les documents sources. Neryth ne le devinera jamais.",
-    "mappingReason": "Motif de vérification"
+    "mappingReason": "Motif de vérification",
+    "emptyNoItems": "Aucun stock pour l’instant : ajoutez votre premier article pour commencer le suivi."
   },
   "domain": {
     "maintainedComponent": "Composant entretenu",
@@ -840,7 +845,7 @@
     "created": "Utilisateur du locataire créé",
     "staleVersion": "Ce compte a changé. Les données les plus récentes ont été chargées.",
     "mutationFailed": "Échec de la mise à jour des accès",
-    "userLimitReached": "La limite d’utilisateurs actifs de votre forfait est atteinte. Désactivez un compte inutilisé ou passez à un forfait supérieur.",
+    "userLimitReached": "La limite d’utilisateurs actifs de votre forfait est atteinte. Désactivez un compte inutilisé ou contactez le support Neryth.",
     "approve": "Approuver",
     "restore": "Restaurer",
     "resetPassword": "Réinitialiser le mot de passe",
@@ -1020,15 +1025,19 @@
     "resetPasswordFailed": "Impossible de réinitialiser le mot de passe",
     "approveFailed": "Échec de l'approbation",
     "capacity": {
-      "title": "Places du personnel",
-      "used": "{{used}} places utilisées sur {{limit}}",
+      "title": "Utilisateurs actifs",
+      "used": "{{used}} utilisateurs actifs sur {{limit}}",
       "available": "{{count}} place disponible",
       "available_other": "{{count}} places disponibles",
       "full": "Aucune place disponible",
       "description": "Seuls les comptes actifs occupent une place. Les comptes en attente et inactifs ne comptent pas.",
       "loadFailed": "La capacité du personnel n’a pas pu être chargée.",
       "managePlan": "Gérer l’offre"
-    }
+    },
+    "allFacilities": "Toutes les installations",
+    "statusPending": "En attente d’approbation",
+    "statusRejected": "Refusé",
+    "statusInactive": "Inactif"
   },
   "settings": {
     "title": "Parametres",
@@ -1046,8 +1055,10 @@
       "editType": "Modifier le type",
       "deleteMessage": "Êtes-vous sûr de vouloir supprimer ce type ?",
       "title": "Types d'installation",
-      "count": "{{count}} type(s) de {{facility}} défini(s)",
-      "hint": "Définissez des catégories de {{facility}} telles que Navire, Atelier, {{facilityUpper}}. Ces types sont proposés comme options lors de la création d'un nouveau {{facility}}."
+      "count": "{{count}} type de {{facility}} défini",
+      "hint": "Définissez des catégories de {{facility}} telles que Navire, Atelier, {{facilityUpper}}. Ces types sont proposés comme options lors de la création d'un nouveau {{facility}}.",
+      "empty": "Aucun type pour l’instant. Ajoutez des types comme Navire ou Atelier.",
+      "count_other": "{{count}} types de {{facility}} définis"
     },
     "ranks": {
       "namePlaceholder": "Chef mécanicien",
@@ -1106,14 +1117,15 @@
       "permissionsHint": "Cochez les cases pour accorder des autorisations à ce grade",
       "permissionsLabel": "Autorisations",
       "level": "Niveau",
-      "count": "{{count}} grade(s) défini(s)",
+      "count": "{{count}} grade défini",
       "new": "Nouveau grade",
       "levelHint": "Nombre faible = autorité élevée",
       "deleteMessage": "Êtes-vous sûr de vouloir supprimer ce grade ?",
       "newRank": "Nouveau grade",
       "title": "Grades",
       "hint": "Définissez les grades du personnel et les niveaux d'autorité. Sélectionnez les autorisations en cochant les cases pour chaque grade. Les grades de niveau supérieur héritent des autorisations des niveaux inférieurs.",
-      "noPermissions": "Aucune autorisation"
+      "noPermissions": "Aucune autorisation",
+      "count_other": "{{count}} grades définis"
     },
     "maintenanceTypes": {
       "namePlaceholder": "Maintenance périodique",
@@ -1126,7 +1138,8 @@
       "title": "Types de maintenance",
       "hint": "Définissez des catégories de maintenance telles que Maintenance périodique, Dépannage, Révision. Ces types peuvent être sélectionnés lors de la création d'un enregistrement de maintenance.",
       "editType": "Modifier le type de maintenance",
-      "count": "{{count}} type(s) de maintenance défini(s)"
+      "count": "{{count}} type de maintenance défini",
+      "count_other": "{{count}} types de maintenance définis"
     },
     "terminology": "Terminologie",
     "approvalAuthority": "Autorite d'approbation",
@@ -1265,7 +1278,16 @@
     "NOT_AUTHENTICATED": "Votre session a expiré. Veuillez vous reconnecter.",
     "INVENTORY_VERSION_CONFLICT": "Cet enregistrement a été modifié par quelqu'un d'autre. Actualisez et réessayez.",
     "FACILITY_FORBIDDEN": "Vous n'avez pas accès à ce site.",
-    "PROCUREMENT_VERSION_CONFLICT": "Cet enregistrement a été modifié par quelqu'un d'autre. Actualisez et réessayez."
+    "PROCUREMENT_VERSION_CONFLICT": "Cet enregistrement a été modifié par quelqu'un d'autre. Actualisez et réessayez.",
+    "SUBSCRIPTION_AI_LIMIT_REACHED": "La limite d’assistances IA des 30 derniers jours est atteinte. Contactez le support Neryth pour l’augmenter.",
+    "AI_BURST_LIMIT": "Trop de questions en peu de temps. Patientez une minute, puis réessayez.",
+    "AI_DAILY_LIMIT": "La limite quotidienne de questions à l’IA est atteinte. Réessayez demain.",
+    "FACILITY_LIMIT_REACHED": "La limite d’installations de votre forfait est atteinte. Contactez le support Neryth pour en ajouter.",
+    "USER_LIMIT_REACHED": "La limite d’utilisateurs de votre forfait est atteinte. Désactivez un utilisateur ou contactez le support Neryth.",
+    "SUBSCRIPTION_LIMIT_REACHED": "La limite de votre forfait est atteinte. Contactez le support Neryth pour l’augmenter.",
+    "SUBSCRIPTION_STORAGE_LIMIT_REACHED": "La limite de stockage de votre forfait est atteinte. Supprimez des fichiers ou contactez le support Neryth.",
+    "SUBSCRIPTION_INACTIVE": "Votre abonnement n’est pas actif. Contactez le support Neryth.",
+    "FEATURE_NOT_AVAILABLE": "Cette fonctionnalité n’est pas incluse dans votre forfait. Contactez le support Neryth."
   },
   "chat": {
     "helpAssistant": "Assistant d'aide",
@@ -1300,7 +1322,10 @@
     "closeChatAria": "Fermer le chat",
     "openChatAria": "Ouvrir le chat",
     "confidenceTooltip": "Confiance : {{percent}} %",
-    "minimizeAria": "Réduire"
+    "minimizeAria": "Réduire",
+    "emptyHelp": "Posez-moi toutes vos questions sur l’utilisation du système.",
+    "emptyManual": "Posez-moi toutes vos questions sur les manuels d’équipement.",
+    "emptyMaintenance": "Posez-moi toutes vos questions sur les tâches de maintenance."
   },
   "report": {
     "title": "Rapports",
@@ -1587,7 +1612,8 @@
     "addTeamMembersDesc": "Vous pouvez ajouter des techniciens, des managers et des observateurs depuis le menu Personnel. Chaque utilisateur peut être affecté à des installations spécifiques.",
     "everythingReady": "Tout est prêt !",
     "readyDesc": "Votre système est configuré. Accédez au tableau de bord ou chargez des données de démonstration pour explorer.",
-    "loadDemoDesc": "Chargez des exemples d'installations, d'équipements, d'enregistrements de maintenance et d'ordres de travail."
+    "loadDemoDesc": "Chargez des exemples d'installations, d'équipements, d'enregistrements de maintenance et d'ordres de travail.",
+    "tourLabel": "Visite"
   },
   "photos": {
     "supportedFormats": "JPEG, PNG, WebP jusqu'à 10 Mo",
@@ -1833,7 +1859,7 @@
     "title": "Manuels",
     "emptyHint": "Commencez par téléverser",
     "areYouSure": "Êtes-vous sûr de vouloir supprimer ce manuel ?",
-    "fileTypes": "PDF, DOC, DOCX, TXT (Max 50 Mo)",
+    "fileTypes": "PDF, TXT, MD — 10 Mo max. Les fichiers DOC/DOCX sont conservés mais l’assistant IA ne peut pas y effectuer de recherche.",
     "deleteFailed": "Échec de la suppression",
     "selectFile": "Veuillez sélectionner un fichier",
     "uploadFailed": "Échec du téléversement",
@@ -1891,7 +1917,13 @@
       "TRAINING": "Formation",
       "OTHER": "Autre",
       "GENERAL": "Général"
-    }
+    },
+    "uploadTitle": "Téléverser un manuel",
+    "deleteTitle": "Supprimer le manuel",
+    "fileTooLarge": "Ce fichier dépasse 10 Mo. Choisissez un fichier plus petit.",
+    "downloadBlocked": "Le téléchargement est bloqué tant que l’analyse de sécurité n’est pas réussie.",
+    "allCategories": "Toutes les catégories",
+    "aiNeedsFacility": "Sans installation, le manuel est enregistré mais l’assistant IA ne peut pas y effectuer de recherche."
   },
   "facilitySetup": {
     "defaultTemplates": "Modèles par défaut",
@@ -3578,9 +3610,9 @@
     "users": "Utilisateurs actifs",
     "facilities": "Installations",
     "storage": "Stockage protégé",
-    "aiAssists": "Assistances IA ce mois-ci",
-    "aiAllowance": "{{perUser}} par utilisateur × {{users}} utilisateurs = {{total}} ce mois-ci",
-    "aiAllowanceCapped": "{{perUser}} par utilisateur × {{users}} utilisateurs, plafonné à {{cap}} = {{total}} ce mois-ci",
+    "aiAssists": "Assistances IA (30 derniers jours)",
+    "aiAllowance": "{{perUser}} par utilisateur × {{users}} utilisateur = {{total}} par période de 30 jours",
+    "aiAllowanceCapped": "{{perUser}} par utilisateur × {{users}} utilisateur, plafonné à {{cap}} = {{total}} par période de 30 jours",
     "needMore": "Besoin d’autres limites ?",
     "contactOnly": "Les abonnements payants ne sont pas encore actifs. Cet espace sera ouvert dès que la préparation opérationnelle sera terminée.",
     "contactUpgrade": "Voir les offres",
@@ -3612,8 +3644,8 @@
       "priceAnnual": "€{{price}}/mois avec engagement annuel",
       "priceMonthly": "€{{price}} au mois",
       "customQuote": "Devis personnalisé",
-      "userLimit": "Jusqu’à {{count}} utilisateurs actifs",
-      "facilityLimit": "Jusqu’à {{count}} installations actives",
+      "userLimit": "Jusqu’à {{count}} utilisateur actif",
+      "facilityLimit": "Jusqu’à {{count}} installation active",
       "storageLimit": "{{count}} MiB de stockage protégé",
       "contractUsers": "Capacité utilisateurs fixée dans la commande",
       "contractFacilities": "Capacité installations fixée dans la commande",
@@ -3625,7 +3657,9 @@
       "cancelDescription": "Envoyez une demande de résiliation à l’assistance. Avant toute modification, nous vérifions l’autorité du compte, la date de fin et l’accès restant.",
       "cancelPending": "La résiliation à la fin de la période actuelle est déjà programmée.",
       "requestCancellation": "Demander la résiliation",
-      "supportEmailNote": "Votre application de messagerie devrait ouvrir un message pré-adressé. Sinon, écrivez à {{email}}."
+      "supportEmailNote": "Votre application de messagerie devrait ouvrir un message pré-adressé. Sinon, écrivez à {{email}}.",
+      "userLimit_other": "Jusqu’à {{count}} utilisateurs actifs",
+      "facilityLimit_other": "Jusqu’à {{count}} installations actives"
     },
     "state": {
       "PENDING_EMAIL_VERIFICATION": "Vérification de l’e-mail en attente",
@@ -3645,7 +3679,11 @@
     "noTimeLimit": "Sans limite de durée",
     "freeMoreSeats": "L’offre gratuite comprend un nombre fixe d’utilisateurs et d’installations. Pour en obtenir davantage, contactez le support Neryth ; un administrateur peut faire passer votre espace de travail à une offre supérieure.",
     "freeMoreSeatsSubject": "Plus d’utilisateurs ou d’installations sur mon offre gratuite",
-    "freeContact": "Contacter le support"
+    "freeContact": "Contacter le support",
+    "moreCapacitySubject": "Plus d’utilisateurs ou d’installations sur mon forfait",
+    "aiAllowance_other": "{{perUser}} par utilisateur × {{users}} utilisateurs = {{total}} par période de 30 jours",
+    "aiAllowanceCapped_other": "{{perUser}} par utilisateur × {{users}} utilisateurs, plafonné à {{cap}} = {{total}} par période de 30 jours",
+    "contactSupport": "Contacter le support"
   },
   "shiftHandover": {
     "eyebrow": "Opérations",

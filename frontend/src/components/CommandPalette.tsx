@@ -20,6 +20,7 @@ import {
     canUseSearchRecord,
     type CapabilityMap,
 } from '../config/capabilityRegistry';
+import { lowerCase } from '../lib/format';
 
 // v7.4 A24: CommandItem + buildPaletteCommands moved to lib/paletteCommands
 // (own module so test mocks of CommandPalette don't break ShortcutHelpModal).
@@ -120,10 +121,10 @@ export default function CommandPalette({ capabilities }: { capabilities?: Capabi
     const filtered = useMemo(() => {
         if (!search.trim()) return commands;
 
-        const query = search.toLowerCase();
+        const query = lowerCase(search);
         return commands.filter((cmd) => {
-            const labelMatch = cmd.label.toLowerCase().includes(query);
-            const keywordMatch = cmd.keywords.some((kw) => kw.toLowerCase().includes(query));
+            const labelMatch = lowerCase(cmd.label).includes(query);
+            const keywordMatch = cmd.keywords.some((kw) => lowerCase(kw).includes(query));
             return labelMatch || keywordMatch;
         });
     }, [commands, search]);

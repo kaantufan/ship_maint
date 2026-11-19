@@ -77,7 +77,8 @@ describe('Subscription page', () => {
         expect(screen.getByText('5 / 10')).toBeInTheDocument();
         expect(screen.getByText('subscription.aiAllowance|10|1|10')).toBeInTheDocument();
         expect(screen.getByText('subscription.lastActivity')).toBeInTheDocument();
-        expect(screen.getByRole('link', { name: 'subscription.manageAction' })).toHaveAttribute('href', '/settings/subscription/unavailable');
+        expect(screen.getByRole('link', { name: 'subscription.contactSupport' }).getAttribute('href'))
+            .toMatch(/^mailto:.+\?subject=subscription\.moreCapacitySubject$/);
         expect(document.body.textContent).not.toMatch(/checkout|card charged|payment successful/i);
     });
 

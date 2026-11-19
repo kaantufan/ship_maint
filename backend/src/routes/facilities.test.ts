@@ -456,6 +456,20 @@ describe('Facilities Routes', () => {
             );
         });
 
+        it('selects the live part count per system so the client can total parts', async () => {
+            mockPrisma.facility.findMany.mockResolvedValue([buildFacility()]);
+
+            await handler(createMockReq({ user: createMockUser(), params: {}, query: {} }), createMockRes());
+
+            expect(mockPrisma.facility.findMany.mock.calls[0][0].include.systems).toEqual({
+                select: {
+                    id: true,
+                    name: true,
+                    _count: { select: { parts: { where: { deletedAt: null } } } },
+                },
+            });
+        });
+
         it('filters facilities by assignment for personnel users', async () => {
             const personnel = createMockPersonnel();
             mockPrisma.facility.findMany.mockResolvedValue([buildFacility()]);

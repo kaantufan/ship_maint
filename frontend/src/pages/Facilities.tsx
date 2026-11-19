@@ -34,6 +34,7 @@ import { useForm } from 'react-hook-form';
 import { cn } from '../lib/utils';
 import SectorBadge from "../components/SectorBadge";
 import { useCreateQueryModal } from '../hooks/useCreateQueryModal';
+import { lowerCase } from '../lib/format';
 
 // ==========================================
 // FACILITY CATEGORIES - Predefined List (8-10 categories)
@@ -225,9 +226,9 @@ export default function Facilities() {
                 <div>
                     <div className="flex items-center gap-2">
                         <h1 className="page-title">{t.facilities}</h1>
-                        <HintButton hint={i18t('facilities.hint', `Manage all your company's {{facility}}/vessel records here. {{systems}} and {{parts}} are defined under each {{facility}}.`, { facility: t.facility.toLowerCase(), systems: t.systems, parts: t.parts })} />
+                        <HintButton hint={i18t('facilities.hint', `Manage all your company's {{facility}}/vessel records here. {{systems}} and {{parts}} are defined under each {{facility}}.`, { facility: lowerCase(t.facility), systems: t.systems, parts: t.parts })} />
                     </div>
-                    <p className="page-subtitle">{i18t('facilities.registeredCount', '{{count}} {{facility}} registered', { count: facilities.length, facility: t.facility.toLowerCase() })}</p>
+                    <p className="page-subtitle">{i18t('facilities.registeredCount', '{{count}} {{facility}} registered', { count: facilities.length, facility: lowerCase(t.facility) })}</p>
                 </div>
                 {canManage && (
                     <motion.button whileTap={{ y: 1 }} className="btn-primary" onClick={() => openModal()}>
@@ -243,8 +244,8 @@ export default function Facilities() {
                     <div className="p-4 rounded-lg bg-n-panel-alt mb-4">
                         <Building2 size={32} className="text-n-muted" />
                     </div>
-                    <p className="text-base font-semibold text-n-text">{i18t('facilities.noFacilities', 'No {{facility}} added yet', { facility: t.facility.toLowerCase() })}</p>
-                    <p className="text-sm text-n-muted mt-1 mb-6">{i18t('facilities.startAdding', 'Start by adding a new {{facility}}', { facility: t.facility.toLowerCase() })}</p>
+                    <p className="text-base font-semibold text-n-text">{i18t('facilities.noFacilities', 'No {{facility}} added yet', { facility: lowerCase(t.facility) })}</p>
+                    <p className="text-sm text-n-muted mt-1 mb-6">{i18t('facilities.startAdding', 'Start by adding a new {{facility}}', { facility: lowerCase(t.facility) })}</p>
                     {canManage && (
                         <button className="btn-primary" onClick={() => openModal()}>
                             <Plus size={16} className="mr-2" />
@@ -330,7 +331,7 @@ export default function Facilities() {
                                         </div>
                                         <div className="rounded-lg px-3 py-2" style={{ background: 'rgb(var(--n-panel-alt))' }}>
                                             <p className="text-[10px] text-n-muted uppercase tracking-wider font-semibold">{t.parts}</p>
-                                            <p className="text-lg font-bold text-n-text tabular-nums mt-0.5">{facility._count?.parts || 0}</p>
+                                            <p className="text-lg font-bold text-n-text tabular-nums mt-0.5">{facility.systems?.reduce((sum: number, system: any) => sum + (system._count?.parts ?? 0), 0) ?? facility._count?.parts ?? 0}</p>
                                         </div>
                                     </div>
 
@@ -467,7 +468,7 @@ export default function Facilities() {
                 onClose={closeDeleteDialog}
                 onConfirm={() => deleteId && deleteMutation.mutate(deleteId)}
                 title={i18t('facilities.deleteTitle', 'Delete {{facility}}', { facility: t.facility })}
-                message={i18t('facilities.deleteMessage', 'Are you sure you want to delete this {{facility}}? All {{systems}} and {{parts}} will also be deleted.', { facility: t.facility.toLowerCase(), systems: t.systems.toLowerCase(), parts: t.parts.toLowerCase() })}
+                message={i18t('facilities.deleteMessage', 'Are you sure you want to delete this {{facility}}? All {{systems}} and {{parts}} will also be deleted.', { facility: lowerCase(t.facility), systems: lowerCase(t.systems), parts: lowerCase(t.parts) })}
                 confirmText={i18t('common.delete', 'Delete')}
                 isDestructive
             />

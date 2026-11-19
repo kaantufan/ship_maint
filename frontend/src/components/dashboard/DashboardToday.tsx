@@ -20,6 +20,15 @@ export interface TodayMaintenanceItem {
   criticality?: string | null;
 }
 
+export interface TodayWorkOrderItem {
+  id: string;
+  workOrderNumber?: string;
+  title: string;
+  facility?: string;
+  priority?: string | null;
+  daysOverdue?: number | null;
+}
+
 export interface TodayActionItem {
   id: string;
   description: string;
@@ -29,6 +38,9 @@ export interface TodayActionItem {
 
 interface DashboardTodayProps {
   overdue: TodayMaintenanceItem[];
+  /** Overdue work orders (most overdue first) and their full count. */
+  overdueWorkOrders?: TodayWorkOrderItem[];
+  overdueWorkOrderTotal?: number;
   actionItems: TodayActionItem[];
   upcoming: TodayMaintenanceItem[];
   showActionQueue: boolean;
@@ -59,17 +71,35 @@ function EmptyState({ kind }: { kind: 'critical' | 'actions' | 'upcoming' }) {
 
 export default function DashboardToday({
   overdue,
+  overdueWorkOrders = [],
+  overdueWorkOrderTotal,
   actionItems,
   upcoming,
   showActionQueue,
 }: DashboardTodayProps) {
   const { t } = useTranslation();
-  const prioritizedOverdue = [...overdue]
-    .sort((a, b) => {
-      const severity = (criticalityRank[a.criticality ?? ''] ?? 4)
-        - (criticalityRank[b.criticality ?? ''] ?? 4);
-      return severity || (b.daysOverdue ?? 0) - (a.daysOverdue ?? 0);
-    })
+  // Overdue parts and overdue work orders share one "needs attention" list.
+  const criticalItems = [
+    ...overdue.map((item) => ({
+      key: `part-${item.id}`,
+      to: '/maintenance',
+      title: item.name ?? item.title ?? '',
+      subtitle: [item.facility, item.system].filter(Boolean).join(' · '),
+      rank: criticalityRank[item.criticality ?? ''] ?? 4,
+      daysOverdue: item.daysOverdue ?? null,
+    })),
+    ...overdueWorkOrders.map((wo) => ({
+      key: `wo-${wo.id}`,
+      to: `/work-orders/${wo.id}`,
+      title: wo.title,
+      subtitle: [wo.workOrderNumber, wo.facility].filter(Boolean).join(' · '),
+      rank: criticalityRank[wo.priority ?? ''] ?? 4,
+      daysOverdue: wo.daysOverdue ?? null,
+    })),
+  ];
+  const criticalTotal = overdue.length + (overdueWorkOrderTotal ?? overdueWorkOrders.length);
+  const prioritizedOverdue = criticalItems
+    .sort((a, b) => (a.rank - b.rank) || (b.daysOverdue ?? 0) - (a.daysOverdue ?? 0))
     .slice(0, 3);
   const prioritizedActions = [...actionItems]
     .sort((a, b) => (a.status === 'PENDING' ? 0 : 1) - (b.status === 'PENDING' ? 0 : 1))
@@ -91,20 +121,20 @@ export default function DashboardToday({
           <CardHeader
             title={t('dashboard.criticalAttention')}
             icon={<AlertTriangle size={17} className="text-n-crit" />}
-            action={prioritizedOverdue.length > 0 ? <Badge variant="danger">{overdue.length}</Badge> : undefined}
+            action={prioritizedOverdue.length > 0 ? <Badge variant="danger">{criticalTotal}</Badge> : undefined}
           />
           <CardContent>
             {prioritizedOverdue.length === 0 ? <EmptyState kind="critical" /> : (
               <ul className="space-y-2">
                 {prioritizedOverdue.map((item) => (
-                  <li key={item.id}>
+                  <li key={item.key}>
                     <Link
-                      to="/maintenance"
+                      to={item.to}
                       className="flex min-h-[52px] items-center justify-between gap-3 rounded-lg border border-n-crit/15 bg-n-crit/5 px-3 py-2 transition-colors hover:bg-n-crit/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-n-accent"
                     >
                       <span className="min-w-0">
-                        <span className="block truncate text-sm font-medium text-n-text">{item.name ?? item.title}</span>
-                        <span className="block truncate text-xs text-n-muted">{[item.facility, item.system].filter(Boolean).join(' · ')}</span>
+                        <span className="block truncate text-sm font-medium text-n-text">{item.title}</span>
+                        <span className="block truncate text-xs text-n-muted">{item.subtitle}</span>
                       </span>
                       {item.daysOverdue != null && <DaysBadge days={-item.daysOverdue} />}
                     </Link>
@@ -128,7 +158,7 @@ export default function DashboardToday({
                   {prioritizedActions.map((item) => (
                     <li key={item.id}>
                       <Link
-                        to="/maintenance"
+                        to={`/maintenance?record=${encodeURIComponent(item.id)}`}
                         className="flex min-h-[52px] items-center justify-between gap-3 rounded-lg border border-n-border bg-n-bg px-3 py-2 transition-colors hover:bg-n-panel-alt focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-n-accent"
                       >
                         <span className="min-w-0">

@@ -51,3 +51,11 @@ export function localizeApiErrorMessage(code: unknown, message: string): string 
     }
     return message;
 }
+
+/** AI quota / rate-limit codes with a dedicated `errors.<CODE>` message. */
+const AI_FAILURE_CODES = new Set(['SUBSCRIPTION_AI_LIMIT_REACHED', 'AI_BURST_LIMIT', 'AI_DAILY_LIMIT']);
+
+/** i18n key for a failed AI call: the quota/limit text when the API sent one of those codes, else `fallbackKey`. */
+export function aiFailureKey(code: unknown, fallbackKey: string): string {
+    return typeof code === 'string' && AI_FAILURE_CODES.has(code) ? `errors.${code}` : fallbackKey;
+}

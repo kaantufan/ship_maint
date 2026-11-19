@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { formatDate as formatSharedDate } from '../../lib/format';
 import { useTranslation } from 'react-i18next';
 import { cn } from '../../lib/utils';
 import { CaretLeft as ChevronLeft, CaretRight as ChevronRight } from '@phosphor-icons/react';
@@ -224,14 +225,7 @@ export const DateInput = React.forwardRef<HTMLInputElement, DateInputProps>(
             };
         }, [isOpen]);
 
-        const formatDate = (date: Date | null) => {
-            if (!date) return '';
-            return date.toLocaleDateString('en-US', {
-                year: 'numeric',
-                month: 'short',
-                day: 'numeric',
-            });
-        };
+        const formatDate = (date: Date | null) => (date ? formatSharedDate(date) : '');
 
         return (
             <div ref={containerRef} className="relative">

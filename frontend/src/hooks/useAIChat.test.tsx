@@ -15,6 +15,7 @@ import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act, waitFor, cleanup } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import '../i18n';
 import { useAIChat } from './useAIChat';
 import { useAuthStore } from '../store/authStore';
 import { useFacilityStore } from '../store/facilityStore';
@@ -485,5 +486,89 @@ describe('useAIChat — session boundary', () => {
         unmount();
 
         expect(aborted).toHaveBeenCalledTimes(1);
+    });
+
+    it('maps an HTTP quota error from the stream to the quota message instead of "connection lost"', async () => {
+        Object.defineProperty(navigator, 'onLine', { configurable: true, value: true });
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+            ok: false,
+            status: 403,
+            json: async () => ({ error: { code: 'SUBSCRIPTION_AI_LIMIT_REACHED', message: 'AI limit reached' } }),
+        }));
+        const { result } = renderHook(() => useAIChat('HELP'), { wrapper: createWrapper() });
+
+        await act(async () => { await result.current.sendMessage('How do I add a part?'); });
+
+        const answer = result.current.messages.find((m) => m.role === 'assistant');
+        expect(answer?.content).toContain('AI assist limit reached for the last 30 days');
+        expect(answer?.content).not.toMatch(/connection lost/i);
+        expect(answer?.isStreaming).toBe(false);
+    });
+
+    it('maps the per-minute burst limit (HTTP 429) and falls back to the generic error otherwise', async () => {
+        Object.defineProperty(navigator, 'onLine', { configurable: true, value: true });
+        const fetchMock = vi.fn()
+            .mockResolvedValueOnce({ ok: false, status: 429, json: async () => ({ error: { code: 'AI_BURST_LIMIT', message: 'x' } }) })
+            .mockResolvedValueOnce({ ok: false, status: 502, json: async () => { throw new Error('not json'); } });
+        vi.stubGlobal('fetch', fetchMock);
+        const { result } = renderHook(() => useAIChat('HELP'), { wrapper: createWrapper() });
+
+        await act(async () => { await result.current.sendMessage('one'); });
+        await act(async () => { await result.current.sendMessage('two'); });
+
+        const answers = result.current.messages.filter((m) => m.role === 'assistant').map((m) => m.content);
+        expect(answers[0]).toContain('Too many questions at once');
+        expect(answers[1]).toContain('An error occurred. Please try again.');
+    });
+
+    it('maps coded errors from the non-streaming path too', async () => {
+        mockAiChat.mockRejectedValueOnce({ response: { data: { errorCode: 'AI_DAILY_LIMIT' } } });
+        const { result } = renderHook(() => useAIChat('HELP', { streaming: false }), { wrapper: createWrapper() });
+
+        await act(async () => { await result.current.sendMessage('q'); });
+
+        expect(result.current.messages.find((m) => m.role === 'assistant')?.content)
+            .toContain("today's AI question limit");
+    });
+
+    it('keeps a separate history and conversation per assistant type', async () => {
+        mockAiChat
+            .mockResolvedValueOnce({ data: { answer: 'help answer', sources: [], confidence: 0.9, conversationId: 'conv-help' } })
+            .mockResolvedValueOnce({ data: { answer: 'manual answer', sources: [], confidence: 0.9, conversationId: 'conv-manual' } });
+        const { result, rerender } = renderHook(
+            ({ type }: { type: 'HELP' | 'MANUAL' | 'MAINTENANCE' }) => useAIChat(type, { streaming: false }),
+            { wrapper: createWrapper(), initialProps: { type: 'HELP' as 'HELP' | 'MANUAL' | 'MAINTENANCE' } },
+        );
+
+        await act(async () => { await result.current.sendMessage('help question'); });
+        expect(result.current.messages.map((m) => m.content)).toEqual(['help question', 'help answer']);
+
+        rerender({ type: 'MANUAL' });
+        expect(result.current.messages).toEqual([]);
+        expect(result.current.conversationId).toBeNull();
+
+        await act(async () => { await result.current.sendMessage('manual question'); });
+        expect(result.current.messages.map((m) => m.content)).toEqual(['manual question', 'manual answer']);
+        expect(mockAiChat).toHaveBeenLastCalledWith(expect.objectContaining({ chatbotType: 'MANUAL', conversationId: undefined }));
+
+        rerender({ type: 'HELP' });
+        expect(result.current.messages.map((m) => m.content)).toEqual(['help question', 'help answer']);
+        expect(result.current.conversationId).toBe('conv-help');
+    });
+
+    it('clearing one assistant leaves the other histories alone', async () => {
+        const { result, rerender } = renderHook(
+            ({ type }: { type: 'HELP' | 'MANUAL' | 'MAINTENANCE' }) => useAIChat(type, { streaming: false }),
+            { wrapper: createWrapper(), initialProps: { type: 'HELP' as 'HELP' | 'MANUAL' | 'MAINTENANCE' } },
+        );
+        await act(async () => { await result.current.sendMessage('help question'); });
+        rerender({ type: 'MANUAL' });
+        await act(async () => { await result.current.sendMessage('manual question'); });
+
+        act(() => result.current.clearChat());
+        expect(result.current.messages).toEqual([]);
+
+        rerender({ type: 'HELP' });
+        expect(result.current.messages.length).toBe(2);
     });
 });

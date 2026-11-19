@@ -6,6 +6,7 @@ import { queryKeys } from '../services/queryKeys';
 import { Printer, QrCode, X, CheckSquare, Square, Buildings, Gear as Cog, Wrench } from '@phosphor-icons/react';
 import toast from 'react-hot-toast';
 import { buildQrSheetPrintDocument } from '../lib/qrPrintDocument';
+import { formatDate } from '../lib/format';
 
 interface QRPrintSheetProps {
     facilityId?: string;
@@ -94,7 +95,7 @@ export default function QRPrintSheet({ facilityId: propFacilityId, onClose }: QR
                 facilityName: labelsData?.facility?.name,
                 labels: printLabels,
                 dataUrls,
-                dateText: new Date().toLocaleDateString('en-US'),
+                dateText: formatDate(new Date()),
             }));
             printWindow.document.close();
         } catch {

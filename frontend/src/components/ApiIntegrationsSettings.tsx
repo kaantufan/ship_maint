@@ -26,6 +26,7 @@ import {
 import toast from 'react-hot-toast';
 import Modal from './Modal';
 import ConfirmDialog from './ConfirmDialog';
+import { formatDate } from '../lib/format';
 
 // ─── Available permissions ────────────────────────────────────────
 const PERMISSION_GROUPS = [
@@ -267,7 +268,7 @@ function ApiKeysSection() {
                                     )}
                                     <span className="text-xs text-n-muted">
                                         {key.lastUsedAt
-                                            ? t('settings.api.lastUsed', { date: new Date(key.lastUsedAt).toLocaleDateString('en-US') })
+                                            ? t('settings.api.lastUsed', { date: formatDate(key.lastUsedAt) })
                                             : t('settings.api.neverUsed')}
                                     </span>
                                     {key.isActive && (

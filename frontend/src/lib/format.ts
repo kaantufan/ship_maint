@@ -1,4 +1,6 @@
-import i18n from '../i18n';
+import { format } from 'date-fns';
+import i18n from 'i18next';
+import { getDateLocale } from './dateLocale';
 
 /**
  * format (V7.6) — locale-aware number/currency/file-size formatting.
@@ -7,6 +9,11 @@ import i18n from '../i18n';
  */
 function activeLocale(): string {
     return i18n.language || 'en';
+}
+
+/** Case-fold for search/compare in the UI language (Turkish "I"/"İ" differ from the default fold). */
+export function lowerCase(value: string): string {
+    return value.toLocaleLowerCase(activeLocale());
 }
 
 export function formatNumber(value: number, options?: Intl.NumberFormatOptions): string {
@@ -29,13 +36,22 @@ export function formatPercent(value: number, fractionDigits: number = 0): string
     }).format(value / 100);
 }
 
-export function formatDateTime(value: string | Date): string {
+function toValidDate(value: string | Date | null | undefined): Date | null {
+    if (value === null || value === undefined || value === '') return null;
     const date = value instanceof Date ? value : new Date(value);
-    if (!Number.isFinite(date.getTime())) return '—';
-    return new Intl.DateTimeFormat(activeLocale(), {
-        dateStyle: 'medium',
-        timeStyle: 'short',
-    }).format(date);
+    return Number.isFinite(date.getTime()) ? date : null;
+}
+
+/** The one UI date format: "19 Nov 2026" (month name localized; never an ambiguous MM/DD). */
+export function formatDate(value: string | Date | null | undefined): string {
+    const date = toValidDate(value);
+    return date ? format(date, 'dd MMM yyyy', { locale: getDateLocale() }) : '—';
+}
+
+/** Date plus 24-hour time: "19 Nov 2026, 19:44". */
+export function formatDateTime(value: string | Date | null | undefined): string {
+    const date = toValidDate(value);
+    return date ? format(date, 'dd MMM yyyy, HH:mm', { locale: getDateLocale() }) : '—';
 }
 
 const FILE_SIZE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB'];

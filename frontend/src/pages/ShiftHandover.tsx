@@ -84,7 +84,7 @@ export default function ShiftHandover() {
         <main className="mx-auto w-full max-w-5xl space-y-6 p-4 sm:p-6" aria-labelledby="shift-handover-title">
             <header className="space-y-2">
                 <p className="text-sm font-medium text-muted-foreground">{t('shiftHandover.eyebrow')}</p>
-                <h1 id="shift-handover-title" className="text-2xl font-semibold tracking-tight">
+                <h1 id="shift-handover-title" className="page-title">
                     {t('shiftHandover.title')}
                 </h1>
                 <p className="text-sm text-muted-foreground">{t('shiftHandover.description')}</p>

@@ -31,6 +31,7 @@ import Modal from '../components/Modal';
 import { cn } from '../lib/utils';
 import type { CheckStatus } from '../services/api/compliance';
 import type { ManualDocument } from '../services/api/documents';
+import { lowerCase } from '../lib/format';
 
 interface ComplianceNode {
   id: string;
@@ -144,9 +145,9 @@ export default function ComplianceDetail() {
   const filteredChecks = useMemo(() => {
     return allChecks.filter(check => {
       const matchesSearch = !searchQuery ||
-        check.requirement.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        check.sectionTitle.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        check.sectionNo.toLowerCase().includes(searchQuery.toLowerCase());
+        lowerCase(check.requirement).includes(lowerCase(searchQuery)) ||
+        lowerCase(check.sectionTitle).includes(lowerCase(searchQuery)) ||
+        lowerCase(check.sectionNo).includes(lowerCase(searchQuery));
       const matchesStatus = statusFilter === 'all' || check.status === statusFilter;
       return matchesSearch && matchesStatus;
     });
@@ -358,15 +359,15 @@ function SectionNode({ node, level, expandedSections, onToggle, onCheckClick, se
   // Filter checks based on search and status
   const visibleChecks = node.checks?.filter(check => {
     const matchesSearch = !searchQuery ||
-      check.requirement.toLowerCase().includes(searchQuery.toLowerCase());
+      lowerCase(check.requirement).includes(lowerCase(searchQuery));
     const matchesStatus = statusFilter === 'all' || check.status === statusFilter;
     return matchesSearch && matchesStatus;
   }) || [];
 
   // Check if any children match
   const hasMatchingChildren = hasChildren && node.children.some(child => {
-    const childMatches = child.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      child.checks?.some(c => c.requirement.toLowerCase().includes(searchQuery.toLowerCase()));
+    const childMatches = lowerCase(child.title).includes(lowerCase(searchQuery)) ||
+      child.checks?.some(c => lowerCase(c.requirement).includes(lowerCase(searchQuery)));
     return childMatches;
   });
 

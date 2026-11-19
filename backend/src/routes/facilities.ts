@@ -93,7 +93,8 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
                     select: { id: true, name: true }
                 },
                 systems: {
-                    select: { id: true, name: true }
+                    // Parts hang off systems, so the card's part total is the sum of these per-system counts.
+                    select: { id: true, name: true, _count: { select: { parts: { where: { deletedAt: null } } } } }
                 },
                 _count: {
                     select: {

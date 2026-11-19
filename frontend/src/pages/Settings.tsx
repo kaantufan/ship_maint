@@ -35,6 +35,7 @@ import BrandingSettings from '../components/BrandingSettings';
 import ApiIntegrationsSettings from '../components/ApiIntegrationsSettings';
 import LanguageSelector from '../components/LanguageSelector';
 import DemoDataSettings from '../components/DemoDataSettings';
+import { formatDate, formatDateTime, lowerCase } from '../lib/format';
 
 type ActiveTab = 'facilityTypes' | 'ranks' | 'maintenanceTypes' | 'terminology' | 'branding' | 'apiIntegrations' | 'language' | 'feedback' | 'demoData';
 
@@ -109,7 +110,7 @@ export default function SettingsPage() {
 
             {/* Desktop tabs */}
             <div
-                className="hidden md:flex gap-1 bg-n-panel-alt rounded-[var(--n-radius-card)] p-1 border border-n-border"
+                className="hidden md:flex gap-1 overflow-x-auto whitespace-nowrap bg-n-panel-alt rounded-[var(--n-radius-card)] p-1 border border-n-border"
                 role="tablist"
                 onKeyDown={(e) => {
                     const idx = tabs.findIndex(t => t.id === activeTab);
@@ -126,7 +127,7 @@ export default function SettingsPage() {
                         aria-controls={`settings-panel-${tab.id}`}
                         aria-selected={activeTab === tab.id}
                         tabIndex={activeTab === tab.id ? 0 : -1}
-                        className={`flex min-h-11 items-center gap-2 px-4 py-2.5 rounded-[var(--n-radius-btn)] text-sm font-medium transition-colors duration-150 flex-1 justify-center ${
+                        className={`flex min-h-11 items-center gap-2 whitespace-nowrap px-4 py-2.5 rounded-[var(--n-radius-btn)] text-sm font-medium transition-colors duration-150 flex-1 justify-center ${
                             activeTab === tab.id
                                 ? 'bg-n-panel text-n-text shadow-panel ring-1 ring-n-border'
                                 : 'text-n-muted hover:text-n-text-sub'
@@ -217,8 +218,8 @@ function FacilityTypesTab() {
         <>
             <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                    <p className="text-sm text-n-muted">{i18t('settings.facilityTypes.count', '{{count}} {{facility}} type(s) defined', { count: items.length, facility: t.facility.toLowerCase() })}</p>
-                    <HintButton hint={i18t('settings.facilityTypes.hint', 'Define {{facility}} categories such as Ship, Workshop, {{facilityUpper}}. These types are offered as options when creating a new {{facility}}.', { facility: t.facility.toLowerCase(), facilityUpper: t.facility })} />
+                    <p className="text-sm text-n-muted">{i18t('settings.facilityTypes.count', '{{count}} {{facility}} type(s) defined', { count: items.length, facility: lowerCase(t.facility) })}</p>
+                    <HintButton hint={i18t('settings.facilityTypes.hint', 'Define {{facility}} categories such as Ship, Workshop, {{facilityUpper}}. These types are offered as options when creating a new {{facility}}.', { facility: lowerCase(t.facility), facilityUpper: t.facility })} />
                 </div>
                 <button className="btn-primary btn-sm" onClick={() => open()}>
                     <Plus className="w-4 h-4 me-1" /> {i18t('settings.facilityTypes.new', 'New Type')}
@@ -238,6 +239,9 @@ function FacilityTypesTab() {
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-n-border">
+                            {items.length === 0 && (
+                                <tr><td colSpan={3} className="px-4 py-8 text-center text-sm text-n-muted">{i18t('settings.facilityTypes.empty')}</td></tr>
+                            )}
                             {items.map((item: any) => (
                                 <tr key={item.id} className="hover:bg-n-accent/[0.09] transition-colors duration-200 ease-maritime">
                                     <td className="px-4 py-3 font-medium text-n-text">{item.name}</td>
@@ -923,7 +927,7 @@ function FeedbackTab() {
                                             <span>{fb.user?.name}</span>
                                             <span className="flex items-center gap-1">
                                                 <Clock size={11} />
-                                                {new Date(fb.createdAt).toLocaleDateString()}
+                                                {formatDate(fb.createdAt)}
                                             </span>
                                             <span className="px-1.5 py-0.5 rounded text-[10px] font-medium"
                                                 style={{ background: `rgb(${typeColors[fb.type]} / 0.1)`, color: `rgb(${typeColors[fb.type]})` }}>
@@ -960,7 +964,7 @@ function FeedbackTab() {
                         </div>
                         <div>
                             <p className="text-xs text-n-muted uppercase tracking-wide mb-1">{i18t('common.date')}</p>
-                            <p className="text-sm text-n-text">{new Date(selectedFeedback.createdAt).toLocaleString()}</p>
+                            <p className="text-sm text-n-text">{formatDateTime(selectedFeedback.createdAt)}</p>
                         </div>
 
                         {/* Status update */}

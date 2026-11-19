@@ -28,17 +28,68 @@ interface ChatPanelProps {
 function ConfidenceBadge({ confidence }: { confidence?: number }) {
   const { t } = useTranslation();
   if (confidence == null) return null;
-  const color =
+  const [color, labelKey] =
     confidence > 0.8
-      ? 'bg-n-ok'
+      ? ['bg-n-ok', 'chat.confidenceHigh']
       : confidence >= 0.6
-        ? 'bg-n-warn'
-        : 'bg-n-crit';
+        ? ['bg-n-warn', 'chat.confidenceMedium']
+        : ['bg-n-crit', 'chat.confidenceLow'];
   return (
     <span
-      className={`inline-block w-2 h-2 rounded-full ${color} ms-2`}
+      className="ms-2 mt-1 inline-flex items-center gap-1.5 text-xs text-n-muted"
       title={t('chat.confidenceTooltip', { percent: Math.round(confidence * 100) })}
-    />
+    >
+      <span className={`inline-block h-2 w-2 rounded-full ${color}`} aria-hidden="true" />
+      {t(labelKey)}
+    </span>
+  );
+}
+
+// "[Source 1]" / "[Kaynak 1]" / "[1]" markers from the model become small numbered chips that match the Sources list.
+const CITATION_MARKER = /\[(?:\p{L}+\s*)?(\d+)\]/giu;
+
+function withCitationChips(text: string): React.ReactNode[] {
+  const nodes: React.ReactNode[] = [];
+  let last = 0;
+  for (const match of text.matchAll(CITATION_MARKER)) {
+    nodes.push(text.slice(last, match.index));
+    nodes.push(
+      <sup key={`${match.index}`} className="mx-0.5 rounded bg-n-accent/10 px-1 text-[11px] font-semibold text-n-accent">
+        {match[1]}
+      </sup>
+    );
+    last = (match.index ?? 0) + match[0].length;
+  }
+  nodes.push(text.slice(last));
+  return nodes;
+}
+
+/** Plain text with citation chips; "- " / "* " / "1. " lines render as lists (no markdown dependency). */
+function AnswerText({ content }: { content: string }) {
+  const blocks: Array<{ ordered: boolean; items: string[] } | string> = [];
+  for (const line of content.split('\n')) {
+    const item = /^\s*(?:([-*•])|\d+[.)])\s+(.*)$/.exec(line);
+    const last = blocks[blocks.length - 1];
+    if (item) {
+      const ordered = !item[1];
+      if (typeof last === 'object' && last.ordered === ordered) last.items.push(item[2]);
+      else blocks.push({ ordered, items: [item[2]] });
+    } else if (typeof last === 'string') {
+      blocks[blocks.length - 1] = `${last}\n${line}`;
+    } else {
+      blocks.push(line);
+    }
+  }
+  return (
+    <>
+      {blocks.map((block, index) => typeof block === 'string' ? (
+        <p key={index} className="whitespace-pre-wrap break-words">{withCitationChips(block)}</p>
+      ) : (
+        <ul key={index} className={`${block.ordered ? 'list-decimal' : 'list-disc'} ms-5 space-y-0.5 break-words`}>
+          {block.items.map((text, i) => <li key={i}>{withCitationChips(text)}</li>)}
+        </ul>
+      ))}
+    </>
   );
 }
 
@@ -174,7 +225,7 @@ export default function ChatPanel({
           exit={{ opacity: 0, y: 40, scale: 0.95 }}
           transition={{ duration: 0.2, ease: 'easeOut' }}
           className="fixed bottom-20 end-4 sm:bottom-6 sm:end-6 z-50
-            w-[calc(100vw-2rem)] sm:w-[380px] max-h-[calc(100vh-6rem)] sm:max-h-[600px]
+            w-[calc(100vw-2rem)] sm:w-[380px] max-h-[calc(100dvh-6rem)] sm:max-h-[600px]
             bg-n-panel border border-n-border rounded-2xl shadow-dropdown
             flex flex-col overflow-hidden"
         >
@@ -233,13 +284,11 @@ export default function ChatPanel({
               <div className="flex flex-col items-center justify-center h-full text-center py-8">
                 <Icon className="w-10 h-10 text-n-muted mb-3" />
                 <p className="text-sm text-n-muted">
-                  {t('chat.askAbout')}{' '}
                   {chatbotType === 'HELP'
-                    ? t('chat.scopeHelp')
+                    ? t('chat.emptyHelp')
                     : chatbotType === 'MANUAL'
-                      ? t('chat.scopeManual')
-                      : t('chat.scopeMaintenance')}
-                  .
+                      ? t('chat.emptyManual')
+                      : t('chat.emptyMaintenance')}
                 </p>
               </div>
             )}
@@ -256,7 +305,11 @@ export default function ChatPanel({
                       : 'bg-n-panel-alt border border-n-border rounded-2xl rounded-bl-md px-4 py-2 text-n-text'
                   }`}
                 >
-                  <p className="whitespace-pre-wrap break-words">{msg.content}</p>
+                  {msg.role === 'assistant' ? (
+                    <AnswerText content={msg.content} />
+                  ) : (
+                    <p className="whitespace-pre-wrap break-words">{msg.content}</p>
+                  )}
                   {msg.role === 'assistant' && (
                     <>
                       <ConfidenceBadge confidence={msg.confidence} />

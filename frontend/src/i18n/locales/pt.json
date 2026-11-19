@@ -171,7 +171,8 @@
     "disable": "Desativar",
     "enable": "Ativar",
     "hide": "Ocultar",
-    "show": "Mostrar"
+    "show": "Mostrar",
+    "downloadPopupBlocked": "Seu navegador bloqueou a janela de download. Permita pop-ups para este site e tente novamente."
   },
   "nav": {
     "dashboard": "Painel",
@@ -338,7 +339,7 @@
     "liveConnection": "Conexão ao vivo",
     "quickActions": {
       "newFacility": "Novo {{facility}}",
-      "newMaintenance": "Nova manutenção",
+      "newMaintenance": "Novo registro de manutenção",
       "newPersonnel": "Novo pessoal",
       "newWO": "Nova ordem de serviço"
     },
@@ -376,7 +377,7 @@
     "expiringCerts": "Certificados a expirar",
     "fleetReadiness": "Prontidão da frota",
     "gridUptime": "Disponibilidade da rede",
-    "healthScore": "Pontuação de saúde",
+    "healthScore": "Equipamentos em dia",
     "networkUptime": "Disponibilidade da rede",
     "noEventsThisWeek": "Nenhum trabalho agendado esta semana",
     "oeeScore": "OEE",
@@ -405,7 +406,9 @@
     "oeeAvailability": "Disponibilidade",
     "oeePerformance": "Desempenho",
     "oeeQuality": "Qualidade",
-    "procurementApprovalHint": "Revise as solicitações de material e compra atribuídas a você."
+    "procurementApprovalHint": "Revise as solicitações de material e compra atribuídas a você.",
+    "activityByPerson": "{{name}} – manutenção de {{part}}",
+    "activityMaintenance": "Manutenção de {{part}}"
   },
   "workOrders": {
     "title": "Ordens de trabalho",
@@ -522,10 +525,10 @@
     "deletedToast": "Ordem de serviço excluída",
     "deleteFailedToast": "Não foi possível excluir a ordem de serviço",
     "notFound": "Ordem de serviço não encontrada",
-    "start": "Iniciar",
-    "continue": "Continuar",
+    "start": "Liberar",
+    "continue": "Iniciar trabalho",
     "complete": "Concluir",
-    "cancelAction": "Cancelar",
+    "cancelAction": "Cancelar ordem de serviço",
     "requiredFieldsHint": "O título e a instalação são obrigatórios.",
     "addChecklistStep": "Adicionar etapa",
     "deleteChecklistStep": "Excluir etapa: {{step}}",
@@ -570,7 +573,8 @@
     "timeHistory": "Histórico de registros de tempo",
     "confirmDeleteTimeEntry": "Excluir este registro de tempo?",
     "confirmDeleteTimeEntryTitle": "Excluir o registro de tempo?",
-    "totalTime": "Tempo total"
+    "totalTime": "Tempo total",
+    "checklistStepRemoved": "Etapa removida"
   },
   "maintenance": {
     "title": "Registros de manutencao",
@@ -795,7 +799,8 @@
     "deleteItemTitle": "Excluir item: {{name}}",
     "partNumberLabel": "Número de {{part}}",
     "mappingNoGuess": "Escolha apenas a instalação confirmada nos registros de origem. O Neryth nunca fará suposições.",
-    "mappingReason": "Motivo da confirmação"
+    "mappingReason": "Motivo da confirmação",
+    "emptyNoItems": "Ainda não há estoque: adicione seu primeiro item para começar a controlar o estoque."
   },
   "domain": {
     "maintainedComponent": "Componente mantido",
@@ -840,7 +845,7 @@
     "created": "Utilizador do inquilino criado",
     "staleVersion": "Esta conta foi alterada. Os dados mais recentes foram carregados.",
     "mutationFailed": "Não foi possível atualizar o acesso",
-    "userLimitReached": "O limite de usuários ativos do seu plano foi atingido. Desative uma conta não utilizada ou atualize seu plano.",
+    "userLimitReached": "O limite de usuários ativos do seu plano foi atingido. Desative uma conta não utilizada ou fale com o suporte da Neryth.",
     "approve": "Aprovar",
     "restore": "Restaurar",
     "resetPassword": "Repor palavra-passe",
@@ -1020,15 +1025,19 @@
     "resetPasswordFailed": "Não foi possível redefinir a senha",
     "approveFailed": "Falha ao aprovar",
     "capacity": {
-      "title": "Vagas de pessoal",
-      "used": "{{used}} de {{limit}} vagas em uso",
+      "title": "Usuários ativos",
+      "used": "{{used}} de {{limit}} usuários ativos",
       "available": "{{count}} vaga disponível",
       "available_other": "{{count}} vagas disponíveis",
       "full": "Não há vagas disponíveis",
       "description": "Apenas contas ativas usam uma vaga. Contas pendentes e inativas não contam.",
       "loadFailed": "Não foi possível carregar a capacidade de pessoal.",
       "managePlan": "Gerenciar plano"
-    }
+    },
+    "allFacilities": "Todas as instalações",
+    "statusPending": "Aguardando aprovação",
+    "statusRejected": "Rejeitado",
+    "statusInactive": "Inativo"
   },
   "settings": {
     "title": "Configuracoes",
@@ -1046,8 +1055,10 @@
       "editType": "Editar tipo",
       "deleteMessage": "Tem certeza de que deseja excluir este tipo?",
       "title": "Tipos de instalação",
-      "count": "{{count}} tipo(s) de {{facility}} definido(s)",
-      "hint": "Defina categorias de {{facility}}, como Navio, Oficina, {{facilityUpper}}. Esses tipos são oferecidos como opções ao criar um novo {{facility}}."
+      "count": "{{count}} tipo de {{facility}} definido",
+      "hint": "Defina categorias de {{facility}}, como Navio, Oficina, {{facilityUpper}}. Esses tipos são oferecidos como opções ao criar um novo {{facility}}.",
+      "empty": "Ainda não há tipos. Adicione tipos como Navio ou Oficina.",
+      "count_other": "{{count}} tipos de {{facility}} definidos"
     },
     "ranks": {
       "namePlaceholder": "Engenheiro-chefe",
@@ -1106,14 +1117,15 @@
       "permissionsHint": "Marque as caixas de seleção para conceder permissões a este cargo",
       "permissionsLabel": "Permissões",
       "level": "Nível",
-      "count": "{{count}} cargo(s) definido(s)",
+      "count": "{{count}} cargo definido",
       "new": "Novo cargo",
       "levelHint": "Número baixo = autoridade alta",
       "deleteMessage": "Tem certeza de que deseja excluir este cargo?",
       "newRank": "Novo cargo",
       "title": "Cargos",
       "hint": "Defina os cargos do pessoal e os níveis de autoridade. Selecione as permissões marcando as caixas de seleção de cada cargo. Cargos de nível superior herdam as permissões dos níveis inferiores.",
-      "noPermissions": "Sem permissões"
+      "noPermissions": "Sem permissões",
+      "count_other": "{{count}} cargos definidos"
     },
     "maintenanceTypes": {
       "namePlaceholder": "Manutenção periódica",
@@ -1126,7 +1138,8 @@
       "title": "Tipos de manutenção",
       "hint": "Defina categorias de manutenção, como Manutenção periódica, Solução de problemas, Revisão geral. Esses tipos podem ser selecionados ao criar um registro de manutenção.",
       "editType": "Editar tipo de manutenção",
-      "count": "{{count}} tipo(s) de manutenção definido(s)"
+      "count": "{{count}} tipo de manutenção definido",
+      "count_other": "{{count}} tipos de manutenção definidos"
     },
     "terminology": "Terminologia",
     "approvalAuthority": "Autoridade de aprovacao",
@@ -1265,7 +1278,16 @@
     "NOT_AUTHENTICATED": "Sua sessão terminou. Entre novamente.",
     "INVENTORY_VERSION_CONFLICT": "Este registro foi alterado por outra pessoa. Atualize e tente novamente.",
     "FACILITY_FORBIDDEN": "Você não tem acesso a esta instalação.",
-    "PROCUREMENT_VERSION_CONFLICT": "Este registro foi alterado por outra pessoa. Atualize e tente novamente."
+    "PROCUREMENT_VERSION_CONFLICT": "Este registro foi alterado por outra pessoa. Atualize e tente novamente.",
+    "SUBSCRIPTION_AI_LIMIT_REACHED": "O limite de assistências de IA dos últimos 30 dias foi atingido. Fale com o suporte da Neryth para aumentá-lo.",
+    "AI_BURST_LIMIT": "Perguntas demais em pouco tempo. Aguarde um minuto e tente novamente.",
+    "AI_DAILY_LIMIT": "O limite diário de perguntas à IA foi atingido. Tente novamente amanhã.",
+    "FACILITY_LIMIT_REACHED": "O limite de instalações do seu plano foi atingido. Fale com o suporte da Neryth para adicionar mais.",
+    "USER_LIMIT_REACHED": "O limite de usuários do seu plano foi atingido. Desative um usuário ou fale com o suporte da Neryth.",
+    "SUBSCRIPTION_LIMIT_REACHED": "O limite do seu plano foi atingido. Fale com o suporte da Neryth para aumentá-lo.",
+    "SUBSCRIPTION_STORAGE_LIMIT_REACHED": "O limite de armazenamento do seu plano foi atingido. Exclua arquivos ou fale com o suporte da Neryth.",
+    "SUBSCRIPTION_INACTIVE": "Sua assinatura não está ativa. Fale com o suporte da Neryth.",
+    "FEATURE_NOT_AVAILABLE": "Este recurso não está incluído no seu plano. Fale com o suporte da Neryth."
   },
   "chat": {
     "helpAssistant": "Assistente de ajuda",
@@ -1300,7 +1322,10 @@
     "closeChatAria": "Fechar chat",
     "openChatAria": "Abrir chat",
     "confidenceTooltip": "Confiança: {{percent}}%",
-    "minimizeAria": "Minimizar"
+    "minimizeAria": "Minimizar",
+    "emptyHelp": "Pergunte-me o que quiser sobre o uso do sistema.",
+    "emptyManual": "Pergunte-me o que quiser sobre os manuais dos equipamentos.",
+    "emptyMaintenance": "Pergunte-me o que quiser sobre as tarefas de manutenção."
   },
   "report": {
     "title": "Relatórios",
@@ -1587,7 +1612,8 @@
     "addTeamMembersDesc": "Você pode adicionar técnicos, gerentes e visualizadores no menu Pessoal. Cada usuário pode ser atribuído a instalações específicas.",
     "everythingReady": "Tudo Está Pronto!",
     "readyDesc": "Seu sistema está configurado. Acesse o painel ou carregue dados de demonstração para explorar.",
-    "loadDemoDesc": "Carregue instalações de exemplo, equipamentos, registros de manutenção e ordens de serviço."
+    "loadDemoDesc": "Carregue instalações de exemplo, equipamentos, registros de manutenção e ordens de serviço.",
+    "tourLabel": "Tour"
   },
   "photos": {
     "supportedFormats": "JPEG, PNG, WebP de até 10MB",
@@ -1833,7 +1859,7 @@
     "title": "Manuais",
     "emptyHint": "Comece carregando",
     "areYouSure": "Tem certeza de que deseja excluir este manual?",
-    "fileTypes": "PDF, DOC, DOCX, TXT (Máx. 50MB)",
+    "fileTypes": "PDF, TXT, MD — máx. 10 MB. Arquivos DOC/DOCX são armazenados, mas o assistente de IA não consegue pesquisá-los.",
     "deleteFailed": "Falha ao excluir",
     "selectFile": "Selecione um arquivo",
     "uploadFailed": "Falha no envio",
@@ -1891,7 +1917,13 @@
       "TRAINING": "Treinamento",
       "OTHER": "Outro",
       "GENERAL": "Geral"
-    }
+    },
+    "uploadTitle": "Enviar manual",
+    "deleteTitle": "Excluir manual",
+    "fileTooLarge": "Este arquivo tem mais de 10 MB. Escolha um arquivo menor.",
+    "downloadBlocked": "O download fica bloqueado até a verificação de segurança ser concluída com êxito.",
+    "allCategories": "Todas as categorias",
+    "aiNeedsFacility": "Sem uma instalação, o manual é armazenado, mas o assistente de IA não consegue pesquisá-lo."
   },
   "facilitySetup": {
     "defaultTemplates": "Modelos padrão",
@@ -3099,7 +3131,11 @@
       "remainingDays": "Dias restantes",
       "remainingDaysPrompt": "Defina os dias restantes desta avaliação ativa.",
       "remainingDaysHelp": "Informe um número inteiro de 1 a 365.",
-      "dialogs": { "approve": { "title": "Aprovar avaliação" }, "reject": { "title": "Recusar avaliação" }, "remaining-days": { "title": "Ajustar dias da avaliação" } },
+      "dialogs": {
+        "approve": { "title": "Aprovar avaliação" },
+        "reject": { "title": "Recusar avaliação" },
+        "remaining-days": { "title": "Ajustar dias da avaliação" }
+      },
       "empty": "Nenhum cadastro de autoatendimento encontrado.",
       "loadFailed": "Não foi possível carregar os cadastros.",
       "noActivity": "Sem atividade",
@@ -3574,9 +3610,9 @@
     "users": "Usuários ativos",
     "facilities": "Instalações",
     "storage": "Armazenamento protegido",
-    "aiAssists": "Assistências de IA neste mês",
-    "aiAllowance": "{{perUser}} por usuário × {{users}} usuários = {{total}} neste mês",
-    "aiAllowanceCapped": "{{perUser}} por usuário × {{users}} usuários, limitado a {{cap}} = {{total}} neste mês",
+    "aiAssists": "Assistências de IA (últimos 30 dias)",
+    "aiAllowance": "{{perUser}} por usuário × {{users}} usuário = {{total}} a cada 30 dias",
+    "aiAllowanceCapped": "{{perUser}} por usuário × {{users}} usuário, limitado a {{cap}} = {{total}} a cada 30 dias",
     "needMore": "Precisa de outros limites?",
     "contactOnly": "As assinaturas pagas ainda não estão ativas. Esta área será habilitada assim que a preparação operacional for concluída.",
     "contactUpgrade": "Ver opções de plano",
@@ -3608,8 +3644,8 @@
       "priceAnnual": "€{{price}}/mês com compromisso anual",
       "priceMonthly": "€{{price}} mês a mês",
       "customQuote": "Proposta personalizada",
-      "userLimit": "Até {{count}} usuários ativos",
-      "facilityLimit": "Até {{count}} instalações ativas",
+      "userLimit": "Até {{count}} usuário ativo",
+      "facilityLimit": "Até {{count}} instalação ativa",
       "storageLimit": "{{count}} MiB de armazenamento protegido",
       "contractUsers": "Capacidade de usuários definida no pedido",
       "contractFacilities": "Capacidade de instalações definida no pedido",
@@ -3621,7 +3657,9 @@
       "cancelDescription": "Envie um pedido de cancelamento ao suporte. Antes de qualquer mudança, verificaremos a autoridade da conta, a data final e o acesso restante.",
       "cancelPending": "O cancelamento no fim do período atual já está agendado.",
       "requestCancellation": "Solicitar cancelamento",
-      "supportEmailNote": "Seu aplicativo de e-mail deve abrir uma mensagem já endereçada. Se não abrir, escreva para {{email}}."
+      "supportEmailNote": "Seu aplicativo de e-mail deve abrir uma mensagem já endereçada. Se não abrir, escreva para {{email}}.",
+      "userLimit_other": "Até {{count}} usuários ativos",
+      "facilityLimit_other": "Até {{count}} instalações ativas"
     },
     "state": {
       "PENDING_EMAIL_VERIFICATION": "Verificação de e-mail pendente",
@@ -3641,7 +3679,11 @@
     "noTimeLimit": "Sem limite de tempo",
     "freeMoreSeats": "O plano gratuito tem um número fixo de usuários e instalações. Para ter mais, entre em contato com o suporte da Neryth; um administrador pode mover seu espaço de trabalho para um plano maior.",
     "freeMoreSeatsSubject": "Mais usuários ou instalações no meu plano gratuito",
-    "freeContact": "Falar com o suporte"
+    "freeContact": "Falar com o suporte",
+    "moreCapacitySubject": "Mais usuários ou instalações no meu plano",
+    "aiAllowance_other": "{{perUser}} por usuário × {{users}} usuários = {{total}} a cada 30 dias",
+    "aiAllowanceCapped_other": "{{perUser}} por usuário × {{users}} usuários, limitado a {{cap}} = {{total}} a cada 30 dias",
+    "contactSupport": "Falar com o suporte"
   },
   "shiftHandover": {
     "eyebrow": "Operações",

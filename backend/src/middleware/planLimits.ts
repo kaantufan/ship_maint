@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { planService, PLAN_DEFINITIONS } from '../services/planService';
+import { buildErrorResponse, ErrorCode } from '../utils/errors';
 
 /**
  * Plan definitions — re-exported from service for backward compatibility.
@@ -17,24 +18,20 @@ export const checkUserLimit = async (
 ): Promise<void> => {
     try {
         if (!req.user) {
-            res.status(401).json({ success: false, error: 'Not authenticated' });
+            res.status(401).json(buildErrorResponse(ErrorCode.UNAUTHORIZED, 'Not authenticated'));
             return;
         }
 
         const result = await planService.canCreateUser(req.user.companyId);
 
         if (!result.allowed) {
-            res.status(403).json({
-                success: false,
-                error: result.reason,
-                code: 'USER_LIMIT_REACHED'
-            });
+            res.status(403).json(buildErrorResponse('USER_LIMIT_REACHED', result.reason ?? 'User limit reached'));
             return;
         }
 
         next();
     } catch {
-        res.status(500).json({ success: false, error: 'Plan check failed' });
+        res.status(500).json(buildErrorResponse(ErrorCode.INTERNAL_ERROR, 'Plan check failed'));
     }
 };
 
@@ -49,24 +46,20 @@ export const checkFacilityLimit = async (
 ): Promise<void> => {
     try {
         if (!req.user) {
-            res.status(401).json({ success: false, error: 'Not authenticated' });
+            res.status(401).json(buildErrorResponse(ErrorCode.UNAUTHORIZED, 'Not authenticated'));
             return;
         }
 
         const result = await planService.canCreateFacility(req.user.companyId);
 
         if (!result.allowed) {
-            res.status(403).json({
-                success: false,
-                error: result.reason,
-                code: 'FACILITY_LIMIT_REACHED'
-            });
+            res.status(403).json(buildErrorResponse('FACILITY_LIMIT_REACHED', result.reason ?? 'Facility limit reached'));
             return;
         }
 
         next();
     } catch {
-        res.status(500).json({ success: false, error: 'Plan check failed' });
+        res.status(500).json(buildErrorResponse(ErrorCode.INTERNAL_ERROR, 'Plan check failed'));
     }
 };
 
@@ -78,24 +71,23 @@ export const checkFeature = (feature: string) => {
     return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
         try {
             if (!req.user) {
-                res.status(401).json({ success: false, error: 'Not authenticated' });
+                res.status(401).json(buildErrorResponse(ErrorCode.UNAUTHORIZED, 'Not authenticated'));
                 return;
             }
 
             const featureEnabled = await planService.canUseFeature(req.user.companyId, feature);
 
             if (!featureEnabled) {
-                res.status(403).json({
-                    success: false,
-                    error: `Feature "${feature}" is not available in your plan. Please upgrade.`,
-                    code: 'FEATURE_NOT_AVAILABLE'
-                });
+                res.status(403).json(buildErrorResponse(
+                    ErrorCode.FEATURE_NOT_AVAILABLE,
+                    `Feature "${feature}" is not available in your plan. Contact Neryth support.`
+                ));
                 return;
             }
 
             next();
         } catch {
-            res.status(500).json({ success: false, error: 'Feature check failed' });
+            res.status(500).json(buildErrorResponse(ErrorCode.INTERNAL_ERROR, 'Feature check failed'));
         }
     };
 };

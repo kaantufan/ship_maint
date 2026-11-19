@@ -171,7 +171,8 @@
     "disable": "Disable",
     "enable": "Enable",
     "hide": "Hide",
-    "show": "Show"
+    "show": "Show",
+    "downloadPopupBlocked": "Your browser blocked the download window. Allow pop-ups for this site and try again."
   },
   "domain": {
     "maintainedComponent": "Maintained component",
@@ -380,7 +381,7 @@
     "fleetHealth": "Fleet Health",
     "quickActions": {
       "newWO": "New Work Order",
-      "newMaintenance": "New Maintenance",
+      "newMaintenance": "New maintenance record",
       "newFacility": "New {{facility}}",
       "newPersonnel": "New Personnel"
     },
@@ -392,7 +393,7 @@
     "today": "Today",
     "overviewTitle": "{{entity}} Overview",
     "totalEntity": "Total {{entity}}",
-    "healthScore": "Health Score",
+    "healthScore": "Assets on schedule",
     "entityHealth": "{{entity}} Health",
     "oeeScore": "OEE",
     "networkUptime": "Network Uptime",
@@ -449,7 +450,9 @@
     "oeeAvailability": "Availability",
     "oeePerformance": "Performance",
     "oeeQuality": "Quality",
-    "procurementApprovalHint": "Review material and purchase requests assigned to you."
+    "procurementApprovalHint": "Review material and purchase requests assigned to you.",
+    "activityByPerson": "{{name}} - {{part}} maintenance",
+    "activityMaintenance": "{{part}} maintenance"
   },
   "workOrders": {
     "title": "Work Orders",
@@ -566,10 +569,10 @@
     "deletedToast": "Work order deleted",
     "deleteFailedToast": "Work order could not be deleted",
     "notFound": "Work order not found",
-    "start": "Start",
-    "continue": "Continue",
+    "start": "Release",
+    "continue": "Start work",
     "complete": "Complete",
-    "cancelAction": "Cancel",
+    "cancelAction": "Cancel work order",
     "requiredFieldsHint": "Title and facility are required.",
     "addChecklistStep": "Add step",
     "deleteChecklistStep": "Delete step: {{step}}",
@@ -614,7 +617,8 @@
     "timeHistory": "Time Entry History",
     "confirmDeleteTimeEntry": "Delete this time entry?",
     "confirmDeleteTimeEntryTitle": "Delete time entry?",
-    "totalTime": "Total Time"
+    "totalTime": "Total Time",
+    "checklistStepRemoved": "Step removed"
   },
   "maintenance": {
     "title": "Maintenance Records",
@@ -839,7 +843,8 @@
     "deleteItemTitle": "Delete item: {{name}}",
     "partNumberLabel": "{{part}} number",
     "mappingNoGuess": "Choose only the facility verified from source records. Neryth will never guess this assignment.",
-    "mappingReason": "Verification reason"
+    "mappingReason": "Verification reason",
+    "emptyNoItems": "No inventory yet — add your first item to start tracking stock."
   },
   "accessManagement": {
     "title": "Access Management",
@@ -880,7 +885,7 @@
     "created": "Tenant user created",
     "staleVersion": "This account changed. The latest data has been loaded.",
     "mutationFailed": "Access update failed",
-    "userLimitReached": "Your plan's active user limit has been reached. Deactivate an unused account or upgrade your plan.",
+    "userLimitReached": "Your plan's active user limit has been reached. Deactivate an unused account or contact Neryth support.",
     "approve": "Approve",
     "restore": "Restore",
     "resetPassword": "Reset password",
@@ -1060,15 +1065,19 @@
     "resetPasswordFailed": "Could not reset password",
     "approveFailed": "Failed to approve",
     "capacity": {
-      "title": "Personnel places",
-      "used": "{{used}} of {{limit}} places in use",
+      "title": "Active users",
+      "used": "{{used}} of {{limit}} active users",
       "available": "{{count}} place available",
       "available_other": "{{count}} places available",
       "full": "No places available",
       "description": "Only active accounts use a place. Pending and inactive accounts do not.",
       "loadFailed": "Personnel capacity could not be loaded.",
       "managePlan": "Manage plan"
-    }
+    },
+    "allFacilities": "All facilities",
+    "statusPending": "Pending approval",
+    "statusRejected": "Rejected",
+    "statusInactive": "Inactive"
   },
   "settings": {
     "title": "Settings",
@@ -1095,18 +1104,20 @@
     "configureHint": "Configure core system definitions used across the application.",
     "facilityTypes": {
       "title": "Facility Types",
-      "count": "{{count}} {{facility}} type(s) defined",
+      "count": "{{count}} {{facility}} type defined",
       "hint": "Define {{facility}} categories such as Ship, Workshop, {{facilityUpper}}. These types are offered as options when creating a new {{facility}}.",
       "new": "New Type",
       "editType": "Edit Type",
       "newFacilityType": "New {{facility}} Type",
       "namePlaceholder": "Ship, Workshop, etc.",
       "deleteTitle": "Delete {{facility}} Type",
-      "deleteMessage": "Are you sure you want to delete this type?"
+      "deleteMessage": "Are you sure you want to delete this type?",
+      "empty": "No types yet. Add types like Ship or Workshop.",
+      "count_other": "{{count}} {{facility}} types defined"
     },
     "ranks": {
       "title": "Ranks",
-      "count": "{{count}} rank(s) defined",
+      "count": "{{count}} rank defined",
       "hint": "Define personnel ranks and authority levels. Select permissions by ticking checkboxes for each rank. Higher level ranks inherit permissions from lower levels.",
       "new": "New Rank",
       "newRank": "New Rank",
@@ -1168,11 +1179,12 @@
       "namePlaceholder": "Chief Engineer",
       "deleteTitle": "Delete Rank",
       "deleteMessage": "Are you sure you want to delete this rank?",
-      "noPermissions": "No permissions"
+      "noPermissions": "No permissions",
+      "count_other": "{{count}} ranks defined"
     },
     "maintenanceTypes": {
       "title": "Maintenance Types",
-      "count": "{{count}} maintenance type(s) defined",
+      "count": "{{count}} maintenance type defined",
       "hint": "Define maintenance categories such as Periodic Maintenance, Troubleshooting, Overhaul. These types can be selected when creating a maintenance record.",
       "new": "New Maintenance Type",
       "newType": "New Maintenance Type",
@@ -1181,7 +1193,8 @@
       "color": "Color",
       "colorHint": "Used in maintenance calendar",
       "deleteTitle": "Delete Maintenance Type",
-      "deleteMessage": "Are you sure you want to delete this maintenance type?"
+      "deleteMessage": "Are you sure you want to delete this maintenance type?",
+      "count_other": "{{count}} maintenance types defined"
     },
     "terminologyTitle": "Terminology",
     "terminologySubtitle": "Customize core concepts to match your industry",
@@ -1471,7 +1484,8 @@
     "addTeamMembersDesc": "You can add technicians, managers, and viewers from the Personnel menu. Each user can be assigned to specific facilities.",
     "everythingReady": "Everything is Ready!",
     "readyDesc": "Your system is set up. Go to the dashboard or load demo data to explore.",
-    "loadDemoDesc": "Load sample facilities, equipment, maintenance records, and work orders."
+    "loadDemoDesc": "Load sample facilities, equipment, maintenance records, and work orders.",
+    "tourLabel": "Tour"
   },
   "register": {
     "title": "Start your evaluation",
@@ -1612,7 +1626,16 @@
     "NOT_AUTHENTICATED": "Your session has ended. Please sign in again.",
     "INVENTORY_VERSION_CONFLICT": "This record was changed by someone else. Refresh and try again.",
     "FACILITY_FORBIDDEN": "You do not have access to this facility.",
-    "PROCUREMENT_VERSION_CONFLICT": "This record was changed by someone else. Refresh and try again."
+    "PROCUREMENT_VERSION_CONFLICT": "This record was changed by someone else. Refresh and try again.",
+    "SUBSCRIPTION_AI_LIMIT_REACHED": "AI assist limit reached for the last 30 days. Contact Neryth support to raise it.",
+    "AI_BURST_LIMIT": "Too many questions at once. Wait a minute and try again.",
+    "AI_DAILY_LIMIT": "You have reached today's AI question limit. Try again tomorrow.",
+    "FACILITY_LIMIT_REACHED": "Your plan's facility limit is reached. Contact Neryth support to add more.",
+    "USER_LIMIT_REACHED": "Your plan's user limit is reached. Deactivate a user or contact Neryth support.",
+    "SUBSCRIPTION_LIMIT_REACHED": "Your plan limit is reached. Contact Neryth support to raise it.",
+    "SUBSCRIPTION_STORAGE_LIMIT_REACHED": "Your plan's storage limit is reached. Delete files or contact Neryth support.",
+    "SUBSCRIPTION_INACTIVE": "Your subscription is not active. Contact Neryth support.",
+    "FEATURE_NOT_AVAILABLE": "This feature is not included in your plan. Contact Neryth support."
   },
   "photos": {
     "title": "Photos",
@@ -1700,7 +1723,10 @@
     "closeChatAria": "Close chat",
     "openChatAria": "Open chat",
     "confidenceTooltip": "Confidence: {{percent}}%",
-    "minimizeAria": "Minimize"
+    "minimizeAria": "Minimize",
+    "emptyHelp": "Ask me anything about using the system.",
+    "emptyManual": "Ask me anything about equipment manuals.",
+    "emptyMaintenance": "Ask me anything about maintenance tasks."
   },
   "report": {
     "title": "Reports",
@@ -1907,7 +1933,7 @@
     "allFacilities": "All Facilities",
     "emptyHint": "Start by uploading",
     "areYouSure": "Are you sure you want to delete this manual?",
-    "fileTypes": "PDF, DOC, DOCX, TXT (Max 50MB)",
+    "fileTypes": "PDF, TXT, MD — max 10 MB. DOC/DOCX are stored but not searchable by the AI assistant.",
     "deleteFailed": "Delete failed",
     "selectFile": "Please select a file",
     "uploadFailed": "Upload failed",
@@ -1965,7 +1991,13 @@
       "TRAINING": "Training",
       "OTHER": "Other",
       "GENERAL": "General"
-    }
+    },
+    "uploadTitle": "Upload manual",
+    "deleteTitle": "Delete manual",
+    "fileTooLarge": "This file is larger than 10 MB. Choose a smaller file.",
+    "downloadBlocked": "Download is blocked until the security scan passes.",
+    "allCategories": "All categories",
+    "aiNeedsFacility": "Without a facility, the manual is stored but the AI assistant cannot search it."
   },
   "roles": {
     "SUPER_ADMIN": "Super Admin",
@@ -3578,9 +3610,9 @@
     "users": "Active users",
     "facilities": "Facilities",
     "storage": "Protected storage",
-    "aiAssists": "AI assists this month",
-    "aiAllowance": "{{perUser}} per user × {{users}} users = {{total}} this month",
-    "aiAllowanceCapped": "{{perUser}} per user × {{users}} users, capped at {{cap}} = {{total}} this month",
+    "aiAssists": "AI assists (last 30 days)",
+    "aiAllowance": "{{perUser}} per user × {{users}} user = {{total}} per 30 days",
+    "aiAllowanceCapped": "{{perUser}} per user × {{users}} user, capped at {{cap}} = {{total}} per 30 days",
     "needMore": "Need different limits?",
     "contactOnly": "Paid subscriptions are not active yet. This area will be enabled as soon as the operational setup is complete.",
     "contactUpgrade": "Review plan options",
@@ -3612,8 +3644,8 @@
       "priceAnnual": "€{{price}}/month with annual commitment",
       "priceMonthly": "€{{price}} month to month",
       "customQuote": "Custom quote",
-      "userLimit": "Up to {{count}} active users",
-      "facilityLimit": "Up to {{count}} active facilities",
+      "userLimit": "Up to {{count}} active user",
+      "facilityLimit": "Up to {{count}} active facility",
       "storageLimit": "{{count}} MiB protected storage",
       "contractUsers": "User capacity set in the order",
       "contractFacilities": "Facility capacity set in the order",
@@ -3625,7 +3657,9 @@
       "cancelDescription": "Send a cancellation request to support. We will verify account authority, the applicable end date, and any remaining access before making a change.",
       "cancelPending": "Cancellation at the end of the current period is already scheduled.",
       "requestCancellation": "Request cancellation",
-      "supportEmailNote": "Your mail app should open a pre-addressed message. If it does not, write to {{email}} instead."
+      "supportEmailNote": "Your mail app should open a pre-addressed message. If it does not, write to {{email}} instead.",
+      "userLimit_other": "Up to {{count}} active users",
+      "facilityLimit_other": "Up to {{count}} active facilities"
     },
     "state": {
       "PENDING_EMAIL_VERIFICATION": "Pending email verification",
@@ -3645,7 +3679,11 @@
     "noTimeLimit": "No time limit",
     "freeMoreSeats": "The Free plan has a fixed number of users and facilities. To get more, contact Neryth support; an administrator can move your workspace to a larger plan.",
     "freeMoreSeatsSubject": "More users or facilities on my Free plan",
-    "freeContact": "Contact support"
+    "freeContact": "Contact support",
+    "moreCapacitySubject": "More users or facilities on my plan",
+    "aiAllowance_other": "{{perUser}} per user × {{users}} users = {{total}} per 30 days",
+    "aiAllowanceCapped_other": "{{perUser}} per user × {{users}} users, capped at {{cap}} = {{total}} per 30 days",
+    "contactSupport": "Contact support"
   },
   "shiftHandover": {
     "eyebrow": "Operations",

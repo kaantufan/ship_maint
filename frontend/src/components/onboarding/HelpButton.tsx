@@ -24,7 +24,7 @@ export default function HelpButton({ variant = 'floating' }: HelpButtonProps) {
                 aria-label={t('onboarding.restartTour')}
             >
                 <HelpCircle className="w-4 h-4" />
-                <span className="text-xs font-medium hidden lg:inline">{t('chat.tabHelp')}</span>
+                <span className="text-xs font-medium hidden lg:inline">{t('onboarding.tourLabel')}</span>
             </button>
         );
     }

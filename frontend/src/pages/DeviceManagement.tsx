@@ -14,7 +14,7 @@ import {
 } from '@phosphor-icons/react';
 import toast from 'react-hot-toast';
 import ConfirmDialog from '../components/ConfirmDialog';
-import i18n from 'i18next';
+import { formatDate } from '../lib/format';
 
 interface DeviceSession {
     id: string;
@@ -46,7 +46,7 @@ function timeAgo(dateStr: string, t: (key: string, options?: Record<string, unkn
     if (hours < 24) return t('workOrders_comments_hoursAgo', { count: hours });
     const days = Math.floor(hours / 24);
     if (days < 30) return t('workOrders_comments_daysAgo', { count: days });
-    return new Date(dateStr).toLocaleDateString(i18n.language, { month: 'short', day: 'numeric' });
+    return formatDate(dateStr);
 }
 
 export default function DeviceManagement() {

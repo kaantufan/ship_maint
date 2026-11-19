@@ -152,7 +152,7 @@ export default function MaterialRequests() {
         <div className="space-y-6">
             <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
                 <div>
-                    <h1 className="text-2xl font-bold text-n-text">{pageHeading}</h1>
+                    <h1 className="page-title">{pageHeading}</h1>
                     <p className="text-sm text-n-muted">{t('procurement.materialRequestsSubtitle', 'Technicians request parts here; eligible managers approve them.')}</p>
                 </div>
                 {canCreate && (

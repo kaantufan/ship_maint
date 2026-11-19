@@ -33,6 +33,8 @@ vi.mock('../hooks/useTerminology', () => ({
 }));
 
 import Manuals, { SUPPORTED_MANUAL_CATEGORIES } from './Manuals';
+import { DownloadWindowBlockedError } from '../services/api/documents';
+import { useFacilityStore } from '../store/facilityStore';
 
 function renderManuals() {
     const client = new QueryClient({
@@ -59,6 +61,7 @@ describe('Manuals downloads', () => {
                 fileName: 'pump.pdf',
                 fileSize: 1024,
                 category: 'TECHNICAL_MANUAL',
+                malwareScanStatus: 'CLEAN',
                 createdAt: '2026-07-11T10:00:00.000Z',
             }],
         });
@@ -81,6 +84,44 @@ describe('Manuals downloads', () => {
         fireEvent.click(await screen.findByRole('button', { name: 'Download' }));
 
         await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith('Download failed'));
+    });
+
+    it('shows a distinct message when the browser blocks the download window', async () => {
+        mockManualsAPI.openDownload.mockRejectedValue(new DownloadWindowBlockedError());
+        renderManuals();
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Download' }));
+
+        await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith('common.downloadPopupBlocked'));
+    });
+
+    it.each(['PENDING', 'INFECTED'])('disables download while the scan status is %s', async (status) => {
+        mockManualsAPI.getAll.mockResolvedValue({
+            data: [{
+                id: 'manual-2', title: 'Scan pending', fileName: 'a.pdf', fileSize: 10,
+                category: 'GENERAL', malwareScanStatus: status, createdAt: '2026-07-11T10:00:00.000Z',
+            }],
+        });
+        renderManuals();
+
+        const button = await screen.findByRole('button', { name: 'Download' });
+        expect(button).toBeDisabled();
+        expect(button).toHaveAttribute('title', 'manuals.downloadBlocked');
+        fireEvent.click(button);
+        expect(mockManualsAPI.openDownload).not.toHaveBeenCalled();
+    });
+
+    it('rejects a file over the 10 MB server limit before uploading', async () => {
+        renderManuals();
+        fireEvent.click(await screen.findByRole('button', { name: 'manuals.upload' }));
+        const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+        const big = new File(['x'], 'big.pdf', { type: 'application/pdf' });
+        Object.defineProperty(big, 'size', { value: 10 * 1024 * 1024 + 1 });
+
+        fireEvent.change(input, { target: { files: [big] } });
+
+        expect(mockToast.error).toHaveBeenCalledWith('manuals.fileTooLarge');
+        expect(screen.queryByText('big.pdf')).not.toBeInTheDocument();
     });
 
     it('renders filter and upload category controls from the same typed registry', async () => {
@@ -127,6 +168,22 @@ describe('Manuals downloads', () => {
             fireEvent.click(await screen.findByRole('button', { name: 'manuals.upload' }));
             await waitFor(() => expect(within(selectNamed('facilityId')).getByText('Main plant')).toBeInTheDocument());
         }
+
+        it('defaults the upload facility to the facility being worked in', async () => {
+            useFacilityStore.setState({ currentFacilityId: 'facility-2', currentFacility: null });
+            try {
+                await openUploadModal();
+                await waitFor(() => expect(selectNamed('facilityId').value).toBe('facility-2'));
+                expect(screen.queryByText('manuals.aiNeedsFacility')).not.toBeInTheDocument();
+            } finally {
+                useFacilityStore.setState({ currentFacilityId: null, currentFacility: null });
+            }
+        });
+
+        it('warns that a manual without a facility is stored but not AI-searchable', async () => {
+            await openUploadModal();
+            expect(screen.getByText('manuals.aiNeedsFacility')).toBeInTheDocument();
+        });
 
         it('loads the selected facility systems into the System select and clears a stale choice', async () => {
             await openUploadModal();

@@ -319,7 +319,13 @@ select option {
 }
 
 .sidebar-scroll::-webkit-scrollbar {
-    width: 2px;
+    width: 6px;
+}
+
+/* Fade the bottom edge so a long nav reads as scrollable (Management sits below the fold on short screens). */
+.sidebar-scroll-fade {
+    -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
+    mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
 }
 
 .sidebar-scroll::-webkit-scrollbar-track {
@@ -327,12 +333,12 @@ select option {
 }
 
 .sidebar-scroll::-webkit-scrollbar-thumb {
-    background: rgb(var(--n-accent) / 0.22);
+    background: rgb(var(--n-accent) / 0.4);
     border-radius: 999px;
 }
 
 .sidebar-scroll::-webkit-scrollbar-thumb:hover {
-    background: rgb(var(--n-accent) / 0.4);
+    background: rgb(var(--n-accent) / 0.6);
 }
 
 /* ============================================
@@ -631,7 +637,8 @@ select option {
         min-height: 44px; /* WCAG touch target */
         transition: border-color 120ms ease-out, box-shadow 120ms ease-out;
         background-color: rgb(var(--n-panel-alt));
-        border: 1px solid transparent;
+        /* Visible field edge (non-text contrast); a transparent border made search boxes look disabled. */
+        border: 1px solid rgb(var(--n-muted) / 0.5);
         box-shadow: var(--n-inset);
         color: rgb(var(--n-text-0));
     }
@@ -753,11 +760,11 @@ select option {
    Token-driven so light = Nordic, dark = ocean automatically. */
 .badge {
     @apply inline-flex items-center gap-1.5;
-    font-family: var(--mono);
-    font-size: 0.6rem;
+    /* Sans 11px: 9.5px mono chips were too small to read; mono stays for IDs only. */
+    font-size: 0.6875rem;
     font-weight: 600;
     line-height: 1;
-    letter-spacing: 0.06em;
+    letter-spacing: 0.02em;
     padding: 4px 8px;
     border-radius: 5px;
     border: 1px solid transparent;

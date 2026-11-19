@@ -171,7 +171,8 @@
     "disable": "無効化",
     "enable": "有効化",
     "hide": "非表示",
-    "show": "表示"
+    "show": "表示",
+    "downloadPopupBlocked": "ブラウザがダウンロード用ウィンドウをブロックしました。このサイトでポップアップを許可してから、もう一度お試しください。"
   },
   "nav": {
     "dashboard": "ダッシュボード",
@@ -338,7 +339,7 @@
     "liveConnection": "ライブ接続",
     "quickActions": {
       "newFacility": "新規{{facility}}",
-      "newMaintenance": "新規メンテナンス",
+      "newMaintenance": "新規メンテナンス記録",
       "newPersonnel": "新規要員",
       "newWO": "新規作業指示書"
     },
@@ -376,7 +377,7 @@
     "expiringCerts": "期限切れが近い証明書",
     "fleetReadiness": "船隊の稼働準備状況",
     "gridUptime": "系統稼働率",
-    "healthScore": "ヘルススコア",
+    "healthScore": "計画どおりの設備",
     "networkUptime": "ネットワーク稼働率",
     "noEventsThisWeek": "今週は予定された作業がありません",
     "oeeScore": "OEE",
@@ -405,7 +406,9 @@
     "oeeAvailability": "可用性",
     "oeePerformance": "パフォーマンス",
     "oeeQuality": "品質",
-    "procurementApprovalHint": "割り当てられた資材・購買リクエストを確認します。"
+    "procurementApprovalHint": "割り当てられた資材・購買リクエストを確認します。",
+    "activityByPerson": "{{name}} - {{part}}のメンテナンス",
+    "activityMaintenance": "{{part}}のメンテナンス"
   },
   "workOrders": {
     "title": "作業指示書",
@@ -522,10 +525,10 @@
     "deletedToast": "作業指示を削除しました",
     "deleteFailedToast": "作業指示を削除できませんでした",
     "notFound": "作業指示が見つかりません",
-    "start": "開始",
-    "continue": "続行",
+    "start": "発行",
+    "continue": "作業を開始",
     "complete": "完了",
-    "cancelAction": "キャンセル",
+    "cancelAction": "作業指示をキャンセル",
     "requiredFieldsHint": "タイトルと施設は必須です。",
     "addChecklistStep": "手順を追加",
     "deleteChecklistStep": "手順を削除: {{step}}",
@@ -570,7 +573,8 @@
     "timeHistory": "作業時間記録の履歴",
     "confirmDeleteTimeEntry": "この作業時間記録を削除しますか？",
     "confirmDeleteTimeEntryTitle": "作業時間記録を削除しますか？",
-    "totalTime": "合計時間"
+    "totalTime": "合計時間",
+    "checklistStepRemoved": "ステップを削除しました"
   },
   "maintenance": {
     "title": "メンテナンス記録",
@@ -795,7 +799,8 @@
     "deleteItemTitle": "{{name}}を削除",
     "partNumberLabel": "{{part}}番号",
     "mappingNoGuess": "原資料で確認した施設のみを選択してください。Nerythが推測して割り当てることはありません。",
-    "mappingReason": "確認理由"
+    "mappingReason": "確認理由",
+    "emptyNoItems": "在庫はまだありません。最初の品目を追加して、在庫管理を始めましょう。"
   },
   "domain": {
     "maintainedComponent": "保全対象コンポーネント",
@@ -840,7 +845,7 @@
     "created": "テナントユーザーを作成しました",
     "staleVersion": "このアカウントは変更されています。最新データを読み込みました。",
     "mutationFailed": "アクセスの更新に失敗しました",
-    "userLimitReached": "プランのアクティブユーザー上限に達しました。未使用のアカウントを無効にするか、プランをアップグレードしてください。",
+    "userLimitReached": "プランのアクティブユーザー上限に達しました。未使用のアカウントを無効にするか、Neryth サポートにお問い合わせください。",
     "approve": "承認",
     "restore": "復元",
     "resetPassword": "パスワードをリセット",
@@ -1020,15 +1025,19 @@
     "resetPasswordFailed": "パスワードをリセットできませんでした",
     "approveFailed": "承認に失敗しました",
     "capacity": {
-      "title": "人員枠",
-      "used": "{{limit}}枠中{{used}}枠を使用中",
+      "title": "アクティブユーザー",
+      "used": "アクティブユーザー {{used}}/{{limit}}人",
       "available": "残り{{count}}枠",
       "available_other": "残り{{count}}枠",
       "full": "空き枠はありません",
       "description": "有効なアカウントだけが枠を使用します。保留中または無効なアカウントは含まれません。",
       "loadFailed": "人員枠を読み込めませんでした。",
       "managePlan": "プランを管理"
-    }
+    },
+    "allFacilities": "すべての施設",
+    "statusPending": "承認待ち",
+    "statusRejected": "却下",
+    "statusInactive": "無効"
   },
   "settings": {
     "title": "設定",
@@ -1047,7 +1056,9 @@
       "deleteMessage": "このタイプを削除してもよろしいですか？",
       "title": "施設タイプ",
       "count": "{{count}}件の{{facility}}タイプが定義済み",
-      "hint": "船舶、工場、{{facilityUpper}}などの{{facility}}カテゴリーを定義します。これらのタイプは新しい{{facility}}を作成する際の選択肢として表示されます。"
+      "hint": "船舶、工場、{{facilityUpper}}などの{{facility}}カテゴリーを定義します。これらのタイプは新しい{{facility}}を作成する際の選択肢として表示されます。",
+      "empty": "タイプはまだありません。「船舶」や「作業場」などのタイプを追加してください。",
+      "count_other": "{{count}}件の{{facility}}タイプが定義済み"
     },
     "ranks": {
       "namePlaceholder": "機関長",
@@ -1113,7 +1124,8 @@
       "newRank": "新規ランク",
       "title": "ランク",
       "hint": "人員のランクと権限レベルを定義します。各ランクのチェックボックスをオンにして権限を選択してください。上位レベルのランクは下位レベルの権限を継承します。",
-      "noPermissions": "権限なし"
+      "noPermissions": "権限なし",
+      "count_other": "{{count}}件のランクが定義済み"
     },
     "maintenanceTypes": {
       "namePlaceholder": "定期メンテナンス",
@@ -1126,7 +1138,8 @@
       "title": "メンテナンスタイプ",
       "hint": "定期メンテナンス、トラブルシューティング、オーバーホールなどのメンテナンスカテゴリーを定義します。これらのタイプはメンテナンス記録を作成する際に選択できます。",
       "editType": "メンテナンスタイプを編集",
-      "count": "{{count}}件のメンテナンスタイプが定義済み"
+      "count": "{{count}}件のメンテナンスタイプが定義済み",
+      "count_other": "{{count}}件のメンテナンスタイプが定義済み"
     },
     "terminology": "用語",
     "approvalAuthority": "承認権限",
@@ -1265,7 +1278,16 @@
     "NOT_AUTHENTICATED": "セッションが終了しました。もう一度サインインしてください。",
     "INVENTORY_VERSION_CONFLICT": "このレコードは他のユーザーによって変更されました。更新してもう一度お試しください。",
     "FACILITY_FORBIDDEN": "この施設へのアクセス権がありません。",
-    "PROCUREMENT_VERSION_CONFLICT": "このレコードは他のユーザーによって変更されました。更新してもう一度お試しください。"
+    "PROCUREMENT_VERSION_CONFLICT": "このレコードは他のユーザーによって変更されました。更新してもう一度お試しください。",
+    "SUBSCRIPTION_AI_LIMIT_REACHED": "過去30日間のAI支援の上限に達しました。上限の引き上げについては Neryth サポートにお問い合わせください。",
+    "AI_BURST_LIMIT": "短時間に質問が集中しています。1分ほど待ってからもう一度お試しください。",
+    "AI_DAILY_LIMIT": "本日のAIへの質問回数の上限に達しました。明日もう一度お試しください。",
+    "FACILITY_LIMIT_REACHED": "プランの施設数の上限に達しました。追加するには Neryth サポートにお問い合わせください。",
+    "USER_LIMIT_REACHED": "プランのユーザー数の上限に達しました。ユーザーを無効にするか、Neryth サポートにお問い合わせください。",
+    "SUBSCRIPTION_LIMIT_REACHED": "プランの上限に達しました。引き上げについては Neryth サポートにお問い合わせください。",
+    "SUBSCRIPTION_STORAGE_LIMIT_REACHED": "プランのストレージ上限に達しました。ファイルを削除するか、Neryth サポートにお問い合わせください。",
+    "SUBSCRIPTION_INACTIVE": "サブスクリプションが有効ではありません。Neryth サポートにお問い合わせください。",
+    "FEATURE_NOT_AVAILABLE": "この機能はご利用のプランに含まれていません。Neryth サポートにお問い合わせください。"
   },
   "chat": {
     "helpAssistant": "ヘルプアシスタント",
@@ -1300,7 +1322,10 @@
     "closeChatAria": "チャットを閉じる",
     "openChatAria": "チャットを開く",
     "confidenceTooltip": "信頼度: {{percent}}%",
-    "minimizeAria": "最小化"
+    "minimizeAria": "最小化",
+    "emptyHelp": "システムの使い方について何でも質問してください。",
+    "emptyManual": "設備マニュアルについて何でも質問してください。",
+    "emptyMaintenance": "メンテナンス作業について何でも質問してください。"
   },
   "report": {
     "title": "レポート",
@@ -1587,7 +1612,8 @@
     "addTeamMembersDesc": "人員メニューから技術者、マネージャー、閲覧者を追加できます。各ユーザーは特定の施設に割り当てることができます。",
     "everythingReady": "準備完了です！",
     "readyDesc": "システムのセットアップが完了しました。ダッシュボードに移動するか、デモデータを読み込んで確認してください。",
-    "loadDemoDesc": "サンプルの施設、設備、メンテナンス記録、作業指示書を読み込みます。"
+    "loadDemoDesc": "サンプルの施設、設備、メンテナンス記録、作業指示書を読み込みます。",
+    "tourLabel": "ツアー"
   },
   "photos": {
     "supportedFormats": "JPEG、PNG、WebP（最大10MB）",
@@ -1833,7 +1859,7 @@
     "title": "マニュアル",
     "emptyHint": "アップロードから始めましょう",
     "areYouSure": "このマニュアルを削除してもよろしいですか？",
-    "fileTypes": "PDF、DOC、DOCX、TXT（最大50MB）",
+    "fileTypes": "PDF、TXT、MD（最大10MB）。DOC/DOCXは保存されますが、AIアシスタントでは検索できません。",
     "deleteFailed": "削除に失敗しました",
     "selectFile": "ファイルを選択してください",
     "uploadFailed": "アップロードに失敗しました",
@@ -1891,7 +1917,13 @@
       "TRAINING": "トレーニング",
       "OTHER": "その他",
       "GENERAL": "一般"
-    }
+    },
+    "uploadTitle": "マニュアルをアップロード",
+    "deleteTitle": "マニュアルを削除",
+    "fileTooLarge": "このファイルは10MBを超えています。より小さいファイルを選択してください。",
+    "downloadBlocked": "セキュリティスキャンに合格するまでダウンロードできません。",
+    "allCategories": "すべてのカテゴリ",
+    "aiNeedsFacility": "施設を選択しない場合、マニュアルは保存されますが、AIアシスタントは検索できません。"
   },
   "facilitySetup": {
     "defaultTemplates": "デフォルトテンプレート",
@@ -3578,9 +3610,9 @@
     "users": "アクティブユーザー",
     "facilities": "施設",
     "storage": "保護ストレージ",
-    "aiAssists": "今月のAI支援",
-    "aiAllowance": "ユーザーあたり{{perUser}}件 × {{users}}名 = 今月 {{total}}件",
-    "aiAllowanceCapped": "ユーザーあたり{{perUser}}件 × {{users}}名、上限{{cap}}件 = 今月 {{total}}件",
+    "aiAssists": "AI支援（過去30日間）",
+    "aiAllowance": "ユーザーあたり{{perUser}}件 × {{users}}名 = 30日間で{{total}}件",
+    "aiAllowanceCapped": "ユーザーあたり{{perUser}}件 × {{users}}名、上限{{cap}}件 = 30日間で{{total}}件",
     "needMore": "別の上限が必要ですか？",
     "contactOnly": "有料サブスクリプションはまだ有効ではありません。運用準備が完了次第、この機能をできるだけ早く公開します。",
     "contactUpgrade": "プランを確認",
@@ -3625,7 +3657,9 @@
       "cancelDescription": "サポートへ解約を申請してください。変更前にアカウント権限、終了日、残りのアクセスを確認します。",
       "cancelPending": "現在の期間終了時の解約がすでに予定されています。",
       "requestCancellation": "解約を申請",
-      "supportEmailNote": "メールアプリで宛先入力済みのメッセージが開きます。開かない場合は {{email}} 宛にご連絡ください。"
+      "supportEmailNote": "メールアプリで宛先入力済みのメッセージが開きます。開かない場合は {{email}} 宛にご連絡ください。",
+      "userLimit_other": "アクティブユーザー最大{{count}}人",
+      "facilityLimit_other": "アクティブ施設最大{{count}}件"
     },
     "state": {
       "PENDING_EMAIL_VERIFICATION": "メール確認待ち",
@@ -3645,7 +3679,11 @@
     "noTimeLimit": "期間制限なし",
     "freeMoreSeats": "無料プランのユーザー数と施設数は固定です。増やす場合は Neryth サポートにご連絡ください。管理者がワークスペースを上位プランに移行できます。",
     "freeMoreSeatsSubject": "無料プランでユーザーまたは施設を増やしたい",
-    "freeContact": "サポートに連絡"
+    "freeContact": "サポートに連絡",
+    "moreCapacitySubject": "プランのユーザー数または施設数の追加",
+    "aiAllowance_other": "ユーザーあたり{{perUser}}件 × {{users}}名 = 30日間で{{total}}件",
+    "aiAllowanceCapped_other": "ユーザーあたり{{perUser}}件 × {{users}}名、上限{{cap}}件 = 30日間で{{total}}件",
+    "contactSupport": "サポートに連絡"
   },
   "shiftHandover": {
     "eyebrow": "運用",

@@ -2,7 +2,6 @@ import { useState, useCallback, useEffect } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueries } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import i18n from 'i18next';
 import {
     ClipboardText as ClipboardList, Plus, Calendar, Clock,
     CaretRight as ChevronRight,
@@ -23,6 +22,7 @@ import EmptyState from '../components/EmptyState';
 import HintButton from '../components/HintButton';
 import StatusBadge from '../components/StatusBadge';
 import { Button } from '../components/ui';
+import { formatDate } from '../lib/format';
 
 /* i18n keys for filter dropdowns — resolved inside component via useStatusConfig() */
 const STATUS_KEYS: Record<string, string> = {
@@ -81,6 +81,9 @@ interface WorkOrder {
     _count?: { documents: number; stockMovements: number };
     createdAt: string;
 }
+
+/** A finished work order's priority no longer helps anyone decide what to do next. */
+const isClosedStatus = (status: string) => status === 'COMPLETED' || status === 'CANCELLED';
 
 export default function WorkOrders() {
     const { user } = useAuthStore();
@@ -229,10 +232,6 @@ export default function WorkOrders() {
         return new Date(wo.dueDate) < new Date();
     };
 
-    const formatDate = (dateStr?: string) => {
-        if (!dateStr) return '-';
-        return new Date(dateStr).toLocaleDateString(i18n.language, { day: '2-digit', month: '2-digit', year: 'numeric' });
-    };
 
     const getChecklistProgress = (checklist: WorkOrder['checklist']) => {
         if (!checklist || checklist.length === 0) return null;
@@ -246,7 +245,7 @@ export default function WorkOrders() {
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                 <div>
                     <div className="flex items-center gap-2">
-                        <h1 className="text-2xl font-bold text-n-text">{pageHeading}</h1>
+                        <h1 className="page-title">{pageHeading}</h1>
                         <HintButton hint={i18t('workOrders.listHint', { parts: t.parts })} />
                     </div>
                     <p className="text-sm text-n-muted mt-1">{i18t('workOrders.subtitle')}</p>
@@ -422,7 +421,7 @@ export default function WorkOrders() {
                                         <div className="flex items-center gap-1.5 flex-wrap">
                                             <span className="text-xs font-mono text-n-muted">{wo.workOrderNumber}</span>
                                             <StatusBadge status={wo.status} />
-                                            <StatusBadge status={wo.priority} />
+                                            {!isClosedStatus(wo.status) && <StatusBadge status={wo.priority} />}
                                             <span className={`text-xs ${TYPE_KEYS[wo.type]?.color}`}>
                                                 {i18t(TYPE_KEYS[wo.type]?.key || '')}
                                             </span>
@@ -505,7 +504,7 @@ export default function WorkOrders() {
                                             >
                                                 <div className="flex items-center gap-2 mb-1.5">
                                                     <span className="text-[10px] font-mono text-n-muted">{wo.workOrderNumber}</span>
-                                                    <StatusBadge status={wo.priority} size="sm" />
+                                                    {!isClosedStatus(wo.status) && <StatusBadge status={wo.priority} size="sm" />}
                                                 </div>
                                                 <p className="text-sm font-medium text-n-text line-clamp-2">{wo.title}</p>
                                                 <div className="flex items-center justify-between mt-2">

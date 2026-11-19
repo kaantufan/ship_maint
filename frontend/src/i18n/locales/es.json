@@ -171,7 +171,8 @@
     "disable": "Desactivar",
     "enable": "Activar",
     "hide": "Ocultar",
-    "show": "Mostrar"
+    "show": "Mostrar",
+    "downloadPopupBlocked": "Tu navegador bloqueó la ventana de descarga. Permite las ventanas emergentes de este sitio e inténtalo de nuevo."
   },
   "nav": {
     "dashboard": "Panel",
@@ -338,7 +339,7 @@
     "liveConnection": "Conexión en vivo",
     "quickActions": {
       "newWO": "Nueva orden de trabajo",
-      "newMaintenance": "Nuevo mantenimiento",
+      "newMaintenance": "Nuevo registro de mantenimiento",
       "newFacility": "Nueva {{facility}}",
       "newPersonnel": "Nuevo personal"
     },
@@ -348,7 +349,7 @@
     "fleetHealth": "Salud de la flota",
     "overviewTitle": "Resumen de {{entity}}",
     "totalEntity": "Total de {{entity}}",
-    "healthScore": "Puntuación de Salud",
+    "healthScore": "Equipos al día",
     "entityHealth": "Salud de {{entity}}",
     "oeeScore": "OEE",
     "networkUptime": "Tiempo de actividad de red",
@@ -405,7 +406,9 @@
     "oeeAvailability": "Disponibilidad",
     "oeePerformance": "Rendimiento",
     "oeeQuality": "Calidad",
-    "procurementApprovalHint": "Revisa las solicitudes de material y compra asignadas."
+    "procurementApprovalHint": "Revisa las solicitudes de material y compra asignadas.",
+    "activityByPerson": "{{name}}: mantenimiento de {{part}}",
+    "activityMaintenance": "Mantenimiento de {{part}}"
   },
   "workOrders": {
     "title": "Ordenes de trabajo",
@@ -522,10 +525,10 @@
     "deletedToast": "Orden de trabajo eliminada",
     "deleteFailedToast": "No se pudo eliminar la orden de trabajo",
     "notFound": "Orden de trabajo no encontrada",
-    "start": "Iniciar",
-    "continue": "Continuar",
+    "start": "Liberar",
+    "continue": "Iniciar trabajo",
     "complete": "Completar",
-    "cancelAction": "Cancelar",
+    "cancelAction": "Cancelar orden de trabajo",
     "requiredFieldsHint": "El título y la instalación son obligatorios.",
     "addChecklistStep": "Añadir paso",
     "deleteChecklistStep": "Eliminar paso: {{step}}",
@@ -570,7 +573,8 @@
     "timeHistory": "Historial de registros de tiempo",
     "confirmDeleteTimeEntry": "¿Eliminar este registro de tiempo?",
     "confirmDeleteTimeEntryTitle": "¿Eliminar el registro de tiempo?",
-    "totalTime": "Tiempo total"
+    "totalTime": "Tiempo total",
+    "checklistStepRemoved": "Paso eliminado"
   },
   "maintenance": {
     "title": "Registros de mantenimiento",
@@ -795,7 +799,8 @@
     "deleteItemTitle": "Eliminar artículo: {{name}}",
     "partNumberLabel": "Número de {{part}}",
     "mappingNoGuess": "Elija solo la instalación verificada en los registros de origen. Neryth nunca la adivinará.",
-    "mappingReason": "Motivo de verificación"
+    "mappingReason": "Motivo de verificación",
+    "emptyNoItems": "Aún no hay inventario: añade tu primer artículo para empezar a controlar el stock."
   },
   "domain": {
     "maintainedComponent": "Componente mantenido",
@@ -840,7 +845,7 @@
     "created": "Usuario del inquilino creado",
     "staleVersion": "Esta cuenta cambió. Se cargaron los datos más recientes.",
     "mutationFailed": "No se pudo actualizar el acceso",
-    "userLimitReached": "Has alcanzado el límite de usuarios activos de tu plan. Desactiva una cuenta que no uses o mejora tu plan.",
+    "userLimitReached": "Has alcanzado el límite de usuarios activos de tu plan. Desactiva una cuenta que no uses o contacta con el soporte de Neryth.",
     "approve": "Aprobar",
     "restore": "Restaurar",
     "resetPassword": "Restablecer contraseña",
@@ -1020,15 +1025,19 @@
     "resetPasswordFailed": "No se pudo restablecer la contraseña",
     "approveFailed": "Error al aprobar",
     "capacity": {
-      "title": "Plazas de personal",
-      "used": "{{used}} de {{limit}} plazas ocupadas",
+      "title": "Usuarios activos",
+      "used": "{{used}} de {{limit}} usuarios activos",
       "available": "{{count}} plaza disponible",
       "available_other": "{{count}} plazas disponibles",
       "full": "No quedan plazas disponibles",
       "description": "Solo las cuentas activas ocupan una plaza. Las pendientes e inactivas no cuentan.",
       "loadFailed": "No se pudo cargar la capacidad de personal.",
       "managePlan": "Gestionar plan"
-    }
+    },
+    "allFacilities": "Todas las instalaciones",
+    "statusPending": "Pendiente de aprobación",
+    "statusRejected": "Rechazado",
+    "statusInactive": "Inactivo"
   },
   "settings": {
     "title": "Configuracion",
@@ -1046,8 +1055,10 @@
       "editType": "Editar tipo",
       "deleteMessage": "¿Está seguro de que desea eliminar este tipo?",
       "title": "Tipos de instalación",
-      "count": "{{count}} tipo(s) de {{facility}} definido(s)",
-      "hint": "Defina categorías de {{facility}} como Barco, Taller, {{facilityUpper}}. Estos tipos se ofrecen como opciones al crear un nuevo {{facility}}."
+      "count": "{{count}} tipo de {{facility}} definido",
+      "hint": "Defina categorías de {{facility}} como Barco, Taller, {{facilityUpper}}. Estos tipos se ofrecen como opciones al crear un nuevo {{facility}}.",
+      "empty": "Aún no hay tipos. Añade tipos como Barco o Taller.",
+      "count_other": "{{count}} tipos de {{facility}} definidos"
     },
     "ranks": {
       "namePlaceholder": "Jefe de máquinas",
@@ -1106,14 +1117,15 @@
       "permissionsHint": "Marque las casillas para otorgar permisos a este rango",
       "permissionsLabel": "Permisos",
       "level": "Nivel",
-      "count": "{{count}} rango(s) definido(s)",
+      "count": "{{count}} rango definido",
       "new": "Nuevo rango",
       "levelHint": "Número bajo = alta autoridad",
       "deleteMessage": "¿Está seguro de que desea eliminar este rango?",
       "newRank": "Nuevo rango",
       "title": "Rangos",
       "hint": "Defina rangos de personal y niveles de autoridad. Seleccione los permisos marcando las casillas de cada rango. Los rangos de nivel superior heredan los permisos de los niveles inferiores.",
-      "noPermissions": "Sin permisos"
+      "noPermissions": "Sin permisos",
+      "count_other": "{{count}} rangos definidos"
     },
     "maintenanceTypes": {
       "namePlaceholder": "Mantenimiento periódico",
@@ -1126,7 +1138,8 @@
       "title": "Tipos de mantenimiento",
       "hint": "Defina categorías de mantenimiento como Mantenimiento periódico, Resolución de problemas, Revisión general. Estos tipos se pueden seleccionar al crear un registro de mantenimiento.",
       "editType": "Editar tipo de mantenimiento",
-      "count": "{{count}} tipo(s) de mantenimiento definido(s)"
+      "count": "{{count}} tipo de mantenimiento definido",
+      "count_other": "{{count}} tipos de mantenimiento definidos"
     },
     "terminology": "Terminologia",
     "approvalAuthority": "Autoridad de aprobacion",
@@ -1265,7 +1278,16 @@
     "NOT_AUTHENTICATED": "Tu sesión ha finalizado. Vuelve a iniciar sesión.",
     "INVENTORY_VERSION_CONFLICT": "Otra persona modificó este registro. Actualiza e inténtalo de nuevo.",
     "FACILITY_FORBIDDEN": "No tienes acceso a esta instalación.",
-    "PROCUREMENT_VERSION_CONFLICT": "Otra persona modificó este registro. Actualiza e inténtalo de nuevo."
+    "PROCUREMENT_VERSION_CONFLICT": "Otra persona modificó este registro. Actualiza e inténtalo de nuevo.",
+    "SUBSCRIPTION_AI_LIMIT_REACHED": "Se alcanzó el límite de asistencias de IA de los últimos 30 días. Contacta con el soporte de Neryth para ampliarlo.",
+    "AI_BURST_LIMIT": "Demasiadas preguntas seguidas. Espera un minuto e inténtalo de nuevo.",
+    "AI_DAILY_LIMIT": "Has alcanzado el límite diario de preguntas a la IA. Inténtalo de nuevo mañana.",
+    "FACILITY_LIMIT_REACHED": "Se alcanzó el límite de instalaciones de tu plan. Contacta con el soporte de Neryth para añadir más.",
+    "USER_LIMIT_REACHED": "Se alcanzó el límite de usuarios de tu plan. Desactiva un usuario o contacta con el soporte de Neryth.",
+    "SUBSCRIPTION_LIMIT_REACHED": "Se alcanzó el límite de tu plan. Contacta con el soporte de Neryth para ampliarlo.",
+    "SUBSCRIPTION_STORAGE_LIMIT_REACHED": "Se alcanzó el límite de almacenamiento de tu plan. Elimina archivos o contacta con el soporte de Neryth.",
+    "SUBSCRIPTION_INACTIVE": "Tu suscripción no está activa. Contacta con el soporte de Neryth.",
+    "FEATURE_NOT_AVAILABLE": "Esta función no está incluida en tu plan. Contacta con el soporte de Neryth."
   },
   "chat": {
     "helpAssistant": "Asistente de ayuda",
@@ -1300,7 +1322,10 @@
     "closeChatAria": "Cerrar chat",
     "openChatAria": "Abrir chat",
     "confidenceTooltip": "Confianza: {{percent}}%",
-    "minimizeAria": "Minimizar"
+    "minimizeAria": "Minimizar",
+    "emptyHelp": "Pregúntame lo que quieras sobre el uso del sistema.",
+    "emptyManual": "Pregúntame lo que quieras sobre los manuales de equipos.",
+    "emptyMaintenance": "Pregúntame lo que quieras sobre las tareas de mantenimiento."
   },
   "report": {
     "title": "Informes",
@@ -1587,7 +1612,8 @@
     "addTeamMembersDesc": "Puedes añadir técnicos, gerentes y observadores desde el menú de Personal. Cada usuario puede ser asignado a instalaciones específicas.",
     "everythingReady": "¡Todo Está Listo!",
     "readyDesc": "Tu sistema está configurado. Ve al panel o carga datos de demostración para explorar.",
-    "loadDemoDesc": "Carga instalaciones, equipos, registros de mantenimiento y órdenes de trabajo de ejemplo."
+    "loadDemoDesc": "Carga instalaciones, equipos, registros de mantenimiento y órdenes de trabajo de ejemplo.",
+    "tourLabel": "Recorrido"
   },
   "photos": {
     "supportedFormats": "JPEG, PNG, WebP hasta 10MB",
@@ -1833,7 +1859,7 @@
     "title": "Manuales",
     "emptyHint": "Empiece subiendo",
     "areYouSure": "¿Está seguro de que desea eliminar este manual?",
-    "fileTypes": "PDF, DOC, DOCX, TXT (Máx. 50MB)",
+    "fileTypes": "PDF, TXT, MD — máx. 10 MB. Los DOC/DOCX se guardan, pero el asistente de IA no puede buscar en ellos.",
     "deleteFailed": "La eliminación falló",
     "selectFile": "Seleccione un archivo",
     "uploadFailed": "La carga falló",
@@ -1891,7 +1917,13 @@
       "TRAINING": "Capacitación",
       "OTHER": "Otro",
       "GENERAL": "General"
-    }
+    },
+    "uploadTitle": "Subir manual",
+    "deleteTitle": "Eliminar manual",
+    "fileTooLarge": "Este archivo supera los 10 MB. Elige un archivo más pequeño.",
+    "downloadBlocked": "La descarga está bloqueada hasta que se supere el análisis de seguridad.",
+    "allCategories": "Todas las categorías",
+    "aiNeedsFacility": "Sin una instalación, el manual se guarda, pero el asistente de IA no puede buscar en él."
   },
   "facilitySetup": {
     "defaultTemplates": "Plantillas predeterminadas",
@@ -3578,9 +3610,9 @@
     "users": "Usuarios activos",
     "facilities": "Instalaciones",
     "storage": "Almacenamiento protegido",
-    "aiAssists": "Asistencias de IA este mes",
-    "aiAllowance": "{{perUser}} por usuario × {{users}} usuarios = {{total}} este mes",
-    "aiAllowanceCapped": "{{perUser}} por usuario × {{users}} usuarios, con un tope de {{cap}} = {{total}} este mes",
+    "aiAssists": "Asistencias de IA (últimos 30 días)",
+    "aiAllowance": "{{perUser}} por usuario × {{users}} usuario = {{total}} cada 30 días",
+    "aiAllowanceCapped": "{{perUser}} por usuario × {{users}} usuario, con un tope de {{cap}} = {{total}} cada 30 días",
     "needMore": "¿Necesita otros límites?",
     "contactOnly": "Las suscripciones de pago aún no están activas. Esta sección se habilitará lo antes posible cuando termine la preparación operativa.",
     "contactUpgrade": "Ver opciones de plan",
@@ -3612,8 +3644,8 @@
       "priceAnnual": "€{{price}}/mes con compromiso anual",
       "priceMonthly": "€{{price}} mes a mes",
       "customQuote": "Oferta personalizada",
-      "userLimit": "Hasta {{count}} usuarios activos",
-      "facilityLimit": "Hasta {{count}} instalaciones activas",
+      "userLimit": "Hasta {{count}} usuario activo",
+      "facilityLimit": "Hasta {{count}} instalación activa",
       "storageLimit": "{{count}} MiB de almacenamiento protegido",
       "contractUsers": "Capacidad de usuarios definida en el pedido",
       "contractFacilities": "Capacidad de instalaciones definida en el pedido",
@@ -3625,7 +3657,9 @@
       "cancelDescription": "Envíe una solicitud de cancelación a soporte. Antes de cambiar nada, verificaremos la autoridad de la cuenta, la fecha de fin y el acceso restante.",
       "cancelPending": "La cancelación al final del periodo actual ya está programada.",
       "requestCancellation": "Solicitar cancelación",
-      "supportEmailNote": "Su aplicación de correo debería abrir un mensaje ya dirigido. Si no lo hace, escriba a {{email}}."
+      "supportEmailNote": "Su aplicación de correo debería abrir un mensaje ya dirigido. Si no lo hace, escriba a {{email}}.",
+      "userLimit_other": "Hasta {{count}} usuarios activos",
+      "facilityLimit_other": "Hasta {{count}} instalaciones activas"
     },
     "state": {
       "PENDING_EMAIL_VERIFICATION": "Verificación de correo pendiente",
@@ -3645,7 +3679,11 @@
     "noTimeLimit": "Sin límite de tiempo",
     "freeMoreSeats": "El plan gratuito incluye un número fijo de usuarios e instalaciones. Para obtener más, contacte con el soporte de Neryth; un administrador puede pasar su espacio de trabajo a un plan superior.",
     "freeMoreSeatsSubject": "Más usuarios o instalaciones en mi plan gratuito",
-    "freeContact": "Contactar con soporte"
+    "freeContact": "Contactar con soporte",
+    "moreCapacitySubject": "Más usuarios o instalaciones en mi plan",
+    "aiAllowance_other": "{{perUser}} por usuario × {{users}} usuarios = {{total}} cada 30 días",
+    "aiAllowanceCapped_other": "{{perUser}} por usuario × {{users}} usuarios, con un tope de {{cap}} = {{total}} cada 30 días",
+    "contactSupport": "Contactar con soporte"
   },
   "shiftHandover": {
     "eyebrow": "Operaciones",

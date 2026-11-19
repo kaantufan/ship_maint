@@ -146,9 +146,25 @@ describe('Personnel capability-aware controls', () => {
         renderPage();
         expect(await screen.findByRole('link', { name: 'Access Management' })).toHaveAttribute('href', '/access-management');
         expect(screen.queryByRole('button', { name: /Create personnel|Delete|Reset password|Approve|Resend confirmation|Select multiple/ })).not.toBeInTheDocument();
-        expect(screen.queryByText('ada@neryth.test')).not.toBeInTheDocument();
-        expect(screen.queryByText('Pending')).not.toBeInTheDocument();
+        // The API only sends account metadata to tenant admins, so only they see e-mail and account status on the card.
+        expect(await screen.findByText('ada@neryth.test')).toBeInTheDocument();
+        expect(screen.getByText('personnel.statusPending')).toBeInTheDocument();
         expect(mockApi.ranks.getAll).toHaveBeenCalledOnce();
+    });
+
+    it('searches personnel by e-mail as well as by name (tenant admin)', async () => {
+        mockApi.personnel.getAll.mockResolvedValue({ data: [
+            targetPersonnel,
+            { ...targetPersonnel, id: 'person-2', name: 'Grace Hopper', email: 'grace@neryth.test' },
+        ] });
+        const user = userEvent.setup();
+        renderPage();
+        await screen.findByText('Grace Hopper');
+
+        await user.type(screen.getByPlaceholderText('personnel.searchPlaceholder'), 'GRACE@');
+
+        expect(screen.getByText('Grace Hopper')).toBeInTheDocument();
+        expect(screen.queryByText('Ada Lovelace')).not.toBeInTheDocument();
     });
 
     it('does not expose operational edit controls to a viewer', async () => {

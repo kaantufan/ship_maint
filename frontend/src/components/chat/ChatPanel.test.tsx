@@ -56,6 +56,7 @@ let mockMessages: Array<{
     role: 'user' | 'assistant';
     content: string;
     timestamp: Date;
+    confidence?: number;
     sources?: Array<{
         content: string;
         similarity: number;
@@ -238,5 +239,45 @@ describe('ChatPanel — traceable citations', () => {
         expect(screen.queryByText(longSnippet)).not.toBeInTheDocument();
         const snippet = screen.getByText(content => content.endsWith('…'));
         expect(snippet.textContent?.length).toBeLessThanOrEqual(240);
+    });
+});
+
+describe('ChatPanel — answer readability (W16)', () => {
+    beforeEach(() => {
+        mockIsLoading = false;
+        mockMessages = [];
+    });
+
+    it('turns [Source n] markers into numbered chips and renders list lines as lists', () => {
+        mockMessages = [{
+            id: 'a1', role: 'assistant', timestamp: new Date(), confidence: 0.7,
+            content: 'Check the filter [Source 1].\n- Isolate the pump\n- Drain the line [2]\nDone.',
+        }];
+
+        const { container } = renderPanel();
+
+        expect(container.textContent).not.toContain('[Source 1]');
+        expect(container.querySelectorAll('sup')).toHaveLength(2);
+        const items = container.querySelectorAll('li');
+        expect(items).toHaveLength(2);
+        expect(items[0].textContent).toBe('Isolate the pump');
+        expect(container.querySelector('li sup')?.textContent).toBe('2');
+        expect(screen.getByText('chat.confidenceMedium')).toBeInTheDocument();
+    });
+
+    it('shows the confidence label next to the dot, not only as a tooltip', () => {
+        mockMessages = [
+            { id: 'a1', role: 'assistant', timestamp: new Date(), content: 'x', confidence: 0.95 },
+            { id: 'a2', role: 'assistant', timestamp: new Date(), content: 'y', confidence: 0.3 },
+        ];
+        renderPanel();
+
+        expect(screen.getByText('chat.confidenceHigh')).toBeInTheDocument();
+        expect(screen.getByText('chat.confidenceLow')).toBeInTheDocument();
+    });
+
+    it('uses one full-sentence empty state per assistant', () => {
+        renderPanel();
+        expect(screen.getByText('chat.emptyHelp')).toBeInTheDocument();
     });
 });

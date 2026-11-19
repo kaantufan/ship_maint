@@ -168,7 +168,7 @@ describe('Reports response normalization', () => {
         expect(formatSavedReportDate({
             generatedAt: '2026-07-10T10:00:00.000Z',
             createdAt: 'invalid',
-        })).toBe(new Date('2026-07-10T10:00:00.000Z').toLocaleDateString());
+        })).toMatch(/^\d{2} Jul 2026$/);
         expect(formatSavedReportDate({ generatedAt: null, createdAt: 'invalid' })).toBe('—');
     });
 

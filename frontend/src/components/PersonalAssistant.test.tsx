@@ -85,6 +85,8 @@ describe('PersonalAssistant principal-scoped greeting', () => {
         expect(document.getElementById('root')).toHaveAttribute('inert');
         expect(document.getElementById('root')).toHaveAttribute('aria-hidden', 'true');
         expect(storage.write).toHaveBeenCalledWith('assistant-greeting:shown', { companyId: 'company-1', userId: 'user-1' }, true, 'session');
+        // First show also persists the opt-out, so the welcome never returns in a later session.
+        expect(storage.write).toHaveBeenCalledWith('assistant-greeting:skip', { companyId: 'company-1', userId: 'user-1' }, true);
 
         fireEvent.click(screen.getByRole('button', { name: 'welcome.actions.reviewTasks' }));
         await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/work-orders'));

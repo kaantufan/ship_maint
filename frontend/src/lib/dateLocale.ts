@@ -1,4 +1,4 @@
-import i18n from '../i18n';
+import i18n from 'i18next';
 import type { Locale } from 'date-fns';
 import { enUS, tr, es, de, ru, zhCN, fr, ja, ko, ptBR, arSA } from 'date-fns/locale';
 

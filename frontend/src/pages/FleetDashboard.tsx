@@ -195,7 +195,7 @@ export default function FleetDashboard() {
                     <TreeStructure size={24} aria-hidden="true" />
                 </div>
                 <div className="min-w-0">
-                    <h1 className="text-2xl font-bold text-n-text">{pageHeading}</h1>
+                    <h1 className="page-title">{pageHeading}</h1>
                     <p className="mt-1 text-sm text-n-muted">
                         {t(
                             'fleet.assets.description',

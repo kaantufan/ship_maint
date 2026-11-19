@@ -30,7 +30,7 @@ import {
   CircleNotch as Loader2
 } from '@phosphor-icons/react';
 import { format } from 'date-fns';
-import { enUS } from 'date-fns/locale';
+import { getDateLocale } from '../lib/dateLocale';
 import { formatCurrency } from '../lib/format';
 
 const STATUS_COLORS = {
@@ -138,7 +138,7 @@ export default function PurchaseOrders() {
       {/* Header */}
       <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-n-text">
+          <h1 className="page-title">
             {t('purchaseOrders.title')}
           </h1>
           <p className="text-sm text-n-muted">
@@ -277,7 +277,7 @@ export default function PurchaseOrders() {
                       </div>}
                     </div>
                     <p className="text-xs text-n-muted mt-3">
-                      {t('purchaseOrders.createdAt')}: {format(new Date(po.createdAt), 'dd MMM yyyy', { locale: enUS })}
+                      {t('purchaseOrders.createdAt')}: {format(new Date(po.createdAt), 'dd MMM yyyy', { locale: getDateLocale() })}
                     </p>
                   </Link>
                   <div className="flex items-center gap-2">

@@ -65,6 +65,8 @@ export default function PersonalAssistant() {
                 true,
                 'session',
             );
+            // Welcome once per user, not once per browser session.
+            writePrincipalValue(`${PRINCIPAL_STORAGE_NAMESPACE.assistantGreeting}:skip`, principal, true);
         }
     }, [principalKey, principal]);
 
