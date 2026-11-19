@@ -40,7 +40,6 @@ vi.mock('react-i18next', () => ({
                 'personnel.capacity.full': 'No places available',
                 'personnel.capacity.description': 'Only active accounts use a place.',
                 'personnel.capacity.loadFailed': 'Capacity is unavailable.',
-                'personnel.capacity.managePlan': 'Manage plan',
             };
             return values[key] ?? key;
         },

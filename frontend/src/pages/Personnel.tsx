@@ -21,6 +21,8 @@ import { useForm } from 'react-hook-form';
 import { cn } from '../lib/utils';
 import { useCreateQueryModal } from '../hooks/useCreateQueryModal';
 import { useSubscription } from '../hooks/useSubscription';
+import { createSupportMailto } from '../config/contact';
+import { foldForSearch, lowerCase } from '../lib/format';
 import { canManagePersonnel, isTenantAdmin, useAuthStore } from '../store/authStore';
 import { Link } from 'react-router-dom';
 import { resolveIdentityLabel } from '../config/routeLabelRegistry';
@@ -213,8 +215,8 @@ export default function Personnel() {
 
     const personnel = (personnelData?.data || []).filter((p: any) => {
         if (!search) return true;
-        const q = search.toLowerCase();
-        return p.name?.toLowerCase().includes(q);
+        const q = foldForSearch(search.trim());
+        return foldForSearch(p.name ?? '').includes(q) || foldForSearch(p.email ?? '').includes(q);
     });
 
     const ranks = ((ranksData?.data || []) as any[]).sort((a: any, b: any) => a.level - b.level);
@@ -224,9 +226,17 @@ export default function Personnel() {
         if (person.rank?.name) return person.rank.name;
         if (person.rankId) {
             const r = ranks.find((r: any) => r.id === person.rankId);
-            return r?.name || '-';
+            if (r?.name) return r.name;
         }
-        return '-';
+        // No operational rank (e.g. tenant admins): show the account role instead of "-".
+        return person.role ? i18t(`roles.${person.role}`) : '-';
+    };
+
+    const isTenantWide = (person: any) => person.role === 'ADMIN' || person.role === 'SUPER_ADMIN';
+    const statusLabel = (person: any) => {
+        if (person.status === 'PENDING') return i18t('personnel.statusPending');
+        if (person.status === 'REJECTED') return i18t('personnel.statusRejected');
+        return person.isActive === false ? i18t('personnel.statusInactive') : null;
     };
 
     const unavailableResponsibilitiesBlocker = responsibilityDataResolved
@@ -264,7 +274,7 @@ export default function Personnel() {
                 <div>
                     <div className="flex items-center gap-2">
                         <h1 className="page-title">{pageHeading}</h1>
-                        <HintButton hint={i18t("personnel.hint", { facility: t.facility.toLowerCase(), role: i18t("roles.SUPER_ADMIN") })} />
+                        <HintButton hint={i18t("personnel.hint", { facility: lowerCase(t.facility), role: i18t("roles.SUPER_ADMIN") })} />
                     </div>
                     <p className="page-subtitle">{i18t('personnel.subtitle')}</p>
                 </div>
@@ -327,9 +337,9 @@ export default function Personnel() {
                                         ? i18t('personnel.capacity.available', { count: availableUserCount })
                                         : i18t('personnel.capacity.full')}
                                 </span>
-                                <Link to="/settings/subscription/unavailable" className="btn-secondary min-h-11 text-sm">
-                                    {i18t('personnel.capacity.managePlan')}
-                                </Link>
+                                <a href={createSupportMailto(i18t('subscription.moreCapacitySubject'))} className="btn-secondary min-h-11 text-sm">
+                                    {i18t('subscription.contactSupport')}
+                                </a>
                             </div>
                         )}
                     </div>
@@ -399,6 +409,7 @@ export default function Personnel() {
                                             className="font-medium"
                                             disabled={!canManageOperationalPersonnel}
                                         />
+                                        {canManageTenantAccounts && person.email && <p className="truncate text-xs text-n-muted">{person.email}</p>}
                                     </div>
                                 </div>
                                 <div className="flex flex-wrap items-center justify-end gap-1">
@@ -415,6 +426,9 @@ export default function Personnel() {
                                 <div className="flex items-center gap-2">
                                     <Shield className="w-3.5 h-3.5 text-n-muted" />
                                     <span className="text-sm text-n-text-sub">{getRankName(person)}</span>
+                                    {canManageTenantAccounts && statusLabel(person) && (
+                                        <span className="badge badge-warning text-xs">{statusLabel(person)}</span>
+                                    )}
                                     {(person.rank?.canApprove) && (
                                         <span className="badge badge-success text-xs">{i18t('personnel.approvalAuthorized')}</span>
                                     )}
@@ -422,7 +436,9 @@ export default function Personnel() {
                                 <div className="flex items-center gap-2">
                                     <Building2 className="w-3.5 h-3.5 text-n-muted" />
                                     <div className="flex flex-wrap gap-1">
-                                        {(person.facilityAssignments || []).length > 0 ?
+                                        {isTenantWide(person) ? (
+                                            <span className="text-xs text-n-muted">{i18t('personnel.allFacilities')}</span>
+                                        ) : (person.facilityAssignments || []).length > 0 ?
                                             (person.facilityAssignments || []).slice(0, 3).map((fa: any) => (
                                                 <span key={fa.facilityId || fa.facility?.id} className="badge badge-info text-xs">
                                                     {fa.facility?.name || t.facility}

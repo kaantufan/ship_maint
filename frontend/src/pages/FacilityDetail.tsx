@@ -38,6 +38,7 @@ import { format } from 'date-fns';
 import Decimal from 'decimal.js';
 import type { BillOfMaterial, InventoryItem } from '@shared/types';
 import { parseQuantityDecimalString } from '../lib/decimalString';
+import { lowerCase } from '../lib/format';
 
 const EMPTY_INVENTORY_ITEMS: InventoryItem[] = [];
 const EMPTY_BOM_ENTRIES: BillOfMaterial[] = [];
@@ -519,7 +520,7 @@ export default function FacilityDetail() {
                     <h2 className="flex min-w-0 items-center gap-2 font-semibold text-n-text">
                         <Settings size={18} />
                         <span className="break-words">{t.systems} ({f.systems?.length || 0})</span>
-                        <HintButton hint={`Manage the technical ${t.systems.toLowerCase()} (Main Engine, Generator, etc.) and ${t.parts.toLowerCase()} of each ${t.system.toLowerCase()} belonging to this ${t.facility.toLowerCase()} from here. You can start automatic maintenance tracking by defining maintenance intervals and criticality levels for ${t.parts.toLowerCase()}.`} />
+                        <HintButton hint={`Manage the technical ${lowerCase(t.systems)} (Main Engine, Generator, etc.) and ${lowerCase(t.parts)} of each ${lowerCase(t.system)} belonging to this ${lowerCase(t.facility)} from here. You can start automatic maintenance tracking by defining maintenance intervals and criticality levels for ${lowerCase(t.parts)}.`} />
                     </h2>
                     {canManage && (
                         <button onClick={() => openSystemModal()} className="btn-primary btn-sm !min-h-11 self-start sm:self-auto">
@@ -535,7 +536,7 @@ export default function FacilityDetail() {
                             <div className="p-3 rounded-lg bg-n-panel-alt mb-3">
                                 <Settings size={24} className="text-n-muted" />
                             </div>
-                            <p className="text-sm font-medium text-n-text">{i18t('facilities.noSystems', { system: t.system.toLowerCase() })}</p>
+                            <p className="text-sm font-medium text-n-text">{i18t('facilities.noSystems', { system: lowerCase(t.system) })}</p>
                         </div>
                     ) : (
                         f.systems.map((system: any) => (
@@ -554,7 +555,7 @@ export default function FacilityDetail() {
                                             <ChevronRight size={18} className="text-n-muted group-hover:text-n-text-sub transition-colors duration-200 ease-maritime" />
                                         )}
                                         <span className="min-w-0 break-words font-medium text-n-text">{system.name}</span>
-                                        <span className="flex-shrink-0 rounded-[var(--n-radius-btn)] bg-n-panel-alt px-2.5 py-1 text-xs font-bold text-n-muted">({system.parts?.length || 0} {t.part.toLowerCase()})</span>
+                                        <span className="flex-shrink-0 rounded-[var(--n-radius-btn)] bg-n-panel-alt px-2.5 py-1 text-xs font-bold text-n-muted">({system.parts?.length || 0} {lowerCase(t.part)})</span>
                                     </button>
                                     {canManage && (
                                         <div className="ml-7 flex flex-wrap gap-1 sm:ml-0 sm:flex-shrink-0">
@@ -575,7 +576,7 @@ export default function FacilityDetail() {
                                 {expandedSystems.has(system.id) && system.parts && (
                                     <div id={`system-parts-${system.id}`} className="mt-3 space-y-1 sm:ml-7">
                                         {system.parts.length === 0 ? (
-                                            <p className="text-sm text-n-muted py-2">{i18t('facilities.noParts', { part: t.part.toLowerCase() })}</p>
+                                            <p className="text-sm text-n-muted py-2">{i18t('facilities.noParts', { part: lowerCase(t.part) })}</p>
                                         ) : (
                                             system.parts.map((part: any) => (
                                                 <div key={part.id} className="flex flex-col gap-2 rounded-[var(--n-radius-card)] bg-n-panel-alt px-3 py-2 sm:flex-row sm:items-start sm:justify-between">

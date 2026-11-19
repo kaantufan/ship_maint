@@ -36,6 +36,24 @@ function buildActivePartScope(
     };
 }
 
+/** Open work orders past their due date (ON_HOLD is paused, drafts are not yet released). */
+function buildOverdueWorkOrderWhere(
+    accessibleFacilityIds: string[] | null,
+    facilityId: string | undefined,
+    now: Date
+): Record<string, unknown> {
+    return {
+        status: { in: ['OPEN', 'IN_PROGRESS'] },
+        deletedAt: null,
+        dueDate: { lt: now },
+        ...(facilityId
+            ? { facilityId }
+            : accessibleFacilityIds !== null
+                ? { facilityId: { in: accessibleFacilityIds } }
+                : {}),
+    };
+}
+
 const sendDashboardScopeError = (res: Response, error: unknown): boolean => {
     if (!(error instanceof FacilityScopeError)) return false;
     res.status(error.status).json({ error: { code: error.code, message: error.message } });
@@ -161,7 +179,7 @@ router.get('/stats', authenticate, async (req: Request, res: Response) => {
                 })
             : Promise.resolve(0);
 
-        const [facilityCount, partCount, pendingCount, overdueCount, upcomingCount, lowStockCount, quarantinedInventoryCount, openWorkOrderCount, expiringCertsCount, personnelCount, slaCount] = await Promise.all([
+        const [facilityCount, partCount, pendingCount, overdueCount, upcomingCount, lowStockCount, quarantinedInventoryCount, openWorkOrderCount, overdueWorkOrderCount, expiringCertsCount, personnelCount, slaCount] = await Promise.all([
             db.facility.count({ where: facilityWhere }),
             db.part.count({ where: partWhere }),
             db.maintenanceRecord.count({ where: { ...recordWhere, status: 'PENDING' } }),
@@ -186,6 +204,7 @@ router.get('/stats', authenticate, async (req: Request, res: Response) => {
                             : {}))
                 }
             }),
+            db.workOrder.count({ where: buildOverdueWorkOrderWhere(accessibleFacilityIds, facilityId, now) }),
             // V7.1 — Sertifika expiry (sektörel KPI: MARITIME/AVIATION/ENERGY/WATER)
             db.certificate.count({
                 where: {
@@ -213,6 +232,9 @@ router.get('/stats', authenticate, async (req: Request, res: Response) => {
             ? Math.max(0, Math.min(100, Math.round((1 - overdueCount / partCount) * 100)))
             : null;
 
+        // Overdue parts and overdue work orders are both "needs attention now".
+        const criticalCount = overdueCount + overdueWorkOrderCount;
+
         // V7.1 — Sektör-aware response (Dashboard.tsx getHealthKpi/getCriticalKpi/getActiveWorkKpi resolverleri buna bakar)
         const data = {
             // Bagimsiz alanlar (her sektörde aynı)
@@ -220,6 +242,7 @@ router.get('/stats', authenticate, async (req: Request, res: Response) => {
             parts: partCount,
             pendingApprovals: pendingCount,
             overdueMaintenance: overdueCount,
+            overdueWorkOrders: overdueWorkOrderCount,
             upcomingMaintenance: upcomingCount,
             lowStockItems: lowStockCount,
             quarantinedInventoryItems: quarantinedInventoryCount,
@@ -229,13 +252,13 @@ router.get('/stats', authenticate, async (req: Request, res: Response) => {
 
             // Frontend Dashboard.tsx alias'lari (V7.1)
             activeWorkOrders: openWorkOrderCount,
-            criticalAlerts: overdueCount,
+            criticalAlerts: criticalCount,
             healthScore,
 
             // Sektör-spesifik KPI alanlari
             sector,
             expiringCerts: expiringCertsCount,
-            criticalAlarms: overdueCount,
+            criticalAlarms: criticalCount,
             // No source query exists for these sector KPIs yet. Null prevents
             // the UI from presenting an unmeasured metric as a real zero.
             slaBreachRisk: null as number | null,
@@ -243,7 +266,7 @@ router.get('/stats', authenticate, async (req: Request, res: Response) => {
             seasonalTasks: null as number | null,
             siteRisks: null as number | null,
             pendingRequests: pendingCount,
-            overdueServices: overdueCount,
+            overdueServices: criticalCount,
 
             // Performans/uptime — V7.2 IoT/sensor entegrasyonunda
             oee: null as number | null,
@@ -386,6 +409,56 @@ router.get('/overdue', authenticate, async (req: Request, res: Response) => {
     }
 });
 
+// Overdue work orders (optional facility filter) — most overdue first
+router.get('/overdue-work-orders', authenticate, async (req: Request, res: Response) => {
+    try {
+        const user = req.user!;
+        const db = getTenantPrisma(user.companyId);
+        const facilityId = parseOptionalFacilitySelector(req.query.facilityId);
+        const limit = parsePositiveInteger(req.query.limit, 5, 50);
+        const accessibleFacilityIds = await getAccessibleFacilityIds(db, user);
+        if (facilityId) {
+            await assertEntityFacilityAccess(db, user, facilityId, accessibleFacilityIds);
+        }
+        const now = new Date();
+
+        const workOrders = await db.workOrder.findMany({
+            where: buildOverdueWorkOrderWhere(accessibleFacilityIds, facilityId, now),
+            select: {
+                id: true,
+                workOrderNumber: true,
+                title: true,
+                priority: true,
+                dueDate: true,
+                facility: { select: { name: true } },
+            },
+            orderBy: { dueDate: 'asc' },
+            take: Number(limit),
+        });
+
+        res.json({
+            success: true,
+            data: workOrders.map(wo => ({
+                id: wo.id,
+                workOrderNumber: wo.workOrderNumber,
+                title: wo.title,
+                priority: wo.priority,
+                dueDate: wo.dueDate,
+                facility: wo.facility?.name ?? '',
+                daysOverdue: wo.dueDate
+                    ? Math.max(1, Math.ceil((now.getTime() - wo.dueDate.getTime()) / (1000 * 60 * 60 * 24)))
+                    : null,
+            })),
+        });
+    } catch (error) {
+        if (sendDashboardScopeError(res, error)) return;
+        logger.error('Error fetching overdue work orders', { error });
+        res.status(500).json({
+            error: { code: 'DASHBOARD_OVERDUE_WORK_ORDERS_FAILED', message: 'Failed to fetch overdue work orders' },
+        });
+    }
+});
+
 // Recent activities (optional facility filter)
 router.get('/activity', authenticate, async (req: Request, res: Response) => {
     try {
@@ -428,9 +501,13 @@ router.get('/activity', authenticate, async (req: Request, res: Response) => {
         const activities = recentRecords.map(record => ({
             id: record.id,
             type: 'maintenance',
+            // `description` stays for older clients; the web UI composes a localized
+            // sentence from `partName` / `performedByName` instead.
             description: hidePerformer
                 ? `${record.part.name} maintenance`
                 : `${record.performedBy?.name ?? record.performedByNameSnapshot ?? 'Unknown'} - ${record.part.name} maintenance`,
+            partName: record.part.name,
+            performedByName: hidePerformer ? null : (record.performedBy?.name ?? record.performedByNameSnapshot ?? null),
             facility: record.part.system.facility.name,
             status: record.status,
             date: record.createdAt

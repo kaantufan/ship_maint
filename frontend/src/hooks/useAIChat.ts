@@ -7,6 +7,8 @@ import { useFacilityStore } from '../store/facilityStore';
 import { aiAPI } from '../services/api';
 import { API_BASE_URL, getCookie } from '../services/client';
 import { assertOnlineForMutation } from '../db/offlinePolicy';
+import i18next from 'i18next';
+import { aiFailureKey, apiErrorCode } from '../lib/apiError';
 
 type ChatbotType = 'HELP' | 'MANUAL' | 'MAINTENANCE';
 
@@ -100,10 +102,45 @@ function toError(value: unknown): Error {
   return value instanceof Error ? value : new Error('AI chat request failed');
 }
 
+/** Error carrying the API `error.code` so the UI can tell quota limits from a dropped connection. */
+class ChatHttpError extends Error {
+  constructor(readonly status: number, readonly code?: string) {
+    super(`Stream failed: HTTP ${status}`);
+  }
+}
+
+async function readErrorCode(res: Response): Promise<string | undefined> {
+  try {
+    const body: unknown = await res.json();
+    const error = isRecord(body) ? body.error : undefined;
+    return isRecord(error) && typeof error.code === 'string' ? error.code : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+type ChatState = { messages: AIChatMessage[]; conversationId: string | null };
+const EMPTY_CHAT: ChatState = { messages: [], conversationId: null };
+
 export function useAIChat(chatbotType: ChatbotType, options: UseAIChatOptions = {}) {
   const streaming = options.streaming !== false;
-  const [messages, setMessages] = useState<AIChatMessage[]>([]);
-  const [conversationId, setConversationId] = useState<string | null>(null);
+  // One history per assistant: Help, Manual and Maintenance never share messages or a conversation.
+  const [chats, setChats] = useState<Partial<Record<ChatbotType, ChatState>>>({});
+  const { messages, conversationId } = chats[chatbotType] ?? EMPTY_CHAT;
+  const patchChat = useCallback(
+    (type: ChatbotType, fn: (chat: ChatState) => ChatState) =>
+      setChats((prev) => ({ ...prev, [type]: fn(prev[type] ?? EMPTY_CHAT) })),
+    []
+  );
+  const setMessages = useCallback(
+    (type: ChatbotType, fn: (messages: AIChatMessage[]) => AIChatMessage[]) =>
+      patchChat(type, (chat) => ({ ...chat, messages: fn(chat.messages) })),
+    [patchChat]
+  );
+  const setConversationId = useCallback(
+    (type: ChatbotType, id: string | null) => patchChat(type, (chat) => ({ ...chat, conversationId: id })),
+    [patchChat]
+  );
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -119,8 +156,7 @@ export function useAIChat(chatbotType: ChatbotType, options: UseAIChatOptions = 
     requestGenerationRef.current += 1;
     abortRef.current?.abort();
     abortRef.current = null;
-    setMessages([]);
-    setConversationId(null);
+    setChats({});
     setIsLoading(false);
     setError(null);
 
@@ -130,6 +166,23 @@ export function useAIChat(chatbotType: ChatbotType, options: UseAIChatOptions = 
       abortRef.current = null;
     };
   }, [sessionEpoch]);
+
+  const previousTypeRef = useRef(chatbotType);
+  useEffect(() => {
+    if (previousTypeRef.current === chatbotType) return;
+    // Switching assistants abandons an in-flight answer: keep what streamed so far, drop an empty placeholder.
+    const left = previousTypeRef.current;
+    previousTypeRef.current = chatbotType;
+    requestGenerationRef.current += 1;
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setMessages(left, (prev) =>
+      prev
+        .filter((m) => !(m.isStreaming && !m.content))
+        .map((m) => (m.isStreaming ? { ...m, isStreaming: false } : m))
+    );
+    setIsLoading(false);
+  }, [chatbotType, setMessages]);
 
   const sendMessage = useCallback(
     async (text: string) => {
@@ -152,7 +205,7 @@ export function useAIChat(chatbotType: ChatbotType, options: UseAIChatOptions = 
         timestamp: new Date(),
         isStreaming: true,
       };
-      setMessages((prev) => [...prev, userMsg, placeholder]);
+      setMessages(chatbotType, (prev) => [...prev, userMsg, placeholder]);
       setIsLoading(true);
 
       // Fallback path — no streaming
@@ -166,7 +219,7 @@ export function useAIChat(chatbotType: ChatbotType, options: UseAIChatOptions = 
           });
           const response = isRecord(res) && isRecord(res.data) ? res.data : {};
           if (requestGenerationRef.current !== requestGeneration) return;
-          setMessages((prev) =>
+          setMessages(chatbotType, (prev) =>
             prev.map((m) =>
               m.id === assistantId
                 ? {
@@ -180,15 +233,15 @@ export function useAIChat(chatbotType: ChatbotType, options: UseAIChatOptions = 
             )
           );
           if (typeof response.conversationId === 'string') {
-            setConversationId(response.conversationId);
+            setConversationId(chatbotType, response.conversationId);
           }
         } catch (caught: unknown) {
           if (requestGenerationRef.current !== requestGeneration) return;
           setError(toError(caught));
-          setMessages((prev) =>
+          setMessages(chatbotType, (prev) =>
             prev.map((m) =>
               m.id === assistantId
-                ? { ...m, content: '⚠️ Error — please try again.', isStreaming: false }
+                ? { ...m, content: `⚠️ ${i18next.t(aiFailureKey(apiErrorCode(caught), 'chat.error'))}`, isStreaming: false }
                 : m
             )
           );
@@ -232,7 +285,7 @@ export function useAIChat(chatbotType: ChatbotType, options: UseAIChatOptions = 
         });
 
         if (!res.ok || !res.body) {
-          throw new Error(`Stream failed: HTTP ${res.status}`);
+          throw new ChatHttpError(res.status, await readErrorCode(res));
         }
 
         const reader = res.body.getReader();
@@ -269,7 +322,7 @@ export function useAIChat(chatbotType: ChatbotType, options: UseAIChatOptions = 
               if (requestGenerationRef.current !== requestGeneration) return;
               if (typeof parsed.content === 'string' && parsed.content) {
                 accumulated += parsed.content;
-                setMessages((prev) =>
+                setMessages(chatbotType, (prev) =>
                   prev.map((m) =>
                     m.id === assistantId ? { ...m, content: accumulated } : m
                   )
@@ -279,7 +332,7 @@ export function useAIChat(chatbotType: ChatbotType, options: UseAIChatOptions = 
               const confidence = finiteNumber(parsed.confidence);
               if (confidence !== undefined) finalConfidence = confidence;
               if (typeof parsed.conversationId === 'string') {
-                setConversationId(parsed.conversationId);
+                setConversationId(chatbotType, parsed.conversationId);
               }
             } catch {
               // Ignore malformed lines (heartbeats etc.)
@@ -289,7 +342,7 @@ export function useAIChat(chatbotType: ChatbotType, options: UseAIChatOptions = 
 
         if (requestGenerationRef.current !== requestGeneration) return;
         // Finalize — stop streaming indicator, attach metadata
-        setMessages((prev) =>
+        setMessages(chatbotType, (prev) =>
           prev.map((m) =>
             m.id === assistantId
               ? {
@@ -309,12 +362,12 @@ export function useAIChat(chatbotType: ChatbotType, options: UseAIChatOptions = 
           && requestGenerationRef.current === requestGeneration
         ) {
           setError(err);
-          setMessages((prev) =>
+          setMessages(chatbotType, (prev) =>
             prev.map((m) =>
               m.id === assistantId
                 ? {
                     ...m,
-                    content: '⚠️ Connection lost — please try again.',
+                    content: `⚠️ ${i18next.t(aiFailureKey(err instanceof ChatHttpError ? err.code : undefined, 'chat.error'))}`,
                     isStreaming: false,
                   }
                 : m
@@ -328,21 +381,20 @@ export function useAIChat(chatbotType: ChatbotType, options: UseAIChatOptions = 
         if (abortRef.current === controller) abortRef.current = null;
       }
     },
-    [chatbotType, conversationId, currentFacilityId, streaming, token]
+    [chatbotType, conversationId, currentFacilityId, setConversationId, setMessages, streaming, token]
   );
 
   const clearChat = useCallback(() => {
     requestGenerationRef.current += 1;
     abortRef.current?.abort();
     abortRef.current = null;
-    setMessages([]);
+    patchChat(chatbotType, () => EMPTY_CHAT);
     setIsLoading(false);
     setError(null);
     if (conversationId) {
       aiAPI.deleteConversation(conversationId).catch(() => {});
     }
-    setConversationId(null);
-  }, [conversationId]);
+  }, [chatbotType, conversationId, patchChat]);
 
   return {
     messages,

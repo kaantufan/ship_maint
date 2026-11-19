@@ -48,6 +48,7 @@ import { getSidebarItemsForSector, type SidebarItemDef } from "../config/sidebar
 import { useCapabilities } from '../hooks/useCapabilities';
 
 const DESKTOP_MEDIA_QUERY = '(min-width: 768px)';
+const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform);
 
 /* ── Navigation sections ── */
 export default function Layout() {
@@ -388,7 +389,7 @@ export default function Layout() {
                 </div>
 
                 {/* Navigation */}
-                <nav aria-label={i18t('nav.primary')} className="relative z-10 flex-1 min-h-0 overflow-y-auto sidebar-scroll p-2 space-y-0.5 mt-1">
+                <nav aria-label={i18t('nav.primary')} className="relative z-10 flex-1 min-h-0 overflow-y-auto sidebar-scroll sidebar-scroll-fade p-2 pb-7 space-y-0.5 mt-1">
                     {/* Operations */}
                     {!collapsed && (
                         <p className="nav-section px-3 pt-1 pb-1.5">{t.mainMenu}</p>
@@ -435,12 +436,12 @@ export default function Layout() {
                     </button>
                 </div>
 
-                {/* User section */}
-                <div className={`relative z-10 flex-shrink-0 ${collapsed ? 'p-2' : 'p-2'}`}
+                {/* User section — logout sits in the same row to keep the footer short */}
+                <div className={`relative z-10 flex-shrink-0 p-2 flex ${collapsed ? 'flex-col items-center' : 'items-center gap-1'}`}
                     style={{ borderTop: '1px solid rgb(var(--n-border) / 0.24)' }}>
                     <Link
                         to="/account"
-                        className={`flex items-center gap-3 rounded-xl hover:bg-white/5 transition-all duration-200 ${collapsed ? 'justify-center p-2' : 'px-3 py-2.5'}`}
+                        className={`flex min-w-0 items-center gap-3 rounded-xl hover:bg-white/5 transition-all duration-200 ${collapsed ? 'justify-center p-2' : 'flex-1 px-3 py-2'}`}
                         onClick={() => setSidebarOpen(false)}
                         title={collapsed ? user?.name : undefined}
                     >
@@ -455,14 +456,13 @@ export default function Layout() {
                             </div>
                         )}
                     </Link>
-                        <button
-                            onClick={handleLogout}
-                            className={`min-h-11 flex items-center gap-3 w-full mt-0.5 text-n-muted hover:bg-n-crit/10 hover:text-n-crit rounded-xl transition-all duration-200 ${collapsed ? 'justify-center p-2' : 'px-3 py-2.5'}`}
-                            title={collapsed ? i18t('nav.logOut') : undefined}
-                            aria-label={i18t('nav.logOut')}
-                        >
+                    <button
+                        onClick={handleLogout}
+                        className="min-h-11 min-w-11 flex flex-shrink-0 items-center justify-center text-n-muted hover:bg-n-crit/10 hover:text-n-crit rounded-xl transition-all duration-200"
+                        title={i18t('nav.logOut')}
+                        aria-label={i18t('nav.logOut')}
+                    >
                         <LogOut className="w-[18px] h-[18px]" />
-                        {!collapsed && <span className="font-medium text-[13px]">{i18t('nav.logOut')}</span>}
                     </button>
                 </div>
             </aside>
@@ -500,6 +500,16 @@ export default function Layout() {
                         <div className="hidden md:block">
                             <FacilitySwitcher />
                         </div>
+                        {/* Phones: compact current-facility chip that opens the facility picker page */}
+                        {currentFacility && (
+                            <Link
+                                to="/my-facilities"
+                                className="md:hidden flex min-h-11 min-w-0 max-w-[9rem] items-center rounded-lg px-2 text-xs font-medium text-n-text-sub hover:bg-n-panel-alt/50"
+                                title={currentFacility.name}
+                            >
+                                <span className="truncate">{currentFacility.name}</span>
+                            </Link>
+                        )}
 
                         <div className="flex-1" />
 
@@ -523,7 +533,7 @@ export default function Layout() {
                                 title={i18t('layout.commandPaletteTitle')}
                             >
                                 <Command className="w-4 h-4" />
-                                <span className="text-xs font-medium">Ctrl K</span>
+                                <span className="text-xs font-medium">{IS_MAC ? '⌘K' : 'Ctrl K'}</span>
                             </button>
 
                             <QRScanButton onScan={handleQrScan} />
@@ -596,7 +606,7 @@ export default function Layout() {
                 </header>
 
                 {/* Page content */}
-                <main id="main-content" tabIndex={-1} className="bg-n-bg p-4 lg:p-6 xl:p-8 pb-24 lg:pb-8">
+                <main id="main-content" tabIndex={-1} className="bg-n-bg p-4 lg:p-6 xl:p-8 pb-24">
                     <Outlet />
                 </main>
             </div>

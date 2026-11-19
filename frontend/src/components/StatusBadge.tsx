@@ -1,6 +1,6 @@
 /**
  * StatusBadge — Neryth v7.5 Nordic (A-language) status system.
- * Mono signature, 5px radius, 1px semantic border + soft fill.
+ * Sans 11px, 5px radius, 1px semantic border + soft fill.
  * Token-driven (accent / ok / warn / crit / muted) so light = Nordic,
  * dark = ocean automatically — no hardcoded hex.
  */
@@ -101,13 +101,13 @@ export default function StatusBadge({
 
     return (
         <span
-            className={`inline-flex items-center gap-1.5 font-mono font-semibold select-none whitespace-nowrap ${className}`}
+            className={`inline-flex items-center gap-1.5 font-semibold select-none whitespace-nowrap ${className}`}
             style={{
                 paddingInline: isSmall ? '8px' : '10px',
                 paddingBlock: isSmall ? '4px' : '5px',
                 borderRadius: '5px',
-                fontSize: isSmall ? '9.5px' : '11px',
-                letterSpacing: '0.06em',
+                fontSize: isSmall ? '11px' : '12px',
+                letterSpacing: '0.02em',
                 color: `rgb(var(${TEXT_VAR[spec.tone]}))`,
                 background: `rgb(var(${v}) / 0.1)`,
                 border: `1px solid rgb(var(${v}) / 0.4)`,
@@ -158,13 +158,13 @@ export function DaysBadge({ days, unit = 'days', className = '' }: DaysBadgeProp
 
     return (
         <span
-            className={`inline-flex items-center gap-1 font-mono font-semibold select-none whitespace-nowrap ${className}`}
+            className={`inline-flex items-center gap-1 font-semibold select-none whitespace-nowrap ${className}`}
             style={{
                 paddingInline: '7px',
                 paddingBlock: '3px',
                 borderRadius: '5px',
-                fontSize: '10px',
-                letterSpacing: '0.04em',
+                fontSize: '11px',
+                letterSpacing: '0.02em',
                 color: `rgb(var(${TEXT_VAR[tone]}))`,
                 background: `rgb(var(${v}) / 0.1)`,
                 border: `1px solid rgb(var(${v}) / 0.4)`,

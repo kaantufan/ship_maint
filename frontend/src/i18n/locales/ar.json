@@ -171,7 +171,8 @@
     "disable": "تعطيل",
     "enable": "تفعيل",
     "hide": "إخفاء",
-    "show": "إظهار"
+    "show": "إظهار",
+    "downloadPopupBlocked": "حظر المتصفح نافذة التنزيل. اسمح بالنوافذ المنبثقة لهذا الموقع ثم حاول مرة أخرى."
   },
   "nav": {
     "dashboard": "لوحة التحكم",
@@ -338,7 +339,7 @@
     "liveConnection": "اتصال مباشر",
     "quickActions": {
       "newFacility": "{{facility}} جديد",
-      "newMaintenance": "صيانة جديدة",
+      "newMaintenance": "سجل صيانة جديد",
       "newPersonnel": "موظف جديد",
       "newWO": "أمر عمل جديد"
     },
@@ -376,7 +377,7 @@
     "expiringCerts": "الشهادات المنتهية قريبًا",
     "fleetReadiness": "جاهزية الأسطول",
     "gridUptime": "وقت تشغيل الشبكة",
-    "healthScore": "درجة السلامة",
+    "healthScore": "المعدات ضمن الجدول",
     "networkUptime": "وقت تشغيل الشبكة",
     "noEventsThisWeek": "لا توجد أعمال مجدولة هذا الأسبوع",
     "oeeScore": "الفعالية الإجمالية للمعدات",
@@ -405,7 +406,9 @@
     "oeeAvailability": "التوافر",
     "oeePerformance": "الأداء",
     "oeeQuality": "الجودة",
-    "procurementApprovalHint": "راجع طلبات المواد والمشتريات المسندة إليك."
+    "procurementApprovalHint": "راجع طلبات المواد والمشتريات المسندة إليك.",
+    "activityByPerson": "{{name}} - صيانة {{part}}",
+    "activityMaintenance": "صيانة {{part}}"
   },
   "workOrders": {
     "title": "أوامر العمل",
@@ -522,10 +525,10 @@
     "deletedToast": "تم حذف أمر العمل",
     "deleteFailedToast": "تعذّر حذف أمر العمل",
     "notFound": "لم يتم العثور على أمر العمل",
-    "start": "بدء",
-    "continue": "متابعة",
+    "start": "إصدار",
+    "continue": "بدء العمل",
     "complete": "إكمال",
-    "cancelAction": "إلغاء",
+    "cancelAction": "إلغاء أمر العمل",
     "requiredFieldsHint": "العنوان والمنشأة حقلان مطلوبان.",
     "addChecklistStep": "إضافة خطوة",
     "deleteChecklistStep": "حذف الخطوة: {{step}}",
@@ -570,7 +573,8 @@
     "timeHistory": "سجل إدخالات الوقت",
     "confirmDeleteTimeEntry": "حذف إدخال الوقت هذا؟",
     "confirmDeleteTimeEntryTitle": "هل تريد حذف إدخال الوقت؟",
-    "totalTime": "إجمالي الوقت"
+    "totalTime": "إجمالي الوقت",
+    "checklistStepRemoved": "تمت إزالة الخطوة"
   },
   "maintenance": {
     "title": "سجلات الصيانة",
@@ -795,7 +799,8 @@
     "deleteItemTitle": "حذف العنصر: {{name}}",
     "partNumberLabel": "رقم {{part}}",
     "mappingNoGuess": "اختر فقط المنشأة التي تم التحقق منها من السجلات الأصلية. لن يخمّن Neryth هذا التعيين.",
-    "mappingReason": "سبب التحقق"
+    "mappingReason": "سبب التحقق",
+    "emptyNoItems": "لا يوجد مخزون بعد — أضف أول عنصر لبدء تتبع المخزون."
   },
   "domain": {
     "maintainedComponent": "مكوّن خاضع للصيانة",
@@ -840,7 +845,7 @@
     "created": "تم إنشاء مستخدم المستأجر",
     "staleVersion": "تم تغيير هذا الحساب. تم تحميل أحدث البيانات.",
     "mutationFailed": "تعذر تحديث الوصول",
-    "userLimitReached": "تم بلوغ حد المستخدمين النشطين في خطتك. عطّل حسابًا غير مستخدم أو قم بترقية خطتك.",
+    "userLimitReached": "تم بلوغ حد المستخدمين النشطين في خطتك. عطّل حسابًا غير مستخدم أو تواصل مع دعم Neryth.",
     "approve": "موافقة",
     "restore": "استعادة",
     "resetPassword": "إعادة تعيين كلمة المرور",
@@ -1020,15 +1025,18 @@
     "resetPasswordFailed": "تعذرت إعادة تعيين كلمة المرور",
     "approveFailed": "فشلت الموافقة",
     "capacity": {
-      "title": "أماكن الموظفين",
-      "used": "المستخدم {{used}} من أصل {{limit}}",
+      "title": "المستخدمون النشطون",
+      "used": "المستخدمون النشطون: {{used}} من أصل {{limit}}",
       "available": "يتوفر مكان واحد",
       "available_other": "تتوفر {{count}} أماكن",
       "full": "لا توجد أماكن متاحة",
       "description": "الحسابات النشطة فقط تستخدم مكاناً. الحسابات المعلقة وغير النشطة لا تُحتسب.",
-      "loadFailed": "تعذر تحميل سعة الموظفين.",
-      "managePlan": "إدارة الخطة"
-    }
+      "loadFailed": "تعذر تحميل سعة الموظفين."
+    },
+    "allFacilities": "كل المنشآت",
+    "statusPending": "بانتظار الموافقة",
+    "statusRejected": "مرفوض",
+    "statusInactive": "غير نشط"
   },
   "settings": {
     "title": "الإعدادات",
@@ -1047,7 +1055,9 @@
       "deleteMessage": "هل أنت متأكد من رغبتك في حذف هذا النوع؟",
       "title": "أنواع المنشآت",
       "count": "{{count}} نوع {{facility}} معرّف",
-      "hint": "عرّف فئات {{facility}} مثل السفينة والورشة و{{facilityUpper}}. تُقدَّم هذه الأنواع كخيارات عند إنشاء {{facility}} جديدة."
+      "hint": "عرّف فئات {{facility}} مثل السفينة والورشة و{{facilityUpper}}. تُقدَّم هذه الأنواع كخيارات عند إنشاء {{facility}} جديدة.",
+      "empty": "لا توجد أنواع بعد. أضف أنواعًا مثل سفينة أو ورشة.",
+      "count_other": "{{count}} نوع {{facility}} معرّف"
     },
     "ranks": {
       "namePlaceholder": "كبير المهندسين",
@@ -1113,7 +1123,8 @@
       "newRank": "رتبة جديدة",
       "title": "الرتب",
       "hint": "عرّف رتب الموظفين ومستويات الصلاحية. حدد الصلاحيات بوضع علامة في مربعات الاختيار لكل رتبة. ترث الرتب الأعلى الصلاحيات من المستويات الأدنى.",
-      "noPermissions": "لا توجد أذونات"
+      "noPermissions": "لا توجد أذونات",
+      "count_other": "{{count}} رتبة معرّفة"
     },
     "maintenanceTypes": {
       "namePlaceholder": "صيانة دورية",
@@ -1126,7 +1137,8 @@
       "title": "أنواع الصيانة",
       "hint": "عرّف فئات الصيانة مثل الصيانة الدورية واستكشاف الأعطال والعُمرة. يمكن اختيار هذه الأنواع عند إنشاء سجل صيانة.",
       "editType": "تعديل نوع الصيانة",
-      "count": "{{count}} نوع صيانة معرّف"
+      "count": "{{count}} نوع صيانة معرّف",
+      "count_other": "{{count}} نوع صيانة معرّف"
     },
     "terminology": "المصطلحات",
     "approvalAuthority": "سلطة الموافقة",
@@ -1265,7 +1277,16 @@
     "NOT_AUTHENTICATED": "انتهت جلستك. يُرجى تسجيل الدخول مرة أخرى.",
     "INVENTORY_VERSION_CONFLICT": "قام شخص آخر بتغيير هذا السجل. حدّث الصفحة وحاول مرة أخرى.",
     "FACILITY_FORBIDDEN": "ليس لديك صلاحية الوصول إلى هذه المنشأة.",
-    "PROCUREMENT_VERSION_CONFLICT": "قام شخص آخر بتغيير هذا السجل. حدّث الصفحة وحاول مرة أخرى."
+    "PROCUREMENT_VERSION_CONFLICT": "قام شخص آخر بتغيير هذا السجل. حدّث الصفحة وحاول مرة أخرى.",
+    "SUBSCRIPTION_AI_LIMIT_REACHED": "تم بلوغ حد مساعدات الذكاء الاصطناعي خلال آخر 30 يومًا. تواصل مع دعم Neryth لرفعه.",
+    "AI_BURST_LIMIT": "عدد الأسئلة كبير جدًا في وقت قصير. انتظر دقيقة ثم حاول مرة أخرى.",
+    "AI_DAILY_LIMIT": "تم بلوغ الحد اليومي لأسئلة الذكاء الاصطناعي. حاول مرة أخرى غدًا.",
+    "FACILITY_LIMIT_REACHED": "تم بلوغ حد المنشآت في خطتك. تواصل مع دعم Neryth لإضافة المزيد.",
+    "USER_LIMIT_REACHED": "تم بلوغ حد المستخدمين في خطتك. عطّل مستخدمًا أو تواصل مع دعم Neryth.",
+    "SUBSCRIPTION_LIMIT_REACHED": "تم بلوغ حد خطتك. تواصل مع دعم Neryth لرفعه.",
+    "SUBSCRIPTION_STORAGE_LIMIT_REACHED": "تم بلوغ حد التخزين في خطتك. احذف بعض الملفات أو تواصل مع دعم Neryth.",
+    "SUBSCRIPTION_INACTIVE": "اشتراكك غير نشط. تواصل مع دعم Neryth.",
+    "FEATURE_NOT_AVAILABLE": "هذه الميزة غير متضمنة في خطتك. تواصل مع دعم Neryth."
   },
   "chat": {
     "helpAssistant": "مساعد المساعدة",
@@ -1300,13 +1321,15 @@
     "closeChatAria": "إغلاق المحادثة",
     "openChatAria": "فتح المحادثة",
     "confidenceTooltip": "الثقة: {{percent}}%",
-    "minimizeAria": "تصغير"
+    "minimizeAria": "تصغير",
+    "emptyHelp": "اسألني عن أي شيء يخص استخدام النظام.",
+    "emptyManual": "اسألني عن أي شيء يخص أدلة المعدات.",
+    "emptyMaintenance": "اسألني عن أي شيء يخص مهام الصيانة."
   },
   "report": {
     "title": "التقارير",
     "generate": "إنشاء تقرير",
     "saved": "التقارير المحفوظة",
-    "scheduled": "التقارير المجدولة",
     "woSummary": "ملخص أوامر العمل",
     "maintenanceCost": "تكلفة الصيانة",
     "inventoryStatus": "حالة المخزون",
@@ -1324,12 +1347,10 @@
     "exportJSON": "تصدير JSON",
     "generating": "جاري إنشاء التقرير...",
     "noReports": "لا توجد تقارير محفوظة بعد",
-    "scheduledSoon": "التقارير المجدولة قريبًا",
     "facility": "المنشأة",
     "generateSuccess": "تم إنشاء التقرير",
     "generateFailed": "فشل إنشاء التقرير",
     "deleted": "تم حذف التقرير",
-    "scheduledDesc": "قم بتهيئة إنشاء التقارير التلقائي على أساس يومي أو أسبوعي أو شهري.",
     "deleteTitle": "حذف التقرير",
     "deleteConfirm": "هل أنت متأكد من رغبتك في حذف هذا التقرير؟ لا يمكن التراجع عن هذا الإجراء.",
     "exportPDF": "تصدير PDF"
@@ -1587,7 +1608,8 @@
     "addTeamMembersDesc": "يمكنك إضافة فنيين ومديرين ومشاهدين من قائمة الموظفين. يمكن تعيين كل مستخدم لمنشآت محددة.",
     "everythingReady": "كل شيء جاهز!",
     "readyDesc": "تم إعداد نظامك. انتقل إلى لوحة التحكم أو حمّل بيانات تجريبية لاستكشافه.",
-    "loadDemoDesc": "حمّل نماذج منشآت ومعدات وسجلات صيانة وأوامر عمل."
+    "loadDemoDesc": "حمّل نماذج منشآت ومعدات وسجلات صيانة وأوامر عمل.",
+    "tourLabel": "جولة"
   },
   "photos": {
     "supportedFormats": "JPEG وPNG وWebP حتى 10 ميغابايت",
@@ -1833,7 +1855,7 @@
     "title": "الأدلة",
     "emptyHint": "ابدأ بالتحميل",
     "areYouSure": "هل أنت متأكد من رغبتك في حذف هذا الدليل؟",
-    "fileTypes": "PDF وDOC وDOCX وTXT (بحد أقصى 50 ميغابايت)",
+    "fileTypes": "PDF وTXT وMD — بحد أقصى 10 ميغابايت. تُحفظ ملفات DOC/DOCX لكن لا يستطيع المساعد الذكي البحث فيها.",
     "deleteFailed": "فشل الحذف",
     "selectFile": "يرجى اختيار ملف",
     "uploadFailed": "فشل الرفع",
@@ -1891,7 +1913,13 @@
       "TRAINING": "التدريب",
       "OTHER": "أخرى",
       "GENERAL": "عام"
-    }
+    },
+    "uploadTitle": "رفع دليل",
+    "deleteTitle": "حذف الدليل",
+    "fileTooLarge": "حجم الملف أكبر من 10 ميغابايت. اختر ملفًا أصغر.",
+    "downloadBlocked": "التنزيل محظور حتى يجتاز الملف الفحص الأمني.",
+    "allCategories": "كل الفئات",
+    "aiNeedsFacility": "بدون اختيار منشأة، يتم حفظ الدليل لكن لا يستطيع المساعد الذكي البحث فيه."
   },
   "facilitySetup": {
     "defaultTemplates": "القوالب الافتراضية",
@@ -2364,7 +2392,6 @@
     "defaultName": "بك",
     "subtitle": "ماذا تود أن تفعل اليوم؟",
     "goToDashboard": "الانتقال إلى لوحة المعلومات",
-    "dontShowAgain": "عدم الإظهار مرة أخرى",
     "actions": {
       "reviewTasks": "مراجعة المهام المُعيَّنة",
       "activeTeam": "عرض الفريق النشط",
@@ -3099,7 +3126,11 @@
       "remainingDays": "الأيام المتبقية",
       "remainingDaysPrompt": "حدد عدد الأيام المتبقية في هذه التجربة النشطة.",
       "remainingDaysHelp": "أدخل عدداً صحيحاً من 1 إلى 365.",
-      "dialogs": { "approve": { "title": "الموافقة على التجربة" }, "reject": { "title": "رفض التجربة" }, "remaining-days": { "title": "تعديل أيام التجربة" } },
+      "dialogs": {
+        "approve": { "title": "الموافقة على التجربة" },
+        "reject": { "title": "رفض التجربة" },
+        "remaining-days": { "title": "تعديل أيام التجربة" }
+      },
       "empty": "لا توجد تسجيلات ذاتية.",
       "loadFailed": "تعذر تحميل التسجيلات.",
       "noActivity": "لا يوجد نشاط",
@@ -3574,9 +3605,9 @@
     "users": "المستخدمون النشطون",
     "facilities": "المنشآت",
     "storage": "التخزين المحمي",
-    "aiAssists": "مساعدات الذكاء الاصطناعي هذا الشهر",
-    "aiAllowance": "{{perUser}} لكل مستخدم × {{users}} مستخدمين = {{total}} هذا الشهر",
-    "aiAllowanceCapped": "{{perUser}} لكل مستخدم × {{users}} مستخدمين، بحد أقصى {{cap}} = {{total}} هذا الشهر",
+    "aiAssists": "مساعدات الذكاء الاصطناعي (آخر 30 يومًا)",
+    "aiAllowance": "{{perUser}} لكل مستخدم × {{users}} مستخدمين = {{total}} كل 30 يومًا",
+    "aiAllowanceCapped": "{{perUser}} لكل مستخدم × {{users}} مستخدمين، بحد أقصى {{cap}} = {{total}} كل 30 يومًا",
     "needMore": "هل تحتاج إلى حدود مختلفة؟",
     "contactOnly": "الاشتراكات المدفوعة غير مفعلة بعد. سنفتح هذه المنطقة في أقرب وقت بعد اكتمال التجهيز التشغيلي.",
     "contactUpgrade": "عرض خيارات الخطة",
@@ -3621,7 +3652,9 @@
       "cancelDescription": "أرسل طلب إلغاء إلى الدعم. قبل أي تغيير نتحقق من صلاحية الحساب وتاريخ النهاية والوصول المتبقي.",
       "cancelPending": "الإلغاء في نهاية الفترة الحالية مجدول بالفعل.",
       "requestCancellation": "طلب الإلغاء",
-      "supportEmailNote": "يُفترض أن يفتح تطبيق البريد رسالة معنونة مسبقًا. إذا لم يحدث ذلك، فراسلنا على {{email}}."
+      "supportEmailNote": "يُفترض أن يفتح تطبيق البريد رسالة معنونة مسبقًا. إذا لم يحدث ذلك، فراسلنا على {{email}}.",
+      "userLimit_other": "حتى {{count}} مستخدمين نشطين",
+      "facilityLimit_other": "حتى {{count}} منشآت نشطة"
     },
     "state": {
       "PENDING_EMAIL_VERIFICATION": "بانتظار تأكيد البريد",
@@ -3641,7 +3674,11 @@
     "noTimeLimit": "بلا حد زمني",
     "freeMoreSeats": "تتضمن الخطة المجانية عددًا ثابتًا من المستخدمين والمنشآت. للحصول على المزيد، تواصل مع دعم Neryth؛ يمكن للمسؤول نقل مساحة عملك إلى خطة أكبر.",
     "freeMoreSeatsSubject": "مستخدمون أو منشآت إضافية لخطتي المجانية",
-    "freeContact": "التواصل مع الدعم"
+    "freeContact": "التواصل مع الدعم",
+    "moreCapacitySubject": "المزيد من المستخدمين أو المنشآت في خطتي",
+    "aiAllowance_other": "{{perUser}} لكل مستخدم × {{users}} مستخدمين = {{total}} كل 30 يومًا",
+    "aiAllowanceCapped_other": "{{perUser}} لكل مستخدم × {{users}} مستخدمين، بحد أقصى {{cap}} = {{total}} كل 30 يومًا",
+    "contactSupport": "التواصل مع الدعم"
   },
   "shiftHandover": {
     "eyebrow": "العمليات",

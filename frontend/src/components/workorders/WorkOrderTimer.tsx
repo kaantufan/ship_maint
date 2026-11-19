@@ -18,6 +18,7 @@ import { Input, Textarea } from '../ui/input';
 import { Badge } from '../ui/badge';
 import { Card, CardHeader, CardContent } from '../ui/card';
 import { cn } from '../../lib/utils';
+import { formatDate } from '../../lib/format';
 import type { TimeEntry } from '../../types/timeEntry';
 import ConfirmDialog from '../ConfirmDialog';
 
@@ -43,10 +44,6 @@ function formatDuration(minutes: number): string {
 
 function formatTime(dateString: string): string {
     return new Date(dateString).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-}
-
-function formatDate(dateString: string): string {
-    return new Date(dateString).toLocaleDateString();
 }
 
 export function WorkOrderTimer({

@@ -33,7 +33,7 @@ import {
   CaretRight as ChevronRight
 } from '@phosphor-icons/react';
 import { format } from 'date-fns';
-import { enUS } from 'date-fns/locale';
+import { getDateLocale } from '../lib/dateLocale';
 import { formatCurrency } from '../lib/format';
 import type { DecimalString } from '../lib/decimalString';
 import { parseQuantityDecimalString } from '../lib/decimalString';
@@ -354,7 +354,7 @@ export default function PurchaseOrderDetail() {
             {po.poNumber}
           </h1>
           <p className="text-sm text-n-muted">
-            {t('purchaseOrders.createdAt')}: {format(new Date(po.createdAt), 'dd MMM yyyy HH:mm', { locale: enUS })}
+            {t('purchaseOrders.createdAt')}: {format(new Date(po.createdAt), 'dd MMM yyyy HH:mm', { locale: getDateLocale() })}
           </p>
         </div>
         <Badge
@@ -554,7 +554,7 @@ export default function PurchaseOrderDetail() {
                       {t('purchaseOrders.events.created')}
                     </p>
                     <p className="text-xs text-n-muted">
-                      {format(new Date(po.createdAt), 'dd MMM yyyy HH:mm', { locale: enUS })}
+                      {format(new Date(po.createdAt), 'dd MMM yyyy HH:mm', { locale: getDateLocale() })}
                     </p>
                   </div>
                 </div>
@@ -567,7 +567,7 @@ export default function PurchaseOrderDetail() {
                       {t('purchaseOrders.events.approved')}
                     </p>
                     <p className="text-xs text-n-muted">
-                      {format(new Date(po.approvedAt), 'dd MMM yyyy HH:mm', { locale: enUS })}
+                      {format(new Date(po.approvedAt), 'dd MMM yyyy HH:mm', { locale: getDateLocale() })}
                     </p>
                     {po.approvedBy && (
                       <p className="text-xs text-n-muted">

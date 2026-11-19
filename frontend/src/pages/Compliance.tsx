@@ -21,6 +21,7 @@ import { motion } from 'framer-motion';
 import { ComplianceProgressBar, ComplianceBadge } from '../components/compliance/ComplianceProgressBar';
 import Modal from '../components/Modal';
 import { cn } from '../lib/utils';
+import { formatDate } from '../lib/format';
 
 const FRAMEWORK_ICONS: Record<string, typeof Shield> = {
   ISM: Ship,
@@ -285,7 +286,7 @@ export default function Compliance() {
               <div className="p-3 rounded-lg bg-[rgb(var(--n-panel-alt))]">
                 <p className="text-xs text-[rgb(var(--n-muted))]">{t('compliance.lastUpdated')}</p>
                 <p className="text-sm font-medium text-[rgb(var(--n-text))]">
-                  {new Date(selectedFramework.updatedAt).toLocaleDateString()}
+                  {formatDate(selectedFramework.updatedAt)}
                 </p>
               </div>
             </div>

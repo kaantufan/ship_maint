@@ -1,6 +1,5 @@
 import { useState, useCallback, useEffect, useId, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import i18n from 'i18next';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query';
 import { motion } from 'framer-motion';
@@ -13,6 +12,7 @@ import {
 import { workOrdersAPI, documentsAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import { apiErrorMessage } from '../lib/apiError';
+import { formatDate, formatDateTime, lowerCase } from '../lib/format';
 import { useAuthStore, isAdmin, hasPermission, isRoleAtLeast } from '../store/authStore';
 import { useTerminology } from '../hooks/useTerminology';
 import { useSocket } from '../hooks/useSocket';
@@ -25,6 +25,7 @@ import { CommentInput } from '../components/workorders/CommentInput';
 import WorkOrderMaterials from '../components/workorders/WorkOrderMaterials';
 import WorkOrderCopilot from '../components/workorders/WorkOrderCopilot';
 import toast from 'react-hot-toast';
+import { useUndoToast } from '../hooks/useUndoToast';
 
 interface Comment {
     id: string;
@@ -54,6 +55,8 @@ export default function WorkOrderDetail() {
     const { user } = useAuthStore();
     const t = useTerminology();
     const [newChecklistItem, setNewChecklistItem] = useState('');
+    const [pendingChecklistDeletes, setPendingChecklistDeletes] = useState<Set<string>>(new Set());
+    const { showUndo } = useUndoToast();
     const [showCompleteModal, setShowCompleteModal] = useState(false);
     const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
     const [showCancelConfirm, setShowCancelConfirm] = useState(false);
@@ -225,16 +228,33 @@ export default function WorkOrderDetail() {
             await invalidate();
         } catch (error) {
             console.error('Failed to toggle checklist item:', error);
+            toast.error(i18t('common.couldNotUpdate'));
         }
     };
 
-    const handleDeleteChecklist = async (checklistId: string) => {
-        try {
-            await workOrdersAPI.deleteChecklistItem(id!, checklistId);
-            await invalidate();
-        } catch (error) {
-            console.error('Failed to delete checklist item:', error);
-        }
+    // Deleting a step hides it right away and only calls the API after the undo window closes.
+    const handleDeleteChecklist = (checklistId: string) => {
+        setPendingChecklistDeletes((prev) => new Set(prev).add(checklistId));
+        const release = () => setPendingChecklistDeletes((prev) => {
+            const next = new Set(prev);
+            next.delete(checklistId);
+            return next;
+        });
+        showUndo({
+            message: i18t('workOrders.checklistStepRemoved'),
+            onUndo: release,
+            onConfirm: async () => {
+                try {
+                    await workOrdersAPI.deleteChecklistItem(id!, checklistId);
+                    await invalidate();
+                } catch (error) {
+                    console.error('Failed to delete checklist item:', error);
+                    toast.error(i18t('common.couldNotDelete'));
+                } finally {
+                    release();
+                }
+            },
+        });
     };
 
     const handleSaveWaitReason = async () => {
@@ -270,19 +290,6 @@ export default function WorkOrderDetail() {
         }
     };
 
-    const formatDate = (dateStr?: string) => {
-        if (!dateStr) return '-';
-        return new Date(dateStr).toLocaleDateString(i18n.language, { day: '2-digit', month: 'long', year: 'numeric' });
-    };
-
-    const formatDateTime = (dateStr?: string) => {
-        if (!dateStr) return '-';
-        return new Date(dateStr).toLocaleString(i18n.language, {
-            day: '2-digit', month: '2-digit', year: 'numeric',
-            hour: '2-digit', minute: '2-digit'
-        });
-    };
-
     const formatFileSize = (bytes?: number) => {
         if (!bytes) return '-';
         if (bytes < 1024) return `${bytes} B`;
@@ -310,8 +317,9 @@ export default function WorkOrderDetail() {
         );
     }
 
-    const checklistTotal = workOrder.checklist?.length || 0;
-    const checklistCompleted = workOrder.checklist?.filter((c: any) => c.isCompleted).length || 0;
+    const visibleChecklist = (workOrder.checklist ?? []).filter((c: any) => !pendingChecklistDeletes.has(c.id));
+    const checklistTotal = visibleChecklist.length;
+    const checklistCompleted = visibleChecklist.filter((c: any) => c.isCompleted).length;
     const checklistPercent = checklistTotal > 0 ? Math.round((checklistCompleted / checklistTotal) * 100) : 0;
 
     return (
@@ -330,7 +338,7 @@ export default function WorkOrderDetail() {
                         <div className="flex items-center gap-2 flex-wrap">
                             <span className="text-sm font-mono text-n-muted">{workOrder.workOrderNumber}</span>
                             <StatusBadge status={workOrder.status} size="md" />
-                            <StatusBadge status={workOrder.priority} size="md" />
+                            {workOrder.status !== 'COMPLETED' && workOrder.status !== 'CANCELLED' && <StatusBadge status={workOrder.priority} size="md" />}
                             {isOverdue && <StatusBadge status="OVERDUE" size="md" />}
                         </div>
                         <h1 className="text-xl font-bold text-n-text mt-1">{workOrder.title}</h1>
@@ -415,7 +423,7 @@ export default function WorkOrderDetail() {
 
                         {/* Items */}
                         <div className="space-y-2">
-                            {workOrder.checklist?.map((item: any) => (
+                            {visibleChecklist.map((item: any) => (
                                 <div key={item.id} className="flex items-center gap-3 group">
                                     {canEdit && !isFinished ? (
                                         <button
@@ -612,7 +620,7 @@ export default function WorkOrderDetail() {
                 <div className="space-y-4">
                     {/* Details card */}
                     <div className="bg-n-panel rounded-lg border border-n-border p-5 space-y-4 shadow-panel">
-                        <h3 className="text-sm font-semibold text-n-text flex items-center gap-1.5">{i18t('workOrders.details', 'Details')} <HintButton hint={i18t('workOrders.detailsHint', { facility: t.facility.toLowerCase(), system: t.system.toLowerCase(), part: t.part.toLowerCase() })} /></h3>
+                        <h3 className="text-sm font-semibold text-n-text flex items-center gap-1.5">{i18t('workOrders.details', 'Details')} <HintButton hint={i18t('workOrders.detailsHint', { facility: lowerCase(t.facility), system: lowerCase(t.system), part: lowerCase(t.part) })} /></h3>
 
                         <div className="space-y-3">
                             {workOrder.facility && (

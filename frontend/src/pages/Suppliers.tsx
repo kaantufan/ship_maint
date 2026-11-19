@@ -20,6 +20,7 @@ import ConfirmDialog from '../components/ConfirmDialog';
 import { useForm } from 'react-hook-form';
 import HintButton from '../components/HintButton';
 import { useTerminology } from '../hooks/useTerminology';
+import { lowerCase } from '../lib/format';
 
 interface SupplierForm {
     name: string;
@@ -126,7 +127,7 @@ export default function Suppliers() {
                 <div>
                     <div className="flex items-center gap-2">
                         <h1 className="page-title">{i18n('suppliers.title')}</h1>
-                        <HintButton hint={i18n("suppliers.hint", { part: t.part.toLowerCase() })} />
+                        <HintButton hint={i18n("suppliers.hint", { part: lowerCase(t.part) })} />
                     </div>
                     <p className="page-subtitle">{i18n('suppliers.registered', { count: suppliers.length })}</p>
                 </div>

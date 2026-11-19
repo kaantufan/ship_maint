@@ -20,6 +20,7 @@ export const queryKeys = {
         stats: (facilityId?: string) => ['dashboard', 'stats', facilityId] as const,
         upcoming: (facilityId?: string) => ['dashboard', 'upcoming', facilityId] as const,
         overdue: (facilityId?: string) => ['dashboard', 'overdue', facilityId] as const,
+        overdueWorkOrders: (facilityId?: string) => ['dashboard', 'overdue-work-orders', facilityId] as const,
         activity: (facilityId?: string) => ['dashboard', 'activity', facilityId] as const,
         recentActions: (facilityId?: string) => ['dashboard', 'recent-actions', facilityId] as const,
     },

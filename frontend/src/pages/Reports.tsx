@@ -10,16 +10,15 @@ import {
     DownloadSimple as Download,
     Trash as Trash2,
     CircleNotch as Loader2,
-    Calendar,
     ChartBar as BarChart3,
-    Clock,
     FileJs as FileJson,
     FileXls as FileSpreadsheet,
 } from '@phosphor-icons/react';
 import toast from 'react-hot-toast';
 import ConfirmDialog from '../components/ConfirmDialog';
+import { formatDate } from '../lib/format';
 
-type TabKey = 'generate' | 'saved' | 'scheduled';
+type TabKey = 'generate' | 'saved';
 
 const REPORT_TYPES = [
     'woSummary',
@@ -240,7 +239,7 @@ export function formatSavedReportDate(report: Pick<SavedReport, 'generatedAt' | 
     const rawDate = report.generatedAt ?? report.createdAt;
     if (!rawDate) return '—';
     const date = new Date(rawDate);
-    return Number.isFinite(date.getTime()) ? date.toLocaleDateString() : '—';
+    return formatDate(date);
 }
 
 // Local calendar date; toISOString() would shift to the previous day east of UTC.
@@ -429,7 +428,6 @@ export default function Reports() {
             ? [{ key: 'generate' as const, label: t('report.generate'), icon: <BarChart3 size={16} /> }]
             : []),
         { key: 'saved', label: t('report.saved'), icon: <FileText size={16} /> },
-        { key: 'scheduled', label: t('report.scheduled'), icon: <Clock size={16} /> },
     ];
 
     const availableReportTypes = isAdminUser
@@ -444,7 +442,7 @@ export default function Reports() {
                     <div className="p-2 rounded-lg bg-n-accent/10">
                         <BarChart3 className="text-n-accent" size={24} />
                     </div>
-                    <h1 className="text-2xl font-bold text-n-text">{t('report.title')}</h1>
+                    <h1 className="page-title">{t('report.title')}</h1>
                 </div>
             </div>
 
@@ -518,7 +516,7 @@ export default function Reports() {
                             </div>
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                 <div>
-                                  <label htmlFor="report-date-from" className="sr-only">{t('report.dateFrom')}</label>
+                                  <label htmlFor="report-date-from" className="label">{t('report.dateFrom')}</label>
                                   <input
                                     id="report-date-from"
                                     type="date"
@@ -528,7 +526,7 @@ export default function Reports() {
                                   />
                                 </div>
                                 <div>
-                                  <label htmlFor="report-date-to" className="sr-only">{t('report.dateTo')}</label>
+                                  <label htmlFor="report-date-to" className="label">{t('report.dateTo')}</label>
                                   <input
                                     id="report-date-to"
                                     type="date"
@@ -722,24 +720,6 @@ export default function Reports() {
                             </table>
                         </div>
                     )}
-                </div>
-            )}
-
-            {activeTab === 'scheduled' && (
-                <div className="bg-n-panel rounded-card border border-n-border p-12 text-center">
-                    <div className="flex flex-col items-center gap-4">
-                        <div className="p-4 rounded-full bg-n-panel-alt">
-                            <Calendar size={40} className="text-n-muted" />
-                        </div>
-                        <div>
-                            <h3 className="text-lg font-semibold text-n-text mb-2">
-                                {t('report.scheduled')}
-                            </h3>
-                            <p className="text-sm text-n-muted max-w-md">
-                                {t('report.scheduledSoon')}. {t('report.scheduledDesc')}
-                            </p>
-                        </div>
-                    </div>
                 </div>
             )}
 

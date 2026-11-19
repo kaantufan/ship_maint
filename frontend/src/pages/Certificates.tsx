@@ -2,7 +2,6 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import i18n from 'i18next';
 import {
   FileText,
   Plus,
@@ -20,6 +19,7 @@ import { useTerminology } from '../hooks/useTerminology';
 import toast from 'react-hot-toast';
 import ExpiryBadge, { CertificateStatusBadge } from '../components/certificates/ExpiryBadge';
 import { ClassSocietyBadge } from '../components/certificates/ClassSocietySelector';
+import { formatDate } from '../lib/format';
 
 interface Certificate {
   id: string;
@@ -98,14 +98,6 @@ export default function Certificates() {
   const stats = statsData?.data;
   const facilities = facilitiesData?.data || [];
 
-  const formatDate = (dateStr?: string | null) => {
-    if (!dateStr) return '-';
-    return new Date(dateStr).toLocaleDateString(i18n.language, {
-      day: '2-digit',
-      month: 'short',
-      year: 'numeric',
-    });
-  };
 
   const handleCheckExpiry = async () => {
     try {
@@ -180,7 +172,7 @@ export default function Certificates() {
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-bold text-n-text">{i18t('certificates.title')}</h1>
+            <h1 className="page-title">{i18t('certificates.title')}</h1>
             <HintButton hint={i18t('certificates.hint')} />
           </div>
           <p className="text-sm text-n-muted mt-1">{i18t('certificates.subtitle')}</p>

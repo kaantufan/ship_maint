@@ -8,6 +8,7 @@ import { workOrdersAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import { useTerminology } from '../hooks/useTerminology';
 import { offlineMutationMessage } from '../db/offlinePolicy';
+import { formatDate } from '../lib/format';
 
 /**
  * v7.3 — B1/B3/B7 fix: isolated Work Order create form.
@@ -345,7 +346,7 @@ function WorkOrderCreateModal({
                             <p className="text-sm font-medium text-n-warn">{i18t('workOrders.repeatIssueDetected')}</p>
                             <p className="text-xs text-n-warn/80 mt-0.5">
                                 {i18t('workOrders.repeatIssueBody', { count: repeatAlert.count })}
-                                {repeatAlert.lastSeenAt && ` Last seen: ${new Date(repeatAlert.lastSeenAt).toLocaleDateString()}`}
+                                {repeatAlert.lastSeenAt && ` Last seen: ${formatDate(repeatAlert.lastSeenAt)}`}
                             </p>
                         </div>
                     </div>

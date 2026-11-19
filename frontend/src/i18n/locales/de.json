@@ -171,7 +171,8 @@
     "disable": "Deaktivieren",
     "enable": "Aktivieren",
     "hide": "Ausblenden",
-    "show": "Anzeigen"
+    "show": "Anzeigen",
+    "downloadPopupBlocked": "Ihr Browser hat das Download-Fenster blockiert. Erlauben Sie Pop-ups für diese Website und versuchen Sie es erneut."
   },
   "nav": {
     "dashboard": "Dashboard",
@@ -337,7 +338,7 @@
     "overdue": "Überfällig",
     "quickActions": {
       "newWO": "Neuer Arbeitsauftrag",
-      "newMaintenance": "Neue Wartung",
+      "newMaintenance": "Neuer Wartungseintrag",
       "newFacility": "Neue {{facility}}",
       "newPersonnel": "Neues Personal"
     },
@@ -348,7 +349,7 @@
     "vsLastWeek": "ggü. Vorwoche",
     "overviewTitle": "{{entity}} Übersicht",
     "totalEntity": "Gesamt {{entity}}",
-    "healthScore": "Gesundheitswert",
+    "healthScore": "Anlagen im Zeitplan",
     "entityHealth": "{{entity}} Zustand",
     "oeeScore": "OEE",
     "networkUptime": "Netzwerk Verfügbarkeit",
@@ -405,7 +406,9 @@
     "oeeAvailability": "Verfügbarkeit",
     "oeePerformance": "Leistung",
     "oeeQuality": "Qualität",
-    "procurementApprovalHint": "Prüfen Sie die Ihnen zugewiesenen Material- und Einkaufsanfragen."
+    "procurementApprovalHint": "Prüfen Sie die Ihnen zugewiesenen Material- und Einkaufsanfragen.",
+    "activityByPerson": "{{name}} – Wartung von {{part}}",
+    "activityMaintenance": "Wartung von {{part}}"
   },
   "workOrders": {
     "title": "Arbeitsauftrage",
@@ -522,10 +525,10 @@
     "deletedToast": "Arbeitsauftrag gelöscht",
     "deleteFailedToast": "Arbeitsauftrag konnte nicht gelöscht werden",
     "notFound": "Arbeitsauftrag nicht gefunden",
-    "start": "Starten",
-    "continue": "Fortsetzen",
+    "start": "Freigeben",
+    "continue": "Arbeit beginnen",
     "complete": "Abschließen",
-    "cancelAction": "Abbrechen",
+    "cancelAction": "Arbeitsauftrag stornieren",
     "requiredFieldsHint": "Titel und Standort sind erforderlich.",
     "addChecklistStep": "Schritt hinzufügen",
     "deleteChecklistStep": "Schritt löschen: {{step}}",
@@ -570,7 +573,8 @@
     "timeHistory": "Verlauf der Zeiteinträge",
     "confirmDeleteTimeEntry": "Diesen Zeiteintrag löschen?",
     "confirmDeleteTimeEntryTitle": "Zeiteintrag löschen?",
-    "totalTime": "Gesamtzeit"
+    "totalTime": "Gesamtzeit",
+    "checklistStepRemoved": "Schritt entfernt"
   },
   "maintenance": {
     "title": "Wartungsaufzeichnungen",
@@ -795,7 +799,8 @@
     "deleteItemTitle": "Eintrag löschen: {{name}}",
     "partNumberLabel": "{{part}}nummer",
     "mappingNoGuess": "Wählen Sie nur den anhand von Quelldaten bestätigten Standort. Neryth trifft keine Vermutung.",
-    "mappingReason": "Bestätigungsgrund"
+    "mappingReason": "Bestätigungsgrund",
+    "emptyNoItems": "Noch kein Inventar – fügen Sie den ersten Artikel hinzu, um den Bestand zu verfolgen."
   },
   "domain": {
     "maintainedComponent": "Instandgehaltene Komponente",
@@ -840,7 +845,7 @@
     "created": "Mandantenbenutzer erstellt",
     "staleVersion": "Dieses Konto wurde geändert. Die neuesten Daten wurden geladen.",
     "mutationFailed": "Zugriff konnte nicht aktualisiert werden",
-    "userLimitReached": "Das Limit für aktive Benutzer Ihres Tarifs ist erreicht. Deaktivieren Sie ein nicht verwendetes Konto oder führen Sie ein Upgrade durch.",
+    "userLimitReached": "Das Limit für aktive Benutzer Ihres Tarifs ist erreicht. Deaktivieren Sie ein nicht verwendetes Konto oder wenden Sie sich an den Neryth-Support.",
     "approve": "Genehmigen",
     "restore": "Wiederherstellen",
     "resetPassword": "Passwort zurücksetzen",
@@ -1020,15 +1025,18 @@
     "resetPasswordFailed": "Passwort konnte nicht zurückgesetzt werden",
     "approveFailed": "Genehmigung fehlgeschlagen",
     "capacity": {
-      "title": "Personalplätze",
-      "used": "{{used}} von {{limit}} Plätzen belegt",
+      "title": "Aktive Benutzer",
+      "used": "{{used}} von {{limit}} aktiven Benutzern",
       "available": "{{count}} Platz verfügbar",
       "available_other": "{{count}} Plätze verfügbar",
       "full": "Keine Plätze verfügbar",
       "description": "Nur aktive Konten belegen einen Platz. Ausstehende und inaktive Konten zählen nicht.",
-      "loadFailed": "Die Personalkapazität konnte nicht geladen werden.",
-      "managePlan": "Tarif verwalten"
-    }
+      "loadFailed": "Die Personalkapazität konnte nicht geladen werden."
+    },
+    "allFacilities": "Alle Standorte",
+    "statusPending": "Wartet auf Freigabe",
+    "statusRejected": "Abgelehnt",
+    "statusInactive": "Inaktiv"
   },
   "settings": {
     "title": "Einstellungen",
@@ -1039,7 +1047,7 @@
     "language": "Sprache",
     "theme": "Design",
     "facilityTypes": {
-      "count": "{{count}} {{facility}}-Typ(en) definiert",
+      "count": "{{count}} {{facility}}-Typ definiert",
       "deleteMessage": "Möchten Sie diesen Typ wirklich löschen?",
       "deleteTitle": "{{facility}}-Typ löschen",
       "editType": "Typ bearbeiten",
@@ -1047,10 +1055,12 @@
       "namePlaceholder": "Schiff, Werkstatt usw.",
       "new": "Neuer Typ",
       "newFacilityType": "Neuer {{facility}}-Typ",
-      "title": "Anlagentypen"
+      "title": "Anlagentypen",
+      "empty": "Noch keine Typen. Fügen Sie Typen wie Schiff oder Werkstatt hinzu.",
+      "count_other": "{{count}} {{facility}}-Typen definiert"
     },
     "ranks": {
-      "count": "{{count}} Rang/Ränge definiert",
+      "count": "{{count}} Rang definiert",
       "deleteMessage": "Möchten Sie diesen Rang wirklich löschen?",
       "deleteTitle": "Rang löschen",
       "editRank": "Rang bearbeiten",
@@ -1113,12 +1123,13 @@
       "permissionsHint": "Kreuzen Sie Kontrollkästchen an, um diesem Rang Berechtigungen zu erteilen",
       "permissionsLabel": "Berechtigungen",
       "title": "Ränge",
-      "noPermissions": "Keine Berechtigungen"
+      "noPermissions": "Keine Berechtigungen",
+      "count_other": "{{count}} Ränge definiert"
     },
     "maintenanceTypes": {
       "color": "Farbe",
       "colorHint": "Wird im Wartungskalender verwendet",
-      "count": "{{count}} Wartungsart(en) definiert",
+      "count": "{{count}} Wartungsart definiert",
       "deleteMessage": "Möchten Sie diese Wartungsart wirklich löschen?",
       "deleteTitle": "Wartungsart löschen",
       "editType": "Wartungsart bearbeiten",
@@ -1126,7 +1137,8 @@
       "namePlaceholder": "Periodische Wartung",
       "new": "Neue Wartungsart",
       "newType": "Neue Wartungsart",
-      "title": "Wartungsarten"
+      "title": "Wartungsarten",
+      "count_other": "{{count}} Wartungsarten definiert"
     },
     "terminology": "Terminologie",
     "approvalAuthority": "Genehmigungsbefugnis",
@@ -1265,7 +1277,16 @@
     "NOT_AUTHENTICATED": "Ihre Sitzung ist abgelaufen. Bitte melden Sie sich erneut an.",
     "INVENTORY_VERSION_CONFLICT": "Dieser Datensatz wurde von jemand anderem geändert. Aktualisieren Sie und versuchen Sie es erneut.",
     "FACILITY_FORBIDDEN": "Sie haben keinen Zugriff auf diesen Standort.",
-    "PROCUREMENT_VERSION_CONFLICT": "Dieser Datensatz wurde von jemand anderem geändert. Aktualisieren Sie und versuchen Sie es erneut."
+    "PROCUREMENT_VERSION_CONFLICT": "Dieser Datensatz wurde von jemand anderem geändert. Aktualisieren Sie und versuchen Sie es erneut.",
+    "SUBSCRIPTION_AI_LIMIT_REACHED": "Das KI-Kontingent der letzten 30 Tage ist ausgeschöpft. Wenden Sie sich an den Neryth-Support, um es zu erhöhen.",
+    "AI_BURST_LIMIT": "Zu viele Fragen in kurzer Zeit. Warten Sie eine Minute und versuchen Sie es erneut.",
+    "AI_DAILY_LIMIT": "Das heutige Limit für KI-Fragen ist erreicht. Versuchen Sie es morgen erneut.",
+    "FACILITY_LIMIT_REACHED": "Das Standortlimit Ihres Tarifs ist erreicht. Wenden Sie sich an den Neryth-Support, um weitere hinzuzufügen.",
+    "USER_LIMIT_REACHED": "Das Benutzerlimit Ihres Tarifs ist erreicht. Deaktivieren Sie einen Benutzer oder wenden Sie sich an den Neryth-Support.",
+    "SUBSCRIPTION_LIMIT_REACHED": "Das Limit Ihres Tarifs ist erreicht. Wenden Sie sich an den Neryth-Support, um es zu erhöhen.",
+    "SUBSCRIPTION_STORAGE_LIMIT_REACHED": "Das Speicherlimit Ihres Tarifs ist erreicht. Löschen Sie Dateien oder wenden Sie sich an den Neryth-Support.",
+    "SUBSCRIPTION_INACTIVE": "Ihr Abonnement ist nicht aktiv. Wenden Sie sich an den Neryth-Support.",
+    "FEATURE_NOT_AVAILABLE": "Diese Funktion ist in Ihrem Tarif nicht enthalten. Wenden Sie sich an den Neryth-Support."
   },
   "chat": {
     "helpAssistant": "Hilfe-Assistent",
@@ -1300,13 +1321,15 @@
     "closeChatAria": "Chat schließen",
     "openChatAria": "Chat öffnen",
     "confidenceTooltip": "Konfidenz: {{percent}}%",
-    "minimizeAria": "Minimieren"
+    "minimizeAria": "Minimieren",
+    "emptyHelp": "Fragen Sie mich alles zur Nutzung des Systems.",
+    "emptyManual": "Fragen Sie mich alles zu den Gerätehandbüchern.",
+    "emptyMaintenance": "Fragen Sie mich alles zu Wartungsaufgaben."
   },
   "report": {
     "title": "Berichte",
     "generate": "Bericht erstellen",
     "saved": "Gespeicherte Berichte",
-    "scheduled": "Geplante Berichte",
     "woSummary": "Arbeitsauftragsübersicht",
     "maintenanceCost": "Wartungskosten",
     "inventoryStatus": "Bestandsstatus",
@@ -1324,12 +1347,10 @@
     "exportJSON": "JSON exportieren",
     "generating": "Bericht wird erstellt...",
     "noReports": "Noch keine gespeicherten Berichte",
-    "scheduledSoon": "Geplante Berichte demnächst verfügbar",
     "facility": "Anlage",
     "generateSuccess": "Bericht erstellt",
     "generateFailed": "Bericht konnte nicht erstellt werden",
     "deleted": "Bericht gelöscht",
-    "scheduledDesc": "Konfigurieren Sie die automatische Berichtserstellung auf täglicher, wöchentlicher oder monatlicher Basis.",
     "deleteTitle": "Bericht löschen",
     "deleteConfirm": "Sind Sie sicher, dass Sie diesen Bericht löschen möchten? Diese Aktion kann nicht rückgängig gemacht werden.",
     "exportPDF": "PDF exportieren"
@@ -1612,7 +1633,7 @@
     "upload": "Hochladen",
     "emptyHint": "Beginnen Sie mit dem Hochladen",
     "areYouSure": "Möchten Sie dieses Handbuch wirklich löschen?",
-    "fileTypes": "PDF, DOC, DOCX, TXT (max 50 MB)",
+    "fileTypes": "PDF, TXT, MD – max. 10 MB. DOC/DOCX werden gespeichert, sind aber für den KI-Assistenten nicht durchsuchbar.",
     "deleteFailed": "Löschen fehlgeschlagen",
     "selectFile": "Bitte Datei auswählen",
     "uploadFailed": "Hochladen fehlgeschlagen",
@@ -1670,7 +1691,13 @@
       "TRAINING": "Schulung",
       "OTHER": "Sonstige",
       "GENERAL": "Allgemein"
-    }
+    },
+    "uploadTitle": "Handbuch hochladen",
+    "deleteTitle": "Handbuch löschen",
+    "fileTooLarge": "Diese Datei ist größer als 10 MB. Wählen Sie eine kleinere Datei.",
+    "downloadBlocked": "Der Download ist gesperrt, bis die Sicherheitsprüfung bestanden ist.",
+    "allCategories": "Alle Kategorien",
+    "aiNeedsFacility": "Ohne Standort wird das Handbuch nur gespeichert und kann vom KI-Assistenten nicht durchsucht werden."
   },
   "modules": {
     "analytics": "Analytik",
@@ -1787,7 +1814,8 @@
     "addTeamMembersDesc": "Sie können Techniker, Manager und Betrachter über das Personal-Menü hinzufügen. Jeder Benutzer kann bestimmten Anlagen zugewiesen werden.",
     "everythingReady": "Alles ist bereit!",
     "readyDesc": "Ihr System ist eingerichtet. Gehen Sie zum Dashboard oder laden Sie Demodaten, um es zu erkunden.",
-    "loadDemoDesc": "Laden Sie Beispielanlagen, Ausrüstung, Wartungsdatensätze und Arbeitsaufträge."
+    "loadDemoDesc": "Laden Sie Beispielanlagen, Ausrüstung, Wartungsdatensätze und Arbeitsaufträge.",
+    "tourLabel": "Tour"
   },
   "photos": {
     "deleteConfirm": "Dieses Foto löschen?",
@@ -2364,7 +2392,6 @@
     "defaultName": "da",
     "subtitle": "Was möchten Sie heute tun?",
     "goToDashboard": "Zum Dashboard",
-    "dontShowAgain": "Nicht mehr anzeigen",
     "actions": {
       "reviewTasks": "Zugewiesene Aufgaben prüfen",
       "activeTeam": "Aktives Team ansehen",
@@ -3578,9 +3605,9 @@
     "users": "Aktive Benutzer",
     "facilities": "Standorte",
     "storage": "Geschützter Speicher",
-    "aiAssists": "KI-Unterstützungen diesen Monat",
-    "aiAllowance": "{{perUser}} pro Benutzer × {{users}} Benutzer = {{total}} in diesem Monat",
-    "aiAllowanceCapped": "{{perUser}} pro Benutzer × {{users}} Benutzer, begrenzt auf {{cap}} = {{total}} in diesem Monat",
+    "aiAssists": "KI-Unterstützungen (letzte 30 Tage)",
+    "aiAllowance": "{{perUser}} pro Benutzer × {{users}} Benutzer = {{total}} pro 30 Tage",
+    "aiAllowanceCapped": "{{perUser}} pro Benutzer × {{users}} Benutzer, begrenzt auf {{cap}} = {{total}} pro 30 Tage",
     "needMore": "Benötigen Sie andere Limits?",
     "contactOnly": "Kostenpflichtige Abonnements sind noch nicht aktiv. Dieser Bereich wird nach Abschluss der betrieblichen Vorbereitung so bald wie möglich freigeschaltet.",
     "contactUpgrade": "Tarifoptionen ansehen",
@@ -3612,8 +3639,8 @@
       "priceAnnual": "€{{price}}/Monat bei Jahresbindung",
       "priceMonthly": "€{{price}} monatlich",
       "customQuote": "Individuelles Angebot",
-      "userLimit": "Bis zu {{count}} aktive Benutzer",
-      "facilityLimit": "Bis zu {{count}} aktive Standorte",
+      "userLimit": "Bis zu {{count}} aktiver Benutzer",
+      "facilityLimit": "Bis zu {{count}} aktiver Standort",
       "storageLimit": "{{count}} MiB geschützter Speicher",
       "contractUsers": "Benutzerkapazität laut Bestellung",
       "contractFacilities": "Standortkapazität laut Bestellung",
@@ -3625,7 +3652,9 @@
       "cancelDescription": "Senden Sie eine Kündigungsanfrage an den Support. Vor einer Änderung prüfen wir die Kontoberechtigung, das Enddatum und den verbleibenden Zugriff.",
       "cancelPending": "Die Kündigung zum Ende des aktuellen Zeitraums ist bereits geplant.",
       "requestCancellation": "Kündigung anfragen",
-      "supportEmailNote": "Ihre Mail-App sollte eine vorbereitete Nachricht öffnen. Falls nicht, schreiben Sie stattdessen an {{email}}."
+      "supportEmailNote": "Ihre Mail-App sollte eine vorbereitete Nachricht öffnen. Falls nicht, schreiben Sie stattdessen an {{email}}.",
+      "userLimit_other": "Bis zu {{count}} aktive Benutzer",
+      "facilityLimit_other": "Bis zu {{count}} aktive Standorte"
     },
     "state": {
       "PENDING_EMAIL_VERIFICATION": "E-Mail-Bestätigung ausstehend",
@@ -3645,7 +3674,11 @@
     "noTimeLimit": "Keine zeitliche Begrenzung",
     "freeMoreSeats": "Der kostenlose Tarif enthält eine feste Anzahl von Benutzern und Standorten. Für mehr wenden Sie sich an den Neryth-Support; ein Administrator kann Ihren Arbeitsbereich auf einen größeren Tarif umstellen.",
     "freeMoreSeatsSubject": "Mehr Benutzer oder Standorte für meinen kostenlosen Tarif",
-    "freeContact": "Support kontaktieren"
+    "freeContact": "Support kontaktieren",
+    "moreCapacitySubject": "Mehr Benutzer oder Standorte in meinem Tarif",
+    "aiAllowance_other": "{{perUser}} pro Benutzer × {{users}} Benutzer = {{total}} pro 30 Tage",
+    "aiAllowanceCapped_other": "{{perUser}} pro Benutzer × {{users}} Benutzer, begrenzt auf {{cap}} = {{total}} pro 30 Tage",
+    "contactSupport": "Support kontaktieren"
   },
   "shiftHandover": {
     "eyebrow": "Betrieb",

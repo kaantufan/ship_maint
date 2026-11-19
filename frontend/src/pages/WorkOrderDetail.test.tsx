@@ -18,7 +18,7 @@ const { mockWorkOrdersAPI, mockDocumentsAPI, mockToast, mockNavigate, mockAuthSt
         openDownload: vi.fn(),
         uploadForWorkOrder: vi.fn(),
     },
-    mockToast: { success: vi.fn(), error: vi.fn() },
+    mockToast: { success: vi.fn(), error: vi.fn(), custom: vi.fn(), dismiss: vi.fn() },
     mockNavigate: vi.fn(),
     mockAuthState: { user: { id: 'viewer-1', role: 'VIEWER' } },
 }));
@@ -280,7 +280,12 @@ describe('WorkOrderDetail', () => {
         await waitFor(() => expect(client.getQueryState(listKey)?.isInvalidated).toBe(true));
     });
 
-    it('refreshes caches immediately after deleting a checklist item', async () => {
+    async function clickDeleteOnFirstChecklistRow() {
+        const checklistText = await screen.findByText('Inspect seal');
+        fireEvent.click(checklistText.parentElement!.querySelectorAll('button')[1]);
+    }
+
+    function checklistManagerOrder() {
         mockAuthState.user = { id: 'manager-1', role: 'MANAGER' };
         mockWorkOrdersAPI.getById.mockResolvedValue({
             data: buildWorkOrder({
@@ -288,17 +293,58 @@ describe('WorkOrderDetail', () => {
                 checklist: [{ id: 'check-1', description: 'Inspect seal', isCompleted: false }],
             }),
         });
-        const { client } = renderWorkOrder();
-        const listKey = queryKeys.workOrders.list({ facilityId: 'facility-1' });
-        client.setQueryData(listKey, { data: [{ id: 'wo-1' }] });
+    }
 
-        const checklistText = await screen.findByText('Inspect seal');
-        const checklistRow = checklistText.parentElement!;
-        const checklistButtons = checklistRow.querySelectorAll('button');
-        fireEvent.click(checklistButtons[1]);
+    it('hides a deleted checklist step at once and deletes it, refreshing caches, after the undo window', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        try {
+            checklistManagerOrder();
+            const { client } = renderWorkOrder();
+            const listKey = queryKeys.workOrders.list({ facilityId: 'facility-1' });
+            client.setQueryData(listKey, { data: [{ id: 'wo-1' }] });
 
-        await waitFor(() => expect(mockWorkOrdersAPI.deleteChecklistItem).toHaveBeenCalledWith('wo-1', 'check-1'));
-        await waitFor(() => expect(client.getQueryState(listKey)?.isInvalidated).toBe(true));
+            await clickDeleteOnFirstChecklistRow();
+
+            await waitFor(() => expect(screen.queryByText('Inspect seal')).not.toBeInTheDocument());
+            expect(mockToast.custom).toHaveBeenCalledTimes(1);
+            expect(mockWorkOrdersAPI.deleteChecklistItem).not.toHaveBeenCalled();
+
+            await vi.advanceTimersByTimeAsync(5000);
+
+            await waitFor(() => expect(mockWorkOrdersAPI.deleteChecklistItem).toHaveBeenCalledWith('wo-1', 'check-1'));
+            await waitFor(() => expect(client.getQueryState(listKey)?.isInvalidated).toBe(true));
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('restores the checklist step and never calls the API when the user presses Undo', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        try {
+            checklistManagerOrder();
+            renderWorkOrder();
+
+            await clickDeleteOnFirstChecklistRow();
+            await waitFor(() => expect(mockToast.custom).toHaveBeenCalled());
+            const toastView = render(mockToast.custom.mock.calls[0][0]({ id: 'toast-1', visible: true }));
+            fireEvent.click(within(toastView.container).getByRole('button'));
+
+            expect(await screen.findByText('Inspect seal')).toBeInTheDocument();
+            await vi.advanceTimersByTimeAsync(6000);
+            expect(mockWorkOrdersAPI.deleteChecklistItem).not.toHaveBeenCalled();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('tells the user when ticking a checklist step fails', async () => {
+        checklistManagerOrder();
+        mockWorkOrdersAPI.toggleChecklistItem.mockRejectedValueOnce(new Error('offline'));
+        renderWorkOrder();
+
+        fireEvent.click(await screen.findByRole('checkbox', { name: 'Inspect seal' }));
+
+        await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith('common.couldNotUpdate'));
     });
 
     it('refreshes caches immediately after adding a checklist item', async () => {

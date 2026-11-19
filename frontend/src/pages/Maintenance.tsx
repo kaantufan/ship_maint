@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { maintenanceAPI, facilitiesAPI, systemsAPI, partsAPI, maintenanceTypesAPI } from '../services/api';
@@ -28,7 +29,7 @@ import ConfirmDialog from '../components/ConfirmDialog';
 import HintButton from '../components/HintButton';
 import { useForm } from 'react-hook-form';
 import { format } from 'date-fns';
-import { enUS } from 'date-fns/locale';
+import { getDateLocale } from '../lib/dateLocale';
 import { motion } from 'framer-motion';
 import StatusBadge from '../components/StatusBadge';
 import PhotoUploader from '../components/PhotoUploader';
@@ -79,6 +80,25 @@ export default function Maintenance() {
     const [search, setSearch] = useState('');
     const [page, setPage] = useState(1);
     const limit = 20;
+
+    // `?record=<id>` deep link (Dashboard action center): open that record's detail once.
+    const [searchParams, setSearchParams] = useSearchParams();
+    const recordParam = searchParams.get('record');
+    const { data: linkedRecord } = useQuery({
+        queryKey: queryKeys.maintenance.all('detail', recordParam),
+        queryFn: () => maintenanceAPI.getById(recordParam!),
+        enabled: Boolean(recordParam),
+        retry: false,
+    });
+    useEffect(() => {
+        if (!recordParam || !linkedRecord?.data) return;
+        setViewingRecord(linkedRecord.data);
+        setSearchParams((prev) => {
+            const next = new URLSearchParams(prev);
+            next.delete('record');
+            return next;
+        }, { replace: true });
+    }, [linkedRecord, recordParam, setSearchParams]);
 
     // For cascading selects in create form
     const [selectedFacilityId, setSelectedFacilityId] = useState('');
@@ -470,7 +490,7 @@ export default function Maintenance() {
                                         <td className="px-5 py-3.5 text-sm whitespace-nowrap">
                                             <div className="flex items-center gap-2 text-n-text">
                                                 <Calendar size={14} className="text-n-muted" />
-                                                {record.performedDate && format(new Date(record.performedDate), 'dd MMM yyyy', { locale: enUS })}
+                                                {record.performedDate && format(new Date(record.performedDate), 'dd MMM yyyy', { locale: getDateLocale() })}
                                             </div>
                                         </td>
                                         <td className="px-5 py-3.5">
@@ -769,7 +789,7 @@ export default function Maintenance() {
                                 label={i18t('common.date')}
                                 value={
                                     viewingRecord.performedDate
-                                        ? format(new Date(viewingRecord.performedDate), 'dd MMMM yyyy', { locale: enUS }) +
+                                        ? format(new Date(viewingRecord.performedDate), 'dd MMMM yyyy', { locale: getDateLocale() }) +
                                           (viewingRecord.performedTime ? ` - ${viewingRecord.performedTime}` : '')
                                         : '-'
                                 }

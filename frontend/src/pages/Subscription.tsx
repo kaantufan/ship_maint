@@ -1,6 +1,5 @@
 import { WarningCircle } from '@phosphor-icons/react';
 import { useTranslation } from 'react-i18next';
-import { Link } from 'react-router-dom';
 import { createSupportMailto } from '../config/contact';
 import { planNameKey } from '../config/subscriptionOffers';
 import { useSubscription } from '../hooks/useSubscription';
@@ -23,7 +22,7 @@ function UsageCard({ label, value, percentage, detail }: UsageCardProps) {
                 <span className="text-sm font-semibold text-n-text">{value}</span>
             </div>
             <div className="mt-3 h-2 overflow-hidden rounded-full bg-n-panel-alt" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={hasPercentage ? Math.round(boundedPercentage) : undefined}>
-                <div className="h-full rounded-full bg-n-accent" style={{ width: `${boundedPercentage}%` }} />
+                <div className={`h-full rounded-full ${boundedPercentage >= 100 ? 'bg-n-crit' : boundedPercentage >= 80 ? 'bg-n-warn' : 'bg-n-accent'}`} style={{ width: `${boundedPercentage}%` }} />
             </div>
             {detail && <p className="mt-2 text-xs text-n-muted">{detail}</p>}
         </article>
@@ -73,6 +72,8 @@ export default function Subscription() {
             detail: usage.limits.maxAiAssists === null ? undefined : t(
                 usage.limits.aiAssistsCompanyCap === null ? 'subscription.aiAllowance' : 'subscription.aiAllowanceCapped',
                 {
+                    // `count` selects the singular/plural form of "user(s)".
+                    count: usage.limits.aiAssistsActiveUsers,
                     perUser: formatNumber(usage.limits.aiAssistsPerUser),
                     users: formatNumber(usage.limits.aiAssistsActiveUsers),
                     cap: usage.limits.aiAssistsCompanyCap === null ? undefined : formatNumber(usage.limits.aiAssistsCompanyCap),
@@ -133,7 +134,7 @@ export default function Subscription() {
                         </p>
                     )}
                 </div>
-                <Link to="/settings/subscription/unavailable" className="btn-secondary inline-flex min-h-11 items-center">{t('subscription.manageAction')}</Link>
+                <a href={createSupportMailto(t('subscription.moreCapacitySubject'))} className="btn-secondary inline-flex min-h-11 items-center">{t('subscription.contactSupport')}</a>
             </div>
         </section>
     );

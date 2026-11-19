@@ -8,6 +8,7 @@ import { useFacilityStore, type Sector } from '../store/facilityStore';
 import {
     canApprove,
     canWriteWithPermission,
+    isAdmin,
     isRoleAtLeast,
     useAuthStore,
 } from '../store/authStore';
@@ -24,8 +25,6 @@ import {
     Calendar,
     ShieldCheck,
 } from '@phosphor-icons/react';
-import { format } from 'date-fns';
-import { getDateLocale } from '../lib/dateLocale';
 import { Link, useNavigate } from 'react-router-dom';
 import { useCapabilities } from '../hooks/useCapabilities';
 import { useFacilityFeatures } from '../hooks/useFacilityFeatures';
@@ -48,6 +47,7 @@ import QuickActionsBar from "../components/QuickActionsBar";
 import SetupChecklist from "../components/SetupChecklist";
 import DashboardToday from '../components/dashboard/DashboardToday';
 import { getWidgetsForSector } from "../config/dashboardWidgetRegistry";
+import { formatDateTime } from '../lib/format';
 
 const PredictiveWidgets = lazy(() => import('../components/dashboard/PredictiveWidgets'));
 
@@ -156,6 +156,10 @@ export default function Dashboard() {
         queryKey: queryKeys.dashboard.overdue(facilityId),
         queryFn: () => dashboardAPI.getOverdue(facilityId),
     });
+    const { data: overdueWorkOrdersData } = useQuery({
+        queryKey: queryKeys.dashboard.overdueWorkOrders(facilityId),
+        queryFn: () => dashboardAPI.getOverdueWorkOrders(5, facilityId),
+    });
     const { data: activityData } = useQuery({
         queryKey: queryKeys.dashboard.activity(facilityId),
         queryFn: () => dashboardAPI.getActivity(10, facilityId),
@@ -174,6 +178,7 @@ export default function Dashboard() {
     const recentActions = recentActionsData?.data || [];
     const upcoming = useMemo(() => upcomingData?.data || [], [upcomingData?.data]);
     const overdue = useMemo(() => overdueData?.data || [], [overdueData?.data]);
+    const overdueWorkOrders = useMemo(() => overdueWorkOrdersData?.data || [], [overdueWorkOrdersData?.data]);
     const activities = useMemo(() => activityData?.data || [], [activityData?.data]);
     const stats = statsData?.data || {};
     const procurementApprovalCount = procurementCountData?.data?.count ?? 0;
@@ -212,13 +217,23 @@ export default function Dashboard() {
     const showActionQueue = isRoleAtLeast(user, 'TECHNICIAN');
     const actionableActivities = useMemo(() => {
         if (!showActionQueue) return [];
-        if (canApprove(user)) {
-            return activities.filter((activity: any) =>
+        const actionable = canApprove(user)
+            ? activities.filter((activity: any) =>
                 activity.status === 'PENDING' || activity.status === 'REJECTED'
-            );
-        }
-        return activities.filter((activity: any) => activity.status === 'REJECTED');
-    }, [activities, showActionQueue, user]);
+            )
+            : activities.filter((activity: any) => activity.status === 'REJECTED');
+        // The API sends fields; the sentence is composed here so it follows the UI language.
+        return actionable.map((activity: any) => ({
+            ...activity,
+            description: activity.partName
+                ? activity.performedByName
+                    ? t('dashboard.activityByPerson', { name: activity.performedByName, part: activity.partName })
+                    : t('dashboard.activityMaintenance', { part: activity.partName })
+                : activity.description ?? '',
+        }));
+    }, [activities, showActionQueue, t, user]);
+    // An admin who already has a facility and equipment no longer needs the setup shortcuts.
+    const setupComplete = isAdmin(user) && (stats.facilities ?? 0) > 0 && (stats.parts ?? 0) > 0;
     const approaching = useMemo(
         () => upcoming.filter((item: any) =>
             typeof item.daysRemaining === 'number' && item.daysRemaining >= 0 && item.daysRemaining <= 30
@@ -230,7 +245,7 @@ export default function Dashboard() {
         <div data-tour="dashboard-header" className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
             <div className="space-y-1">
                 <div className="flex items-center gap-3">
-                    <h1 className="text-2xl lg:text-3xl font-bold tracking-tight text-[rgb(var(--n-text-0))]">
+                    <h1 className="page-title">
                         {pageHeading}
                     </h1>
                 </div>
@@ -249,7 +264,7 @@ export default function Dashboard() {
                         </>
                     )}
                     <span className="tabular-nums">
-                        {format(new Date(), 'dd MMMM yyyy, HH:mm', { locale: getDateLocale() })}
+                        {formatDateTime(new Date())}
                     </span>
                 </p>
             </div>
@@ -306,10 +321,12 @@ export default function Dashboard() {
             {/* V6: Personal Assistant Greeting (first visit of session) */}
             <PersonalAssistant />
 
-            <QuickActionsBar />
+            {!setupComplete && <QuickActionsBar />}
 
             <DashboardToday
                 overdue={overdue}
+                overdueWorkOrders={overdueWorkOrders}
+                overdueWorkOrderTotal={stats.overdueWorkOrders}
                 actionItems={actionableActivities}
                 upcoming={approaching}
                 showActionQueue={showActionQueue}
@@ -356,7 +373,7 @@ export default function Dashboard() {
                 />
             </div>
 
-            {canCapability('procurement.approve') && (
+            {canCapability('procurement.approve') && procurementApprovalCount > 0 && (
                 <Card variant="elevated" className="border-n-warn/30">
                     <CardContent className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
                         <div>

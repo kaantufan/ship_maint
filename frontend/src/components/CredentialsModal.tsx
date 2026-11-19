@@ -3,6 +3,7 @@ import { motion } from 'framer-motion';
 import { Copy, CheckCircle as CheckCircle2, Warning as AlertTriangle } from '@phosphor-icons/react';
 import { useTranslation, Trans } from 'react-i18next';
 import Modal from './Modal';
+import { lowerCase } from '../lib/format';
 
 interface CredentialsModalProps {
     isOpen: boolean;
@@ -124,7 +125,7 @@ function CredentialField({
             <button
                 onClick={onCopy}
                 className="p-2 rounded-lg text-n-muted hover:text-n-accent-light hover:bg-n-accent/10 transition-colors duration-200"
-                title={t('common.copyField', { field: label.toLowerCase() })}
+                title={t('common.copyField', { field: lowerCase(label) })}
             >
                 {copied ? (
                     <CheckCircle2 className="w-4 h-4 text-n-ok" />

@@ -62,7 +62,7 @@ describe('checkUserLimit middleware', () => {
         await checkUserLimit(req, res as any, next);
 
         expect(res.statusCode).toBe(403);
-        expect(res.body.code).toBe('USER_LIMIT_REACHED');
+        expect(res.body.error).toEqual({ code: 'USER_LIMIT_REACHED', message: 'Free plan allows maximum 5 users' });
     });
 
     it('returns 500 when planService throws', async () => {
@@ -108,7 +108,7 @@ describe('checkFacilityLimit middleware', () => {
         await checkFacilityLimit(req, res as any, next);
 
         expect(res.statusCode).toBe(403);
-        expect(res.body.code).toBe('FACILITY_LIMIT_REACHED');
+        expect(res.body.error).toEqual({ code: 'FACILITY_LIMIT_REACHED', message: 'Free plan allows maximum 2 facilities' });
     });
 });
 
@@ -140,8 +140,8 @@ describe('checkFeature middleware', () => {
         await checkFeature('api')(req, res as any, next);
 
         expect(res.statusCode).toBe(403);
-        expect(res.body.code).toBe('FEATURE_NOT_AVAILABLE');
-        expect(res.body.error).toContain('api');
+        expect(res.body.error.code).toBe('FEATURE_NOT_AVAILABLE');
+        expect(res.body.error.message).toContain('api');
     });
 
     it('returns 401 when no user on request', async () => {

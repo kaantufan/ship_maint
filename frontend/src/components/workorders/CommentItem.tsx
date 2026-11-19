@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import i18n from 'i18next';
 import { PencilSimple as Edit2, Trash as Trash2, Check, X, Paperclip } from '@phosphor-icons/react';
+import { formatDate } from '../../lib/format';
 
 interface Attachment {
     url: string;
@@ -48,7 +48,7 @@ export function CommentItem({ comment, isOwn, onEdit, onDelete }: CommentItemPro
         if (minutes < 60) return t('workOrders_comments_minutesAgo', { count: minutes });
         if (hours < 24) return t('workOrders_comments_hoursAgo', { count: hours });
         if (days < 7) return t('workOrders_comments_daysAgo', { count: days });
-        return date.toLocaleDateString(i18n.language, { month: 'short', day: 'numeric' });
+        return formatDate(date);
     };
 
     const getInitials = (name: string) => {

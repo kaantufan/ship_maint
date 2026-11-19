@@ -2,10 +2,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mockI18n = vi.hoisted(() => ({ language: 'en-US' }));
 
-vi.mock('../i18n', () => ({ default: mockI18n }));
+vi.mock('i18next', () => ({ default: mockI18n }));
 
 import { getDateLocale } from './dateLocale';
-import { formatCurrency, formatDateTime, formatFileSize, formatNumber, formatPercent } from './format';
+import { formatCurrency, formatDate, formatDateTime, formatFileSize, formatNumber, formatPercent, foldForSearch, lowerCase } from './format';
 
 describe('locale-aware formatting', () => {
     beforeEach(() => {
@@ -48,13 +48,31 @@ describe('locale-aware formatting', () => {
         expect(formatFileSize(Number.POSITIVE_INFINITY)).toBe('—');
     });
 
-    it('formats timestamps with the active locale and rejects invalid values', () => {
-        const value = '2026-07-18T09:00:00.000Z';
-        expect(formatDateTime(value)).toBe(new Intl.DateTimeFormat('en-US', {
-            dateStyle: 'medium',
-            timeStyle: 'short',
-        }).format(new Date(value)));
-        expect(formatDateTime('invalid')).toBe('—');
+    it('formats every date as "dd MMM yyyy" in the active locale and rejects invalid values', () => {
+        const value = new Date(2026, 10, 19, 19, 44);
+        expect(formatDate(value)).toBe('19 Nov 2026');
+        expect(formatDateTime(value)).toBe('19 Nov 2026, 19:44');
+        mockI18n.language = 'tr-TR';
+        expect(formatDate(value)).toBe('19 Kas 2026');
+        expect(formatDate('invalid')).toBe('—');
+        expect(formatDateTime(null)).toBe('—');
+    });
+
+    it('lower-cases with the active locale so Turkish dotted/dotless I survive', () => {
+        mockI18n.language = 'tr-TR';
+        expect(lowerCase('İSTANBUL')).toBe('istanbul');
+        mockI18n.language = 'en-US';
+        expect(lowerCase('TITLE')).toBe('title');
+    });
+
+    it('folds search text so ASCII queries match under the Turkish UI', () => {
+        for (const lang of ['tr-TR', 'en-US']) {
+            mockI18n.language = lang;
+            expect(foldForSearch('ISO 9001')).toContain(foldForSearch('iso'));
+            expect(foldForSearch('Inverter')).toContain(foldForSearch('inv'));
+            expect(foldForSearch('İstanbul')).toContain(foldForSearch('ist'));
+            expect(foldForSearch('ISTANBUL')).toContain(foldForSearch('ist'));
+        }
     });
 
     it('maps regional language tags and safely falls back for unknown locales', () => {

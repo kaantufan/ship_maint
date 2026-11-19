@@ -130,4 +130,20 @@ describe('WorkOrderCopilot', () => {
 
     expect(await screen.findByText('workOrders.copilot.error')).toBeInTheDocument();
   });
+
+  it.each([
+    ['SUBSCRIPTION_AI_LIMIT_REACHED', 'errors.SUBSCRIPTION_AI_LIMIT_REACHED'],
+    ['AI_BURST_LIMIT', 'errors.AI_BURST_LIMIT'],
+    ['AI_DAILY_LIMIT', 'errors.AI_DAILY_LIMIT'],
+  ])('shows the %s message instead of the generic failure', async (code, key) => {
+    mockWorkOrderCopilot.mockRejectedValueOnce({ response: { data: { errorCode: code } } });
+    render(<WorkOrderCopilot workOrderId="work-order-quota" />);
+
+    const input = screen.getByRole('textbox', { name: 'workOrders.copilot.inputLabel' });
+    fireEvent.change(input, { target: { value: 'Help' } });
+    fireEvent.submit(input.closest('form')!);
+
+    expect(await screen.findByText(key)).toBeInTheDocument();
+    expect(screen.queryByText('workOrders.copilot.error')).not.toBeInTheDocument();
+  });
 });

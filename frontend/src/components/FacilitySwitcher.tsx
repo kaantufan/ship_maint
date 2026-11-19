@@ -8,6 +8,7 @@ import { useFacilityStore, isSelectableFacility, type FacilityInfo, type Sector 
 import { useAuthStore } from '../store/authStore';
 import { facilitiesAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
+import { foldForSearch } from '../lib/format';
 
 function SectorBadge({ sector }: { sector: Sector }) {
   const { t } = useTranslation();
@@ -134,7 +135,7 @@ export default function FacilitySwitcher() {
 
   // v7.4 A23: client-side filter (list already in memory)
   const visibleFacilities = query.trim()
-    ? selectableFacilities.filter((f) => f.name.toLowerCase().includes(query.trim().toLowerCase()))
+    ? selectableFacilities.filter((f) => foldForSearch(f.name).includes(foldForSearch(query.trim())))
     : selectableFacilities;
 
   return (

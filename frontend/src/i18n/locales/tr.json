@@ -171,7 +171,8 @@
     "disable": "Devre Dışı Bırak",
     "enable": "Etkinleştir",
     "hide": "Gizle",
-    "show": "Göster"
+    "show": "Göster",
+    "downloadPopupBlocked": "Tarayıcınız indirme penceresini engelledi. Bu site için açılır pencerelere izin verip tekrar deneyin."
   },
   "domain": {
     "maintainedComponent": "Bakımı yapılan bileşen",
@@ -369,7 +370,7 @@
     "pending": "BEKLEMEDE",
     "inboxZero": "Gelen kutusu boş.",
     "noPendingApprovals": "Bekleyen onay veya talep bulunmamaktadır.",
-    "criticalAttention": "Kritik Dikkat",
+    "criticalAttention": "Acil İlgi Gerekenler",
     "upcomingTasks": "Yaklaşan Görevler",
     "allClear": "Her şey yolunda",
     "noUpcomingOrOverdue": "Yaklaşan veya gecikmiş görev bulunmamaktadır.",
@@ -380,7 +381,7 @@
     "fleetHealth": "Filo Sağlığı",
     "quickActions": {
       "newWO": "Yeni İş Emri",
-      "newMaintenance": "Yeni Bakım",
+      "newMaintenance": "Yeni bakım kaydı",
       "newFacility": "Yeni {{facility}}",
       "newPersonnel": "Yeni Personel"
     },
@@ -392,7 +393,7 @@
     "today": "Bugün",
     "overviewTitle": "{{entity}} Genel Görünümü",
     "totalEntity": "Toplam {{entity}}",
-    "healthScore": "Sağlık Puanı",
+    "healthScore": "Planında olan ekipman",
     "entityHealth": "{{entity}} Sağlığı",
     "oeeScore": "OEE",
     "networkUptime": "Ağ Kullanılabilirliği",
@@ -449,7 +450,9 @@
     "oeeAvailability": "Kullanılabilirlik",
     "oeePerformance": "Performans",
     "oeeQuality": "Kalite",
-    "procurementApprovalHint": "Size atanan malzeme ve satın alma taleplerini inceleyin."
+    "procurementApprovalHint": "Size atanan malzeme ve satın alma taleplerini inceleyin.",
+    "activityByPerson": "{{name}} - {{part}} bakımı",
+    "activityMaintenance": "{{part}} bakımı"
   },
   "workOrders": {
     "title": "İş Emirleri",
@@ -566,10 +569,10 @@
     "deletedToast": "İş emri silindi",
     "deleteFailedToast": "İş emri silinemedi",
     "notFound": "İş emri bulunamadı",
-    "start": "Başlat",
-    "continue": "Devam Et",
+    "start": "Yayınla",
+    "continue": "İşe başla",
     "complete": "Tamamla",
-    "cancelAction": "İptal Et",
+    "cancelAction": "İş emrini iptal et",
     "requiredFieldsHint": "Başlık ve tesis alanları zorunludur.",
     "addChecklistStep": "Adım ekle",
     "deleteChecklistStep": "Adımı sil: {{step}}",
@@ -614,7 +617,8 @@
     "timeHistory": "Zaman Kaydı Geçmişi",
     "confirmDeleteTimeEntry": "Bu zaman kaydını sil?",
     "confirmDeleteTimeEntryTitle": "Zaman kaydı silinsin mi?",
-    "totalTime": "Toplam Süre"
+    "totalTime": "Toplam Süre",
+    "checklistStepRemoved": "Adım kaldırıldı"
   },
   "maintenance": {
     "title": "Bakım Kayıtları",
@@ -839,7 +843,8 @@
     "deleteItemTitle": "{{name}} kaydını sil",
     "partNumberLabel": "{{part}} numarası",
     "mappingNoGuess": "Yalnızca kaynak kayıtlardan doğruladığınız tesisi seçin. Neryth bu atamayı tahmin etmez.",
-    "mappingReason": "Doğrulama nedeni"
+    "mappingReason": "Doğrulama nedeni",
+    "emptyNoItems": "Henüz envanter yok — stok takibine başlamak için ilk kalemi ekleyin."
   },
   "accessManagement": {
     "title": "Erişim Yönetimi",
@@ -880,7 +885,7 @@
     "created": "Kiracı kullanıcısı oluşturuldu",
     "staleVersion": "Bu hesap değişti. En güncel bilgiler yüklendi.",
     "mutationFailed": "Erişim güncellemesi başarısız",
-    "userLimitReached": "Paketinizin aktif kullanıcı sınırına ulaşıldı. Kullanılmayan bir hesabı devre dışı bırakın veya paketinizi yükseltin.",
+    "userLimitReached": "Paketinizin aktif kullanıcı sınırına ulaşıldı. Kullanılmayan bir hesabı devre dışı bırakın veya Neryth destekle iletişime geçin.",
     "approve": "Onayla",
     "restore": "Geri yükle",
     "resetPassword": "Şifreyi sıfırla",
@@ -1060,15 +1065,18 @@
     "resetPasswordFailed": "Şifre sıfırlanamadı",
     "approveFailed": "Onaylanamadı",
     "capacity": {
-      "title": "Personel kontenjanı",
-      "used": "{{limit}} kişilik kontenjanın {{used}} tanesi kullanılıyor",
+      "title": "Aktif kullanıcılar",
+      "used": "{{limit}} aktif kullanıcıdan {{used}} tanesi",
       "available": "{{count}} kişilik boş yer var",
       "available_other": "{{count}} kişilik boş yer var",
       "full": "Boş yer kalmadı",
       "description": "Yalnız aktif hesaplar kontenjan kullanır. Bekleyen ve pasif hesaplar sayılmaz.",
-      "loadFailed": "Personel kontenjanı yüklenemedi.",
-      "managePlan": "Paketi yönet"
-    }
+      "loadFailed": "Personel kontenjanı yüklenemedi."
+    },
+    "allFacilities": "Tüm tesisler",
+    "statusPending": "Onay bekliyor",
+    "statusRejected": "Reddedildi",
+    "statusInactive": "Pasif"
   },
   "settings": {
     "title": "Ayarlar",
@@ -1102,7 +1110,9 @@
       "newFacilityType": "Yeni {{facility}} Türü",
       "namePlaceholder": "Gemi, Atölye, vb.",
       "deleteTitle": "{{facility}} Türünü Sil",
-      "deleteMessage": "Bu türü silmek istediğinizden emin misiniz?"
+      "deleteMessage": "Bu türü silmek istediğinizden emin misiniz?",
+      "empty": "Henüz tür yok. Gemi veya Atölye gibi türler ekleyin.",
+      "count_other": "{{count}} {{facility}} türü tanımlı"
     },
     "ranks": {
       "title": "Rütbeler",
@@ -1168,7 +1178,8 @@
       "namePlaceholder": "Başmühendis",
       "deleteTitle": "Rütbeyi Sil",
       "deleteMessage": "Bu rütbeyi silmek istediğinizden emin misiniz?",
-      "noPermissions": "İzin yok"
+      "noPermissions": "İzin yok",
+      "count_other": "{{count}} rütbe tanımlı"
     },
     "maintenanceTypes": {
       "title": "Bakım Türleri",
@@ -1181,7 +1192,8 @@
       "color": "Renk",
       "colorHint": "Bakım takviminde kullanılır",
       "deleteTitle": "Bakım Türünü Sil",
-      "deleteMessage": "Bu bakım türünü silmek istediğinizden emin misiniz?"
+      "deleteMessage": "Bu bakım türünü silmek istediğinizden emin misiniz?",
+      "count_other": "{{count}} bakım türü tanımlı"
     },
     "terminologyTitle": "Terminoloji",
     "terminologySubtitle": "Sektörünüze uyacak şekilde temel kavramları özelleştirin",
@@ -1471,7 +1483,8 @@
     "addTeamMembersDesc": "Personel menüsünden teknisyen, yönetici ve görüntüleyici ekleyebilirsiniz. Her kullanıcı belirli tesislere atanabilir.",
     "everythingReady": "Her Şey Hazır!",
     "readyDesc": "Sisteminiz kuruldu. Panoya gidin veya keşfetmek için demo verilerini yükleyin.",
-    "loadDemoDesc": "Örnek tesisler, ekipmanlar, bakım kayıtları ve iş emirleri yükleyin."
+    "loadDemoDesc": "Örnek tesisler, ekipmanlar, bakım kayıtları ve iş emirleri yükleyin.",
+    "tourLabel": "Tur"
   },
   "register": {
     "title": "Değerlendirme sürecini başlatın",
@@ -1612,7 +1625,16 @@
     "NOT_AUTHENTICATED": "Oturumunuz sona erdi. Lütfen tekrar giriş yapın.",
     "INVENTORY_VERSION_CONFLICT": "Bu kayıt başka biri tarafından değiştirildi. Sayfayı yenileyip tekrar deneyin.",
     "FACILITY_FORBIDDEN": "Bu tesise erişiminiz yok.",
-    "PROCUREMENT_VERSION_CONFLICT": "Bu kayıt başka biri tarafından değiştirildi. Sayfayı yenileyip tekrar deneyin."
+    "PROCUREMENT_VERSION_CONFLICT": "Bu kayıt başka biri tarafından değiştirildi. Sayfayı yenileyip tekrar deneyin.",
+    "SUBSCRIPTION_AI_LIMIT_REACHED": "Son 30 gün için AI yardım hakkınız doldu. Artırmak için Neryth destekle iletişime geçin.",
+    "AI_BURST_LIMIT": "Kısa sürede çok fazla soru sordunuz. Bir dakika bekleyip tekrar deneyin.",
+    "AI_DAILY_LIMIT": "Bugünkü AI soru hakkınız doldu. Yarın tekrar deneyin.",
+    "FACILITY_LIMIT_REACHED": "Paketinizdeki tesis sınırına ulaştınız. Daha fazlası için Neryth destekle iletişime geçin.",
+    "USER_LIMIT_REACHED": "Paketinizdeki kullanıcı sınırına ulaştınız. Bir kullanıcıyı pasife alın veya Neryth destekle iletişime geçin.",
+    "SUBSCRIPTION_LIMIT_REACHED": "Paket sınırınıza ulaştınız. Artırmak için Neryth destekle iletişime geçin.",
+    "SUBSCRIPTION_STORAGE_LIMIT_REACHED": "Paketinizdeki depolama sınırına ulaştınız. Dosyaları silin veya Neryth destekle iletişime geçin.",
+    "SUBSCRIPTION_INACTIVE": "Aboneliğiniz aktif değil. Neryth destekle iletişime geçin.",
+    "FEATURE_NOT_AVAILABLE": "Bu özellik paketinize dahil değil. Neryth destekle iletişime geçin."
   },
   "photos": {
     "title": "Fotoğraflar",
@@ -1700,13 +1722,15 @@
     "closeChatAria": "Sohbeti kapat",
     "openChatAria": "Sohbeti aç",
     "confidenceTooltip": "Güven: %{{percent}}",
-    "minimizeAria": "Simge durumuna küçült"
+    "minimizeAria": "Simge durumuna küçült",
+    "emptyHelp": "Sistemin kullanımı hakkında istediğinizi sorabilirsiniz.",
+    "emptyManual": "Ekipman kılavuzları hakkında istediğinizi sorabilirsiniz.",
+    "emptyMaintenance": "Bakım görevleri hakkında istediğinizi sorabilirsiniz."
   },
   "report": {
     "title": "Raporlar",
     "generate": "Rapor Oluştur",
     "saved": "Kayıtlı Raporlar",
-    "scheduled": "Zamanlanmış Raporlar",
     "woSummary": "İş Emri Özeti",
     "maintenanceCost": "Bakım Maliyeti",
     "inventoryStatus": "Envanter Durumu",
@@ -1724,12 +1748,10 @@
     "exportJSON": "JSON İndir",
     "generating": "Rapor oluşturuluyor...",
     "noReports": "Henüz kayıtlı rapor yok",
-    "scheduledSoon": "Zamanlanmış raporlar yakında",
     "facility": "Tesis",
     "generateSuccess": "Rapor oluşturuldu",
     "generateFailed": "Rapor oluşturulamadı",
     "deleted": "Rapor silindi",
-    "scheduledDesc": "Günlük, haftalık veya aylık otomatik rapor oluşturmayı yapılandırın.",
     "deleteTitle": "Raporu Sil",
     "deleteConfirm": "Bu raporu silmek istediğinize emin misiniz? Bu işlem geri alınamaz.",
     "exportPDF": "PDF Dışa Aktar"
@@ -1758,7 +1780,7 @@
     "allFacilities": "Tüm Tesisler",
     "emptyHint": "Yüklemeye başlayın",
     "areYouSure": "Bu kılavuzu silmek istediğinizden emin misiniz?",
-    "fileTypes": "PDF, DOC, DOCX, TXT (Max 50MB)",
+    "fileTypes": "PDF, TXT, MD — en fazla 10 MB. DOC/DOCX saklanır ancak AI asistanı tarafından aranamaz.",
     "deleteFailed": "Silme başarısız",
     "selectFile": "Lütfen bir dosya seçin",
     "uploadFailed": "Yükleme başarısız",
@@ -1816,7 +1838,13 @@
       "TRAINING": "Eğitim",
       "OTHER": "Diğer",
       "GENERAL": "Genel"
-    }
+    },
+    "uploadTitle": "Kılavuz yükle",
+    "deleteTitle": "Kılavuzu sil",
+    "fileTooLarge": "Bu dosya 10 MB'tan büyük. Daha küçük bir dosya seçin.",
+    "downloadBlocked": "Güvenlik taraması geçene kadar indirme kapalı.",
+    "allCategories": "Tüm kategoriler",
+    "aiNeedsFacility": "Tesis seçilmezse kılavuz saklanır ancak AI asistanı tarafından aranamaz."
   },
   "facilitySetup": {
     "title": "Yeni Tesis Oluştur",
@@ -2364,7 +2392,6 @@
     "defaultName": "kullanıcı",
     "subtitle": "Bugün ne yapmak istersiniz?",
     "goToDashboard": "Panele Git",
-    "dontShowAgain": "Tekrar gösterme",
     "actions": {
       "reviewTasks": "Görevlerimi İncele",
       "activeTeam": "Aktif Ekibi Gör",
@@ -3578,9 +3605,9 @@
     "users": "Aktif kullanıcılar",
     "facilities": "Tesisler",
     "storage": "Korumalı depolama",
-    "aiAssists": "Bu ayki AI yardımları",
-    "aiAllowance": "Kullanıcı başına {{perUser}} × {{users}} kullanıcı = bu ay {{total}}",
-    "aiAllowanceCapped": "Kullanıcı başına {{perUser}} × {{users}} kullanıcı, en fazla {{cap}} = bu ay {{total}}",
+    "aiAssists": "AI yardımları (son 30 gün)",
+    "aiAllowance": "Kullanıcı başına {{perUser}} × {{users}} kullanıcı = 30 günde {{total}}",
+    "aiAllowanceCapped": "Kullanıcı başına {{perUser}} × {{users}} kullanıcı, en fazla {{cap}} = 30 günde {{total}}",
     "needMore": "Farklı sınırlara mı ihtiyacınız var?",
     "contactOnly": "Ücretli abonelikler henüz aktif değil. Operasyonel hazırlık tamamlanınca bu alan en kısa zamanda açılacaktır.",
     "contactUpgrade": "Paket seçeneklerini incele",
@@ -3625,7 +3652,9 @@
       "cancelDescription": "Destek ekibine iptal talebi gönderin. Değişiklik yapmadan önce hesap yetkisini, geçerli bitiş tarihini ve kalan erişimi doğrularız.",
       "cancelPending": "Abonelik mevcut dönemin sonunda iptal edilmek üzere planlanmış.",
       "requestCancellation": "İptal talebi gönder",
-      "supportEmailNote": "Posta uygulamanız adresi hazır bir ileti açmalıdır. Açılmazsa doğrudan {{email}} adresine yazın."
+      "supportEmailNote": "Posta uygulamanız adresi hazır bir ileti açmalıdır. Açılmazsa doğrudan {{email}} adresine yazın.",
+      "userLimit_other": "{{count}} aktif kullanıcıya kadar",
+      "facilityLimit_other": "{{count}} aktif tesise kadar"
     },
     "state": {
       "PENDING_EMAIL_VERIFICATION": "E-posta doğrulaması bekleniyor",
@@ -3645,7 +3674,11 @@
     "noTimeLimit": "Süre sınırı yok",
     "freeMoreSeats": "Ücretsiz planın kullanıcı ve tesis sayısı sabittir. Daha fazlası için Neryth destek ekibiyle iletişime geçin; yönetici çalışma alanınızı daha büyük bir plana taşıyabilir.",
     "freeMoreSeatsSubject": "Ücretsiz planımda daha fazla kullanıcı veya tesis",
-    "freeContact": "Destekle iletişime geç"
+    "freeContact": "Destekle iletişime geç",
+    "moreCapacitySubject": "Planımda daha fazla kullanıcı veya tesis",
+    "aiAllowance_other": "Kullanıcı başına {{perUser}} × {{users}} kullanıcı = 30 günde {{total}}",
+    "aiAllowanceCapped_other": "Kullanıcı başına {{perUser}} × {{users}} kullanıcı, en fazla {{cap}} = 30 günde {{total}}",
+    "contactSupport": "Destekle iletişime geç"
   },
   "shiftHandover": {
     "eyebrow": "Operasyon",

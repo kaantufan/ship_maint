@@ -22,10 +22,10 @@ export default function OfflineBanner() {
         <AnimatePresence>
             {showOffline && (
                 <motion.div
-                    className="fixed bottom-4 start-4 end-4 z-[60] md:start-auto md:end-4 md:w-96"
-                    initial={{ y: 100, opacity: 0 }}
+                    className="fixed top-16 start-4 end-4 z-[60] md:start-auto md:end-4 md:w-96"
+                    initial={{ y: -100, opacity: 0 }}
                     animate={{ y: 0, opacity: 1 }}
-                    exit={{ y: 100, opacity: 0 }}
+                    exit={{ y: -100, opacity: 0 }}
                 >
                     <Card variant="elevated" className="border-s-4 border-s-n-crit">
                         <div

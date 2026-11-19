@@ -2,7 +2,6 @@ import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import i18n from 'i18next';
 import { motion } from 'framer-motion';
 import {
   ArrowLeft,
@@ -25,6 +24,7 @@ import { safeExternalUrl } from '../lib/safeNavigation';
 import toast from 'react-hot-toast';
 import ExpiryBadge, { CertificateStatusBadge } from '../components/certificates/ExpiryBadge';
 import { ClassSocietyBadge } from '../components/certificates/ClassSocietySelector';
+import { formatDate } from '../lib/format';
 
 interface Certificate {
   id: string;
@@ -98,14 +98,6 @@ export default function CertificateDetail() {
 
   const certificate: Certificate | undefined = certificateData?.data;
 
-  const formatDate = (dateStr?: string | null) => {
-    if (!dateStr) return '-';
-    return new Date(dateStr).toLocaleDateString(i18n.language, {
-      day: '2-digit',
-      month: 'long',
-      year: 'numeric',
-    });
-  };
 
   const handleDelete = async () => {
     if (!id) return;

@@ -16,6 +16,13 @@ export const dashboardAPI = {
         const { data } = await api.get('/dashboard/overdue', { params: facilityId ? { facilityId } : undefined });
         return data;
     },
+    getOverdueWorkOrders: async (limit?: number, facilityId?: string) => {
+        const params: Record<string, any> = {};
+        if (limit) params.limit = limit;
+        if (facilityId) params.facilityId = facilityId;
+        const { data } = await api.get('/dashboard/overdue-work-orders', { params: Object.keys(params).length ? params : undefined });
+        return data;
+    },
     getActivity: async (limit?: number, facilityId?: string) => {
         const params: Record<string, any> = {};
         if (limit) params.limit = limit;

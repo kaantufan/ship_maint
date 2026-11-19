@@ -37,6 +37,12 @@ describe('OfflineBanner', () => {
         expect(screen.getByText(/nothing is replayed automatically/i)).toBeInTheDocument();
     });
 
+    it('sits below the header (top-16) so it never covers the chat input', () => {
+        const { container } = render(<OfflineBanner />);
+        expect(container.firstElementChild?.className).toContain('top-16');
+        expect(container.firstElementChild?.className).not.toContain('bottom-4');
+    });
+
     it('shows a reconnected status and no authenticated queue details', () => {
         networkState.isOnline = true;
         networkState.wasOffline = true;

@@ -171,7 +171,8 @@
     "disable": "停用",
     "enable": "启用",
     "hide": "隐藏",
-    "show": "显示"
+    "show": "显示",
+    "downloadPopupBlocked": "浏览器拦截了下载窗口。请允许此网站的弹出窗口后重试。"
   },
   "nav": {
     "dashboard": "仪表盘",
@@ -338,7 +339,7 @@
     "liveConnection": "实时连接",
     "quickActions": {
       "newWO": "新建工单",
-      "newMaintenance": "新建维护",
+      "newMaintenance": "新建维护记录",
       "newFacility": "新建{{facility}}",
       "newPersonnel": "新建人员"
     },
@@ -348,7 +349,7 @@
     "fleetHealth": "船队健康状况",
     "overviewTitle": "{{entity}} 概览",
     "totalEntity": "总计 {{entity}}",
-    "healthScore": "健康评分",
+    "healthScore": "按计划维护的设备",
     "entityHealth": "{{entity}} 健康",
     "oeeScore": "OEE",
     "networkUptime": "网络可用性",
@@ -405,7 +406,9 @@
     "oeeAvailability": "可用率",
     "oeePerformance": "性能",
     "oeeQuality": "质量",
-    "procurementApprovalHint": "查看分配给您的物料和采购申请。"
+    "procurementApprovalHint": "查看分配给您的物料和采购申请。",
+    "activityByPerson": "{{name}} - {{part}}维护",
+    "activityMaintenance": "{{part}}维护"
   },
   "workOrders": {
     "title": "工单",
@@ -522,10 +525,10 @@
     "deletedToast": "工单已删除",
     "deleteFailedToast": "工单删除失败",
     "notFound": "未找到工单",
-    "start": "开始",
-    "continue": "继续",
+    "start": "下达",
+    "continue": "开始工作",
     "complete": "完成",
-    "cancelAction": "取消",
+    "cancelAction": "取消工单",
     "requiredFieldsHint": "标题和设施为必填项。",
     "addChecklistStep": "添加步骤",
     "deleteChecklistStep": "删除步骤：{{step}}",
@@ -570,7 +573,8 @@
     "timeHistory": "工时记录历史",
     "confirmDeleteTimeEntry": "删除此工时记录？",
     "confirmDeleteTimeEntryTitle": "要删除此工时记录吗？",
-    "totalTime": "总工时"
+    "totalTime": "总工时",
+    "checklistStepRemoved": "步骤已移除"
   },
   "maintenance": {
     "title": "维护记录",
@@ -795,7 +799,8 @@
     "deleteItemTitle": "删除物料：{{name}}",
     "partNumberLabel": "{{part}}编号",
     "mappingNoGuess": "只能选择根据原始记录核实的设施。Neryth 不会猜测分配。",
-    "mappingReason": "核实原因"
+    "mappingReason": "核实原因",
+    "emptyNoItems": "暂无库存——添加第一个物品，开始跟踪库存。"
   },
   "domain": {
     "maintainedComponent": "维护组件",
@@ -840,7 +845,7 @@
     "created": "租户用户已创建",
     "staleVersion": "此账户已发生变化。已加载最新数据。",
     "mutationFailed": "无法更新访问权限",
-    "userLimitReached": "已达到当前套餐的活跃用户上限。请停用未使用的账户或升级套餐。",
+    "userLimitReached": "已达到当前套餐的活跃用户上限。请停用未使用的账户，或联系 Neryth 支持。",
     "approve": "批准",
     "restore": "恢复",
     "resetPassword": "重置密码",
@@ -1020,15 +1025,18 @@
     "resetPasswordFailed": "无法重置密码",
     "approveFailed": "批准失败",
     "capacity": {
-      "title": "人员名额",
-      "used": "已使用 {{used}} / {{limit}} 个名额",
+      "title": "活跃用户",
+      "used": "活跃用户 {{used}} / {{limit}}",
       "available": "剩余 {{count}} 个名额",
       "available_other": "剩余 {{count}} 个名额",
       "full": "没有可用名额",
       "description": "只有活跃账户占用名额，待处理和停用账户不计入。",
-      "loadFailed": "无法加载人员容量。",
-      "managePlan": "管理方案"
-    }
+      "loadFailed": "无法加载人员容量。"
+    },
+    "allFacilities": "全部设施",
+    "statusPending": "待审批",
+    "statusRejected": "已拒绝",
+    "statusInactive": "已停用"
   },
   "settings": {
     "title": "设置",
@@ -1047,7 +1055,9 @@
       "deleteMessage": "确定要删除此类型吗？",
       "title": "设施类型",
       "count": "已定义{{count}}种{{facility}}类型",
-      "hint": "定义{{facility}}类别，如船舶、车间、{{facilityUpper}}。创建新{{facility}}时可选择这些类型。"
+      "hint": "定义{{facility}}类别，如船舶、车间、{{facilityUpper}}。创建新{{facility}}时可选择这些类型。",
+      "empty": "暂无类型。请添加例如“船舶”或“车间”等类型。",
+      "count_other": "已定义{{count}}种{{facility}}类型"
     },
     "ranks": {
       "namePlaceholder": "轮机长",
@@ -1113,7 +1123,8 @@
       "newRank": "新建职级",
       "title": "职级",
       "hint": "定义人员职级和授权级别。通过勾选复选框为每个职级选择权限。较高级别的职级会继承较低级别的权限。",
-      "noPermissions": "无权限"
+      "noPermissions": "无权限",
+      "count_other": "已定义{{count}}个职级"
     },
     "maintenanceTypes": {
       "namePlaceholder": "定期维护",
@@ -1126,7 +1137,8 @@
       "title": "维护类型",
       "hint": "定义维护类别，如定期维护、故障排查、大修。创建维护记录时可选择这些类型。",
       "editType": "编辑维护类型",
-      "count": "已定义{{count}}种维护类型"
+      "count": "已定义{{count}}种维护类型",
+      "count_other": "已定义{{count}}种维护类型"
     },
     "terminology": "术语",
     "approvalAuthority": "审批权限",
@@ -1265,7 +1277,16 @@
     "NOT_AUTHENTICATED": "您的会话已结束，请重新登录。",
     "INVENTORY_VERSION_CONFLICT": "该记录已被他人修改。请刷新后重试。",
     "FACILITY_FORBIDDEN": "您无权访问此设施。",
-    "PROCUREMENT_VERSION_CONFLICT": "该记录已被他人修改。请刷新后重试。"
+    "PROCUREMENT_VERSION_CONFLICT": "该记录已被他人修改。请刷新后重试。",
+    "SUBSCRIPTION_AI_LIMIT_REACHED": "最近 30 天的 AI 辅助次数已达上限。如需提高上限，请联系 Neryth 支持。",
+    "AI_BURST_LIMIT": "短时间内提问过多，请等待一分钟后重试。",
+    "AI_DAILY_LIMIT": "今日的 AI 提问次数已达上限，请明天再试。",
+    "FACILITY_LIMIT_REACHED": "已达到当前套餐的设施数量上限。如需增加，请联系 Neryth 支持。",
+    "USER_LIMIT_REACHED": "已达到当前套餐的用户数量上限。请停用一位用户，或联系 Neryth 支持。",
+    "SUBSCRIPTION_LIMIT_REACHED": "已达到当前套餐的上限。如需提高，请联系 Neryth 支持。",
+    "SUBSCRIPTION_STORAGE_LIMIT_REACHED": "已达到当前套餐的存储空间上限。请删除文件，或联系 Neryth 支持。",
+    "SUBSCRIPTION_INACTIVE": "您的订阅未处于有效状态，请联系 Neryth 支持。",
+    "FEATURE_NOT_AVAILABLE": "您的套餐不包含此功能，请联系 Neryth 支持。"
   },
   "chat": {
     "helpAssistant": "帮助助手",
@@ -1300,13 +1321,15 @@
     "closeChatAria": "关闭聊天",
     "openChatAria": "打开聊天",
     "confidenceTooltip": "置信度：{{percent}}%",
-    "minimizeAria": "最小化"
+    "minimizeAria": "最小化",
+    "emptyHelp": "关于系统使用的任何问题都可以问我。",
+    "emptyManual": "关于设备手册的任何问题都可以问我。",
+    "emptyMaintenance": "关于维护任务的任何问题都可以问我。"
   },
   "report": {
     "title": "报告",
     "generate": "生成报告",
     "saved": "已保存的报告",
-    "scheduled": "计划报告",
     "woSummary": "工单摘要",
     "maintenanceCost": "维护成本",
     "inventoryStatus": "库存状态",
@@ -1324,12 +1347,10 @@
     "exportJSON": "导出JSON",
     "generating": "正在生成报告...",
     "noReports": "暂无已保存的报告",
-    "scheduledSoon": "计划报告即将推出",
     "facility": "设施",
     "generateSuccess": "报表已生成",
     "generateFailed": "报表生成失败",
     "deleted": "报表已删除",
-    "scheduledDesc": "配置按日、按周或按月自动生成报表。",
     "deleteTitle": "删除报表",
     "deleteConfirm": "确定要删除此报表吗？此操作无法撤销。",
     "exportPDF": "导出 PDF"
@@ -1587,7 +1608,8 @@
     "addTeamMembersDesc": "您可以在人员菜单中添加技术员、经理和查看者。每位用户都可以被分配至特定设施。",
     "everythingReady": "一切准备就绪！",
     "readyDesc": "您的系统已设置完成。前往仪表盘或加载演示数据进行探索。",
-    "loadDemoDesc": "加载示例设施、设备、维护记录和工单。"
+    "loadDemoDesc": "加载示例设施、设备、维护记录和工单。",
+    "tourLabel": "导览"
   },
   "photos": {
     "supportedFormats": "JPEG、PNG、WebP，最大10MB",
@@ -1833,7 +1855,7 @@
     "title": "手册",
     "emptyHint": "从上传开始",
     "areYouSure": "确定要删除此手册吗？",
-    "fileTypes": "PDF、DOC、DOCX、TXT（最大50MB）",
+    "fileTypes": "PDF、TXT、MD（最大 10 MB）。DOC/DOCX 会被保存，但 AI 助手无法检索。",
     "deleteFailed": "删除失败",
     "selectFile": "请选择一个文件",
     "uploadFailed": "上传失败",
@@ -1891,7 +1913,13 @@
       "TRAINING": "培训",
       "OTHER": "其他",
       "GENERAL": "通用"
-    }
+    },
+    "uploadTitle": "上传手册",
+    "deleteTitle": "删除手册",
+    "fileTooLarge": "该文件超过 10 MB，请选择更小的文件。",
+    "downloadBlocked": "安全扫描通过之前无法下载。",
+    "allCategories": "全部分类",
+    "aiNeedsFacility": "未选择设施时，手册仅会被保存，AI 助手无法检索其内容。"
   },
   "facilitySetup": {
     "defaultTemplates": "默认模板",
@@ -2364,7 +2392,6 @@
     "defaultName": "朋友",
     "subtitle": "今天您想做些什么？",
     "goToDashboard": "前往仪表盘",
-    "dontShowAgain": "不再显示",
     "actions": {
       "reviewTasks": "查看已分配的任务",
       "activeTeam": "查看活跃团队",
@@ -3099,7 +3126,11 @@
       "remainingDays": "剩余天数",
       "remainingDaysPrompt": "设置此活跃试用的剩余天数。",
       "remainingDaysHelp": "请输入 1 到 365 之间的整数。",
-      "dialogs": { "approve": { "title": "批准试用" }, "reject": { "title": "拒绝试用" }, "remaining-days": { "title": "调整试用天数" } },
+      "dialogs": {
+        "approve": { "title": "批准试用" },
+        "reject": { "title": "拒绝试用" },
+        "remaining-days": { "title": "调整试用天数" }
+      },
       "empty": "未找到自助注册记录。",
       "loadFailed": "无法加载注册记录。",
       "noActivity": "暂无活动",
@@ -3574,9 +3605,9 @@
     "users": "活跃用户",
     "facilities": "设施",
     "storage": "受保护存储",
-    "aiAssists": "本月 AI 辅助次数",
-    "aiAllowance": "每位用户 {{perUser}} 次 × {{users}} 位用户 = 本月 {{total}} 次",
-    "aiAllowanceCapped": "每位用户 {{perUser}} 次 × {{users}} 位用户，上限 {{cap}} 次 = 本月 {{total}} 次",
+    "aiAssists": "AI 辅助次数（最近 30 天）",
+    "aiAllowance": "每位用户 {{perUser}} 次 × {{users}} 位用户 = 每 30 天 {{total}} 次",
+    "aiAllowanceCapped": "每位用户 {{perUser}} 次 × {{users}} 位用户，上限 {{cap}} 次 = 每 30 天 {{total}} 次",
     "needMore": "需要其他限制？",
     "contactOnly": "付费订阅尚未启用。运营准备完成后，我们会尽快开放此区域。",
     "contactUpgrade": "查看方案",
@@ -3621,7 +3652,9 @@
       "cancelDescription": "向支持团队提交取消请求。更改前我们会核实账户权限、结束日期和剩余访问时间。",
       "cancelPending": "已安排在当前周期结束时取消。",
       "requestCancellation": "申请取消",
-      "supportEmailNote": "您的邮件应用应会打开一封已填好收件人的邮件。如果没有打开，请直接写信至 {{email}}。"
+      "supportEmailNote": "您的邮件应用应会打开一封已填好收件人的邮件。如果没有打开，请直接写信至 {{email}}。",
+      "userLimit_other": "最多 {{count}} 名活跃用户",
+      "facilityLimit_other": "最多 {{count}} 个活跃设施"
     },
     "state": {
       "PENDING_EMAIL_VERIFICATION": "等待电子邮件验证",
@@ -3641,7 +3674,11 @@
     "noTimeLimit": "无时间限制",
     "freeMoreSeats": "免费版的用户和设施数量固定。如需更多，请联系 Neryth 支持团队；管理员可以将您的工作区升级到更高的套餐。",
     "freeMoreSeatsSubject": "为我的免费版增加用户或设施",
-    "freeContact": "联系支持"
+    "freeContact": "联系支持",
+    "moreCapacitySubject": "为我的套餐增加用户或设施",
+    "aiAllowance_other": "每位用户 {{perUser}} 次 × {{users}} 位用户 = 每 30 天 {{total}} 次",
+    "aiAllowanceCapped_other": "每位用户 {{perUser}} 次 × {{users}} 位用户，上限 {{cap}} 次 = 每 30 天 {{total}} 次",
+    "contactSupport": "联系支持"
   },
   "shiftHandover": {
     "eyebrow": "运营",
