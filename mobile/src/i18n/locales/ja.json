@@ -214,7 +214,13 @@
     "backToList": "割り当てられた作業を表示",
     "due": "期限 {{date}}",
     "overdue": "{{date}} から期限超過",
-    "overdueDays": "{{duration}}超過",
+    "overdueDays": "{{count}}日超過",
+    "overdueDays_zero": "{{count}}日超過",
+    "overdueDays_one": "{{count}}日超過",
+    "overdueDays_two": "{{count}}日超過",
+    "overdueDays_few": "{{count}}日超過",
+    "overdueDays_many": "{{count}}日超過",
+    "overdueDays_other": "{{count}}日超過",
     "progress": "{{done}} / {{total}}",
     "summary": {
       "today": "今日",
@@ -234,8 +240,8 @@
       "revokedBody": "接続して再ログインしてください。ローカルデータは無断で削除されません。",
       "keyUnavailableTitle": "保存した作業を開けません",
       "keyUnavailableBody": "保護された証跡は復旧または隔離が必要です。",
-      "onlineRequiredTitle": "サーバーに接続できません",
-      "onlineRequiredBody": "保存した作業はこの端末で安全に保管されています。開くには現在、接続が必要です。接続を確認して、もう一度お試しください。",
+      "onlineRequiredTitle": "オンライン確認が必要です",
+      "onlineRequiredBody": "保存した作業はこの端末で安全に保管されています。開くにはサーバーでの確認が1回必要です。接続を確認して、もう一度お試しください。",
       "biometricInvalidatedTitle": "生体認証によるロック解除の確認が必要です",
       "biometricInvalidatedBody": "オフライン作業は引き続き保護されています。パスワードで再度サインインして、アクセスを復元するか生体認証を再設定してください。",
       "biometricRetryTitle": "生体認証によるロック解除が完了しませんでした",
@@ -658,7 +664,8 @@
       "recent": "最近更新",
       "emptyTitle": "通知はまだありません",
       "pushOff": "通知がオフです。新しい作業を見逃さないようにしましょう。",
-      "pushTurnOn": "オンにする"
+      "pushTurnOn": "オンにする",
+      "pushOpenSettings": "設定を開く"
     },
     "more": {
       "noPendingDescription": "対応が必要なものはありません",

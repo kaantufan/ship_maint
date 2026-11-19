@@ -113,7 +113,7 @@ describe('offline re-probe schedule', () => {
     stop();
   });
 
-  it('restarts the 15 s cadence when the runtime goes offline again, keeps probing after a failed probe, and stops on dispose', async () => {
+  it('keeps the 60 s interval when online flaps back off within 60 s (partial outage), and stops on dispose', async () => {
     const { probe, set, stop, listeners } = harness(true);
     set(false);
     probe.mockRejectedValueOnce(new Error('boom'));
@@ -122,12 +122,29 @@ describe('offline re-probe schedule', () => {
     await jest.advanceTimersByTimeAsync(60_000);
     expect(probe).toHaveBeenCalledTimes(2);
     set(true);
+    await jest.advanceTimersByTimeAsync(30_000);
     set(false);
     await jest.advanceTimersByTimeAsync(15_000);
+    expect(probe).toHaveBeenCalledTimes(2);
+    await jest.advanceTimersByTimeAsync(45_000);
     expect(probe).toHaveBeenCalledTimes(3);
     stop();
     expect(listeners.size).toBe(0);
     await jest.advanceTimersByTimeAsync(10 * 60_000);
     expect(probe).toHaveBeenCalledTimes(3);
+  });
+
+  it('restarts the 15 s cadence only after online has held for 60 s', async () => {
+    const { probe, set, stop } = harness(false);
+    await jest.advanceTimersByTimeAsync(15_000);
+    expect(probe).toHaveBeenCalledTimes(1);
+    set(true);
+    await jest.advanceTimersByTimeAsync(60_000);
+    set(false);
+    await jest.advanceTimersByTimeAsync(14_999);
+    expect(probe).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(probe).toHaveBeenCalledTimes(2);
+    stop();
   });
 });

@@ -214,7 +214,13 @@
     "backToList": "Show assigned work",
     "due": "Due {{date}}",
     "overdue": "Overdue since {{date}}",
-    "overdueDays": "{{duration}} overdue",
+    "overdueDays": "{{count}} days overdue",
+    "overdueDays_zero": "{{count}} days overdue",
+    "overdueDays_one": "{{count}} day overdue",
+    "overdueDays_two": "{{count}} days overdue",
+    "overdueDays_few": "{{count}} days overdue",
+    "overdueDays_many": "{{count}} days overdue",
+    "overdueDays_other": "{{count}} days overdue",
     "progress": "{{done}} / {{total}}",
     "summary": {
       "today": "Today",
@@ -234,8 +240,8 @@
       "revokedBody": "Connect and sign in again. Local data will not be silently erased.",
       "keyUnavailableTitle": "Saved work can't be opened",
       "keyUnavailableBody": "The work saved on this device cannot be opened right now. Try again. If it keeps happening, close and reopen Neryth or contact your administrator.",
-      "onlineRequiredTitle": "Can't reach the server",
-      "onlineRequiredBody": "Your saved work is safe on this device. Opening it needs a connection right now. Check your connection and try again.",
+      "onlineRequiredTitle": "Online check needed",
+      "onlineRequiredBody": "Your saved work is safe on this device. Opening it needs one check with the server. Check your connection and try again.",
       "biometricInvalidatedTitle": "Biometric unlock needs attention",
       "biometricInvalidatedBody": "Your offline work is still protected. Sign in with your password again to restore access or set up biometrics again.",
       "biometricRetryTitle": "Biometric unlock was not completed",
@@ -658,7 +664,8 @@
       "recent": "Recently updated",
       "emptyTitle": "No notifications yet",
       "pushOff": "Notifications are off. Don't miss new work.",
-      "pushTurnOn": "Turn on"
+      "pushTurnOn": "Turn on",
+      "pushOpenSettings": "Open Settings"
     },
     "more": {
       "noPendingDescription": "Nothing needs your attention",

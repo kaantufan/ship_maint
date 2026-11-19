@@ -47,6 +47,7 @@ jest.mock('@/runtime/context', () => ({
 let mockInboxItems: { kind: string; state?: string; approvalStatus?: string | null }[] | undefined;
 jest.mock('@/field/queries', () => ({
   useInbox: () => ({ query: { data: mockInboxItems ? { data: { items: mockInboxItems } } : undefined } }),
+  useOperationalProjection: () => ({ query: { data: undefined } }),
 }));
 jest.mock('@/components/SecureUnlockGate', () => ({
   SecureUnlockGate: ({ children }: { children?: import('react').ReactNode }) => children,

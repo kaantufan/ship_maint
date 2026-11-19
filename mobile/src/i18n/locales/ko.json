@@ -214,7 +214,13 @@
     "backToList": "배정된 작업 보기",
     "due": "기한 {{date}}",
     "overdue": "{{date}}부터 기한 초과",
-    "overdueDays": "{{duration}} 기한 초과",
+    "overdueDays": "{{count}}일 기한 초과",
+    "overdueDays_zero": "{{count}}일 기한 초과",
+    "overdueDays_one": "{{count}}일 기한 초과",
+    "overdueDays_two": "{{count}}일 기한 초과",
+    "overdueDays_few": "{{count}}일 기한 초과",
+    "overdueDays_many": "{{count}}일 기한 초과",
+    "overdueDays_other": "{{count}}일 기한 초과",
     "progress": "{{done}} / {{total}}",
     "summary": {
       "today": "오늘",
@@ -234,8 +240,8 @@
       "revokedBody": "연결 후 다시 로그인하세요. 로컬 데이터는 몰래 삭제되지 않습니다.",
       "keyUnavailableTitle": "저장된 작업을 열 수 없음",
       "keyUnavailableBody": "보호된 증거는 복구 또는 격리가 필요합니다.",
-      "onlineRequiredTitle": "서버에 연결할 수 없습니다",
-      "onlineRequiredBody": "저장된 작업은 이 기기에 안전하게 보관되어 있습니다. 지금은 열려면 연결이 필요합니다. 연결을 확인한 후 다시 시도하세요.",
+      "onlineRequiredTitle": "온라인 확인이 필요합니다",
+      "onlineRequiredBody": "저장된 작업은 이 기기에 안전하게 보관되어 있습니다. 열려면 서버 확인이 한 번 필요합니다. 연결을 확인한 후 다시 시도하세요.",
       "biometricInvalidatedTitle": "생체 인증 잠금 해제에 확인이 필요합니다",
       "biometricInvalidatedBody": "오프라인 작업은 계속 보호됩니다. 비밀번호로 다시 로그인하여 액세스를 복원하거나 생체 인증을 다시 설정하세요.",
       "biometricRetryTitle": "생체 인증 잠금 해제가 완료되지 않았습니다",
@@ -658,7 +664,8 @@
       "recent": "최근 업데이트",
       "emptyTitle": "아직 알림이 없습니다",
       "pushOff": "알림이 꺼져 있습니다. 새 작업을 놓치지 마세요.",
-      "pushTurnOn": "켜기"
+      "pushTurnOn": "켜기",
+      "pushOpenSettings": "설정 열기"
     },
     "more": {
       "noPendingDescription": "확인이 필요한 항목이 없습니다",

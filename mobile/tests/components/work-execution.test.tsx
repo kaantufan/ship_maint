@@ -281,7 +281,7 @@ test('an unreachable server reads as a connection problem and the retry unlocks 
     });
   const view = render(<SecureUnlockGate unlock={unlock}><Text>Secret work</Text></SecureUnlockGate>);
   fireEvent.press(view.getByTestId('secure-unlock-action'));
-  await waitFor(() => expect(view.getByText("Can't reach the server")).toBeOnTheScreen());
+  await waitFor(() => expect(view.getByText('Online check needed')).toBeOnTheScreen());
 
   fireEvent.press(view.getByTestId('secure-unlock-action'));
   await waitFor(() => expect(view.getByText('Secret work')).toBeOnTheScreen());
@@ -690,13 +690,17 @@ test('the meter step shows the cached last reading with its unit and the change 
   expect(view.getByTestId('meter-delta')).toHaveTextContent('Change since last: +0 h');
   await act(async () => { fireEvent.changeText(view.getByTestId('meter-input'), '48.'); });
   expect(view.queryByTestId('meter-delta')).toBeNull();
-  // "1.262" copied from a grouped display would silently record 1.262 h: it is refused with a hint, not read as a decimal.
-  await act(async () => { fireEvent.changeText(view.getByTestId('meter-input'), '4.820'); });
+  // "4,820" is the en grouping shape and would silently record 4.82 h: it is refused with a hint, not read as a decimal.
+  await act(async () => { fireEvent.changeText(view.getByTestId('meter-input'), '4,820'); });
   expect(view.getByTestId('meter-grouped-error')).toHaveTextContent("Don't use thousand separators, e.g. 1262.5");
   expect(view.queryByTestId('meter-delta')).toBeNull();
   expect(view.getByTestId('guided-continue')).toBeDisabled();
   await act(async () => { fireEvent.changeText(view.getByTestId('meter-input'), '4820.5'); });
   expect(view.queryByTestId('meter-grouped-error')).toBeNull();
+  // In en "." is the decimal separator, so "4.820" is 4.82 and stays valid.
+  await act(async () => { fireEvent.changeText(view.getByTestId('meter-input'), '4.820'); });
+  expect(view.queryByTestId('meter-grouped-error')).toBeNull();
+  expect(view.getByTestId('guided-continue')).not.toBeDisabled();
 });
 
 test('non-metered work omits irrelevant controls and exposes an accessible completion action', () => {

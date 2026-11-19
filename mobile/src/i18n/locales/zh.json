@@ -214,7 +214,13 @@
     "backToList": "显示已分配任务",
     "due": "截止 {{date}}",
     "overdue": "自 {{date}} 起逾期",
-    "overdueDays": "已逾期 {{duration}}",
+    "overdueDays": "已逾期 {{count}} 天",
+    "overdueDays_zero": "已逾期 {{count}} 天",
+    "overdueDays_one": "已逾期 {{count}} 天",
+    "overdueDays_two": "已逾期 {{count}} 天",
+    "overdueDays_few": "已逾期 {{count}} 天",
+    "overdueDays_many": "已逾期 {{count}} 天",
+    "overdueDays_other": "已逾期 {{count}} 天",
     "progress": "{{done}} / {{total}}",
     "summary": {
       "today": "今天",
@@ -234,8 +240,8 @@
       "revokedBody": "请联网并重新登录。本地数据不会被静默删除。",
       "keyUnavailableTitle": "无法打开已保存的工作",
       "keyUnavailableBody": "受保护证据需要恢复或隔离。",
-      "onlineRequiredTitle": "无法连接服务器",
-      "onlineRequiredBody": "已保存的工作安全地保存在此设备上。现在打开需要网络连接。请检查网络连接后重试。",
+      "onlineRequiredTitle": "需要在线验证",
+      "onlineRequiredBody": "已保存的工作安全地保存在此设备上。打开前需要与服务器验证一次。请检查网络连接后重试。",
       "biometricInvalidatedTitle": "生物识别解锁需要处理",
       "biometricInvalidatedBody": "离线工作仍受保护。请使用密码重新登录以恢复访问，或重新设置生物识别。",
       "biometricRetryTitle": "生物识别解锁未完成",
@@ -658,7 +664,8 @@
       "recent": "最近更新",
       "emptyTitle": "暂无通知",
       "pushOff": "通知已关闭，别错过新的工作。",
-      "pushTurnOn": "开启"
+      "pushTurnOn": "开启",
+      "pushOpenSettings": "打开设置"
     },
     "more": {
       "noPendingDescription": "没有需要处理的事项",

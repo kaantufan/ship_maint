@@ -214,7 +214,13 @@
     "backToList": "Atanan işleri göster",
     "due": "Termin: {{date}}",
     "overdue": "Gecikti: {{date}}",
-    "overdueDays": "{{duration}} gecikti",
+    "overdueDays": "{{count}} gün gecikti",
+    "overdueDays_zero": "{{count}} gün gecikti",
+    "overdueDays_one": "{{count}} gün gecikti",
+    "overdueDays_two": "{{count}} gün gecikti",
+    "overdueDays_few": "{{count}} gün gecikti",
+    "overdueDays_many": "{{count}} gün gecikti",
+    "overdueDays_other": "{{count}} gün gecikti",
     "progress": "{{done}} / {{total}}",
     "summary": {
       "today": "Bugün",
@@ -234,8 +240,8 @@
       "revokedBody": "Bağlanıp yeniden giriş yap. Yerel veriler sessizce silinmez.",
       "keyUnavailableTitle": "Kayıtlı işler açılamıyor",
       "keyUnavailableBody": "Bu cihazda kayıtlı işler şu anda açılamıyor. Tekrar dene. Sorun sürerse Neryth’i kapatıp yeniden aç veya yöneticinle iletişime geç.",
-      "onlineRequiredTitle": "Sunucuya ulaşılamıyor",
-      "onlineRequiredBody": "Kayıtlı işlerin bu cihazda güvende. Açmak için şu an internet gerekiyor. Bağlantını kontrol edip yeniden dene.",
+      "onlineRequiredTitle": "Çevrimiçi doğrulama gerekiyor",
+      "onlineRequiredBody": "Kayıtlı işlerin bu cihazda güvende. Açmak için sunucuyla bir kez doğrulama gerekiyor. Bağlantını kontrol edip yeniden dene.",
       "biometricInvalidatedTitle": "Biyometrik kilidin doğrulanması gerekiyor",
       "biometricInvalidatedBody": "Çevrimdışı çalışmaların hâlâ koruma altında. Erişimi geri yüklemek veya biyometriyi yeniden kurmak için parolanla tekrar giriş yap.",
       "biometricRetryTitle": "Biyometrik kilit açılamadı",
@@ -658,7 +664,8 @@
       "recent": "Son güncellenenler",
       "emptyTitle": "Henüz bildirim yok",
       "pushOff": "Bildirimler kapalı. Yeni işleri kaçırma.",
-      "pushTurnOn": "Aç"
+      "pushTurnOn": "Aç",
+      "pushOpenSettings": "Ayarlar'da aç"
     },
     "more": {
       "noPendingDescription": "Bekleyen işlem yok",

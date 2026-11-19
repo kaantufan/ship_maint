@@ -124,32 +124,38 @@ describe('meter hours', () => {
     expect(formatMeterHours(t, -1, 'en')).toBe(INVALID_LOCALIZED_VALUE);
   });
 
-  it.each(['1.262', '1,262', '12.345', '999,125', '1.262.500', '1.262,5', '1,262.5'])(
-    'treats %s as thousand-separated input', (value) => {
-      expect(isGroupedMeterInput(value)).toBe(true);
-      expect(isValidMeterInput(value)).toBe(false);
-    },
-  );
+  it.each([
+    ['tr', '1.262'], ['tr', '12.345'], ['tr', '1.262,5'], ['de', '999.125'], ['es', '1.262.500'], ['pt', '1.262'],
+    ['en', '1,262'], ['en', '999,125'], ['en', '1,262.5'], ['ja', '12,345'], ['ar', '1,262'], ['en-US', '1,262'],
+  ])('%s treats %s as thousand-separated input', (locale, value) => {
+    expect(isGroupedMeterInput(value, locale)).toBe(true);
+    expect(isValidMeterInput(value, locale)).toBe(false);
+  });
 
-  it.each(['1262', '1262.5', '1262,5', '0.125', '0,125', '4812.123', '12.5', '7'])('accepts plain input %s', (value) => {
-    expect(isGroupedMeterInput(value)).toBe(false);
-    expect(isValidMeterInput(value)).toBe(true);
+  it.each([
+    ['en', '12.125'], ['en', '1262.5'], ['en', '0.125'], ['en', '4812.123'], ['en', '1262'],
+    ['tr', '12,125'], ['tr', '1262,5'], ['tr', '0,125'], ['de', '12,125'], ['fr', '12,125'], ['ru', '12,125'],
+    // fr/ru group with a space, so neither separator is a grouping mark there.
+    ['fr', '1.262'], ['ru', '1,262'],
+  ])('%s accepts %s as a decimal', (locale, value) => {
+    expect(isGroupedMeterInput(value, locale)).toBe(false);
+    expect(isValidMeterInput(value, locale)).toBe(true);
   });
 
   it.each(['', '48.', '1.2345', 'abc', '-3'])('rejects malformed input %j without calling it grouped', (value) => {
-    expect(isValidMeterInput(value)).toBe(false);
-    expect(isGroupedMeterInput(value)).toBe(false);
+    expect(isValidMeterInput(value, 'en')).toBe(false);
+    expect(isGroupedMeterInput(value, 'en')).toBe(false);
   });
 
   describe('formatOverdueDays', () => {
-    const t = ((key: string, params: { duration: string }) => `${key}|${params.duration}`) as never;
+    const t = ((key: string, params: { count: number }) => `${key}|${params.count}`) as never;
     const now = new Date(2026, 10, 19, 12, 0, 0).getTime();
     const daysAgo = (days: number, hour = 9) => new Date(2026, 10, 19 - days, hour, 0, 0).toISOString();
 
-    test('counts device-calendar days past the due day, in the locale\'s own units', () => {
-      expect(formatOverdueDays(t, daysAgo(4), 'en-US', now)).toBe('assignedWorkList.overdueDays|4 days');
-      expect(formatOverdueDays(t, daysAgo(1, 23), 'en-US', now)).toBe('assignedWorkList.overdueDays|1 day');
-      expect(formatOverdueDays(t, daysAgo(4), 'tr-TR', now)).toBe('assignedWorkList.overdueDays|4 gün');
+    // The count goes through the i18next plural key; Intl unit formatting is not localized by Hermes.
+    test('counts device-calendar days past the due day through the plural key', () => {
+      expect(formatOverdueDays(t, daysAgo(4), now)).toBe('assignedWorkList.overdueDays|4');
+      expect(formatOverdueDays(t, daysAgo(1, 23), now)).toBe('assignedWorkList.overdueDays|1');
     });
 
     test.each([
@@ -158,7 +164,7 @@ describe('meter hours', () => {
       ['no date', null],
       ['an unreadable date', 'soon'],
     ])('returns null (the caller shows the date) when %s', (_label, due) => {
-      expect(formatOverdueDays(t, due, 'en-US', now)).toBeNull();
+      expect(formatOverdueDays(t, due, now)).toBeNull();
     });
   });
 });

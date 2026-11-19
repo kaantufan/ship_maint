@@ -50,17 +50,14 @@ export function formatMeterHours(t: TFunction, value: number, locale: string): s
 }
 
 // "4 days overdue" for a due instant at least one device-calendar day in the past; null otherwise (the caller shows the date).
-export function formatOverdueDays(t: TFunction, dueDate: string | null | undefined, locale: string, now: number): string | null {
+export function formatOverdueDays(t: TFunction, dueDate: string | null | undefined, now: number): string | null {
   const due = dueDate ? Date.parse(dueDate) : Number.NaN;
   if (!Number.isFinite(due) || due >= now) return null;
   const startOfDay = (ms: number) => { const day = new Date(ms); return new Date(day.getFullYear(), day.getMonth(), day.getDate()).getTime(); };
   const days = Math.round((startOfDay(now) - startOfDay(due)) / 86_400_000);
   if (days < 1) return null;
-  try {
-    return t('assignedWorkList.overdueDays', { duration: new Intl.NumberFormat(locale, { style: 'unit', unit: 'day', unitDisplay: 'long' }).format(days) });
-  } catch {
-    return null;
-  }
+  // i18next plural keys, not Intl unit formatting: Hermes does not localize `style: 'unit'` ("4 day gecikti").
+  return t('assignedWorkList.overdueDays', { count: days });
 }
 
 export function formatLocalizedDateTime(

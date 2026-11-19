@@ -132,6 +132,11 @@ export async function registerDirectPushIfAlreadyGranted(
   if (!canRegisterDirectPush(runtime)) return;
   try {
     const permission = await Notifications.getPermissionsAsync();
+    useDeliveryStore.getState().markPushChecked();
+    // Denied and not askable again: the only way back is system settings, so surface it as an explicit state.
+    if (!permission.granted && permission.canAskAgain === false) {
+      useDeliveryStore.getState().setPush('needsAction', 'MOBILE_PUSH_PERMISSION_DENIED');
+    }
     if (!permission.granted || !canRegisterDirectPush(runtime)) return;
     const native = await Notifications.getDevicePushTokenAsync();
     await registerNativeToken(runtime, native);

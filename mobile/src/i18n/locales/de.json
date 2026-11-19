@@ -214,7 +214,13 @@
     "backToList": "Zugewiesene Aufträge anzeigen",
     "due": "Fällig {{date}}",
     "overdue": "Überfällig seit {{date}}",
-    "overdueDays": "{{duration}} überfällig",
+    "overdueDays": "{{count}} Tage überfällig",
+    "overdueDays_zero": "{{count}} Tage überfällig",
+    "overdueDays_one": "{{count}} Tag überfällig",
+    "overdueDays_two": "{{count}} Tage überfällig",
+    "overdueDays_few": "{{count}} Tage überfällig",
+    "overdueDays_many": "{{count}} Tage überfällig",
+    "overdueDays_other": "{{count}} Tage überfällig",
     "progress": "{{done}} / {{total}}",
     "summary": {
       "today": "Heute",
@@ -234,8 +240,8 @@
       "revokedBody": "Erneut verbinden und anmelden. Lokale Daten werden nicht still gelöscht.",
       "keyUnavailableTitle": "Gespeicherte Arbeiten lassen sich nicht öffnen",
       "keyUnavailableBody": "Geschützte Nachweise benötigen Wiederherstellung oder Quarantäne.",
-      "onlineRequiredTitle": "Server nicht erreichbar",
-      "onlineRequiredBody": "Ihre gespeicherten Arbeiten sind auf diesem Gerät sicher. Zum Öffnen wird derzeit eine Verbindung benötigt. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.",
+      "onlineRequiredTitle": "Online-Prüfung erforderlich",
+      "onlineRequiredBody": "Ihre gespeicherten Arbeiten sind auf diesem Gerät sicher. Zum Öffnen ist einmal eine Prüfung beim Server nötig. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.",
       "biometricInvalidatedTitle": "Biometrische Entsperrung erfordert Aufmerksamkeit",
       "biometricInvalidatedBody": "Ihre Offline-Arbeit bleibt geschützt. Melden Sie sich erneut mit Ihrem Passwort an, um den Zugriff wiederherzustellen oder Biometrie neu einzurichten.",
       "biometricRetryTitle": "Biometrische Entsperrung wurde nicht abgeschlossen",
@@ -658,7 +664,8 @@
       "recent": "Zuletzt aktualisiert",
       "emptyTitle": "Noch keine Benachrichtigungen",
       "pushOff": "Benachrichtigungen sind aus. Neue Arbeit nicht verpassen.",
-      "pushTurnOn": "Aktivieren"
+      "pushTurnOn": "Aktivieren",
+      "pushOpenSettings": "Einstellungen öffnen"
     },
     "more": {
       "noPendingDescription": "Nichts erfordert Aufmerksamkeit",

@@ -166,20 +166,33 @@ export function workDraftEvidenceItems(
   return draft.evidence ? [draft.evidence] : [];
 }
 
-// Meters are shown without a thousands separator, so a value typed with one ("1.262" for 1262) would silently be
-// read as 1.262 h. Refuse that shape; plain decimals ("1262.5", "1262,5", "0.125") stay valid.
-export function isGroupedMeterInput(value: string): boolean {
-  return /^[1-9]\d{0,2}(?:[.,]\d{3})+(?:[.,]\d+)?$/.test(value);
+// Static table, not Intl: Hermes does not localize every Intl feature. fr/ru group with a space, which a decimal pad
+// cannot type, so they have no grouping separator to guard against.
+const COMMA_DECIMAL_LANGUAGES = ['tr', 'de', 'es', 'pt', 'fr', 'ru'];
+const DOT_GROUPING_LANGUAGES = ['tr', 'de', 'es', 'pt'];
+const NO_GROUPING_LANGUAGES = ['fr', 'ru'];
+
+// Meters are shown without a thousands separator, so a value typed with the active locale's one ("1.262" in tr for
+// 1262, "1,262" in en) would silently be read as 1.262 h. INPUT-TIME UX ONLY: the seal path keeps the legacy rule
+// in validateCompletionDraft so drafts queued before this check can never be stranded.
+export function isGroupedMeterInput(value: string, locale: string): boolean {
+  const language = locale.toLowerCase().split(/[-_]/)[0] ?? '';
+  if (NO_GROUPING_LANGUAGES.includes(language)) return false;
+  const group = DOT_GROUPING_LANGUAGES.includes(language) ? '\\.' : ',';
+  const decimal = COMMA_DECIMAL_LANGUAGES.includes(language) ? ',' : '\\.';
+  return new RegExp(`^[1-9]\\d{0,2}(?:${group}\\d{3})+(?:${decimal}\\d+)?$`).test(value);
 }
 
-export function isValidMeterInput(value: string): boolean {
-  return /^\d+(?:[.,]\d{1,3})?$/.test(value) && !isGroupedMeterInput(value);
+const METER_INPUT = /^\d+(?:[.,]\d{1,3})?$/;
+
+export function isValidMeterInput(value: string, locale: string): boolean {
+  return METER_INPUT.test(value) && !isGroupedMeterInput(value, locale);
 }
 
 export function validateCompletionDraft(draft: WorkExecutionDraft): void {
   if (!draft.checklist.every((item) => item.answer !== null)) throw new Error('CHECKLIST_INCOMPLETE');
   if (draft.meter) {
-    if (!isValidMeterInput(draft.meter.value)) throw new Error('MEASUREMENT_INVALID');
+    if (!METER_INPUT.test(draft.meter.value)) throw new Error('MEASUREMENT_INVALID');
     const value = Number(draft.meter.value.replace(',', '.'));
     if (!Number.isFinite(value) || value < 0) throw new Error('MEASUREMENT_INVALID');
   }

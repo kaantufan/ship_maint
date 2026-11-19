@@ -51,17 +51,21 @@ export const ConnectivityRecheckContext = createContext<() => Promise<void>>(() 
 export const useConnectivityRecheck = () => useContext(ConnectivityRecheckContext);
 
 export const OFFLINE_REPROBE_DELAYS_MS = [15_000, 60_000] as const;
+export const ONLINE_SETTLE_MS = 60_000;
 
 // The runtime goes offline on any transport error but NetInfo only emits on a network *change*, so a DNS blip on
-// a stable Wi-Fi leaves the app offline for good. While offline, probe again after 15 s, then every 60 s.
+// a stable Wi-Fi leaves the app offline for good. While offline, probe again after 15 s, then every 60 s. The backoff
+// resets only once online has held for ONLINE_SETTLE_MS, so a partial outage (health OK, API failing) settles at 60 s.
 export function startOfflineReprobe(input: {
   subscribe(listener: () => void): () => void;
   isOnline(): boolean;
   probe(): Promise<unknown>;
   delaysMs?: readonly number[];
+  settleMs?: number;
 }): () => void {
   const delays = input.delaysMs ?? OFFLINE_REPROBE_DELAYS_MS;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let settleTimer: ReturnType<typeof setTimeout> | null = null;
   let attempt = 0;
   let stopped = false;
   const schedule = () => {
@@ -69,9 +73,13 @@ export function startOfflineReprobe(input: {
     if (input.isOnline()) {
       if (timer) clearTimeout(timer);
       timer = null;
-      attempt = 0;
+      if (attempt > 0 && !settleTimer) {
+        settleTimer = setTimeout(() => { settleTimer = null; if (input.isOnline()) attempt = 0; }, input.settleMs ?? ONLINE_SETTLE_MS);
+      }
       return;
     }
+    if (settleTimer) clearTimeout(settleTimer);
+    settleTimer = null;
     if (timer) return;
     timer = setTimeout(() => {
       timer = null;
@@ -84,6 +92,7 @@ export function startOfflineReprobe(input: {
   return () => {
     stopped = true;
     if (timer) clearTimeout(timer);
+    if (settleTimer) clearTimeout(settleTimer);
     unsubscribe();
   };
 }

@@ -214,7 +214,13 @@
     "backToList": "إظهار الأعمال المسندة",
     "due": "الاستحقاق {{date}}",
     "overdue": "متأخر منذ {{date}}",
-    "overdueDays": "متأخر بمقدار {{duration}}",
+    "overdueDays": "متأخر بمقدار {{count}} يوم",
+    "overdueDays_zero": "متأخر بمقدار {{count}} يوم",
+    "overdueDays_one": "متأخر بمقدار {{count}} يوم",
+    "overdueDays_two": "متأخر بمقدار {{count}} يومين",
+    "overdueDays_few": "متأخر بمقدار {{count}} أيام",
+    "overdueDays_many": "متأخر بمقدار {{count}} يومًا",
+    "overdueDays_other": "متأخر بمقدار {{count}} يوم",
     "progress": "{{done}} / {{total}}",
     "summary": {
       "today": "اليوم",
@@ -234,8 +240,8 @@
       "revokedBody": "اتصل وسجّل الدخول مجدداً. لن تُحذف البيانات المحلية دون إشعار.",
       "keyUnavailableTitle": "تعذّر فتح الأعمال المحفوظة",
       "keyUnavailableBody": "لا يمكن فتح الدليل المحمي. يلزم الاسترداد أو العزل.",
-      "onlineRequiredTitle": "تعذّر الوصول إلى الخادم",
-      "onlineRequiredBody": "أعمالك المحفوظة آمنة على هذا الجهاز. يتطلب فتحها اتصالاً الآن. تحقق من اتصالك وحاول مجدداً.",
+      "onlineRequiredTitle": "مطلوب تحقق عبر الإنترنت",
+      "onlineRequiredBody": "أعمالك المحفوظة آمنة على هذا الجهاز. يتطلب فتحها التحقق مرة واحدة مع الخادم. تحقق من اتصالك وحاول مجدداً.",
       "biometricInvalidatedTitle": "يتطلب فتح القفل البيومتري انتباهك",
       "biometricInvalidatedBody": "يبقى العمل دون اتصال محميًا. سجّل الدخول مجددًا بكلمة المرور لاستعادة الوصول أو إعداد القياسات الحيوية من جديد.",
       "biometricRetryTitle": "لم يكتمل فتح القفل البيومتري",
@@ -658,7 +664,8 @@
       "recent": "حُدّث مؤخراً",
       "emptyTitle": "لا توجد إشعارات بعد",
       "pushOff": "الإشعارات متوقفة. لا تفوّت الأعمال الجديدة.",
-      "pushTurnOn": "تفعيل"
+      "pushTurnOn": "تفعيل",
+      "pushOpenSettings": "فتح الإعدادات"
     },
     "more": {
       "noPendingDescription": "لا شيء يحتاج إلى تدخل",

@@ -147,6 +147,7 @@ function WorkExecutionRunnerSession({
   closeControl,
 }: WorkExecutionRunnerProps) {
   const { t, i18n } = useTranslation();
+  const meterLocale = i18n.resolvedLanguage ?? i18n.language;
   const progressTarget = useRef<RNText>(null);
   const { palette, tokens } = useAppTheme();
   const [openedByUser, setOpened] = useState(Boolean(initialDraft) || initiallyOpened);
@@ -155,7 +156,7 @@ function WorkExecutionRunnerSession({
   const [signatureOpen, setSignatureOpen] = useState(false);
   const [signatureDrawing, setSignatureDrawing] = useState(false);
   const [reviewing, setReviewing] = useState(false);
-  const [step, setStep] = useState(() => firstRequiredWorkStep(initialDraft));
+  const [step, setStep] = useState(() => firstRequiredWorkStep(initialDraft, meterLocale));
   const stepRef = useRef(step);
   const [saving, setSaving] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
@@ -431,7 +432,7 @@ function WorkExecutionRunnerSession({
           {summary ? (
             <View style={styles.chips}>
               <StatusLabel label={t(`field.priority.${summary.priority}`)} tone={priorityTone} />
-              {dueDate ? <StatusLabel icon="calendar-outline" label={(dueOverdue ? formatOverdueDays(t, dueDate, locale, mountedAt) : null) ?? formatLocalizedDateTime(dueDate, locale, { dateStyle: 'medium' })} tone={dueOverdue ? 'critical' : 'neutral'} /> : null}
+              {dueDate ? <StatusLabel icon="calendar-outline" label={(dueOverdue ? formatOverdueDays(t, dueDate, mountedAt) : null) ?? formatLocalizedDateTime(dueDate, locale, { dateStyle: 'medium' })} tone={dueOverdue ? 'critical' : 'neutral'} /> : null}
             </View>
           ) : null}
           {summary?.description ? <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.text }]}>{summary.description}</Text> : null}
@@ -500,13 +501,12 @@ function WorkExecutionRunnerSession({
     );
   }
   const meter = draft.meter;
-  const meterLocale = i18n.resolvedLanguage ?? i18n.language;
   const meterText = (value: number) => meterUnit === 'HOURS'
     ? formatMeterHours(t, value, meterLocale)
     : formatLocalizedNumber(value, meterLocale, { maximumFractionDigits: 3, useGrouping: false });
   // Same acceptance rule as the details step, so a half-typed value shows no delta.
   const enteredMeter = textOverlays.meter?.value ?? meter?.value ?? '';
-  const meterDelta = meter && previousMeterReading !== null && isValidMeterInput(enteredMeter)
+  const meterDelta = meter && previousMeterReading !== null && isValidMeterInput(enteredMeter, meterLocale)
     // Rounded to the displayed precision so a sub-display difference never reads as "−0".
     ? Math.round((Number(enteredMeter.replace(',', '.')) - previousMeterReading) * 1000) / 1000
     : null;
@@ -610,7 +610,7 @@ function WorkExecutionRunnerSession({
   const questionCount = draft.checklist.length;
   const detailsStep = step === questionCount;
   const evidenceStep = step >= questionCount + 1;
-  const stepComplete = step < questionCount ? draft.checklist[step]?.answer != null : workDetailsComplete(draft);
+  const stepComplete = step < questionCount ? draft.checklist[step]?.answer != null : workDetailsComplete(draft, meterLocale);
   const navigationBlocked = saving || evidenceBusy || busy || saveFailed;
   const activeStage = evidenceStep ? 'evidence' : detailsStep ? 'details' : 'checks';
   const footer = evidenceStep ? <ActionDock
@@ -631,7 +631,7 @@ function WorkExecutionRunnerSession({
         primaryLabel={t('workExecution.guided.continue')}
         onPrimaryPress={() => {
           const current = draftRef.current;
-          if (!current || saveFailed || (step < questionCount ? current.checklist[step]?.answer == null : !workDetailsComplete(current))) return;
+          if (!current || saveFailed || (step < questionCount ? current.checklist[step]?.answer == null : !workDetailsComplete(current, meterLocale))) return;
           navigateStep(step + 1);
         }}
         primaryTestID="guided-continue"
@@ -698,7 +698,7 @@ function WorkExecutionRunnerSession({
       {detailsStep ? <View style={styles.stepBody} testID="guided-details">
       <View style={styles.question}>
         <Text maxFontSizeMultiplier={tokens.type.maximumScale} accessibilityRole="header" style={[styles.heading, tokens.typography.title1, { color: palette.text }]}>{t('workExecution.guided.details')}</Text>
-        {!workDetailsComplete(draft) ? <Text maxFontSizeMultiplier={tokens.type.maximumScale} accessibilityLiveRegion="polite" style={[tokens.typography.body, styles.helper, { color: palette.mutedText }]}>{t('workExecution.guided.detailsIncomplete')}</Text> : null}
+        {!workDetailsComplete(draft, meterLocale) ? <Text maxFontSizeMultiplier={tokens.type.maximumScale} accessibilityLiveRegion="polite" style={[tokens.typography.body, styles.helper, { color: palette.mutedText }]}>{t('workExecution.guided.detailsIncomplete')}</Text> : null}
       </View>
       {meter ? (
         <View style={styles.fieldGroup}>
@@ -719,11 +719,11 @@ function WorkExecutionRunnerSession({
               value={textOverlays.meter?.value ?? meter.value}
             />
           </ListSection>
-          {isGroupedMeterInput(enteredMeter) ? (
+          {isGroupedMeterInput(enteredMeter, meterLocale) ? (
             <Text accessibilityLiveRegion="polite" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.note, tokens.typography.footnote, { color: palette.critical }]} testID="meter-grouped-error">
               {t('workExecution.meter.groupedInput')}
             </Text>
-          ) : meterTouched && !isValidMeterInput(enteredMeter) ? (
+          ) : meterTouched && !isValidMeterInput(enteredMeter, meterLocale) ? (
             <Text accessibilityLiveRegion="polite" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.note, tokens.typography.footnote, { color: palette.critical }]} testID="meter-invalid-error">
               {t('workExecution.meter.invalid')}
             </Text>

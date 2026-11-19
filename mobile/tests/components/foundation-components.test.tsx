@@ -1191,7 +1191,22 @@ test('asset detail offers to report a problem for this asset and carries the ass
   viewer.unmount();
 });
 
+test('Notifications show no banner until the push permission has been read, then offer Open Settings for a denied permission', async () => {
+  const openSettings = jest.spyOn(NativeLinking, 'openSettings').mockResolvedValue(undefined);
+  const view = renderWithQuery(<InboxBoard />);
+  expect(view.queryByTestId('inbox-push-banner')).toBeNull();
+  act(() => { useDeliveryStore.getState().setPush('needsAction', 'MOBILE_PUSH_PERMISSION_DENIED'); });
+  const banner = await waitFor(() => view.getByTestId('inbox-push-banner'));
+  expect(within(banner).getByText('Open Settings')).toBeOnTheScreen();
+  fireEvent.press(within(banner).getByTestId('inbox-enable-push'));
+  expect(openSettings).toHaveBeenCalledTimes(1);
+  act(() => { useDeliveryStore.getState().reset(); });
+  openSettings.mockRestore();
+  view.unmount();
+});
+
 test('Notifications show a banner while push is off, with a way to turn it on, and drop it once push is ready', async () => {
+  act(() => { useDeliveryStore.getState().markPushChecked(); });
   const view = renderWithQuery(<InboxBoard />);
   const banner = await waitFor(() => view.getByTestId('inbox-push-banner'));
   expect(within(banner).getByText("Notifications are off. Don't miss new work.")).toBeOnTheScreen();
@@ -1206,8 +1221,10 @@ test('Notifications show a banner while push is off, with a way to turn it on, a
 
 test('Notifications cannot turn push on while offline', async () => {
   mockSnapshot = { ...mockSnapshot, online: false };
+  act(() => { useDeliveryStore.getState().markPushChecked(); });
   const view = renderWithQuery(<InboxBoard />);
   expect(view.getByTestId('inbox-enable-push')).toBeDisabled();
+  act(() => { useDeliveryStore.getState().reset(); });
   view.unmount();
 });
 

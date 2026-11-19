@@ -1,5 +1,5 @@
 import { useRouter } from 'expo-router';
-import { StyleSheet, View } from 'react-native';
+import { Linking, StyleSheet, View } from 'react-native';
 import { AppText as Text } from './AppText';
 import { useTranslation } from 'react-i18next';
 import type { MobileInboxItem } from '@neryth/shared/mobile';
@@ -31,6 +31,8 @@ export function InboxBoard() {
   const { runtime, snapshot } = useMobileRuntime();
   const inbox = useInbox();
   const push = useDeliveryStore((state) => state.push);
+  const pushChecked = useDeliveryStore((state) => state.pushChecked);
+  const pushDenied = useDeliveryStore((state) => state.pushErrorCode) === 'MOBILE_PUSH_PERMISSION_DENIED';
   useScaffoldRefresh(() => refetchIfEnabled(inbox.query));
   const canRead = canReadInbox(runtime.field.context());
   if (!canRead) return <FieldStatePanel state="permissionDenied" testID="inbox-denied" />;
@@ -45,14 +47,16 @@ export function InboxBoard() {
   };
   const canWrite = snapshot.accountAccess?.mode === 'FULL' && snapshot.writeAuthority === 'FULL';
   // Push lives under Account > Security; this is where a missed notification hurts, so the way to turn it on is here too.
-  const pushBanner = push === 'disabled' || push === 'needsAction' ? (
+  // Shown only for a settled state: an explicit needsAction, or disabled after the OS permission has been read.
+  const settingsAction = push === 'needsAction' && pushDenied;
+  const pushBanner = push === 'needsAction' || (push === 'disabled' && pushChecked) ? (
     <View style={[styles.banner, { backgroundColor: palette.infoBg, borderRadius: tokens.radius.card }]} testID="inbox-push-banner">
       <Text accessibilityRole="alert" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.title, { color: palette.text }]}>{t('field.inbox.pushOff')}</Text>
       <Button
-        disabled={!snapshot.online || !canWrite}
-        label={t('field.inbox.pushTurnOn')}
+        disabled={!settingsAction && (!snapshot.online || !canWrite)}
+        label={t(settingsAction ? 'field.inbox.pushOpenSettings' : 'field.inbox.pushTurnOn')}
         onError={() => undefined}
-        onPress={() => enableDirectPush(runtime, t('field.more.notificationChannel'))}
+        onPress={() => settingsAction ? Linking.openSettings() : enableDirectPush(runtime, t('field.more.notificationChannel'))}
         testID="inbox-enable-push"
         variant="primary"
       />

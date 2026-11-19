@@ -203,7 +203,7 @@ export function AssignedWorkList({
               tone: work.priority === 'CRITICAL' ? 'critical' as const : work.priority === 'HIGH' ? 'warning' as const : 'neutral' as const,
             }] : []),
             ...(!progress && dueText !== INVALID_LOCALIZED_VALUE ? [{
-              label: (overdue ? formatOverdueDays(t, work.dueDate, locale, renderedAt) : null)
+              label: (overdue ? formatOverdueDays(t, work.dueDate, renderedAt) : null)
                 ?? t(overdue ? 'assignedWorkList.overdue' : 'assignedWorkList.due', { date: dueText }),
               tone: overdue ? 'critical' as const : 'neutral' as const,
               icon: 'calendar-outline' as const,

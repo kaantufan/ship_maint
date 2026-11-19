@@ -214,7 +214,13 @@
     "backToList": "Mostrar trabajos asignados",
     "due": "Vence {{date}}",
     "overdue": "Vencida desde {{date}}",
-    "overdueDays": "Vencida hace {{duration}}",
+    "overdueDays": "Vencida hace {{count}} días",
+    "overdueDays_zero": "Vencida hace {{count}} días",
+    "overdueDays_one": "Vencida hace {{count}} día",
+    "overdueDays_two": "Vencida hace {{count}} días",
+    "overdueDays_few": "Vencida hace {{count}} días",
+    "overdueDays_many": "Vencida hace {{count}} días",
+    "overdueDays_other": "Vencida hace {{count}} días",
     "progress": "{{done}} / {{total}}",
     "summary": {
       "today": "Hoy",
@@ -234,8 +240,8 @@
       "revokedBody": "Conéctate e inicia sesión de nuevo. Los datos locales no se borrarán en silencio.",
       "keyUnavailableTitle": "No se puede abrir el trabajo guardado",
       "keyUnavailableBody": "La evidencia protegida requiere recuperación o cuarentena.",
-      "onlineRequiredTitle": "No se puede conectar con el servidor",
-      "onlineRequiredBody": "Tu trabajo guardado está seguro en este dispositivo. Abrirlo requiere conexión en este momento. Revisa tu conexión e inténtalo de nuevo.",
+      "onlineRequiredTitle": "Se necesita una verificación en línea",
+      "onlineRequiredBody": "Tu trabajo guardado está seguro en este dispositivo. Abrirlo requiere una comprobación con el servidor. Revisa tu conexión e inténtalo de nuevo.",
       "biometricInvalidatedTitle": "El desbloqueo biométrico requiere atención",
       "biometricInvalidatedBody": "Tu trabajo sin conexión sigue protegido. Inicia sesión de nuevo con tu contraseña para recuperar el acceso o configurar la biometría otra vez.",
       "biometricRetryTitle": "El desbloqueo biométrico no se completó",
@@ -658,7 +664,8 @@
       "recent": "Actualizado recientemente",
       "emptyTitle": "Aún no hay notificaciones",
       "pushOff": "Las notificaciones están desactivadas. No te pierdas el trabajo nuevo.",
-      "pushTurnOn": "Activar"
+      "pushTurnOn": "Activar",
+      "pushOpenSettings": "Abrir Ajustes"
     },
     "more": {
       "noPendingDescription": "No hay nada pendiente",

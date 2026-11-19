@@ -167,7 +167,6 @@ export function WorkOrderDetail({ workOrderId, mode = 'work' }: { workOrderId: s
 
   if (mode === 'review') {
     const locale = i18n.resolvedLanguage ?? i18n.language;
-    const priorityTone = work.priority === 'CRITICAL' ? 'critical' : work.priority === 'HIGH' ? 'warning' : 'neutral';
     const correctionReason = !context.online
       ? t('field.work.reviewOnlineRequired')
       : reviewEnabled && reviewComment.trim().length === 0 ? t('field.work.correctionNoteRequired') : undefined;
@@ -184,7 +183,7 @@ export function WorkOrderDetail({ workOrderId, mode = 'work' }: { workOrderId: s
         <View style={styles.chips}>
           <StatusLabel label={t(workStatusTranslationKey(work.status))} tone="neutral" />
           {reviewAllowed ? <StatusLabel label={t('field.approvals.pending')} tone="warning" /> : null}
-          <StatusLabel label={t(`field.priority.${work.priority}`)} tone={priorityTone} />
+          <StatusLabel label={t(`field.priority.${work.priority}`)} tone={priorityTone(work.priority)} />
         </View>
         <Text accessibilityRole="header" style={[styles.reviewTitle, { color: palette.text }]}>{work.title}</Text>
         <ListSection testID="work-review-summary">
@@ -351,12 +350,14 @@ export function FacilityWorkList({ onOpen, selectedId = null }: { onOpen(recordI
   const inbox = useInbox();
   const operational = useOperationalProjection();
   useScaffoldRefresh(() => Promise.all([refetchIfEnabled(inbox.query), refetchIfEnabled(operational.query)]));
-  const records = (inbox.query.data?.data?.items ?? []).filter((item) => item.kind === 'WORK_ORDER');
+  const inboxItems = inbox.query.data?.data?.items;
+  const records = (inboxItems ?? []).filter((item) => item.kind === 'WORK_ORDER');
   return (
     <View style={styles.stack}>
-      {['ADMIN', 'SUPER_ADMIN'].includes(role ?? '') && operational.query.data ? (
+      {/* Without inbox data the approvals figure would read as a confident "0", so the summary waits for it. */}
+      {['ADMIN', 'SUPER_ADMIN'].includes(role ?? '') && operational.query.data && inboxItems ? (
         <FieldRecordCard detail={t('field.work.operationalSummary', {
-          approvals: t('field.work.approvalsCount', { count: approvalQueueItems(inbox.query.data?.data?.items ?? []).length }),
+          approvals: t('field.work.approvalsCount', { count: approvalsCount(inboxItems, operational.query.data.pendingApprovals) }),
           sync: t('field.work.syncAttentionCount', { count: operational.query.data.syncAttention }),
           stock: operational.query.data.outOfStockItems,
         })} testID="operational-projection" title={t('field.work.operationsTitle')} />
@@ -416,6 +417,11 @@ export function approvalQueueItems(items: readonly MobileInboxItem[]) {
   return items.filter((item): item is Exclude<MobileInboxItem, { kind: 'SYNC_ATTENTION' }> => item.kind === 'WORK_ORDER'
     && item.state === 'COMPLETED'
     && (item.approvalStatus === undefined || item.approvalStatus === 'PENDING'));
+}
+
+/** The inbox carries at most 50 items; the operations projection (admins) counts beyond that, so never report less. */
+export function approvalsCount(items: readonly MobileInboxItem[], projectedPending?: number): number {
+  return Math.max(approvalQueueItems(items).length, projectedPending ?? 0);
 }
 
 // Reviewer queue: completed work orders from the facility inbox that still await review.

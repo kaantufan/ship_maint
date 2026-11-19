@@ -214,7 +214,13 @@
     "backToList": "Mostrar trabalhos atribuídos",
     "due": "Prazo {{date}}",
     "overdue": "Atrasada desde {{date}}",
-    "overdueDays": "Atrasada há {{duration}}",
+    "overdueDays": "Atrasada há {{count}} dias",
+    "overdueDays_zero": "Atrasada há {{count}} dias",
+    "overdueDays_one": "Atrasada há {{count}} dia",
+    "overdueDays_two": "Atrasada há {{count}} dias",
+    "overdueDays_few": "Atrasada há {{count}} dias",
+    "overdueDays_many": "Atrasada há {{count}} dias",
+    "overdueDays_other": "Atrasada há {{count}} dias",
     "progress": "{{done}} / {{total}}",
     "summary": {
       "today": "Hoje",
@@ -234,8 +240,8 @@
       "revokedBody": "Conecte e entre novamente. Os dados locais não serão apagados silenciosamente.",
       "keyUnavailableTitle": "Não é possível abrir o trabalho salvo",
       "keyUnavailableBody": "A evidência protegida exige recuperação ou quarentena.",
-      "onlineRequiredTitle": "Não é possível acessar o servidor",
-      "onlineRequiredBody": "Seu trabalho salvo está seguro neste dispositivo. Abri-lo exige conexão no momento. Verifique sua conexão e tente novamente.",
+      "onlineRequiredTitle": "Verificação online necessária",
+      "onlineRequiredBody": "Seu trabalho salvo está seguro neste dispositivo. Abri-lo exige uma verificação com o servidor. Verifique sua conexão e tente novamente.",
       "biometricInvalidatedTitle": "O desbloqueio biométrico precisa de atenção",
       "biometricInvalidatedBody": "O trabalho offline continua protegido. Entre novamente com a senha para restaurar o acesso ou configurar a biometria outra vez.",
       "biometricRetryTitle": "O desbloqueio biométrico não foi concluído",
@@ -658,7 +664,8 @@
       "recent": "Atualizado recentemente",
       "emptyTitle": "Nenhuma notificação ainda",
       "pushOff": "As notificações estão desativadas. Não perca novos trabalhos.",
-      "pushTurnOn": "Ativar"
+      "pushTurnOn": "Ativar",
+      "pushOpenSettings": "Abrir Ajustes"
     },
     "more": {
       "noPendingDescription": "Nada precisa de atenção",

@@ -214,7 +214,13 @@
     "backToList": "Afficher les tâches attribuées",
     "due": "Échéance {{date}}",
     "overdue": "En retard depuis {{date}}",
-    "overdueDays": "En retard de {{duration}}",
+    "overdueDays": "En retard de {{count}} jours",
+    "overdueDays_zero": "En retard de {{count}} jours",
+    "overdueDays_one": "En retard de {{count}} jour",
+    "overdueDays_two": "En retard de {{count}} jours",
+    "overdueDays_few": "En retard de {{count}} jours",
+    "overdueDays_many": "En retard de {{count}} jours",
+    "overdueDays_other": "En retard de {{count}} jours",
     "progress": "{{done}} / {{total}}",
     "summary": {
       "today": "Aujourd’hui",
@@ -234,8 +240,8 @@
       "revokedBody": "Reconnectez-vous. Les données locales ne seront pas supprimées silencieusement.",
       "keyUnavailableTitle": "Impossible d’ouvrir les travaux enregistrés",
       "keyUnavailableBody": "La preuve protégée nécessite récupération ou quarantaine.",
-      "onlineRequiredTitle": "Serveur injoignable",
-      "onlineRequiredBody": "Vos travaux enregistrés sont en sécurité sur cet appareil. Pour les ouvrir, une connexion est nécessaire pour le moment. Vérifiez votre connexion et réessayez.",
+      "onlineRequiredTitle": "Vérification en ligne requise",
+      "onlineRequiredBody": "Vos travaux enregistrés sont en sécurité sur cet appareil. Pour les ouvrir, une vérification auprès du serveur est nécessaire. Vérifiez votre connexion et réessayez.",
       "biometricInvalidatedTitle": "Le déverrouillage biométrique nécessite votre attention",
       "biometricInvalidatedBody": "Votre travail hors ligne reste protégé. Reconnectez-vous avec votre mot de passe pour rétablir l’accès ou reconfigurer la biométrie.",
       "biometricRetryTitle": "Le déverrouillage biométrique n’a pas abouti",
@@ -658,7 +664,8 @@
       "recent": "Mis à jour récemment",
       "emptyTitle": "Aucune notification pour le moment",
       "pushOff": "Les notifications sont désactivées. Ne manquez aucun nouveau travail.",
-      "pushTurnOn": "Activer"
+      "pushTurnOn": "Activer",
+      "pushOpenSettings": "Ouvrir les Réglages"
     },
     "more": {
       "noPendingDescription": "Rien ne nécessite d’intervention",
