@@ -17,6 +17,15 @@ interface Entry { role: 'user' | 'assistant'; text: string; sources?: Source[] }
 const QUOTA_CODES = ['SUBSCRIPTION_AI_LIMIT_REACHED', 'AI_QUOTA_EXCEEDED', 'AI_DAILY_LIMIT'];
 const PAUSED_CODES = ['MOBILE_WRITE_AUTHORITY_REQUIRED', 'MOBILE_ACCOUNT_READ_ONLY', 'SUBSCRIPTION_INACTIVE'];
 
+/** Answers are Markdown with [Source n] markers; the panel renders plain text, so keep the citation number and drop the markup. */
+export function plainAnswer(answer: string): string {
+  return answer
+    .replace(/\[Source\s+(\d+)(?::[^\]\r\n]*)?\]/giu, '[$1]')
+    .replace(/^#{1,6}\s+/gmu, '')
+    .replace(/(\*\*|__)(.+?)\1/gu, '$2')
+    .replace(/`([^`\n]+)`/gu, '$1');
+}
+
 function errorKey(error: unknown): string {
   const code = (error as { code?: unknown } | null)?.code;
   if (code === 'MOBILE_FIELD_ONLINE_REQUIRED' || code === 'MOBILE_TRANSPORT_UNAVAILABLE') return 'assistant.errors.offline';
@@ -46,7 +55,7 @@ export function AssistantPanel() {
     }),
     onSuccess: (result, message) => {
       setConversationId(result.conversationId);
-      setEntries((current) => [...current, { role: 'user', text: message }, { role: 'assistant', text: result.answer, sources: result.sources }]);
+      setEntries((current) => [...current, { role: 'user', text: message }, { role: 'assistant', text: plainAnswer(result.answer), sources: result.sources }]);
       // The draft survives a failure so the question can be retried.
       setText('');
     },
@@ -107,7 +116,7 @@ export function AssistantPanel() {
               <Text style={[styles.label, { color: palette.mutedText }]}>{t('assistant.sources')}</Text>
               {entry.sources.map((source, sourceIndex) => (
                 <Text key={sourceIndex} style={[styles.caption, { color: palette.mutedText }]}>
-                  {[source.title, source.page === null ? null : String(source.page)].filter(Boolean).join(' · ')}
+                  {`[${sourceIndex + 1}] ${[source.title, source.page === null ? null : String(source.page)].filter(Boolean).join(' · ')}`}
                 </Text>
               ))}
             </View>
