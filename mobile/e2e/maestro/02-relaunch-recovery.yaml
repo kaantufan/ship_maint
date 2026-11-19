@@ -24,4 +24,4 @@ name: P0 durable relaunch recovery
     visible:
       id: receipt-pending-evidence
     timeout: 60000
-- assertNotVisible: "^(Sent, server is checking|Gönderildi, sunucu kontrol ediyor)$"
+- assertNotVisible: "^(Sent, server is checking|Sunucuya ulaştı)$"

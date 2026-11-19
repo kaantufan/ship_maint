@@ -96,6 +96,8 @@ export function OperationalContext({
     : t(`context.${context.connection}`);
   const pill = resolveSyncPill(context, i18n.resolvedLanguage ?? i18n.language);
   const pillLabel = t(pill.labelKey, pill.params ?? {});
+  // A record/save status competes for the same row, so the sync pill drops to its bare time to keep one line.
+  const hasSecondaryStatus = Boolean(context.recordState ?? context.saveState);
   const facilityName = context.facilityName ?? t('context.noActiveFacility');
   const identityName = context.identityName ?? t('context.notSignedIn');
   const identity = roleName ? t('context.identityValue', { name: identityName, role: roleName }) : identityName;
@@ -133,7 +135,7 @@ export function OperationalContext({
       <StatusLabel
         {...(pill.icon ? { icon: pill.icon } : {})}
         accessibilityLabel={pillLabel}
-        label={pill.timeOnly && pill.params && width < FULL_SYNC_LABEL_WIDTH ? pill.params.time : pillLabel}
+        label={pill.timeOnly && pill.params && (width < FULL_SYNC_LABEL_WIDTH || hasSecondaryStatus) ? pill.params.time : pillLabel}
         testID="last-sync-context"
         tone={pill.tone}
       />

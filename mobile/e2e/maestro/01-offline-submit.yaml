@@ -364,5 +364,5 @@ name: P0 offline submit
     visible:
       id: receipt-pending-evidence
     timeout: 30000
-- assertNotVisible: "^(Sent, server is checking|Gönderildi, sunucu kontrol ediyor)$"
+- assertNotVisible: "^(Sent, server is checking|Sunucuya ulaştı)$"
 - stopApp

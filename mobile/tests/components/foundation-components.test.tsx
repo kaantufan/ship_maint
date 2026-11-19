@@ -1123,11 +1123,16 @@ test('on a narrow screen a sync from today shows the time alone in the pill whil
   }
 });
 
+test('drops to the bare time when a save or record status shares the row, so the bar stays on one line', () => {
+  const view = render(<OperationalContext context={syncedToday} />);
+  expect(within(view.getByTestId('last-sync-context')).getByText(/^\d{1,2}:\d{2}( [AP]M)?$/)).toBeOnTheScreen();
+});
+
 test('when the width allows, the pill says what the time is instead of showing a bare clock', () => {
   const original = Dimensions.get('window');
   try {
     Dimensions.set({ window: { ...original, width: 430, height: 900, fontScale: 1 } });
-    const view = render(<OperationalContext context={syncedToday} />);
+    const view = render(<OperationalContext context={{ ...syncedToday, saveState: null }} />);
     expect(within(view.getByTestId('last-sync-context')).getByText(/^Last updated \d{1,2}:\d{2}/)).toBeOnTheScreen();
   } finally {
     Dimensions.set({ window: original });

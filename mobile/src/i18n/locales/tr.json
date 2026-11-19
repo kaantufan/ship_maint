@@ -398,7 +398,7 @@
         "description": "Aktarım sürüyor. Bu, değişikliğin uygulandığı anlamına gelmez."
       },
       "ACCEPTED": {
-        "label": "Gönderildi, sunucu kontrol ediyor",
+        "label": "Sunucuya ulaştı",
         "description": "Sunucu işini aldı ve işliyor."
       },
       "APPLIED": {
