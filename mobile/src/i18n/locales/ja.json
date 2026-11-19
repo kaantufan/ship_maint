@@ -89,7 +89,8 @@
     "reviewTitle": "確認",
     "notificationTitle": "通知",
     "securityTitle": "セキュリティとデバイス",
-    "privacyTitle": "プライバシーとアカウント"
+    "privacyTitle": "プライバシーとアカウント",
+    "assistantTitle": "アシスタント"
   },
   "actions": {
     "open": "開く",
@@ -754,6 +755,25 @@
   "errors": {
     "signInFailed": "サインインを完了できませんでした。入力内容を確認して、もう一度お試しください。",
     "accountActionFailed": "アカウント操作を完了できませんでした。安全にもう一度お試しください。"
+  },
+  "assistant": {
+    "title": "アシスタント",
+    "rowSubtitle": "アプリや設備マニュアルについて質問できます",
+    "inputLabel": "ご質問",
+    "placeholder": "質問を入力",
+    "send": "送信",
+    "sending": "送信中",
+    "modeHelp": "アプリのヘルプ",
+    "modeManual": "マニュアル",
+    "sources": "出典",
+    "youSaid": "あなたの質問",
+    "assistantSaid": "アシスタントの回答",
+    "errors": {
+      "offline": "アシスタントの利用にはインターネット接続が必要です。再接続してもう一度お試しください。",
+      "disabled": "アシスタントは現在ご利用いただけません。",
+      "quota": "AIの利用上限に達しました。しばらくしてからもう一度お試しいただくか、管理者にお問い合わせください。",
+      "failed": "アシスタントが回答できませんでした。もう一度お試しください。"
+    }
   },
   "accountDetails": {
     "lastVerified": "最終確認",

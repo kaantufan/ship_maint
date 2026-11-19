@@ -89,7 +89,8 @@
     "reviewTitle": "Revisión",
     "notificationTitle": "Notificación",
     "securityTitle": "Seguridad y dispositivos",
-    "privacyTitle": "Privacidad y cuenta"
+    "privacyTitle": "Privacidad y cuenta",
+    "assistantTitle": "Asistente"
   },
   "actions": {
     "open": "Abrir",
@@ -754,6 +755,25 @@
   "errors": {
     "signInFailed": "No se pudo iniciar sesión. Comprueba tus datos e inténtalo de nuevo.",
     "accountActionFailed": "No se pudo completar la acción de la cuenta. Inténtalo de nuevo de forma segura."
+  },
+  "assistant": {
+    "title": "Asistente",
+    "rowSubtitle": "Pregunte sobre la app o los manuales de sus equipos",
+    "inputLabel": "Su pregunta",
+    "placeholder": "Haga una pregunta",
+    "send": "Enviar",
+    "sending": "Enviando",
+    "modeHelp": "Ayuda de la app",
+    "modeManual": "Manuales",
+    "sources": "Fuentes",
+    "youSaid": "Tu pregunta",
+    "assistantSaid": "Respuesta del asistente",
+    "errors": {
+      "offline": "El asistente necesita conexión a internet. Vuelva a conectarse e inténtelo de nuevo.",
+      "disabled": "El asistente no está disponible en este momento.",
+      "quota": "Se alcanzó el límite de uso de IA. Inténtelo más tarde o póngase en contacto con su administrador.",
+      "failed": "El asistente no pudo responder. Inténtelo de nuevo."
+    }
   },
   "accountDetails": {
     "lastVerified": "Última verificación",

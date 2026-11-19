@@ -55,6 +55,7 @@ import {
   type MobilePushRegistration,
   type MobileWorkOrderCommand,
 } from '@neryth/shared/mobile';
+import { z } from 'zod';
 import type { MemoryAccessSession } from '@/auth/session';
 import { emitSyncProgress, type SyncProgressPoint } from '@/sync/progressDiagnostics';
 
@@ -63,6 +64,21 @@ export { MobileMeResponseSchema } from '@neryth/shared/mobile';
 export { MOBILE_CURRENT_CONTRACT_VERSION, MOBILE_CURRENT_PROTOCOL_VERSION, MOBILE_MINIMUM_PROTOCOL_VERSION };
 export const MOBILE_SUPPORTED_SCHEMA_VERSION = MOBILE_SCHEMA_VERSION;
 export const MOBILE_DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
+// Server worst case is ~90 s provider + 8 s translation + retrieval; aborting earlier would drop an answer whose quota is already spent.
+export const MOBILE_AI_REQUEST_TIMEOUT_MS = 150_000;
+const MobileAiChatResponseSchema = z.strictObject({
+  answer: z.string(),
+  code: z.literal('INSUFFICIENT_EVIDENCE').nullable(),
+  conversationId: z.string().uuid(),
+  sources: z.array(z.strictObject({ title: z.string().nullable(), page: z.number().int().nullable() })),
+});
+export interface MobileAiChatInput {
+  message: string;
+  chatbotType: 'HELP' | 'MANUAL';
+  facilityId: string;
+  conversationId?: string;
+  language?: string;
+}
 const MOBILE_DEVICE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function parseBatchReceipt(value: unknown, expectedProtocolVersion?: number) {
@@ -237,7 +253,11 @@ export class MobileApiClient {
     emitSyncProgress(this.diagnostic, { stage, status, state: 'UNKNOWN' });
   }
 
-  private async withDeadline<T>(callerSignal: AbortSignal | undefined, task: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  private async withDeadline<T>(
+    callerSignal: AbortSignal | undefined,
+    task: (signal: AbortSignal) => Promise<T>,
+    timeoutMs = this.requestTimeoutMs,
+  ): Promise<T> {
     this.recordDiagnostic('API_REQUEST', 'START');
     if (callerSignal?.aborted) {
       this.recordDiagnostic('API_ABORT', 'FAIL');
@@ -258,7 +278,7 @@ export class MobileApiClient {
     callerSignal?.addEventListener('abort', abortFromCaller, { once: true });
     const timeout = setTimeout(
       () => failBoundary(new MobileTransportError(), 'API_TIMEOUT'),
-      this.requestTimeoutMs,
+      timeoutMs,
     );
     try {
       const result = await Promise.race([task(controller.signal), cancellationBoundary]);
@@ -550,6 +570,12 @@ export class MobileApiClient {
     return this.withDeadline(signal, (deadlineSignal) => this.requestParsed('/api/v1/mobile/deep-links/authorize', {
         method: 'POST', body: JSON.stringify(request), headers: { 'x-neryth-facility-id': request.facilityId },
       }, deadlineSignal, MobileDeepLinkAuthorizationResponseSchema, true, request.protocolVersion));
+  }
+
+  async aiChat(input: MobileAiChatInput, signal?: AbortSignal) {
+    return this.withDeadline(signal, (deadlineSignal) => this.requestParsed('/api/v1/mobile/ai/chat', {
+        method: 'POST', body: JSON.stringify(input), headers: { 'x-neryth-facility-id': input.facilityId },
+      }, deadlineSignal, MobileAiChatResponseSchema), MOBILE_AI_REQUEST_TIMEOUT_MS);
   }
 
   async registerPushToken(input: MobilePushRegistration, signal?: AbortSignal) {

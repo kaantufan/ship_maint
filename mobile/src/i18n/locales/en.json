@@ -89,7 +89,8 @@
     "reviewTitle": "Review",
     "notificationTitle": "Notification",
     "securityTitle": "Security and devices",
-    "privacyTitle": "Privacy and account"
+    "privacyTitle": "Privacy and account",
+    "assistantTitle": "Assistant"
   },
   "actions": {
     "open": "Open",
@@ -754,6 +755,25 @@
   "errors": {
     "signInFailed": "Sign-in could not be completed. Check your details and try again.",
     "accountActionFailed": "The account action could not be completed. Try again safely."
+  },
+  "assistant": {
+    "title": "Assistant",
+    "rowSubtitle": "Ask about the app or your equipment manuals",
+    "inputLabel": "Your question",
+    "placeholder": "Ask a question",
+    "send": "Send",
+    "sending": "Sending",
+    "modeHelp": "App help",
+    "modeManual": "Manuals",
+    "sources": "Sources",
+    "youSaid": "You asked",
+    "assistantSaid": "Assistant answered",
+    "errors": {
+      "offline": "The assistant needs an internet connection. Reconnect and try again.",
+      "disabled": "The assistant is not available right now.",
+      "quota": "The AI usage limit has been reached. Try again later or contact your administrator.",
+      "failed": "The assistant could not answer. Try again."
+    }
   },
   "accountDetails": {
     "lastVerified": "Last verified",

@@ -233,6 +233,31 @@ test.each([
   expect(api.commandWorkOrder).not.toHaveBeenCalled();
 });
 
+test.each([
+  ['an allowed role', {}, 'TECHNICIAN', null],
+  ['offline', { online: false }, 'TECHNICIAN', 'MOBILE_FIELD_ONLINE_REQUIRED'],
+  ['read-only', { accountAccessMode: 'READ_ONLY' as const }, 'TECHNICIAN', 'MOBILE_WRITE_AUTHORITY_REQUIRED'],
+  ['a requester', {}, 'REQUESTER', 'MOBILE_FIELD_FORBIDDEN'],
+] as const)('asks the assistant for %s with the context facility and fails closed before transport otherwise', async (_state, override, role, code) => {
+  const context: MobileFieldContext = {
+    ...baseContext(),
+    ...override,
+    principal: { ...baseContext().principal!, role },
+  };
+  const answer = { answer: 'Use the manual.', code: null, conversationId: '00000000-0000-4000-8000-000000000020', sources: [] };
+  const api = { aiChat: jest.fn(async () => answer) };
+  const runtime = new MobileFieldOperationsRuntime({ getApi: () => api as never, getContext: () => context });
+  const input = { message: 'How do I reset it?', chatbotType: 'MANUAL' as const, language: 'tr' };
+
+  if (code === null) {
+    await expect(runtime.askAssistant(input)).resolves.toEqual(answer);
+    expect(api.aiChat).toHaveBeenCalledWith({ ...input, facilityId }, undefined);
+  } else {
+    await expect(runtime.askAssistant(input)).rejects.toEqual(new MobileFieldRuntimeError(code));
+    expect(api.aiChat).not.toHaveBeenCalled();
+  }
+});
+
 test('rejects stale capability and malformed correction-comment bypasses before transport', async () => {
   let context: MobileFieldContext = {
     ...baseContext(),

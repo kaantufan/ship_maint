@@ -89,7 +89,8 @@
     "reviewTitle": "검토",
     "notificationTitle": "알림",
     "securityTitle": "보안 및 기기",
-    "privacyTitle": "개인정보 및 계정"
+    "privacyTitle": "개인정보 및 계정",
+    "assistantTitle": "어시스턴트"
   },
   "actions": {
     "open": "열기",
@@ -754,6 +755,25 @@
   "errors": {
     "signInFailed": "로그인을 완료할 수 없습니다. 입력 정보를 확인한 후 다시 시도하세요.",
     "accountActionFailed": "계정 작업을 완료할 수 없습니다. 안전하게 다시 시도하세요."
+  },
+  "assistant": {
+    "title": "어시스턴트",
+    "rowSubtitle": "앱이나 장비 매뉴얼에 대해 질문하세요",
+    "inputLabel": "질문",
+    "placeholder": "질문을 입력하세요",
+    "send": "보내기",
+    "sending": "보내는 중",
+    "modeHelp": "앱 도움말",
+    "modeManual": "매뉴얼",
+    "sources": "출처",
+    "youSaid": "내 질문",
+    "assistantSaid": "어시스턴트 답변",
+    "errors": {
+      "offline": "어시스턴트를 사용하려면 인터넷 연결이 필요합니다. 다시 연결한 후 시도해 주세요.",
+      "disabled": "어시스턴트를 지금은 사용할 수 없습니다.",
+      "quota": "AI 사용 한도에 도달했습니다. 나중에 다시 시도하거나 관리자에게 문의하세요.",
+      "failed": "어시스턴트가 답변하지 못했습니다. 다시 시도해 주세요."
+    }
   },
   "accountDetails": {
     "lastVerified": "마지막 확인",

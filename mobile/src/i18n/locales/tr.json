@@ -89,7 +89,8 @@
     "reviewTitle": "İnceleme",
     "notificationTitle": "Bildirim",
     "securityTitle": "Güvenlik ve cihazlar",
-    "privacyTitle": "Gizlilik ve hesap"
+    "privacyTitle": "Gizlilik ve hesap",
+    "assistantTitle": "Asistan"
   },
   "actions": {
     "open": "Aç",
@@ -754,6 +755,25 @@
   "errors": {
     "signInFailed": "Oturum açılamadı. Bilgilerini kontrol edip yeniden dene.",
     "accountActionFailed": "Hesap işlemi tamamlanamadı. Güvenli biçimde yeniden dene."
+  },
+  "assistant": {
+    "title": "Asistan",
+    "rowSubtitle": "Uygulama ve ekipman kılavuzları hakkında soru sorun",
+    "inputLabel": "Sorunuz",
+    "placeholder": "Bir soru sorun",
+    "send": "Gönder",
+    "sending": "Gönderiliyor",
+    "modeHelp": "Uygulama yardımı",
+    "modeManual": "Kılavuzlar",
+    "sources": "Kaynaklar",
+    "youSaid": "Sorunuz",
+    "assistantSaid": "Asistanın yanıtı",
+    "errors": {
+      "offline": "Asistan için internet bağlantısı gerekir. Yeniden bağlanıp tekrar deneyin.",
+      "disabled": "Asistan şu anda kullanılamıyor.",
+      "quota": "Yapay zekâ kullanım sınırına ulaşıldı. Daha sonra tekrar deneyin veya yöneticinizle iletişime geçin.",
+      "failed": "Asistan yanıt veremedi. Tekrar deneyin."
+    }
   },
   "accountDetails": {
     "lastVerified": "Son doğrulama",

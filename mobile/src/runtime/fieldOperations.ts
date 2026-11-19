@@ -15,7 +15,7 @@ import type {
   MobileInboxResponse,
 } from '@neryth/shared/mobile';
 
-import type { MobileApiClient } from '@/api/client';
+import type { MobileAiChatInput, MobileApiClient } from '@/api/client';
 import { MobileTransportError } from '@/api/client';
 import {
   FieldProjectionCache,
@@ -324,6 +324,11 @@ export class MobileFieldOperationsRuntime {
       facilityId: context.facility!.id,
       ...input,
     }, signal));
+  }
+
+  async askAssistant(input: Omit<MobileAiChatInput, 'facilityId'>, signal?: AbortSignal) {
+    const { api, context, fingerprint: captured } = this.requireOnline((c) => c.principal?.role !== 'REQUESTER', true);
+    return this.coherent(captured, api.aiChat({ ...input, facilityId: context.facility!.id }, signal));
   }
 
   async searchAssets(search = '', limit = 20, signal?: AbortSignal) {
