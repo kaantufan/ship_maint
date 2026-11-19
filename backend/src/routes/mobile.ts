@@ -51,6 +51,14 @@ import {
     mobileAuthLimiterPolicy as resolveMobileAuthLimiterPolicy,
 } from '../services/mobileAttachmentRuntime';
 import { invalidateUserCache } from '../middleware/auth';
+import { chat } from '../services/ai/chatService';
+import { ForbiddenError } from '../utils/errors';
+import { SYSTEM_KB_LANGUAGES } from '../services/ai/systemKbIngestionService';
+import { getTenantPrisma } from '../config/tenantPrisma';
+import { resolveMobileFieldFacility } from '../services/mobileFieldAccessService';
+import { requireRole } from '../middleware/requireRole';
+import { requireAIRuntimeEnabled } from '../middleware/aiRuntimeAvailability';
+import { aiRateLimitBurst, aiRateLimitDaily } from '../middleware/aiRateLimits';
 import { disconnectPersonnelSockets } from '../socket/socketServer';
 import { disconnectMobileDeviceSockets } from '../socket/mobileRealtime';
 import {
@@ -520,6 +528,48 @@ router.post('/deep-links/authorize', authenticateMobile, requireMatchingMobileCo
     if (!parsed.success) throw new MobileApiError(400, 'MOBILE_DEEP_LINK_INVALID', 'Deep-link authorization request is invalid');
     assertMatchingMobileProtocol(requestedMobileProtocolVersion(req), parsed.data.protocolVersion);
     res.json(await mobileFieldOperationsService.authorizeDeepLink(req.mobileAuth!, parsed.data));
+}));
+
+router.post('/ai/chat', authenticateMobile, requireMatchingMobileContract, requireMobileDomainWrite, requireAIRuntimeEnabled, requireRole('VIEWER'), aiRateLimitBurst, aiRateLimitDaily, route(async (req, res) => {
+    const invalid = (): MobileApiError => new MobileApiError(400, 'MOBILE_AI_REQUEST_INVALID', 'AI chat request is invalid');
+    let body: Record<string, unknown>;
+    let message: string;
+    try {
+        body = exactObject(req.body, ['message', 'chatbotType', 'facilityId', 'conversationId', 'language']);
+        message = requiredString(body, 'message', 4_000);
+    } catch { throw invalid(); }
+    const { chatbotType, language } = body;
+    if (chatbotType !== 'HELP' && chatbotType !== 'MANUAL') throw invalid();
+    if (language !== undefined && !(typeof language === 'string' && (SYSTEM_KB_LANGUAGES as readonly string[]).includes(language))) throw invalid();
+    const facilityId = requiredUuid(body.facilityId, 'MOBILE_AI_REQUEST_INVALID', 'AI chat request is invalid');
+    const conversationId = body.conversationId === undefined
+        ? undefined
+        : requiredUuid(body.conversationId, 'MOBILE_AI_REQUEST_INVALID', 'AI chat request is invalid');
+    // Same gate as the other facility-scoped mobile routes: tenant kill switches plus facility access (404 hides inaccessible facilities).
+    await resolveMobileFieldFacility(getTenantPrisma(req.mobileAuth!.user.companyId), req.mobileAuth!, facilityId);
+    try {
+        const result = await chat(message, chatbotType, req.user!.companyId, req.user!.id, {
+            facilityId,
+            conversationId,
+            ...(language ? { systemKbLanguage: language as string } : {}),
+        });
+        // Only the title and page of each citation leave the server; chunk text, confidence and token counts stay private.
+        res.json({
+            answer: result.content,
+            code: result.code === 'INSUFFICIENT_EVIDENCE' ? 'INSUFFICIENT_EVIDENCE' : null,
+            conversationId: result.conversationId,
+            sources: result.sources.map((source) => ({
+                title: source.sourceDocument ?? null,
+                page: source.pageStart ?? source.pageNumber ?? null,
+            })),
+        });
+    } catch (error) {
+        if (error instanceof ForbiddenError) throw new MobileApiError(error.statusCode, error.code, error.message);
+        if (error instanceof Error && error.message === 'AI_QUOTA_UNAVAILABLE') {
+            throw new MobileApiError(503, 'AI_QUOTA_CHECK_FAILED', 'AI quota could not be checked.');
+        }
+        throw error;
+    }
 }));
 
 router.post('/sync/batches', authenticateMobile, requireMatchingMobileContract, requireMobileDomainWrite, route(async (req, res) => {

@@ -89,7 +89,8 @@
     "reviewTitle": "Vérification",
     "notificationTitle": "Notification",
     "securityTitle": "Sécurité et appareils",
-    "privacyTitle": "Confidentialité et compte"
+    "privacyTitle": "Confidentialité et compte",
+    "assistantTitle": "Assistant IA"
   },
   "actions": {
     "open": "Ouvrir",
@@ -754,6 +755,25 @@
   "errors": {
     "signInFailed": "La connexion n’a pas pu aboutir. Vérifiez vos informations et réessayez.",
     "accountActionFailed": "L’action sur le compte n’a pas pu aboutir. Réessayez en toute sécurité."
+  },
+  "assistant": {
+    "title": "Assistant IA",
+    "rowSubtitle": "Posez une question sur l’application ou les manuels de vos équipements",
+    "inputLabel": "Votre question",
+    "placeholder": "Posez une question",
+    "send": "Envoyer",
+    "sending": "Envoi en cours",
+    "modeHelp": "Aide de l’application",
+    "modeManual": "Manuels",
+    "sources": "Sources citées",
+    "youSaid": "Votre question",
+    "assistantSaid": "Réponse de l'assistant",
+    "errors": {
+      "offline": "L’assistant a besoin d’une connexion internet. Reconnectez-vous et réessayez.",
+      "disabled": "L’assistant n’est pas disponible pour le moment.",
+      "quota": "La limite d’utilisation de l’IA est atteinte. Réessayez plus tard ou contactez votre administrateur.",
+      "failed": "L’assistant n’a pas pu répondre. Réessayez."
+    }
   },
   "accountDetails": {
     "lastVerified": "Dernière vérification",

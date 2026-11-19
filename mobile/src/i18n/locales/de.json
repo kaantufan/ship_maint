@@ -89,7 +89,8 @@
     "reviewTitle": "Prüfung",
     "notificationTitle": "Benachrichtigung",
     "securityTitle": "Sicherheit und Geräte",
-    "privacyTitle": "Datenschutz und Konto"
+    "privacyTitle": "Datenschutz und Konto",
+    "assistantTitle": "Assistent"
   },
   "actions": {
     "open": "Öffnen",
@@ -754,6 +755,25 @@
   "errors": {
     "signInFailed": "Die Anmeldung konnte nicht abgeschlossen werden. Prüfen Sie Ihre Angaben und versuchen Sie es erneut.",
     "accountActionFailed": "Die Kontoaktion konnte nicht abgeschlossen werden. Versuchen Sie es erneut."
+  },
+  "assistant": {
+    "title": "Assistent",
+    "rowSubtitle": "Fragen zur App oder zu Ihren Gerätehandbüchern",
+    "inputLabel": "Ihre Frage",
+    "placeholder": "Frage stellen",
+    "send": "Senden",
+    "sending": "Wird gesendet",
+    "modeHelp": "App-Hilfe",
+    "modeManual": "Handbücher",
+    "sources": "Quellen",
+    "youSaid": "Ihre Frage",
+    "assistantSaid": "Antwort des Assistenten",
+    "errors": {
+      "offline": "Der Assistent benötigt eine Internetverbindung. Verbinden Sie sich erneut und versuchen Sie es noch einmal.",
+      "disabled": "Der Assistent ist derzeit nicht verfügbar.",
+      "quota": "Das KI-Nutzungslimit ist erreicht. Versuchen Sie es später erneut oder wenden Sie sich an Ihre Administration.",
+      "failed": "Der Assistent konnte nicht antworten. Versuchen Sie es erneut."
+    }
   },
   "accountDetails": {
     "lastVerified": "Letzte Überprüfung",

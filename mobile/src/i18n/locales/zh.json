@@ -89,7 +89,8 @@
     "reviewTitle": "审核",
     "notificationTitle": "通知",
     "securityTitle": "安全和设备",
-    "privacyTitle": "隐私和账户"
+    "privacyTitle": "隐私和账户",
+    "assistantTitle": "助手"
   },
   "actions": {
     "open": "打开",
@@ -754,6 +755,25 @@
   "errors": {
     "signInFailed": "无法完成登录。请检查输入信息后重试。",
     "accountActionFailed": "无法完成账户操作。请安全地重试。"
+  },
+  "assistant": {
+    "title": "助手",
+    "rowSubtitle": "询问有关应用或设备手册的问题",
+    "inputLabel": "您的问题",
+    "placeholder": "提出问题",
+    "send": "发送",
+    "sending": "正在发送",
+    "modeHelp": "应用帮助",
+    "modeManual": "手册",
+    "sources": "来源",
+    "youSaid": "你的问题",
+    "assistantSaid": "助手的回答",
+    "errors": {
+      "offline": "助手需要网络连接。请重新连接后再试。",
+      "disabled": "助手目前不可用。",
+      "quota": "已达到 AI 使用上限。请稍后再试或联系管理员。",
+      "failed": "助手无法回答。请重试。"
+    }
   },
   "accountDetails": {
     "lastVerified": "上次验证",

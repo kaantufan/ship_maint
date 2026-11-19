@@ -89,7 +89,8 @@
     "reviewTitle": "المراجعة",
     "notificationTitle": "إشعار",
     "securityTitle": "الأمان والأجهزة",
-    "privacyTitle": "الخصوصية والحساب"
+    "privacyTitle": "الخصوصية والحساب",
+    "assistantTitle": "المساعد"
   },
   "actions": {
     "open": "فتح",
@@ -754,6 +755,25 @@
   "errors": {
     "signInFailed": "تعذّر إكمال تسجيل الدخول. تحقّق من بياناتك وحاول مرة أخرى.",
     "accountActionFailed": "تعذّر إكمال إجراء الحساب. حاول مرة أخرى بأمان."
+  },
+  "assistant": {
+    "title": "المساعد",
+    "rowSubtitle": "اسأل عن التطبيق أو أدلة معداتك",
+    "inputLabel": "سؤالك",
+    "placeholder": "اطرح سؤالاً",
+    "send": "إرسال",
+    "sending": "جارٍ الإرسال",
+    "modeHelp": "مساعدة التطبيق",
+    "modeManual": "الأدلة",
+    "sources": "المصادر",
+    "youSaid": "سؤالك",
+    "assistantSaid": "رد المساعد",
+    "errors": {
+      "offline": "يحتاج المساعد إلى اتصال بالإنترنت. أعد الاتصال وحاول مرة أخرى.",
+      "disabled": "المساعد غير متاح حاليًا.",
+      "quota": "تم الوصول إلى حد استخدام الذكاء الاصطناعي. حاول لاحقًا أو تواصل مع المسؤول.",
+      "failed": "تعذر على المساعد الإجابة. حاول مرة أخرى."
+    }
   },
   "accountDetails": {
     "lastVerified": "آخر تحقق",

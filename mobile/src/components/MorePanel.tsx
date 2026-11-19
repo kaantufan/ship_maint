@@ -130,6 +130,17 @@ export function MorePanel() {
           title={t('field.more.deviceRecoveryTitle')}
         />
       </ListSection>
+      {snapshot.principal?.role !== 'REQUESTER' ? (
+        <ListSection>
+          <ListRow
+            icon="sparkles-outline"
+            onPress={() => router.push('/(tabs)/more/assistant')}
+            subtitle={t('assistant.rowSubtitle')}
+            testID="account-row-assistant"
+            title={t('assistant.title')}
+          />
+        </ListSection>
+      ) : null}
       <ListSection title={t('field.more.sections.privacy')}>
         <ListRow
           icon="lock-closed-outline"
