@@ -1031,8 +1031,7 @@
       "available_other": "残り{{count}}枠",
       "full": "空き枠はありません",
       "description": "有効なアカウントだけが枠を使用します。保留中または無効なアカウントは含まれません。",
-      "loadFailed": "人員枠を読み込めませんでした。",
-      "managePlan": "プランを管理"
+      "loadFailed": "人員枠を読み込めませんでした。"
     },
     "allFacilities": "すべての施設",
     "statusPending": "承認待ち",
@@ -1331,7 +1330,6 @@
     "title": "レポート",
     "generate": "レポート生成",
     "saved": "保存済みレポート",
-    "scheduled": "スケジュールレポート",
     "woSummary": "作業指示書サマリー",
     "maintenanceCost": "メンテナンスコスト",
     "inventoryStatus": "在庫状況",
@@ -1349,12 +1347,10 @@
     "exportJSON": "JSON出力",
     "generating": "レポート生成中...",
     "noReports": "保存済みレポートはありません",
-    "scheduledSoon": "スケジュールレポートは近日公開",
     "facility": "施設",
     "generateSuccess": "レポートを生成しました",
     "generateFailed": "レポートを生成できませんでした",
     "deleted": "レポートを削除しました",
-    "scheduledDesc": "日次、週次、月次で自動レポート生成を設定します。",
     "deleteTitle": "レポートを削除",
     "deleteConfirm": "このレポートを削除してもよろしいですか？この操作は元に戻せません。",
     "exportPDF": "PDFをエクスポート"
@@ -2396,7 +2392,6 @@
     "defaultName": "ゲスト",
     "subtitle": "今日は何をしますか？",
     "goToDashboard": "ダッシュボードへ",
-    "dontShowAgain": "今後表示しない",
     "actions": {
       "reviewTasks": "割り当てられたタスクを確認",
       "activeTeam": "アクティブなチームを見る",

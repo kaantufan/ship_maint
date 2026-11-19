@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { motion, AnimatePresence } from 'framer-motion';
 import { CaretDown as ChevronDown, MagnifyingGlass as Search, X, Anchor } from '@phosphor-icons/react';
 import { countries, type Country } from '../data/countries';
-import { lowerCase } from '../lib/format';
+import { foldForSearch } from '../lib/format';
 
 interface CountrySelectProps {
     value: string;
@@ -36,9 +36,9 @@ export default function CountrySelect({
 
     const filtered = useMemo(() => {
         if (!search.trim()) return countries;
-        const q = lowerCase(search).trim();
+        const q = foldForSearch(search).trim();
         return countries.filter(
-            c => lowerCase(c.name).includes(q) || lowerCase(c.code).includes(q)
+            c => foldForSearch(c.name).includes(q) || foldForSearch(c.code).includes(q)
         );
     }, [search]);
 

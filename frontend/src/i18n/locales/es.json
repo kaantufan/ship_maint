@@ -1031,8 +1031,7 @@
       "available_other": "{{count}} plazas disponibles",
       "full": "No quedan plazas disponibles",
       "description": "Solo las cuentas activas ocupan una plaza. Las pendientes e inactivas no cuentan.",
-      "loadFailed": "No se pudo cargar la capacidad de personal.",
-      "managePlan": "Gestionar plan"
+      "loadFailed": "No se pudo cargar la capacidad de personal."
     },
     "allFacilities": "Todas las instalaciones",
     "statusPending": "Pendiente de aprobación",
@@ -1331,7 +1330,6 @@
     "title": "Informes",
     "generate": "Generar informe",
     "saved": "Informes guardados",
-    "scheduled": "Informes programados",
     "woSummary": "Resumen de órdenes de trabajo",
     "maintenanceCost": "Costo de mantenimiento",
     "inventoryStatus": "Estado del inventario",
@@ -1349,12 +1347,10 @@
     "exportJSON": "Exportar JSON",
     "generating": "Generando informe...",
     "noReports": "Aún no hay informes guardados",
-    "scheduledSoon": "Informes programados próximamente",
     "facility": "Instalación",
     "generateSuccess": "Informe generado",
     "generateFailed": "Error al generar el informe",
     "deleted": "Informe eliminado",
-    "scheduledDesc": "Configura la generación automática de informes de forma diaria, semanal o mensual.",
     "deleteTitle": "Eliminar Informe",
     "deleteConfirm": "¿Estás seguro de que quieres eliminar este informe? Esta acción no se puede deshacer.",
     "exportPDF": "Exportar PDF"
@@ -2396,7 +2392,6 @@
     "defaultName": "usuario",
     "subtitle": "¿Qué le gustaría hacer hoy?",
     "goToDashboard": "Ir al panel",
-    "dontShowAgain": "No mostrar de nuevo",
     "actions": {
       "reviewTasks": "Revisar tareas asignadas",
       "activeTeam": "Ver equipo activo",

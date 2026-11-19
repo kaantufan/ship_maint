@@ -1031,8 +1031,7 @@
       "available_other": "{{count}} vagas disponíveis",
       "full": "Não há vagas disponíveis",
       "description": "Apenas contas ativas usam uma vaga. Contas pendentes e inativas não contam.",
-      "loadFailed": "Não foi possível carregar a capacidade de pessoal.",
-      "managePlan": "Gerenciar plano"
+      "loadFailed": "Não foi possível carregar a capacidade de pessoal."
     },
     "allFacilities": "Todas as instalações",
     "statusPending": "Aguardando aprovação",
@@ -1331,7 +1330,6 @@
     "title": "Relatórios",
     "generate": "Gerar relatório",
     "saved": "Relatórios salvos",
-    "scheduled": "Relatórios agendados",
     "woSummary": "Resumo de ordens de serviço",
     "maintenanceCost": "Custo de manutenção",
     "inventoryStatus": "Status do inventário",
@@ -1349,12 +1347,10 @@
     "exportJSON": "Exportar JSON",
     "generating": "Gerando relatório...",
     "noReports": "Nenhum relatório salvo ainda",
-    "scheduledSoon": "Relatórios agendados em breve",
     "facility": "Instalação",
     "generateSuccess": "Relatório gerado",
     "generateFailed": "Falha ao gerar relatório",
     "deleted": "Relatório excluído",
-    "scheduledDesc": "Configure a geração automática de relatórios diária, semanal ou mensalmente.",
     "deleteTitle": "Excluir Relatório",
     "deleteConfirm": "Tem certeza de que deseja excluir este relatório? Esta ação não pode ser desfeita.",
     "exportPDF": "Exportar PDF"
@@ -2396,7 +2392,6 @@
     "defaultName": "pessoa",
     "subtitle": "O que você gostaria de fazer hoje?",
     "goToDashboard": "Ir para o painel",
-    "dontShowAgain": "Não mostrar novamente",
     "actions": {
       "reviewTasks": "Revisar tarefas atribuídas",
       "activeTeam": "Ver equipe ativa",

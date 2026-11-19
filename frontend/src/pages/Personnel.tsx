@@ -22,7 +22,7 @@ import { cn } from '../lib/utils';
 import { useCreateQueryModal } from '../hooks/useCreateQueryModal';
 import { useSubscription } from '../hooks/useSubscription';
 import { createSupportMailto } from '../config/contact';
-import { lowerCase } from '../lib/format';
+import { foldForSearch, lowerCase } from '../lib/format';
 import { canManagePersonnel, isTenantAdmin, useAuthStore } from '../store/authStore';
 import { Link } from 'react-router-dom';
 import { resolveIdentityLabel } from '../config/routeLabelRegistry';
@@ -215,8 +215,8 @@ export default function Personnel() {
 
     const personnel = (personnelData?.data || []).filter((p: any) => {
         if (!search) return true;
-        const q = lowerCase(search.trim());
-        return lowerCase(p.name ?? '').includes(q) || lowerCase(p.email ?? '').includes(q);
+        const q = foldForSearch(search.trim());
+        return foldForSearch(p.name ?? '').includes(q) || foldForSearch(p.email ?? '').includes(q);
     });
 
     const ranks = ((ranksData?.data || []) as any[]).sort((a: any, b: any) => a.level - b.level);

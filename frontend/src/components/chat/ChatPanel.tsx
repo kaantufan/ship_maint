@@ -45,13 +45,16 @@ function ConfidenceBadge({ confidence }: { confidence?: number }) {
   );
 }
 
-// "[Source 1]" / "[Kaynak 1]" / "[1]" markers from the model become small numbered chips that match the Sources list.
-const CITATION_MARKER = /\[(?:\p{L}+\s*)?(\d+)\]/giu;
+// "[Source 1]" / "[Kaynak 1]" / "[1]" markers become small numbered chips, but only when they point at a real source
+// ("[Table 3]" / "[P2]" stay literal text).
+const CITATION_MARKER = /\[(?:(?:source|kaynak)\s*)?(\d+)\]/gi;
 
-function withCitationChips(text: string): React.ReactNode[] {
+function withCitationChips(text: string, sourceCount: number): React.ReactNode[] {
   const nodes: React.ReactNode[] = [];
   let last = 0;
   for (const match of text.matchAll(CITATION_MARKER)) {
+    const n = Number(match[1]);
+    if (n < 1 || n > sourceCount) continue;
     nodes.push(text.slice(last, match.index));
     nodes.push(
       <sup key={`${match.index}`} className="mx-0.5 rounded bg-n-accent/10 px-1 text-[11px] font-semibold text-n-accent">
@@ -65,15 +68,21 @@ function withCitationChips(text: string): React.ReactNode[] {
 }
 
 /** Plain text with citation chips; "- " / "* " / "1. " lines render as lists (no markdown dependency). */
-function AnswerText({ content }: { content: string }) {
-  const blocks: Array<{ ordered: boolean; items: string[] } | string> = [];
+export function AnswerText({ content, sourceCount = 0 }: { content: string; sourceCount?: number }) {
+  const blocks: Array<{ ordered: boolean; start: number; items: string[] } | string> = [];
   for (const line of content.split('\n')) {
-    const item = /^\s*(?:([-*•])|\d+[.)])\s+(.*)$/.exec(line);
-    const last = blocks[blocks.length - 1];
+    const item = /^\s*(?:([-*•])|(\d+)[.)])\s+(.*)$/.exec(line);
+    let last = blocks[blocks.length - 1];
     if (item) {
       const ordered = !item[1];
-      if (typeof last === 'object' && last.ordered === ordered) last.items.push(item[2]);
-      else blocks.push({ ordered, items: [item[2]] });
+      // A single blank line between items keeps one list (otherwise numbering restarts at 1).
+      const before = blocks[blocks.length - 2];
+      if (last === '' && typeof before === 'object' && before.ordered === ordered) {
+        blocks.pop();
+        last = before;
+      }
+      if (typeof last === 'object' && last.ordered === ordered) last.items.push(item[3]);
+      else blocks.push({ ordered, start: ordered ? Number(item[2]) : 1, items: [item[3]] });
     } else if (typeof last === 'string') {
       blocks[blocks.length - 1] = `${last}\n${line}`;
     } else {
@@ -83,10 +92,14 @@ function AnswerText({ content }: { content: string }) {
   return (
     <>
       {blocks.map((block, index) => typeof block === 'string' ? (
-        <p key={index} className="whitespace-pre-wrap break-words">{withCitationChips(block)}</p>
+        <p key={index} className="whitespace-pre-wrap break-words">{withCitationChips(block, sourceCount)}</p>
+      ) : block.ordered ? (
+        <ol key={index} start={block.start} className="list-decimal ms-5 space-y-0.5 break-words">
+          {block.items.map((text, i) => <li key={i}>{withCitationChips(text, sourceCount)}</li>)}
+        </ol>
       ) : (
-        <ul key={index} className={`${block.ordered ? 'list-decimal' : 'list-disc'} ms-5 space-y-0.5 break-words`}>
-          {block.items.map((text, i) => <li key={i}>{withCitationChips(text)}</li>)}
+        <ul key={index} className="list-disc ms-5 space-y-0.5 break-words">
+          {block.items.map((text, i) => <li key={i}>{withCitationChips(text, sourceCount)}</li>)}
         </ul>
       ))}
     </>
@@ -306,7 +319,7 @@ export default function ChatPanel({
                   }`}
                 >
                   {msg.role === 'assistant' ? (
-                    <AnswerText content={msg.content} />
+                    <AnswerText content={msg.content} sourceCount={msg.sources?.length ?? 0} />
                   ) : (
                     <p className="whitespace-pre-wrap break-words">{msg.content}</p>
                   )}

@@ -1031,8 +1031,7 @@
       "available_other": "剩余 {{count}} 个名额",
       "full": "没有可用名额",
       "description": "只有活跃账户占用名额，待处理和停用账户不计入。",
-      "loadFailed": "无法加载人员容量。",
-      "managePlan": "管理方案"
+      "loadFailed": "无法加载人员容量。"
     },
     "allFacilities": "全部设施",
     "statusPending": "待审批",
@@ -1331,7 +1330,6 @@
     "title": "报告",
     "generate": "生成报告",
     "saved": "已保存的报告",
-    "scheduled": "计划报告",
     "woSummary": "工单摘要",
     "maintenanceCost": "维护成本",
     "inventoryStatus": "库存状态",
@@ -1349,12 +1347,10 @@
     "exportJSON": "导出JSON",
     "generating": "正在生成报告...",
     "noReports": "暂无已保存的报告",
-    "scheduledSoon": "计划报告即将推出",
     "facility": "设施",
     "generateSuccess": "报表已生成",
     "generateFailed": "报表生成失败",
     "deleted": "报表已删除",
-    "scheduledDesc": "配置按日、按周或按月自动生成报表。",
     "deleteTitle": "删除报表",
     "deleteConfirm": "确定要删除此报表吗？此操作无法撤销。",
     "exportPDF": "导出 PDF"
@@ -2396,7 +2392,6 @@
     "defaultName": "朋友",
     "subtitle": "今天您想做些什么？",
     "goToDashboard": "前往仪表盘",
-    "dontShowAgain": "不再显示",
     "actions": {
       "reviewTasks": "查看已分配的任务",
       "activeTeam": "查看活跃团队",

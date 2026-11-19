@@ -94,14 +94,13 @@ describe('PersonalAssistant principal-scoped greeting', () => {
         expect(document.getElementById('root')).not.toHaveAttribute('aria-hidden');
     });
 
-    it('persists the opt-out before returning to the dashboard', async () => {
+    it('shows once with no dismiss checkbox and closes on the dashboard action', async () => {
         renderAssistant();
         await screen.findByText(/welcome\.greeting:Ada/);
 
-        fireEvent.click(screen.getByRole('checkbox'));
+        expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
         fireEvent.click(screen.getByRole('button', { name: 'welcome.goToDashboard' }));
 
-        expect(storage.write).toHaveBeenCalledWith('assistant-greeting:skip', { companyId: 'company-1', userId: 'user-1' }, true);
         await waitFor(() => expect(screen.queryByText(/welcome\.greeting:Ada/)).not.toBeInTheDocument());
     });
 

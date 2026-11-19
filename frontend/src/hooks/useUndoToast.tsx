@@ -23,6 +23,7 @@ export function useUndoToast() {
                     <button
                         onClick={() => {
                             undone = true;
+                            clearTimeout(timer);
                             toast.dismiss(t.id);
                             const result = onUndo();
                             if (result instanceof Promise) {
@@ -36,19 +37,19 @@ export function useUndoToast() {
                 </div>
             );
         }, {
-            duration,
+            // The toast stays until our own timer fires, so hover-pause or the leave animation can never leave Undo clickable after onConfirm ran.
+            duration: Infinity,
             position: 'bottom-center',
         });
 
-        if (onConfirm) {
-            setTimeout(() => {
-                if (undone) return;
-                const result = onConfirm();
-                if (result instanceof Promise) {
-                    result.catch(console.error);
-                }
-            }, duration);
-        }
+        const timer = setTimeout(() => {
+            if (undone) return;
+            toast.dismiss(undoableToast);
+            const result = onConfirm?.();
+            if (result instanceof Promise) {
+                result.catch(console.error);
+            }
+        }, duration);
 
         return undoableToast;
     }, []);

@@ -23,7 +23,7 @@ import ConfirmDialog from '../components/ConfirmDialog';
 import { useForm } from 'react-hook-form';
 import { format } from 'date-fns';
 import { getDateLocale } from '../lib/dateLocale';
-import { lowerCase } from '../lib/format';
+import { foldForSearch, lowerCase } from '../lib/format';
 import { useFacilityStore } from '../store/facilityStore';
 import { DownloadWindowBlockedError, type ManualCategory, type ManualDocument } from '../services/api/documents';
 
@@ -179,9 +179,9 @@ export default function Manuals() {
         uploadMutation.mutate(formData);
     };
 
-    const query = lowerCase(search);
+    const query = foldForSearch(search);
     const manuals = (manualsData?.data || []).filter((m) =>
-        !search || lowerCase(m.title ?? '').includes(query) || lowerCase(m.description ?? '').includes(query)
+        !search || foldForSearch(m.title ?? '').includes(query) || foldForSearch(m.description ?? '').includes(query)
     );
 
     const facilities = (facilitiesData?.data || []) as Array<{ id: string; name: string }>;

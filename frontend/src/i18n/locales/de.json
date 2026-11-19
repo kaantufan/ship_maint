@@ -1031,8 +1031,7 @@
       "available_other": "{{count}} Plätze verfügbar",
       "full": "Keine Plätze verfügbar",
       "description": "Nur aktive Konten belegen einen Platz. Ausstehende und inaktive Konten zählen nicht.",
-      "loadFailed": "Die Personalkapazität konnte nicht geladen werden.",
-      "managePlan": "Tarif verwalten"
+      "loadFailed": "Die Personalkapazität konnte nicht geladen werden."
     },
     "allFacilities": "Alle Standorte",
     "statusPending": "Wartet auf Freigabe",
@@ -1331,7 +1330,6 @@
     "title": "Berichte",
     "generate": "Bericht erstellen",
     "saved": "Gespeicherte Berichte",
-    "scheduled": "Geplante Berichte",
     "woSummary": "Arbeitsauftragsübersicht",
     "maintenanceCost": "Wartungskosten",
     "inventoryStatus": "Bestandsstatus",
@@ -1349,12 +1347,10 @@
     "exportJSON": "JSON exportieren",
     "generating": "Bericht wird erstellt...",
     "noReports": "Noch keine gespeicherten Berichte",
-    "scheduledSoon": "Geplante Berichte demnächst verfügbar",
     "facility": "Anlage",
     "generateSuccess": "Bericht erstellt",
     "generateFailed": "Bericht konnte nicht erstellt werden",
     "deleted": "Bericht gelöscht",
-    "scheduledDesc": "Konfigurieren Sie die automatische Berichtserstellung auf täglicher, wöchentlicher oder monatlicher Basis.",
     "deleteTitle": "Bericht löschen",
     "deleteConfirm": "Sind Sie sicher, dass Sie diesen Bericht löschen möchten? Diese Aktion kann nicht rückgängig gemacht werden.",
     "exportPDF": "PDF exportieren"
@@ -2396,7 +2392,6 @@
     "defaultName": "da",
     "subtitle": "Was möchten Sie heute tun?",
     "goToDashboard": "Zum Dashboard",
-    "dontShowAgain": "Nicht mehr anzeigen",
     "actions": {
       "reviewTasks": "Zugewiesene Aufgaben prüfen",
       "activeTeam": "Aktives Team ansehen",

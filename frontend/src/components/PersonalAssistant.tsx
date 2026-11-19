@@ -34,13 +34,11 @@ export default function PersonalAssistant() {
     const principalKey = principal ? `${principal.companyId}:${principal.userId}` : null;
     const { t } = useTranslation();
     const [visible, setVisible] = useState(false);
-    const [dontShowAgain, setDontShowAgain] = useState(false);
     const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
     const dialogRef = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
         setVisible(false);
-        setDontShowAgain(false);
         if (!principal) return;
         // The dashboard tour and this greeting are both modal experiences.
         // Never mount them concurrently: overlapping portals break focus,
@@ -105,13 +103,6 @@ export default function PersonalAssistant() {
     }, [portalTarget, visible]);
 
     const handleClose = (path?: string) => {
-        if (dontShowAgain) {
-            writePrincipalValue(
-                `${PRINCIPAL_STORAGE_NAMESPACE.assistantGreeting}:skip`,
-                principal,
-                true,
-            );
-        }
         setVisible(false);
         if (path) {
             navigate(path);
@@ -198,17 +189,6 @@ export default function PersonalAssistant() {
                         >
                             {t('welcome.goToDashboard')}
                         </button>
-
-                        {/* Don't show again */}
-                        <label className="flex items-center justify-center gap-2 mt-4 cursor-pointer">
-                            <input
-                                type="checkbox"
-                                checked={dontShowAgain}
-                                onChange={(e) => setDontShowAgain(e.target.checked)}
-                                className="rounded border-n-border"
-                            />
-                            <span className="text-xs text-n-muted">{t('welcome.dontShowAgain')}</span>
-                        </label>
                     </motion.div>
                 </motion.div>
             )}

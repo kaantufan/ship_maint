@@ -18,6 +18,7 @@ import { useAdminStore } from '../../store/adminStore';
 import { adminAuthAPI } from '../../services/adminApi';
 import NerythLogo from '../../components/NerythLogo';
 import { Button } from '../../components/ui/button';
+import { foldForSearch } from '../../lib/format';
 
 type AdminRole = 'SUPER_ADMIN' | 'PLATFORM_ADMIN' | 'PLATFORM_SUPPORT';
 
@@ -181,7 +182,7 @@ export default function AdminLayout() {
     }, [isRecoveryRestricted, t]);
 
     const filteredItems = navGroups.flatMap((group) => group.items)
-        .filter((item) => !search || item.label.toLocaleLowerCase().includes(search.toLocaleLowerCase()));
+        .filter((item) => !search || foldForSearch(item.label).includes(foldForSearch(search)));
 
     const handleLogout = async () => {
         setLogoutPending(true);

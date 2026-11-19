@@ -76,7 +76,7 @@ vi.mock('../../hooks/useAIChat', () => ({
     }),
 }));
 
-import ChatPanel from './ChatPanel';
+import ChatPanel, { AnswerText } from './ChatPanel';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -252,6 +252,7 @@ describe('ChatPanel — answer readability (W16)', () => {
         mockMessages = [{
             id: 'a1', role: 'assistant', timestamp: new Date(), confidence: 0.7,
             content: 'Check the filter [Source 1].\n- Isolate the pump\n- Drain the line [2]\nDone.',
+            sources: [{ content: 'a', similarity: 0.9 }, { content: 'b', similarity: 0.8 }],
         }];
 
         const { container } = renderPanel();
@@ -279,5 +280,38 @@ describe('ChatPanel — answer readability (W16)', () => {
     it('uses one full-sentence empty state per assistant', () => {
         renderPanel();
         expect(screen.getByText('chat.emptyHelp')).toBeInTheDocument();
+    });
+});
+
+describe('AnswerText', () => {
+    it('keeps one numbered list across blank lines instead of restarting at 1', () => {
+        const { container } = render(<AnswerText content={'1. first\n\n2. second\n\n3. third'} />);
+        const lists = container.querySelectorAll('ol');
+        expect(lists).toHaveLength(1);
+        expect(lists[0].querySelectorAll('li')).toHaveLength(3);
+    });
+
+    it('starts a later list at its own item number', () => {
+        const { container } = render(<AnswerText content={'1. a\n\nSome text\n\n2. b'} />);
+        const lists = container.querySelectorAll('ol');
+        expect(lists).toHaveLength(2);
+        expect(lists[1].getAttribute('start')).toBe('2');
+    });
+
+    it('turns only in-range Source/Kaynak/bare markers into chips and leaves other brackets literal', () => {
+        const { container } = render(
+            <AnswerText content="A [Source 1] B [kaynak 2] C [2] D [Table 3] E [P2] F [3] G [0]" sourceCount={2} />
+        );
+        expect(Array.from(container.querySelectorAll('sup')).map((n) => n.textContent)).toEqual(['1', '2', '2']);
+        expect(container.textContent).toContain('[Table 3]');
+        expect(container.textContent).toContain('[P2]');
+        expect(container.textContent).toContain('[3]');
+        expect(container.textContent).toContain('[0]');
+    });
+
+    it('renders no chips when the message has no sources', () => {
+        const { container } = render(<AnswerText content="See [1] and [Source 1]" />);
+        expect(container.querySelectorAll('sup')).toHaveLength(0);
+        expect(container.textContent).toBe('See [1] and [Source 1]');
     });
 });

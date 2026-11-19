@@ -16,6 +16,14 @@ export function lowerCase(value: string): string {
     return value.toLocaleLowerCase(activeLocale());
 }
 
+/**
+ * Case-fold for search matching: same locale on both sides, then collapse Turkish dotted/dotless I
+ * so typing "iso" finds "ISO 9001" and "ist" finds "İstanbul". Use lowerCase for display text only.
+ */
+export function foldForSearch(value: string): string {
+    return lowerCase(value).replace(/\u0131/g, 'i').replace(/\u0307/g, '');
+}
+
 export function formatNumber(value: number, options?: Intl.NumberFormatOptions): string {
     return new Intl.NumberFormat(activeLocale(), options).format(value);
 }

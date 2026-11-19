@@ -1071,8 +1071,7 @@
       "available_other": "{{count}} places available",
       "full": "No places available",
       "description": "Only active accounts use a place. Pending and inactive accounts do not.",
-      "loadFailed": "Personnel capacity could not be loaded.",
-      "managePlan": "Manage plan"
+      "loadFailed": "Personnel capacity could not be loaded."
     },
     "allFacilities": "All facilities",
     "statusPending": "Pending approval",
@@ -1732,7 +1731,6 @@
     "title": "Reports",
     "generate": "Generate Report",
     "saved": "Saved Reports",
-    "scheduled": "Scheduled Reports",
     "woSummary": "Work Order Summary",
     "maintenanceCost": "Maintenance Cost",
     "inventoryStatus": "Inventory Status",
@@ -1750,12 +1748,10 @@
     "exportJSON": "Export JSON",
     "generating": "Generating report...",
     "noReports": "No saved reports yet",
-    "scheduledSoon": "Scheduled reports coming soon",
     "facility": "Facility",
     "generateSuccess": "Report generated",
     "generateFailed": "Failed to generate report",
     "deleted": "Report deleted",
-    "scheduledDesc": "Configure automatic report generation on a daily, weekly, or monthly basis.",
     "deleteTitle": "Delete Report",
     "deleteConfirm": "Are you sure you want to delete this report? This action cannot be undone.",
     "exportPDF": "Export PDF"
@@ -2396,7 +2392,6 @@
     "defaultName": "there",
     "subtitle": "What would you like to do today?",
     "goToDashboard": "Go to Dashboard",
-    "dontShowAgain": "Don't show again",
     "actions": {
       "reviewTasks": "Review Assigned Tasks",
       "activeTeam": "See Active Team",

@@ -2,7 +2,7 @@ import * as React from 'react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '../../lib/utils';
 import { CaretDown as ChevronDown, X, MagnifyingGlass as Search } from '@phosphor-icons/react';
-import { lowerCase } from '../../lib/format';
+import { foldForSearch } from '../../lib/format';
 
 /**
  * Neryth 4.0 Combobox Component
@@ -56,7 +56,7 @@ export function Combobox({
 
     const filteredOptions = options.filter(
         (opt) =>
-            lowerCase(opt.label).includes(lowerCase(search)) &&
+            foldForSearch(opt.label).includes(foldForSearch(search)) &&
             !selectedValues.includes(opt.value)
     );
 
@@ -304,7 +304,7 @@ export function TagInput({
     };
 
     const filteredSuggestions = suggestions.filter(
-        (s) => lowerCase(s).includes(lowerCase(inputValue)) && !value.includes(s)
+        (s) => foldForSearch(s).includes(foldForSearch(inputValue)) && !value.includes(s)
     );
 
     return (

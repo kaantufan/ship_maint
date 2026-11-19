@@ -31,7 +31,7 @@ import Modal from '../components/Modal';
 import { cn } from '../lib/utils';
 import type { CheckStatus } from '../services/api/compliance';
 import type { ManualDocument } from '../services/api/documents';
-import { lowerCase } from '../lib/format';
+import { foldForSearch } from '../lib/format';
 
 interface ComplianceNode {
   id: string;
@@ -145,9 +145,9 @@ export default function ComplianceDetail() {
   const filteredChecks = useMemo(() => {
     return allChecks.filter(check => {
       const matchesSearch = !searchQuery ||
-        lowerCase(check.requirement).includes(lowerCase(searchQuery)) ||
-        lowerCase(check.sectionTitle).includes(lowerCase(searchQuery)) ||
-        lowerCase(check.sectionNo).includes(lowerCase(searchQuery));
+        foldForSearch(check.requirement).includes(foldForSearch(searchQuery)) ||
+        foldForSearch(check.sectionTitle).includes(foldForSearch(searchQuery)) ||
+        foldForSearch(check.sectionNo).includes(foldForSearch(searchQuery));
       const matchesStatus = statusFilter === 'all' || check.status === statusFilter;
       return matchesSearch && matchesStatus;
     });
@@ -359,15 +359,15 @@ function SectionNode({ node, level, expandedSections, onToggle, onCheckClick, se
   // Filter checks based on search and status
   const visibleChecks = node.checks?.filter(check => {
     const matchesSearch = !searchQuery ||
-      lowerCase(check.requirement).includes(lowerCase(searchQuery));
+      foldForSearch(check.requirement).includes(foldForSearch(searchQuery));
     const matchesStatus = statusFilter === 'all' || check.status === statusFilter;
     return matchesSearch && matchesStatus;
   }) || [];
 
   // Check if any children match
   const hasMatchingChildren = hasChildren && node.children.some(child => {
-    const childMatches = lowerCase(child.title).includes(lowerCase(searchQuery)) ||
-      child.checks?.some(c => lowerCase(c.requirement).includes(lowerCase(searchQuery)));
+    const childMatches = foldForSearch(child.title).includes(foldForSearch(searchQuery)) ||
+      child.checks?.some(c => foldForSearch(c.requirement).includes(foldForSearch(searchQuery)));
     return childMatches;
   });
 

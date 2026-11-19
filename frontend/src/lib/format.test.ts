@@ -5,7 +5,7 @@ const mockI18n = vi.hoisted(() => ({ language: 'en-US' }));
 vi.mock('i18next', () => ({ default: mockI18n }));
 
 import { getDateLocale } from './dateLocale';
-import { formatCurrency, formatDate, formatDateTime, formatFileSize, formatNumber, formatPercent, lowerCase } from './format';
+import { formatCurrency, formatDate, formatDateTime, formatFileSize, formatNumber, formatPercent, foldForSearch, lowerCase } from './format';
 
 describe('locale-aware formatting', () => {
     beforeEach(() => {
@@ -63,6 +63,16 @@ describe('locale-aware formatting', () => {
         expect(lowerCase('İSTANBUL')).toBe('istanbul');
         mockI18n.language = 'en-US';
         expect(lowerCase('TITLE')).toBe('title');
+    });
+
+    it('folds search text so ASCII queries match under the Turkish UI', () => {
+        for (const lang of ['tr-TR', 'en-US']) {
+            mockI18n.language = lang;
+            expect(foldForSearch('ISO 9001')).toContain(foldForSearch('iso'));
+            expect(foldForSearch('Inverter')).toContain(foldForSearch('inv'));
+            expect(foldForSearch('İstanbul')).toContain(foldForSearch('ist'));
+            expect(foldForSearch('ISTANBUL')).toContain(foldForSearch('ist'));
+        }
     });
 
     it('maps regional language tags and safely falls back for unknown locales', () => {

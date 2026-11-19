@@ -456,12 +456,23 @@ describe('Facilities Routes', () => {
             );
         });
 
+        it('excludes soft-deleted systems from both the nested list and the system count', async () => {
+            mockPrisma.facility.findMany.mockResolvedValue([buildFacility()]);
+
+            await handler(createMockReq({ user: createMockUser(), params: {}, query: {} }), createMockRes());
+
+            const { include } = mockPrisma.facility.findMany.mock.calls[0][0];
+            expect(include.systems.where).toEqual({ deletedAt: null });
+            expect(include._count.select.systems).toEqual({ where: { deletedAt: null } });
+        });
+
         it('selects the live part count per system so the client can total parts', async () => {
             mockPrisma.facility.findMany.mockResolvedValue([buildFacility()]);
 
             await handler(createMockReq({ user: createMockUser(), params: {}, query: {} }), createMockRes());
 
             expect(mockPrisma.facility.findMany.mock.calls[0][0].include.systems).toEqual({
+                where: { deletedAt: null },
                 select: {
                     id: true,
                     name: true,

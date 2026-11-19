@@ -43,7 +43,6 @@ vi.mock('react-i18next', () => ({
             'report.title': 'Reports',
             'report.generate': 'Generate Report',
             'report.saved': 'Saved Reports',
-            'report.scheduled': 'Scheduled Reports',
             'report.woSummary': 'Work Order Summary',
             'report.maintenanceCost': 'Maintenance Cost',
             'report.inventoryStatus': 'Inventory Status',

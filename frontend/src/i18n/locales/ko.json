@@ -1031,8 +1031,7 @@
       "available_other": "{{count}}자리 남음",
       "full": "남은 자리가 없습니다",
       "description": "활성 계정만 자리를 사용합니다. 대기 중이거나 비활성 계정은 포함되지 않습니다.",
-      "loadFailed": "인원 용량을 불러오지 못했습니다.",
-      "managePlan": "플랜 관리"
+      "loadFailed": "인원 용량을 불러오지 못했습니다."
     },
     "allFacilities": "모든 시설",
     "statusPending": "승인 대기 중",
@@ -1331,7 +1330,6 @@
     "title": "보고서",
     "generate": "보고서 생성",
     "saved": "저장된 보고서",
-    "scheduled": "예약된 보고서",
     "woSummary": "작업 지시서 요약",
     "maintenanceCost": "유지보수 비용",
     "inventoryStatus": "재고 현황",
@@ -1349,12 +1347,10 @@
     "exportJSON": "JSON 내보내기",
     "generating": "보고서 생성 중...",
     "noReports": "저장된 보고서가 없습니다",
-    "scheduledSoon": "예약 보고서가 곧 제공됩니다",
     "facility": "시설",
     "generateSuccess": "보고서가 생성되었습니다",
     "generateFailed": "보고서 생성 실패",
     "deleted": "보고서가 삭제되었습니다",
-    "scheduledDesc": "일간, 주간 또는 월간 단위로 자동 보고서 생성을 설정합니다.",
     "deleteTitle": "보고서 삭제",
     "deleteConfirm": "이 보고서를 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다.",
     "exportPDF": "PDF 내보내기"
@@ -2396,7 +2392,6 @@
     "defaultName": "고객",
     "subtitle": "오늘 무엇을 하시겠습니까?",
     "goToDashboard": "대시보드로 이동",
-    "dontShowAgain": "다시 표시하지 않음",
     "actions": {
       "reviewTasks": "할당된 작업 검토",
       "activeTeam": "활성 팀 보기",

@@ -317,8 +317,9 @@ export default function WorkOrderDetail() {
         );
     }
 
-    const checklistTotal = workOrder.checklist?.length || 0;
-    const checklistCompleted = workOrder.checklist?.filter((c: any) => c.isCompleted).length || 0;
+    const visibleChecklist = (workOrder.checklist ?? []).filter((c: any) => !pendingChecklistDeletes.has(c.id));
+    const checklistTotal = visibleChecklist.length;
+    const checklistCompleted = visibleChecklist.filter((c: any) => c.isCompleted).length;
     const checklistPercent = checklistTotal > 0 ? Math.round((checklistCompleted / checklistTotal) * 100) : 0;
 
     return (
@@ -422,7 +423,7 @@ export default function WorkOrderDetail() {
 
                         {/* Items */}
                         <div className="space-y-2">
-                            {workOrder.checklist?.filter((item: any) => !pendingChecklistDeletes.has(item.id)).map((item: any) => (
+                            {visibleChecklist.map((item: any) => (
                                 <div key={item.id} className="flex items-center gap-3 group">
                                     {canEdit && !isFinished ? (
                                         <button

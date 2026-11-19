@@ -1071,8 +1071,7 @@
       "available_other": "{{count}} kişilik boş yer var",
       "full": "Boş yer kalmadı",
       "description": "Yalnız aktif hesaplar kontenjan kullanır. Bekleyen ve pasif hesaplar sayılmaz.",
-      "loadFailed": "Personel kontenjanı yüklenemedi.",
-      "managePlan": "Paketi yönet"
+      "loadFailed": "Personel kontenjanı yüklenemedi."
     },
     "allFacilities": "Tüm tesisler",
     "statusPending": "Onay bekliyor",
@@ -1732,7 +1731,6 @@
     "title": "Raporlar",
     "generate": "Rapor Oluştur",
     "saved": "Kayıtlı Raporlar",
-    "scheduled": "Zamanlanmış Raporlar",
     "woSummary": "İş Emri Özeti",
     "maintenanceCost": "Bakım Maliyeti",
     "inventoryStatus": "Envanter Durumu",
@@ -1750,12 +1748,10 @@
     "exportJSON": "JSON İndir",
     "generating": "Rapor oluşturuluyor...",
     "noReports": "Henüz kayıtlı rapor yok",
-    "scheduledSoon": "Zamanlanmış raporlar yakında",
     "facility": "Tesis",
     "generateSuccess": "Rapor oluşturuldu",
     "generateFailed": "Rapor oluşturulamadı",
     "deleted": "Rapor silindi",
-    "scheduledDesc": "Günlük, haftalık veya aylık otomatik rapor oluşturmayı yapılandırın.",
     "deleteTitle": "Raporu Sil",
     "deleteConfirm": "Bu raporu silmek istediğinize emin misiniz? Bu işlem geri alınamaz.",
     "exportPDF": "PDF Dışa Aktar"
@@ -2396,7 +2392,6 @@
     "defaultName": "kullanıcı",
     "subtitle": "Bugün ne yapmak istersiniz?",
     "goToDashboard": "Panele Git",
-    "dontShowAgain": "Tekrar gösterme",
     "actions": {
       "reviewTasks": "Görevlerimi İncele",
       "activeTeam": "Aktif Ekibi Gör",
