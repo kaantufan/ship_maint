@@ -45,7 +45,21 @@ export function detectQuestionLanguage(text: string): SystemKbLanguage | null {
     return bestScore >= 2 ? best : null;
 }
 
-/** Abstain text in the question's language, else the route language, else English. */
-export function insufficientEvidenceMessage(question: string, routeLanguage?: SystemKbLanguage): string {
-    return MESSAGES[detectQuestionLanguage(question) ?? routeLanguage ?? 'en'];
+const HELP_MESSAGES: Record<SystemKbLanguage, string> = {
+    en: 'The Neryth help guide does not cover this question.',
+    tr: 'Bu soru Neryth yardım kılavuzunda yer almıyor.',
+    de: 'Diese Frage wird im Neryth-Hilfeleitfaden nicht behandelt.',
+    es: 'Esta pregunta no está cubierta en la guía de ayuda de Neryth.',
+    fr: 'Cette question n\'est pas traitée dans le guide d\'aide de Neryth.',
+    pt: 'Esta pergunta não é abordada no guia de ajuda do Neryth.',
+    ru: 'Этот вопрос не описан в справочном руководстве Neryth.',
+    zh: 'Neryth 帮助指南中没有涵盖此问题。',
+    ja: 'この質問は Neryth ヘルプガイドに記載されていません。',
+    ko: '이 질문은 Neryth 도움말 가이드에서 다루지 않습니다.',
+    ar: 'هذا السؤال غير مشمول في دليل مساعدة Neryth.',
+};
+
+/** Abstain text in the question's language, else the route language, else English. HELP answers come from the help guide, not facility documents. */
+export function insufficientEvidenceMessage(question: string, routeLanguage?: SystemKbLanguage, helpGuide = false): string {
+    return (helpGuide ? HELP_MESSAGES : MESSAGES)[detectQuestionLanguage(question) ?? routeLanguage ?? 'en'];
 }

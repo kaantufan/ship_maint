@@ -390,6 +390,23 @@ describe('Chat Service', () => {
         mockPrisma.ragConversation.update.mockResolvedValue({ id });
     }
 
+    // HELP is evidence-bound on the System KB; generic HELP mechanics tests need one sufficient chunk.
+    function arrangeHelpKb() {
+        mockSystemKbRetrieval.mockResolvedValue([{
+            sourceType: 'SYSTEM_KB',
+            documentId: 'help-doc',
+            documentSlug: 'user-guide',
+            title: 'User Guide',
+            version: '2026.11.19',
+            language: 'en',
+            chunkId: 'help-chunk',
+            ordinal: 0,
+            heading: 'Work orders',
+            content: 'Open Work Orders and tap New to create one.',
+            score: 1,
+        }]);
+    }
+
     // ==========================================
     // Chat Completion Tests
     // ==========================================
@@ -565,6 +582,148 @@ describe('Chat Service', () => {
 
             expect(result.content).toBe('⚠️ Low confidence match: Answer [Source 1].');
             expect(result.confidence).toBe(0.5);
+        });
+    });
+
+    describe('HELP System KB grounding', () => {
+        const TURKISH_QUESTION = 'Bir iş emrini nasıl tamamlarım?';
+        const ENGLISH_QUERY = 'How do I complete a work order?';
+
+        function arrangeHelpConversation(id: string) {
+            mockPrisma.ragConversation.findFirst.mockResolvedValue({
+                id,
+                companyId: 'company-1',
+                userId: 'user-1',
+                messages: [],
+            });
+            mockPrisma.ragConversation.create.mockResolvedValue({ id });
+            mockPrisma.ragConversation.update.mockResolvedValue({ id });
+        }
+
+        it('answers from System KB evidence without a facility or tenant retrieval', async () => {
+            arrangeHelpKb();
+            arrangeHelpConversation('help-grounded');
+            const invoke = vi.fn().mockResolvedValue({ content: 'Tap New on Work Orders [Source 1].' });
+            mockAIProviderService.createChatModel.mockReturnValue({ invoke });
+
+            const result = await chat('How do I create a work order?', 'HELP', 'company-1', 'user-1');
+
+            expect(mockSystemKbRetrieval).toHaveBeenCalledOnce();
+            expect(mockSystemKbRetrieval).toHaveBeenCalledWith(
+                mockPlatformPrisma,
+                { query: 'How do I create a work order?', language: 'en', limit: 5 },
+            );
+            expect(mockRAGPipeline.retrieveContext).not.toHaveBeenCalled();
+            expect(invoke).toHaveBeenCalledOnce();
+            expect(JSON.stringify(invoke.mock.calls[0][0])).toContain('System KB: User Guide (Version 2026.11.19)');
+            expect(result.code).toBeUndefined();
+            expect(result.sources).toEqual([
+                expect.objectContaining({ sourceType: 'SYSTEM_KB', sourceDocument: 'User Guide' }),
+            ]);
+        });
+
+        it('streams a held, cited answer from System KB evidence without a facility', async () => {
+            arrangeHelpKb();
+            arrangeHelpConversation('help-stream');
+            mockAIProviderService.createChatModel.mockReturnValue({
+                stream: vi.fn().mockResolvedValue((async function* () {
+                    yield { content: 'Tap New on Work Orders [Source 1].' };
+                })()),
+            });
+
+            const chunks = [];
+            for await (const chunk of streamChat('How do I create a work order?', 'HELP', 'company-1', 'user-1')) {
+                chunks.push(chunk);
+            }
+
+            expect(mockRAGPipeline.retrieveContext).not.toHaveBeenCalled();
+            expect(chunks.at(-1)).toMatchObject({
+                done: true,
+                sources: [expect.objectContaining({ sourceType: 'SYSTEM_KB' })],
+            });
+            expect(chunks.at(-1)?.code).toBeUndefined();
+        });
+
+        it('searches the English KB with a translated query when the question language has no evidence', async () => {
+            arrangeHelpConversation('help-translate');
+            mockSystemKbRetrieval.mockResolvedValueOnce([]);
+            arrangeHelpKb();
+            const invoke = vi.fn()
+                .mockResolvedValueOnce({ content: ENGLISH_QUERY })
+                .mockResolvedValueOnce({ content: 'Tap New on Work Orders [Source 1].' });
+            mockAIProviderService.createChatModel.mockReturnValue({ invoke });
+
+            const result = await chat(TURKISH_QUESTION, 'HELP', 'company-1', 'user-1');
+
+            expect(mockSystemKbRetrieval).toHaveBeenCalledTimes(2);
+            expect(mockSystemKbRetrieval).toHaveBeenNthCalledWith(1, mockPlatformPrisma, expect.objectContaining({ query: TURKISH_QUESTION, language: 'tr' }));
+            expect(mockSystemKbRetrieval).toHaveBeenNthCalledWith(2, mockPlatformPrisma, expect.objectContaining({ query: ENGLISH_QUERY, language: 'en' }));
+            expect(invoke).toHaveBeenCalledTimes(2);
+            expect(result.code).toBeUndefined();
+            expect(result.sources).toEqual([expect.objectContaining({ sourceType: 'SYSTEM_KB' })]);
+        });
+
+        it('searches the English KB with the original wording, without a paid translation, when an English question arrives under a Turkish UI', async () => {
+            arrangeHelpConversation('help-en-under-tr');
+            mockSystemKbRetrieval.mockResolvedValueOnce([]);
+            arrangeHelpKb();
+            const invoke = vi.fn().mockResolvedValue({ content: 'Tap New on Work Orders [Source 1].' });
+            mockAIProviderService.createChatModel.mockReturnValue({ invoke });
+
+            const result = await chat('How do I create a work order?', 'HELP', 'company-1', 'user-1', { systemKbLanguage: 'tr' });
+
+            expect(mockSystemKbRetrieval).toHaveBeenNthCalledWith(2, mockPlatformPrisma, expect.objectContaining({ query: 'How do I create a work order?', language: 'en' }));
+            expect(invoke).toHaveBeenCalledOnce();
+            expect(result.code).toBeUndefined();
+        });
+
+        it('abstains with the help-guide wording, not "facility documents"', async () => {
+            arrangeHelpConversation('help-abstain-text');
+            mockAIProviderService.createChatModel.mockReturnValue({ invoke: vi.fn() });
+
+            const result = await chat('How do I fly a drone?', 'HELP', 'company-1', 'user-1');
+
+            expect(result.content).toBe('The Neryth help guide does not cover this question.');
+        });
+
+        it('abstains without calling the answer provider when neither KB has evidence', async () => {
+            arrangeHelpConversation('help-abstain');
+            const invoke = vi.fn().mockResolvedValue({ content: ENGLISH_QUERY });
+            mockAIProviderService.createChatModel.mockReturnValue({ invoke });
+
+            const result = await chat(TURKISH_QUESTION, 'HELP', 'company-1', 'user-1');
+
+            // Only the translation call reaches the provider, never an answer.
+            expect(invoke).toHaveBeenCalledOnce();
+            expect(result).toMatchObject({
+                code: 'INSUFFICIENT_EVIDENCE',
+                sources: [],
+                tokensUsed: { prompt: 0, completion: 0, total: 0 },
+            });
+            expect(mockPrisma.ragConversation.update).toHaveBeenCalled();
+        });
+
+        it('abstains without any provider call for an English question with no KB evidence', async () => {
+            arrangeHelpConversation('help-abstain-en');
+            const invoke = vi.fn();
+            mockAIProviderService.createChatModel.mockReturnValue({ invoke });
+
+            const result = await chat('How do I fly a drone?', 'HELP', 'company-1', 'user-1');
+
+            expect(invoke).not.toHaveBeenCalled();
+            expect(result.code).toBe('INSUFFICIENT_EVIDENCE');
+        });
+
+        it('rejects an uncited HELP answer like a MANUAL answer', async () => {
+            arrangeHelpKb();
+            arrangeHelpConversation('help-uncited');
+            mockAIProviderService.createChatModel.mockReturnValue({
+                invoke: vi.fn().mockResolvedValue({ content: 'Tap the magic button.' }),
+            });
+
+            const result = await chat('How do I create a work order?', 'HELP', 'company-1', 'user-1');
+
+            expect(result).toMatchObject({ code: 'INSUFFICIENT_EVIDENCE', sources: [] });
         });
     });
 
@@ -1758,6 +1917,7 @@ describe('Chat Service', () => {
         });
 
         it('does not carry history from another facility into a selected-facility prompt', async () => {
+            arrangeHelpKb();
             const invoke = vi.fn().mockResolvedValue({ content: 'Current facility answer' });
             mockAIProviderService.createChatModel.mockReturnValue({ invoke });
             mockPrisma.ragConversation.findFirst.mockImplementation(async ({ where }: ConversationLookupArgs) => {
@@ -1806,6 +1966,7 @@ describe('Chat Service', () => {
         });
 
         it('does not carry facility-bound history into an organization-wide prompt', async () => {
+            arrangeHelpKb();
             const invoke = vi.fn().mockResolvedValue({ content: 'Organization-wide answer' });
             mockAIProviderService.createChatModel.mockReturnValue({ invoke });
             mockPrisma.ragConversation.findFirst.mockImplementation(async ({ where }: ConversationLookupArgs) => {
@@ -1854,6 +2015,7 @@ describe('Chat Service', () => {
         });
 
         it('keeps an explicitly selected facility conversation available after route authorization', async () => {
+            arrangeHelpKb();
             const invoke = vi.fn().mockResolvedValue({ content: 'Authorized facility answer' });
             mockAIProviderService.createChatModel.mockReturnValue({ invoke });
             mockPrisma.ragConversation.findFirst.mockResolvedValue({
@@ -1889,7 +2051,8 @@ describe('Chat Service', () => {
             expect(JSON.stringify(invoke.mock.calls[0][0])).toContain('Authorized facility context');
         });
 
-        it('should disable RAG when specified', async () => {
+        it('HELP never reads tenant manuals, even with enableRAG false', async () => {
+            arrangeHelpKb();
             const mockModel = {
                 invoke: vi.fn().mockResolvedValue({ content: 'Answer without context' }),
             };
@@ -1978,6 +2141,7 @@ describe('Chat Service', () => {
         });
 
         it('does not echo provider-bound text through chat errors or logs', async () => {
+            arrangeHelpKb();
             const sentinel = 'provider-secret@example.com';
             mockAIProviderService.createChatModel.mockReturnValue({
                 invoke: vi.fn().mockRejectedValue(new Error(`Rejected input ${sentinel}`)),
@@ -2019,6 +2183,7 @@ describe('Chat Service', () => {
         });
 
         it('uses explicit local Ollama policy without transmission masking', async () => {
+            arrangeHelpKb();
             const input = 'Inspect pump P-101 for engineer@example.com';
             const invoke = vi.fn().mockResolvedValue({ content: 'Local answer' });
             mockGetModelInfo.mockReturnValue({
@@ -2043,6 +2208,7 @@ describe('Chat Service', () => {
         });
 
         it('masks transmission to a remote Ollama endpoint', async () => {
+            arrangeHelpKb();
             const sentinel = 'remote-owner@example.com';
             const invoke = vi.fn().mockResolvedValue({ content: 'Remote answer' });
             mockAIConfig.provider = 'ollama';
@@ -2077,6 +2243,7 @@ describe('Chat Service', () => {
         });
 
         it('retains hard-stop quota when completed provider usage cannot be durably costed', async () => {
+            arrangeHelpKb();
             const release = vi.fn().mockResolvedValue(undefined);
             const retainUntilExpiry = vi.fn();
             mockAIProviderService.createChatModel.mockReturnValue({
@@ -2179,6 +2346,7 @@ describe('Chat Service', () => {
     // ==========================================
     describe('streamChat', () => {
         it('retains the stream three-attempt charge when usage omits hidden retry costs', async () => {
+            arrangeHelpKb();
             const release = vi.fn().mockResolvedValue(undefined);
             const retainUntilExpiry = vi.fn();
             const resize = vi.fn().mockResolvedValue(undefined);
@@ -2238,6 +2406,7 @@ describe('Chat Service', () => {
         });
 
         it('does not carry history from another facility into a selected-facility stream', async () => {
+            arrangeHelpKb();
             const stream = vi.fn().mockResolvedValue((async function* () {
                 yield { content: 'Current facility stream' };
             })());
@@ -2289,6 +2458,7 @@ describe('Chat Service', () => {
         });
 
         it('does not carry facility-bound history into an organization-wide stream', async () => {
+            arrangeHelpKb();
             const stream = vi.fn().mockResolvedValue((async function* () {
                 yield { content: 'Organization-wide stream' };
             })());
@@ -2765,6 +2935,7 @@ describe('Chat Service', () => {
         });
 
         it('masks sensitive text before an external streaming call', async () => {
+            arrangeHelpKb();
             const sentinel = 'stream-owner@example.com';
             const streamModel = vi.fn().mockImplementation(async () => (
                 async function* () {
@@ -2797,6 +2968,7 @@ describe('Chat Service', () => {
         });
 
         it('persists messages and cost before done, then releases quota on consumer break', async () => {
+            arrangeHelpKb();
             const release = vi.fn().mockResolvedValue(undefined);
             const retainUntilExpiry = vi.fn();
             const mockModel = {
@@ -2839,14 +3011,16 @@ describe('Chat Service', () => {
         });
 
         it('retains conservative quota and closes the provider stream on early consumer cancellation', async () => {
+            arrangeHelpKb();
             const release = vi.fn().mockResolvedValue(undefined);
             const retainUntilExpiry = vi.fn();
             const providerClosed = vi.fn();
             const mockModel = {
                 stream: vi.fn().mockResolvedValue((async function* () {
                     try {
-                        yield { content: 'First chunk' };
-                        yield { content: 'Unused chunk' };
+                        // Evidence-bound HELP holds output until the stream ends and the citation is checked.
+                        yield { content: 'First chunk [Source 1]' };
+                        yield { content: ' More text.' };
                     } finally {
                         providerClosed();
                     }
@@ -2869,7 +3043,7 @@ describe('Chat Service', () => {
                 { enableRAG: false, quotaReservation: { release, retainUntilExpiry, resize: vi.fn() } },
             );
             await expect(iterator.next()).resolves.toMatchObject({
-                value: { content: 'First chunk', done: false },
+                value: { content: 'First chunk [Source 1] More text.', done: false },
                 done: false,
             });
             await iterator.return(undefined);
@@ -2882,6 +3056,7 @@ describe('Chat Service', () => {
         });
 
         it('retains conservative quota when abort wins after provider admission starts', async () => {
+            arrangeHelpKb();
             const release = vi.fn().mockResolvedValue(undefined);
             const retainUntilExpiry = vi.fn();
             const controller = new AbortController();
@@ -2993,6 +3168,7 @@ describe('Chat Service', () => {
         });
 
         it('retains quota on an ambiguous provider failure without logging provider content', async () => {
+            arrangeHelpKb();
             const release = vi.fn().mockResolvedValue(undefined);
             const retainUntilExpiry = vi.fn();
             const mockModel = {
@@ -3042,6 +3218,7 @@ describe('Chat Service', () => {
         });
 
         it('withholds done and retains quota when persistence fails after provider completion', async () => {
+            arrangeHelpKb();
             const release = vi.fn().mockResolvedValue(undefined);
             const retainUntilExpiry = vi.fn();
             const mockModel = {
@@ -3079,6 +3256,7 @@ describe('Chat Service', () => {
         });
 
         it('withholds done and retains quota when strict cost persistence is ambiguous', async () => {
+            arrangeHelpKb();
             const release = vi.fn().mockResolvedValue(undefined);
             const retainUntilExpiry = vi.fn();
             mockAIProviderService.createChatModel.mockReturnValue({

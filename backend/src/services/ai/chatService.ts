@@ -57,7 +57,7 @@ import {
     SYSTEM_KB_LANGUAGES,
     type SystemKbLanguage,
 } from './systemKbIngestionService';
-import { insufficientEvidenceMessage } from './insufficientEvidenceMessage';
+import { detectQuestionLanguage, insufficientEvidenceMessage } from './insufficientEvidenceMessage';
 import { ErrorCode } from '../../utils/errors';
 import { HttpError } from '../../utils/errors';
 import { assertAiQuotaAvailable, type AiQuotaReservation } from './quotaService';
@@ -683,6 +683,72 @@ async function translateRetrievalQuery(
 }
 
 /**
+ * HELP answers are grounded only in the platform System KB (never tenant
+ * manuals), so no facility is required. Search the question's language first;
+ * if that is insufficient and it is not English, translate once and search the
+ * English KB. An empty result abstains like MANUAL.
+ */
+async function retrieveHelpContext(
+    message: string,
+    companyId: string,
+    userId: string,
+    options: ChatOptions,
+    providerContextBudget: number,
+    providerContextProjection: ProviderContextProjection,
+): Promise<RAGContext> {
+    const searchSystemKb = async (
+        query: string,
+        language: SystemKbLanguage,
+    ): Promise<RAGContext> => {
+        try {
+            const context = assembleSystemKbFallbackContext(
+                await retrieveSystemKb(prisma, {
+                    query,
+                    language,
+                    limit: options.topK || 5,
+                }),
+                providerContextBudget,
+                providerContextProjection,
+            );
+            if (hasSufficientEvidence(context)) {
+                logger.info('HELP chat selected System KB evidence', {
+                    event: 'AI_CHAT_HELP_SYSTEM_KB',
+                    language,
+                    sourceCount: context.sources.length,
+                });
+            }
+            return context;
+        } catch {
+            logger.info('HELP chat System KB unavailable', {
+                event: 'AI_CHAT_HELP_SYSTEM_KB_UNAVAILABLE',
+                language,
+            });
+            return { content: '', sources: [], totalTokens: 0 };
+        }
+    };
+
+    const detected = detectQuestionLanguage(message);
+    const language = detected ?? resolveSystemKbLanguage(options.systemKbLanguage);
+    const context = await searchSystemKb(message, language);
+    if (hasSufficientEvidence(context) || language === 'en') return context;
+    // Undetected text under a non-English UI is most likely English: search it as-is, no paid translation.
+    if (!detected) return searchSystemKb(message, 'en');
+
+    const englishQuery = await translateRetrievalQuery(
+        providerContextProjection(sanitizeUserInput(message)),
+        {
+            companyId,
+            userId,
+            facilityId: options.facilityId,
+            chatbotType: 'HELP',
+            abortSignal: options.abortSignal,
+        },
+    );
+    // No translation (failed, or the text is already English under a non-English UI): try the original wording.
+    return searchSystemKb(englishQuery ?? message, 'en');
+}
+
+/**
  * Tenant manual retrieval always runs first with both company and facility
  * scope. Platform-owned System KB evidence is considered only when that
  * tenant result is insufficient, never merged with a tenant result.
@@ -696,6 +762,16 @@ async function retrieveEvidenceContext(
     providerContextBudget: number,
     providerContextProjection: ProviderContextProjection,
 ): Promise<RAGContext> {
+    if (chatbotType === 'HELP') {
+        return retrieveHelpContext(
+            message,
+            companyId,
+            userId,
+            options,
+            providerContextBudget,
+            providerContextProjection,
+        );
+    }
     const retrieveTenantContext = async (
         additionalQueries?: readonly string[],
     ): Promise<RAGContext> => enforceProviderContextBoundary(
@@ -1070,7 +1146,7 @@ export async function chat(
 ): Promise<ChatCompletionResult> {
     const startTime = Date.now();
     const stageTimings = createStageTimings();
-    const insufficientEvidenceText = insufficientEvidenceMessage(message, resolveSystemKbLanguage(options.systemKbLanguage));
+    const insufficientEvidenceText = insufficientEvidenceMessage(message, resolveSystemKbLanguage(options.systemKbLanguage), chatbotType === 'HELP');
     let quotaReservation: AiQuotaReservation | null = options.quotaReservation ?? null;
     let providerAttempted = false;
     let costPersisted = false;
@@ -1131,13 +1207,13 @@ export async function chat(
             );
         }
 
-        // Retrieve RAG context if enabled (default true for MANUAL and MAINTENANCE)
-        const evidenceBoundChat = chatbotType === 'MANUAL' || chatbotType === 'MAINTENANCE';
+        // Retrieve RAG context if enabled (default true for MANUAL, MAINTENANCE and HELP)
+        const evidenceBoundChat = chatbotType === 'MANUAL' || chatbotType === 'MAINTENANCE' || chatbotType === 'HELP';
         const enableRAG = evidenceBoundChat || options.enableRAG === true;
 
         let context: RAGContext = { content: '', sources: [], totalTokens: 0 };
         if (enableRAG) {
-            if (!options.facilityId) {
+            if (!options.facilityId && chatbotType !== 'HELP') {
                 throw new ChatServiceError(
                     'Facility context is required for RAG-enabled chat',
                     ErrorCode.VALIDATION_ERROR
@@ -1415,7 +1491,7 @@ export async function* streamChat(
 ): AsyncGenerator<StreamingChunk> {
     const startTime = Date.now();
     const stageTimings = createStageTimings();
-    const insufficientEvidenceText = insufficientEvidenceMessage(message, resolveSystemKbLanguage(options.systemKbLanguage));
+    const insufficientEvidenceText = insufficientEvidenceMessage(message, resolveSystemKbLanguage(options.systemKbLanguage), chatbotType === 'HELP');
     let quotaReservation: AiQuotaReservation | null = options.quotaReservation ?? null;
     let providerAttempted = false;
     let costPersisted = false;
@@ -1479,12 +1555,12 @@ export async function* streamChat(
         }
 
         // Retrieve RAG context
-        const evidenceBoundChat = chatbotType === 'MANUAL' || chatbotType === 'MAINTENANCE';
+        const evidenceBoundChat = chatbotType === 'MANUAL' || chatbotType === 'MAINTENANCE' || chatbotType === 'HELP';
         const enableRAG = evidenceBoundChat || options.enableRAG === true;
 
         let context: RAGContext = { content: '', sources: [], totalTokens: 0 };
         if (enableRAG) {
-            if (!options.facilityId) {
+            if (!options.facilityId && chatbotType !== 'HELP') {
                 throw new ChatServiceError(
                     'Facility context is required for RAG-enabled chat',
                     ErrorCode.VALIDATION_ERROR

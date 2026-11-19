@@ -61,14 +61,27 @@ function isSystemKbLanguage(value: string): value is SystemKbLanguage {
 }
 
 function tokens(value: string): string[] {
-  return value.toLocaleLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  // Fold Turkish dotted/dotless i: "İş".toLowerCase() is "i̇ş" (combining dot), and users type "I"/"ı" interchangeably.
+  return value.toLocaleLowerCase().replace(/\u0307/gu, '').replace(/ı/gu, 'i').split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 }
 
+// Function words match almost any long chunk, so off-topic questions would score high; only content words count.
+const STOPWORDS = new Set([
+  'a', 'an', 'and', 'are', 'can', 'do', 'does', 'for', 'how', 'i', 'in', 'is', 'it', 'me', 'my', 'of', 'on', 'or',
+  'the', 'to', 'what', 'when', 'where', 'which', 'who', 'why', 'with', 'you', 'your',
+  'bir', 'bu', 'da', 'de', 'icin', 'için', 'mü', 'mi', 'mu', 'ne', 'neden', 'nasil', 'nedir', 'nerede', 've', 'ile', 'ben', 'benim',
+]);
+
 function lexicalScore(query: string, content: string): number {
-  const queryTokens = [...new Set(tokens(query))];
+  const queryTokens = [...new Set(tokens(query))].filter((token) => !STOPWORDS.has(token));
   if (queryTokens.length === 0) return 0;
-  const contentTokens = new Set(tokens(content));
-  return queryTokens.filter((token) => contentTokens.has(token)).length / queryTokens.length;
+  const contentTokens = [...new Set(tokens(content))];
+  // Prefix match (min length 4) so suffix-rich languages like Turkish still match ("tamamlarım" ~ "tamamlama").
+  const matches = (q: string, c: string): boolean => {
+    const k = Math.min(5, q.length, c.length);
+    return q === c || (k >= 4 && q.slice(0, k) === c.slice(0, k));
+  };
+  return queryTokens.filter((q) => contentTokens.some((c) => matches(q, c))).length / queryTokens.length;
 }
 
 /**
@@ -108,5 +121,10 @@ export async function retrieveSystemKb(
       content: row.content,
       score,
     }];
-  }).sort((a, b) => b.score - a.score || a.ordinal - b.ordinal).slice(0, limit);
+  })
+    // Short questions tie at 1.0 across many chunks; the chunk whose heading matches the question is the better one.
+    .map((result) => ({ result, headingScore: lexicalScore(input.query, result.heading) }))
+    .sort((a, b) => b.result.score - a.result.score || b.headingScore - a.headingScore || a.result.ordinal - b.result.ordinal)
+    .slice(0, limit)
+    .map(({ result }) => result);
 }
