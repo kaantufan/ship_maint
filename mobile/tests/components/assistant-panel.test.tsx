@@ -37,10 +37,10 @@ test('a double press sends one request; the answer and its sources render and th
   await waitFor(() => expect(mockAskAssistant).toHaveBeenCalledTimes(1));
   expect(mockAskAssistant).toHaveBeenCalledWith(expect.objectContaining({ message: 'How do I clean the filter?', chatbotType: 'MANUAL' }));
   await act(async () => {
-    resolve({ answer: 'Rinse it weekly.', code: null, conversationId: CONVERSATION_ID, sources: [{ title: 'Pump manual', page: 4 }] });
+    resolve({ answer: '## Cleaning\n**Rinse** it `weekly` [Source 1: Pump manual (page 4)].', code: null, conversationId: CONVERSATION_ID, sources: [{ title: 'Pump manual', page: 4 }] });
   });
-  await waitFor(() => expect(view.getByText('Rinse it weekly.')).toBeOnTheScreen());
-  expect(view.getByText('Pump manual · 4')).toBeOnTheScreen();
+  await waitFor(() => expect(view.getByText('Cleaning\nRinse it weekly [1].')).toBeOnTheScreen());
+  expect(view.getByText('[1] Pump manual · 4')).toBeOnTheScreen();
   expect(view.getByTestId('assistant-input')).toHaveProp('value', '');
 });
 
