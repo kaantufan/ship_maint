@@ -39,7 +39,7 @@ test.each(['retry-required', 'recovered'])('an empty %s filter never claims a gl
 
 test('only a verified fresh inbox and ready history can report a global all-clear', () => {
   const view = render(<SyncCenter inbox={freshInbox} historyStatus="ready" />);
-  expect(view.getByTestId('sync-center-empty')).toHaveTextContent('No active device operation needs attention.');
+  expect(view.getByTestId('sync-center-empty')).toHaveTextContent('Nothing needs your attention');
 });
 
 test.each([

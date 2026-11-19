@@ -55,7 +55,7 @@
     "showDetails": "アカウントと同期の詳細",
     "hideDetails": "詳細を隠す",
     "details": "詳細",
-    "syncedAt": "{{time}}に同期",
+    "syncedAt": "最終更新 {{time}}",
     "offlineWaiting": "オフライン · 送信待ち",
     "openSyncCenter": "同期状況を開く",
     "changeFacility": "施設を変更",
@@ -214,6 +214,13 @@
     "backToList": "割り当てられた作業を表示",
     "due": "期限 {{date}}",
     "overdue": "{{date}} から期限超過",
+    "overdueDays": "{{count}}日超過",
+    "overdueDays_zero": "{{count}}日超過",
+    "overdueDays_one": "{{count}}日超過",
+    "overdueDays_two": "{{count}}日超過",
+    "overdueDays_few": "{{count}}日超過",
+    "overdueDays_many": "{{count}}日超過",
+    "overdueDays_other": "{{count}}日超過",
     "progress": "{{done}} / {{total}}",
     "summary": {
       "today": "今日",
@@ -231,8 +238,10 @@
       "unlocking": "解除中",
       "revokedTitle": "端末アクセス取消済み",
       "revokedBody": "接続して再ログインしてください。ローカルデータは無断で削除されません。",
-      "keyUnavailableTitle": "証跡キーを利用できません",
+      "keyUnavailableTitle": "保存した作業を開けません",
       "keyUnavailableBody": "保護された証跡は復旧または隔離が必要です。",
+      "onlineRequiredTitle": "オンライン確認が必要です",
+      "onlineRequiredBody": "保存した作業はこの端末で安全に保管されています。開くにはサーバーでの確認が1回必要です。接続を確認して、もう一度お試しください。",
       "biometricInvalidatedTitle": "生体認証によるロック解除の確認が必要です",
       "biometricInvalidatedBody": "オフライン作業は引き続き保護されています。パスワードで再度サインインして、アクセスを復元するか生体認証を再設定してください。",
       "biometricRetryTitle": "生体認証によるロック解除が完了しませんでした",
@@ -280,6 +289,8 @@
       "protected": "証拠は暗号化され、この端末に保存されました。",
       "remove": "削除",
       "removeNamed": "{{name}}を削除",
+      "removeConfirmTitle": "この証拠を削除しますか？",
+      "removeConfirm": "削除",
       "limitReached": "証拠の上限に達しました。追加分は安全に破棄されました。",
       "updateFailed": "証拠一覧を更新できませんでした。もう一度お試しください。",
       "signatureTitle": "署名を取得",
@@ -305,7 +316,9 @@
       "pause": "一時停止",
       "resume": "再開",
       "review": "完了内容を確認",
-      "submit": "この端末に保存"
+      "submit": "完了して送信",
+      "submitOffline": "この端末に保存",
+      "backToWork": "自分の作業に戻る"
     },
     "review": {
       "title": "確認して送信",
@@ -324,13 +337,17 @@
     },
     "meter": {
       "label": "メーター値",
+      "labelRequired": "メーター値（必須）",
       "placeholder": "数値を入力",
       "previous": "前回の記録値：{{value}}",
       "hours": "{{value}} 時間",
-      "delta": "前回からの差: {{value}}"
+      "delta": "前回からの差: {{value}}",
+      "groupedInput": "桁区切りは使わないでください（例：1262.5）",
+      "invalid": "数値を入力してください（例：1262.5）"
     },
     "time": {
-      "capture": "現在時刻を記録"
+      "capture": "現在時刻を記録",
+      "captureHelp": "実際に作業した時間（一時停止を除く）が、この作業の時間記録として追加されます。"
     },
     "comment": {
       "label": "作業コメント",
@@ -432,7 +449,7 @@
     "task": {
       "close": "閉じる",
       "closeHint": "下書きはこのデバイスに保存されたままです",
-      "stepsCount": "ステップ：{{count}}"
+      "stepsCount": "{{count}}ステップ"
     }
   },
   "fixtures": {
@@ -444,6 +461,7 @@
       "title": "Nerythにログイン",
       "description": "ワークスペースとアカウント情報を使用します。オフライン作業の解除前に端末アクセスを確認します。",
       "workspace": "ワークスペース",
+      "workspaceHelp": "ワークスペースコードは管理者から受け取ります",
       "identifier": "メールまたはユーザー名",
       "password": "パスワード",
       "working": "ログイン中",
@@ -473,7 +491,8 @@
       "title": "権限の更新が必要です",
       "description": "端末、施設、または権限の変更により作業がロックされています。再接続してログインしてください。"
     },
-    "offlineCachedWork": "オフライン — この端末保管庫に保存された承認済み作業を表示しています。"
+    "offlineCachedWork": "オフライン — この端末保管庫に保存された承認済み作業を表示しています。",
+    "checkConnection": "接続を確認"
   },
   "logoutRecovery": {
     "shellTitle": "安全にサインアウトしています",
@@ -550,12 +569,15 @@
       "titlePlaceholder": "対応が必要な内容を入力",
       "descriptionLabel": "説明",
       "descriptionPlaceholder": "問題と場所を説明してください",
+      "titleRequired": "タイトルは必須です",
+      "descriptionRequired": "説明は必須です",
       "priorityLabel": "優先度",
       "create": "依頼を作成",
       "creating": "依頼を作成中",
       "createFailed": "依頼を作成できませんでした。接続を確認して再試行してください。",
       "created": "依頼が作成され、サーバーで受信されました。",
-      "emptyTitle": "依頼はまだありません"
+      "emptyTitle": "依頼はまだありません",
+      "forAsset": "対象設備：{{asset}}"
     },
     "work": {
       "priorityValue": "優先度：{{priority}}",
@@ -568,6 +590,8 @@
       "reviewCommentPlaceholder": "修正を依頼する場合は必須です",
       "approve": "現場完了を承認",
       "requestCorrection": "修正を依頼",
+      "approved": "承認済み",
+      "correctionRequested": "修正を依頼済み",
       "approvalUnavailable": "このモバイル版では承認および修正コマンドを利用できません。Webワークスペースを使用してください。変更は送信されていません。",
       "commandFailed": "作業指示の操作を適用できませんでした。更新してから再試行してください。",
       "operationsTitle": "現場作業",
@@ -595,6 +619,8 @@
       "correctionNoteRequired": "修正を依頼するにはコメントを入力してください",
       "reviewOnlineRequired": "確認には接続が必要です",
       "checklistSummary": "チェック：{{done}}/{{total}}",
+      "checkDone": "完了",
+      "checkOpen": "未完了",
       "commentsValue": "コメント：{{count}}",
       "facilityEmptyTitle": "作業指示はありません",
       "reviewReceived": "決定がサーバーで受信されました。"
@@ -620,7 +646,8 @@
       "meterValue": "メーター：{{value}}",
       "notAvailable": "利用できません",
       "emptyTitle": "設備が見つかりません",
-      "criticalityValue": "重要度：{{value}}"
+      "criticalityValue": "重要度：{{value}}",
+      "createRequest": "この設備の依頼を作成"
     },
     "inbox": {
       "updatedAt": "{{time}}に更新",
@@ -635,10 +662,13 @@
       "allowedActions": "利用可能な復旧操作：{{actions}}",
       "actionNeeded": "要対応",
       "recent": "最近更新",
-      "emptyTitle": "通知はまだありません"
+      "emptyTitle": "通知はまだありません",
+      "pushOff": "通知がオフです。新しい作業を見逃さないようにしましょう。",
+      "pushTurnOn": "オンにする",
+      "pushOpenSettings": "設定を開く"
     },
     "more": {
-      "noPendingDescription": "対応が必要な端末操作はありません。",
+      "noPendingDescription": "対応が必要なものはありません",
       "syncNow": "今すぐ同期",
       "facilityTitle": "現在の施設",
       "facilityDescription": "施設を変更すると、機能、作業、権限範囲が再読み込みされます。",
@@ -648,13 +678,14 @@
       "accessibilityTitle": "アクセシビリティ",
       "accessibilityDescription": "システムの文字拡大、スクリーンリーダー、スイッチコントロール、視差効果を減らす設定、高コントラストに対応します。",
       "deviceRecoveryTitle": "オフライン復旧の制限",
-      "deviceRecoveryDescription": "最後に同期が成功した後に保存した作業は、この端末にしかありません。完全にオフラインの間に端末を紛失したり使用できなくなったりした場合、未同期の作業は復旧できません。",
+      "deviceRecoveryDescription": "未同期の作業はこの端末にのみ保存されています",
       "manageDevices": "信頼済みデバイスを管理",
       "lowStorageTitle": "端末の空き容量が不足しています",
       "lowStorageDescription": "証拠を追加で撮影または同期する前に空き容量を確保してください。既存のローカル作業はこの端末に残るため、アプリのデータを削除しないでください。",
       "actionFailed": "操作を完了できませんでした。ローカルデータが通知なく削除されることはありません。",
       "deliveryTitle": "通知とリアルタイム",
       "securityRowSubtitle": "生体認証、通知、ライブ更新",
+      "securityRowTitle": "セキュリティと通知",
       "deliveryDescription": "プッシュ：{{push}} · リアルタイム：{{realtime}}",
       "enablePush": "作業通知を有効にする",
       "pushEnabled": "作業通知は有効です",
@@ -679,11 +710,12 @@
         "enable": "生体認証ロック解除を有効化",
         "disable": "生体認証ロック解除を無効化",
         "reEnable": "生体認証を再設定",
-        "actionFailed": "生体認証設定を変更できませんでした。ローカルデータは引き続き保護されています。"
+        "actionFailed": "生体認証設定を変更できませんでした。ローカルデータは引き続き保護されています。",
+        "unavailableReason": "この端末には Face ID / Touch ID が設定されていません"
       },
       "sections": {
         "sync": "同期",
-        "facility": "船舶 / 施設",
+        "facility": "施設",
         "appearance": "外観と言語",
         "security": "セキュリティとデバイス",
         "privacy": "プライバシーとアカウント削除"

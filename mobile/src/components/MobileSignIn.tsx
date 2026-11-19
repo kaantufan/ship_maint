@@ -225,6 +225,9 @@ export function MobileSignIn({
               </Fragment>
             ))}
           </View>
+          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.fieldHelp, { color: palette.mutedText }]} testID="sign-in-workspace-help">
+            {t('runtime.signIn.workspaceHelp')}
+          </Text>
           {SIGN_IN_FIELDS.some((name) => fieldErrors[name]) ? (
             <View style={styles.messages}>
               {SIGN_IN_FIELDS.map((name) => {
@@ -326,6 +329,7 @@ const styles = StyleSheet.create({
   appName: { fontWeight: '700', textAlign: 'center', writingDirection: 'auto' },
   body: { fontSize: 16, lineHeight: 21, textAlign: 'auto', writingDirection: 'auto' },
   eye: { alignItems: 'center', justifyContent: 'center', minHeight: 48, minWidth: 48 },
+  fieldHelp: { fontSize: 13, lineHeight: 18, paddingHorizontal: 16, textAlign: 'auto', writingDirection: 'auto' },
   fieldError: { fontSize: 13, fontWeight: '600', lineHeight: 18, textAlign: 'auto', writingDirection: 'auto' },
   footer: { alignItems: 'center', gap: 2, paddingTop: 32 },
   footnoteLink: { fontSize: 13, fontWeight: '500', lineHeight: 18, textAlign: 'center', writingDirection: 'auto' },

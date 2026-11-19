@@ -68,3 +68,14 @@ export function recoveryActionTranslationKey(value: unknown): ValueOf<typeof REC
   if (typeof value !== 'string') return null;
   return RECOVERY_ACTION_KEYS[value as keyof typeof RECOVERY_ACTION_KEYS] ?? null;
 }
+
+type Tone = 'neutral' | 'active' | 'warning' | 'critical' | 'success';
+
+// Chip tone per work state and priority, so lists read at a glance instead of showing every chip in grey.
+export function workStatusTone(value: unknown): Tone {
+  return value === 'COMPLETED' ? 'success' : value === 'IN_PROGRESS' ? 'active' : value === 'ON_HOLD' ? 'warning' : 'neutral';
+}
+
+export function priorityTone(value: unknown): Tone {
+  return value === 'CRITICAL' ? 'critical' : value === 'HIGH' ? 'warning' : 'neutral';
+}

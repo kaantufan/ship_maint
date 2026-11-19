@@ -6,7 +6,7 @@ import { AppText as Text } from './AppText';
 import { useTranslation } from 'react-i18next';
 import { EvidenceCamera } from './EvidenceCamera';
 import { EvidenceSignature } from './EvidenceSignature';
-import { SyncCenter } from './SyncCenter';
+import { RecordStatus, receiptPresentation } from './RecordStatus';
 import { ActionDock } from './ActionDock';
 import { AnswerTile } from './AnswerTile';
 import { Button } from './Button';
@@ -20,10 +20,12 @@ import { FieldInput, ToggleRow, WorkTopBar } from './WorkStepParts';
 import { focusAccessibilityTarget } from '@/accessibility/focus';
 import { useAppTheme } from '@/design/theme';
 import { firstRequiredWorkStep, workDetailsComplete, workReadyForReview } from '@/design/workSteps';
-import { formatLocalizedDateTime, formatLocalizedFileSize, formatLocalizedNumber } from '@/presentation/localizedFormatters';
+import { formatLocalizedDateTime, formatLocalizedFileSize, formatLocalizedNumber, formatMeterHours, formatOverdueDays, INVALID_LOCALIZED_VALUE } from '@/presentation/localizedFormatters';
 import {
   pauseOrResumeDraft,
   activeElapsedSecondsAt,
+  isGroupedMeterInput,
+  isValidMeterInput,
   startDraft,
   workDraftEvidenceItems,
   type CachedAssignedWork,
@@ -89,6 +91,10 @@ type WorkExecutionRunnerProps = {
   onQueue(draft: WorkExecutionDraft): Promise<WorkExecutionDraft>;
   captureOverride?(): CameraCapturedPicture | null;
   writeEnabled?: boolean;
+  // Offline work is saved to this device; online work is completed and sent, so the final button says which.
+  online?: boolean;
+  // "Back to my work" on the confirmation shown once the work has been queued.
+  onDone?(): void;
   presentationActive?: boolean;
   onEvidenceBusyChange?(busy: boolean): void;
   // Last recorded meter value and work-order facts: online detail first, else the offline snapshot; either may be absent.
@@ -130,6 +136,8 @@ function WorkExecutionRunnerSession({
   inventoryItems = [],
   captureOverride,
   writeEnabled = true,
+  online = true,
+  onDone,
   presentationActive = true,
   initiallyOpened = false,
   onEvidenceBusyChange,
@@ -139,6 +147,7 @@ function WorkExecutionRunnerSession({
   closeControl,
 }: WorkExecutionRunnerProps) {
   const { t, i18n } = useTranslation();
+  const meterLocale = i18n.resolvedLanguage ?? i18n.language;
   const progressTarget = useRef<RNText>(null);
   const { palette, tokens } = useAppTheme();
   const [openedByUser, setOpened] = useState(Boolean(initialDraft) || initiallyOpened);
@@ -147,7 +156,7 @@ function WorkExecutionRunnerSession({
   const [signatureOpen, setSignatureOpen] = useState(false);
   const [signatureDrawing, setSignatureDrawing] = useState(false);
   const [reviewing, setReviewing] = useState(false);
-  const [step, setStep] = useState(() => firstRequiredWorkStep(initialDraft));
+  const [step, setStep] = useState(() => firstRequiredWorkStep(initialDraft, meterLocale));
   const stepRef = useRef(step);
   const [saving, setSaving] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
@@ -157,6 +166,10 @@ function WorkExecutionRunnerSession({
   const [busy, setBusy] = useState(false);
   const [evidenceBusy, setEvidenceBusy] = useState(false);
   const [evidenceMutationError, setEvidenceMutationError] = useState<EvidenceMutationError | null>(null);
+  const [removeCandidate, setRemoveCandidate] = useState<string | null>(null);
+  const [meterTouched, setMeterTouched] = useState(false);
+  // Overdue is judged against the time the screen mounted, like the assigned list.
+  const [mountedAt] = useState(() => Date.now());
   const evidenceBusyCount = useRef(0);
   const draftMutationTail = useRef<Promise<void>>(Promise.resolve());
   const queueTransitionLocked = useRef(false);
@@ -407,6 +420,8 @@ function WorkExecutionRunnerSession({
   if (!draft) {
     const locale = i18n.resolvedLanguage ?? i18n.language;
     const priorityTone = summary?.priority === 'CRITICAL' ? 'critical' : summary?.priority === 'HIGH' ? 'warning' : 'neutral';
+    const dueDate = summary?.dueDate ?? null;
+    const dueOverdue = dueDate !== null && Date.parse(dueDate) < mountedAt;
     return (
       <PinnedFrame footer={!denied && writeEnabled ? (
         <Button operational variant="primary" busy={saving} label={t('workExecution.actions.start')} onPress={() => { void begin().catch(() => undefined); }} testID="start-work" />
@@ -417,7 +432,7 @@ function WorkExecutionRunnerSession({
           {summary ? (
             <View style={styles.chips}>
               <StatusLabel label={t(`field.priority.${summary.priority}`)} tone={priorityTone} />
-              {summary.dueDate ? <StatusLabel icon="calendar-outline" label={formatLocalizedDateTime(summary.dueDate, locale, { dateStyle: 'medium' })} tone="neutral" /> : null}
+              {dueDate ? <StatusLabel icon="calendar-outline" label={(dueOverdue ? formatOverdueDays(t, dueDate, mountedAt) : null) ?? formatLocalizedDateTime(dueDate, locale, { dateStyle: 'medium' })} tone={dueOverdue ? 'critical' : 'neutral'} /> : null}
             </View>
           ) : null}
           {summary?.description ? <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.text }]}>{summary.description}</Text> : null}
@@ -432,7 +447,7 @@ function WorkExecutionRunnerSession({
             <ListSection testID="work-overview" title={t('workExecution.task.stepsCount', { count: cachedWork!.checklistItems.length + 3 })}>
               {[
                 ...cachedWork!.checklistItems.map((item, index) => (
-                  <ListRow icon="checkmark-circle-outline" key={item.id} testID={`work-overview-check-${index}`} title={item.description} />
+                  <ListRow icon="ellipse-outline" key={item.id} testID={`work-overview-check-${index}`} title={item.description} />
                 )),
                 <ListRow icon="speedometer-outline" key="details" testID="work-overview-details" title={t('workExecution.guided.details')} />,
                 <ListRow icon="camera-outline" key="evidence" testID="work-overview-evidence" title={t('workExecution.evidence.title')} />,
@@ -472,17 +487,26 @@ function WorkExecutionRunnerSession({
     );
   }
   if (draft.status !== 'LOCAL_DRAFT') {
-    return <PinnedFrame><SyncCenter state={draft.status} /></PinnedFrame>;
+    // The work is queued: say which job it was and where it stands, then lead back to the list.
+    return (
+      <PinnedFrame footer={onDone ? (
+        <Button operational variant="primary" label={t('workExecution.actions.backToWork')} onPress={onDone} testID="work-back-to-list" />
+      ) : undefined}>
+        <View style={styles.overview} testID="work-confirmation">
+          <Text accessibilityRole="header" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.heading, tokens.typography.title1, { color: palette.text }]}>{draft.title}</Text>
+          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>{draft.assetName}</Text>
+          <RecordStatus state={draft.status} testID={`receipt-${receiptPresentation(draft.status).id}`} />
+        </View>
+      </PinnedFrame>
+    );
   }
   const meter = draft.meter;
-  const meterLocale = i18n.resolvedLanguage ?? i18n.language;
-  const meterText = (value: number) => {
-    const formatted = formatLocalizedNumber(value, meterLocale, { maximumFractionDigits: 3 });
-    return meterUnit === 'HOURS' ? t('workExecution.meter.hours', { value: formatted }) : formatted;
-  };
+  const meterText = (value: number) => meterUnit === 'HOURS'
+    ? formatMeterHours(t, value, meterLocale)
+    : formatLocalizedNumber(value, meterLocale, { maximumFractionDigits: 3, useGrouping: false });
   // Same acceptance rule as the details step, so a half-typed value shows no delta.
   const enteredMeter = textOverlays.meter?.value ?? meter?.value ?? '';
-  const meterDelta = meter && previousMeterReading !== null && /^\d+(?:[.,]\d{1,3})?$/.test(enteredMeter)
+  const meterDelta = meter && previousMeterReading !== null && isValidMeterInput(enteredMeter, meterLocale)
     // Rounded to the displayed precision so a sub-display difference never reads as "−0".
     ? Math.round((Number(enteredMeter.replace(',', '.')) - previousMeterReading) * 1000) / 1000
     : null;
@@ -518,7 +542,7 @@ function WorkExecutionRunnerSession({
         <ActionDock
           primaryBusy={busy}
           primaryDisabled={evidenceBusy || !workReadyForReview(draft)}
-          primaryLabel={t('workExecution.actions.submit')}
+          primaryLabel={t(online ? 'workExecution.actions.submit' : 'workExecution.actions.submitOffline')}
           onPrimaryPress={() => { void queueLatestDraft().catch(() => undefined); }}
           primaryTestID="offline-submit"
           secondaryDisabled={evidenceBusy || busy}
@@ -546,7 +570,7 @@ function WorkExecutionRunnerSession({
           {[
             ...(meter ? [<ListRow icon="speedometer-outline" key="summary" testID="review-summary-checks" title={t('workExecution.review.summary', {
               completed: draft.checklist.filter((item) => item.answer !== null).length,
-              meter: meter.value,
+              meter: meterText(Number(meter.value.replace(',', '.'))),
             })} />] : draft.checklist.length > 0 ? [<ListRow icon="checkmark-done-outline" key="summary" testID="review-summary-checks" title={t('workExecution.review.checklistSummary', {
               completed: draft.checklist.filter((item) => item.answer !== null).length,
             })} />] : []),
@@ -586,7 +610,7 @@ function WorkExecutionRunnerSession({
   const questionCount = draft.checklist.length;
   const detailsStep = step === questionCount;
   const evidenceStep = step >= questionCount + 1;
-  const stepComplete = step < questionCount ? draft.checklist[step]?.answer != null : workDetailsComplete(draft);
+  const stepComplete = step < questionCount ? draft.checklist[step]?.answer != null : workDetailsComplete(draft, meterLocale);
   const navigationBlocked = saving || evidenceBusy || busy || saveFailed;
   const activeStage = evidenceStep ? 'evidence' : detailsStep ? 'details' : 'checks';
   const footer = evidenceStep ? <ActionDock
@@ -607,7 +631,7 @@ function WorkExecutionRunnerSession({
         primaryLabel={t('workExecution.guided.continue')}
         onPrimaryPress={() => {
           const current = draftRef.current;
-          if (!current || saveFailed || (step < questionCount ? current.checklist[step]?.answer == null : !workDetailsComplete(current))) return;
+          if (!current || saveFailed || (step < questionCount ? current.checklist[step]?.answer == null : !workDetailsComplete(current, meterLocale))) return;
           navigateStep(step + 1);
         }}
         primaryTestID="guided-continue"
@@ -674,17 +698,18 @@ function WorkExecutionRunnerSession({
       {detailsStep ? <View style={styles.stepBody} testID="guided-details">
       <View style={styles.question}>
         <Text maxFontSizeMultiplier={tokens.type.maximumScale} accessibilityRole="header" style={[styles.heading, tokens.typography.title1, { color: palette.text }]}>{t('workExecution.guided.details')}</Text>
-        {!workDetailsComplete(draft) ? <Text maxFontSizeMultiplier={tokens.type.maximumScale} accessibilityLiveRegion="polite" style={[tokens.typography.body, styles.helper, { color: palette.mutedText }]}>{t('workExecution.guided.detailsIncomplete')}</Text> : null}
+        {!workDetailsComplete(draft, meterLocale) ? <Text maxFontSizeMultiplier={tokens.type.maximumScale} accessibilityLiveRegion="polite" style={[tokens.typography.body, styles.helper, { color: palette.mutedText }]}>{t('workExecution.guided.detailsIncomplete')}</Text> : null}
       </View>
       {meter ? (
         <View style={styles.fieldGroup}>
-          <ListSection title={t('workExecution.meter.label')}>
+          <ListSection title={t('workExecution.meter.labelRequired')}>
             <FieldInput
-              accessibilityLabel={t('workExecution.meter.label')}
+              accessibilityLabel={t('workExecution.meter.labelRequired')}
               editable={!busy}
               icon="speedometer-outline"
               keyboardType="decimal-pad"
-              onChangeText={(value) => { updateTextOverlay('meter', value, (current, now) => ({
+              onBlur={() => setMeterTouched(true)}
+              onChangeText={(value) => { setMeterTouched(true); updateTextOverlay('meter', value, (current, now) => ({
                 ...current,
                 meter: current.meter ? { ...current.meter, value } : null,
                 updatedAt: now,
@@ -694,6 +719,15 @@ function WorkExecutionRunnerSession({
               value={textOverlays.meter?.value ?? meter.value}
             />
           </ListSection>
+          {isGroupedMeterInput(enteredMeter, meterLocale) ? (
+            <Text accessibilityLiveRegion="polite" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.note, tokens.typography.footnote, { color: palette.critical }]} testID="meter-grouped-error">
+              {t('workExecution.meter.groupedInput')}
+            </Text>
+          ) : meterTouched && !isValidMeterInput(enteredMeter, meterLocale) ? (
+            <Text accessibilityLiveRegion="polite" maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.note, tokens.typography.footnote, { color: palette.critical }]} testID="meter-invalid-error">
+              {t('workExecution.meter.invalid')}
+            </Text>
+          ) : null}
           {previousMeterReading !== null ? (
             <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.note, tokens.typography.footnote, { color: palette.mutedText }]} testID="meter-previous">
               {t('workExecution.meter.previous', { value: meterText(previousMeterReading) })}
@@ -706,7 +740,7 @@ function WorkExecutionRunnerSession({
           ) : null}
         </View>
       ) : null}
-      <ListSection>
+      <ListSection footer={t('workExecution.time.captureHelp')}>
         <ToggleRow
           checked={draft.captureTimeEntry}
           disabled={busy}
@@ -821,41 +855,71 @@ function WorkExecutionRunnerSession({
       </ListSection>
       {evidenceItems.length > 0 ? (
         <ListSection iconRows testID="evidence-list">
-          {evidenceItems.map((evidence, index) => (
-            <View key={evidence.localId} style={styles.evidenceRow} testID={`evidence-item-${index}`}>
-              <View style={[styles.evidenceIcon, { backgroundColor: palette.infoBg }]}>
-                <Ionicons accessible={false} color={palette.action} name={EVIDENCE_KIND_ICONS[evidence.kind ?? 'PHOTO']} size={18} />
+          {evidenceItems.map((evidence, index) => {
+            const kind = evidence.kind ?? 'PHOTO';
+            const kindLabel = t(`workExecution.evidence.kind.${kind}`);
+            // Only a PDF has a name worth reading; a photo or signature is identified by what it is and when it was taken.
+            const named = kind === 'FILE' && evidence.displayName ? evidence.displayName : null;
+            const title = named ?? kindLabel;
+            const takenAt = formatLocalizedDateTime(evidence.createdAt, meterLocale, { timeStyle: 'short' });
+            const subtitle = [named ? kindLabel : null, takenAt === INVALID_LOCALIZED_VALUE ? null : takenAt].filter(Boolean).join(' · ');
+            const confirming = removeCandidate === evidence.localId;
+            return (
+              <View key={evidence.localId} testID={`evidence-item-${index}`}>
+                <View style={styles.evidenceRow}>
+                  <View style={[styles.evidenceIcon, { backgroundColor: palette.infoBg }]}>
+                    <Ionicons accessible={false} color={palette.action} name={EVIDENCE_KIND_ICONS[kind]} size={18} />
+                  </View>
+                  <View style={styles.grow}>
+                    <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[tokens.typography.body, { color: palette.text }]}>{title}</Text>
+                    {subtitle ? <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[tokens.typography.subhead, { color: palette.mutedText }]}>{subtitle}</Text> : null}
+                    {kind === 'FILE' ? (
+                      <Text
+                        maxFontSizeMultiplier={tokens.type.maximumScale}
+                        style={[tokens.typography.subhead, { color: palette.mutedText }]}
+                        testID={`evidence-size-${index}`}
+                      >
+                        {t('workExecution.evidence.size', { size: formatLocalizedFileSize(evidence.plaintextByteSize, meterLocale) })}
+                      </Text>
+                    ) : null}
+                  </View>
+                  {confirming ? null : (
+                    <Button
+                      onError={noop}
+                      accessibilityLabel={t('workExecution.evidence.removeNamed', { name: title })}
+                      busy={evidenceBusy}
+                      disabled={busy}
+                      label={t('workExecution.evidence.remove')}
+                      onPress={() => setRemoveCandidate(evidence.localId)}
+                      testID={`remove-evidence-${index}`}
+                      variant="tertiary"
+                    />
+                  )}
+                </View>
+                {confirming ? (
+                  <View style={styles.removeConfirm} testID={`remove-evidence-confirm-${index}`}>
+                    <Text accessibilityLiveRegion="assertive" accessibilityRole="alert" maxFontSizeMultiplier={tokens.type.maximumScale} style={[tokens.typography.body, { color: palette.critical }]}>
+                      {t('workExecution.evidence.removeConfirmTitle')}
+                    </Text>
+                    <Button
+                      onError={noop}
+                      disabled={busy}
+                      label={t('workExecution.evidence.removeConfirm')}
+                      onPress={async () => { await removeProtectedEvidence(evidence.localId); setRemoveCandidate(null); }}
+                      testID={`confirm-remove-evidence-${index}`}
+                      variant="danger"
+                    />
+                    <Button
+                      disabled={evidenceBusy}
+                      label={t('actions.cancel')}
+                      onPress={() => setRemoveCandidate(null)}
+                      testID={`cancel-remove-evidence-${index}`}
+                    />
+                  </View>
+                ) : null}
               </View>
-              <View style={styles.grow}>
-                <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[tokens.typography.body, { color: palette.text }]}>{evidence.displayName ?? t(`workExecution.evidence.kind.${evidence.kind ?? 'PHOTO'}`)}</Text>
-                <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[tokens.typography.subhead, { color: palette.mutedText }]}>{t(`workExecution.evidence.kind.${evidence.kind ?? 'PHOTO'}`)}</Text>
-                <Text
-                  maxFontSizeMultiplier={tokens.type.maximumScale}
-                  style={[tokens.typography.subhead, { color: palette.mutedText }]}
-                  testID={`evidence-size-${index}`}
-                >
-                  {t('workExecution.evidence.size', {
-                    size: formatLocalizedFileSize(
-                      evidence.plaintextByteSize,
-                      i18n.resolvedLanguage ?? i18n.language,
-                    ),
-                  })}
-                </Text>
-              </View>
-              <Button
-                onError={noop}
-                accessibilityLabel={t('workExecution.evidence.removeNamed', {
-                  name: evidence.displayName ?? t(`workExecution.evidence.kind.${evidence.kind ?? 'PHOTO'}`),
-                })}
-                busy={evidenceBusy}
-                disabled={busy}
-                label={t('workExecution.evidence.remove')}
-                onPress={() => removeProtectedEvidence(evidence.localId)}
-                testID={`remove-evidence-${index}`}
-                variant="tertiary"
-              />
-            </View>
-          ))}
+            );
+          })}
         </ListSection>
       ) : null}
       {evidenceMutationError ? (
@@ -895,6 +959,7 @@ const styles = StyleSheet.create({
   note: { paddingHorizontal: 16, textAlign: 'auto', writingDirection: 'auto' },
   overview: { gap: 16 },
   question: { gap: 8, paddingHorizontal: 4 },
+  removeConfirm: { gap: 8, paddingBottom: 12, paddingHorizontal: 14 },
   screen: { gap: 16 },
   stepBody: { gap: 16 },
   tag: { alignItems: 'center', flexShrink: 1, height: 28, justifyContent: 'center', paddingHorizontal: 12 },

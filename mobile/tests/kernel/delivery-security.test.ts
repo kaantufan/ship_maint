@@ -272,6 +272,17 @@ describe('direct native push token registration', () => {
     expect(remove).toHaveBeenCalledTimes(1);
   });
 
+  test('marks push as checked once the OS permission is read, and reports a permanent denial as needsAction', async () => {
+    useDeliveryStore.getState().reset();
+    mockGetPermissionsAsync.mockResolvedValueOnce({ granted: false, canAskAgain: true });
+    await registerDirectPushIfAlreadyGranted(pushRuntime().runtime);
+    expect(useDeliveryStore.getState()).toMatchObject({ push: 'disabled', pushChecked: true, pushErrorCode: null });
+    mockGetPermissionsAsync.mockResolvedValueOnce({ granted: false, canAskAgain: false });
+    await registerDirectPushIfAlreadyGranted(pushRuntime().runtime);
+    expect(useDeliveryStore.getState()).toMatchObject({ push: 'needsAction', pushErrorCode: 'MOBILE_PUSH_PERMISSION_DENIED' });
+    useDeliveryStore.getState().reset();
+  });
+
   test('never prompts during silent registration and ignores token changes behind kill switches', async () => {
     const permissionDenied = pushRuntime();
     mockGetPermissionsAsync.mockResolvedValueOnce({ granted: false });

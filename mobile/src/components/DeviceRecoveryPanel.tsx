@@ -21,6 +21,9 @@ const leaseStateKey = {
   REVOKED: 'devices.leaseStates.REVOKED',
 } as const satisfies Record<MobileDeviceLeaseState, string>;
 
+// The wire value is upper case ("IOS"); show the platform's own spelling.
+const PLATFORM_NAMES: Readonly<Record<string, string>> = { IOS: 'iOS', ANDROID: 'Android' };
+
 function safeDate(value: string | null, locale: string): string | null {
   if (!value) return null;
   const formatted = formatLocalizedDateTime(value, locale);
@@ -154,7 +157,7 @@ export function DeviceRecoveryPanel({ onBack }: Readonly<{ onBack?(): void }>) {
               {lastVerified ? t('devices.lastVerifiedAt', { time: lastVerified }) : t('devices.neverVerified')}
             </Text>
             <StatusLabel
-              label={t('devices.platform', { platform: device.platform })}
+              label={t('devices.platform', { platform: PLATFORM_NAMES[device.platform] ?? device.platform })}
               tone={device.isCurrent ? 'active' : 'neutral'}
             />
             {armed ? (

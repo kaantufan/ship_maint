@@ -55,7 +55,7 @@
     "showDetails": "Detalhes da conta e sincronização",
     "hideDetails": "Ocultar detalhes",
     "details": "Detalhes",
-    "syncedAt": "Sincronizado {{time}}",
+    "syncedAt": "Última atualização {{time}}",
     "offlineWaiting": "Offline · aguardando envio",
     "openSyncCenter": "Abrir status de sincronização",
     "changeFacility": "Alterar instalação",
@@ -214,6 +214,13 @@
     "backToList": "Mostrar trabalhos atribuídos",
     "due": "Prazo {{date}}",
     "overdue": "Atrasada desde {{date}}",
+    "overdueDays": "Atrasada há {{count}} dias",
+    "overdueDays_zero": "Atrasada há {{count}} dias",
+    "overdueDays_one": "Atrasada há {{count}} dia",
+    "overdueDays_two": "Atrasada há {{count}} dias",
+    "overdueDays_few": "Atrasada há {{count}} dias",
+    "overdueDays_many": "Atrasada há {{count}} dias",
+    "overdueDays_other": "Atrasada há {{count}} dias",
     "progress": "{{done}} / {{total}}",
     "summary": {
       "today": "Hoje",
@@ -231,8 +238,10 @@
       "unlocking": "Desbloqueando",
       "revokedTitle": "Acesso do dispositivo revogado",
       "revokedBody": "Conecte e entre novamente. Os dados locais não serão apagados silenciosamente.",
-      "keyUnavailableTitle": "Chave da evidência indisponível",
+      "keyUnavailableTitle": "Não é possível abrir o trabalho salvo",
       "keyUnavailableBody": "A evidência protegida exige recuperação ou quarentena.",
+      "onlineRequiredTitle": "Verificação online necessária",
+      "onlineRequiredBody": "Seu trabalho salvo está seguro neste dispositivo. Abri-lo exige uma verificação com o servidor. Verifique sua conexão e tente novamente.",
       "biometricInvalidatedTitle": "O desbloqueio biométrico precisa de atenção",
       "biometricInvalidatedBody": "O trabalho offline continua protegido. Entre novamente com a senha para restaurar o acesso ou configurar a biometria outra vez.",
       "biometricRetryTitle": "O desbloqueio biométrico não foi concluído",
@@ -280,6 +289,8 @@
       "protected": "A evidência foi criptografada e salva neste dispositivo.",
       "remove": "Remover",
       "removeNamed": "Remover {{name}}",
+      "removeConfirmTitle": "Excluir esta evidência?",
+      "removeConfirm": "Excluir",
       "limitReached": "O limite de evidências foi atingido. O item adicional foi descartado com segurança.",
       "updateFailed": "Não foi possível atualizar a lista de evidências. Tente novamente.",
       "signatureTitle": "Capturar assinatura",
@@ -305,7 +316,9 @@
       "pause": "Pausar",
       "resume": "Retomar",
       "review": "Revisar conclusão",
-      "submit": "Salvar neste dispositivo"
+      "submit": "Concluir e enviar",
+      "submitOffline": "Salvar neste dispositivo",
+      "backToWork": "Voltar ao meu trabalho"
     },
     "review": {
       "title": "Revisar e enviar",
@@ -324,13 +337,17 @@
     },
     "meter": {
       "label": "Leitura do medidor",
+      "labelRequired": "Leitura do medidor (obrigatória)",
       "placeholder": "Digite um valor numérico",
       "previous": "Último valor registrado: {{value}}",
       "hours": "{{value}} h",
-      "delta": "Diferença desde o último valor: {{value}}"
+      "delta": "Diferença desde o último valor: {{value}}",
+      "groupedInput": "Não use separador de milhares, ex.: 1262,5",
+      "invalid": "Digite um número, ex.: 1262,5"
     },
     "time": {
-      "capture": "Registrar a hora atual"
+      "capture": "Registrar a hora atual",
+      "captureHelp": "O tempo em que você trabalhou ativamente (sem pausas) é adicionado como registro de tempo a este trabalho."
     },
     "comment": {
       "label": "Comentário do trabalho",
@@ -432,7 +449,7 @@
     "task": {
       "close": "Fechar",
       "closeHint": "Seu rascunho continua salvo neste dispositivo",
-      "stepsCount": "Etapas: {{count}}"
+      "stepsCount": "{{count}} etapas"
     }
   },
   "fixtures": {
@@ -444,6 +461,7 @@
       "title": "Entrar no Neryth",
       "description": "Use o espaço de trabalho e as credenciais da conta. O acesso do dispositivo é verificado antes do trabalho offline.",
       "workspace": "Espaço de trabalho",
+      "workspaceHelp": "Seu administrador fornece o código do espaço de trabalho",
       "identifier": "E-mail ou usuário",
       "password": "Senha",
       "working": "Entrando",
@@ -473,7 +491,8 @@
       "title": "É preciso renovar a autorização",
       "description": "O trabalho foi bloqueado por mudança no acesso do dispositivo, instalação ou autorização. Reconecte e entre novamente."
     },
-    "offlineCachedWork": "Offline — mostrando trabalho autorizado em cache no cofre deste dispositivo."
+    "offlineCachedWork": "Offline — mostrando trabalho autorizado em cache no cofre deste dispositivo.",
+    "checkConnection": "Verificar conexão"
   },
   "logoutRecovery": {
     "shellTitle": "Saída segura",
@@ -550,12 +569,15 @@
       "titlePlaceholder": "O que precisa de atenção?",
       "descriptionLabel": "Descrição",
       "descriptionPlaceholder": "Descreva o problema e o local",
+      "titleRequired": "Título obrigatório",
+      "descriptionRequired": "Descrição obrigatória",
       "priorityLabel": "Prioridade",
       "create": "Criar solicitação",
       "creating": "Criando solicitação",
       "createFailed": "A solicitação não foi criada. Verifique a conexão e tente novamente.",
       "created": "Solicitação criada e recebida pelo servidor.",
-      "emptyTitle": "Nenhuma solicitação ainda"
+      "emptyTitle": "Nenhuma solicitação ainda",
+      "forAsset": "Para o ativo: {{asset}}"
     },
     "work": {
       "priorityValue": "Prioridade: {{priority}}",
@@ -568,6 +590,8 @@
       "reviewCommentPlaceholder": "Obrigatório ao solicitar uma correção",
       "approve": "Aprovar conclusão em campo",
       "requestCorrection": "Solicitar correção",
+      "approved": "Aprovada",
+      "correctionRequested": "Correção solicitada",
       "approvalUnavailable": "Os comandos de aprovação e correção não estão disponíveis nesta versão móvel. Use o espaço de trabalho web; nenhuma alteração foi enviada.",
       "commandFailed": "O comando da ordem de serviço não foi aplicado. Atualize antes de tentar novamente.",
       "operationsTitle": "Operações em campo",
@@ -595,6 +619,8 @@
       "correctionNoteRequired": "Escreva uma nota para solicitar uma correção",
       "reviewOnlineRequired": "É necessária uma conexão para revisar",
       "checklistSummary": "Verificações: {{done}}/{{total}}",
+      "checkDone": "Concluído",
+      "checkOpen": "Pendente",
       "commentsValue": "Comentários: {{count}}",
       "facilityEmptyTitle": "Nenhuma ordem de serviço",
       "reviewReceived": "Sua decisão foi recebida pelo servidor."
@@ -620,7 +646,8 @@
       "meterValue": "Medidor: {{value}}",
       "notAvailable": "Indisponível",
       "emptyTitle": "Nenhum ativo encontrado",
-      "criticalityValue": "Criticidade: {{value}}"
+      "criticalityValue": "Criticidade: {{value}}",
+      "createRequest": "Criar uma solicitação para este ativo"
     },
     "inbox": {
       "updatedAt": "Atualizado em {{time}}",
@@ -635,10 +662,13 @@
       "allowedActions": "Ações de recuperação disponíveis: {{actions}}",
       "actionNeeded": "Ação necessária",
       "recent": "Atualizado recentemente",
-      "emptyTitle": "Nenhuma notificação ainda"
+      "emptyTitle": "Nenhuma notificação ainda",
+      "pushOff": "As notificações estão desativadas. Não perca novos trabalhos.",
+      "pushTurnOn": "Ativar",
+      "pushOpenSettings": "Abrir Ajustes"
     },
     "more": {
-      "noPendingDescription": "Nenhuma operação ativa do dispositivo precisa de atenção.",
+      "noPendingDescription": "Nada precisa de atenção",
       "syncNow": "Sincronizar agora",
       "facilityTitle": "Instalação ativa",
       "facilityDescription": "Alterar a instalação recarrega os recursos, o trabalho e o escopo de autorização.",
@@ -648,13 +678,14 @@
       "accessibilityTitle": "Acessibilidade",
       "accessibilityDescription": "O dimensionamento de texto do sistema, leitores de tela, controle por acionador, redução de movimento e alto contraste são respeitados.",
       "deviceRecoveryTitle": "Limites da recuperação offline",
-      "deviceRecoveryDescription": "O trabalho guardado após a última sincronização bem-sucedida existe apenas neste dispositivo. Se o dispositivo for perdido ou ficar inutilizável enquanto estiver totalmente offline, esse trabalho não sincronizado não poderá ser recuperado.",
+      "deviceRecoveryDescription": "O trabalho não sincronizado fica apenas neste dispositivo",
       "manageDevices": "Gerir dispositivos confiáveis",
       "lowStorageTitle": "Pouco espaço no dispositivo",
       "lowStorageDescription": "Liberte espaço antes de captar ou sincronizar mais evidências. O trabalho local existente permanece neste dispositivo; não elimine os dados da aplicação.",
       "actionFailed": "Não foi possível concluir a ação. Nenhum dado local foi removido sem aviso.",
       "deliveryTitle": "Notificações e tempo real",
       "securityRowSubtitle": "Biometria, notificações e atualizações ao vivo",
+      "securityRowTitle": "Segurança e notificações",
       "deliveryDescription": "Push: {{push}} · Tempo real: {{realtime}}",
       "enablePush": "Ativar notificações operacionais",
       "pushEnabled": "Notificações operacionais ativadas",
@@ -679,11 +710,12 @@
         "enable": "Ativar desbloqueio biométrico",
         "disable": "Desativar desbloqueio biométrico",
         "reEnable": "Configurar biometria novamente",
-        "actionFailed": "Não foi possível alterar as configurações biométricas. Seus dados locais continuam protegidos."
+        "actionFailed": "Não foi possível alterar as configurações biométricas. Seus dados locais continuam protegidos.",
+        "unavailableReason": "Face ID ou Touch ID não estão configurados neste dispositivo"
       },
       "sections": {
         "sync": "Sincronização",
-        "facility": "Embarcação / instalação",
+        "facility": "Instalação",
         "appearance": "Aparência e idioma",
         "security": "Segurança e dispositivos",
         "privacy": "Privacidade e exclusão da conta"

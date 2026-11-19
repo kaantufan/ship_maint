@@ -14,6 +14,7 @@ import {
   prepareConflictCorrectionDraft,
   type CachedAssignedWork,
   type WorkExecutionDraft,
+  validateCompletionDraft,
 } from '@/features/work-execution';
 import { isAvailableAttachmentReceipt, parseAttachmentCompletionReceipt } from '@/evidence/upload';
 import { TrustedClock } from '@/sync/trustedClock';
@@ -548,6 +549,15 @@ describe('P0 work execution adapter', () => {
     expect(queued.batchId).toBeNull();
     const restored = await restoreWorkDraft({ database, ...ids });
     expect(restored).toMatchObject({ status: 'PENDING_EVIDENCE', meter: { value: '901.5' } });
+  });
+
+  it('still queues and seals a legacy "12.125" meter value: the locale-aware grouped check is input-time only', async () => {
+    const database = new WorkDatabase();
+    const draft = completeDraft();
+    const legacy = { ...draft, meter: { ...draft.meter!, value: '12.125' } };
+    await expect(queueWorkDraftOffline(database, legacy, new Date('2026-08-05T00:02:00.000Z'))).resolves.toMatchObject({ status: 'PENDING_EVIDENCE' });
+    expect(() => validateCompletionDraft(legacy)).not.toThrow();
+    expect(() => validateCompletionDraft({ ...legacy, meter: { ...draft.meter!, value: '1.2345' } })).toThrow('MEASUREMENT_INVALID');
   });
 
   it('does not infer ACCEPTED or APPLIED from connectivity and keeps those receipts distinct', async () => {

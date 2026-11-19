@@ -58,6 +58,18 @@ test('summary tiles count only the assigned work whose due dates say so, and fil
   expect(view.getAllByTestId(/^assigned-work-item-/)).toHaveLength(4);
 });
 
+test('a tile that filters looks like it does (funnel, then a clearing cross); a tile with nothing behind it stays plain', () => {
+  const today = item(1, new Date(2026, 10, 14, 18, 0, 0));
+  const view = render(<AssignedWorkList onSelect={jest.fn()} selectedWorkLocalId={null} workItems={[today]} />);
+
+  const icons = (testID: string) => view.getByTestId(testID).findAllByProps({ name: 'funnel-outline' }).length
+    + view.getByTestId(testID).findAllByProps({ name: 'close-circle' }).length;
+  expect(view.getByTestId('work-summary-today').findAllByProps({ name: 'funnel-outline' }).length).toBeGreaterThan(0);
+  expect(icons('work-summary-overdue')).toBe(0);
+  fireEvent.press(view.getByTestId('work-summary-today'));
+  expect(view.getByTestId('work-summary-today').findAllByProps({ name: 'close-circle' }).length).toBeGreaterThan(0);
+});
+
 test('rows are sorted by due date: overdue first, undated last, ties keep the incoming order', () => {
   const undatedA = item(1);
   const later = item(2, new Date(2026, 10, 16, 9, 0, 0));
@@ -84,7 +96,7 @@ test('overdue rows use the critical tile and chip; a row with draft progress sho
   const work = item(2, new Date(2026, 10, 16, 9, 0, 0));
   const view = render(<AssignedWorkList onSelect={jest.fn()} selectedDraft={answered} selectedWorkLocalId={work.localId} workItems={[overdue, work]} />);
 
-  expect(within(view.getByTestId(`assigned-work-item-${overdue.workOrderId}`)).getByText(/^Overdue since /)).toBeOnTheScreen();
+  expect(within(view.getByTestId(`assigned-work-item-${overdue.workOrderId}`)).getByText('1 day overdue')).toBeOnTheScreen();
   const progressRow = within(view.getByTestId(`assigned-work-item-${work.workOrderId}`));
   expect(progressRow.getByText('1 / 2')).toBeOnTheScreen();
   expect(progressRow.queryByText(/^Due /)).toBeNull();

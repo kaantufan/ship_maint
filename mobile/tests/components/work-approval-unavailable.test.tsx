@@ -47,6 +47,9 @@ const baseContext: MobileFieldContext = {
   },
 };
 let mockContext = baseContext;
+let mockWorkStatus = 'COMPLETED';
+let mockChecklist: unknown[] = [];
+let mockComments: unknown[] = [];
 
 const mockApi = {
   listRequests: jest.fn(async () => ({ requests: [] })),
@@ -67,7 +70,7 @@ const mockApi = {
       description: null,
       type: 'PREVENTIVE',
       priority: 'MEDIUM',
-      status: 'COMPLETED',
+      status: mockWorkStatus,
       version: 7,
       dueDate: null,
       updatedAt: '2026-08-12T09:00:00.000Z',
@@ -76,8 +79,8 @@ const mockApi = {
       waitingSince: null,
       facility: { id: mockFacilityId, name: 'Vessel A' },
       asset: null,
-      checklistItems: [],
-      comments: [],
+      checklistItems: mockChecklist,
+      comments: mockComments,
       approval: {
         recordId: '00000000-0000-4000-8000-000000000006',
         status: 'PENDING',
@@ -147,6 +150,9 @@ jest.mock('@/runtime/context', () => ({
 beforeEach(async () => {
   jest.clearAllMocks();
   mockContext = baseContext;
+  mockWorkStatus = 'COMPLETED';
+  mockChecklist = [];
+  mockComments = [];
   mockSnapshot = baseSnapshot;
   await i18n.changeLanguage('en');
 });
@@ -208,7 +214,7 @@ test('deduplicates same-tick approval taps with one stable idempotency wire and 
     replayed: false,
   });
   await waitFor(() => expect(view.getByTestId('work-review-receipt')).toBeOnTheScreen());
-  expect(view.getByTestId('work-review-receipt')).toHaveTextContent(/Approve field completion/);
+  expect(view.getByTestId('work-review-receipt')).toHaveTextContent(/Approved/);
   expect(view.getByTestId('work-review-receipt')).toHaveTextContent(/Recorded/);
   expect(view.queryByText(mockWorkOrderId)).toBeNull();
   expect(view.queryByText('00000000-0000-4000-8000-000000000006')).toBeNull();
@@ -373,10 +379,43 @@ describe('review mode', () => {
     expect(view.queryByTestId('pinned-footer')).toBeNull();
   });
 
-  test('puts defer at the end of the body as a quiet action, outside the pinned footer', async () => {
+  test('never offers defer to a reviewer, whatever the work status', async () => {
+    mockWorkStatus = 'IN_PROGRESS';
     const { view } = renderReview();
-    await waitFor(() => expect(view.getByTestId('work-defer')).toBeOnTheScreen());
-    expect(within(view.getByTestId('pinned-footer')).queryByTestId('work-defer')).toBeNull();
-    expect(background(view, 'work-defer')).toBe('transparent');
+    await waitFor(() => expect(view.getByTestId('work-approve')).toBeOnTheScreen());
+    expect(view.queryByTestId('work-defer')).toBeNull();
   });
+
+  test('lists every checklist item with its state and the comments already in the payload', async () => {
+    mockChecklist = [
+      { id: '00000000-0000-4000-8000-0000000000a2', description: 'Area left operational', isCompleted: false, sortOrder: 1 },
+      { id: '00000000-0000-4000-8000-0000000000a1', description: 'Isolation confirmed', isCompleted: true, sortOrder: 0 },
+    ];
+    mockComments = [
+      { id: '00000000-0000-4000-8000-0000000000b1', content: 'Seal was worn', authorName: 'Tech', createdAt: '2026-08-12T09:00:00.000Z' },
+      { id: '00000000-0000-4000-8000-0000000000b2', content: 'No author or time', authorName: null, createdAt: null },
+    ];
+    const { view } = renderReview();
+    await waitFor(() => expect(view.getByTestId('work-approve')).toBeOnTheScreen());
+    expect(view.getByTestId('work-review-checks')).toHaveTextContent(/Checks:\D*1\/2/);
+    const done = view.getByTestId('work-review-check-00000000-0000-4000-8000-0000000000a1');
+    expect(done).toHaveTextContent(/Isolation confirmed/);
+    expect(done).toHaveTextContent(/Done/);
+    expect(view.getByTestId('work-review-check-00000000-0000-4000-8000-0000000000a2')).toHaveTextContent(/Not done/);
+    expect(view.getByTestId('work-review-comments')).toHaveTextContent(/Comments:\D*2/);
+    expect(view.getByTestId('work-review-comment-00000000-0000-4000-8000-0000000000b1')).toHaveTextContent(/Seal was worn.*Tech/);
+    expect(view.getByTestId('work-review-comment-00000000-0000-4000-8000-0000000000b2')).toHaveTextContent(/No author or time/);
+  });
+});
+
+describe('defer in work mode', () => {
+  test.each([['OPEN', true], ['IN_PROGRESS', true], ['COMPLETED', false], ['ON_HOLD', false], ['CANCELLED', false]])(
+    'status %s shows defer: %s', async (status, shown) => {
+      mockWorkStatus = status;
+      const { view } = renderWorkBoard();
+      await waitFor(() => expect(view.getByTestId('work-detail-card')).toBeOnTheScreen());
+      if (shown) expect(view.getByTestId('work-defer')).toBeOnTheScreen();
+      else expect(view.queryByTestId('work-defer')).toBeNull();
+    },
+  );
 });

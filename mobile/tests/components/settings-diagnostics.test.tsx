@@ -24,6 +24,7 @@ test('diagnostic throws cannot alter locale/theme persistence failures or checke
   const priorTheme = useUIStore.getState().themePreference;
   const view = render(<AccountSettingsCard />);
 
+  fireEvent.press(view.getByTestId('settings-language-row'));
   await act(async () => { fireEvent.press(view.getByTestId('settings-locale-en')); });
   await waitFor(() => expect(view.getByTestId('account-settings-error')).toBeTruthy());
   expect(i18n.language).toBe('ar');

@@ -88,6 +88,16 @@ name: P1 accessibility RTL and responsive layout
     centerElement: false
 - scrollUntilVisible:
     element:
+      id: settings-language-row
+    direction: DOWN
+    timeout: 30000
+    visibilityPercentage: 100
+    centerElement: true
+- tapOn:
+    id: settings-language-row
+    enabled: true
+- scrollUntilVisible:
+    element:
       id: settings-locale-en
     direction: DOWN
     timeout: 30000

@@ -5,7 +5,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
 import { useAppTheme } from '@/design/theme';
 import type { CachedAssignedWork, WorkExecutionDraft, WorkExecutionReceiptState } from '@/features/work-execution';
-import { formatLocalizedDateTime, INVALID_LOCALIZED_VALUE } from '@/presentation/localizedFormatters';
+import { formatLocalizedDateTime, formatOverdueDays, INVALID_LOCALIZED_VALUE } from '@/presentation/localizedFormatters';
 import { EnterTransition, MotionPressable } from './motion';
 import { RecordStatus } from './RecordStatus';
 import { StatusLabel } from './StatusLabel';
@@ -203,7 +203,8 @@ export function AssignedWorkList({
               tone: work.priority === 'CRITICAL' ? 'critical' as const : work.priority === 'HIGH' ? 'warning' as const : 'neutral' as const,
             }] : []),
             ...(!progress && dueText !== INVALID_LOCALIZED_VALUE ? [{
-              label: t(overdue ? 'assignedWorkList.overdue' : 'assignedWorkList.due', { date: dueText }),
+              label: (overdue ? formatOverdueDays(t, work.dueDate, renderedAt) : null)
+                ?? t(overdue ? 'assignedWorkList.overdue' : 'assignedWorkList.due', { date: dueText }),
               tone: overdue ? 'critical' as const : 'neutral' as const,
               icon: 'calendar-outline' as const,
             }] : []),

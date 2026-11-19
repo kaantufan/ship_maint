@@ -11,6 +11,7 @@ export default function AccountLayout() {
       <Stack.Screen name="security" options={{ title: t('screens.securityTitle') }} />
       <Stack.Screen name="privacy" options={{ title: t('screens.privacyTitle') }} />
       <Stack.Screen name="assistant" options={{ title: t('screens.assistantTitle') }} />
+      <Stack.Screen name="devices" options={{ title: t('screens.devicesTitle') }} />
     </Stack>
   );
 }

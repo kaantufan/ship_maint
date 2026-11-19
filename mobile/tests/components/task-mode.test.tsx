@@ -35,6 +35,7 @@ let mockRunnerMounts = 0;
 let mockRunnerProps: { onEvidenceBusyChange?(busy: boolean): void; closeControl?: unknown } = {};
 
 const mockRuntime = {
+  availableFacilities: () => [],
   selectWork: jest.fn(async () => undefined),
   cameraCaptureOverride: undefined,
   field: {

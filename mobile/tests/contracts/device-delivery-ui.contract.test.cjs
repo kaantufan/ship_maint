@@ -6,18 +6,20 @@ const test = require('node:test');
 const mobileRoot = path.resolve(__dirname, '../..');
 const read = (relativePath) => fs.readFileSync(path.join(mobileRoot, relativePath), 'utf8');
 
-test('device recovery is a hidden route and leaves the five route IDs unchanged', () => {
+test('device recovery is a native-header screen in the account stack and leaves the five route IDs unchanged', () => {
   const layout = read('src/app/(tabs)/_layout.tsx');
   const routes = JSON.parse(read('src/navigation/routes.json'));
   assert.deepEqual(routes.tabs.map(({ id }) => id), ['my-work', 'work', 'assets', 'inbox', 'more']);
-  assert.match(layout, /<Tabs\.Screen\s+name="devices"[\s\S]*href:\s*null/);
-  assert.match(read('src/components/MorePanel.tsx'), /router\.push\('\/\(tabs\)\/devices'\)/);
+  assert.doesNotMatch(layout, /<Tabs\.Screen\s+name="devices"/);
+  assert.match(read('src/app/(tabs)/more/_layout.tsx'), /<Stack\.Screen name="devices"/);
+  assert.match(read('src/app/(tabs)/more/devices.tsx'), /presentation="stack"[\s\S]*<DeviceRecoveryPanel \/>/);
+  assert.match(read('src/components/MorePanel.tsx'), /router\.push\('\/\(tabs\)\/more\/devices'\)/);
   assert.match(layout, /<SecureUnlockGate[\s\S]*snapshot\.phase === 'ACCESS_DISABLED'[\s\S]*<DeviceRecoveryPanel\s*\/>/);
   assert.match(layout, /deviceRoute[\s\S]*<DeviceRecoveryPanel\s*\/>[\s\S]*<FacilitySelectionGate>/);
   assert.match(read('src/components/DeviceRecoveryPanel.tsx'), /testID="device-recovery-sign-out"/);
   assert.match(layout, /<DeviceRecoveryPanel onBack=\{\(\) => router\.back\(\)\}/);
   assert.match(layout, /testID="facility-manage-devices"/);
-  assert.match(layout, /router\.push\('\/\(tabs\)\/devices'\)/);
+  assert.match(layout, /router\.push\('\/\(tabs\)\/more\/devices'\)/);
   assert.match(layout, /facilitySelection\.status === 'UNAVAILABLE'/);
   assert.doesNotMatch(layout, /if \(snapshot\.phase === 'ACCESS_DISABLED'\)/);
 });

@@ -23,7 +23,11 @@ const RequestFormSchema = z.object({
 });
 type RequestForm = z.infer<typeof RequestFormSchema>;
 
-export function RequestComposer() {
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// assetId/assetName arrive from the asset screen's "create a request for this asset"; the id is re-validated by the server.
+export function RequestComposer({ assetId: requestedAssetId = null, assetName = null }: { assetId?: string | null; assetName?: string | null } = {}) {
+  const assetId = requestedAssetId !== null && UUID.test(requestedAssetId) ? requestedAssetId : null;
   const { t } = useTranslation();
   const { palette, tokens, elevation } = useAppTheme();
   const { runtime, snapshot } = useMobileRuntime();
@@ -35,7 +39,7 @@ export function RequestComposer() {
   });
   const mutation = useMutation({
     mutationFn: (value: RequestForm) => {
-      const fingerprint = JSON.stringify([value.title.trim(), value.description.trim(), value.priority]);
+      const fingerprint = JSON.stringify([value.title.trim(), value.description.trim(), value.priority, assetId]);
       if (requestIdentity.current?.fingerprint !== fingerprint) {
         requestIdentity.current = { fingerprint, requestId: Crypto.randomUUID() };
       }
@@ -44,7 +48,7 @@ export function RequestComposer() {
         title: value.title,
         description: value.description,
         priority: value.priority,
-        assetId: null,
+        assetId,
       });
     },
     onSuccess: async () => {
@@ -70,13 +74,14 @@ export function RequestComposer() {
 
   return (
     <View style={[styles.card, elevation.card, { borderRadius: tokens.radius.card }]} testID="request-composer">
-      <Text accessibilityRole="header" style={[styles.title, tokens.typography.headline, { color: palette.text }]}>{t('field.requests.createTitle')}</Text>
+      {assetId && assetName ? <Text style={[styles.body, { color: palette.mutedText }]} testID="request-asset">{t('field.requests.forAsset', { asset: assetName })}</Text> : null}
       {!snapshot.online ? <Text accessibilityRole="alert" style={[styles.body, { color: palette.warning }]}>{t('field.requests.onlineRequired')}</Text> : null}
       <Controller control={form.control} name="title" render={({ field, fieldState }) => (
         <View style={styles.field}>
           <Text style={[styles.label, { color: palette.text }]}>{t('field.requests.titleLabel')}</Text>
           <TextInput
             accessibilityLabel={t('field.requests.titleLabel')}
+            maxLength={160}
             onBlur={field.onBlur}
             onChangeText={field.onChange}
             placeholder={t('field.requests.titlePlaceholder')}
@@ -85,6 +90,7 @@ export function RequestComposer() {
             testID="request-title"
             value={field.value}
           />
+          {fieldState.error ? <Text accessibilityRole="alert" style={[styles.body, { color: palette.critical }]} testID="request-title-error">{t('field.requests.titleRequired')}</Text> : null}
         </View>
       )} />
       <Controller control={form.control} name="description" render={({ field, fieldState }) => (
@@ -92,6 +98,7 @@ export function RequestComposer() {
           <Text style={[styles.label, { color: palette.text }]}>{t('field.requests.descriptionLabel')}</Text>
           <TextInput
             accessibilityLabel={t('field.requests.descriptionLabel')}
+            maxLength={5_000}
             multiline
             onBlur={field.onBlur}
             onChangeText={field.onChange}
@@ -101,6 +108,7 @@ export function RequestComposer() {
             testID="request-description"
             value={field.value}
           />
+          {fieldState.error ? <Text accessibilityRole="alert" style={[styles.body, { color: palette.critical }]} testID="request-description-error">{t('field.requests.descriptionRequired')}</Text> : null}
         </View>
       )} />
       <Text style={[styles.label, { color: palette.text }]}>{t('field.requests.priorityLabel')}</Text>
@@ -130,7 +138,7 @@ export function RequestComposer() {
         testID="request-submit"
         variant="primary"
       />
-      {mutation.isError ? <Text accessibilityRole="alert" style={[styles.body, { color: palette.critical }]}>{t('states.needsAction.label')}</Text> : null}
+      {mutation.isError ? <Text accessibilityRole="alert" style={[styles.body, { color: palette.critical }]}>{t('field.requests.createFailed')}</Text> : null}
       {mutation.isSuccess ? <SuccessNotice message={t('field.requests.created')} testID="request-created" /> : null}
     </View>
   );
@@ -145,5 +153,4 @@ const styles = StyleSheet.create({
   multiline: { minHeight: 96, paddingTop: 12, textAlignVertical: 'top' },
   priorities: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   priority: { alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14 },
-  title: { fontWeight: '700', textAlign: 'auto', writingDirection: 'auto' },
 });

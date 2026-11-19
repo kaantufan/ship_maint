@@ -55,19 +55,19 @@
     "showDetails": "Hesap ve kayıt ayrıntıları",
     "hideDetails": "Ayrıntıları gizle",
     "details": "Ayrıntılar",
-    "syncedAt": "Eşitlendi {{time}}",
+    "syncedAt": "Son güncelleme {{time}}",
     "offlineWaiting": "Çevrimdışı · gönderilmeyi bekliyor",
     "openSyncCenter": "Eşitleme durumunu aç",
     "changeFacility": "Tesisi değiştir",
     "identityValue": "{{name}} · {{role}}"
   },
   "facilitySelection": {
-    "title": "Tesis seçin",
-    "description": "Çalıştığınız tesisi seçin. Neryth, operasyonel verileri açmadan önce güncel erişiminizi doğrular.",
+    "title": "Tesis seç",
+    "description": "Çalıştığın tesisi seç. Neryth, operasyonel verileri açmadan önce güncel erişimini doğrular.",
     "confirm": "Seçilen tesisi kullan",
     "confirming": "Tesis doğrulanıyor…",
-    "failed": "Hiçbir tesis verisi açılmadı. Güvenli biçimde yeniden deneyin.",
-    "unavailable": "Hesabınıza henüz etkin bir tesis atanmadı. Kurumunuzun yöneticisinden bir tesis tanımlayıp sizi bu tesise atamasını isteyin, ardından uygulamayı yeniden açın."
+    "failed": "Hiçbir tesis verisi açılmadı. Güvenli biçimde yeniden dene.",
+    "unavailable": "Hesabına henüz etkin bir tesis atanmadı. Kurumunun yöneticisinden bir tesis tanımlayıp seni bu tesise atamasını iste, ardından uygulamayı yeniden aç."
   },
   "screens": {
     "myWorkTitle": "İşlerim",
@@ -214,6 +214,13 @@
     "backToList": "Atanan işleri göster",
     "due": "Termin: {{date}}",
     "overdue": "Gecikti: {{date}}",
+    "overdueDays": "{{count}} gün gecikti",
+    "overdueDays_zero": "{{count}} gün gecikti",
+    "overdueDays_one": "{{count}} gün gecikti",
+    "overdueDays_two": "{{count}} gün gecikti",
+    "overdueDays_few": "{{count}} gün gecikti",
+    "overdueDays_many": "{{count}} gün gecikti",
+    "overdueDays_other": "{{count}} gün gecikti",
     "progress": "{{done}} / {{total}}",
     "summary": {
       "today": "Bugün",
@@ -231,8 +238,10 @@
       "unlocking": "Kilit açılıyor",
       "revokedTitle": "Cihaz erişimi iptal edildi",
       "revokedBody": "Bağlanıp yeniden giriş yap. Yerel veriler sessizce silinmez.",
-      "keyUnavailableTitle": "Kanıt anahtarı kullanılamıyor",
+      "keyUnavailableTitle": "Kayıtlı işler açılamıyor",
       "keyUnavailableBody": "Bu cihazda kayıtlı işler şu anda açılamıyor. Tekrar dene. Sorun sürerse Neryth’i kapatıp yeniden aç veya yöneticinle iletişime geç.",
+      "onlineRequiredTitle": "Çevrimiçi doğrulama gerekiyor",
+      "onlineRequiredBody": "Kayıtlı işlerin bu cihazda güvende. Açmak için sunucuyla bir kez doğrulama gerekiyor. Bağlantını kontrol edip yeniden dene.",
       "biometricInvalidatedTitle": "Biyometrik kilidin doğrulanması gerekiyor",
       "biometricInvalidatedBody": "Çevrimdışı çalışmaların hâlâ koruma altında. Erişimi geri yüklemek veya biyometriyi yeniden kurmak için parolanla tekrar giriş yap.",
       "biometricRetryTitle": "Biyometrik kilit açılamadı",
@@ -263,7 +272,7 @@
       "add": "Fotoğraf kanıtı ekle",
       "protected": "Fotoğraf şifrelendi ve bu cihaza kaydedildi.",
       "failedTitle": "Fotoğraf eklenemedi",
-      "failedBody": "Yeniden fotoğraf çekip deneyin."
+      "failedBody": "Yeniden fotoğraf çekip dene."
     },
     "evidence": {
       "title": "Kanıtlar",
@@ -280,6 +289,8 @@
       "protected": "Kanıt şifrelendi ve bu cihaza kaydedildi.",
       "remove": "Kaldır",
       "removeNamed": "{{name}} kanıtını kaldır",
+      "removeConfirmTitle": "Kanıt silinsin mi?",
+      "removeConfirm": "Sil",
       "limitReached": "Kanıt sınırına ulaşıldı. Fazladan öğe güvenle temizlendi.",
       "updateFailed": "Kanıt listesi güncellenemedi. Tekrar dene.",
       "signatureTitle": "İmza al",
@@ -305,7 +316,9 @@
       "pause": "Duraklat",
       "resume": "Sürdür",
       "review": "Tamamlamayı incele",
-      "submit": "Bu cihaza kaydet"
+      "submit": "Tamamla ve gönder",
+      "submitOffline": "Bu cihaza kaydet",
+      "backToWork": "İşlerime dön"
     },
     "review": {
       "title": "İncele ve gönder",
@@ -324,13 +337,17 @@
     },
     "meter": {
       "label": "Sayaç değeri",
+      "labelRequired": "Sayaç değeri (zorunlu)",
       "placeholder": "Sayısal değer gir",
       "previous": "Son kayıtlı değer: {{value}}",
       "hours": "{{value}} sa",
-      "delta": "Son kayıttan fark: {{value}}"
+      "delta": "Son kayıttan fark: {{value}}",
+      "groupedInput": "Binlik ayracı kullanma, örn. 1262,5",
+      "invalid": "Sayı gir, örn. 1262,5"
     },
     "time": {
-      "capture": "Çalışma süremi bu işe ekle"
+      "capture": "Çalışma süremi bu işe ekle",
+      "captureHelp": "Aktif çalıştığın süre (duraklatmalar hariç) bu işe zaman kaydı olarak eklenir."
     },
     "comment": {
       "label": "İsteğe bağlı saha yorumu",
@@ -381,7 +398,7 @@
         "description": "Aktarım sürüyor. Bu, değişikliğin uygulandığı anlamına gelmez."
       },
       "ACCEPTED": {
-        "label": "Gönderildi, işleniyor",
+        "label": "Sunucuya ulaştı",
         "description": "Sunucu işini aldı ve işliyor."
       },
       "APPLIED": {
@@ -432,7 +449,7 @@
     "task": {
       "close": "Kapat",
       "closeHint": "Taslak bu cihazda kayıtlı kalır",
-      "stepsCount": "Adım: {{count}}"
+      "stepsCount": "{{count}} adım"
     }
   },
   "fixtures": {
@@ -444,6 +461,7 @@
       "title": "Neryth’e giriş yap",
       "description": "Çalışma alanı ve hesap bilgilerini kullan. Çevrimdışı çalışma açılmadan önce cihaz erişimi doğrulanır.",
       "workspace": "Çalışma alanı",
+      "workspaceHelp": "Çalışma alanı kodunu yöneticin verir",
       "identifier": "E-posta veya kullanıcı adı",
       "password": "Parola",
       "working": "Giriş yapılıyor",
@@ -455,10 +473,10 @@
         "workspaceFormat": "Çalışma alanı adında boşluk olmaz.",
         "identifierFormat": "Tam bir e-posta adresi veya @ içermeyen bir kullanıcı adı gir."
       },
-      "showPassword": "Şifreyi göster",
-      "hidePassword": "Şifreyi gizle",
+      "showPassword": "Parolayı göster",
+      "hidePassword": "Parolayı gizle",
       "connectionFailed": "Bağlantı kurulamadı. İnternet bağlantını kontrol edip yeniden dene.",
-      "rateLimited": "Çok fazla deneme yapıldı. Birkaç dakika bekleyip tekrar deneyin.",
+      "rateLimited": "Çok fazla deneme yapıldı. Birkaç dakika bekleyip tekrar dene.",
       "tagline": "Bakım işlerin elinin altında, çevrimdışıyken bile.",
       "forgotPassword": "Parolanı unuttun mu?",
       "organisationAccount": "Hesabını kurumun sağlar.",
@@ -473,7 +491,8 @@
       "title": "Devam etmek için yeniden oturum aç",
       "description": "Cihaz, tesis veya yetki erişimi değiştiği için işler kilitlendi. Bağlanıp yeniden giriş yap."
     },
-    "offlineCachedWork": "Çevrimdışı — bu cihaz kasasında önbelleğe alınmış yetkili işler gösteriliyor."
+    "offlineCachedWork": "Çevrimdışı — bu cihaz kasasında önbelleğe alınmış yetkili işler gösteriliyor.",
+    "checkConnection": "Bağlantıyı kontrol et"
   },
   "logoutRecovery": {
     "shellTitle": "Güvenli çıkış yapılıyor",
@@ -550,12 +569,15 @@
       "titlePlaceholder": "Neyle ilgilenilmesi gerekiyor?",
       "descriptionLabel": "Açıklama",
       "descriptionPlaceholder": "Sorunu ve konumunu açıkla",
+      "titleRequired": "Başlık gerekli",
+      "descriptionRequired": "Açıklama gerekli",
       "priorityLabel": "Öncelik",
       "create": "Talep oluştur",
       "creating": "Talep oluşturuluyor",
       "createFailed": "Talep oluşturulmadı. Bağlantıyı kontrol edip yeniden dene.",
       "created": "Talep oluşturuldu ve sunucu tarafından alındı.",
-      "emptyTitle": "Henüz talebin yok"
+      "emptyTitle": "Henüz talebin yok",
+      "forAsset": "Varlık: {{asset}}"
     },
     "work": {
       "priorityValue": "Öncelik: {{priority}}",
@@ -568,6 +590,8 @@
       "reviewCommentPlaceholder": "Düzeltme isterken zorunludur",
       "approve": "Saha tamamlamasını onayla",
       "requestCorrection": "Düzeltme iste",
+      "approved": "Onaylandı",
+      "correctionRequested": "Düzeltme istendi",
       "approvalUnavailable": "Onaylar şu anda uygulamada kullanılamıyor. Web çalışma alanını kullan. Hiçbir değişiklik yapılmadı.",
       "commandFailed": "İş emri komutu uygulanmadı. Yeniden denemeden önce görünümü yenile.",
       "operationsTitle": "Saha operasyonları",
@@ -595,9 +619,11 @@
       "correctionNoteRequired": "Düzeltme istemek için not yaz",
       "reviewOnlineRequired": "Onay için bağlantı gerekir",
       "checklistSummary": "Kontroller: {{done}}/{{total}}",
+      "checkDone": "Tamam",
+      "checkOpen": "Yapılmadı",
       "commentsValue": "Yorumlar: {{count}}",
       "facilityEmptyTitle": "İş emri yok",
-      "reviewReceived": "Kararınız sunucu tarafından alındı."
+      "reviewReceived": "Kararın sunucu tarafından alındı."
     },
     "approvals": {
       "pending": "İnceleme bekliyor",
@@ -614,13 +640,14 @@
       "qrInstructions": "Yetkili bir Neryth QR kodunu çerçevenin içine getir.",
       "authorizingQr": "QR kod kontrol ediliyor…",
       "qrRejected": "Bu QR kodu geçersiz veya etkin tesis için yetkili değil.",
-      "qrNotAsset": "Bu etiket bir tesise veya sisteme ait. Burada bir varlık etiketi okutun.",
+      "qrNotAsset": "Bu etiket bir tesise veya sisteme ait. Burada bir varlık etiketi okut.",
       "systemValue": "Sistem: {{system}}",
       "partNumberValue": "Parça numarası: {{number}}",
       "meterValue": "Sayaç: {{value}}",
       "notAvailable": "Mevcut değil",
       "emptyTitle": "Varlık bulunamadı",
-      "criticalityValue": "Kritiklik: {{value}}"
+      "criticalityValue": "Kritiklik: {{value}}",
+      "createRequest": "Bu varlık için talep oluştur"
     },
     "inbox": {
       "updatedAt": "{{time}} tarihinde güncellendi",
@@ -635,10 +662,13 @@
       "allowedActions": "Kullanılabilir kurtarma işlemleri: {{actions}}",
       "actionNeeded": "İşlem gerekli",
       "recent": "Son güncellenenler",
-      "emptyTitle": "Henüz bildirim yok"
+      "emptyTitle": "Henüz bildirim yok",
+      "pushOff": "Bildirimler kapalı. Yeni işleri kaçırma.",
+      "pushTurnOn": "Aç",
+      "pushOpenSettings": "Ayarlar'da aç"
     },
     "more": {
-      "noPendingDescription": "İşlem gerektiren etkin bir cihaz kaydı yok.",
+      "noPendingDescription": "Bekleyen işlem yok",
       "syncNow": "Şimdi eşitle",
       "facilityTitle": "Etkin tesis",
       "facilityDescription": "Tesis değiştirince işlerin ve yetkilerin yeniden yüklenir.",
@@ -648,13 +678,14 @@
       "accessibilityTitle": "Erişilebilirlik",
       "accessibilityDescription": "Sistem metin ölçeği, ekran okuyucular, anahtar denetimi, azaltılmış hareket ve yüksek kontrast desteklenir.",
       "deviceRecoveryTitle": "Çevrimdışı kurtarma sınırı",
-      "deviceRecoveryDescription": "Son başarılı eşitlemeden sonra kaydedilen işler yalnızca bu cihazda bulunur. Cihaz tamamen çevrimdışıyken kaybolur veya kullanılamaz hâle gelirse eşitlenmemiş işler kurtarılamaz.",
+      "deviceRecoveryDescription": "Eşitlenmemiş işler yalnızca bu cihazda",
       "manageDevices": "Güvenilir cihazları yönet",
       "lowStorageTitle": "Cihaz depolama alanı az",
       "lowStorageDescription": "Daha fazla kanıt çekmeden veya eşitlemeden önce cihazda yer aç. Mevcut yerel işler bu cihazda kalır; uygulama verilerini silme.",
       "actionFailed": "İşlem tamamlanamadı. Hiçbir yerel veri sessizce kaldırılmadı.",
       "deliveryTitle": "Bildirimler ve gerçek zamanlı bağlantı",
       "securityRowSubtitle": "Biyometri, bildirimler ve canlı güncellemeler",
+      "securityRowTitle": "Güvenlik ve bildirimler",
       "deliveryDescription": "Push: {{push}} · Gerçek zamanlı: {{realtime}}",
       "enablePush": "Operasyon bildirimlerini aç",
       "pushEnabled": "Operasyon bildirimleri açık",
@@ -664,7 +695,7 @@
       "openPrivacy": "Gizlilik politikasını aç",
       "openAccountDeletion": "Hesap silme nasıl işler",
       "requestDeletion": "Hesap silme talebi oluştur",
-      "deletionWarning": "Bu işlem hesap ve cihaz erişimini kapatır. Sözleşme gereği tutulması gereken bakım denetim kayıtları, kimlik bilgileriniz yerine ayrı bir tanımlayıcı kullanılarak saklanabilir.",
+      "deletionWarning": "Bu işlem hesap ve cihaz erişimini kapatır. Sözleşme gereği tutulması gereken bakım denetim kayıtları, kimlik bilgilerin yerine ayrı bir tanımlayıcı kullanılarak saklanabilir.",
       "currentPassword": "Mevcut parola",
       "deletionReason": "Neden (isteğe bağlı)",
       "confirmDeletion": "Silme talebini onayla",
@@ -679,11 +710,12 @@
         "enable": "Biyometrik kilidi etkinleştir",
         "disable": "Biyometrik kilidi devre dışı bırak",
         "reEnable": "Biyometriyi yeniden kur",
-        "actionFailed": "Biyometrik ayarlar değiştirilemedi. Yerel verilerin korunmaya devam ediyor."
+        "actionFailed": "Biyometrik ayarlar değiştirilemedi. Yerel verilerin korunmaya devam ediyor.",
+        "unavailableReason": "Bu cihazda Face ID / Touch ID kurulu değil"
       },
       "sections": {
         "sync": "Eşitleme",
-        "facility": "Gemi / tesis",
+        "facility": "Tesis",
         "appearance": "Görünüm ve dil",
         "security": "Güvenlik ve cihazlar",
         "privacy": "Gizlilik ve hesap silme"
@@ -758,21 +790,21 @@
   },
   "assistant": {
     "title": "Asistan",
-    "rowSubtitle": "Uygulama ve ekipman kılavuzları hakkında soru sorun",
-    "inputLabel": "Sorunuz",
-    "placeholder": "Bir soru sorun",
+    "rowSubtitle": "Uygulama ve ekipman kılavuzları hakkında soru sor",
+    "inputLabel": "Sorun",
+    "placeholder": "Bir soru sor",
     "send": "Gönder",
     "sending": "Gönderiliyor",
     "modeHelp": "Uygulama yardımı",
     "modeManual": "Kılavuzlar",
     "sources": "Kaynaklar",
-    "youSaid": "Sorunuz",
+    "youSaid": "Sorun",
     "assistantSaid": "Asistanın yanıtı",
     "errors": {
-      "offline": "Asistan için internet bağlantısı gerekir. Yeniden bağlanıp tekrar deneyin.",
+      "offline": "Asistan için internet bağlantısı gerekir. Yeniden bağlanıp tekrar dene.",
       "disabled": "Asistan şu anda kullanılamıyor.",
-      "quota": "Yapay zekâ kullanım sınırına ulaşıldı. Daha sonra tekrar deneyin veya yöneticinizle iletişime geçin.",
-      "failed": "Asistan yanıt veremedi. Tekrar deneyin."
+      "quota": "Yapay zekâ kullanım sınırına ulaşıldı. Daha sonra tekrar dene veya yöneticinle iletişime geç.",
+      "failed": "Asistan yanıt veremedi. Tekrar dene."
     }
   },
   "accountDetails": {
@@ -853,7 +885,7 @@
         "unavailableTitle": "Durum geçici olarak kullanılamıyor",
         "unavailableBody": "İstek durumu yüklenemedi. Yeniden dene; operasyonel veriler kullanılamaz durumda kalır.",
         "recoveryTitle": "Durum kurtarma gerekiyor",
-        "recoveryBody": "Bu, cihazda saklanan son doğrulanmış makbuzdur. Güncel kabul etmeden önce yeniden kimlik doğrulayın veya tekrar deneyin."
+        "recoveryBody": "Bu, cihazda saklanan son doğrulanmış makbuzdur. Güncel kabul etmeden önce yeniden kimlik doğrula veya tekrar dene."
       },
       "exit": "Sınırlı oturumdan çık"
     },

@@ -55,7 +55,7 @@
     "showDetails": "Konto- und Synchronisierungsdetails",
     "hideDetails": "Details ausblenden",
     "details": "Details",
-    "syncedAt": "Synchronisiert {{time}}",
+    "syncedAt": "Zuletzt aktualisiert {{time}}",
     "offlineWaiting": "Offline · wartet auf Versand",
     "openSyncCenter": "Synchronisierungsstatus öffnen",
     "changeFacility": "Standort wechseln",
@@ -214,6 +214,13 @@
     "backToList": "Zugewiesene Aufträge anzeigen",
     "due": "Fällig {{date}}",
     "overdue": "Überfällig seit {{date}}",
+    "overdueDays": "{{count}} Tage überfällig",
+    "overdueDays_zero": "{{count}} Tage überfällig",
+    "overdueDays_one": "{{count}} Tag überfällig",
+    "overdueDays_two": "{{count}} Tage überfällig",
+    "overdueDays_few": "{{count}} Tage überfällig",
+    "overdueDays_many": "{{count}} Tage überfällig",
+    "overdueDays_other": "{{count}} Tage überfällig",
     "progress": "{{done}} / {{total}}",
     "summary": {
       "today": "Heute",
@@ -231,8 +238,10 @@
       "unlocking": "Wird entsperrt",
       "revokedTitle": "Gerätezugriff widerrufen",
       "revokedBody": "Erneut verbinden und anmelden. Lokale Daten werden nicht still gelöscht.",
-      "keyUnavailableTitle": "Nachweisschlüssel nicht verfügbar",
+      "keyUnavailableTitle": "Gespeicherte Arbeiten lassen sich nicht öffnen",
       "keyUnavailableBody": "Geschützte Nachweise benötigen Wiederherstellung oder Quarantäne.",
+      "onlineRequiredTitle": "Online-Prüfung erforderlich",
+      "onlineRequiredBody": "Ihre gespeicherten Arbeiten sind auf diesem Gerät sicher. Zum Öffnen ist einmal eine Prüfung beim Server nötig. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.",
       "biometricInvalidatedTitle": "Biometrische Entsperrung erfordert Aufmerksamkeit",
       "biometricInvalidatedBody": "Ihre Offline-Arbeit bleibt geschützt. Melden Sie sich erneut mit Ihrem Passwort an, um den Zugriff wiederherzustellen oder Biometrie neu einzurichten.",
       "biometricRetryTitle": "Biometrische Entsperrung wurde nicht abgeschlossen",
@@ -280,6 +289,8 @@
       "protected": "Der Nachweis ist verschlüsselt auf diesem Gerät gespeichert.",
       "remove": "Entfernen",
       "removeNamed": "{{name}} entfernen",
+      "removeConfirmTitle": "Diesen Nachweis löschen?",
+      "removeConfirm": "Löschen",
       "limitReached": "Das Nachweislimit ist erreicht. Das zusätzliche Element wurde sicher verworfen.",
       "updateFailed": "Die Nachweisliste konnte nicht aktualisiert werden. Erneut versuchen.",
       "signatureTitle": "Unterschrift erfassen",
@@ -305,7 +316,9 @@
       "pause": "Pausieren",
       "resume": "Fortsetzen",
       "review": "Abschluss prüfen",
-      "submit": "Auf diesem Gerät speichern"
+      "submit": "Abschließen und senden",
+      "submitOffline": "Auf diesem Gerät speichern",
+      "backToWork": "Zurück zu meiner Arbeit"
     },
     "review": {
       "title": "Prüfen und senden",
@@ -324,13 +337,17 @@
     },
     "meter": {
       "label": "Zählerstand",
+      "labelRequired": "Zählerstand (erforderlich)",
       "placeholder": "Zahlenwert eingeben",
       "previous": "Zuletzt erfasster Wert: {{value}}",
       "hours": "{{value}} Std.",
-      "delta": "Änderung seit letztem Wert: {{value}}"
+      "delta": "Änderung seit letztem Wert: {{value}}",
+      "groupedInput": "Keine Tausendertrennzeichen verwenden, z. B. 1262,5",
+      "invalid": "Zahl eingeben, z. B. 1262,5"
     },
     "time": {
-      "capture": "Aktive Arbeitszeit im Zeitkonto erfassen"
+      "capture": "Aktive Arbeitszeit im Zeitkonto erfassen",
+      "captureHelp": "Deine aktive Arbeitszeit (ohne Pausen) wird als Zeiteintrag zu diesem Auftrag hinzugefügt."
     },
     "comment": {
       "label": "Optionaler Feldkommentar",
@@ -432,7 +449,7 @@
     "task": {
       "close": "Schließen",
       "closeHint": "Dein Entwurf bleibt auf diesem Gerät gespeichert",
-      "stepsCount": "Schritte: {{count}}"
+      "stepsCount": "{{count}} Schritte"
     }
   },
   "fixtures": {
@@ -444,6 +461,7 @@
       "title": "Bei Neryth anmelden",
       "description": "Arbeitsbereich und Kontodaten verwenden. Der Gerätezugriff wird vor Offline-Arbeiten geprüft.",
       "workspace": "Arbeitsbereich",
+      "workspaceHelp": "Den Arbeitsbereich-Code erhältst du von deinem Administrator",
       "identifier": "E-Mail oder Benutzername",
       "password": "Passwort",
       "working": "Anmeldung läuft",
@@ -473,7 +491,8 @@
       "title": "Berechtigung muss erneuert werden",
       "description": "Arbeit ist wegen geänderten Geräte-, Anlagen- oder Zugriffsrechten gesperrt. Erneut verbinden und anmelden."
     },
-    "offlineCachedWork": "Offline — autorisierte Arbeit aus dem Gerätesafe wird angezeigt."
+    "offlineCachedWork": "Offline — autorisierte Arbeit aus dem Gerätesafe wird angezeigt.",
+    "checkConnection": "Verbindung prüfen"
   },
   "logoutRecovery": {
     "shellTitle": "Sicher abmelden",
@@ -550,12 +569,15 @@
       "titlePlaceholder": "Was benötigt Aufmerksamkeit?",
       "descriptionLabel": "Beschreibung",
       "descriptionPlaceholder": "Problem und Ort beschreiben",
+      "titleRequired": "Titel erforderlich",
+      "descriptionRequired": "Beschreibung erforderlich",
       "priorityLabel": "Priorität",
       "create": "Anfrage erstellen",
       "creating": "Anfrage wird erstellt",
       "createFailed": "Anfrage wurde nicht erstellt. Verbindung prüfen und erneut versuchen.",
       "created": "Anfrage erstellt und vom Server empfangen.",
-      "emptyTitle": "Noch keine Anfragen"
+      "emptyTitle": "Noch keine Anfragen",
+      "forAsset": "Für Anlage: {{asset}}"
     },
     "work": {
       "priorityValue": "Priorität: {{priority}}",
@@ -568,6 +590,8 @@
       "reviewCommentPlaceholder": "Bei Korrekturanforderung erforderlich",
       "approve": "Feldabschluss genehmigen",
       "requestCorrection": "Korrektur anfordern",
+      "approved": "Genehmigt",
+      "correctionRequested": "Korrektur angefordert",
       "approvalUnavailable": "Genehmigungs- und Korrekturbefehle sind in dieser mobilen Version nicht verfügbar. Verwende den Web-Arbeitsbereich; es wurde keine Änderung gesendet.",
       "commandFailed": "Befehl wurde nicht angewendet. Vor erneutem Versuch aktualisieren.",
       "operationsTitle": "Feldbetrieb",
@@ -595,6 +619,8 @@
       "correctionNoteRequired": "Schreibe einen Kommentar, um eine Korrektur anzufordern",
       "reviewOnlineRequired": "Für die Prüfung ist eine Verbindung erforderlich",
       "checklistSummary": "Prüfpunkte: {{done}}/{{total}}",
+      "checkDone": "Erledigt",
+      "checkOpen": "Offen",
       "commentsValue": "Kommentare: {{count}}",
       "facilityEmptyTitle": "Keine Arbeitsaufträge",
       "reviewReceived": "Deine Entscheidung wurde vom Server empfangen."
@@ -620,7 +646,8 @@
       "meterValue": "Zähler: {{value}}",
       "notAvailable": "Nicht verfügbar",
       "emptyTitle": "Keine Anlagen gefunden",
-      "criticalityValue": "Kritikalität: {{value}}"
+      "criticalityValue": "Kritikalität: {{value}}",
+      "createRequest": "Anfrage für diese Anlage erstellen"
     },
     "inbox": {
       "updatedAt": "Aktualisiert {{time}}",
@@ -635,10 +662,13 @@
       "allowedActions": "Verfügbare Wiederherstellung: {{actions}}",
       "actionNeeded": "Handlungsbedarf",
       "recent": "Zuletzt aktualisiert",
-      "emptyTitle": "Noch keine Benachrichtigungen"
+      "emptyTitle": "Noch keine Benachrichtigungen",
+      "pushOff": "Benachrichtigungen sind aus. Neue Arbeit nicht verpassen.",
+      "pushTurnOn": "Aktivieren",
+      "pushOpenSettings": "Einstellungen öffnen"
     },
     "more": {
-      "noPendingDescription": "Kein aktiver Gerätevorgang benötigt Aufmerksamkeit.",
+      "noPendingDescription": "Nichts erfordert Aufmerksamkeit",
       "syncNow": "Jetzt synchronisieren",
       "facilityTitle": "Aktiver Standort",
       "facilityDescription": "Ein Wechsel lädt Fähigkeiten, Arbeit und Berechtigungsumfang neu.",
@@ -648,13 +678,14 @@
       "accessibilityTitle": "Barrierefreiheit",
       "accessibilityDescription": "Systemschriftgröße, Screenreader, Schaltersteuerung, reduzierte Bewegung und hoher Kontrast werden unterstützt.",
       "deviceRecoveryTitle": "Grenzen der Offline-Wiederherstellung",
-      "deviceRecoveryDescription": "Nach der letzten erfolgreichen Synchronisierung gespeicherte Arbeit befindet sich nur auf diesem Gerät. Geht das vollständig offline befindliche Gerät verloren oder wird unbrauchbar, kann diese nicht synchronisierte Arbeit nicht wiederhergestellt werden.",
+      "deviceRecoveryDescription": "Nicht synchronisierte Arbeit liegt nur auf diesem Gerät",
       "manageDevices": "Vertrauenswürdige Geräte verwalten",
       "lowStorageTitle": "Wenig Gerätespeicher",
       "lowStorageDescription": "Geben Sie Speicher frei, bevor Sie weitere Nachweise erfassen oder synchronisieren. Vorhandene lokale Arbeit bleibt auf diesem Gerät; löschen Sie keine App-Daten.",
       "actionFailed": "Die Aktion konnte nicht abgeschlossen werden. Lokale Daten wurden nicht unbemerkt entfernt.",
       "deliveryTitle": "Mitteilungen und Echtzeit",
       "securityRowSubtitle": "Biometrie, Benachrichtigungen und Live-Updates",
+      "securityRowTitle": "Sicherheit & Benachrichtigungen",
       "deliveryDescription": "Push: {{push}} · Echtzeit: {{realtime}}",
       "enablePush": "Betriebsmitteilungen aktivieren",
       "pushEnabled": "Betriebsmitteilungen aktiviert",
@@ -679,11 +710,12 @@
         "enable": "Biometrische Entsperrung aktivieren",
         "disable": "Biometrische Entsperrung deaktivieren",
         "reEnable": "Biometrie erneut einrichten",
-        "actionFailed": "Die biometrischen Einstellungen konnten nicht geändert werden. Ihre lokalen Daten bleiben geschützt."
+        "actionFailed": "Die biometrischen Einstellungen konnten nicht geändert werden. Ihre lokalen Daten bleiben geschützt.",
+        "unavailableReason": "Auf diesem Gerät sind weder Face ID noch Touch ID eingerichtet"
       },
       "sections": {
         "sync": "Synchronisierung",
-        "facility": "Schiff / Standort",
+        "facility": "Standort",
         "appearance": "Darstellung und Sprache",
         "security": "Sicherheit und Geräte",
         "privacy": "Datenschutz und Kontolöschung"
