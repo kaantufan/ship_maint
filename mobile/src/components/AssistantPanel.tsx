@@ -1,4 +1,5 @@
 import { useMutation } from '@tanstack/react-query';
+import * as Linking from 'expo-linking';
 import { useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Platform, StyleSheet, TextInput, View } from 'react-native';
 import { AppText as Text } from './AppText';
@@ -6,7 +7,9 @@ import { useTranslation } from 'react-i18next';
 
 import { useAppTheme } from '@/design/theme';
 import { normalizeLocale } from '@/i18n';
+import { legalDocumentUrl } from '@/presentation/externalUrl';
 import { useMobileRuntime } from '@/runtime/context';
+import { readAiConsent, writeAiConsent } from '@/store/aiConsent';
 import { Button } from './Button';
 import { MotionPressable } from './motion';
 
@@ -40,6 +43,14 @@ export function AssistantPanel() {
   const { t, i18n } = useTranslation();
   const { palette, tokens, elevation } = useAppTheme();
   const { runtime, snapshot } = useMobileRuntime();
+  // Consent is per signed-in person (App Store 5.1.2(i)): nothing reaches the AI provider before it is given.
+  const principal = snapshot.principal;
+  const identity = principal ? `${principal.companyId}:${principal.principalId}` : null;
+  const [grantedFor, setGrantedFor] = useState<string | null>(() => (principal && readAiConsent(principal) ? identity : null));
+  const [declined, setDeclined] = useState(false);
+  const [consentFailed, setConsentFailed] = useState(false);
+  const consented = identity !== null && grantedFor === identity;
+  const privacyUrl = legalDocumentUrl('privacy', i18n.language);
   const [mode, setMode] = useState<Mode>('MANUAL');
   const [text, setText] = useState('');
   const [entries, setEntries] = useState<Entry[]>([]);
@@ -72,12 +83,48 @@ export function AssistantPanel() {
     setConversationId(undefined);
     setEntries([]);
   };
+  const accept = () => {
+    if (principal && writeAiConsent(principal)) {
+      setConsentFailed(false);
+      setGrantedFor(identity);
+    } else setConsentFailed(true);
+  };
   const send = () => {
     const message = text.trim();
-    if (!message || inFlight.current) return;
+    if (!consented || !message || inFlight.current) return;
     inFlight.current = true;
     mutation.mutate(message);
   };
+
+  if (!consented) {
+    return (
+      <View style={[styles.card, elevation.card, { borderRadius: tokens.radius.card }]} testID="assistant-consent">
+        <Text accessibilityRole="header" style={[styles.title, tokens.typography.headline, { color: palette.text }]}>{t('assistant.consent.title')}</Text>
+        <Text style={[styles.body, { color: palette.text }]}>{t('assistant.consent.body')}</Text>
+        {declined ? (
+          <>
+            <Text style={[styles.body, { color: palette.mutedText }]} testID="assistant-consent-declined">{t('assistant.consent.declined')}</Text>
+            <Button label={t('assistant.consent.review')} onPress={() => setDeclined(false)} testID="assistant-consent-review" variant="secondary" />
+          </>
+        ) : (
+          <>
+            <Button label={t('assistant.consent.accept')} onPress={accept} testID="assistant-consent-accept" variant="primary" />
+            <Button label={t('assistant.consent.decline')} onPress={() => { setConsentFailed(false); setDeclined(true); }} testID="assistant-consent-decline" variant="secondary" />
+          </>
+        )}
+        {consentFailed ? <Text accessibilityRole="alert" style={[styles.body, { color: palette.critical }]} testID="assistant-consent-error">{t('field.more.actionFailed')}</Text> : null}
+        {privacyUrl ? (
+          <Button
+            label={t('assistant.consent.privacy')}
+            onPress={() => Linking.openURL(privacyUrl)}
+            onError={() => setConsentFailed(true)}
+            testID="assistant-consent-privacy"
+            variant="tertiary"
+          />
+        ) : null}
+      </View>
+    );
+  }
 
   return (
     <View style={[styles.card, elevation.card, { borderRadius: tokens.radius.card }]} testID="assistant-panel">
@@ -144,6 +191,7 @@ export function AssistantPanel() {
         testID="assistant-send"
         variant="primary"
       />
+      <Text style={[styles.caption, { color: palette.mutedText }]} testID="assistant-provider-notice">{t('assistant.providerNotice')}</Text>
       {snapshot.online ? null : <Text style={[styles.caption, { color: palette.mutedText }]} testID="assistant-offline-hint">{t('assistant.errors.offline')}</Text>}
     </View>
   );

@@ -800,6 +800,16 @@
     "sources": "Fontes",
     "youSaid": "Sua pergunta",
     "assistantSaid": "Resposta do assistente",
+    "consent": {
+      "title": "Antes de usar o assistente",
+      "body": "Sua pergunta e os trechos correspondentes dos manuais da sua empresa ou do guia de ajuda da Neryth são enviados à OpenAI, nossa provedora de IA, para gerar a resposta. Não inclua dados pessoais ou confidenciais que você não queira compartilhar.",
+      "accept": "Concordar e continuar",
+      "decline": "Agora não",
+      "declined": "O assistente permanece desativado até você concordar em compartilhar suas perguntas com a OpenAI.",
+      "review": "Mostrar o aviso novamente",
+      "privacy": "Política de privacidade"
+    },
+    "providerNotice": "As respostas são geradas pela OpenAI a partir da sua pergunta.",
     "errors": {
       "offline": "O assistente precisa de conexão com a internet. Reconecte-se e tente novamente.",
       "disabled": "O assistente não está disponível no momento.",

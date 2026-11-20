@@ -800,6 +800,16 @@
     "sources": "来源",
     "youSaid": "你的问题",
     "assistantSaid": "助手的回答",
+    "consent": {
+      "title": "使用助手之前",
+      "body": "您的问题以及来自贵公司手册或 Neryth 帮助指南的匹配内容，将发送给我们的 AI 提供商 OpenAI 以生成答案。请勿包含您不想分享的个人或机密信息。",
+      "accept": "同意并继续",
+      "decline": "暂不",
+      "declined": "在您同意与 OpenAI 共享您的问题之前，助手将保持关闭。",
+      "review": "再次显示此通知",
+      "privacy": "隐私政策"
+    },
+    "providerNotice": "回答由 OpenAI 根据您的问题生成。",
     "errors": {
       "offline": "助手需要网络连接。请重新连接后再试。",
       "disabled": "助手目前不可用。",
