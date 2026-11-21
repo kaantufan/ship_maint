@@ -1,6 +1,6 @@
 import { useMutation } from '@tanstack/react-query';
 import * as Linking from 'expo-linking';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, Platform, StyleSheet, TextInput, View } from 'react-native';
 import { AppText as Text } from './AppText';
 import { useTranslation } from 'react-i18next';
@@ -46,10 +46,12 @@ export function AssistantPanel() {
   // Consent is per signed-in person (App Store 5.1.2(i)): nothing reaches the AI provider before it is given.
   const principal = snapshot.principal;
   const identity = principal ? `${principal.companyId}:${principal.principalId}` : null;
-  const [grantedFor, setGrantedFor] = useState<string | null>(() => (principal && readAiConsent(principal) ? identity : null));
+  const [grantedFor, setGrantedFor] = useState<string | null>(null);
+  // Re-read whenever the identity changes: the principal can arrive after the first render, or the account can switch.
+  const storedConsent = useMemo(() => (principal ? readAiConsent(principal) : false), [identity]); // eslint-disable-line react-hooks/exhaustive-deps
   const [declined, setDeclined] = useState(false);
   const [consentFailed, setConsentFailed] = useState(false);
-  const consented = identity !== null && grantedFor === identity;
+  const consented = identity !== null && (storedConsent || grantedFor === identity);
   const privacyUrl = legalDocumentUrl('privacy', i18n.language);
   const [mode, setMode] = useState<Mode>('MANUAL');
   const [text, setText] = useState('');

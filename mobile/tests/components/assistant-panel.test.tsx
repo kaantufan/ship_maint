@@ -146,4 +146,14 @@ describe('third-party AI consent', () => {
     expect(view.queryByTestId('assistant-input')).toBeNull();
     expect(mockRows.size).toBe(0);
   });
+
+  test('stored consent unlocks once the identity arrives after the first render', () => {
+    grantConsent(ALICE);
+    mockPrincipal = null;
+    const view = renderPanel();
+    expect(view.getByTestId('assistant-consent')).toBeOnTheScreen();
+    mockPrincipal = ALICE;
+    view.rerender(<QueryClientProvider client={new QueryClient()}><AssistantPanel /></QueryClientProvider>);
+    expect(view.getByTestId('assistant-input')).toBeOnTheScreen();
+  });
 });
