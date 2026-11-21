@@ -800,6 +800,16 @@
     "sources": "Kaynaklar",
     "youSaid": "Sorun",
     "assistantSaid": "Asistanın yanıtı",
+    "consent": {
+      "title": "Asistanı kullanmadan önce",
+      "body": "Sorunuz ve şirketinizin kılavuzlarından ya da Neryth yardım kılavuzundan onunla eşleşen bölümler, yanıtı oluşturmak için AI sağlayıcımız OpenAI'a gönderilir. Paylaşmak istemediğiniz kişisel veya gizli bilgileri yazmayın.",
+      "accept": "Kabul et ve devam et",
+      "decline": "Şimdi değil",
+      "declined": "Sorularınızın OpenAI ile paylaşılmasını kabul edene kadar asistan kapalı kalır.",
+      "review": "Bilgilendirmeyi yeniden göster",
+      "privacy": "Gizlilik politikası"
+    },
+    "providerNotice": "Yanıtlar, sorunuzdan OpenAI tarafından oluşturulur.",
     "errors": {
       "offline": "Asistan için internet bağlantısı gerekir. Yeniden bağlanıp tekrar dene.",
       "disabled": "Asistan şu anda kullanılamıyor.",

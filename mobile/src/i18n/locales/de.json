@@ -800,6 +800,16 @@
     "sources": "Quellen",
     "youSaid": "Ihre Frage",
     "assistantSaid": "Antwort des Assistenten",
+    "consent": {
+      "title": "Bevor Sie den Assistenten nutzen",
+      "body": "Ihre Frage und die passenden Auszüge aus den Handbüchern Ihres Unternehmens oder aus der Neryth-Hilfe werden an OpenAI, unseren KI-Anbieter, gesendet, um die Antwort zu erstellen. Geben Sie keine personenbezogenen oder vertraulichen Angaben ein, die Sie nicht weitergeben möchten.",
+      "accept": "Zustimmen und fortfahren",
+      "decline": "Jetzt nicht",
+      "declined": "Der Assistent bleibt ausgeschaltet, bis Sie zustimmen, Ihre Fragen an OpenAI weiterzugeben.",
+      "review": "Hinweis erneut anzeigen",
+      "privacy": "Datenschutzerklärung"
+    },
+    "providerNotice": "Antworten werden von OpenAI anhand Ihrer Frage erstellt.",
     "errors": {
       "offline": "Der Assistent benötigt eine Internetverbindung. Verbinden Sie sich erneut und versuchen Sie es noch einmal.",
       "disabled": "Der Assistent ist derzeit nicht verfügbar.",
