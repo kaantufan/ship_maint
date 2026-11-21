@@ -728,11 +728,16 @@ async function retrieveHelpContext(
     };
 
     const detected = detectQuestionLanguage(message);
-    const language = detected ?? resolveSystemKbLanguage(options.systemKbLanguage);
-    const context = await searchSystemKb(message, language);
-    if (hasSufficientEvidence(context) || language === 'en') return context;
-    // Undetected text under a non-English UI is most likely English: search it as-is, no paid translation.
-    if (!detected) return searchSystemKb(message, 'en');
+    if (!detected) {
+        // Undetected text is most likely English (the detector never reports English): search the English KB first,
+        // because an English query can weakly match an unrelated section of a non-English KB and stop the search there.
+        const english = await searchSystemKb(message, 'en');
+        const uiLanguage = resolveSystemKbLanguage(options.systemKbLanguage);
+        if (hasSufficientEvidence(english) || uiLanguage === 'en') return english;
+        return searchSystemKb(message, uiLanguage);
+    }
+    const context = await searchSystemKb(message, detected);
+    if (hasSufficientEvidence(context) || detected === 'en') return context;
 
     const englishQuery = await translateRetrievalQuery(
         providerContextProjection(sanitizeUserInput(message)),

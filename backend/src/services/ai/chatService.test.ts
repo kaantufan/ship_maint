@@ -663,16 +663,32 @@ describe('Chat Service', () => {
             expect(result.sources).toEqual([expect.objectContaining({ sourceType: 'SYSTEM_KB' })]);
         });
 
-        it('searches the English KB with the original wording, without a paid translation, when an English question arrives under a Turkish UI', async () => {
+        it('searches the English KB first, with the original wording and no paid translation, when an English question arrives under a Turkish UI', async () => {
             arrangeHelpConversation('help-en-under-tr');
-            mockSystemKbRetrieval.mockResolvedValueOnce([]);
             arrangeHelpKb();
             const invoke = vi.fn().mockResolvedValue({ content: 'Tap New on Work Orders [Source 1].' });
             mockAIProviderService.createChatModel.mockReturnValue({ invoke });
 
             const result = await chat('How do I create a work order?', 'HELP', 'company-1', 'user-1', { systemKbLanguage: 'tr' });
 
-            expect(mockSystemKbRetrieval).toHaveBeenNthCalledWith(2, mockPlatformPrisma, expect.objectContaining({ query: 'How do I create a work order?', language: 'en' }));
+            // The Turkish KB is never searched: a weak, unrelated Turkish match used to count as evidence and stop the search.
+            expect(mockSystemKbRetrieval).toHaveBeenCalledOnce();
+            expect(mockSystemKbRetrieval).toHaveBeenCalledWith(mockPlatformPrisma, expect.objectContaining({ query: 'How do I create a work order?', language: 'en' }));
+            expect(invoke).toHaveBeenCalledOnce();
+            expect(result.code).toBeUndefined();
+        });
+
+        it('falls back to the UI-language KB for undetected text the English KB cannot answer', async () => {
+            arrangeHelpConversation('help-undetected-tr');
+            mockSystemKbRetrieval.mockResolvedValueOnce([]);
+            arrangeHelpKb();
+            const invoke = vi.fn().mockResolvedValue({ content: 'Is emirleri ekranindan Yeni ile acilir [Source 1].' });
+            mockAIProviderService.createChatModel.mockReturnValue({ invoke });
+
+            const result = await chat('is emri olusturma', 'HELP', 'company-1', 'user-1', { systemKbLanguage: 'tr' });
+
+            expect(mockSystemKbRetrieval).toHaveBeenNthCalledWith(1, mockPlatformPrisma, expect.objectContaining({ query: 'is emri olusturma', language: 'en' }));
+            expect(mockSystemKbRetrieval).toHaveBeenNthCalledWith(2, mockPlatformPrisma, expect.objectContaining({ query: 'is emri olusturma', language: 'tr' }));
             expect(invoke).toHaveBeenCalledOnce();
             expect(result.code).toBeUndefined();
         });
