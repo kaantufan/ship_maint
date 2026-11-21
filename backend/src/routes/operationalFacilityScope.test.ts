@@ -545,13 +545,19 @@ describe('operational facility scope', () => {
     });
 
     it('lists overdue work orders for Critical Attention inside the facility scope', async () => {
+        // Freeze the clock: the route rounds days up, so any millisecond between here and its `new Date()` made it 4.
+        vi.useFakeTimers({ now: new Date('2026-11-21T12:00:00.000Z'), toFake: ['Date'] });
         const dueDate = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000);
         db.workOrder.findMany.mockResolvedValueOnce([
             { id: 'wo-1', workOrderNumber: 'WO-1', title: 'Fix pump', priority: 'HIGH', dueDate, facility: { name: 'Dock' } },
         ]);
         const res = makeResponse();
 
-        await getRouteHandler(dashboardRouter, 'get', '/overdue-work-orders')({ user: manager, query: {} } as any, res);
+        try {
+            await getRouteHandler(dashboardRouter, 'get', '/overdue-work-orders')({ user: manager, query: {} } as any, res);
+        } finally {
+            vi.useRealTimers();
+        }
 
         expect(db.workOrder.findMany).toHaveBeenCalledWith(expect.objectContaining({
             where: expect.objectContaining({
