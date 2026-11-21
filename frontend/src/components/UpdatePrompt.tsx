@@ -27,7 +27,7 @@ export default function UpdatePrompt() {
             {offlineReady && (
                 <motion.div
                     className="fixed bottom-48 sm:bottom-24 lg:bottom-6 left-4 right-4 lg:left-auto lg:right-6 lg:w-80 z-50
-                               bg-n-ok text-white rounded-lg shadow-elevated
+                               bg-[rgb(var(--n-ok-strong))] text-[rgb(var(--n-on-ok))] rounded-lg shadow-elevated
                                p-4 flex items-center gap-3"
                     initial={{ y: 100, opacity: 0, scale: 0.9 }}
                     animate={{ y: 0, opacity: 1, scale: 1 }}

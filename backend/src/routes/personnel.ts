@@ -10,7 +10,13 @@ import { canManageTargetUser } from '../utils/permissionCascade';
 import { invalidateUserCache } from '../middleware/auth';
 import logger from '../config/logger';
 import { disconnectPersonnelSockets } from '../socket/socketServer';
-import { BadRequestError, buildErrorResponse, ConflictError, HttpError } from '../utils/errors';
+import {
+    BadRequestError,
+    buildErrorResponse,
+    ConflictError,
+    ForbiddenError,
+    HttpError,
+} from '../utils/errors';
 import {
     authorizePersonnelMutation,
     buildPersonnelVisibilityWhere,
@@ -33,6 +39,7 @@ import {
 import { nextAuthorizationUpdatedAt } from '../utils/userAuthorizationVersion';
 import { getAccessibleFacilityIds } from '../services/facilityScopeService';
 import { safeEmailErrorMetadata } from '../utils/emailSafety';
+import { lockAndCheckTenantQuota } from '../services/tenantQuotaService';
 
 const PERSONNEL_RANK_SELECT = {
     id: true,
@@ -1280,6 +1287,7 @@ router.post('/restore', authenticate, canManagePersonnelMiddleware, rejectMovedT
             }
 
             const result = await db.$transaction(async (tx: any) => {
+                const quota = await lockAndCheckTenantQuota(tx, actor.companyId, 'user');
                 const {
                     actor: currentActor,
                     targets: currentUsers,
@@ -1292,6 +1300,13 @@ router.post('/restore', authenticate, canManagePersonnelMiddleware, rejectMovedT
                     throw new ConflictError(
                         'Personnel state changed; reload and retry',
                         'PERSONNEL_STATE_CHANGED',
+                    );
+                }
+                const activatingCount = currentUsers.filter((user) => !user.isActive).length;
+                if (quota.current + activatingCount > quota.max) {
+                    throw new ForbiddenError(
+                        `User limit reached (${quota.max}). Please upgrade your plan.`,
+                        'USER_LIMIT_REACHED',
                     );
                 }
                 for (const user of currentUsers) {

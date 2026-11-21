@@ -1,6 +1,6 @@
 import { NextFunction, Router, Request, Response } from 'express';
 import { validationResult } from 'express-validator';
-import { getTenantPrisma } from '../config/tenantPrisma';
+import { getTenantPrisma, type TenantPrismaClient } from '../config/tenantPrisma';
 import {authenticate, requireRole, validateFacilityCreate, validateFacilityUpdate, checkFacilityLimit} from '../middleware';
 import { Prisma, Sector, UserRole } from '@prisma/client';
 import { isAdminRole } from '../config/rbac';
@@ -53,6 +53,24 @@ function requireSlaConfigureCapability(req: Request, res: Response, next: NextFu
     next();
 }
 
+/**
+ * TEN-01: facility_types.id is a single-column FK, so the database does not stop a
+ * facility from pointing at another tenant's type. The tenant client scopes this lookup.
+ */
+async function assertFacilityTypeInTenant(tx: Pick<TenantPrismaClient, 'facilityType'>, facilityTypeId: unknown): Promise<void> {
+    if (!facilityTypeId) return;
+    const type = typeof facilityTypeId === 'string'
+        ? await tx.facilityType.findFirst({ where: { id: facilityTypeId }, select: { id: true } })
+        : null;
+    if (!type) {
+        throw Object.assign(new Error('Invalid facility type'), { code: 'INVALID_FACILITY_TYPE' });
+    }
+}
+
+function sendInvalidFacilityType(res: Response): void {
+    res.status(400).json({ error: { code: 'INVALID_FACILITY_TYPE', message: 'Facility type not found' } });
+}
+
 // List all facilities (company-scoped)
 router.get('/', authenticate, async (req: Request, res: Response) => {
     try {
@@ -75,11 +93,13 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
                     select: { id: true, name: true }
                 },
                 systems: {
-                    select: { id: true, name: true }
+                    where: { deletedAt: null },
+                    // Parts hang off systems, so the card's part total is the sum of these per-system counts.
+                    select: { id: true, name: true, _count: { select: { parts: { where: { deletedAt: null } } } } }
                 },
                 _count: {
                     select: {
-                        systems: true,
+                        systems: { where: { deletedAt: null } },
                         assignments: true,
                         workOrders: true}
                 }
@@ -346,13 +366,6 @@ router.post('/',
                 : Sector.DEFAULT;
 
             const facility = await db.$transaction(async (tx: any) => {
-                await tx.$queryRaw(Prisma.sql`
-                    SELECT "id"
-                    FROM "users"
-                    WHERE "companyId" = ${req.user!.companyId}
-                      AND "id" = ${req.user!.id}
-                    FOR UPDATE
-                `);
                 const quota = await lockAndCheckTenantQuota(
                     tx,
                     req.user!.companyId,
@@ -365,6 +378,13 @@ router.post('/',
                         max: quota.max,
                     });
                 }
+                await tx.$queryRaw(Prisma.sql`
+                    SELECT "id"
+                    FROM "users"
+                    WHERE "companyId" = ${req.user!.companyId}
+                      AND "id" = ${req.user!.id}
+                    FOR UPDATE
+                `);
                 const creator = await tx.user.findFirst({
                     where: { id: req.user!.id, _includeDeleted: true },
                     select: {
@@ -388,6 +408,7 @@ router.post('/',
                     );
                 }
 
+                await assertFacilityTypeInTenant(tx, facilityTypeId);
                 const created = await tx.facility.create({
                     data: {
                         name,
@@ -452,6 +473,10 @@ router.post('/',
                         maintenanceTypes: preset.defaultMaintenanceTypes,
                         terminology: preset.terminology}}});
         } catch (error: any) {
+            if (error.code === 'INVALID_FACILITY_TYPE') {
+                sendInvalidFacilityType(res);
+                return;
+            }
             if (error.code === 'FACILITY_LIMIT_REACHED') {
                 res.status(403).json({
                     error: {
@@ -495,14 +520,6 @@ router.put('/:id',
 
             const db = getTenantPrisma(req.user!.companyId);
 
-            const existing = await db.facility.findFirst({
-                where: { id: req.params.id, deletedAt: null }
-            });
-            if (!existing) {
-                res.status(404).json({ success: false, error: 'Facility not found' });
-                return;
-            }
-
             const { name, identifier, flag, facilityTypeId, isActive, sector } = req.body;
 
             const updateData: any = {
@@ -517,14 +534,51 @@ router.put('/:id',
                 updateData.sector = sector;
             }
 
-            const facility = await db.facility.update({
-                where: { id: req.params.id },
-                data: updateData,
-                include: { facilityType: true }
+            const facility = await db.$transaction(async (tx) => {
+                const quota = isActive === true
+                    ? await lockAndCheckTenantQuota(tx, req.user!.companyId, 'facility')
+                    : null;
+                const existing = await tx.facility.findFirst({
+                    where: { id: req.params.id, deletedAt: null },
+                });
+                if (!existing) return null;
+                await assertFacilityTypeInTenant(tx, facilityTypeId);
+                if (isActive === true && existing.isActive === false && quota && !quota.allowed) {
+                    const limitError = new Error('FACILITY_LIMIT_REACHED') as Error & {
+                        code: string;
+                        max: number;
+                    };
+                    limitError.code = 'FACILITY_LIMIT_REACHED';
+                    limitError.max = quota.max;
+                    throw limitError;
+                }
+                return tx.facility.update({
+                    where: { id: req.params.id },
+                    data: updateData,
+                    include: { facilityType: true },
+                });
             });
+
+            if (!facility) {
+                res.status(404).json({ success: false, error: 'Facility not found' });
+                return;
+            }
 
             res.json({ success: true, data: facility });
         } catch (error: any) {
+            if (error.code === 'INVALID_FACILITY_TYPE') {
+                sendInvalidFacilityType(res);
+                return;
+            }
+            if (error.code === 'FACILITY_LIMIT_REACHED') {
+                res.status(403).json({
+                    error: {
+                        code: error.code,
+                        message: `Facility limit reached (${error.max}). Please upgrade your plan.`,
+                    },
+                });
+                return;
+            }
             if (error.code === 'P2002') {
                 res.status(400).json({ success: false, error: 'Identifier already exists' });
                 return;

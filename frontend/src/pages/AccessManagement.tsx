@@ -57,6 +57,7 @@ interface ErrorEnvelope {
         status?: number;
         data?: {
             error?: { code?: string; message?: string } | string;
+            errorCode?: string;
             details?: { retryAt?: string };
         };
     };
@@ -203,17 +204,15 @@ const RECONCILIATION_REASON_PRESENTATIONS: Record<
 };
 
 export function isAccessConflict(error: unknown): boolean {
-    const candidate = error as ErrorEnvelope;
-    const code = typeof candidate.response?.data?.error === 'object'
-        ? candidate.response.data.error?.code
-        : undefined;
+    const code = errorCode(error);
     return code === 'STALE_VERSION'
         || code === 'AUTHORIZATION_CHANGED';
 }
 
 function errorCode(error: unknown): string | undefined {
-    const payload = (error as ErrorEnvelope).response?.data?.error;
-    return typeof payload === 'object' ? payload.code : undefined;
+    const data = (error as ErrorEnvelope).response?.data;
+    if (typeof data?.errorCode === 'string') return data.errorCode;
+    return typeof data?.error === 'object' ? data.error.code : undefined;
 }
 
 function errorStatus(error: unknown): number | undefined {
@@ -250,6 +249,18 @@ function roleLabel(role: TenantAssignableRole, translate: (key: string, fallback
 
 function statusLabel(status: TenantAccessUser['status'], translate: (key: string, fallback?: string) => string): string {
     return translate(`accessManagement.status.${status.toLowerCase()}`, status);
+}
+
+function denialReasonLabel(code: string | undefined, t: Translate): string | undefined {
+    if (!code) return undefined;
+    if (code === 'LAST_ACTIVE_ADMIN_REQUIRED') {
+        return t('accessManagement.denial.lastActiveAdmin', {
+            defaultValue: 'Another administrator is required before this account can change role or be deactivated.',
+        });
+    }
+    return t('accessManagement.denial.actionUnavailable', {
+        defaultValue: 'This action is not available for this account.',
+    });
 }
 
 function invitationPresentation(invitation: TenantInvitationSummary): InvitationPresentation {
@@ -404,7 +415,7 @@ function InvitationDetails({
             aria-labelledby={`${id}-title ${ownerLabelId}`}
             role={invitation.status === 'SUBMISSION_UNKNOWN' ? 'alert' : undefined}
         >
-            <p id={`${id}-title`} className="font-medium text-n-text">{t('accessManagement.invitation.title', { defaultValue: 'Invitation delivery' })}</p>
+            <p id={`${id}-title`} className="font-medium text-n-text">{t('accessManagement.invitation.title', { defaultValue: 'Email verification' })}</p>
             <div className="mt-1 flex items-center gap-2" role="status" aria-live="polite">
                 <span className={`badge ${invitationTone(invitation)}`}>
                     {t(presentation.labelKey, { defaultValue: presentation.label })}
@@ -714,6 +725,13 @@ function AccessManagementContent() {
             reportSuccess(invitationQueuedMessage(response, t));
         },
         onError: (error: unknown) => {
+            if (errorCode(error) === 'USER_LIMIT_REACHED') {
+                void refreshUsers();
+                reportError(t('accessManagement.userLimitReached', {
+                    defaultValue: 'Your plan active-user limit has been reached. Deactivate an unused account or upgrade your plan.',
+                }));
+                return;
+            }
             if (isAccessConflict(error)) {
                 void refreshUsers();
                 reportError(t('accessManagement.staleVersion', 'This account changed. The latest data has been loaded.'));
@@ -824,7 +842,7 @@ function AccessManagementContent() {
                     <Shield className="h-6 w-6 text-n-accent" aria-hidden="true" />
                     <h1 className="page-title">{t('accessManagement.title', 'Access Management')}</h1>
                 </div>
-                <p className="page-subtitle">{t('accessManagement.subtitle', 'Manage tenant account access')}</p>
+                <p className="page-subtitle">{t('accessManagement.subtitle', 'Manage who can sign in and what they can do')}</p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
                 <Link to="/personnel" className="btn-secondary min-h-11">
@@ -902,8 +920,8 @@ function AccessManagementContent() {
                             <thead className="hidden border-b border-n-border bg-n-panel-alt text-xs uppercase tracking-wide text-n-muted 2xl:table-header-group">
                                 <tr>
                                     <th scope="col" className="px-4 py-3">{t('accessManagement.user', 'User')}</th>
-                                    <th scope="col" className="px-4 py-3">{t('accessManagement.accessRole', 'Access role')}</th>
-                                    <th scope="col" className="px-4 py-3">{t('accessManagement.operationalRank', 'Operational rank')}</th>
+                                    <th scope="col" className="px-4 py-3">{t('accessManagement.accessRole', 'Account permission')}</th>
+                                    <th scope="col" className="px-4 py-3">{t('accessManagement.operationalRank', 'Personnel duty')}</th>
                                     <th scope="col" className="px-4 py-3">{t('accessManagement.statusLabel', 'Status')}</th>
                                     <th scope="col" className="px-4 py-3">{t('accessManagement.security', 'Security')}</th>
                                     <th scope="col" className="px-4 py-3">{t('accessManagement.actions', 'Actions')}</th>
@@ -938,9 +956,9 @@ function AccessManagementContent() {
                                                 <p className="mt-1 text-xs text-n-muted">{user.email}</p>
                                             </td>
                                             <td className="block py-2 align-top 2xl:table-cell 2xl:px-4 2xl:py-4">
-                                                <p className="mb-1 text-xs font-medium uppercase tracking-wide text-n-muted 2xl:hidden">{t('accessManagement.accessRole', 'Access role')}</p>
+                                                <p className="mb-1 text-xs font-medium uppercase tracking-wide text-n-muted 2xl:hidden">{t('accessManagement.accessRole', 'Account permission')}</p>
                                                 <label className="sr-only" htmlFor={`access-role-${user.id}`}>
-                                                    {t('accessManagement.accessRole', 'Access role')} {user.name}
+                                                    {t('accessManagement.accessRole', 'Account permission')} {user.name}
                                                 </label>
                                                 {allows(user, 'CHANGE_ROLE') ? (
                                                     <select
@@ -962,15 +980,21 @@ function AccessManagementContent() {
                                                 ) : (
                                                     <span>{roleLabel(user.accessRole, translate)}</span>
                                                 )}
-                                                {user.denialReasons.CHANGE_ROLE && (
-                                                    <p className="mt-1 max-w-48 text-xs text-n-muted" title={user.denialReasons.CHANGE_ROLE}>
-                                                        {user.denialReasons.CHANGE_ROLE}
+                                                {denialReasonLabel(user.denialReasons.CHANGE_ROLE, t) && (
+                                                    <p className="mt-1 max-w-64 text-xs leading-relaxed text-n-muted">
+                                                        {denialReasonLabel(user.denialReasons.CHANGE_ROLE, t)}
                                                     </p>
                                                 )}
                                             </td>
-                                            <td className="block py-2 align-top 2xl:table-cell 2xl:px-4 2xl:py-4">
-                                                <p className="mb-1 text-xs font-medium uppercase tracking-wide text-n-muted 2xl:hidden">{t('accessManagement.operationalRank', 'Operational rank')}</p>
-                                                <span>{user.operationalRank?.name ?? t('accessManagement.noRank', 'No operational rank')}</span>
+                                            <td className={user.operationalRank
+                                                ? 'block py-2 align-top 2xl:table-cell 2xl:px-4 2xl:py-4'
+                                                : 'hidden align-top 2xl:table-cell 2xl:px-4 2xl:py-4'}>
+                                                <p className="mb-1 text-xs font-medium uppercase tracking-wide text-n-muted 2xl:hidden">{t('accessManagement.operationalRank', 'Personnel duty')}</p>
+                                                {user.operationalRank ? (
+                                                    <span>{user.operationalRank.name}</span>
+                                                ) : (
+                                                    <span className="text-n-muted" aria-label={t('accessManagement.noRank', 'No personnel duty assigned')}>—</span>
+                                                )}
                                             </td>
                                             <td className="block py-2 align-top 2xl:table-cell 2xl:px-4 2xl:py-4">
                                                 <p className="mb-1 text-xs font-medium uppercase tracking-wide text-n-muted 2xl:hidden">{t('accessManagement.statusLabel', 'Status')}</p>
@@ -1009,7 +1033,7 @@ function AccessManagementContent() {
                                                         className="mt-3 max-w-80 border-t border-n-border pt-3"
                                                         aria-labelledby={`invitation-${user.id}-title access-user-${user.id}`}
                                                     >
-                                                        <p id={`invitation-${user.id}-title`} className="font-medium text-n-text">{t('accessManagement.invitation.title', { defaultValue: 'Invitation delivery' })}</p>
+                                                        <p id={`invitation-${user.id}-title`} className="font-medium text-n-text">{t('accessManagement.invitation.title', { defaultValue: 'Email verification' })}</p>
                                                         <p className="mt-1 text-n-muted">{t('accessManagement.invitation.noStatus', {
                                                             defaultValue: 'No invitation delivery status is available. This may be a legacy account; no delivery outcome is inferred.',
                                                         })}</p>
@@ -1024,7 +1048,7 @@ function AccessManagementContent() {
                                                             type="button"
                                                             className="btn-secondary min-h-11 text-xs"
                                                             disabled={pending}
-                                                            title={user.denialReasons[user.isActive ? 'DEACTIVATE' : 'ACTIVATE']}
+                                                            title={denialReasonLabel(user.denialReasons[user.isActive ? 'DEACTIVATE' : 'ACTIVATE'], t)}
                                                             onClick={() => rowMutation.mutate({
                                                                 kind: 'state',
                                                                 userId: user.id,
@@ -1042,7 +1066,7 @@ function AccessManagementContent() {
                                                             type="button"
                                                             className="btn-secondary min-h-11 text-xs"
                                                             disabled={pending}
-                                                            title={user.denialReasons.APPROVE}
+                                                            title={denialReasonLabel(user.denialReasons.APPROVE, t)}
                                                             aria-label={`${t('accessManagement.approve', 'Approve')} ${user.name}`}
                                                             onClick={() => rowMutation.mutate({ kind: 'approve', userId: user.id, expectedVersion: user.version })}
                                                         >
@@ -1055,7 +1079,7 @@ function AccessManagementContent() {
                                                             type="button"
                                                             className="btn-secondary min-h-11 text-xs"
                                                             disabled={pending}
-                                                            title={user.denialReasons.RESTORE}
+                                                            title={denialReasonLabel(user.denialReasons.RESTORE, t)}
                                                             onClick={() => rowMutation.mutate({ kind: 'restore', userId: user.id, expectedVersion: user.version })}
                                                         >
                                                             {t('accessManagement.restore', 'Restore')}
@@ -1066,7 +1090,7 @@ function AccessManagementContent() {
                                                             type="button"
                                                             className="btn-secondary min-h-11 text-xs"
                                                             disabled={pending}
-                                                            title={user.denialReasons.RESET_PASSWORD}
+                                                            title={denialReasonLabel(user.denialReasons.RESET_PASSWORD, t)}
                                                             aria-label={`${t('accessManagement.resetPassword', 'Reset password')} ${user.name}`}
                                                             onClick={() => rowMutation.mutate({ kind: 'reset', userId: user.id, expectedVersion: user.version })}
                                                         >
@@ -1083,7 +1107,7 @@ function AccessManagementContent() {
                                                             type="button"
                                                             className="btn-secondary min-h-11 text-xs"
                                                             disabled={pending}
-                                                            title={user.denialReasons.RESEND_CONFIRMATION}
+                                                            title={denialReasonLabel(user.denialReasons.RESEND_CONFIRMATION, t)}
                                                             aria-label={`${t('accessManagement.resendConfirmation', 'Resend confirmation')} ${user.name}`}
                                                             aria-describedby={`invitation-${user.id}`}
                                                             onClick={() => rowMutation.mutate({ kind: 'resend', userId: user.id, expectedVersion: user.version })}

@@ -1,4 +1,4 @@
-import nodemailer from 'nodemailer';
+import nodemailer, { type Transporter } from 'nodemailer';
 import logger from './logger';
 import {
     parseSingleMailbox,
@@ -7,10 +7,16 @@ import {
     type ParsedMailbox,
 } from '../utils/emailSafety';
 import { loadSendGridInvitationSmtpConfig } from './sendgrid';
+import { checkEmailDeliverability } from '../utils/emailDeliverability';
 
 const DEFAULT_MAX_ATTEMPTS = 3;
 const DEFAULT_RETRY_BASE_DELAY_MS = 1000;
 const DEFAULT_FROM = 'Neryth <noreply@neryth.com>';
+const SENDGRID_INVITATION_SMTP_API = JSON.stringify({
+    filters: {
+        clicktrack: { settings: { enable: 0, enable_text: false } },
+    },
+});
 const SAFE_PROVIDER_CODES = new Set([
     'EAUTH',
     'ECERT',
@@ -36,6 +42,7 @@ export type EmailSubmissionState = 'accepted' | 'partially_accepted';
 export type EmailSubmissionFailureState = 'rejected' | 'exhausted' | 'unknown';
 export type EmailSubmissionErrorCode =
     | 'EMAIL_RECIPIENTS_REJECTED'
+    | 'EMAIL_RECIPIENT_INVALID'
     | 'EMAIL_PROVIDER_RESPONSE_INVALID'
     | 'EMAIL_SUBMISSION_REJECTED'
     | 'EMAIL_SUBMISSION_EXHAUSTED'
@@ -165,7 +172,7 @@ export const emailSenderPolicy: Readonly<EmailSenderPolicy> = Object.freeze({
 export const emailFrom = `${emailSenderPolicy.from.name} <${emailSenderPolicy.from.address}>`;
 export const isDevMode = !process.env.SMTP_HOST;
 
-const transporter: nodemailer.Transporter = isDevMode
+const transporter: Transporter = isDevMode
     ? nodemailer.createTransport({ jsonTransport: true })
     : nodemailer.createTransport({
         host: process.env.SMTP_HOST,
@@ -187,7 +194,7 @@ const sendGridInvitationSenderPolicy: Readonly<EmailSenderPolicy> | undefined = 
         envelopeFrom: sendGridInvitationConfig.from.address,
     })
     : undefined;
-const sendGridInvitationTransporter: nodemailer.Transporter | undefined = sendGridInvitationConfig.enabled
+const sendGridInvitationTransporter: Transporter | undefined = sendGridInvitationConfig.enabled
     ? nodemailer.createTransport({
         host: sendGridInvitationConfig.host,
         port: 587,
@@ -239,6 +246,28 @@ function recipientsOf(to: EmailRecipient): string[] {
         });
     }
     return recipients;
+}
+
+/**
+ * Last line of defence: drop recipients that cannot receive mail. A recipient the gate rejects is
+ * never submitted. If none is left the send fails with a non-retryable `EMAIL_RECIPIENT_INVALID`,
+ * which every outbox processor finalises as DEAD_LETTER/DROPPED instead of retrying. The JSON
+ * transport (no SMTP_HOST, development/test only) delivers nothing, so it skips the network checks.
+ */
+async function deliverableRecipients(recipients: string[], profile: EmailTransportProfile): Promise<string[]> {
+    if (profile === 'default' && isDevMode) return recipients;
+    const verdicts = await Promise.all(recipients.map((recipient) => checkEmailDeliverability(recipient)));
+    const deliverable = recipients.filter((_, index) => verdicts[index].ok);
+    if (deliverable.length === 0) {
+        throw new EmailSubmissionError({
+            code: 'EMAIL_RECIPIENT_INVALID',
+            state: 'rejected',
+            retryable: false,
+            attemptCount: 0,
+            rejectedRecipientCount: recipients.length,
+        });
+    }
+    return deliverable;
 }
 
 function recipientDomains(recipients: string[]): string[] {
@@ -409,7 +438,9 @@ export async function sendMail(
         ? sendGridInvitationTransporter
         : transporter;
     if (!selectedTransporter) throw new EmailConfigurationError('SENDGRID_INVITATION_SMTP_UNAVAILABLE');
-    const recipients = recipientsOf(options.to);
+    const requestedRecipients = recipientsOf(options.to);
+    const recipients = await deliverableRecipients(requestedRecipients, profile);
+    const gateRejectedCount = requestedRecipients.length - recipients.length;
     const correlationMessageId = buildEmailTransportMessageId(options.correlationId, profile);
     if (options.transportMessageId !== undefined && options.transportMessageId !== correlationMessageId) {
         throw new EmailConfigurationError('EMAIL_TRANSPORT_MESSAGE_ID_MISMATCH');
@@ -430,6 +461,9 @@ export async function sendMail(
                 html: options.html,
                 ...(options.text !== undefined ? { text: options.text } : {}),
                 ...(correlationMessageId ? { messageId: correlationMessageId } : {}),
+                ...(profile === 'sendgrid_invitation'
+                    ? { headers: { 'X-SMTPAPI': SENDGRID_INVITATION_SMTP_API } }
+                    : {}),
                 // Nodemailer normalizes mailbox objects in place. Keep the
                 // immutable internal sender policy private and give each
                 // transport submission fresh, mutable address structures.
@@ -441,6 +475,10 @@ export async function sendMail(
                 },
             });
             const result = normalizeSubmissionResult(info, recipients.length, attempt, profile === 'default' && isDevMode);
+            if (gateRejectedCount > 0) {
+                result.rejectedRecipientCount += gateRejectedCount;
+                result.state = 'partially_accepted';
+            }
             logger.info('Email submission accepted by transport', {
                 state: result.state,
                 attemptCount: result.attemptCount,

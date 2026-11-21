@@ -1025,6 +1025,9 @@ describe('webhookService', () => {
     describe('registerWebhookWorker', () => {
         it('registers five local workers and processes the pg-boss job array', async () => {
             mockFetch.mockResolvedValue({ status: 204, ok: true });
+            mockTenantDb.webhookSubscription.findFirst.mockResolvedValue({
+                id: 'sub-worker', isActive: true, url: 'https://hook.test/worker', secret: 'legacy-plaintext-secret',
+            });
 
             await registerWebhookWorker();
 

@@ -1,0 +1,28 @@
+appId: com.neryth.cmms
+name: P0 public iOS embedded startup probe
+---
+- repeat:
+    times: 2
+    commands:
+      - launchApp:
+          clearState: false
+      - extendedWaitUntil:
+          visible:
+            text: Load embedded bundle
+          timeout: 30000
+      - scrollUntilVisible:
+          element:
+            text: Load embedded bundle
+          direction: DOWN
+          timeout: 30000
+          visibilityPercentage: 100
+          centerElement: true
+      - tapOn:
+          text: Load embedded bundle
+          enabled: true
+          point: "50%,20%"
+      - extendedWaitUntil:
+          visible:
+            id: production-sign-in
+          timeout: 60000
+      - stopApp

@@ -1,8 +1,10 @@
 import { io, type Socket } from 'socket.io-client';
 import {
   MobilePushPayloadSchema,
+  MobileRealtimeRevocationEnvelopeSchema,
   MobileRealtimeSubscriptionSchema,
   type MobilePushPayload,
+  type MobileRealtimeRevocationCause,
   type MobileRealtimeSubscription,
 } from '@neryth/shared/mobile';
 
@@ -18,6 +20,10 @@ const CONNECT_ERROR_CODES = new Set([
 ]);
 
 type RealtimeStatus = 'connecting' | 'ready' | 'needsAction' | 'disabled';
+function parseRevocationCause(value: unknown): MobileRealtimeRevocationCause | null {
+  const parsed = MobileRealtimeRevocationEnvelopeSchema.safeParse(value);
+  return parsed.success ? parsed.data.cause : null;
+}
 
 export class MobileRealtimeClient {
   private socket: Socket | null = null;
@@ -25,6 +31,10 @@ export class MobileRealtimeClient {
   private attempt = 0;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private refreshTimer: ReturnType<typeof setTimeout> | null = null;
+  // The failure that scheduled the current retry. A reconnect attempt keeps
+  // reporting it until the channel is ready again, so an unrecovered channel
+  // never briefly presents as healthy (and never reflows its status UI).
+  private unrecoveredErrorCode: string | null = null;
   private readonly seenEventIds = new Set<string>();
 
   constructor(private readonly dependencies: {
@@ -33,6 +43,7 @@ export class MobileRealtimeClient {
     subscription: () => MobileRealtimeSubscription | null;
     onPayload: (payload: MobilePushPayload) => void | Promise<void>;
     onStatus: (status: RealtimeStatus, errorCode?: string) => void;
+    onAuthorityEvent?: (event: MobileRealtimeRevocationCause) => void;
     random?: () => number;
   }) {
     const url = new URL(dependencies.apiOrigin);
@@ -45,6 +56,7 @@ export class MobileRealtimeClient {
     if (!this.stopped) return;
     this.stopped = false;
     this.attempt = 0;
+    this.unrecoveredErrorCode = null;
     void this.connect(false);
   }
 
@@ -68,6 +80,7 @@ export class MobileRealtimeClient {
     this.socket = null;
     failed?.removeAllListeners();
     failed?.disconnect();
+    this.unrecoveredErrorCode = errorCode;
     this.dependencies.onStatus('connecting', errorCode);
     const cap = Math.min(MAX_BACKOFF_MS, MIN_BACKOFF_MS * (2 ** Math.min(this.attempt, 8)));
     const delay = Math.floor((this.dependencies.random?.() ?? Math.random()) * cap);
@@ -100,7 +113,8 @@ export class MobileRealtimeClient {
 
   private async connect(forceRefresh: boolean): Promise<void> {
     if (this.stopped) return;
-    this.dependencies.onStatus('connecting');
+    if (this.unrecoveredErrorCode) this.dependencies.onStatus('connecting', this.unrecoveredErrorCode);
+    else this.dependencies.onStatus('connecting');
     let token: string;
     try {
       token = await this.dependencies.accessToken(forceRefresh);
@@ -136,6 +150,7 @@ export class MobileRealtimeClient {
           return;
         }
         this.attempt = 0;
+        this.unrecoveredErrorCode = null;
         this.dependencies.onStatus('ready');
         if (this.refreshTimer) clearTimeout(this.refreshTimer);
         this.refreshTimer = setTimeout(() => { void this.reauthenticate(); }, AUTH_REFRESH_MS);
@@ -153,7 +168,9 @@ export class MobileRealtimeClient {
           .catch(() => this.dependencies.onStatus('needsAction', 'MOBILE_REALTIME_DELIVERY_FAILED'));
       }
     });
-    socket.on('auth:revoked', () => {
+    socket.on('auth:revoked', (value: unknown) => {
+      const cause = parseRevocationCause(value);
+      if (cause) this.dependencies.onAuthorityEvent?.(cause);
       this.failAuthentication(socket, 'MOBILE_REALTIME_UNAUTHORIZED');
     });
     socket.on('connect_error', (error) => {

@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query';
 import { CAPABILITY_KEYS, type CapabilityMap } from '../config/capabilityRegistry';
 
@@ -604,5 +604,101 @@ describe('useCapabilities', () => {
         await waitFor(() => expect(result.current.can(CAPABILITY_KEYS.WORK_ORDERS_READ)).toBe(true));
         expect(mockAuthApi.me).toHaveBeenCalledOnce();
         expect(result.current.can(CAPABILITY_KEYS.WORK_ORDERS_READ)).toBe(true);
+    });
+
+    it.each([false, true])('automatically revalidates an active snapshot at the five-minute TTL (global=%s)', async (globalContext) => {
+        const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+        const request = globalContext ? mockAuthApi.me : mockApi.get;
+        const response = (authzEpoch: string) => globalContext
+            ? { data: { id: 'user-a', authzEpoch, capabilities: completeCapabilities({ [CAPABILITY_KEYS.WORK_ORDERS_READ]: true }) } }
+            : { data: { data: { facilityId: 'facility-a', authzEpoch, capabilities: completeCapabilities({ [CAPABILITY_KEYS.WORK_ORDERS_READ]: true }) } } };
+        request.mockResolvedValueOnce(response('epoch-a'));
+        vi.useFakeTimers();
+        const hook = renderHook(() => useCapabilities(globalContext ? null : undefined), { wrapper: createWrapper(client) });
+        await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+        expect(hook.result.current.can(CAPABILITY_KEYS.WORK_ORDERS_READ)).toBe(true);
+        try {
+            const refresh = deferred<ReturnType<typeof response>>();
+            request.mockReturnValueOnce(refresh.promise);
+            await act(async () => { await vi.advanceTimersByTimeAsync(5 * 60 * 1000 - 2); });
+            expect(request).toHaveBeenCalledTimes(1);
+            expect(hook.result.current.hasAuthoritativeSnapshot).toBe(true);
+
+            await act(async () => { await vi.advanceTimersByTimeAsync(3); });
+            await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+            expect(request).toHaveBeenCalledTimes(2);
+            expect(hook.result.current.can(CAPABILITY_KEYS.WORK_ORDERS_READ)).toBe(false);
+            expect(hook.result.current.hasAuthoritativeSnapshot).toBe(false);
+
+            // A newer server epoch cannot authorize the old actor snapshot.
+            await act(async () => { refresh.resolve(response('epoch-b')); await vi.advanceTimersByTimeAsync(0); });
+            expect(hook.result.current.hasAuthoritativeSnapshot).toBe(false);
+            const currentEpoch = deferred<ReturnType<typeof response>>();
+            request.mockReturnValueOnce(currentEpoch.promise);
+            mockAuth.user = { ...mockAuth.user, authzEpoch: 'epoch-b' };
+            hook.rerender();
+            expect(hook.result.current.can(CAPABILITY_KEYS.WORK_ORDERS_READ)).toBe(false);
+            await act(async () => { currentEpoch.resolve(response('epoch-b')); await vi.advanceTimersByTimeAsync(0); });
+            expect(hook.result.current.hasAuthoritativeSnapshot).toBe(true);
+            expect(hook.result.current.authzEpoch).toBe('epoch-b');
+            expect(hook.result.current.can(CAPABILITY_KEYS.WORK_ORDERS_READ)).toBe(true);
+            expect(request).toHaveBeenCalledTimes(3);
+        } finally {
+            hook.unmount();
+            client.clear();
+            vi.useRealTimers();
+        }
+    });
+
+    it('keeps an expired snapshot denied after a failed revalidation without a refetch loop', async () => {
+        const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+        mockApi.get.mockResolvedValueOnce({ data: { data: {
+            facilityId: 'facility-a', authzEpoch: 'epoch-a',
+            capabilities: completeCapabilities({ [CAPABILITY_KEYS.WORK_ORDERS_READ]: true }),
+        } } });
+        vi.useFakeTimers();
+        const hook = renderHook(() => useCapabilities(), { wrapper: createWrapper(client) });
+        await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+        expect(hook.result.current.hasAuthoritativeSnapshot).toBe(true);
+        try {
+            mockApi.get.mockRejectedValueOnce(new Error('503'));
+            await act(async () => { await vi.advanceTimersByTimeAsync(5 * 60 * 1000 + 1); });
+            await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+            expect(mockApi.get).toHaveBeenCalledTimes(2);
+            expect(hook.result.current.isError).toBe(true);
+            expect(hook.result.current.hasAuthoritativeSnapshot).toBe(false);
+            expect(hook.result.current.can(CAPABILITY_KEYS.WORK_ORDERS_READ)).toBe(false);
+            await act(async () => { await vi.advanceTimersByTimeAsync(10 * 60 * 1000); });
+            expect(mockApi.get).toHaveBeenCalledTimes(2);
+        } finally {
+            hook.unmount();
+            client.clear();
+            vi.useRealTimers();
+        }
+    });
+
+    it('does not revalidate at expiry offline and retains only the same-scope reads', async () => {
+        const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+        mockApi.get.mockResolvedValueOnce({ data: { data: {
+            facilityId: 'facility-a', authzEpoch: 'epoch-a',
+            capabilities: completeCapabilities({ [CAPABILITY_KEYS.WORK_ORDERS_READ]: true, [CAPABILITY_KEYS.WORK_ORDERS_WRITE]: true }),
+        } } });
+        vi.useFakeTimers();
+        const hook = renderHook(() => useCapabilities(), { wrapper: createWrapper(client) });
+        await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+        expect(hook.result.current.can(CAPABILITY_KEYS.WORK_ORDERS_WRITE)).toBe(true);
+        try {
+            mockNetwork.isOnline = false;
+            hook.rerender();
+            await act(async () => { await vi.advanceTimersByTimeAsync(5 * 60 * 1000 + 1); });
+            expect(mockApi.get).toHaveBeenCalledTimes(1);
+            expect(hook.result.current.hasAuthoritativeSnapshot).toBe(true);
+            expect(hook.result.current.can(CAPABILITY_KEYS.WORK_ORDERS_READ)).toBe(true);
+            expect(hook.result.current.can(CAPABILITY_KEYS.WORK_ORDERS_WRITE)).toBe(false);
+        } finally {
+            hook.unmount();
+            client.clear();
+            vi.useRealTimers();
+        }
     });
 });

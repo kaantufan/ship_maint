@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { motion, AnimatePresence } from 'framer-motion';
 import { CaretDown as ChevronDown, MagnifyingGlass as Search, X, Anchor } from '@phosphor-icons/react';
 import { countries, type Country } from '../data/countries';
+import { foldForSearch } from '../lib/format';
 
 interface CountrySelectProps {
     value: string;
@@ -35,9 +36,9 @@ export default function CountrySelect({
 
     const filtered = useMemo(() => {
         if (!search.trim()) return countries;
-        const q = search.toLowerCase().trim();
+        const q = foldForSearch(search).trim();
         return countries.filter(
-            c => c.name.toLowerCase().includes(q) || c.code.toLowerCase().includes(q)
+            c => foldForSearch(c.name).includes(q) || foldForSearch(c.code).includes(q)
         );
     }, [search]);
 
@@ -102,7 +103,8 @@ export default function CountrySelect({
                         <button
                             type="button"
                             onClick={handleClear}
-                            className="p-0.5 rounded hover:bg-n-panel-alt transition-colors duration-150"
+                            aria-label={t('common.clear')}
+                            className="p-2.5 -m-2 rounded hover:bg-n-panel-alt transition-colors duration-150"
                         >
                             <X className="w-3.5 h-3.5 text-n-muted" />
                         </button>

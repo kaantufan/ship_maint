@@ -1,6 +1,6 @@
 /**
  * StatusBadge — Neryth v7.5 Nordic (A-language) status system.
- * Mono signature, 5px radius, 1px semantic border + soft fill.
+ * Sans 11px, 5px radius, 1px semantic border + soft fill.
  * Token-driven (accent / ok / warn / crit / muted) so light = Nordic,
  * dark = ocean automatically — no hardcoded hex.
  */
@@ -20,6 +20,15 @@ const TONE_VAR: Record<Tone, string> = {
     ok: '--n-ok',
     warn: '--n-warn',
     crit: '--n-crit',
+    muted: '--n-muted',
+};
+/* Text colour per tone: the ok/crit fills fail 4.5:1 as small text on their own 10% tint in light
+   (ok 3.09, crit 4.13); text uses the -strong / -text tokens (ok 4.89, crit 5.54). Dark tokens are unchanged. */
+const TEXT_VAR: Record<Tone, string> = {
+    accent: '--n-accent',
+    ok: '--n-ok-strong',
+    warn: '--n-warn',
+    crit: '--n-crit-text',
     muted: '--n-muted',
 };
 
@@ -47,6 +56,7 @@ const STATUS_MAP: Record<string, BadgeSpec> = {
     DRAFT:       { label: 'Draft',       icon: FileText, tone: 'muted' },
     OPEN:        { label: 'Open',        icon: Circle,   tone: 'accent' },
     IN_PROGRESS: { label: 'In Progress', icon: Loader2,  tone: 'accent' },
+    ON_HOLD:     { label: 'On Hold',     icon: PauseCircle, tone: 'warn' },
     COMPLETED:   { label: 'Completed',   icon: CheckCheck, tone: 'ok' },
     CANCELLED:   { label: 'Cancelled',   icon: Ban,      tone: 'muted' },
 
@@ -91,14 +101,14 @@ export default function StatusBadge({
 
     return (
         <span
-            className={`inline-flex items-center gap-1.5 font-mono font-semibold select-none whitespace-nowrap ${className}`}
+            className={`inline-flex items-center gap-1.5 font-semibold select-none whitespace-nowrap ${className}`}
             style={{
                 paddingInline: isSmall ? '8px' : '10px',
                 paddingBlock: isSmall ? '4px' : '5px',
                 borderRadius: '5px',
-                fontSize: isSmall ? '9.5px' : '11px',
-                letterSpacing: '0.06em',
-                color: `rgb(var(${v}))`,
+                fontSize: isSmall ? '11px' : '12px',
+                letterSpacing: '0.02em',
+                color: `rgb(var(${TEXT_VAR[spec.tone]}))`,
                 background: `rgb(var(${v}) / 0.1)`,
                 border: `1px solid rgb(var(${v}) / 0.4)`,
                 boxShadow: spec.bar ? `inset 2.5px 0 0 rgb(var(${v}))` : undefined,
@@ -148,14 +158,14 @@ export function DaysBadge({ days, unit = 'days', className = '' }: DaysBadgeProp
 
     return (
         <span
-            className={`inline-flex items-center gap-1 font-mono font-semibold select-none whitespace-nowrap ${className}`}
+            className={`inline-flex items-center gap-1 font-semibold select-none whitespace-nowrap ${className}`}
             style={{
                 paddingInline: '7px',
                 paddingBlock: '3px',
                 borderRadius: '5px',
-                fontSize: '10px',
-                letterSpacing: '0.04em',
-                color: `rgb(var(${v}))`,
+                fontSize: '11px',
+                letterSpacing: '0.02em',
+                color: `rgb(var(${TEXT_VAR[tone]}))`,
                 background: `rgb(var(${v}) / 0.1)`,
                 border: `1px solid rgb(var(${v}) / 0.4)`,
                 boxShadow: bar ? `inset 2.5px 0 0 rgb(var(${v}))` : undefined,

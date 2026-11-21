@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Tree, NodeApi } from 'react-arborist';
 import { CaretRight as ChevronRight, CaretDown as ChevronDown, FileText, Folder, FolderOpen, CheckCircle as CheckCircle2, WarningCircle as AlertCircle, XCircle, Question as HelpCircle, MinusCircle } from '@phosphor-icons/react';
 import { cn } from '../../lib/utils';
@@ -75,6 +76,7 @@ interface NodeRowProps {
 }
 
 function NodeRow({ node, style, onCheckClick, selectedCheckId }: NodeRowProps) {
+  const { t } = useTranslation();
   const data = node.data;
   const hasChildren = data._count.children > 0 || (data.children && data.children.length > 0);
   const hasChecks = data.checks && data.checks.length > 0;
@@ -95,6 +97,9 @@ function NodeRow({ node, style, onCheckClick, selectedCheckId }: NodeRowProps) {
 
         {/* Expand/collapse button */}
         <button
+          type="button"
+          aria-expanded={hasChildren ? node.isOpen : undefined}
+          aria-label={`${node.isOpen ? t('common.collapse') : t('common.expand')}: ${data.title}`}
           className={cn(
             'w-5 h-5 flex items-center justify-center rounded transition-colors',
             hasChildren ? 'hover:bg-[rgb(var(--n-stroke-soft))]' : 'invisible'

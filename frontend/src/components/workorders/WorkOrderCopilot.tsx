@@ -3,6 +3,7 @@ import { Microphone, PaperPlaneTilt, Stop } from '@phosphor-icons/react';
 import { useTranslation } from 'react-i18next';
 import { aiAPI } from '../../services/api';
 import { useSpeechInput } from '../../hooks/useSpeechInput';
+import { aiFailureKey, apiErrorCode } from '../../lib/apiError';
 
 interface WorkOrderCopilotProps {
   workOrderId: string;
@@ -59,7 +60,7 @@ export default function WorkOrderCopilot({ workOrderId }: WorkOrderCopilotProps)
   const [message, setMessage] = useState('');
   const [answer, setAnswer] = useState<CopilotAnswer | null>(null);
   const [isLoading, setIsLoading] = useState(false);
-  const [requestFailed, setRequestFailed] = useState(false);
+  const [failureKey, setFailureKey] = useState<string | null>(null);
   const speech = useSpeechInput({
     language: i18n.resolvedLanguage || i18n.language,
     onTranscript: (transcript) => setMessage(current => (
@@ -73,14 +74,14 @@ export default function WorkOrderCopilot({ workOrderId }: WorkOrderCopilotProps)
     if (!question || isLoading) return;
 
     setIsLoading(true);
-    setRequestFailed(false);
+    setFailureKey(null);
     try {
       const response = await aiAPI.workOrderCopilot({ workOrderId, message: question });
       const parsedAnswer = parseAnswer(response);
       if (!parsedAnswer) throw new Error('Invalid work-order copilot response');
       setAnswer(parsedAnswer);
-    } catch {
-      setRequestFailed(true);
+    } catch (caught) {
+      setFailureKey(aiFailureKey(apiErrorCode(caught), 'workOrders.copilot.error'));
     } finally {
       setIsLoading(false);
     }
@@ -148,7 +149,7 @@ export default function WorkOrderCopilot({ workOrderId }: WorkOrderCopilotProps)
       <div className="mt-3 text-xs" aria-live="polite">
         {speech.isListening && <p className="text-n-accent">{t('workOrders.copilot.listening')}</p>}
         {speechError && <p className="text-n-warn">{speechError}</p>}
-        {requestFailed && <p className="text-n-crit">{t('workOrders.copilot.error')}</p>}
+        {failureKey && <p className="text-n-crit">{t(failureKey)}</p>}
       </div>
 
       {answer && (

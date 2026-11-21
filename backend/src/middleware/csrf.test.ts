@@ -1,15 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
 import express, { type Response } from 'express';
 import { createMockReq, createMockRes } from '../__tests__/helpers';
-import { _setMobileMutationAuthorizerForTesting, csrfProtection, csrfTokenSetter } from './csrf';
+import { _setMobileMutationAuthorizerForTesting, csrfProtection, csrfTokenSetter, mobileMutationAuthPolicy } from './csrf';
+import { MobileApiError } from '../services/mobileAuthService';
 
 const PUBLIC_POST_PATHS = [
     '/api/auth/login',
     '/api/v1/auth/login',
     '/api/auth/admin/login',
     '/api/v1/auth/admin/login',
-    '/api/auth/refresh',
-    '/api/v1/auth/refresh',
     '/api/auth/verify-email',
     '/api/v1/auth/verify-email',
     '/api/auth/set-password',
@@ -25,6 +24,9 @@ const PUBLIC_POST_PATHS = [
     '/api/v1/mobile/auth/challenge',
     '/api/v1/mobile/auth/login',
     '/api/v1/mobile/auth/refresh',
+    // Inbound integration webhook: cookie-less machine caller, authenticated by HMAC signature.
+    '/api/integrations/webhook/receive',
+    '/api/v1/integrations/webhook/receive',
 ] as const;
 
 function expressResponse(response: ReturnType<typeof createMockRes>): Response {
@@ -81,7 +83,7 @@ describe('csrfProtection', () => {
         const res = createMockRes();
         const next = vi.fn();
 
-        csrfProtection(req, res as any, next);
+        csrfProtection(req, expressResponse(res), next);
 
         expect(next).toHaveBeenCalledOnce();
         expect(res.statusCode).toBe(200);
@@ -97,9 +99,24 @@ describe('csrfProtection', () => {
         const res = createMockRes();
         const next = vi.fn();
 
-        csrfProtection(req, res as any, next);
+        csrfProtection(req, expressResponse(res), next);
 
         expect(next).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+        '/api/auth/refresh',
+        '/api/v1/auth/refresh',
+    ])('requires double-submit CSRF for web refresh: %s', (path) => {
+        const req = createMockReq({ method: 'POST', path, cookies: {}, headers: {} });
+        const res = createMockRes();
+        const next = vi.fn();
+
+        csrfProtection(req, expressResponse(res), next);
+
+        expect(next).not.toHaveBeenCalled();
+        expect(res.statusCode).toBe(403);
+        expect(res.body).toEqual({ success: false, error: 'CSRF token missing' });
     });
 
     it.each([
@@ -108,6 +125,9 @@ describe('csrfProtection', () => {
         '/api/v1/auth/reset-password/extra',
         '/api/register-company',
         '/api/error-reporting',
+        '/api/v1/integrations/webhook/receive/extra',
+        '/api/v1/integrations/webhook',
+        '/api/v1/integrations/facilities/f1/integrations',
     ])('does not exempt a similarly prefixed path: %s', (path) => {
         const req = createMockReq({ method: 'POST', path, cookies: {}, headers: {} });
         const res = createMockRes();
@@ -202,7 +222,7 @@ describe('csrfProtection', () => {
         expect(next).toHaveBeenCalledOnce();
     });
 
-    it('allows API-key authenticated mutations without a browser CSRF token', () => {
+    it('allows the exact external API router boundary without a browser CSRF token', () => {
         const req = createMockReq({
             method: 'POST',
             path: '/api/external/work-orders',
@@ -215,6 +235,27 @@ describe('csrfProtection', () => {
         csrfProtection(req, res as any, next);
 
         expect(next).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+        '/api/auth/refresh',
+        '/api/v1/auth/refresh',
+        '/api/externality/work-orders',
+    ])('does not trust an API-key-shaped header outside the external API router: %s', (path) => {
+        const req = createMockReq({
+            method: 'POST',
+            path,
+            cookies: {},
+            headers: { authorization: 'Bearer gemi_attacker-controlled-prefix' },
+        });
+        const res = createMockRes();
+        const next = vi.fn();
+
+        csrfProtection(req, expressResponse(res), next);
+
+        expect(next).not.toHaveBeenCalled();
+        expect(res.statusCode).toBe(403);
+        expect(res.body).toEqual({ success: false, error: 'CSRF token missing' });
     });
 
     it('allows a native mutation only after active device-bound mobile authorization', async () => {
@@ -231,8 +272,50 @@ describe('csrfProtection', () => {
 
         await csrfProtection(req, expressResponse(res), next);
 
-        expect(authorizer).toHaveBeenCalledWith(req);
+        expect(authorizer).toHaveBeenCalledWith(req, 'STANDARD');
         expect(next).toHaveBeenCalledOnce();
+        _setMobileMutationAuthorizerForTesting();
+    });
+
+    it('authorizes device revocation with the DEVICE_RECOVERY policy its route uses', async () => {
+        const authorizer = vi.fn().mockResolvedValue({ accessToken: 'verified-mobile-token' });
+        _setMobileMutationAuthorizerForTesting(authorizer);
+        for (const path of [
+            '/api/v1/mobile/devices/00000000-0000-4000-8000-000000000001',
+            '/api/v1/mobile/devices/00000000-0000-4000-8000-000000000001/',
+            '/API/V1/Mobile/Devices/00000000-0000-4000-8000-000000000001',
+        ]) {
+            authorizer.mockClear();
+            const req = createMockReq({ method: 'DELETE', path, cookies: {}, headers: { authorization: 'Bearer t' } });
+            const next = vi.fn();
+            await csrfProtection(req, expressResponse(createMockRes()), next);
+            expect(authorizer).toHaveBeenCalledWith(req, 'DEVICE_RECOVERY');
+            expect(next).toHaveBeenCalledOnce();
+        }
+        _setMobileMutationAuthorizerForTesting();
+    });
+
+    it('keeps every other mobile mutation on the STANDARD policy', () => {
+        expect(mobileMutationAuthPolicy('DELETE', '/api/v1/mobile/devices/abc')).toBe('DEVICE_RECOVERY');
+        expect(mobileMutationAuthPolicy('delete', '/api/v1/mobile/devices/abc')).toBe('DEVICE_RECOVERY');
+        expect(mobileMutationAuthPolicy('POST', '/api/v1/mobile/devices')).toBe('STANDARD');
+        expect(mobileMutationAuthPolicy('PUT', '/api/v1/mobile/devices/abc/push-token')).toBe('STANDARD');
+        expect(mobileMutationAuthPolicy('DELETE', '/api/v1/mobile/devices/abc/push-token')).toBe('STANDARD');
+        expect(mobileMutationAuthPolicy('DELETE', '/api/v1/mobile/attachments/abc')).toBe('STANDARD');
+        expect(mobileMutationAuthPolicy('POST', '/api/v1/mobile/devices/abc')).toBe('STANDARD');
+    });
+
+    it('preserves the classified mobile authorization status so the client can refresh or retry', async () => {
+        for (const [status, code] of [[401, 'MOBILE_TOKEN_INVALID'], [403, 'MOBILE_ACCESS_DISABLED'], [503, 'MOBILE_AUTH_UNAVAILABLE']] as const) {
+            _setMobileMutationAuthorizerForTesting(vi.fn().mockRejectedValue(new MobileApiError(status, code, 'classified')));
+            const req = createMockReq({ method: 'POST', path: '/api/v1/mobile/bootstrap', cookies: {}, headers: { authorization: 'Bearer t' } });
+            const res = createMockRes();
+            const next = vi.fn();
+            await csrfProtection(req, expressResponse(res), next);
+            expect(next).not.toHaveBeenCalled();
+            expect(res.statusCode).toBe(status);
+            expect(res.body).toEqual({ error: { code, message: 'classified' } });
+        }
         _setMobileMutationAuthorizerForTesting();
     });
 

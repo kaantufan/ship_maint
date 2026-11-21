@@ -17,7 +17,14 @@ const mocks = vi.hoisted(() => {
 
     return {
         t,
-        adminAuthAPI: { login: vi.fn(), me: vi.fn(), refreshSession: vi.fn(), logout: vi.fn() },
+        adminAuthAPI: {
+            login: vi.fn(),
+            verifyTotp: vi.fn(),
+            verifyRecoveryChallenge: vi.fn(),
+            me: vi.fn(),
+            refreshSession: vi.fn(),
+            logout: vi.fn(),
+        },
         analyticsAPI: {
             getOverview: vi.fn(),
             getUsers: vi.fn(),
@@ -37,6 +44,10 @@ const mocks = vi.hoisted(() => {
             verifyDomain: vi.fn(),
             removeDomain: vi.fn(),
         },
+        adminTenantUsersAPI: {
+            list: vi.fn(),
+            updateAccess: vi.fn(),
+        },
         adminUsersAPI: {
             list: vi.fn(),
             create: vi.fn(),
@@ -47,12 +58,18 @@ const mocks = vi.hoisted(() => {
     };
 });
 
-vi.mock('../../services/adminApi', () => ({
-    adminAuthAPI: mocks.adminAuthAPI,
-    analyticsAPI: mocks.analyticsAPI,
-    tenantsAPI: mocks.tenantsAPI,
-    adminUsersAPI: mocks.adminUsersAPI,
-}));
+vi.mock('../../services/adminApi', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('../../services/adminApi')>();
+    return {
+        adminErrorMessage: actual.adminErrorMessage,
+        safeAdminReturnPath: actual.safeAdminReturnPath,
+        adminAuthAPI: mocks.adminAuthAPI,
+        analyticsAPI: mocks.analyticsAPI,
+        tenantsAPI: mocks.tenantsAPI,
+        adminTenantUsersAPI: mocks.adminTenantUsersAPI,
+        adminUsersAPI: mocks.adminUsersAPI,
+    };
+});
 
 vi.mock('react-i18next', () => ({
     useTranslation: () => ({ t: mocks.t, i18n: { language: 'en' } }),
@@ -77,6 +94,7 @@ const adminUser = {
     email: 'admin@neryth.test',
     name: 'Platform Admin',
     role: 'SUPER_ADMIN' as const,
+    permissions: ['tenant.read', 'tenant.manage', 'tenant.impersonate', 'adminUser.read', 'adminUser.manage'] as const,
 };
 
 const tenant = {
@@ -150,10 +168,34 @@ beforeEach(() => {
     mocks.tenantsAPI.update.mockResolvedValue({ success: true });
     mocks.tenantsAPI.suspend.mockResolvedValue({ success: true });
     mocks.tenantsAPI.activate.mockResolvedValue({ success: true });
-    mocks.tenantsAPI.impersonate.mockResolvedValue({ success: true, data: { token: 'tenant-token', refreshToken: 'refresh-token', user: { id: 'user-1', name: 'Technician', role: 'TECHNICIAN', companyId: 'tenant-1', companyName: 'Northwind Marine', email: 'tech@northwind.test' } } });
+    mocks.tenantsAPI.impersonate.mockResolvedValue({ success: true, data: { url: 'https://app.neryth.test/impersonate#code=one-time-code', user: { id: 'user-1', name: 'Technician', role: 'TECHNICIAN', companyId: 'tenant-1', companyName: 'Northwind Marine', email: 'tech@northwind.test' } } });
     mocks.tenantsAPI.addDomain.mockResolvedValue({ success: true });
     mocks.tenantsAPI.verifyDomain.mockResolvedValue({ success: true });
     mocks.tenantsAPI.removeDomain.mockResolvedValue({ success: true });
+    mocks.adminTenantUsersAPI.list.mockResolvedValue({
+        data: [
+            {
+                id: 'tenant-user-1', name: 'Ada Operator', email: 'ada@northwind.test', role: 'ADMIN',
+                status: 'APPROVED', isActive: true, emailVerified: true, lastActivityAt: null,
+                lastActiveAdminRequired: true,
+            },
+            {
+                id: 'tenant-user-2', name: 'Mert Technician', email: 'mert@northwind.test', role: 'TECHNICIAN',
+                status: 'APPROVED', isActive: true, emailVerified: true, lastActivityAt: null,
+                lastActiveAdminRequired: false,
+            },
+            {
+                id: 'tenant-user-3', name: 'Nina Viewer', email: 'nina@northwind.test', role: 'VIEWER',
+                status: 'SUSPENDED', isActive: false, emailVerified: true, lastActivityAt: null,
+                lastActiveAdminRequired: false,
+            },
+        ],
+        total: 3,
+        page: 1,
+        pageSize: 25,
+        totalPages: 1,
+    });
+    mocks.adminTenantUsersAPI.updateAccess.mockResolvedValue({ success: true });
     mocks.adminUsersAPI.list.mockResolvedValue([{ ...adminUser, isActive: true, lastLoginAt: null, createdAt: '2026-07-01T12:00:00.000Z' }, { id: 'support-1', email: 'support@neryth.test', name: 'Support Agent', role: 'PLATFORM_SUPPORT', isActive: true, lastLoginAt: '2026-07-12T12:00:00.000Z', createdAt: '2026-07-01T12:00:00.000Z' }]);
     mocks.adminUsersAPI.create.mockResolvedValue({ id: 'support-2' });
     mocks.adminUsersAPI.update.mockResolvedValue({ id: 'support-1' });
@@ -216,7 +258,7 @@ describe('AdminDialog', () => {
 
 describe('Admin authentication shell', () => {
     it('logs a platform admin in, toggles password visibility and navigates', async () => {
-        mocks.adminAuthAPI.login.mockResolvedValue({ success: true, data: { token: 'new-admin-token', user: adminUser } });
+        mocks.adminAuthAPI.login.mockResolvedValue({ accessToken: 'new-admin-token', authLevel: 'PASSWORD', user: adminUser });
         renderQuery(<><Routes><Route path="/admin/login" element={<AdminLogin />} /><Route path="/admin" element={<div />} /></Routes><LocationProbe /></>, ['/admin/login']);
 
         fireEvent.change(screen.getByLabelText('auth.email'), { target: { value: 'admin@neryth.test' } });
@@ -230,6 +272,28 @@ describe('Admin authentication shell', () => {
         await waitFor(() => expect(mocks.adminAuthAPI.login).toHaveBeenCalledWith('admin@neryth.test', 'StrongPassword123', ''));
         expect(screen.getByTestId('location')).toHaveTextContent('/admin');
         expect(useAdminStore.getState().adminToken).toBe('new-admin-token');
+        expect(useAdminStore.getState().adminAuthLevel).toBe('PASSWORD');
+    });
+
+    it('explains a step-up re-login and returns only to the interrupted admin page', async () => {
+        mocks.adminAuthAPI.login.mockResolvedValue({ accessToken: 'step-up-token', authLevel: 'PASSWORD', user: adminUser });
+        renderQuery(<><Routes><Route path="/admin/login" element={<AdminLogin />} /><Route path="/admin/tenants/:id" element={<div />} /></Routes><LocationProbe /></>, ['/admin/login?reason=step-up&next=%2Fadmin%2Ftenants%2Ftenant-1']);
+        expect(screen.getByText('admin.errors.stepUpRequired')).toBeInTheDocument();
+
+        fireEvent.change(screen.getByLabelText('auth.email'), { target: { value: 'admin@neryth.test' } });
+        fireEvent.change(screen.getByLabelText('auth.password'), { target: { value: 'StrongPassword123' } });
+        fireEvent.click(screen.getByRole('button', { name: 'auth.signIn' }));
+
+        await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/admin/tenants/tenant-1'));
+    });
+
+    it('shows translated text for known admin error codes', async () => {
+        mocks.adminAuthAPI.login.mockRejectedValue({ response: { data: { error: { code: 'ADMIN_AUTH_UNAVAILABLE', message: 'Administrator sign-in is temporarily unavailable.' } } } });
+        renderQuery(<Routes><Route path="/admin/login" element={<AdminLogin />} /></Routes>, ['/admin/login']);
+        fireEvent.change(screen.getByLabelText('auth.email'), { target: { value: 'admin@neryth.test' } });
+        fireEvent.change(screen.getByLabelText('auth.password'), { target: { value: 'StrongPassword123' } });
+        fireEvent.click(screen.getByRole('button', { name: 'auth.signIn' }));
+        expect(await screen.findByRole('alert')).toHaveTextContent('admin.errors.authUnavailable');
     });
 
     it('renders a safe API error without leaking an object representation', async () => {
@@ -239,6 +303,87 @@ describe('Admin authentication shell', () => {
         fireEvent.change(screen.getByLabelText('auth.password'), { target: { value: 'wrong' } });
         fireEvent.click(screen.getByRole('button', { name: 'auth.signIn' }));
         expect(await screen.findByRole('alert')).toHaveTextContent('Invalid platform credentials');
+    });
+
+    it('completes the authenticator challenge and remembers only the selected browser', async () => {
+        mocks.adminAuthAPI.login.mockResolvedValue({
+            mfaRequired: true,
+            method: 'TOTP',
+            challengeToken: 'purpose-bound-challenge',
+        });
+        mocks.adminAuthAPI.verifyTotp.mockResolvedValue({
+            accessToken: 'totp-access-token',
+            authLevel: 'PASSWORD_TOTP',
+            user: adminUser,
+            trustedDevice: true,
+        });
+        renderQuery(<><Routes><Route path="/admin/login" element={<AdminLogin />} /><Route path="/admin" element={<div />} /></Routes><LocationProbe /></>, ['/admin/login']);
+
+        fireEvent.change(screen.getByLabelText('auth.email'), { target: { value: 'admin@neryth.test' } });
+        fireEvent.change(screen.getByLabelText('auth.password'), { target: { value: 'StrongPassword123' } });
+        fireEvent.click(screen.getByRole('button', { name: 'auth.signIn' }));
+
+        expect(await screen.findByText('admin.login.authenticatorTitle')).toBeInTheDocument();
+        fireEvent.change(screen.getByLabelText('admin.login.authenticatorCode'), { target: { value: '123456' } });
+        fireEvent.click(screen.getByRole('checkbox'));
+        fireEvent.click(screen.getByRole('button', { name: 'admin.login.verifyAuthenticator' }));
+
+        await waitFor(() => expect(mocks.adminAuthAPI.verifyTotp).toHaveBeenCalledWith('purpose-bound-challenge', '123456', true));
+        expect(useAdminStore.getState().adminAuthLevel).toBe('PASSWORD_TOTP');
+        expect(screen.getByTestId('location')).toHaveTextContent('/admin');
+    });
+
+    it('restarts at the password step when the server reports a spent MFA challenge', async () => {
+        mocks.adminAuthAPI.login.mockResolvedValue({
+            mfaRequired: true,
+            method: 'TOTP',
+            challengeToken: 'spent-challenge',
+        });
+        mocks.adminAuthAPI.verifyTotp.mockRejectedValue({
+            response: { status: 401, data: { error: { code: 'ADMIN_MFA_CHALLENGE_INVALID', message: 'Verification challenge is no longer valid. Sign in again.' } } },
+        });
+        renderQuery(<Routes><Route path="/admin/login" element={<AdminLogin />} /></Routes>, ['/admin/login']);
+
+        fireEvent.change(screen.getByLabelText('auth.email'), { target: { value: 'admin@neryth.test' } });
+        fireEvent.change(screen.getByLabelText('auth.password'), { target: { value: 'StrongPassword123' } });
+        fireEvent.click(screen.getByRole('button', { name: 'auth.signIn' }));
+        expect(await screen.findByText('admin.login.authenticatorTitle')).toBeInTheDocument();
+        fireEvent.change(screen.getByLabelText('admin.login.authenticatorCode'), { target: { value: '123456' } });
+        fireEvent.click(screen.getByRole('button', { name: 'admin.login.verifyAuthenticator' }));
+
+        expect(await screen.findByRole('alert')).toHaveTextContent('admin.login.errors.challengeExpired');
+        expect(screen.getByRole('button', { name: 'auth.signIn' })).toBeInTheDocument();
+        expect(screen.queryByLabelText('admin.login.authenticatorCode')).not.toBeInTheDocument();
+    });
+
+    it('uses one recovery code to enter the restricted security screen', async () => {
+        mocks.adminAuthAPI.login.mockResolvedValue({
+            mfaRequired: true,
+            method: 'TOTP',
+            challengeToken: 'purpose-bound-challenge',
+        });
+        mocks.adminAuthAPI.verifyRecoveryChallenge.mockResolvedValue({
+            accessToken: 'recovery-access-token',
+            authLevel: 'RECOVERY',
+            recoveryRestricted: true,
+            user: adminUser,
+        });
+        renderQuery(<><Routes><Route path="/admin/login" element={<AdminLogin />} /><Route path="/admin/security" element={<div />} /></Routes><LocationProbe /></>, ['/admin/login']);
+
+        fireEvent.change(screen.getByLabelText('auth.email'), { target: { value: 'admin@neryth.test' } });
+        fireEvent.change(screen.getByLabelText('auth.password'), { target: { value: 'StrongPassword123' } });
+        fireEvent.click(screen.getByRole('button', { name: 'auth.signIn' }));
+        await screen.findByText('admin.login.authenticatorTitle');
+        fireEvent.click(screen.getByRole('button', { name: 'admin.login.useRecoveryMethod' }));
+        fireEvent.change(screen.getByLabelText('admin.login.recoveryCode'), { target: { value: 'AAAA-BBBB-CCCC-DDDD' } });
+        fireEvent.click(screen.getByRole('button', { name: 'admin.login.completeRecovery' }));
+
+        await waitFor(() => expect(mocks.adminAuthAPI.verifyRecoveryChallenge).toHaveBeenCalledWith('purpose-bound-challenge', 'AAAA-BBBB-CCCC-DDDD'));
+        expect(useAdminStore.getState().isRecoveryRestricted).toBe(true);
+        await waitFor(
+            () => expect(screen.getByTestId('location')).toHaveTextContent('/admin/security'),
+            { timeout: 3_000 },
+        );
     });
 
     it('keeps the mobile admin navigation keyboard accessible', async () => {
@@ -435,10 +580,17 @@ describe('Tenant detail', () => {
         fireEvent.click(screen.getByRole('button', { name: 'admin.tenants.detail.impersonate' }));
         const impersonateDialog = screen.getByRole('dialog');
         fireEvent.change(within(impersonateDialog).getByLabelText('auth.password'), { target: { value: 'ConfirmPassword123' } });
-        fireEvent.click(within(impersonateDialog).getByRole('button', { name: 'admin.tenants.detail.impersonate' }));
-        await waitFor(() => expect(mocks.tenantsAPI.impersonate).toHaveBeenCalledWith('tenant-1', { confirmPassword: 'ConfirmPassword123' }));
-        expect(screen.getByTestId('location')).toHaveTextContent('/');
-        expect(useAuthStore.getState().token).toBe('tenant-token');
+        const assign = vi.fn();
+        vi.stubGlobal('location', { ...window.location, assign });
+        try {
+            fireEvent.click(within(impersonateDialog).getByRole('button', { name: 'admin.tenants.detail.impersonate' }));
+            await waitFor(() => expect(mocks.tenantsAPI.impersonate).toHaveBeenCalledWith('tenant-1', { confirmPassword: 'ConfirmPassword123' }));
+            // The admin origin hands off to the tenant app and never stores the tenant session itself.
+            await waitFor(() => expect(assign).toHaveBeenCalledWith('https://app.neryth.test/impersonate#code=one-time-code'));
+            expect(useAuthStore.getState().token).toBeNull();
+        } finally {
+            vi.unstubAllGlobals();
+        }
     });
 
     it('activates a suspended tenant and handles a missing tenant', async () => {
@@ -451,6 +603,122 @@ describe('Tenant detail', () => {
         mocks.tenantsAPI.getById.mockRejectedValueOnce({ response: { data: { error: { message: 'Tenant not found' } } } });
         renderQuery(<Routes><Route path="/admin/tenants/:id" element={<TenantDetail />} /></Routes>, ['/admin/tenants/tenant-404']);
         expect(await screen.findByRole('alert')).toHaveTextContent('Tenant not found');
+    });
+
+    it('lists tenant users and prevents the protected final administrator from being suspended', async () => {
+        renderQuery(<Routes><Route path="/admin/tenants/:id" element={<TenantDetail />} /></Routes>, ['/admin/tenants/tenant-1']);
+        expect(await screen.findByText('Ada Operator')).toBeInTheDocument();
+
+        const protectedAction = screen.getAllByRole('button', { name: 'admin.tenants.detail.suspendUser' })[0];
+        expect(protectedAction).toBeDisabled();
+        expect(screen.getByText('admin.tenants.detail.lastActiveAdmin')).toBeInTheDocument();
+
+        expect(await screen.findByText('Mert Technician')).toBeInTheDocument();
+        fireEvent.click(screen.getAllByRole('button', { name: 'admin.tenants.detail.suspendUser' })[1]);
+        const dialog = screen.getByRole('dialog');
+        fireEvent.click(within(dialog).getByRole('button', { name: 'admin.tenants.detail.suspendUser' }));
+        expect(await within(dialog).findByRole('alert')).toHaveTextContent('admin.tenants.detail.userActionReasonHelp');
+        fireEvent.change(within(dialog).getByLabelText('admin.tenants.detail.userActionReason'), { target: { value: 'Operational review' } });
+        fireEvent.click(within(dialog).getByRole('button', { name: 'admin.tenants.detail.suspendUser' }));
+        await waitFor(() => expect(mocks.adminTenantUsersAPI.updateAccess).toHaveBeenCalledWith('tenant-1', 'tenant-user-2', { action: 'SUSPEND', reason: 'Operational review' }));
+
+        fireEvent.click(screen.getByRole('button', { name: 'admin.tenants.detail.reactivateUser' }));
+        const reactivateDialog = screen.getByRole('dialog');
+        fireEvent.click(within(reactivateDialog).getByRole('button', { name: 'admin.tenants.detail.reactivateUser' }));
+        expect(await within(reactivateDialog).findByRole('alert')).toHaveTextContent('admin.tenants.detail.userActionReasonHelp');
+        fireEvent.change(within(reactivateDialog).getByLabelText('admin.tenants.detail.userActionReason'), { target: { value: 'Access revalidated' } });
+        fireEvent.click(within(reactivateDialog).getByRole('button', { name: 'admin.tenants.detail.reactivateUser' }));
+        await waitFor(() => expect(mocks.adminTenantUsersAPI.updateAccess).toHaveBeenCalledWith('tenant-1', 'tenant-user-3', { action: 'REACTIVATE', reason: 'Access revalidated' }));
+    });
+
+    it('hides tenant mutations from a read-only support role', async () => {
+        useAdminStore.setState({ adminUser: { ...adminUser, role: 'PLATFORM_SUPPORT', permissions: ['tenant.read'] } });
+        renderQuery(<Routes><Route path="/admin/tenants/:id" element={<TenantDetail />} /></Routes>, ['/admin/tenants/tenant-1']);
+
+        expect(await screen.findByText('Mert Technician')).toBeInTheDocument();
+        for (const name of ['admin.tenants.detail.impersonate', 'admin.tenants.suspend', 'common.edit', 'admin.tenants.detail.suspendUser', 'admin.tenants.detail.addDomain']) {
+            expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
+        }
+    });
+
+    it('shows the one-time DNS ownership record returned when a domain is added', async () => {
+        mocks.tenantsAPI.addDomain.mockResolvedValueOnce({
+            success: true,
+            instructions: {
+                record: { type: 'CNAME', name: 'new.northwind.test', value: 'neryth.test' },
+                ownershipChallenge: { type: 'TXT', name: '_neryth-challenge.new.northwind.test', value: 'one-time-token' },
+            },
+        });
+        renderQuery(<Routes><Route path="/admin/tenants/:id" element={<TenantDetail />} /></Routes>, ['/admin/tenants/tenant-1']);
+        fireEvent.change(await screen.findByLabelText('admin.tenants.detail.customDomains'), { target: { value: 'new.northwind.test' } });
+        fireEvent.click(screen.getByRole('button', { name: 'admin.tenants.detail.addDomain' }));
+        expect(await screen.findByText('one-time-token')).toBeInTheDocument();
+        expect(screen.getByText('TXT _neryth-challenge.new.northwind.test')).toBeInTheDocument();
+    });
+
+    it('explains why the final active tenant administrator cannot be suspended', async () => {
+        mocks.adminTenantUsersAPI.updateAccess.mockRejectedValueOnce({ response: { status: 409, data: { error: { code: 'LAST_ACTIVE_ADMIN_REQUIRED', message: 'The tenant user access change could not be completed.' } } } });
+        renderQuery(<Routes><Route path="/admin/tenants/:id" element={<TenantDetail />} /></Routes>, ['/admin/tenants/tenant-1']);
+        expect(await screen.findByText('Mert Technician')).toBeInTheDocument();
+        fireEvent.click(screen.getAllByRole('button', { name: 'admin.tenants.detail.suspendUser' })[1]);
+        const dialog = screen.getByRole('dialog');
+        fireEvent.change(within(dialog).getByLabelText('admin.tenants.detail.userActionReason'), { target: { value: 'Operational review' } });
+        fireEvent.click(within(dialog).getByRole('button', { name: 'admin.tenants.detail.suspendUser' }));
+        expect(await within(dialog).findByRole('alert')).toHaveTextContent('admin.errors.lastActiveAdminRequired');
+    });
+});
+
+describe('Admin plan selectors and badges', () => {
+    const PLAN_LABELS = ['free', 'evaluation', 'basic', 'team', 'pro', 'enterprise'].map((code) => `admin.plans.${code}`);
+
+    it('offers every plan code the backend accepts when creating a tenant, free first', async () => {
+        renderQuery(<TenantCreate />);
+        const select = screen.getByLabelText('admin.tenants.plan');
+        expect(within(select).getAllByRole('option').map((option) => option.textContent)).toEqual(PLAN_LABELS);
+
+        fireEvent.change(screen.getByLabelText('admin.tenants.create.companyName'), { target: { value: 'Pilot Yard' } });
+        fireEvent.change(screen.getByLabelText('admin.tenants.create.subdomain'), { target: { value: 'pilot-yard' } });
+        fireEvent.change(select, { target: { value: 'free' } });
+        fireEvent.click(screen.getByRole('button', { name: 'admin.tenants.create.submit' }));
+        await waitFor(() => expect(mocks.tenantsAPI.create).toHaveBeenCalledWith(expect.objectContaining({ plan: 'free' })));
+    });
+
+    it('labels every plan in the list filter and badges, including legacy and unknown codes', async () => {
+        const plans = ['free', 'evaluation', 'basic', 'team', 'pro', 'enterprise', 'professional', 'custom-x'];
+        mocks.tenantsAPI.getAll.mockResolvedValue({
+            success: true,
+            data: plans.map((plan, index) => ({ ...tenant, id: `tenant-${index}`, name: `Tenant ${plan}`, plan })),
+            total: plans.length,
+            totalPages: 1,
+        });
+        renderQuery(<TenantList />);
+        await screen.findAllByText('Tenant free');
+
+        const filter = screen.getByRole('combobox', { name: 'admin.tenants.plan' });
+        expect(within(filter).getAllByRole('option').map((option) => option.textContent)).toEqual(['admin.tenants.list.allPlans', ...PLAN_LABELS]);
+        fireEvent.change(filter, { target: { value: 'free' } });
+        await waitFor(() => expect(mocks.tenantsAPI.getAll).toHaveBeenCalledWith(expect.objectContaining({ plan: 'free' })));
+
+        const badges = Array.from(document.querySelectorAll('td .badge-info')).map((node) => node.textContent);
+        expect(badges).toEqual([...PLAN_LABELS, 'admin.plans.pro', 'custom-x']);
+    });
+
+    it('moves a Free tenant to a higher plan from the detail page without any payment step', async () => {
+        mocks.tenantsAPI.getById.mockResolvedValue({ success: true, data: { ...tenantDetail, plan: 'free', maxUsers: 3, maxFacilities: 1 } });
+        renderQuery(<Routes><Route path="/admin/tenants/:id" element={<TenantDetail />} /></Routes>, ['/admin/tenants/tenant-1']);
+        expect(await screen.findByRole('heading', { name: 'Northwind Marine', level: 1 })).toBeInTheDocument();
+        expect(screen.getAllByText('admin.plans.free').length).toBeGreaterThan(0);
+
+        fireEvent.click(screen.getByRole('button', { name: 'common.edit' }));
+        const select = screen.getByLabelText('admin.tenants.plan');
+        expect(within(select).getAllByRole('option').map((option) => option.textContent)).toEqual(PLAN_LABELS);
+        expect(select).toHaveValue('free');
+        fireEvent.change(select, { target: { value: 'team' } });
+        fireEvent.change(screen.getByLabelText('admin.tenants.maxUsers'), { target: { value: '12' } });
+        fireEvent.change(screen.getByLabelText('admin.tenants.maxFacilities'), { target: { value: '2' } });
+        fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+
+        await waitFor(() => expect(mocks.tenantsAPI.update).toHaveBeenCalledWith('tenant-1', expect.objectContaining({ plan: 'team', maxUsers: 12, maxFacilities: 2 })));
     });
 });
 

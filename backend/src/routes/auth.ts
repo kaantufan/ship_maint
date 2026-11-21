@@ -16,11 +16,10 @@ import {
     DeviceLimitReachedError,
     RefreshAlreadyRotatedError,
 } from '../services/authService';
-import { generateSecret, generateURI, verifySync } from 'otplib';
-import QRCode from 'qrcode';
 import { verifyTurnstile } from '../services/turnstileService';
 import logger from '../config/logger';
 import { disconnectPersonnelSockets } from '../socket/socketServer';
+import { RevocationStoreUnavailableError } from '../services/cacheInvalidator';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import {
     buildUserAuthorizationVersion,
@@ -39,11 +38,14 @@ import {
 import { buildErrorResponse } from '../utils/errors';
 import { parseOrganizationCode } from '../utils/organizationCode';
 import { canonicalizeEmail } from '../utils/emailCanonicalization';
+import { FORGOT_PASSWORD_GENERIC_MESSAGE } from '../middleware/rateLimitHelpers';
+import { checkEmailDeliverability } from '../utils/emailDeliverability';
 import { workspaceLoginService } from '../services/workspaceLoginService';
 import {
     confirmInvitationInTransaction,
     digestInvitationToken,
     invitationTokenMatches,
+    isSelfRegistrationLifecycleUser,
     verifyInvitationRoutingToken,
 } from '../services/tenantAccessInvitationDelivery';
 import {
@@ -101,6 +103,15 @@ function includeDeletedUserWhere<T extends Prisma.UserWhereInput>(
  */
 const DUMMY_BCRYPT_HASH =
     '$2a$12$hiTnEPRq8F9zp0gIwMLFR.VtWRIIbd.MZ/6U0A4CPs4y3plPC7hi6';
+
+// Lockout identifier for password re-authentication (change-password / change-email).
+// Derived from the authenticated user id, so no unauthenticated request can write it.
+const REAUTH_LOCK_PREFIX = 'reauth:';
+const reauthLockKey = (userId: string): string => `${REAUTH_LOCK_PREFIX}${userId}`;
+
+// REV-S-02: 8 password compares (MAX_PASSWORD_COMPARISONS) x ~220 ms (bcrypt cost 12,
+// main thread) = ~1760 ms worst case, plus ~25% headroom for queries and event-loop jitter.
+const SHARED_LOGIN_FAILURE_FLOOR_MS = 2200;
 
 async function resolveAuthenticationCompanyId(
     req: Request,
@@ -213,7 +224,6 @@ function sendAuthenticatedLoginResponse(res: Response, tokens: Awaited<ReturnTyp
         data: {
             status: 'authenticated',
             accessToken: tokens.accessToken,
-            refreshToken: tokens.refreshToken,
             user: {
                 id: currentUser.id,
                 email: currentUser.email,
@@ -258,6 +268,7 @@ router.post('/login',
                 : identifierInput.toLowerCase();
             const ipAddress = req.ip || req.socket.remoteAddress || 'unknown';
             const userAgent = req.headers['user-agent'] || '';
+            const requestStartedAt = Date.now();
 
             // Cloudflare Turnstile bot protection (active when TURNSTILE_SECRET_KEY set)
             const turnstileResult = await verifyTurnstile(turnstileToken, ipAddress, 'user-login');
@@ -278,22 +289,40 @@ router.post('/login',
             // durable, one-use workspace challenge. Tenant hosts retain the
             // existing username/email and optional matching organization rules.
             if (!req.tenantId) {
-                if (!isEmail || (typeof organization === 'string' && organization.trim().length > 0)) {
-                    await bcrypt.compare(password, DUMMY_BCRYPT_HASH);
+                // Every failed response (wrong password, locked, malformed) leaves at the
+                // same fixed floor from request start, so timing reveals neither the lock
+                // state nor the number of workspaces behind the e-mail (REV-S-02).
+                const rejectSharedLogin = async () => {
+                    const remainingMs = SHARED_LOGIN_FAILURE_FLOOR_MS - (Date.now() - requestStartedAt);
+                    if (remainingMs > 0) await new Promise((resolve) => setTimeout(resolve, remainingMs));
                     res.status(401).json(buildErrorResponse('INVALID_CREDENTIALS', 'Invalid credentials'));
+                };
+                if (!isEmail || !identifier || (typeof organization === 'string' && organization.trim().length > 0)) {
+                    await bcrypt.compare(password, DUMMY_BCRYPT_HASH);
+                    await rejectSharedLogin();
+                    return;
+                }
+                // No company is known before the password verifies, so failures
+                // are counted per email in a `shared:` namespace (companyId null)
+                // with the same per-network + account-wide policy as tenant hosts.
+                // A locked identity gets the same generic 401 as a wrong password
+                // (no lockout oracle) after one dummy compare for timing parity.
+                const sharedKey = `shared:${identifier}`;
+                const sharedLock = await authService.checkAccountLock(sharedKey, null, ipAddress);
+                if (sharedLock.locked) {
+                    await bcrypt.compare(password, DUMMY_BCRYPT_HASH);
+                    await rejectSharedLogin();
                     return;
                 }
                 const workspaceNonce = crypto.randomBytes(32).toString('base64url');
                 const workspaceLogin = await workspaceLoginService.prepare(identifier, password, workspaceNonce);
-                if (!workspaceLogin) {
-                    res.status(401).json(buildErrorResponse('INVALID_CREDENTIALS', 'Invalid credentials'));
-                    return;
-                }
-                if (workspaceLogin.kind === 'invalid') {
-                    res.status(401).json(buildErrorResponse('INVALID_CREDENTIALS', 'Invalid credentials'));
+                if (!workspaceLogin || workspaceLogin.kind === 'invalid') {
+                    await authService.recordLoginAttempt(sharedKey, ipAddress, false, null, userAgent);
+                    await rejectSharedLogin();
                     return;
                 }
                 if (workspaceLogin.kind === 'selection_required') {
+                    await authService.recordLoginAttempt(sharedKey, ipAddress, true, null, userAgent);
                     setWorkspaceLoginNonceCookie(res, workspaceNonce);
                     res.json({
                         success: true,
@@ -310,9 +339,10 @@ router.post('/login',
                 const directLock = await authService.checkAccountLock(
                     workspaceLogin.candidate.email,
                     workspaceLogin.candidate.companyId,
+                    ipAddress,
                 );
                 if (directLock.locked) {
-                    res.status(401).json(buildErrorResponse('INVALID_CREDENTIALS', 'Invalid credentials'));
+                    await rejectSharedLogin();
                     return;
                 }
                 const tokens = await authService.generateWorkspaceSelectionLoginSession(
@@ -322,11 +352,20 @@ router.post('/login',
                     req,
                 );
                 if (!tokens) {
-                    res.status(401).json(buildErrorResponse('INVALID_CREDENTIALS', 'Invalid credentials'));
+                    await rejectSharedLogin();
                     return;
                 }
+                await authService.recordLoginAttempt(sharedKey, ipAddress, true, null, userAgent);
                 await authService.recordLoginAttempt(identifier, ipAddress, true, tokens.user.companyId, userAgent);
                 sendAuthenticatedLoginResponse(res, tokens);
+                return;
+            }
+
+            // The re-authentication lockout namespace must stay unwritable from this
+            // unauthenticated endpoint (failures are recorded under the raw identifier).
+            if (identifier.startsWith(REAUTH_LOCK_PREFIX)) {
+                await bcrypt.compare(password, DUMMY_BCRYPT_HASH);
+                res.status(401).json(buildErrorResponse('INVALID_CREDENTIALS', 'Invalid credentials'));
                 return;
             }
 
@@ -337,15 +376,19 @@ router.post('/login',
                 return;
             }
 
-            // Account lockout is tenant-scoped. The separate route limiter
-            // remains IP-scoped and covers invalid or missing organizations.
-            const lockCheck = await authService.checkAccountLock(identifier, authenticationCompanyId);
+            // Account lockout is tenant-scoped and counted per (account,
+            // client network) plus a higher account-wide ceiling, so failures
+            // from one network cannot lock the real user out everywhere. The
+            // separate route limiter remains IP-scoped and covers invalid or
+            // missing organizations.
+            const lockCheck = await authService.checkAccountLock(identifier, authenticationCompanyId, ipAddress);
             if (lockCheck.locked) {
-                const retryMinutes = Math.ceil((lockCheck.retryAfterMs || 0) / 60000);
+                const retryMinutes = Math.max(1, Math.ceil((lockCheck.retryAfterMs || 0) / 60000));
                 logger.warn('Account locked due to too many failed attempts', {
                     identifier,
                     companyId: authenticationCompanyId,
                     ipAddress,
+                    lockScope: lockCheck.scope,
                 });
                 res.status(429).json(buildErrorResponse(
                     'ACCOUNT_LOCKED',
@@ -426,38 +469,6 @@ router.post('/login',
                 return;
             }
 
-            if (!isCompanyAuthenticationEligible(user.company)) {
-                await bcrypt.compare(password, DUMMY_BCRYPT_HASH);
-                await authService.recordLoginAttempt(identifier, ipAddress, false, user.companyId, userAgent);
-                res.status(401).json(buildErrorResponse('COMPANY_INACTIVE', 'Company account is inactive'));
-                return;
-            }
-
-            // Authentication eligibility must be resolved before any device
-            // session is updated or evicted. Token issuance applies the same
-            // policy as a final TOCTOU guard; keeping the route check generic
-            // prevents APPROVED-but-unverified users from reaching that guard
-            // as a 500 after mutating device state.
-            if (user.status === UserStatus.REJECTED) {
-                await bcrypt.compare(password, DUMMY_BCRYPT_HASH);
-                await authService.recordLoginAttempt(identifier, ipAddress, false, user.companyId, userAgent);
-                res.status(401).json(buildErrorResponse(
-                    'ACCOUNT_REJECTED',
-                    'Account has been rejected. Contact your administrator.',
-                ));
-                return;
-            }
-
-            if (!isUserAuthenticationEligible(user)) {
-                await bcrypt.compare(password, DUMMY_BCRYPT_HASH);
-                await authService.recordLoginAttempt(identifier, ipAddress, false, user.companyId, userAgent);
-                res.status(401).json(buildErrorResponse(
-                    'ACCOUNT_PENDING',
-                    'Account pending approval. Please verify your email first.',
-                ));
-                return;
-            }
-
             const isPasswordValid = await bcrypt.compare(password, user.passwordHash);
             if (!isPasswordValid) {
                 await authService.recordLoginAttempt(identifier, ipAddress, false, user.companyId, userAgent);
@@ -475,6 +486,39 @@ router.post('/login',
                     metadata: { attemptedEmail: identifier, reason: 'INVALID_PASSWORD' }
                 });
                 res.status(401).json(buildErrorResponse('INVALID_CREDENTIALS', 'Invalid credentials'));
+                return;
+            }
+
+            if (!isCompanyAuthenticationEligible(user.company)) {
+                await authService.recordLoginAttempt(identifier, ipAddress, false, user.companyId, userAgent);
+                res.status(401).json(buildErrorResponse('COMPANY_INACTIVE', 'Company account is inactive'));
+                return;
+            }
+
+            // Account state is disclosed only after the password verified, so
+            // COMPANY_INACTIVE / ACCOUNT_REJECTED / ACCOUNT_PENDING cannot be
+            // used to enumerate accounts. The compare above is the one real
+            // bcrypt run for every existing, active user (timing parity).
+            // Authentication eligibility must be resolved before any device
+            // session is updated or evicted. Token issuance applies the same
+            // policy as a final TOCTOU guard; keeping the route check generic
+            // prevents APPROVED-but-unverified users from reaching that guard
+            // as a 500 after mutating device state.
+            if (user.status === UserStatus.REJECTED) {
+                await authService.recordLoginAttempt(identifier, ipAddress, false, user.companyId, userAgent);
+                res.status(401).json(buildErrorResponse(
+                    'ACCOUNT_REJECTED',
+                    'Account has been rejected. Contact your administrator.',
+                ));
+                return;
+            }
+
+            if (!isUserAuthenticationEligible(user)) {
+                await authService.recordLoginAttempt(identifier, ipAddress, false, user.companyId, userAgent);
+                res.status(401).json(buildErrorResponse(
+                    'ACCOUNT_PENDING',
+                    'Account pending approval. Please verify your email first.',
+                ));
                 return;
             }
 
@@ -538,7 +582,9 @@ router.post('/select-workspace',
                 res.status(401).json(buildErrorResponse('INVALID_CREDENTIALS', 'Invalid credentials'));
                 return;
             }
-            const selectionLock = await authService.checkAccountLock(candidate.email, candidate.companyId);
+            const ipAddress = req.ip || req.socket.remoteAddress || 'unknown';
+            const userAgent = req.headers['user-agent'] || '';
+            const selectionLock = await authService.checkAccountLock(candidate.email, candidate.companyId, ipAddress);
             if (selectionLock.locked) {
                 clearWorkspaceLoginNonceCookie(res);
                 res.status(401).json(buildErrorResponse('INVALID_CREDENTIALS', 'Invalid credentials'));
@@ -555,8 +601,6 @@ router.post('/select-workspace',
                 res.status(401).json(buildErrorResponse('INVALID_CREDENTIALS', 'Invalid credentials'));
                 return;
             }
-            const ipAddress = req.ip || req.socket.remoteAddress || 'unknown';
-            const userAgent = req.headers['user-agent'] || '';
             await authService.recordLoginAttempt(tokens.user.email, ipAddress, true, tokens.user.companyId, userAgent);
             clearWorkspaceLoginNonceCookie(res);
             sendAuthenticatedLoginResponse(res, tokens);
@@ -577,11 +621,17 @@ router.post('/select-workspace',
 // ============================================
 router.post('/refresh', async (req: Request, res: Response) => {
     try {
-        // Read refresh token from cookie first, then body
-        const refreshToken = req.cookies?.refresh_token || req.body?.refreshToken;
+        // Browser refresh credentials are cookie-only. Accepting a body token
+        // would expose the long-lived credential to JavaScript and storage.
+        const refreshToken = req.cookies?.refresh_token;
 
         if (!refreshToken) {
-            res.status(401).json({ success: false, error: 'No refresh token provided' });
+            res.status(401).json({
+                error: {
+                    code: 'REFRESH_COOKIE_REQUIRED',
+                    message: 'Refresh cookie is required',
+                },
+            });
             return;
         }
 
@@ -589,7 +639,12 @@ router.post('/refresh', async (req: Request, res: Response) => {
 
         if (!tokens) {
             clearAuthCookies(res);
-            res.status(401).json({ success: false, error: 'Invalid or expired refresh token' });
+            res.status(401).json({
+                error: {
+                    code: 'REFRESH_TOKEN_INVALID',
+                    message: 'Invalid or expired refresh token',
+                },
+            });
             return;
         }
 
@@ -599,7 +654,7 @@ router.post('/refresh', async (req: Request, res: Response) => {
             success: true,
             data: {
                 accessToken: tokens.accessToken,
-                refreshToken: tokens.refreshToken}
+            },
         });
     } catch (error) {
         if (error instanceof RefreshAlreadyRotatedError) {
@@ -612,7 +667,12 @@ router.post('/refresh', async (req: Request, res: Response) => {
             return;
         }
         logger.error('Token refresh error', { error });
-        res.status(500).json({ success: false, error: 'Token refresh failed' });
+        res.status(500).json({
+            error: {
+                code: 'TOKEN_REFRESH_FAILED',
+                message: 'Token refresh failed',
+            },
+        });
     }
 });
 
@@ -642,38 +702,60 @@ router.post('/logout', async (req: Request, res: Response) => {
             // Also clear auth state and disconnect open sockets on every instance.
             // Claims are signature-verified before selecting a tenant/user; using
             // jwt.decode here would permit a forged logout request to kick a victim.
+            let decoded: {
+                userId?: string;
+                companyId?: string;
+                type?: string;
+            } | undefined;
             try {
-                const decoded = jwt.verify(accessToken, config.jwtSecret) as {
+                decoded = jwt.verify(accessToken, config.jwtSecret, {
+                    algorithms: ['HS256'],
+                }) as {
                     userId?: string;
                     companyId?: string;
                     type?: string;
                 };
-                if (
-                    (decoded.type === 'user' || decoded.type === 'impersonation')
-                    && typeof decoded.userId === 'string'
-                    && typeof decoded.companyId === 'string'
-                ) {
-                    authService.revokeAccessToken(accessToken);
-                    if (decoded.type === 'user') {
-                        invalidateUserCache(decoded.userId);
-                        disconnectPersonnelSockets(
-                            decoded.companyId,
-                            [decoded.userId],
-                            'session-logged-out',
-                        );
-                    }
-                }
             } catch {
                 // Ignore malformed/expired tokens. Never use unverified claims
                 // to select another user's sockets for disconnection.
+                decoded = undefined;
+            }
+            if (
+                decoded
+                && (decoded.type === 'user' || decoded.type === 'impersonation')
+                && typeof decoded.userId === 'string'
+                && typeof decoded.companyId === 'string'
+            ) {
+                // Infrastructure failures from this point must reach the outer
+                // fail-closed handler; they are not malformed-token failures.
+                await authService.revokeAccessToken(accessToken);
+                if (decoded.type === 'user') {
+                    invalidateUserCache(decoded.userId);
+                    disconnectPersonnelSockets(
+                        decoded.companyId,
+                        [decoded.userId],
+                        'session-logged-out',
+                    );
+                }
             }
         }
 
         clearAuthCookies(res);
         res.json({ success: true, message: 'Logged out successfully' });
-    } catch {
-        clearAuthCookies(res);
-        res.json({ success: true, message: 'Logged out' });
+    } catch (error) {
+        logger.warn('Logout denied because durable credential revocation is unavailable', {
+            requestId: req.requestId,
+            code: error instanceof RevocationStoreUnavailableError
+                ? error.code
+                : 'CREDENTIAL_REVOCATION_FAILED',
+            errorName: error instanceof Error ? error.name : 'UnknownError',
+        });
+        res.status(503).json({
+            error: {
+                code: 'AUTHORIZATION_UNAVAILABLE',
+                message: 'Authentication is temporarily unavailable',
+            },
+        });
     }
 });
 
@@ -720,95 +802,6 @@ router.post('/logout-all', authenticate, async (req: Request, res: Response) => 
         res.status(500).json({ success: false, error: 'Failed to logout from all devices' });
     }
 });
-
-// ============================================
-// ADMIN 2FA TOTP — setup, verify-and-enable, disable (P0-4)
-// ============================================
-import { authenticateAdmin, requireAdminStepUp } from '../middleware/auth';
-
-router.post('/admin/2fa/setup', authenticateAdmin, requireAdminStepUp, async (req: Request, res: Response) => {
-    try {
-        const adminId = (req as any).adminUser?.id;
-        if (!adminId) { res.status(401).json({ success: false, error: 'Not authenticated' }); return; }
-        const adminUser = await prisma.adminUser.findUnique({ where: { id: adminId } });
-        if (!adminUser) { res.status(404).json({ success: false, error: 'Admin not found' }); return; }
-        if (adminUser.totpEnabled) { res.status(409).json({ success: false, error: '2FA already enabled' }); return; }
-
-        const secret = generateSecret();
-        await prisma.adminUser.update({ where: { id: adminId }, data: { totpSecret: secret, totpEnabled: false } });
-        const otpauthUrl = generateURI({ label: adminUser.email, issuer: 'Neryth Admin', secret });
-        const qrDataUrl = await QRCode.toDataURL(otpauthUrl);
-
-        res.json({ success: true, data: { secret, otpauthUrl, qrDataUrl } });
-    } catch (error) {
-        logger.error('Admin 2FA setup error', { error });
-        res.status(500).json({ success: false, error: 'Failed to start 2FA setup' });
-    }
-});
-
-router.post('/admin/2fa/verify',
-    authenticateAdmin,
-    requireAdminStepUp,
-    body('totpCode').isLength({ min: 6, max: 8 }),
-    async (req: Request, res: Response) => {
-        try {
-            const errors = validationResult(req);
-            if (!errors.isEmpty()) { res.status(400).json({ success: false, error: 'Invalid totpCode' }); return; }
-            const adminId = (req as any).adminUser?.id;
-            const { totpCode } = req.body;
-            const adminUser = await prisma.adminUser.findUnique({ where: { id: adminId } });
-            if (!adminUser || !adminUser.totpSecret) { res.status(400).json({ success: false, error: 'No 2FA setup in progress' }); return; }
-            const valid = verifySync({ token: totpCode, secret: adminUser.totpSecret, strategy: 'totp' }).valid;
-            if (!valid) { res.status(401).json({ success: false, error: 'Invalid TOTP code' }); return; }
-
-            await prisma.adminUser.update({ where: { id: adminId }, data: { totpEnabled: true } });
-            await prisma.adminAuditLog.create({
-                data: {
-                    adminUserId: adminId,
-                    action: 'ADMIN_2FA_ENABLED',
-                    description: `Admin enabled 2FA: ${adminUser.email}`,
-                    ipAddress: req.ip || 'unknown'
-                }
-            });
-            res.json({ success: true, message: '2FA enabled' });
-        } catch (error) {
-            logger.error('Admin 2FA verify error', { error });
-            res.status(500).json({ success: false, error: 'Failed to verify 2FA' });
-        }
-    }
-);
-
-router.post('/admin/2fa/disable',
-    authenticateAdmin,
-    requireAdminStepUp,
-    body('totpCode').isLength({ min: 6, max: 8 }),
-    async (req: Request, res: Response) => {
-        try {
-            const adminId = (req as any).adminUser?.id;
-            const { totpCode } = req.body;
-            const adminUser = await prisma.adminUser.findUnique({ where: { id: adminId } });
-            if (!adminUser || !adminUser.totpEnabled || !adminUser.totpSecret) {
-                res.status(400).json({ success: false, error: '2FA is not enabled' }); return;
-            }
-            const valid = verifySync({ token: totpCode, secret: adminUser.totpSecret, strategy: 'totp' }).valid;
-            if (!valid) { res.status(401).json({ success: false, error: 'Invalid TOTP code' }); return; }
-
-            await prisma.adminUser.update({ where: { id: adminId }, data: { totpEnabled: false, totpSecret: null } });
-            await prisma.adminAuditLog.create({
-                data: {
-                    adminUserId: adminId,
-                    action: 'ADMIN_2FA_DISABLED',
-                    description: `Admin disabled 2FA: ${adminUser.email}`,
-                    ipAddress: req.ip || 'unknown'
-                }
-            });
-            res.json({ success: true, message: '2FA disabled' });
-        } catch (error) {
-            logger.error('Admin 2FA disable error', { error });
-            res.status(500).json({ success: false, error: 'Failed to disable 2FA' });
-        }
-    }
-);
 
 // ============================================
 // TENANT BRANDING (public)
@@ -1039,6 +1032,18 @@ router.post('/change-password',
                 return;
             }
 
+            // Re-authentication is throttled in its own lockout namespace (AUTHN-12,
+            // REV-S-01): anonymous login failures must not block a signed-in user.
+            const ipAddress = req.ip || req.socket?.remoteAddress || 'unknown';
+            const reauthLock = await authService.checkAccountLock(reauthLockKey(req.user!.id), req.user!.companyId, ipAddress);
+            if (reauthLock.locked) {
+                res.status(429).json(buildErrorResponse(
+                    'ACCOUNT_LOCKED',
+                    'Too many failed password attempts. Try again later.',
+                ));
+                return;
+            }
+
             const db = getTenantPrisma(req.user!.companyId);
             const user = await db.user.findFirst({
                 where: { id: req.user!.id }
@@ -1051,6 +1056,9 @@ router.post('/change-password',
 
             const isPasswordValid = await bcrypt.compare(currentPassword, user.passwordHash);
             if (!isPasswordValid) {
+                await authService.recordLoginAttempt(
+                    reauthLockKey(req.user!.id), ipAddress, false, req.user!.companyId, req.headers['user-agent'] || '',
+                );
                 res.status(401).json(buildErrorResponse(
                     'CURRENT_PASSWORD_INVALID',
                     'Current password is incorrect',
@@ -1153,6 +1161,14 @@ router.post('/change-password',
             res.json({ success: true, message: 'Password changed successfully' });
         } catch (error: unknown) {
             if (hasErrorCode(error, 'CURRENT_PASSWORD_INVALID')) {
+                // Raised inside the locked transaction (password changed concurrently).
+                await authService.recordLoginAttempt(
+                    reauthLockKey(req.user!.id),
+                    req.ip || req.socket?.remoteAddress || 'unknown',
+                    false,
+                    req.user!.companyId,
+                    req.headers['user-agent'] || '',
+                ).catch(() => undefined);
                 res.status(401).json(buildErrorResponse(
                     'CURRENT_PASSWORD_INVALID',
                     'Current password is incorrect',
@@ -1189,6 +1205,31 @@ router.post('/change-email',
             const newEmail = canonicalizeEmail(req.body?.newEmail);
             if (!isBcryptCompatiblePassword(currentPassword) || !newEmail) {
                 res.status(400).json(buildErrorResponse('INVALID_EMAIL_CHANGE', 'A valid password and email are required'));
+                return;
+            }
+
+            // Re-authentication is throttled in its own lockout namespace (AUTHN-12,
+            // REV-S-01): anonymous login failures must not block a signed-in user.
+            const ipAddress = req.ip || req.socket?.remoteAddress || 'unknown';
+            const reauthLock = await authService.checkAccountLock(reauthLockKey(req.user!.id), req.user!.companyId, ipAddress);
+            if (reauthLock.locked) {
+                res.status(429).json(buildErrorResponse(
+                    'ACCOUNT_LOCKED',
+                    'Too many failed password attempts. Try again later.',
+                ));
+                return;
+            }
+
+            // After the lockout gate (a locked user triggers no DNS/SMTP work) and before the
+            // transaction (no network I/O under the row lock). Answers 400 regardless of the
+            // password, so it reveals nothing about it and never counts as a failed attempt.
+            const deliverability = await checkEmailDeliverability(newEmail);
+            if (!deliverability.ok) {
+                res.status(400).json(buildErrorResponse(
+                    'EMAIL_UNDELIVERABLE',
+                    'This email address cannot receive mail. Check it and try again.',
+                    { reason: deliverability.reason },
+                ));
                 return;
             }
 
@@ -1291,6 +1332,14 @@ router.post('/change-email',
             });
         } catch (error: unknown) {
             if (hasErrorCode(error, 'CURRENT_PASSWORD_INVALID')) {
+                // Recorded after the transaction so the failure survives its rollback.
+                await authService.recordLoginAttempt(
+                    reauthLockKey(req.user!.id),
+                    req.ip || req.socket?.remoteAddress || 'unknown',
+                    false,
+                    req.user!.companyId,
+                    req.headers['user-agent'] || '',
+                ).catch(() => undefined);
                 res.status(401).json(buildErrorResponse('CURRENT_PASSWORD_INVALID', 'Current password is incorrect'));
                 return;
             }
@@ -1436,20 +1485,28 @@ router.get('/verify-email', (req: Request, res: Response) => {
     }
 });
 
+function sendInvalidVerificationToken(res: Response): void {
+    res.status(400).json(buildErrorResponse(
+        'VERIFICATION_TOKEN_INVALID_OR_EXPIRED',
+        'Invalid or expired verification token',
+    ));
+}
+
 // ============================================
 // VERIFY EMAIL — atomically consumes the email token and issues a bound setup challenge
 // ============================================
 router.post('/verify-email',
-    body('token').isLength({ min: 10 }),
+    body('token').isString().isLength({ min: 10 }),
     async (req: Request, res: Response) => {
         try {
             const errors = validationResult(req);
-            if (!errors.isEmpty()) {
-                res.status(400).json(buildErrorResponse('INVALID_TOKEN', 'Invalid token'));
+            const token: unknown = req.body?.token;
+            // Malformed, unknown, consumed and expired tokens share one
+            // response so the endpoint cannot be used to probe token state.
+            if (!errors.isEmpty() || typeof token !== 'string') {
+                sendInvalidVerificationToken(res);
                 return;
             }
-
-            const { token } = req.body;
 
             const now = new Date();
             const signedRouting = verifyInvitationRoutingToken(token, now);
@@ -1470,10 +1527,7 @@ router.post('/verify-email',
                     });
 
             if (!user) {
-                res.status(400).json(buildErrorResponse(
-                    'VERIFICATION_TOKEN_INVALID_OR_EXPIRED',
-                    'Invalid or expired verification token',
-                ));
+                sendInvalidVerificationToken(res);
                 return;
             }
 
@@ -1514,7 +1568,7 @@ router.post('/verify-email',
                     !current
                     || current.companyId !== user.companyId
                     || current.deletedAt !== null
-                    || !current.isActive
+                    || (!current.isActive && !isSelfRegistrationLifecycleUser(current))
                     || current.status !== UserStatus.PENDING
                     || current.emailVerified
                     || !invitationTokenMatches(current.emailVerificationToken, token)
@@ -1531,13 +1585,27 @@ router.post('/verify-email',
                 });
             });
             if (!verifiedState) {
-                res.status(400).json(buildErrorResponse(
-                    'VERIFICATION_TOKEN_INVALID_OR_EXPIRED',
-                    'Invalid or expired verification token',
-                ));
+                sendInvalidVerificationToken(res);
                 return;
             }
             invalidateUserCache(verifiedState.id);
+
+            const isSelfRegistration = isSelfRegistrationLifecycleUser(verifiedState);
+            if (isSelfRegistration && verifiedState.status === UserStatus.PENDING) {
+                logger.info('Email verified, self-registration awaiting administrator approval', {
+                    userId: verifiedState.id,
+                });
+                res.json({
+                    success: true,
+                    active: false,
+                    status: 'PENDING_ADMIN_APPROVAL',
+                    // Explicit self-registration outcome: ACTIVE (open sign-up, sign in now)
+                    // or PENDING_ADMIN_APPROVAL (evaluation). Absent for invited users.
+                    registrationOutcome: 'PENDING_ADMIN_APPROVAL',
+                    message: 'Email verified. Your 30-day evaluation request is awaiting administrator approval.',
+                });
+                return;
+            }
 
             if (verifiedState.status === UserStatus.APPROVED) {
                 logger.info('Email verified, self-registration activated', { userId: verifiedState.id });
@@ -1545,6 +1613,7 @@ router.post('/verify-email',
                     success: true,
                     message: 'Email verified. Your account is now active; please sign in.',
                     active: true,
+                    ...(isSelfRegistration ? { registrationOutcome: 'ACTIVE' } : {}),
                 });
                 return;
             }
@@ -1557,7 +1626,7 @@ router.post('/verify-email',
                     authzVersion: buildUserAuthorizationVersion(verifiedState as any),
                 },
                 config.jwtSecret,
-                { expiresIn: '30m' }
+                { algorithm: 'HS256', expiresIn: '30m' }
             );
 
             logger.info('Email verified, setup token issued', { userId: verifiedState.id });
@@ -1582,16 +1651,20 @@ router.post('/verify-email',
 // SET PASSWORD — completes registration after /verify-email (P0-3)
 // ============================================
 router.post('/set-password',
-    body('setupToken').isLength({ min: 20 }),
-    body('password').matches(PASSWORD_POLICY_PATTERN).withMessage(PASSWORD_POLICY_MESSAGE),
+    body('setupToken').isString().isLength({ min: 20 }),
+    body('password').isString().notEmpty(),
     async (req: Request, res: Response) => {
         try {
             const errors = validationResult(req);
-            if (!errors.isEmpty()) {
-                res.status(400).json({ success: false, error: { code: 'INVALID_INPUT', message: PASSWORD_POLICY_MESSAGE } });
+            const setupToken: unknown = req.body?.setupToken;
+            const password: unknown = req.body?.password;
+            // A malformed request (missing/non-string fields, truncated setup
+            // token) gets a generic message; the password policy is only
+            // described once a well-formed request carries a weak password.
+            if (!errors.isEmpty() || typeof setupToken !== 'string' || typeof password !== 'string') {
+                res.status(400).json({ success: false, error: { code: 'INVALID_INPUT', message: 'Invalid request' } });
                 return;
             }
-            const { setupToken, password } = req.body;
             if (!satisfiesPasswordPolicy(password)) {
                 res.status(400).json({ success: false, error: { code: 'INVALID_INPUT', message: PASSWORD_POLICY_MESSAGE } });
                 return;
@@ -1599,7 +1672,9 @@ router.post('/set-password',
 
             let payload: any;
             try {
-                payload = jwt.verify(setupToken, config.jwtSecret);
+                payload = jwt.verify(setupToken, config.jwtSecret, {
+                    algorithms: ['HS256'],
+                });
             } catch {
                 res.status(401).json({ success: false, error: { code: 'INVALID_TOKEN', message: 'Setup token is invalid or expired' } });
                 return;
@@ -1707,7 +1782,7 @@ router.post('/forgot-password',
         .customSanitizer((value) => canonicalizeEmail(value) ?? value),
     body('organization').optional().isString(),
     async (req: Request, res: Response) => {
-        const successMsg = 'If an account exists with this email, a password reset email has been queued.';
+        const successMsg = FORGOT_PASSWORD_GENERIC_MESSAGE;
         const startedAt = Date.now();
         const TARGET_MS = 800;
         const finalize = async () => {

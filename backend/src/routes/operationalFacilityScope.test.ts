@@ -500,6 +500,109 @@ describe('operational facility scope', () => {
             .toBeUndefined();
     });
 
+    it('hides performer names from REQUESTER dashboard activity feeds', async () => {
+        const requester = { ...manager, id: 'requester-activity-1', role: UserRole.REQUESTER };
+        const record = {
+            id: 'record-1', workDescription: 'Changed filter', createdAt: new Date(), status: 'APPROVED',
+            performedBy: { name: 'Ada Tech' }, performedByNameSnapshot: 'Ada Tech',
+            part: { name: 'Pump', system: { facility: { name: 'Dock' } } },
+        };
+        db.maintenanceRecord.findMany.mockResolvedValueOnce([record]).mockResolvedValueOnce([record]);
+        db.workOrder.findMany.mockResolvedValueOnce([
+            { id: 'wo-1', title: 'Fix pump', type: 'CORRECTIVE', status: 'OPEN', createdAt: new Date(), facility: { name: 'Dock' }, createdBy: { name: 'Ada Tech' } },
+        ]);
+
+        const activityRes = makeResponse();
+        await getRouteHandler(dashboardRouter, 'get', '/activity')({ user: requester, query: {} }, activityRes);
+        const actionsRes = makeResponse();
+        await getRouteHandler(dashboardRouter, 'get', '/recent-actions')({ user: requester, query: {} }, actionsRes);
+
+        expect(activityRes.body.data[0].description).toBe('Pump maintenance');
+        expect(actionsRes.body.data.map((action: { performedBy: unknown }) => action.performedBy)).toEqual([null, null]);
+        expect(JSON.stringify([activityRes.body, actionsRes.body])).not.toContain('Ada Tech');
+    });
+
+    it('counts overdue work orders into the stats and critical alerts, scoped to the user facilities', async () => {
+        // Only the overdue-WO count (OPEN/IN_PROGRESS + dueDate) returns 4; overdue parts stay 0.
+        db.workOrder.count.mockImplementation(async ({ where }: any) => (where.dueDate ? 4 : 0));
+        const res = makeResponse();
+
+        await getRouteHandler(dashboardRouter, 'get', '/stats')({ user: manager, query: {} } as any, res);
+
+        expect(db.workOrder.count).toHaveBeenCalledWith({
+            where: {
+                status: { in: ['OPEN', 'IN_PROGRESS'] },
+                deletedAt: null,
+                dueDate: { lt: expect.any(Date) },
+                facilityId: { in: ['facility-1'] },
+            },
+        });
+        expect(res.body.data).toEqual(expect.objectContaining({
+            overdueWorkOrders: 4,
+            overdueMaintenance: 0,
+            criticalAlerts: 4,
+        }));
+    });
+
+    it('lists overdue work orders for Critical Attention inside the facility scope', async () => {
+        // Freeze the clock: the route rounds days up, so any millisecond between here and its `new Date()` made it 4.
+        vi.useFakeTimers({ now: new Date('2026-11-21T12:00:00.000Z'), toFake: ['Date'] });
+        const dueDate = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000);
+        db.workOrder.findMany.mockResolvedValueOnce([
+            { id: 'wo-1', workOrderNumber: 'WO-1', title: 'Fix pump', priority: 'HIGH', dueDate, facility: { name: 'Dock' } },
+        ]);
+        const res = makeResponse();
+
+        try {
+            await getRouteHandler(dashboardRouter, 'get', '/overdue-work-orders')({ user: manager, query: {} } as any, res);
+        } finally {
+            vi.useRealTimers();
+        }
+
+        expect(db.workOrder.findMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({
+                status: { in: ['OPEN', 'IN_PROGRESS'] },
+                facilityId: { in: ['facility-1'] },
+            }),
+            orderBy: { dueDate: 'asc' },
+        }));
+        expect(res.body.data).toEqual([expect.objectContaining({
+            id: 'wo-1', workOrderNumber: 'WO-1', facility: 'Dock', daysOverdue: 3,
+        })]);
+    });
+
+    it('rejects overdue work orders for an unassigned facility before querying', async () => {
+        const res = makeResponse();
+
+        await getRouteHandler(dashboardRouter, 'get', '/overdue-work-orders')(
+            { user: manager, query: { facilityId: 'facility-2' } } as any,
+            res
+        );
+
+        expect(res.statusCode).toBe(403);
+        expect(db.workOrder.findMany).not.toHaveBeenCalled();
+    });
+
+    it('returns activity fields so the client can compose the sentence, hiding the performer for REQUESTER', async () => {
+        const record = {
+            id: 'record-2', createdAt: new Date(), status: 'PENDING',
+            performedBy: { name: 'Ada Tech' }, performedByNameSnapshot: 'Ada Tech',
+            part: { name: 'Pump', system: { facility: { name: 'Dock' } } },
+        };
+        db.maintenanceRecord.findMany.mockResolvedValue([record]);
+
+        const managerRes = makeResponse();
+        await getRouteHandler(dashboardRouter, 'get', '/activity')({ user: manager, query: {} }, managerRes);
+        const requesterRes = makeResponse();
+        await getRouteHandler(dashboardRouter, 'get', '/activity')(
+            { user: { ...manager, role: UserRole.REQUESTER }, query: {} },
+            requesterRes
+        );
+
+        expect(managerRes.body.data[0]).toEqual(expect.objectContaining({ partName: 'Pump', performedByName: 'Ada Tech' }));
+        expect(requesterRes.body.data[0]).toEqual(expect.objectContaining({ partName: 'Pump', performedByName: null }));
+    });
+
     it('does not request assignment projections for REQUESTER component detail', async () => {
         db.part.findFirst.mockResolvedValueOnce({ id: 'part-1', system: { facilityId: 'facility-1' } });
 
@@ -577,13 +680,16 @@ describe('operational facility scope', () => {
         });
         expect(db.workOrder.count).toHaveBeenCalledWith({
             where: {
-                status: { in: ['OPEN', 'IN_PROGRESS'] },
+                status: { in: ['OPEN', 'IN_PROGRESS', 'ON_HOLD'] },
                 deletedAt: null,
                 facilityId: { in: ['facility-1'] },
             },
         });
         expect(db.certificate.count).toHaveBeenCalledWith({
-            where: expect.objectContaining({ facilityId: { in: ['facility-1'] } }),
+            where: expect.objectContaining({
+                facilityId: { in: ['facility-1'] },
+                status: { in: ['ACTIVE', 'EXPIRING_SOON'] },
+            }),
         });
         expect(db.$queryRaw).toHaveBeenCalledTimes(1);
         const inventorySql = db.$queryRaw.mock.calls[0];

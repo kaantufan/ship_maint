@@ -1665,4 +1665,28 @@ describe('personnel security mutation routes', () => {
         expect((mockPrisma as any).deviceSession.updateMany).toHaveBeenCalled();
         expect((mockPrisma as any).activityLog.create).toHaveBeenCalledTimes(1);
     });
+
+    it('POST /restore rejects a bulk active-user quota overflow before restoring rows', async () => {
+        const handler = getRouteHandler(router, 'post', '/restore');
+        const target = buildPersonnel({
+            id: 'p1',
+            status: 'APPROVED',
+            isActive: false,
+            deletedAt: new Date('2026-01-01T00:00:00.000Z'),
+        });
+        const actor = createMockUser();
+        mockPrisma.user.findMany
+            .mockResolvedValueOnce([target])
+            .mockResolvedValue([lockedActorRecord(actor), target]);
+        mockPrisma.user.count.mockResolvedValue(30);
+
+        const req = createMockReq({ user: actor, body: { ids: ['p1'] } });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(403);
+        expect(res.body.error.code).toBe('USER_LIMIT_REACHED');
+        expect(mockPrisma.user.updateMany).not.toHaveBeenCalled();
+    });
 });

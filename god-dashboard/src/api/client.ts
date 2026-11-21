@@ -44,15 +44,44 @@ api.interceptors.response.use(
     }
     return response;
   },
-  (error) => {
-    const url = error.config?.url || '';
+  async (error) => {
+    const config = error.config;
+    const url = config?.url || '';
+    const isAuthRoute = url.includes('/auth/admin/login') || url.includes('/auth/admin/session/refresh');
+    // Admin access tokens live 5 minutes; renew once from the httpOnly session cookie before giving up.
+    if (error.response?.status === 401 && config && !config._retried && !isAuthRoute) {
+      config._retried = true;
+      const token = await refreshAccessToken();
+      if (token) {
+        config.headers.Authorization = `Bearer ${token}`;
+        return api(config);
+      }
+    }
     // Don't redirect on login endpoint 401 — let the login form show the error
-    if (error.response?.status === 401 && !url.includes('/auth/admin/login')) {
+    if (error.response?.status === 401 && !isAuthRoute) {
       useAuthStore.getState().logout();
       window.location.href = '/login';
     }
+    // Surface the server's explanation (e.g. step-up or last-admin refusals) instead of axios' status text.
+    const serverError = error.response?.data?.error;
+    const serverMessage = typeof serverError === 'string' ? serverError : serverError?.message;
+    if (typeof serverMessage === 'string') error.message = serverMessage;
     return Promise.reject(error);
   }
 );
+
+let refreshing: Promise<string | null> | null = null;
+
+// Shared so concurrent 401s rotate the refresh token only once.
+function refreshAccessToken(): Promise<string | null> {
+  refreshing ??= api.post('/auth/admin/session/refresh')
+    .then(({ data }) => {
+      useAuthStore.getState().login(data.data.accessToken, data.data.user);
+      return data.data.accessToken as string;
+    })
+    .catch(() => null)
+    .finally(() => { refreshing = null; });
+  return refreshing;
+}
 
 export default api;

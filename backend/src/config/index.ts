@@ -6,6 +6,7 @@ import { validateSendGridStartup } from './sendgrid';
 import { loadStorageStartupConfig, validateStorageStartup } from './storage';
 import { validateProductionSecretIsolation } from './secretIsolation';
 import { resolveCutoverControlPlaneCommissioning, resolveCutoverWriteMode } from './cutover';
+import { validateSelfRegistrationEnvironment } from './selfRegistration';
 
 const DEFAULT_MAX_FILE_SIZE = 10 * 1024 * 1024;
 const BYTES_PER_MEBIBYTE = 1024 * 1024;
@@ -136,6 +137,29 @@ export const config = {
     ]
 };
 
+// E-mail boot validation. Production must never fall back to the JSON no-op transport (mail would
+// appear sent but go nowhere) and must not point the invitation profile at a disabled SendGrid
+// transport (invitations would be deferred forever). Development and tests are unchanged, and so is
+// the disposable release rehearsal (its sentinel is the same gate index.ts uses for rehearsal-only
+// behaviour), which deliberately runs production mode against the offline JSON transport.
+export function validateEmailEnvironment(env: NodeJS.ProcessEnv): void {
+    const probe = env.EMAIL_MAILBOX_PROBE_ENABLED;
+    if (probe !== undefined && probe !== '' && probe !== 'true' && probe !== 'false') {
+        throw new Error('EMAIL_MAILBOX_PROBE_ENABLED must be "true" or "false".');
+    }
+    if (env.NODE_ENV !== 'production' || env.ALLOW_RELEASE_REHEARSAL_FIXTURE === 'NERYTH_DISPOSABLE_RELEASE') return;
+    if (!env.SMTP_HOST) {
+        throw new Error('SMTP_HOST is required in production; the JSON no-op e-mail transport is development-only.');
+    }
+    const invitationProfile = env.TENANT_ACCESS_INVITATION_TRANSPORT_PROFILE?.trim() || 'sendgrid_invitation';
+    if (invitationProfile === 'sendgrid_invitation' && env.SENDGRID_INVITATION_SMTP_ENABLED !== 'true') {
+        throw new Error(
+            'TENANT_ACCESS_INVITATION_TRANSPORT_PROFILE=sendgrid_invitation requires SENDGRID_INVITATION_SMTP_ENABLED=true; '
+            + 'set the profile to "default" to send invitations through the SMTP_* transport.'
+        );
+    }
+}
+
 // Validate required config
 export function validateConfig(): void {
     if (!config.databaseUrl) {
@@ -191,6 +215,7 @@ export function validateConfig(): void {
 
     validateAIQueueConfigEnvironment(process.env);
     validateSendGridStartup(process.env);
+    validateSelfRegistrationEnvironment(process.env);
 
     if (config.nodeEnv === 'production' && config.emailDeliveryWebhook.enabled) {
         throw new Error('EMAIL_DELIVERY_WEBHOOK_ENABLED is forbidden in production; use the native signed SendGrid webhook.');
@@ -208,6 +233,7 @@ export function validateConfig(): void {
         }
     }
 
+    validateEmailEnvironment(process.env);
     validateProductionSecretIsolation(process.env);
     validateStorageStartup(process.env);
 

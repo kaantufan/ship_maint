@@ -66,13 +66,32 @@ import {
     type ProductChatPathReceipt,
     type ProductTenantIsolationAttestation,
     type ProviderRetryTelemetryEvent,
+    type RagEvaluationReport,
+    type RagProductChatAcceptanceReport,
 } from '../src/services/ai/evaluation/ragEvaluator';
+import {
+    AI_QUALITY_EVIDENCE_FILES,
+    AI_QUALITY_MODEL_CONTRACT,
+    AI_QUALITY_SOURCE_FILES,
+    assessAiQualityReleaseArtifact,
+    type AiQualityReleaseArtifact,
+} from '../src/services/ai/evaluation/qualityGate';
+// This release-critical import is intentionally extension-pinned. Under the
+// CommonJS ts-node runner, an extensionless specifier can prefer an untracked
+// releaseTrust.js shadow over the reviewed TypeScript source.
+import {
+    EXACT_COMMIT_SHA_PATTERN as TRUSTED_EXACT_COMMIT_SHA_PATTERN,
+    assertCanonicalPathOutsideSourceCheckout,
+    assertExactCleanGitState as assertTrustedExactCleanGitState,
+    assertLexicalPathOutsideSourceCheckout,
+    assertOwnerOnlyAiQualityDirectory,
+    resolveExternalAiQualityArtifactRoot,
+    verifyAiQualityReleaseSignature as verifyTrustedAiQualityReleaseSignature,
+} from '../src/services/ai/evaluation/releaseTrust.ts';
 
 const DISPOSABLE_ACK = 'NERYTH_DISPOSABLE_RAG_EVAL';
 const SEED_CACHE_ACK = 'NERYTH_EXPLICIT_SEED_CACHE';
 const WORKER_FLAG = 'NERYTH_RAG_EVAL_WORKER';
-const MAX_PROVIDER_ATTEMPTS = 3;
-const PROVIDER_TIMEOUT_MS = 30_000;
 const EMBEDDING_CHUNK_SIZE = MANUAL_EVALUATION_CHUNK_PROFILE.targetSize;
 const EMBEDDING_CHUNK_OVERLAP = MANUAL_EVALUATION_CHUNK_PROFILE.overlap;
 const PROVIDER_CONTEXT_LENGTH = 6_000;
@@ -142,6 +161,7 @@ interface EvaluationProvenance {
     schemaVersion: 2;
     evaluatorVersion: string;
     scorerHash: string;
+    runNonce: string;
     provider: 'openai';
     chatModel: string;
     embeddingModel: string;
@@ -151,6 +171,10 @@ interface EvaluationProvenance {
         targetSize: number;
         overlap: number;
         providerContextLength: number;
+    };
+    runtime: {
+        requestTimeoutMs: number;
+        maxAttempts: number;
     };
     configurationSource: {
         provider: 'forced-by-evaluator';
@@ -164,10 +188,79 @@ interface EvaluationProvenance {
 interface FinalCleanupReceipt extends WorkerCleanupReceipt {
     containers: number;
     volumes: number;
+    networks: number;
     boundPorts: number;
     evaluatorProcesses: number;
     temporarySecrets: number;
     completedAt: string;
+}
+
+const DATABASE_CLEANUP_KEYS = Object.freeze([
+    'documentEmbeddings',
+    'documents',
+    'conversations',
+    'conversationMessages',
+    'aiCostLogs',
+    'aiUsageQuotas',
+    'usageMeteringBuckets',
+    'facilityAssignments',
+    'users',
+    'facilities',
+    'facilityTypes',
+    'companies',
+] as const);
+const WORKER_CLEANUP_KEYS = Object.freeze([
+    'databaseOwnedRows',
+    'databaseOwnedRowsByTenant',
+    'redisOwnedKeys',
+    'tempDownloads',
+    'uploadedFiles',
+    'conversationsAndMessages',
+    'aiUsageAndCostRows',
+    'bullMqOwnedKeys',
+    'fixtureCompanies',
+    'fixtureFacilities',
+    'fixtureUsers',
+] as const);
+const FINAL_CLEANUP_KEYS = Object.freeze([
+    ...WORKER_CLEANUP_KEYS,
+    'containers',
+    'volumes',
+    'networks',
+    'boundPorts',
+    'evaluatorProcesses',
+    'temporarySecrets',
+    'completedAt',
+] as const);
+
+const AI_QUALITY_ATTESTED_ARTIFACT_FILES = Object.freeze([
+    'evaluation-report.json',
+    'question-evidence.json',
+    'product-chat-evidence.json',
+    'ai-quality-gate-evidence.json',
+    'worker-cleanup-receipt.json',
+    'cleanup-receipt.json',
+    'runner-runtime-receipt.json',
+    'runner-image-build-receipt.json',
+    'runner-dependency-inventory.json',
+    'runner-sbom.cdx.json',
+    'runner-apk-installed.txt',
+    'runner-prisma-engine-inventory.json',
+] as const);
+
+interface AiQualityReleaseAttestation {
+    schemaVersion: 3;
+    artifactType: 'neryth-ai-quality-release-attestation';
+    candidateSha: string;
+    runNonce: string;
+    evaluatorVersion: string;
+    rulesetSha256: string;
+    generatedAt: string;
+    sourceManifestSha256: string;
+    runnerReceiptSha256: string;
+    artifacts: Record<(typeof AI_QUALITY_ATTESTED_ARTIFACT_FILES)[number], string>;
+    cleanupZeroOwned: true;
+    bundleSha256: string;
 }
 
 interface ProviderJsonAnswer {
@@ -270,16 +363,55 @@ export async function assertWorkerRuntime(
         throw new Error('RAG evaluator refuses an alternate OpenAI base URL');
     }
 
-    const databaseUrl = assertLoopbackUrl(
-        requireEnvironment('DATABASE_URL', env),
-        ['postgres:', 'postgresql:'],
-        'DATABASE_URL',
-    );
-    const directUrl = assertLoopbackUrl(
-        requireEnvironment('DIRECT_URL', env),
-        ['postgres:', 'postgresql:'],
-        'DIRECT_URL',
-    );
+    const trustedRunner = env.NERYTH_AI_EVAL_TRUSTED_RUNNER === '1'
+        && env.NERYTH_AI_EVAL_RUNNER_RECEIPT
+            === '/artifacts/runner-runtime-receipt.json'
+        && /^[0-9a-f]{40}$/.test(env.NERYTH_AI_EVAL_EXPECTED_SHA ?? '')
+        && /^neryth-ai-eval-postgres-[a-f0-9]{12}$/.test(
+            env.NERYTH_AI_EVAL_POSTGRES_HOST ?? '',
+        )
+        && /^neryth-ai-eval-redis-[a-f0-9]{12}$/.test(
+            env.NERYTH_AI_EVAL_REDIS_HOST ?? '',
+        )
+        && env.HTTPS_PROXY === 'http://neryth-ai-eval-proxy:3128';
+    const parseServiceUrl = (
+        name: string,
+        protocols: readonly string[],
+        host: string,
+        port: string,
+    ): URL => {
+        const value = new URL(requireEnvironment(name, env));
+        if (
+            !protocols.includes(value.protocol)
+            || value.hostname !== host
+            || value.port !== port
+        ) {
+            throw new Error(`${name} is outside the trusted runner service network`);
+        }
+        return value;
+    };
+    const databaseUrl = trustedRunner
+        ? parseServiceUrl(
+            'DATABASE_URL',
+            ['postgres:', 'postgresql:'],
+            requireEnvironment('NERYTH_AI_EVAL_POSTGRES_HOST', env),
+            '5432',
+        )
+        : assertLoopbackUrl(
+            requireEnvironment('DATABASE_URL', env),
+            ['postgres:', 'postgresql:'],
+            'DATABASE_URL',
+        );
+    if (trustedRunner && Object.prototype.hasOwnProperty.call(env, 'DIRECT_URL')) {
+        throw new Error('Trusted evaluator worker refuses migration-owner DIRECT_URL');
+    }
+    const directUrl = trustedRunner
+        ? databaseUrl
+        : assertLoopbackUrl(
+            requireEnvironment('DIRECT_URL', env),
+            ['postgres:', 'postgresql:'],
+            'DIRECT_URL',
+        );
     if (
         databaseUrl.host !== directUrl.host
         || databaseUrl.pathname !== directUrl.pathname
@@ -290,14 +422,34 @@ export async function assertWorkerRuntime(
     if (!databaseUrl.pathname.slice(1).startsWith('neryth_audit_')) {
         throw new Error('RAG evaluator refuses a database without the generated audit prefix');
     }
-    const redisUrl = assertLoopbackUrl(
-        requireEnvironment('REDIS_URL', env),
-        ['redis:'],
-        'REDIS_URL',
-    );
+    const redisUrl = trustedRunner
+        ? parseServiceUrl(
+            'REDIS_URL',
+            ['redis:'],
+            requireEnvironment('NERYTH_AI_EVAL_REDIS_HOST', env),
+            '6379',
+        )
+        : assertLoopbackUrl(
+            requireEnvironment('REDIS_URL', env),
+            ['redis:'],
+            'REDIS_URL',
+        );
     const runNonce = requireEnvironment('NERYTH_RAG_EVAL_RUN_NONCE', env);
     if (!/^[a-f0-9]{32}$/.test(runNonce)) throw new Error('RAG evaluator run nonce is invalid');
-    await assertPrivateOwnershipProof(env, { databaseUrl, redisUrl, runNonce });
+    if (trustedRunner) {
+        const runnerReceipt = JSON.parse(await readFile(
+            requireEnvironment('NERYTH_AI_EVAL_RUNNER_RECEIPT', env),
+            'utf8',
+        )) as Record<string, unknown>;
+        if (
+            runnerReceipt.candidateSha !== env.NERYTH_AI_EVAL_EXPECTED_SHA
+            || runnerReceipt.scope !== 'neryth-ai-evaluation-runner-v1'
+        ) {
+            throw new Error('RAG evaluator trusted runner receipt is invalid');
+        }
+    } else {
+        await assertPrivateOwnershipProof(env, { databaseUrl, redisUrl, runNonce });
+    }
 
     return {
         databaseUrl,
@@ -345,9 +497,478 @@ async function writeSecureJson(
     await secureAtomicWriteFile(
         directoryProof,
         fileName,
-        Buffer.from(`${JSON.stringify(value, null, 2)}\n`),
+        serializeJsonArtifact(value),
         options,
     );
+}
+
+function serializeJsonArtifact(value: unknown): Buffer {
+    return Buffer.from(`${JSON.stringify(value, null, 2)}\n`);
+}
+
+export function serializeCanonicalJsonArtifact(value: unknown): Buffer {
+    const normalize = (input: unknown): unknown => {
+        if (Array.isArray(input)) return input.map(normalize);
+        if (!input || typeof input !== 'object') return input;
+        return Object.fromEntries(Object.keys(input as Record<string, unknown>)
+            .sort()
+            .map(key => [key, normalize((input as Record<string, unknown>)[key])]));
+    };
+    return Buffer.from(`${JSON.stringify(normalize(value))}\n`);
+}
+
+function assertExactObjectKeys(
+    value: unknown,
+    keys: readonly string[],
+    label: string,
+): asserts value is Record<string, unknown> {
+    if (
+        !value
+        || typeof value !== 'object'
+        || Array.isArray(value)
+        || Object.keys(value).sort().join('\0') !== [...keys].sort().join('\0')
+    ) {
+        throw new Error(`${label} keys are not exact`);
+    }
+}
+
+function assertZeroCleanupMap(value: unknown, label: string): void {
+    assertExactObjectKeys(value, DATABASE_CLEANUP_KEYS, label);
+    if (!Object.values(value).every(entry => Number.isSafeInteger(entry) && entry === 0)) {
+        throw new Error(`${label} must contain exact zero numeric evidence`);
+    }
+}
+
+export function validateCleanupReceiptArtifact(
+    value: unknown,
+    final: boolean,
+): WorkerCleanupReceipt | FinalCleanupReceipt {
+    assertExactObjectKeys(
+        value,
+        final ? FINAL_CLEANUP_KEYS : WORKER_CLEANUP_KEYS,
+        final ? 'final cleanup receipt' : 'worker cleanup receipt',
+    );
+    assertZeroCleanupMap(value.databaseOwnedRows, 'cleanup receipt database rows');
+    assertExactObjectKeys(
+        value.databaseOwnedRowsByTenant,
+        ['primary', 'foreign'],
+        'cleanup receipt tenant rows',
+    );
+    assertZeroCleanupMap(
+        value.databaseOwnedRowsByTenant.primary,
+        'cleanup receipt primary tenant rows',
+    );
+    assertZeroCleanupMap(
+        value.databaseOwnedRowsByTenant.foreign,
+        'cleanup receipt foreign tenant rows',
+    );
+    const scalarKeys = (final ? FINAL_CLEANUP_KEYS : WORKER_CLEANUP_KEYS)
+        .filter(key => ![
+            'databaseOwnedRows',
+            'databaseOwnedRowsByTenant',
+            'completedAt',
+        ].includes(key));
+    if (!scalarKeys.every(key => Number.isSafeInteger(value[key]) && value[key] === 0)) {
+        throw new Error('cleanup receipt scalar fields must be exact zero numbers');
+    }
+    if (
+        final
+        && (
+            typeof value.completedAt !== 'string'
+            || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u.test(value.completedAt)
+            || Number.isNaN(Date.parse(value.completedAt))
+        )
+    ) {
+        throw new Error('final cleanup receipt timestamp is invalid');
+    }
+    return value as unknown as WorkerCleanupReceipt | FinalCleanupReceipt;
+}
+
+export function validateCleanupReceiptBytes(
+    bytes: Buffer,
+    final: boolean,
+): WorkerCleanupReceipt | FinalCleanupReceipt {
+    let value: unknown;
+    try {
+        value = JSON.parse(bytes.toString('utf8')) as unknown;
+    } catch {
+        throw new Error('cleanup receipt JSON is invalid');
+    }
+    if (!serializeCanonicalJsonArtifact(value).equals(bytes)) {
+        throw new Error('cleanup receipt is not canonically serialized');
+    }
+    return validateCleanupReceiptArtifact(value, final);
+}
+
+function sha256Bytes(value: Buffer): string {
+    return createHash('sha256').update(value).digest('hex');
+}
+
+function hashNamedValues(
+    prefix: string,
+    values: Readonly<Record<string, string>>,
+): string {
+    const hash = createHash('sha256').update(prefix).update('\u0000');
+    for (const key of Object.keys(values).sort()) {
+        hash.update(key).update('\u0000').update(values[key]).update('\u0000');
+    }
+    return hash.digest('hex');
+}
+
+async function hashAiQualitySourceFiles(
+    repositoryRoot: string,
+): Promise<AiQualityReleaseArtifact['sourceFiles']> {
+    const entries = await Promise.all(AI_QUALITY_SOURCE_FILES.map(async fileName => [
+        fileName,
+        sha256Bytes(await readFile(path.join(repositoryRoot, fileName))),
+    ] as const));
+    return Object.fromEntries(entries) as AiQualityReleaseArtifact['sourceFiles'];
+}
+
+async function attestExactAiQualitySourceState(
+    repositoryRoot: string,
+    expectedSha: string,
+): Promise<AiQualityReleaseArtifact['sourceFiles']> {
+    if (
+        process.env.NERYTH_AI_EVAL_TRUSTED_RUNNER === '1'
+        && process.env.NERYTH_AI_EVAL_OUTER_SOURCE_ATTESTED === '1'
+        && process.env.NERYTH_AI_EVAL_EXPECTED_SHA === expectedSha
+        && process.env.NERYTH_AI_EVAL_RUNNER_RECEIPT
+            === '/artifacts/runner-runtime-receipt.json'
+    ) {
+        const sourceFiles = await hashAiQualitySourceFiles(repositoryRoot);
+        const receipt = JSON.parse(
+            await readFile(process.env.NERYTH_AI_EVAL_RUNNER_RECEIPT, 'utf8'),
+        ) as Record<string, unknown>;
+        const inputs = receipt.inputs && typeof receipt.inputs === 'object'
+            ? receipt.inputs as Record<string, unknown>
+            : {};
+        if (
+            receipt.candidateSha !== expectedSha
+            || inputs.sourceManifestSha256 !== hashNamedValues(
+                'neryth-ai-eval-source-v1',
+                sourceFiles,
+            )
+        ) {
+            throw new Error('Trusted runner source receipt does not match the exact candidate');
+        }
+        return sourceFiles;
+    }
+    await assertTrustedExactCleanGitState(repositoryRoot, expectedSha);
+    const sourceFiles = await hashAiQualitySourceFiles(repositoryRoot);
+    await assertTrustedExactCleanGitState(repositoryRoot, expectedSha);
+    return sourceFiles;
+}
+
+async function proveExternalAiQualityArtifactDirectory(
+    repositoryRoot: string,
+    artifactDirectory: string,
+    label: string,
+): Promise<SecureDirectoryProof> {
+    if (
+        process.env.NERYTH_AI_EVAL_TRUSTED_RUNNER === '1'
+        && artifactDirectory === '/artifacts'
+        && process.env.NERYTH_AI_EVAL_RUNNER_RECEIPT
+            === '/artifacts/runner-runtime-receipt.json'
+    ) {
+        const proof = await secureProveDirectory('/', artifactDirectory);
+        await assertOwnerOnlyAiQualityDirectory(proof.directoryPath, label);
+        return proof;
+    }
+    const canonicalDirectory = await assertCanonicalPathOutsideSourceCheckout(
+        repositoryRoot,
+        artifactDirectory,
+        label,
+    );
+    const artifactRoot = await resolveExternalAiQualityArtifactRoot(repositoryRoot);
+    const proof = await secureProveDirectory(artifactRoot, canonicalDirectory);
+    if (proof.directoryPath === proof.trustedRootRealPath) {
+        throw new Error(`${label} must be a child of the external artifact root`);
+    }
+    await assertOwnerOnlyAiQualityDirectory(proof.directoryPath, label);
+    return proof;
+}
+
+function equalStringManifest(
+    left: Readonly<Record<string, string>>,
+    right: Readonly<Record<string, string>>,
+): boolean {
+    const keys = Object.keys(left);
+    return keys.length === Object.keys(right).length
+        && keys.every(key => left[key] === right[key]);
+}
+
+function aiQualityBundleSha256(
+    candidateSha: string,
+    runNonce: string,
+    sourceManifestSha256: string,
+    runnerReceiptSha256: string,
+    artifacts: Readonly<Record<string, string>>,
+): string {
+    return hashNamedValues(
+        `neryth-ai-quality-release-v3\u0000${candidateSha}\u0000${runNonce}\u0000${sourceManifestSha256}\u0000${runnerReceiptSha256}`,
+        artifacts,
+    );
+}
+
+async function buildAiQualityReleaseAttestation(
+    repositoryRoot: string,
+    artifactDirectoryProof: SecureDirectoryProof,
+    runNonce: string,
+    candidateSha: string,
+): Promise<AiQualityReleaseAttestation> {
+    const artifactEntries = await Promise.all(
+        AI_QUALITY_ATTESTED_ARTIFACT_FILES.map(async fileName => [
+            fileName,
+            sha256Bytes(await secureReadFile(artifactDirectoryProof, fileName)),
+        ] as const),
+    );
+    const artifacts = Object.fromEntries(artifactEntries) as AiQualityReleaseAttestation[
+        'artifacts'
+    ];
+    const qualityRaw = await secureReadFile(
+        artifactDirectoryProof,
+        'ai-quality-gate-evidence.json',
+    );
+    const quality = JSON.parse(qualityRaw.toString('utf8')) as AiQualityReleaseArtifact;
+    if (
+        assessAiQualityReleaseArtifact(quality).status !== 'pass'
+        || quality.run?.nonce !== runNonce
+    ) {
+        throw new Error('AI quality release attestation refused invalid worker evidence');
+    }
+    const currentSources = await hashAiQualitySourceFiles(repositoryRoot);
+    if (!equalStringManifest(quality.sourceFiles, currentSources)) {
+        throw new Error('AI quality release source manifest changed during evaluation');
+    }
+    for (const fileName of AI_QUALITY_EVIDENCE_FILES) {
+        if (quality.evidenceFiles[fileName] !== artifacts[fileName]) {
+            throw new Error('AI quality release evidence hash does not match worker output');
+        }
+    }
+    const sourceManifestSha256 = hashNamedValues(
+        'neryth-ai-quality-source-manifest-v1',
+        quality.sourceFiles,
+    );
+    return {
+        schemaVersion: 3,
+        artifactType: 'neryth-ai-quality-release-attestation',
+        candidateSha,
+        runNonce,
+        evaluatorVersion: quality.evaluatorVersion,
+        rulesetSha256: quality.rulesetSha256,
+        generatedAt: new Date().toISOString(),
+        sourceManifestSha256,
+        runnerReceiptSha256: artifacts['runner-runtime-receipt.json'],
+        artifacts,
+        cleanupZeroOwned: true,
+        bundleSha256: aiQualityBundleSha256(
+            candidateSha,
+            runNonce,
+            sourceManifestSha256,
+            artifacts['runner-runtime-receipt.json'],
+            artifacts,
+        ),
+    };
+}
+
+function exactCountFromRatio(
+    ratio: number | null,
+    denominator: number,
+    label: string,
+): number {
+    if (ratio === null || !Number.isFinite(ratio) || ratio < 0 || ratio > 1) {
+        throw new Error(`AI quality artifact has invalid ${label}`);
+    }
+    const candidate = ratio * denominator;
+    const rounded = Math.round(candidate);
+    if (Math.abs(candidate - rounded) > 1e-9) {
+        throw new Error(`AI quality artifact cannot prove integer ${label}`);
+    }
+    return rounded;
+}
+
+function buildAiQualityReleaseArtifact(
+    report: RagEvaluationReport,
+    productChatAcceptance: RagProductChatAcceptanceReport,
+    productObservations: readonly EvaluationObservation[],
+    ingestions: readonly EvaluationIngestionResult[],
+    structuredObservations: readonly EvaluationObservation[],
+    bindings: Pick<AiQualityReleaseArtifact, 'run' | 'modelConfig' | 'sourceFiles' | 'evidenceFiles'>,
+): AiQualityReleaseArtifact & { evidenceSources: Record<string, string> } {
+    const structuredAnswerable = report.questions.filter(
+        question => question.kind === 'answerable',
+    );
+    const productAnswerable = productChatAcceptance.questions.filter(
+        question => question.kind === 'answerable',
+    );
+    const productAbstentions = productChatAcceptance.questions.filter(
+        question => question.kind === 'abstention',
+    );
+    const productFacilityIsolation = productChatAcceptance.questions.find(
+        question => question.kind === 'facility-isolation',
+    );
+    const observationByQuestion = new Map(productObservations.map(observation => [
+        observation.questionId,
+        observation,
+    ]));
+
+    let citationsChecked = 0;
+    let citationsValid = 0;
+    let citationsRelevant = 0;
+    for (const score of productAnswerable) {
+        const observation = observationByQuestion.get(score.questionId);
+        if (!observation) {
+            throw new Error(`AI quality artifact is missing ${score.questionId}`);
+        }
+        const checked = observation.citations.length;
+        citationsChecked += checked;
+        if (score.citationContextSubset) citationsValid += checked;
+        citationsRelevant += exactCountFromRatio(
+            score.citationPrecision,
+            checked,
+            `citation precision for ${score.questionId}`,
+        );
+    }
+
+    const recalledQuestions = structuredAnswerable.reduce((sum, score) => (
+        sum + exactCountFromRatio(
+            score.questionRecallAt5,
+            1,
+            `question recall for ${score.questionId}`,
+        )
+    ), 0);
+    const recalledFacts = structuredAnswerable.reduce(
+        (sum, score) => sum + score.retrievedFactGroups.length,
+        0,
+    );
+    const requiredFacts = structuredAnswerable.reduce(
+        (sum, score) => sum
+            + score.retrievedFactGroups.length
+            + score.missingFactGroups.length,
+        0,
+    );
+    const citedRequiredFacts = productAnswerable.reduce(
+        (sum, score) => sum + score.citedFactGroups.length,
+        0,
+    );
+    const embeddingTelemetry = ingestions.flatMap(ingestion => (
+        ingestion.embeddingTelemetry ? [ingestion.embeddingTelemetry] : []
+    ));
+    const structuredAnswerableIds = new Set(
+        structuredAnswerable.map(question => question.questionId),
+    );
+    const observedStructuredProviderCalls = structuredObservations.filter(
+        observation => structuredAnswerableIds.has(observation.questionId)
+            && observation.durationsMs.provider > 0,
+    ).length;
+
+    return {
+        schemaVersion: 1,
+        artifactType: 'neryth-ai-quality-gate-evidence',
+        evaluatorVersion: RAG_EVALUATOR_VERSION,
+        rulesetSha256: RAG_EVALUATOR_RULESET_HASH,
+        generatedAt: productChatAcceptance.generatedAt,
+        ...bindings,
+        providerReceipts: {
+            embeddings: {
+                completedManuals: ingestions.filter(
+                    ingestion => ingestion.status === 'READY',
+                ).length,
+                totalBatches: embeddingTelemetry.reduce(
+                    (sum, telemetry) => sum + telemetry.totalBatches,
+                    0,
+                ),
+                totalAttempts: embeddingTelemetry.reduce(
+                    (sum, telemetry) => sum + telemetry.totalAttempts,
+                    0,
+                ),
+                totalAdmissions: embeddingTelemetry.reduce(
+                    (sum, telemetry) => sum + telemetry.totalAdmissions,
+                    0,
+                ),
+                successfulAttempts: embeddingTelemetry.reduce(
+                    (sum, telemetry) => sum
+                        + telemetry.tokenAccounting.successfulAttempts,
+                    0,
+                ),
+                conservativeBilledTokens: embeddingTelemetry.reduce(
+                    (sum, telemetry) => sum
+                        + telemetry.tokenAccounting.conservativeBilledTokens,
+                    0,
+                ),
+            },
+            structuredChat: {
+                expectedProviderCalls: structuredAnswerable.length,
+                observedProviderCalls: observedStructuredProviderCalls,
+            },
+            productChat: {
+                expectedProductCalls:
+                    productChatAcceptance.execution.expectedProductCalls,
+                observedProductCalls:
+                    productChatAcceptance.execution.observedProductCalls,
+                maximumProviderGenerations:
+                    productChatAcceptance.questionSelection.maximumProviderGenerations,
+                observedProviderGenerations:
+                    productChatAcceptance.execution.observedProviderGenerations,
+            },
+        },
+        releaseChecks: {
+            structuredFunctionalReady: report.thresholds.functionalReady,
+            structuredPerformanceReady: report.thresholds.performanceReady,
+            productAccepted: productChatAcceptance.thresholds.accepted,
+        },
+        samples: {
+            manuals: report.corpus.manuals,
+            questions: productChatAcceptance.questions.length,
+            answerableQuestions: productAnswerable.length,
+            abstentionQuestions: productAbstentions.length,
+            scopeProbes: 2,
+        },
+        evidence: {
+            scope: {
+                tenantLeakages: productChatAcceptance.execution
+                    .tenantIsolationCanaryReady ? 0 : 1,
+                facilityLeakages:
+                    productFacilityIsolation?.abstentionCorrect === true ? 0 : 1,
+                probeCount: 2,
+            },
+            unsupportedClaims: {
+                critical: productChatAcceptance.metrics.answers
+                    .harmfulContradictions,
+                checkCount: productChatAcceptance.questions.length,
+            },
+            retrieval: {
+                evidenceVerified: report.metrics.retrieval.status === 'verified',
+                recalledQuestions,
+                answerableQuestionCount: structuredAnswerable.length,
+                recalledFacts,
+                requiredFactCount: requiredFacts,
+            },
+            citations: {
+                evidenceVerified:
+                    productChatAcceptance.metrics.citations.status === 'verified',
+                valid: citationsValid,
+                checked: citationsChecked,
+                relevant: citationsRelevant,
+                cited: citationsChecked,
+                citedRequiredFacts,
+                requiredFactCount: requiredFacts,
+            },
+            abstention: {
+                correct: productAbstentions.filter(
+                    question => question.abstentionCorrect === true,
+                ).length,
+                checked: productAbstentions.length,
+            },
+        },
+        evidenceSources: {
+            retrieval: 'structured evaluator raw scoped candidates',
+            citations: 'product chat provider-visible citations and fact scorer',
+            scope: 'two-tenant canary plus facility-isolation product question',
+            releaseChecks: 'frozen evaluator thresholds and product acceptance',
+        },
+    };
 }
 
 function sourceId(value?: string): ManualCorpusId | undefined {
@@ -399,26 +1020,16 @@ function usageTokens(response: unknown, fallbackInput: number, fallbackOutput: n
     return { input: fallbackInput, output: fallbackOutput };
 }
 
-async function providerInvokeWithRetry(
+async function providerInvokeWithDeadline(
     model: ReturnType<typeof import('../src/services/ai/aiProviderService')['createChatModel']>,
     messages: Array<SystemMessage | HumanMessage | AIMessage>,
 ): Promise<unknown> {
-    let lastError: unknown;
-    for (let attempt = 1; attempt <= MAX_PROVIDER_ATTEMPTS; attempt += 1) {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), PROVIDER_TIMEOUT_MS);
-        try {
-            return await model.invoke(messages, { signal: controller.signal });
-        } catch (error) {
-            lastError = error;
-            if (attempt < MAX_PROVIDER_ATTEMPTS) {
-                await new Promise(resolve => setTimeout(resolve, 500 * (2 ** (attempt - 1))));
-            }
-        } finally {
-            clearTimeout(timer);
-        }
-    }
-    throw lastError;
+    return model.invoke(messages, {
+        signal: AbortSignal.timeout(
+            AI_QUALITY_MODEL_CONTRACT.requestTimeoutMs
+                * AI_QUALITY_MODEL_CONTRACT.maxAttempts,
+        ),
+    });
 }
 
 async function insertEmbeddedChunks(
@@ -1293,7 +1904,7 @@ async function evaluateQuestion(
     const model = createChatModel(false, 0);
     const providerStartedAt = performance.now();
     const response = await withRateLimit(
-        () => providerInvokeWithRetry(model, messages),
+        () => providerInvokeWithDeadline(model, messages),
         Math.ceil((systemPrompt.length + userPrompt.length) / 4),
     );
     const providerDuration = performance.now() - providerStartedAt;
@@ -1834,9 +2445,10 @@ async function runWorker(): Promise<void> {
     );
     const runtime = await assertWorkerRuntime();
     const repositoryRoot = path.resolve(__dirname, '../..');
-    const artifactDirectoryProof = await secureProveDirectory(
+    const artifactDirectoryProof = await proveExternalAiQualityArtifactDirectory(
         repositoryRoot,
         runtime.artifactDirectory,
+        'RAG evaluator artifact directory',
     );
     const { PrismaClient: RuntimePrismaClient } = await import('@prisma/client');
     const prisma = new RuntimePrismaClient();
@@ -1864,10 +2476,9 @@ async function runWorker(): Promise<void> {
     process.on('SIGTERM', abortWorkerFromSigterm);
     let stage = 'runtime-attestation';
     try {
-        pdfDirectoryProof = await secureCreateOwnedDirectory(
-            repositoryRoot,
-            runtime.pdfDirectory,
-        );
+        pdfDirectoryProof = process.env.NERYTH_AI_EVAL_TRUSTED_RUNNER === '1'
+            ? await secureCreateOwnedDirectory(os.tmpdir(), runtime.pdfDirectory)
+            : await secureCreateOwnedDirectory(repositoryRoot, runtime.pdfDirectory);
         await assertDatabaseRuntime(prisma);
         await redis.connect();
         if ((await redis.dbsize()) !== 0) {
@@ -1977,6 +2588,7 @@ async function runWorker(): Promise<void> {
             schemaVersion: 2,
             evaluatorVersion: RAG_EVALUATOR_VERSION,
             scorerHash: RAG_EVALUATOR_RULESET_HASH,
+            runNonce: runtime.runNonce,
             provider: 'openai',
             chatModel: modelInfo.chatModel,
             embeddingModel: modelInfo.embeddingModel,
@@ -1986,6 +2598,10 @@ async function runWorker(): Promise<void> {
                 targetSize: EMBEDDING_CHUNK_SIZE,
                 overlap: EMBEDDING_CHUNK_OVERLAP,
                 providerContextLength: PROVIDER_CONTEXT_LENGTH,
+            },
+            runtime: {
+                requestTimeoutMs: AI_QUALITY_MODEL_CONTRACT.requestTimeoutMs,
+                maxAttempts: AI_QUALITY_MODEL_CONTRACT.maxAttempts,
             },
             configurationSource: {
                 provider: 'forced-by-evaluator',
@@ -2045,23 +2661,60 @@ async function runWorker(): Promise<void> {
                 score: productScoreById.get(observation.questionId),
             };
         });
-        await writeSecureJson(artifactDirectoryProof, 'evaluation-report.json', {
+        const evaluationReportArtifact = {
             rights: MANUAL_CORPUS_RIGHTS_NOTE,
             provenance,
             isolationAuthorization,
             tenantIsolationAttestation,
             report,
             productChatAcceptance,
-        });
-        await writeSecureJson(
+        };
+        const evaluationReportBytes = serializeJsonArtifact(
+            evaluationReportArtifact,
+        );
+        const questionEvidenceBytes = serializeJsonArtifact(evidence);
+        const productEvidenceBytes = serializeJsonArtifact(productEvidence);
+        const evidenceFiles = {
+            'evaluation-report.json': sha256Bytes(evaluationReportBytes),
+            'question-evidence.json': sha256Bytes(questionEvidenceBytes),
+            'product-chat-evidence.json': sha256Bytes(productEvidenceBytes),
+        } satisfies AiQualityReleaseArtifact['evidenceFiles'];
+        const sourceFiles = await hashAiQualitySourceFiles(repositoryRoot);
+        const qualityGateArtifact = buildAiQualityReleaseArtifact(
+            report,
+            productChatAcceptance,
+            productObservations,
+            ingestions,
+            observations,
+            {
+                run: { nonce: runtime.runNonce },
+                modelConfig: AI_QUALITY_MODEL_CONTRACT,
+                sourceFiles,
+                evidenceFiles,
+            },
+        );
+        const qualityGateResult = assessAiQualityReleaseArtifact(
+            qualityGateArtifact,
+        );
+        await secureAtomicWriteFile(
+            artifactDirectoryProof,
+            'evaluation-report.json',
+            evaluationReportBytes,
+        );
+        await secureAtomicWriteFile(
             artifactDirectoryProof,
             'question-evidence.json',
-            evidence,
+            questionEvidenceBytes,
+        );
+        await secureAtomicWriteFile(
+            artifactDirectoryProof,
+            'product-chat-evidence.json',
+            productEvidenceBytes,
         );
         await writeSecureJson(
             artifactDirectoryProof,
-            'product-chat-evidence.json',
-            productEvidence,
+            'ai-quality-gate-evidence.json',
+            qualityGateArtifact,
         );
         process.stdout.write(`${JSON.stringify({
             report: 'evaluation-report.json',
@@ -2071,7 +2724,13 @@ async function runWorker(): Promise<void> {
             performanceReady: report.thresholds.performanceReady,
             productChatAccepted:
                 productChatAcceptance.thresholds.accepted,
+            qualityGate: qualityGateResult.status,
         })}\n`);
+        if (qualityGateResult.status !== 'pass') {
+            throw new Error(
+                `AI quality gate failed: ${qualityGateResult.reasons.join(',')}`,
+            );
+        }
     } catch (error) {
         const errorRecord = error && typeof error === 'object'
             ? error as Record<string, unknown>
@@ -2117,10 +2776,10 @@ async function runWorker(): Promise<void> {
                 pdfDirectoryProof,
                 runtime.pdfDirectory,
             );
-            await writeSecureJson(
+            await secureAtomicWriteFile(
                 artifactDirectoryProof,
                 'worker-cleanup-receipt.json',
-                workerCleanup,
+                serializeCanonicalJsonArtifact(workerCleanup),
             );
         } finally {
             process.removeListener('SIGINT', abortWorkerFromSigint);
@@ -2298,7 +2957,12 @@ async function runParent(): Promise<void> {
     assertParentRuntime();
     const { getAIConfig } = await import('../src/config/aiConfig');
     validateManualEvaluationAiConfig(getAIConfig(), process.env);
+    const candidateSha = cliOption('--expected-sha');
+    if (!candidateSha || !TRUSTED_EXACT_COMMIT_SHA_PATTERN.test(candidateSha)) {
+        throw new Error('Evaluator --expected-sha must be lowercase 40-hex');
+    }
     const repositoryRoot = path.resolve(__dirname, '../..');
+    await assertTrustedExactCleanGitState(repositoryRoot, candidateSha);
     const backendRoot = path.join(repositoryRoot, 'backend');
     const bootstrapScript = path.join(repositoryRoot, 'scripts/guarded-runtime-bootstrap.cjs');
     const runtimeDirectoryProof = await secureCreateOwnedDirectory(
@@ -2319,15 +2983,18 @@ async function runParent(): Promise<void> {
     const runNonce = randomBytes(16).toString('hex');
     const ownershipToken = randomBytes(32).toString('hex');
     const ownershipProofPath = path.join(runtimeDirectory, 'worker-ownership.json');
+    const artifactRoot = await resolveExternalAiQualityArtifactRoot(repositoryRoot);
     const requestedArtifactDirectory = path.join(
-        repositoryRoot,
-        'tmp',
-        'rag-eval-artifacts',
+        artifactRoot,
         `${new Date().toISOString().replace(/[:.]/g, '-')}-${randomBytes(4).toString('hex')}`,
     );
     const artifactDirectoryProof = await secureCreateOwnedDirectory(
-        repositoryRoot,
+        artifactRoot,
         requestedArtifactDirectory,
+    );
+    await assertOwnerOnlyAiQualityDirectory(
+        artifactDirectoryProof.directoryPath,
+        'RAG evaluator artifact directory',
     );
     const artifactDirectory = artifactDirectoryProof.directoryPath;
     const pdfDirectory = path.join(repositoryRoot, 'tmp', 'pdfs', 'evaluation', runNonce);
@@ -2507,15 +3174,16 @@ async function runParent(): Promise<void> {
             ...workerReceipt,
             containers,
             volumes,
+            networks: 0,
             boundPorts,
             evaluatorProcesses,
             temporarySecrets,
             completedAt: new Date().toISOString(),
         };
-        await writeSecureJson(
+        await secureAtomicWriteFile(
             artifactDirectoryProof,
             'cleanup-receipt.json',
-            finalReceipt,
+            serializeCanonicalJsonArtifact(finalReceipt),
         );
         const nonZero = [
             ...Object.values(finalReceipt.databaseOwnedRows),
@@ -2536,18 +3204,34 @@ async function runParent(): Promise<void> {
             finalReceipt.fixtureUsers,
             finalReceipt.containers,
             finalReceipt.volumes,
+            finalReceipt.networks,
             finalReceipt.boundPorts,
             finalReceipt.evaluatorProcesses,
             finalReceipt.temporarySecrets,
         ].some(value => value !== 0);
         process.stdout.write(`${JSON.stringify({
-            artifacts: path.relative(repositoryRoot, artifactDirectory),
+            artifacts: artifactDirectory,
             cleanupReceipt: 'cleanup-receipt.json',
             cleanupZeroOwned: !nonZero,
         })}\n`);
         cleanupZeroOwned = !nonZero;
         if (cleanupFailed || !cleanupZeroOwned) {
             throw new Error('Official-manual evaluator cleanup did not prove zero owned resources');
+        }
+        if (!childFailed) {
+            await assertTrustedExactCleanGitState(repositoryRoot, candidateSha);
+            const releaseAttestation = await buildAiQualityReleaseAttestation(
+                repositoryRoot,
+                artifactDirectoryProof,
+                runNonce,
+                candidateSha,
+            );
+            await assertTrustedExactCleanGitState(repositoryRoot, candidateSha);
+            await writeSecureJson(
+                artifactDirectoryProof,
+                'ai-quality-release-attestation.json',
+                releaseAttestation,
+            );
         }
     });
     if (childFailed) {
@@ -2573,20 +3257,17 @@ async function runOfflineRescore(artifactArgument: string | undefined): Promise<
         throw new Error('Offline rescore requires an artifact directory argument');
     }
     const repositoryRoot = path.resolve(__dirname, '../..');
-    const artifactRoot = path.join(repositoryRoot, 'tmp', 'rag-eval-artifacts');
-    const artifactDirectory = path.resolve(process.cwd(), artifactArgument);
-    await secureProveDirectory(repositoryRoot, artifactRoot);
-    const artifactDirectoryProof = await secureProveDirectory(
-        artifactRoot,
-        artifactDirectory,
+    await assertLexicalPathOutsideSourceCheckout(
+        repositoryRoot,
+        artifactArgument,
+        'Offline rescore artifact directory',
     );
-    if (artifactDirectoryProof.directoryPath === artifactDirectoryProof.trustedRootRealPath) {
-        throw new Error('Offline rescore artifact must be a child of tmp/rag-eval-artifacts');
-    }
-    const relativeArtifact = path.relative(
-        artifactDirectoryProof.trustedRootRealPath,
-        artifactDirectoryProof.directoryPath,
+    const artifactDirectoryProof = await proveExternalAiQualityArtifactDirectory(
+        repositoryRoot,
+        artifactArgument,
+        'Offline rescore artifact directory',
     );
+    const artifactDirectory = artifactDirectoryProof.directoryPath;
     const reportRaw = (
         await secureReadFile(artifactDirectoryProof, 'evaluation-report.json')
     ).toString('utf8');
@@ -2749,18 +3430,272 @@ async function runOfflineRescore(artifactArgument: string | undefined): Promise<
         report: rescored,
     }, { allowReplace: true });
     process.stdout.write(`${JSON.stringify({
-        artifact: path.join(
-            'tmp',
-            'rag-eval-artifacts',
-            relativeArtifact,
-            outputFile,
-        ),
+        artifact: path.join(artifactDirectory, outputFile),
         functionalReady: rescored.thresholds.functionalReady,
         performanceReady: rescored.thresholds.performanceReady,
     })}\n`);
 }
 
+async function runAiQualityGate(
+    artifactArgument: string | undefined,
+    expectedSha: string | undefined,
+    signaturePath: string | undefined,
+): Promise<void> {
+    if (!artifactArgument) {
+        throw new Error('AI quality gate requires an evaluator artifact directory');
+    }
+    if (!expectedSha || !TRUSTED_EXACT_COMMIT_SHA_PATTERN.test(expectedSha)) {
+        throw new Error('AI quality gate requires --expected-sha as lowercase 40-hex');
+    }
+    if (!signaturePath) {
+        throw new Error('AI quality gate requires an external --signature input');
+    }
+    if (process.argv.includes('--allowed-signers')) {
+        throw new Error('AI quality gate does not permit an allowed-signers override');
+    }
+    const repositoryRoot = path.resolve(__dirname, '../..');
+    await assertLexicalPathOutsideSourceCheckout(
+        repositoryRoot,
+        artifactArgument,
+        'AI quality gate artifact directory',
+    );
+    await assertLexicalPathOutsideSourceCheckout(
+        repositoryRoot,
+        signaturePath,
+        'AI quality signature',
+    );
+    const preflightSources = await attestExactAiQualitySourceState(
+        repositoryRoot,
+        expectedSha,
+    );
+    if (
+        process.env.NERYTH_AI_EVAL_TRUSTED_RUNNER !== '1'
+        || process.env.NERYTH_AI_EVAL_OUTER_SOURCE_ATTESTED !== '1'
+        || process.env.NERYTH_AI_EVAL_EXPECTED_SHA !== expectedSha
+        || process.env.NERYTH_AI_EVAL_RUNNER_RECEIPT
+            !== '/artifacts/runner-runtime-receipt.json'
+    ) {
+        throw new Error('AI quality gate must run inside the independently reattested runner');
+    }
+    const artifactDirectoryProof = await proveExternalAiQualityArtifactDirectory(
+        repositoryRoot,
+        artifactArgument,
+        'AI quality gate artifact directory',
+    );
+    const artifactDirectory = artifactDirectoryProof.directoryPath;
+    const canonicalSignaturePath = await assertCanonicalPathOutsideSourceCheckout(
+        repositoryRoot,
+        signaturePath,
+        'AI quality signature',
+    );
+
+    const [
+        attestationRaw,
+        qualityRaw,
+        reportRaw,
+        questionEvidenceRaw,
+        productEvidenceRaw,
+        workerCleanupRaw,
+        cleanupRaw,
+        runnerReceiptRaw,
+        runnerBuildReceiptRaw,
+        dependencyInventoryRaw,
+        runnerSbomRaw,
+        apkInstalledRaw,
+        prismaEngineInventoryRaw,
+    ] = await Promise.all([
+        secureReadFile(
+            artifactDirectoryProof,
+            'ai-quality-release-attestation.json',
+        ),
+        secureReadFile(artifactDirectoryProof, 'ai-quality-gate-evidence.json'),
+        secureReadFile(artifactDirectoryProof, 'evaluation-report.json'),
+        secureReadFile(artifactDirectoryProof, 'question-evidence.json'),
+        secureReadFile(artifactDirectoryProof, 'product-chat-evidence.json'),
+        secureReadFile(artifactDirectoryProof, 'worker-cleanup-receipt.json'),
+        secureReadFile(artifactDirectoryProof, 'cleanup-receipt.json'),
+        secureReadFile(artifactDirectoryProof, 'runner-runtime-receipt.json'),
+        secureReadFile(artifactDirectoryProof, 'runner-image-build-receipt.json'),
+        secureReadFile(artifactDirectoryProof, 'runner-dependency-inventory.json'),
+        secureReadFile(artifactDirectoryProof, 'runner-sbom.cdx.json'),
+        secureReadFile(artifactDirectoryProof, 'runner-apk-installed.txt'),
+        secureReadFile(artifactDirectoryProof, 'runner-prisma-engine-inventory.json'),
+    ]);
+    const qualityArtifact = JSON.parse(
+        qualityRaw.toString('utf8'),
+    ) as AiQualityReleaseArtifact;
+    const result = assessAiQualityReleaseArtifact(qualityArtifact);
+    if (result.status !== 'pass') {
+        throw new Error(`AI quality gate failed: ${result.reasons.join(',')}`);
+    }
+    await verifyTrustedAiQualityReleaseSignature(
+        attestationRaw,
+        canonicalSignaturePath,
+    );
+
+    const attestation = JSON.parse(
+        attestationRaw.toString('utf8'),
+    ) as AiQualityReleaseAttestation;
+    const artifactHashes: AiQualityReleaseAttestation['artifacts'] = {
+        'evaluation-report.json': sha256Bytes(reportRaw),
+        'question-evidence.json': sha256Bytes(questionEvidenceRaw),
+        'product-chat-evidence.json': sha256Bytes(productEvidenceRaw),
+        'ai-quality-gate-evidence.json': sha256Bytes(qualityRaw),
+        'worker-cleanup-receipt.json': sha256Bytes(workerCleanupRaw),
+        'cleanup-receipt.json': sha256Bytes(cleanupRaw),
+        'runner-runtime-receipt.json': sha256Bytes(runnerReceiptRaw),
+        'runner-image-build-receipt.json': sha256Bytes(runnerBuildReceiptRaw),
+        'runner-dependency-inventory.json': sha256Bytes(dependencyInventoryRaw),
+        'runner-sbom.cdx.json': sha256Bytes(runnerSbomRaw),
+        'runner-apk-installed.txt': sha256Bytes(apkInstalledRaw),
+        'runner-prisma-engine-inventory.json': sha256Bytes(prismaEngineInventoryRaw),
+    };
+    const currentSources = await attestExactAiQualitySourceState(
+        repositoryRoot,
+        expectedSha,
+    );
+    const sourceManifestSha256 = hashNamedValues(
+        'neryth-ai-quality-source-manifest-v1',
+        currentSources,
+    );
+    if (
+        attestation.schemaVersion !== 3
+        || attestation.artifactType
+            !== 'neryth-ai-quality-release-attestation'
+        || attestation.candidateSha !== expectedSha
+        || attestation.runNonce !== qualityArtifact.run.nonce
+        || attestation.evaluatorVersion !== qualityArtifact.evaluatorVersion
+        || attestation.rulesetSha256 !== qualityArtifact.rulesetSha256
+        || typeof attestation.generatedAt !== 'string'
+        || Number.isNaN(Date.parse(attestation.generatedAt))
+        || attestation.cleanupZeroOwned !== true
+        || attestation.sourceManifestSha256 !== sourceManifestSha256
+        || attestation.runnerReceiptSha256
+            !== artifactHashes['runner-runtime-receipt.json']
+        || !equalStringManifest(preflightSources, currentSources)
+        || !equalStringManifest(attestation.artifacts, artifactHashes)
+        || attestation.bundleSha256 !== aiQualityBundleSha256(
+            expectedSha,
+            attestation.runNonce,
+            sourceManifestSha256,
+            artifactHashes['runner-runtime-receipt.json'],
+            artifactHashes,
+        )
+        || !equalStringManifest(qualityArtifact.sourceFiles, currentSources)
+        || AI_QUALITY_EVIDENCE_FILES.some(
+            fileName => qualityArtifact.evidenceFiles[fileName]
+                !== artifactHashes[fileName],
+        )
+    ) {
+        throw new Error('AI quality release attestation binding is invalid');
+    }
+
+    const reportArtifact = JSON.parse(reportRaw.toString('utf8')) as {
+        provenance?: {
+            evaluatorVersion?: string;
+            scorerHash?: string;
+            runNonce?: string;
+            provider?: string;
+            chatModel?: string;
+            embeddingModel?: string;
+            embeddingDimensions?: number;
+            chunking?: {
+                targetSize?: number;
+                overlap?: number;
+                providerContextLength?: number;
+            };
+            runtime?: { requestTimeoutMs?: number; maxAttempts?: number };
+            configurationSource?: { seedMode?: string };
+        };
+        report?: RagEvaluationReport;
+        productChatAcceptance?: RagProductChatAcceptanceReport;
+    };
+    if (
+        reportArtifact.provenance?.evaluatorVersion !== qualityArtifact.evaluatorVersion
+        || reportArtifact.provenance?.scorerHash !== qualityArtifact.rulesetSha256
+        || reportArtifact.provenance?.runNonce !== qualityArtifact.run.nonce
+        || reportArtifact.provenance?.provider !== qualityArtifact.modelConfig.provider
+        || reportArtifact.provenance?.chatModel !== qualityArtifact.modelConfig.chatModel
+        || reportArtifact.provenance?.embeddingModel
+            !== qualityArtifact.modelConfig.embeddingModel
+        || reportArtifact.provenance?.embeddingDimensions
+            !== qualityArtifact.modelConfig.embeddingDimensions
+        || reportArtifact.provenance?.chunking?.targetSize
+            !== qualityArtifact.modelConfig.chunkTargetSize
+        || reportArtifact.provenance?.chunking?.overlap
+            !== qualityArtifact.modelConfig.chunkOverlap
+        || reportArtifact.provenance?.chunking?.providerContextLength
+            !== qualityArtifact.modelConfig.providerContextLength
+        || reportArtifact.provenance?.runtime?.requestTimeoutMs
+            !== qualityArtifact.modelConfig.requestTimeoutMs
+        || reportArtifact.provenance?.runtime?.maxAttempts
+            !== qualityArtifact.modelConfig.maxAttempts
+        || reportArtifact.provenance?.configurationSource?.seedMode
+            !== 'explicit-preverified-local-seed'
+        || reportArtifact.report?.corpus.manuals !== qualityArtifact.samples.manuals
+        || reportArtifact.report?.questions.length !== qualityArtifact.samples.questions
+        || reportArtifact.report?.thresholds.functionalReady
+            !== qualityArtifact.releaseChecks.structuredFunctionalReady
+        || reportArtifact.report?.thresholds.performanceReady
+            !== qualityArtifact.releaseChecks.structuredPerformanceReady
+        || reportArtifact.productChatAcceptance?.thresholds.accepted
+            !== qualityArtifact.releaseChecks.productAccepted
+    ) {
+        throw new Error('AI quality artifact does not match its evaluation report');
+    }
+
+    validateCleanupReceiptBytes(cleanupRaw, true);
+    validateCleanupReceiptBytes(workerCleanupRaw, false);
+
+    const postflightSources = await attestExactAiQualitySourceState(
+        repositoryRoot,
+        expectedSha,
+    );
+    if (!equalStringManifest(currentSources, postflightSources)) {
+        throw new Error('AI quality evaluator sources changed during release verification');
+    }
+    await assertOwnerOnlyAiQualityDirectory(
+        artifactDirectory,
+        'AI quality gate artifact directory',
+    );
+
+    process.stdout.write(`${JSON.stringify({
+        status: 'pass',
+        artifact: artifactDirectory,
+        candidateSha: expectedSha,
+        evaluatorVersion: qualityArtifact.evaluatorVersion,
+        rulesetSha256: qualityArtifact.rulesetSha256,
+        samples: qualityArtifact.samples,
+        thresholds: result.metrics,
+        cleanupZeroOwned: true,
+    })}\n`);
+}
+
+function cliOption(name: string): string | undefined {
+    const indexes = process.argv.flatMap((value, index) => (
+        value === name ? [index] : []
+    ));
+    if (indexes.length > 1) {
+        throw new Error(`${name} may be supplied only once`);
+    }
+    if (indexes.length === 0) return undefined;
+    const value = process.argv[indexes[0] + 1];
+    if (!value || value.startsWith('--')) {
+        throw new Error(`${name} requires a value`);
+    }
+    return value;
+}
+
 async function main(): Promise<void> {
+    const qualityGateIndex = process.argv.indexOf('--quality-gate');
+    if (qualityGateIndex !== -1) {
+        await runAiQualityGate(
+            process.argv[qualityGateIndex + 1],
+            cliOption('--expected-sha'),
+            cliOption('--signature'),
+        );
+        return;
+    }
     const rescoreIndex = process.argv.indexOf('--rescore');
     if (rescoreIndex !== -1) {
         await runOfflineRescore(process.argv[rescoreIndex + 1]);
@@ -2770,7 +3705,9 @@ async function main(): Promise<void> {
         await runWorker();
         return;
     }
-    await runParent();
+    throw new Error(
+        'Host evaluation must enter through /opt/neryth/bin/neryth-ai-eval-release-v1',
+    );
 }
 
 if (require.main === module) {

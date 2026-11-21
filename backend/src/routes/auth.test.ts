@@ -1,10 +1,10 @@
-import { beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 import { createMockReq, createMockRes, createMockUser, createMockPersonnel } from '../__tests__/helpers';
 
 // ============================================
 // Hoisted mocks — available inside vi.mock factories
 // ============================================
-const { mockPrisma, mockAuthService, mockWorkspaceLoginService, mockBcrypt, mockJwt, mockLogger, mockEmailService, mockPasswordUtil, mockDisconnectPersonnelSockets, mockInvalidateUserCache, MockDeviceLimitReachedError, MockRefreshAlreadyRotatedError } = vi.hoisted(() => {
+const { mockPrisma, mockGetTenantPrisma, mockAuthService, mockWorkspaceLoginService, mockBcrypt, mockJwt, mockLogger, mockEmailService, mockPasswordUtil, mockDisconnectPersonnelSockets, mockInvalidateUserCache, MockDeviceLimitReachedError, MockRefreshAlreadyRotatedError, MockRevocationStoreUnavailableError } = vi.hoisted(() => {
     class MockDeviceLimitReachedError extends Error {
         readonly code = 'DEVICE_LIMIT_REACHED';
         constructor(readonly maxDevices: number) {
@@ -17,6 +17,13 @@ const { mockPrisma, mockAuthService, mockWorkspaceLoginService, mockBcrypt, mock
         constructor() {
             super('Refresh already rotated');
             this.name = 'RefreshAlreadyRotatedError';
+        }
+    }
+    class MockRevocationStoreUnavailableError extends Error {
+        readonly code = 'REVOCATION_STORE_UNAVAILABLE';
+        constructor() {
+            super('Redis revocation store unavailable');
+            this.name = 'RevocationStoreUnavailableError';
         }
     }
     const mockPrisma = {
@@ -56,6 +63,7 @@ const { mockPrisma, mockAuthService, mockWorkspaceLoginService, mockBcrypt, mock
         $queryRaw: vi.fn().mockResolvedValue([]),
         $transaction: vi.fn(),
     };
+    const mockGetTenantPrisma = vi.fn<(companyId: string) => unknown>(() => mockPrisma);
     mockPrisma.$transaction.mockImplementation((callback: (tx: any) => unknown) => callback(mockPrisma));
 
     const mockAuthService = {
@@ -109,6 +117,7 @@ const { mockPrisma, mockAuthService, mockWorkspaceLoginService, mockBcrypt, mock
 
     return {
         mockPrisma,
+        mockGetTenantPrisma,
         mockAuthService,
         mockWorkspaceLoginService,
         mockBcrypt,
@@ -120,6 +129,7 @@ const { mockPrisma, mockAuthService, mockWorkspaceLoginService, mockBcrypt, mock
         mockInvalidateUserCache: vi.fn(),
         MockDeviceLimitReachedError,
         MockRefreshAlreadyRotatedError,
+        MockRevocationStoreUnavailableError,
     };
 });
 
@@ -130,7 +140,7 @@ vi.mock('../config/database', () => ({
     prisma: mockPrisma}));
 
 vi.mock('../config/tenantPrisma', () => ({
-    getTenantPrisma: vi.fn(() => mockPrisma),
+    getTenantPrisma: mockGetTenantPrisma,
 }));
 
 vi.mock('../config', () => ({
@@ -138,7 +148,9 @@ vi.mock('../config', () => ({
         jwtSecret: 'test-secret-key-at-least-16-chars',
         nodeEnv: 'development',
         cookieSecure: false,
-        cookieDomain: ''}}));
+        cookieDomain: '',
+        adminWebAuthnOrigin: 'https://admin.neryth.test',
+    }}));
 
 vi.mock('../config/logger', () => ({
     default: mockLogger}));
@@ -153,6 +165,10 @@ vi.mock('../services/authService', () => ({
     authService: mockAuthService,
     DeviceLimitReachedError: MockDeviceLimitReachedError,
     RefreshAlreadyRotatedError: MockRefreshAlreadyRotatedError,
+}));
+
+vi.mock('../services/cacheInvalidator', () => ({
+    RevocationStoreUnavailableError: MockRevocationStoreUnavailableError,
 }));
 
 vi.mock('../services/workspaceLoginService', () => ({
@@ -180,6 +196,9 @@ vi.mock('../services/emailService', () => ({
     sendPasswordEmail: mockEmailService.sendPasswordEmail,
     sendPasswordResetEmail: mockEmailService.sendPasswordResetEmail,
     sendWelcomeEmailWithDetails: mockEmailService.sendWelcomeEmailWithDetails}));
+
+const { mockCheckEmailDeliverability } = vi.hoisted(() => ({ mockCheckEmailDeliverability: vi.fn() }));
+vi.mock('../utils/emailDeliverability', () => ({ checkEmailDeliverability: mockCheckEmailDeliverability }));
 
 vi.mock('../utils/password', () => ({
     generateSecurePassword: mockPasswordUtil.generateSecurePassword}));
@@ -248,6 +267,19 @@ import { PASSWORD_POLICY_MESSAGE } from '../utils/passwordPolicy';
 // ============================================
 // Helper: extract a route handler from the Express router
 // ============================================
+// Failed shared-host logins are padded to a fixed response-time floor (REV-S-02);
+// run those calls on fake timers so the suite does not wait in real time.
+async function callLogin(req: unknown, res: unknown): Promise<void> {
+    vi.useFakeTimers();
+    try {
+        const pending = getHandler('post', '/login')(req, res);
+        await vi.advanceTimersByTimeAsync(3000);
+        await pending;
+    } finally {
+        vi.useRealTimers();
+    }
+}
+
 function getHandler(method: string, path: string): (...args: unknown[]) => unknown {
     const layer = (router as any).stack.find((l: any) =>
         l.route?.path === path && l.route?.methods[method]
@@ -283,11 +315,9 @@ async function runRouteStack(method: string, path: string, req: any, res: any): 
 // ============================================
 // Helper: build a mock Response with cookie/clearCookie support
 // ============================================
-function buildRes(): any {
+function buildRes() {
     const res = createMockRes();
-    (res as any).cookie = vi.fn();
-    (res as any).clearCookie = vi.fn();
-    return res;
+    return Object.assign(res, { cookie: vi.fn(), clearCookie: vi.fn() });
 }
 
 // ============================================
@@ -364,6 +394,7 @@ describe('Auth Routes', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         // Restore default mock return values after clearAllMocks
+        mockCheckEmailDeliverability.mockResolvedValue({ ok: true });
         mockAuthService.checkAccountLock.mockResolvedValue({ locked: false });
         mockAuthService.recordLoginAttempt.mockResolvedValue(undefined);
         mockAuthService.generateTokenPair.mockResolvedValue({ accessToken: 'mock-access-token', refreshToken: 'mock-refresh-token' });
@@ -373,6 +404,7 @@ describe('Auth Routes', () => {
         mockWorkspaceLoginService.consume.mockResolvedValue(null);
         mockAuthService.refreshTokens.mockResolvedValue(null);
         mockAuthService.revokeToken.mockResolvedValue(true);
+        mockAuthService.revokeAccessToken.mockResolvedValue(undefined);
         mockBcrypt.compare.mockResolvedValue(false);
         mockBcrypt.hash.mockResolvedValue('hashed-password');
         mockJwt.sign.mockReturnValue('mock-admin-jwt-token');
@@ -460,7 +492,7 @@ describe('Auth Routes', () => {
                 method: 'POST',
                 body: { identifier: 'test@example.com', password: 'password123' },
                 tenantId: 'company-1',
-                ip: '127.0.0.1',
+                ip: '203.0.113.9',
                 headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' }});
             const res = buildRes();
 
@@ -468,7 +500,8 @@ describe('Auth Routes', () => {
 
             expect(res.statusCode).toBe(429);
             expect(res.body.error.code).toBe('ACCOUNT_LOCKED');
-            expect(mockAuthService.checkAccountLock).toHaveBeenCalledWith('test@example.com', 'company-1');
+            // N-4: the lockout is evaluated for the caller's own network.
+            expect(mockAuthService.checkAccountLock).toHaveBeenCalledWith('test@example.com', 'company-1', '203.0.113.9');
         });
 
         it('requires an organization before any shared-host user lookup', async () => {
@@ -480,7 +513,7 @@ describe('Auth Routes', () => {
             });
             const res = buildRes();
 
-            await handler(req, res);
+            await callLogin(req, res);
 
             expect(res.statusCode).toBe(401);
             expect(res.body.error.message).toBe('Invalid credentials');
@@ -570,7 +603,7 @@ describe('Auth Routes', () => {
             });
             const res = buildRes();
 
-            await handler(req, res);
+            await callLogin(req, res);
 
             expect(res.statusCode).toBe(401);
             expect(mockWorkspaceLoginService.prepare).not.toHaveBeenCalled();
@@ -611,9 +644,10 @@ describe('Auth Routes', () => {
             expect(res.body.error.message).toBe('Invalid credentials');
         });
 
-        it('should return 401 when company is inactive', async () => {
+        it('should return 401 when company is inactive (state disclosed only after a correct password)', async () => {
             mockPrisma.user.findUnique.mockResolvedValue(buildMockDbUser({
                 company: { id: 'company-1', name: 'Dead Corp', isActive: false, logoUrl: null, terminology: {} }}));
+            mockBcrypt.compare.mockResolvedValue(true);
 
             const req = createMockReq({
                 method: 'POST',
@@ -626,6 +660,48 @@ describe('Auth Routes', () => {
 
             expect(res.statusCode).toBe(401);
             expect(res.body.error.message).toBe('Company account is inactive');
+        });
+
+        // AUTHN-08: account-state codes must not be an enumeration oracle.
+        describe.each([
+            ['COMPANY_INACTIVE', {
+                company: { ...buildMockDbUser().company, isActive: false },
+            }],
+            ['ACCOUNT_REJECTED', { status: 'REJECTED' }],
+            ['ACCOUNT_PENDING', { status: 'PENDING', invitedById: 'inviter-1' }],
+        ])('%s', (code, overrides) => {
+            const attempt = async (passwordMatches: boolean) => {
+                mockPrisma.user.findUnique.mockResolvedValue(buildMockDbUser(overrides));
+                mockBcrypt.compare.mockResolvedValue(passwordMatches);
+                const req = createMockReq({
+                    method: 'POST',
+                    body: { identifier: 'test@example.com', password: 'password123' },
+                    tenantId: 'company-1',
+                    headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' }});
+                const res = buildRes();
+                await handler(req, res);
+                return res;
+            };
+
+            it('returns the generic invalid-credentials response for a wrong password', async () => {
+                const res = await attempt(false);
+
+                expect(res.statusCode).toBe(401);
+                expect(res.body.error).toEqual({ code: 'INVALID_CREDENTIALS', message: 'Invalid credentials' });
+                expect(mockBcrypt.compare).toHaveBeenCalledWith('password123', expect.any(String));
+                expect(mockAuthService.recordLoginAttempt).toHaveBeenCalledWith(
+                    'test@example.com', '127.0.0.1', false, 'company-1', 'vitest/1.0',
+                );
+                expect(mockAuthService.generateLoginSession).not.toHaveBeenCalled();
+            });
+
+            it('discloses the specific state only after the password verified', async () => {
+                const res = await attempt(true);
+
+                expect(res.statusCode).toBe(401);
+                expect(res.body.error.code).toBe(code);
+                expect(mockAuthService.generateLoginSession).not.toHaveBeenCalled();
+            });
         });
 
         it('should return 401 for wrong password', async () => {
@@ -648,6 +724,38 @@ describe('Auth Routes', () => {
             );
         });
 
+        it('rejects a new self-registered owner until email verification without issuing a session', async () => {
+            const user = buildMockDbUser({
+                createdAt: new Date('2026-08-24T12:00:00.000Z'),
+                status: 'PENDING',
+                isActive: false,
+                emailVerified: false,
+                invitedById: null,
+                company: {
+                    ...buildMockDbUser().company,
+                    status: 'pending',
+                    isActive: false,
+                },
+            });
+            mockPrisma.user.findUnique.mockResolvedValue(user);
+
+            const req = createMockReq({
+                method: 'POST',
+                body: { identifier: 'test@example.com', password: 'password123' },
+                tenantId: 'company-1',
+                ip: '127.0.0.1',
+                headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' },
+            });
+            const res = buildRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(401);
+            expect(res.body.error.code).toBe('INVALID_CREDENTIALS');
+            expect(mockAuthService.generateLoginSession).not.toHaveBeenCalled();
+            expect(res.cookie).not.toHaveBeenCalled();
+        });
+
         it('should login successfully with email + tenant and return tokens', async () => {
             const user = buildMockDbUser();
             mockPrisma.user.findUnique.mockResolvedValue(user);
@@ -668,7 +776,7 @@ describe('Auth Routes', () => {
             expect(res.statusCode).toBe(200);
             expect(res.body.success).toBe(true);
             expect(res.body.data.accessToken).toBe('mock-access-token');
-            expect(res.body.data.refreshToken).toBe('mock-refresh-token');
+            expect(res.body.data).not.toHaveProperty('refreshToken');
             expect(res.body.data.user.id).toBe('user-1');
             expect(res.body.data.user.email).toBe('test@example.com');
             expect(res.body.data.user.companyName).toBe('Test Corp');
@@ -916,7 +1024,10 @@ describe('Auth Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(401);
-            expect(res.body.error).toContain('No refresh token');
+            expect(res.body.error).toEqual({
+                code: 'REFRESH_COOKIE_REQUIRED',
+                message: 'Refresh cookie is required',
+            });
         });
 
         it('should refresh tokens from cookie', async () => {
@@ -935,7 +1046,7 @@ describe('Auth Routes', () => {
             expect(res.statusCode).toBe(200);
             expect(res.body.success).toBe(true);
             expect(res.body.data.accessToken).toBe('new-access-token');
-            expect(res.body.data.refreshToken).toBe('new-refresh-token');
+            expect(res.body.data).not.toHaveProperty('refreshToken');
             expect((res as any).cookie).toHaveBeenCalledTimes(2);
             expect((res as any).cookie).toHaveBeenCalledWith(
                 'refresh_token',
@@ -949,11 +1060,7 @@ describe('Auth Routes', () => {
             expect(mockAuthService.refreshTokens).toHaveBeenCalledWith('valid-refresh-token', expect.anything());
         });
 
-        it('should refresh tokens from body when no cookie', async () => {
-            mockAuthService.refreshTokens.mockResolvedValue({
-                accessToken: 'new-access-token',
-                refreshToken: 'new-refresh-token'});
-
+        it('rejects a body refresh token when the HttpOnly cookie is missing', async () => {
             const req = createMockReq({
                 method: 'POST',
                 body: { refreshToken: 'body-refresh-token' },
@@ -962,8 +1069,14 @@ describe('Auth Routes', () => {
 
             await handler(req, res);
 
-            expect(res.statusCode).toBe(200);
-            expect(mockAuthService.refreshTokens).toHaveBeenCalledWith('body-refresh-token', expect.anything());
+            expect(res.statusCode).toBe(401);
+            expect(res.body).toEqual({
+                error: {
+                    code: 'REFRESH_COOKIE_REQUIRED',
+                    message: 'Refresh cookie is required',
+                },
+            });
+            expect(mockAuthService.refreshTokens).not.toHaveBeenCalled();
         });
 
         it('should return 401 and clear cookies for invalid/expired refresh token', async () => {
@@ -978,7 +1091,10 @@ describe('Auth Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(401);
-            expect(res.body.error).toContain('Invalid or expired');
+            expect(res.body.error).toEqual({
+                code: 'REFRESH_TOKEN_INVALID',
+                message: 'Invalid or expired refresh token',
+            });
             expect((res as any).clearCookie).toHaveBeenCalledWith('access_token', expect.anything());
             expect((res as any).clearCookie).toHaveBeenCalledWith(
                 'refresh_token',
@@ -1010,7 +1126,7 @@ describe('Auth Routes', () => {
                     message: 'Session was refreshed in another tab. Retry with the current cookie.',
                 },
             });
-            expect((res as any).clearCookie).not.toHaveBeenCalled();
+            expect(res.clearCookie).not.toHaveBeenCalled();
         });
 
         it('should handle internal error in refresh', async () => {
@@ -1025,7 +1141,10 @@ describe('Auth Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Token refresh failed');
+            expect(res.body.error).toEqual({
+                code: 'TOKEN_REFRESH_FAILED',
+                message: 'Token refresh failed',
+            });
         });
     });
 
@@ -1119,6 +1238,37 @@ describe('Auth Routes', () => {
             );
         });
 
+        it('fails logout closed when durable access-token revocation is unavailable', async () => {
+            mockJwt.verify.mockReturnValue({
+                userId: 'user-1',
+                companyId: 'company-1',
+                type: 'user',
+            });
+            mockAuthService.revokeAccessToken.mockRejectedValueOnce(
+                new MockRevocationStoreUnavailableError(),
+            );
+            const req = createMockReq({
+                method: 'POST',
+                body: {},
+                cookies: { access_token: 'valid-access-token' },
+            });
+            const res = buildRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(503);
+            expect(res.body).toEqual({
+                error: {
+                    code: 'AUTHORIZATION_UNAVAILABLE',
+                    message: 'Authentication is temporarily unavailable',
+                },
+            });
+            expect(mockDisconnectPersonnelSockets).not.toHaveBeenCalled();
+            expect(res.clearCookie).not.toHaveBeenCalled();
+            expect(JSON.stringify(mockLogger.warn.mock.calls)).not.toContain('valid-access-token');
+            expect(JSON.stringify(mockLogger.warn.mock.calls)).not.toContain('company-1');
+        });
+
         it('does not disconnect a tenant user when a shadow session logs out', async () => {
             mockJwt.verify.mockReturnValue({
                 userId: 'target-user',
@@ -1138,7 +1288,7 @@ describe('Auth Routes', () => {
             expect(mockDisconnectPersonnelSockets).not.toHaveBeenCalled();
         });
 
-        it('should still return success even if revokeToken throws', async () => {
+        it('fails closed without clearing cookies when refresh-token revocation fails', async () => {
             mockAuthService.revokeToken.mockRejectedValue(new Error('DB error'));
 
             const req = createMockReq({
@@ -1149,9 +1299,38 @@ describe('Auth Routes', () => {
 
             await handler(req, res);
 
-            expect(res.statusCode).toBe(200);
-            expect(res.body.success).toBe(true);
-            expect((res as any).clearCookie).toHaveBeenCalled();
+            expect(res.statusCode).toBe(503);
+            expect(res.body).toEqual({
+                error: {
+                    code: 'AUTHORIZATION_UNAVAILABLE',
+                    message: 'Authentication is temporarily unavailable',
+                },
+            });
+            expect(res.clearCookie).not.toHaveBeenCalled();
+            expect(JSON.stringify(mockLogger.warn.mock.calls)).not.toContain('some-token');
+        });
+
+        it('fails closed when access-token revocation throws an unexpected infrastructure error', async () => {
+            mockJwt.verify.mockReturnValue({
+                userId: 'user-1',
+                companyId: 'company-1',
+                type: 'user',
+            });
+            mockAuthService.revokeAccessToken.mockRejectedValueOnce(new Error('Redis transport failed'));
+            const req = createMockReq({
+                method: 'POST',
+                body: {},
+                cookies: { access_token: 'valid-access-token' },
+            });
+            const res = buildRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(503);
+            expect(res.body.error.code).toBe('AUTHORIZATION_UNAVAILABLE');
+            expect(res.clearCookie).not.toHaveBeenCalled();
+            expect(mockDisconnectPersonnelSockets).not.toHaveBeenCalled();
+            expect(JSON.stringify(mockLogger.warn.mock.calls)).not.toContain('valid-access-token');
         });
     });
 
@@ -1370,10 +1549,12 @@ describe('Auth Routes', () => {
             expect(res.body.data.id).toBe('user-1');
             expect(res.body.data.email).toBe('test@example.com');
             expect(res.body.data.company.name).toBe('Test Corp');
+            expect(res.body.data.company.plan).toBe('PROFESSIONAL');
             expect(mockPrisma.user.findFirst).toHaveBeenCalledWith(
                 expect.objectContaining({
                     where: { id: 'user-1' },
                     select: expect.objectContaining({
+                        company: { select: expect.objectContaining({ plan: true, trialEndsAt: true, status: true }) },
                         rank: {
                             select: expect.objectContaining({
                                 permissions: true,
@@ -1716,6 +1897,44 @@ describe('Auth Routes', () => {
             expect(res.body.error.message).toBe('Current password is incorrect');
         });
 
+        // AUTHN-12 / REV-S-01: re-authentication failures feed their own `reauth:<userId>` lockout counters.
+        it('records a failed re-authentication attempt for a wrong current password', async () => {
+            mockPrisma.user.findFirst.mockResolvedValue(buildMockDbUser());
+            mockBcrypt.compare.mockResolvedValue(false);
+
+            const req = createMockReq({
+                method: 'POST',
+                body: { currentPassword: 'wrongpass123', newPassword: 'NewPass123' },
+                user: createMockUser()});
+            const res = buildRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(401);
+            expect(mockAuthService.recordLoginAttempt).toHaveBeenCalledWith(
+                'reauth:user-1', '127.0.0.1', false, 'company-1', expect.any(String),
+            );
+        });
+
+        it('refuses a locked account before comparing the current password', async () => {
+            mockAuthService.checkAccountLock.mockResolvedValue({ locked: true, retryAfterMs: 900000, scope: 'source' });
+            mockPrisma.user.findFirst.mockResolvedValue(buildMockDbUser());
+
+            const req = createMockReq({
+                method: 'POST',
+                body: { currentPassword: 'wrongpass123', newPassword: 'NewPass123' },
+                user: createMockUser()});
+            const res = buildRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(429);
+            expect(res.body.error.code).toBe('ACCOUNT_LOCKED');
+            expect(mockAuthService.checkAccountLock).toHaveBeenCalledWith('reauth:user-1', 'company-1', '127.0.0.1');
+            expect(mockBcrypt.compare).not.toHaveBeenCalled();
+            expect(mockPrisma.user.update).not.toHaveBeenCalled();
+        });
+
         it('should change password successfully and revoke all tokens', async () => {
             const user = buildMockDbUser({
                 passwordResetToken: 'reset-digest',
@@ -1867,6 +2086,88 @@ describe('Auth Routes', () => {
             expect(res.statusCode).toBe(401);
             expect(res.body.error.code).toBe('CURRENT_PASSWORD_INVALID');
             expect(mockPrisma.notificationOutbox.create).not.toHaveBeenCalled();
+        });
+
+        it('checks deliverability of the canonical new address and still queues the change when deliverable', async () => {
+            const handler = getHandler('post', '/change-email');
+            const user = buildMockDbUser({ email: 'old@example.com' });
+            mockPrisma.user.findFirst.mockResolvedValueOnce(user).mockResolvedValueOnce(null);
+            mockBcrypt.compare.mockResolvedValue(true);
+            const res = buildRes();
+
+            await handler(createMockReq({
+                method: 'POST',
+                user: createMockUser({ id: user.id, companyId: user.companyId }),
+                body: { currentPassword: 'StrongPassword1', newEmail: ' New+Ops@Example.com ' },
+            }), res);
+
+            expect(res.statusCode).toBe(202);
+            expect(mockCheckEmailDeliverability).toHaveBeenCalledTimes(1);
+            expect(mockCheckEmailDeliverability).toHaveBeenCalledWith('new+ops@example.com');
+        });
+
+        it.each(['DISPOSABLE_DOMAIN', 'MAILBOX_NOT_FOUND'] as const)(
+            'rejects an undeliverable new address (%s) with 400 EMAIL_UNDELIVERABLE, queues nothing and counts no failed attempt',
+            async (reason) => {
+                const handler = getHandler('post', '/change-email');
+                mockCheckEmailDeliverability.mockResolvedValue({ ok: false, reason });
+                mockBcrypt.compare.mockResolvedValue(false);
+                const res = buildRes();
+
+                await handler(createMockReq({
+                    method: 'POST',
+                    user: createMockUser(),
+                    body: { currentPassword: 'WrongPassword1', newEmail: 'Nobody@Nowhere.example' },
+                }), res);
+
+                expect(res.statusCode).toBe(400);
+                expect(res.body.error.code).toBe('EMAIL_UNDELIVERABLE');
+                expect(res.body.details).toEqual({ reason });
+                expect(mockCheckEmailDeliverability).toHaveBeenCalledWith('nobody@nowhere.example');
+                expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+                expect(mockBcrypt.compare).not.toHaveBeenCalled();
+                expect(mockPrisma.user.update).not.toHaveBeenCalled();
+                expect(mockPrisma.notificationOutbox.create).not.toHaveBeenCalled();
+                expect(mockAuthService.recordLoginAttempt).not.toHaveBeenCalled();
+            },
+        );
+
+        it('records the failed step-up password against the lockout counters (AUTHN-12)', async () => {
+            const handler = getHandler('post', '/change-email');
+            mockPrisma.user.findFirst.mockResolvedValue(buildMockDbUser());
+            mockBcrypt.compare.mockResolvedValue(false);
+            const req = createMockReq({
+                method: 'POST',
+                user: createMockUser(),
+                body: { currentPassword: 'WrongPassword1', newEmail: 'new@example.com' },
+            });
+            const res = buildRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(401);
+            expect(mockAuthService.recordLoginAttempt).toHaveBeenCalledWith(
+                'reauth:user-1', '127.0.0.1', false, 'company-1', expect.any(String),
+            );
+        });
+
+        it('refuses a locked account before touching the password (AUTHN-12)', async () => {
+            const handler = getHandler('post', '/change-email');
+            mockAuthService.checkAccountLock.mockResolvedValue({ locked: true, retryAfterMs: 900000, scope: 'source' });
+            const req = createMockReq({
+                method: 'POST',
+                user: createMockUser(),
+                body: { currentPassword: 'WrongPassword1', newEmail: 'new@example.com' },
+            });
+            const res = buildRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(429);
+            expect(res.body.error.code).toBe('ACCOUNT_LOCKED');
+            expect(mockBcrypt.compare).not.toHaveBeenCalled();
+            expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+            expect(mockCheckEmailDeliverability).not.toHaveBeenCalled();
         });
 
         it('keeps a non-object transaction failure on the generic fail-closed path', async () => {
@@ -2061,8 +2362,238 @@ describe('Auth Routes', () => {
                     authzVersion: expect.any(String),
                 }),
                 expect.any(String),
-                { expiresIn: '30m' },
+                { algorithm: 'HS256', expiresIn: '30m' },
             );
+        });
+
+        it('keeps a self-registered owner pending and returns the manual approval contract', async () => {
+            const now = Date.now();
+            const verificationToken = 'self-registration-verification-token-1234';
+            const current = buildMockDbUser({
+                id: 'self-owner-1',
+                companyId: 'company-1',
+                role: 'ADMIN',
+                invitedById: null,
+                status: 'PENDING',
+                isActive: false,
+                emailVerified: false,
+                emailVerificationToken: digestInvitationToken(verificationToken),
+                emailVerificationExpires: new Date(now + 3_600_000),
+                emailVerificationInvitationId: 'self-invitation-1',
+                passwordHash: '$2a$10$owner-selected-password',
+            });
+            const verifiedOwner = {
+                ...current,
+                emailVerified: true,
+                emailVerificationToken: null,
+                emailVerificationExpires: null,
+                emailVerificationInvitationId: null,
+            };
+            const tenantDb = {
+                ...mockPrisma,
+                user: {
+                    ...mockPrisma.user,
+                    findFirst: vi.fn()
+                        .mockResolvedValueOnce(current)
+                        .mockResolvedValueOnce(verifiedOwner)
+                        .mockResolvedValueOnce(verifiedOwner),
+                    updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+                },
+                company: {
+                    findFirst: vi.fn().mockResolvedValue({
+                        id: 'company-1',
+                        plan: 'evaluation',
+                        status: 'pending',
+                        isActive: false,
+                        subscriptionStartDate: null,
+                        subscriptionEndDate: null,
+                        trialEndsAt: null,
+                    }),
+                    updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+                },
+                subscription: {
+                    findFirst: vi.fn().mockResolvedValue({
+                        id: 'subscription-1',
+                        companyId: 'company-1',
+                        status: 'PENDING_EMAIL_VERIFICATION',
+                        version: 1,
+                    }),
+                    updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+                },
+                selfServiceEnrollment: {
+                    findFirst: vi.fn().mockResolvedValue({
+                        id: 'enrollment-1',
+                        companyId: 'company-1',
+                        subscriptionId: 'subscription-1',
+                        ownerUserId: 'self-owner-1',
+                        status: 'PENDING_EMAIL_VERIFICATION',
+                        expiresAt: new Date(now + 3_600_000),
+                    }),
+                    updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+                },
+                subscriptionEvent: {
+                    create: vi.fn().mockResolvedValue({ id: 'event-1' }),
+                },
+                notificationOutbox: {
+                    findFirst: vi.fn().mockResolvedValue(null),
+                    create: vi.fn().mockResolvedValue({ id: 'evaluation-review-outbox-1' }),
+                    updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+                },
+                $queryRaw: vi.fn().mockResolvedValue([{ id: 'company-1' }]),
+            };
+            tenantDb.$transaction = vi.fn((callback: (tx: typeof tenantDb) => unknown) => callback(tenantDb));
+            mockGetTenantPrisma.mockReturnValueOnce(tenantDb);
+            mockPrisma.user.findFirst.mockResolvedValueOnce({
+                id: current.id,
+                companyId: current.companyId,
+            });
+
+            const res = buildRes();
+            await handler(createMockReq({
+                method: 'POST',
+                body: { token: verificationToken },
+            }), res);
+
+            expect(res.statusCode).toBe(200);
+            expect(res.body).toEqual({
+                success: true,
+                active: false,
+                status: 'PENDING_ADMIN_APPROVAL',
+                registrationOutcome: 'PENDING_ADMIN_APPROVAL',
+                message: 'Email verified. Your 30-day evaluation request is awaiting administrator approval.',
+            });
+            expect(res.body).not.toHaveProperty('setupToken');
+            expect(tenantDb.user.updateMany.mock.calls[0][0].data.status).toBeUndefined();
+            expect(tenantDb.company.updateMany).not.toHaveBeenCalled();
+            expect(mockJwt.sign).not.toHaveBeenCalled();
+        });
+
+        it('activates an open sign-up Free owner on verification and reports registrationOutcome ACTIVE', async () => {
+            const now = Date.now();
+            const verificationToken = 'open-signup-verification-token-1234';
+            const current = buildMockDbUser({
+                id: 'free-owner-1',
+                companyId: 'company-1',
+                role: 'ADMIN',
+                invitedById: null,
+                status: 'PENDING',
+                isActive: false,
+                emailVerified: false,
+                emailVerificationToken: digestInvitationToken(verificationToken),
+                emailVerificationExpires: new Date(now + 3_600_000),
+                emailVerificationInvitationId: 'free-invitation-1',
+                passwordHash: '$2a$10$owner-selected-password',
+            });
+            const verifiedOwner = {
+                ...current,
+                emailVerified: true,
+                emailVerificationToken: null,
+                emailVerificationExpires: null,
+                emailVerificationInvitationId: null,
+            };
+            const activatedOwner = { ...verifiedOwner, status: 'APPROVED', isActive: true };
+            const tenantDb = {
+                ...mockPrisma,
+                user: {
+                    ...mockPrisma.user,
+                    findFirst: vi.fn()
+                        .mockResolvedValueOnce(current)
+                        .mockResolvedValueOnce(verifiedOwner)
+                        .mockResolvedValueOnce(activatedOwner),
+                    updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+                },
+                company: {
+                    findFirst: vi.fn().mockResolvedValue({
+                        id: 'company-1',
+                        name: 'Free Co',
+                        subdomain: 'free-co',
+                        plan: 'free',
+                        status: 'pending',
+                        isActive: false,
+                        subscriptionStartDate: null,
+                        subscriptionEndDate: null,
+                        trialEndsAt: null,
+                    }),
+                    updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+                },
+                subscription: {
+                    findFirst: vi.fn().mockResolvedValue({
+                        id: 'subscription-1',
+                        companyId: 'company-1',
+                        status: 'PENDING_EMAIL_VERIFICATION',
+                        version: 1,
+                    }),
+                    updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+                },
+                selfServiceEnrollment: {
+                    findFirst: vi.fn().mockResolvedValue({
+                        id: 'enrollment-1',
+                        companyId: 'company-1',
+                        subscriptionId: 'subscription-1',
+                        ownerUserId: 'free-owner-1',
+                        status: 'PENDING_EMAIL_VERIFICATION',
+                        expiresAt: new Date(now + 3_600_000),
+                    }),
+                    updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+                },
+                subscriptionEvent: { create: vi.fn().mockResolvedValue({ id: 'event-1' }) },
+                notificationOutbox: {
+                    findFirst: vi.fn().mockResolvedValue(null),
+                    create: vi.fn().mockResolvedValue({ id: 'must-not-be-created' }),
+                    updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+                },
+                $queryRaw: vi.fn().mockResolvedValue([{ id: 'company-1' }]),
+            };
+            tenantDb.$transaction = vi.fn((callback: (tx: typeof tenantDb) => unknown) => callback(tenantDb));
+            mockGetTenantPrisma.mockReturnValueOnce(tenantDb);
+            mockPrisma.user.findFirst.mockResolvedValueOnce({ id: current.id, companyId: current.companyId });
+
+            const res = buildRes();
+            await handler(createMockReq({ method: 'POST', body: { token: verificationToken } }), res);
+
+            expect(res.statusCode).toBe(200);
+            expect(res.body).toEqual({
+                success: true,
+                message: 'Email verified. Your account is now active; please sign in.',
+                active: true,
+                registrationOutcome: 'ACTIVE',
+            });
+            expect(tenantDb.company.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+                data: expect.objectContaining({
+                    status: 'active', isActive: true, subscriptionEndDate: null, trialEndsAt: null,
+                }),
+            }));
+            expect(tenantDb.subscription.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+                data: expect.objectContaining({ status: 'ACTIVE', trialEndsAt: null, currentPeriodEnd: null }),
+            }));
+            expect(tenantDb.notificationOutbox.create).not.toHaveBeenCalled();
+            expect(mockJwt.sign).not.toHaveBeenCalled();
+        });
+
+        it.each([
+            ['a short token', { token: 'short' }],
+            ['a missing token', {}],
+            ['a non-string token', { token: 12345678901234 }],
+            ['an object token', { token: { $gt: '' } }],
+        ])('Y-4: returns the same invalid-or-expired error for %s', async (_label, body) => {
+            mockPrisma.user.findFirst.mockResolvedValue(null);
+            const malformedReq = createMockReq({ method: 'POST', body });
+            const malformedRes = buildRes();
+            await runRouteStack('post', '/verify-email', malformedReq, malformedRes);
+
+            const unknownReq = createMockReq({
+                method: 'POST',
+                body: { token: 'a-token-that-is-long-enough-but-unknown' },
+            });
+            const unknownRes = buildRes();
+            await runRouteStack('post', '/verify-email', unknownReq, unknownRes);
+
+            expect(malformedRes.statusCode).toBe(400);
+            expect(malformedRes.body).toEqual(unknownRes.body);
+            expect(malformedRes.body.error).toEqual({
+                code: 'VERIFICATION_TOKEN_INVALID_OR_EXPIRED',
+                message: 'Invalid or expired verification token',
+            });
         });
 
         it('should handle internal error in verify-email', async () => {
@@ -2243,6 +2774,59 @@ describe('Auth Routes', () => {
             expect(res.body.error.code).toBe('INVALID_INPUT');
             expect(mockJwt.verify).not.toHaveBeenCalled();
             expect(mockBcrypt.hash).not.toHaveBeenCalled();
+        });
+
+        it.each([
+            ['an empty body', {}],
+            ['a missing password', { setupToken: 'a-setup-token-long-enough-for-validation' }],
+            ['a non-string password', { setupToken: 'a-setup-token-long-enough-for-validation', password: 12345678 }],
+            ['a truncated setup token', { setupToken: 'short', password: 'weak' }],
+            ['a non-string setup token', { setupToken: ['x'.repeat(30)], password: 'StrongPass123' }],
+        ])('O-4: returns a generic error without the password policy for %s', async (_label, body) => {
+            const req = createMockReq({ method: 'POST', body });
+            const res = buildRes();
+
+            await runRouteStack('post', '/set-password', req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error).toEqual({ code: 'INVALID_INPUT', message: 'Invalid request' });
+            expect(JSON.stringify(res.body)).not.toMatch(/uppercase|lowercase|UTF-8|8-72/i);
+            expect(mockJwt.verify).not.toHaveBeenCalled();
+            expect(mockBcrypt.hash).not.toHaveBeenCalled();
+        });
+
+        it('O-4: still explains the policy for a well-formed request with a weak password', async () => {
+            const req = createMockReq({
+                method: 'POST',
+                body: { setupToken: 'a-setup-token-long-enough-for-validation', password: 'alllowercase1' },
+            });
+            const res = buildRes();
+
+            await runRouteStack('post', '/set-password', req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error.code).toBe('INVALID_INPUT');
+            expect(res.body.error.message).toBe(PASSWORD_POLICY_MESSAGE);
+            expect(mockJwt.verify).not.toHaveBeenCalled();
+        });
+
+        it('N-8: verifies the setup token with a pinned HS256 algorithm', async () => {
+            mockJwt.verify.mockImplementationOnce(() => { throw new Error('invalid algorithm'); });
+            const req = createMockReq({
+                method: 'POST',
+                body: { setupToken: 'a-setup-token-long-enough-for-validation', password: 'StrongPass123' },
+            });
+            const res = buildRes();
+
+            await runRouteStack('post', '/set-password', req, res);
+
+            expect(mockJwt.verify).toHaveBeenCalledWith(
+                'a-setup-token-long-enough-for-validation',
+                expect.any(String),
+                { algorithms: ['HS256'] },
+            );
+            expect(res.statusCode).toBe(401);
+            expect(res.body.error.code).toBe('INVALID_TOKEN');
         });
 
         it('rejects a setup challenge after the verified email changes', async () => {
@@ -2975,7 +3559,7 @@ describe('Auth Routes', () => {
             // No credential email sent regardless of username being null
             expect(mockEmailService.sendWelcomeEmailWithDetails).not.toHaveBeenCalled();
         });
-        it('login should return emailVerified in user response', async () => {
+        it('keeps the pre-cutover verified-state compatibility marker in a legacy login response', async () => {
             const user = buildMockDbUser({ emailVerified: false });
             mockPrisma.user.findUnique.mockResolvedValue(user);
             mockBcrypt.compare.mockResolvedValue(true);
@@ -3038,7 +3622,7 @@ describe('Auth Routes', () => {
         });
         const res = buildRes();
 
-        await getHandler('post', '/login')(req, res);
+        await callLogin(req, res);
 
         expect(res.statusCode).toBe(200);
         expect(res.body).toEqual({ success: true, data: expect.objectContaining({
@@ -3051,29 +3635,119 @@ describe('Auth Routes', () => {
         expect(mockAuthService.generateWorkspaceSelectionLoginSession).not.toHaveBeenCalled();
     });
 
-    it('does not persist tenant lockout failures for repeated wrong-password attempts on the shared host', async () => {
-        mockWorkspaceLoginService.prepare.mockResolvedValue({
-            kind: 'invalid',
+    // AUTHN-01: the shared host has no tenant until the password verifies, so
+    // failures are counted in a `shared:<email>` namespace with companyId = null.
+    describe('shared-host lockout (AUTHN-01)', () => {
+        const sharedLoginReq = (identifier = 'duplicate@example.com', ip = '127.0.0.1') => createMockReq({
+            method: 'POST',
+            tenantSubdomain: 'app',
+            body: { identifier, password: 'wrong-password' },
+            ip,
+            headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' },
         });
 
-        for (let attempt = 0; attempt < 5; attempt += 1) {
-            const req = createMockReq({
-                method: 'POST',
-                tenantSubdomain: 'app',
-                body: { identifier: 'duplicate@example.com', password: 'wrong-password' },
-                ip: '127.0.0.1',
-                headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' },
-            });
+        it('records every failed shared-host attempt in the null-company shared namespace', async () => {
+            mockWorkspaceLoginService.prepare.mockResolvedValue({ kind: 'invalid' });
+
+            for (let attempt = 0; attempt < 5; attempt += 1) {
+                const res = buildRes();
+                await callLogin(sharedLoginReq(), res);
+                expect(res.statusCode).toBe(401);
+                expect(res.body.error).toEqual({ code: 'INVALID_CREDENTIALS', message: 'Invalid credentials' });
+            }
+
+            expect(mockAuthService.recordLoginAttempt).toHaveBeenCalledTimes(5);
+            expect(mockAuthService.recordLoginAttempt).toHaveBeenCalledWith(
+                'shared:duplicate@example.com', '127.0.0.1', false, null, 'vitest/1.0',
+            );
+            expect(mockAuthService.generateWorkspaceSelectionLoginSession).not.toHaveBeenCalled();
+        });
+
+        it('refuses a locked shared identity before any password work, with the same generic 401', async () => {
+            mockAuthService.checkAccountLock.mockResolvedValue({ locked: true, retryAfterMs: 900000, scope: 'source' });
+
             const res = buildRes();
+            await callLogin(sharedLoginReq(), res);
 
-            await getHandler('post', '/login')(req, res);
-
+            expect(mockAuthService.checkAccountLock).toHaveBeenCalledWith('shared:duplicate@example.com', null, '127.0.0.1');
+            expect(mockWorkspaceLoginService.prepare).not.toHaveBeenCalled();
             expect(res.statusCode).toBe(401);
             expect(res.body.error).toEqual({ code: 'INVALID_CREDENTIALS', message: 'Invalid credentials' });
-        }
+            // Timing parity with an invalid attempt: one dummy-hash compare.
+            expect(mockBcrypt.compare).toHaveBeenCalledTimes(1);
+        });
 
-        expect(mockAuthService.recordLoginAttempt).not.toHaveBeenCalled();
-        expect(mockAuthService.generateWorkspaceSelectionLoginSession).not.toHaveBeenCalled();
+        it('locks after five failures from one network using the real lock evaluation order', async () => {
+            mockWorkspaceLoginService.prepare.mockResolvedValue({ kind: 'invalid' });
+            let failures = 0;
+            mockAuthService.recordLoginAttempt.mockImplementation(async (
+                _identifier: string, _ip: string, success: boolean, companyId: string | null,
+            ) => {
+                if (!success && companyId === null) failures += 1;
+            });
+            mockAuthService.checkAccountLock.mockImplementation(async (_identifier: string, companyId: string | null) => ({
+                locked: companyId === null && failures >= 5,
+                retryAfterMs: 900000,
+            }));
+
+            for (let attempt = 0; attempt < 7; attempt += 1) {
+                const res = buildRes();
+                await callLogin(sharedLoginReq(), res);
+                expect(res.statusCode).toBe(401);
+            }
+
+            // Attempts 6 and 7 never reached the password check.
+            expect(mockWorkspaceLoginService.prepare).toHaveBeenCalledTimes(5);
+            expect(mockAuthService.recordLoginAttempt).toHaveBeenCalledTimes(5);
+        });
+
+        it('does not record attempts for identifiers that are not a valid email (no attacker-keyed rows)', async () => {
+            const res = buildRes();
+            await callLogin(sharedLoginReq('not-an-email-just-a-username'), res);
+
+            expect(res.statusCode).toBe(401);
+            expect(mockAuthService.checkAccountLock).not.toHaveBeenCalled();
+            expect(mockAuthService.recordLoginAttempt).not.toHaveBeenCalled();
+            expect(mockWorkspaceLoginService.prepare).not.toHaveBeenCalled();
+        });
+
+        it('records a shared success when the password verifies and a workspace must be selected', async () => {
+            mockWorkspaceLoginService.prepare.mockResolvedValue({
+                kind: 'selection_required',
+                workspaceSelectionToken: 'workspace-selection-token-which-is-long-enough',
+                workspaces: [{ opaqueId: 'opaque-workspace-one', displayName: 'Fleet One', logoUrl: null }],
+                expiresInSeconds: 300,
+            });
+
+            const res = buildRes();
+            await callLogin(sharedLoginReq(), res);
+
+            expect(res.statusCode).toBe(200);
+            expect(mockAuthService.recordLoginAttempt).toHaveBeenCalledWith(
+                'shared:duplicate@example.com', '127.0.0.1', true, null, 'vitest/1.0',
+            );
+        });
+
+        it('records a shared success next to the tenant success on a direct login and never a failure', async () => {
+            mockWorkspaceLoginService.prepare.mockResolvedValue({
+                kind: 'direct',
+                candidate: {
+                    userId: 'user-1',
+                    companyId: 'company-1',
+                    passwordHashDigest: 'digest',
+                    email: 'duplicate@example.com',
+                },
+            });
+            mockAuthService.generateWorkspaceSelectionLoginSession.mockResolvedValue(buildMockLoginSession());
+
+            const res = buildRes();
+            await callLogin(sharedLoginReq(), res);
+
+            expect(res.statusCode).toBe(200);
+            const calls = mockAuthService.recordLoginAttempt.mock.calls;
+            expect(calls).toContainEqual(['shared:duplicate@example.com', '127.0.0.1', true, null, 'vitest/1.0']);
+            expect(calls.some((call: unknown[]) => call[2] === false)).toBe(false);
+        });
     });
 
     it('keeps wrong-password recording and lockout scoped to the selected tenant host', async () => {
@@ -3111,7 +3785,7 @@ describe('Auth Routes', () => {
             });
             const res = buildRes();
             responses.push(res);
-            await getHandler('post', '/login')(req, res);
+            await callLogin(req, res);
         }
 
         expect(responses.slice(0, 5).map((response) => response.statusCode)).toEqual([401, 401, 401, 401, 401]);
@@ -3129,7 +3803,10 @@ describe('Auth Routes', () => {
             kind: 'direct',
             candidate: { userId: 'user-1', companyId: 'company-1', passwordHashDigest: 'verified-digest', email: 'user@example.com' },
         });
-        mockAuthService.checkAccountLock.mockResolvedValue({ locked: true, retryAfterMs: 900000 });
+        // Only the tenant-scoped lock is tripped; the shared namespace (companyId null) is clear.
+        mockAuthService.checkAccountLock.mockImplementation(async (_id: string, companyId: string | null) => (
+            companyId === null ? { locked: false } : { locked: true, retryAfterMs: 900000 }
+        ));
         mockAuthService.generateWorkspaceSelectionLoginSession.mockResolvedValue(buildMockLoginSession());
         const req = createMockReq({
             method: 'POST',
@@ -3140,11 +3817,11 @@ describe('Auth Routes', () => {
         });
         const res = buildRes();
 
-        await getHandler('post', '/login')(req, res);
+        await callLogin(req, res);
 
         expect(res.statusCode).toBe(401);
         expect(res.body.error).toEqual({ code: 'INVALID_CREDENTIALS', message: 'Invalid credentials' });
-        expect(mockAuthService.checkAccountLock).toHaveBeenCalledWith('user@example.com', 'company-1');
+        expect(mockAuthService.checkAccountLock).toHaveBeenCalledWith('user@example.com', 'company-1', expect.any(String));
         expect(mockAuthService.generateWorkspaceSelectionLoginSession).not.toHaveBeenCalled();
     });
 
@@ -3157,7 +3834,7 @@ describe('Auth Routes', () => {
         });
         const res = buildRes();
 
-        await getHandler('post', '/login')(req, res);
+        await callLogin(req, res);
 
         expect(res.statusCode).toBe(401);
         expect(res.body).toEqual({
@@ -3220,7 +3897,7 @@ describe('Auth Routes', () => {
 
         expect(res.statusCode).toBe(401);
         expect(res.body.error).toEqual({ code: 'INVALID_CREDENTIALS', message: 'Invalid credentials' });
-        expect(mockAuthService.checkAccountLock).toHaveBeenCalledWith('test@example.com', 'company-2');
+        expect(mockAuthService.checkAccountLock).toHaveBeenCalledWith('test@example.com', 'company-2', expect.any(String));
         expect(mockAuthService.generateWorkspaceSelectionLoginSession).not.toHaveBeenCalled();
     });
 
@@ -3244,8 +3921,8 @@ describe('Auth Routes', () => {
         const tenantOneRes = buildRes();
         const tenantTwoRes = buildRes();
 
-        await getHandler('post', '/login')(tenantOneReq, tenantOneRes);
-        await getHandler('post', '/login')(tenantTwoReq, tenantTwoRes);
+        await callLogin(tenantOneReq, tenantOneRes);
+        await callLogin(tenantTwoReq, tenantTwoRes);
 
         expect(tenantOneRes.statusCode).toBe(429);
         expect(tenantTwoRes.statusCode).toBe(401);
@@ -3253,11 +3930,13 @@ describe('Auth Routes', () => {
             1,
             'duplicate@example.com',
             'company-1',
+            expect.any(String),
         );
         expect(mockAuthService.checkAccountLock).toHaveBeenNthCalledWith(
             2,
             'duplicate@example.com',
             'company-2',
+            expect.any(String),
         );
     });
 
@@ -3275,7 +3954,7 @@ describe('Auth Routes', () => {
         });
         const res = buildRes();
 
-        await getHandler('post', '/login')(req, res);
+        await callLogin(req, res);
 
         expect(res.statusCode).toBe(401);
         expect(res.body.error).toEqual({ code: 'INVALID_CREDENTIALS', message: 'Invalid credentials' });
@@ -3439,5 +4118,194 @@ describe('Auth Routes', () => {
         expect(res.body.error.code).toBe('INVALID_PASSWORD_POLICY');
         expect(mockPrisma.user.findFirst).not.toHaveBeenCalled();
         expect(mockBcrypt.compare).not.toHaveBeenCalled();
+    });
+
+    // REV-S-01: re-authentication (change-password / change-email) has its own
+    // lockout namespace keyed by the authenticated user id, so anonymous login
+    // failures cannot block a logged-in user and re-auth failures cannot lock login.
+    describe('re-authentication lockout namespace (REV-S-01)', () => {
+        const THRESHOLD = 5;
+        let failures: Map<string, number>;
+        const storeKey = (identifier: string, companyId: string | null) => `${identifier.trim().toLowerCase()}|${companyId}`;
+        const failuresFor = (identifier: string, companyId: string | null) => failures.get(storeKey(identifier, companyId)) ?? 0;
+
+        beforeEach(() => {
+            failures = new Map();
+            mockAuthService.recordLoginAttempt.mockImplementation(async (
+                identifier: string, _ip: string, success: boolean, companyId: string | null,
+            ) => {
+                if (success) return;
+                failures.set(storeKey(identifier, companyId), failuresFor(identifier, companyId) + 1);
+            });
+            mockAuthService.checkAccountLock.mockImplementation(async (identifier: string, companyId: string | null) => (
+                failuresFor(identifier, companyId) >= THRESHOLD
+                    ? { locked: true, retryAfterMs: 900000, scope: 'source' }
+                    : { locked: false }
+            ));
+            mockPrisma.user.findFirst.mockResolvedValue(buildMockDbUser());
+        });
+
+        const changePasswordReq = (currentPassword: string) => createMockReq({
+            method: 'POST',
+            body: { currentPassword, newPassword: 'NewPass123' },
+            user: createMockUser(),
+        });
+        const loginReq = (identifier: string, ip = '127.0.0.1') => createMockReq({
+            method: 'POST',
+            tenantId: 'company-1',
+            tenantSubdomain: 'fleet-one',
+            body: { identifier, password: 'wrong-password' },
+            ip,
+            headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' },
+        });
+
+        it('lets the authenticated user change the password while the login keys are locked', async () => {
+            // Anonymous attacker trips both login namespaces for the victim's e-mail.
+            failures.set(storeKey('test@example.com', 'company-1'), THRESHOLD);
+            failures.set(storeKey('shared:test@example.com', null), THRESHOLD);
+            mockBcrypt.compare
+                .mockResolvedValueOnce(true)
+                .mockResolvedValueOnce(true)
+                .mockResolvedValueOnce(false);
+            mockBcrypt.hash.mockResolvedValue('new-hashed-password');
+            const res = buildRes();
+
+            await getHandler('post', '/change-password')(changePasswordReq('oldpass123'), res);
+
+            expect(res.statusCode).toBe(200);
+            expect(res.body.success).toBe(true);
+        });
+
+        it('lets the authenticated user start an e-mail change while the login keys are locked', async () => {
+            failures.set(storeKey('test@example.com', 'company-1'), THRESHOLD);
+            failures.set(storeKey('shared:test@example.com', null), THRESHOLD);
+            mockPrisma.user.findFirst
+                .mockResolvedValueOnce(buildMockDbUser())
+                .mockResolvedValueOnce(null);
+            mockBcrypt.compare.mockResolvedValue(true);
+            const res = buildRes();
+
+            await getHandler('post', '/change-email')(createMockReq({
+                method: 'POST',
+                user: createMockUser(),
+                body: { currentPassword: 'StrongPassword1', newEmail: 'new@example.com' },
+            }), res);
+
+            expect(res.statusCode).toBe(202);
+        });
+
+        it('throttles repeated wrong current passwords after the threshold with the unchanged error shape', async () => {
+            mockBcrypt.compare.mockResolvedValue(false);
+            const responses = [];
+            for (let attempt = 0; attempt < THRESHOLD + 1; attempt += 1) {
+                const res = buildRes();
+                responses.push(res);
+                await getHandler('post', '/change-password')(changePasswordReq('wrongpass123'), res);
+            }
+
+            expect(responses.slice(0, THRESHOLD).map((r) => r.statusCode)).toEqual(Array(THRESHOLD).fill(401));
+            expect(responses[0].body.error).toEqual({
+                code: 'CURRENT_PASSWORD_INVALID',
+                message: 'Current password is incorrect',
+            });
+            expect(responses[THRESHOLD].statusCode).toBe(429);
+            expect(responses[THRESHOLD].body.error).toEqual({
+                code: 'ACCOUNT_LOCKED',
+                message: 'Too many failed password attempts. Try again later.',
+            });
+            expect(failuresFor('reauth:user-1', 'company-1')).toBe(THRESHOLD);
+        });
+
+        it('does not let re-authentication failures lock the login of the same account', async () => {
+            mockBcrypt.compare.mockResolvedValue(false);
+            for (let attempt = 0; attempt < THRESHOLD; attempt += 1) {
+                await getHandler('post', '/change-password')(changePasswordReq('wrongpass123'), buildRes());
+            }
+            expect(failuresFor('test@example.com', 'company-1')).toBe(0);
+            expect(failuresFor('shared:test@example.com', null)).toBe(0);
+
+            const res = buildRes();
+            await getHandler('post', '/login')(loginReq('test@example.com'), res);
+
+            expect(res.statusCode).toBe(401); // wrong credentials, not the 429 lock
+            expect(res.body.error.code).toBe('INVALID_CREDENTIALS');
+        });
+
+        it('keeps the re-authentication key unwritable through the login endpoint', async () => {
+            const res = buildRes();
+            await getHandler('post', '/login')(loginReq('reauth:user-1'), res);
+
+            expect(res.statusCode).toBe(401);
+            expect(res.body.error.code).toBe('INVALID_CREDENTIALS');
+            expect(failuresFor('reauth:user-1', 'company-1')).toBe(0);
+            expect(mockAuthService.recordLoginAttempt).not.toHaveBeenCalled();
+        });
+    });
+
+    // REV-S-02: every failed shared-host login response is delayed to one fixed
+    // floor from request start, so response time reveals neither "locked" nor the
+    // number of workspaces behind the e-mail (one bcrypt compare each).
+    describe('shared-host failure timing floor (REV-S-02)', () => {
+        const FLOOR_MS = 2200;
+        const COMPARE_MS = 220; // measured bcrypt cost-12 compare on the main thread
+        const sharedReq = () => createMockReq({
+            method: 'POST',
+            tenantSubdomain: 'app',
+            body: { identifier: 'multi@example.com', password: 'wrong-password' },
+            ip: '127.0.0.1',
+            headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' },
+        });
+        const prepareAfterCompares = (compares: number, result: unknown) => {
+            mockWorkspaceLoginService.prepare.mockImplementation(async () => {
+                await new Promise((resolve) => setTimeout(resolve, compares * COMPARE_MS));
+                return result;
+            });
+        };
+        /** Virtual ms until the handler resolves (10 ms granularity, capped at 10 s). */
+        async function resolveTimeMs(): Promise<{ at: number; res: ReturnType<typeof buildRes> }> {
+            const res = buildRes();
+            let done = false;
+            const pending = Promise.resolve(getHandler('post', '/login')(sharedReq(), res)).then(() => { done = true; });
+            let at = 0;
+            while (!done && at < 10_000) {
+                await vi.advanceTimersByTimeAsync(10);
+                at += 10;
+            }
+            await pending;
+            return { at, res };
+        }
+
+        beforeEach(() => { vi.useFakeTimers(); });
+        afterEach(() => { vi.useRealTimers(); });
+
+        it.each([0, 1, 4, 8])('delays an invalid-credentials failure with %i candidate compares to the fixed floor', async (compares) => {
+            prepareAfterCompares(compares, { kind: 'invalid' });
+            const { at, res } = await resolveTimeMs();
+
+            expect(res.statusCode).toBe(401);
+            expect(at).toBe(FLOOR_MS);
+        });
+
+        it('delays a locked identity to the same floor', async () => {
+            mockAuthService.checkAccountLock.mockResolvedValue({ locked: true, retryAfterMs: 900000, scope: 'account' });
+            const { at, res } = await resolveTimeMs();
+
+            expect(res.statusCode).toBe(401);
+            expect(res.body.error.code).toBe('INVALID_CREDENTIALS');
+            expect(at).toBe(FLOOR_MS);
+        });
+
+        it('does not pad a successful shared-host login step', async () => {
+            prepareAfterCompares(1, {
+                kind: 'selection_required',
+                workspaceSelectionToken: 'token',
+                workspaces: [],
+                expiresInSeconds: 300,
+            });
+            const { at, res } = await resolveTimeMs();
+
+            expect(res.body.success).toBe(true);
+            expect(at).toBe(COMPARE_MS);
+        });
     });
 });

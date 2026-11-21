@@ -6,7 +6,7 @@ import test from 'node:test';
 import { buildLanding } from './build.mjs';
 import { BUDGET, checkPerformance } from './performance-budget.mjs';
 
-test('generated landing output stays inside transfer budgets and exposes release holds', async () => {
+test('generated pricing and legal output stays inside transfer budgets with no release hold', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'neryth-landing-budget-'));
   await buildLanding({ outDir: root, publish: false });
   const result = await checkPerformance(root);
@@ -14,6 +14,8 @@ test('generated landing output stays inside transfer budgets and exposes release
   assert.ok(result.cssBrotli <= BUDGET.cssBrotli);
   assert.ok(result.jsBrotli <= BUDGET.jsBrotli);
   assert.ok(result.firstViewportRaw <= BUDGET.firstViewportRaw);
-  assert.equal(result.status, 'HOLD');
-  assert.match(result.holds.join(' '), /media review|legal evidence/);
+  assert.ok(result.heroImageRaw > 0 && result.heroImageRaw <= BUDGET.heroImageRaw, 'the hero gate must measure the shipped eager image, not nothing');
+  assert.ok(result.heroImages.length > 0);
+  assert.equal(result.status, 'GO');
+  assert.deepEqual(result.holds, []);
 });

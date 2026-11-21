@@ -22,6 +22,7 @@ const {
     mockCreateDocumentRevision,
     mockQueueDocumentMalwareScan,
     mockReadDocumentMalwareTrustedBytes,
+    mockLockTenantQuotaBoundary,
 } = vi.hoisted(() => ({
     mockGetTenantPrisma: vi.fn(),
     mockExistsSync: vi.fn().mockReturnValue(true),
@@ -46,12 +47,14 @@ const {
         id: 'reservation-1',
         generation: 0,
         objectKey: 'company-1/manuals/stored.pdf',
+        byteSize: 1024n,
     }]),
     mockRetireStorageUploadReservation: vi.fn().mockResolvedValue(undefined),
     mockWriteReservedStorageUpload: vi.fn().mockResolvedValue(undefined),
     mockCreateDocumentRevision: vi.fn(),
     mockQueueDocumentMalwareScan: vi.fn(),
     mockReadDocumentMalwareTrustedBytes: vi.fn(),
+    mockLockTenantQuotaBoundary: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma: mockGetTenantPrisma }));
@@ -91,6 +94,9 @@ vi.mock('../services/storageDeletionOutboxService', () => ({
     reserveStorageUploadsForWrite: mockReserveStorageUpload,
     retireStorageUploadReservation: mockRetireStorageUploadReservation,
     writeReservedStorageUpload: mockWriteReservedStorageUpload,
+}));
+vi.mock('../services/tenantQuotaService', () => ({
+    lockTenantQuotaBoundary: mockLockTenantQuotaBoundary,
 }));
 vi.mock('../services/documentMalwareScanService', () => ({
     initialDocumentMalwareScanData: (_bytes: Buffer, scanFacilityId: string | null) => ({
@@ -270,7 +276,7 @@ describe('manual authenticated media containment', () => {
 
         expect(res.statusCode).toBe(201);
         expect(mockReserveStorageUpload).toHaveBeenCalledWith(
-            db, 'company-1', [{ category: 'manuals', filename: 'pump-v2.pdf' }],
+            db, 'company-1', [{ category: 'manuals', filename: 'pump-v2.pdf', byteSize: 1024 }],
         );
         expect(mockWriteReservedStorageUpload).toHaveBeenCalledWith(
             expect.objectContaining({ objectKey: 'company-1/manuals/stored.pdf' }),
@@ -290,6 +296,7 @@ describe('manual authenticated media containment', () => {
                 id: 'reservation-1',
                 generation: 0,
                 objectKey: 'company-1/manuals/stored.pdf',
+                byteSize: 1024n,
             },
         });
         expect(res.body.data).not.toHaveProperty('filePath');

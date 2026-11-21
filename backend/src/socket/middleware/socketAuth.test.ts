@@ -137,7 +137,7 @@ describe('socket authorization refresh', () => {
         expect(user).toEqual(expect.objectContaining({
             userId: 'user-1',
             companyId: 'company-1',
-            authzVersion: expect.stringMatching(/^[0-9a-f]{64}$/),
+            authzVersion: expect.stringMatching(/^v2:[0-9a-f]{64}$/),
             securityVersion: 1,
             verifiedAt: expect.any(Number),
         }));
@@ -275,7 +275,7 @@ describe('socket authorization refresh', () => {
         mocks.verify.mockReturnValue({ type: 'user' });
 
         await expect(verifySocketToken('logged-out-token')).resolves.toBeNull();
-        expect(mocks.verify).toHaveBeenCalledWith('logged-out-token', 'test-secret');
+        expect(mocks.verify).toHaveBeenCalledWith('logged-out-token', 'test-secret', { algorithms: ['HS256'] });
         expect(mocks.findFirst).not.toHaveBeenCalled();
     });
 

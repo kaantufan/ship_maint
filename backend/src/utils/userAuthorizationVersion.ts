@@ -77,6 +77,9 @@ export const USER_AUTHORIZATION_STATE_SELECT = {
 } as const;
 
 export const INITIAL_USER_SECURITY_VERSION = 1;
+export const USER_AUTHORIZATION_VERSION_PREFIX = 'v2:';
+const LEGACY_USER_AUTHORIZATION_VERSION_PATTERN = /^[a-f0-9]{64}$/;
+const CURRENT_USER_AUTHORIZATION_VERSION_PATTERN = /^v2:[a-f0-9]{64}$/;
 
 /**
  * Compare the durable per-user session epoch carried by access JWTs.
@@ -109,8 +112,19 @@ export function isUserSecurityVersionCurrent(
  * joined Rank.updatedAt. Canonical scalars make the comparison fail closed if
  * an unsafe writer ever bypasses Prisma's @updatedAt behavior.
  */
-export function buildUserAuthorizationVersion(state: UserAuthorizationState): string {
-    const canonical = JSON.stringify({
+function canonicalUserAuthorizationState(
+    state: UserAuthorizationState,
+    includeSecurityVersion: boolean,
+): string {
+    if (!Number.isSafeInteger(state.securityVersion)
+        || state.securityVersion < INITIAL_USER_SECURITY_VERSION) {
+        throw new Error('Invalid user security version');
+    }
+    return JSON.stringify({
+        ...(includeSecurityVersion ? {
+            fingerprintVersion: 2,
+            securityVersion: state.securityVersion,
+        } : {}),
         id: state.id,
         companyId: state.companyId,
         email: state.email,
@@ -137,8 +151,58 @@ export function buildUserAuthorizationVersion(state: UserAuthorizationState): st
             updatedAt: state.rank.updatedAt.toISOString(),
         } : null,
     });
+}
 
-    return crypto.createHash('sha256').update(canonical).digest('hex');
+/**
+ * Reproduce only the pre-v2 digest for explicit, drain-only compatibility.
+ * Never persist or issue this value for new authorization state.
+ */
+export function buildLegacyUserAuthorizationVersion(state: UserAuthorizationState): string {
+    return crypto.createHash('sha256')
+        .update(canonicalUserAuthorizationState(state, false))
+        .digest('hex');
+}
+
+export function isCurrentUserAuthorizationVersion(value: unknown): value is string {
+    return typeof value === 'string' && CURRENT_USER_AUTHORIZATION_VERSION_PATTERN.test(value);
+}
+
+export function isLegacyUserAuthorizationVersion(value: unknown): value is string {
+    return typeof value === 'string' && LEGACY_USER_AUTHORIZATION_VERSION_PATTERN.test(value);
+}
+
+/**
+ * Produce a domain-separated authorization revision bound to the durable
+ * security epoch. The version prefix prevents an unversioned digest from being
+ * interpreted under the current canonical format.
+ */
+export function buildUserAuthorizationVersion(state: UserAuthorizationState): string {
+    const digest = crypto.createHash('sha256')
+        .update(canonicalUserAuthorizationState(state, true))
+        .digest('hex');
+    return `${USER_AUTHORIZATION_VERSION_PREFIX}${digest}`;
+}
+
+/**
+ * Resolve a presented fingerprint to the exact current authority. Legacy
+ * digests are eligible only while the durable user epoch is still the initial
+ * value: once securityVersion has moved, their issue epoch cannot be proven.
+ */
+export function resolveUserAuthorizationVersion(
+    presented: unknown,
+    state: UserAuthorizationState,
+    options: { allowInitialSecurityVersionLegacy?: boolean } = {},
+): string | null {
+    if (isCurrentUserAuthorizationVersion(presented)) {
+        return presented === buildUserAuthorizationVersion(state) ? presented : null;
+    }
+    if (!options.allowInitialSecurityVersionLegacy
+        || !isLegacyUserAuthorizationVersion(presented)
+        || state.securityVersion !== INITIAL_USER_SECURITY_VERSION) {
+        return null;
+    }
+
+    return presented === buildLegacyUserAuthorizationVersion(state) ? presented : null;
 }
 
 /**

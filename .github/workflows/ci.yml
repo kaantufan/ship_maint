@@ -3,8 +3,13 @@ name: CI
 on:
   push:
     branches: [main, develop]
+  # Every PR gets CI, whatever its base: release-line PRs (#20-#27) merged
+  # into a non-main integration branch with no checks of their own.
   pull_request:
-    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 env:
   NODE_VERSION: '22.13.0'
@@ -15,7 +20,7 @@ permissions:
 jobs:
   lint-and-typecheck:
     name: Lint & Type Check
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # releases/v7.0.1
         with:
@@ -26,6 +31,7 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: 'npm'
           cache-dependency-path: |
+            shared/package-lock.json
             backend/package-lock.json
             frontend/package-lock.json
 
@@ -34,6 +40,10 @@ jobs:
 
       - name: Enforce immutable CI supply chain
         run: npm run check:ci-supply-chain
+
+      - name: Install shared dependencies
+        working-directory: shared
+        run: npm ci
 
       - name: Install backend dependencies
         working-directory: backend
@@ -45,6 +55,10 @@ jobs:
 
       - name: Type check backend
         working-directory: backend
+        # Checking src plus tests needs ~2.2 GB of heap, above Node's ~2 GB
+        # default on this runner; the production build graph stays ~1.5 GB.
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
         run: npx tsc --noEmit
 
       - name: Lint backend
@@ -65,7 +79,7 @@ jobs:
 
   test-backend:
     name: Backend Tests
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     services:
       postgres:
         image: pgvector/pgvector:0.8.1-pg16@sha256:33198da2828a14c30348d2ccb4750833d5ed9a44c88d840a0e523d7417120337
@@ -134,7 +148,13 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: 'npm'
-          cache-dependency-path: backend/package-lock.json
+          cache-dependency-path: |
+            shared/package-lock.json
+            backend/package-lock.json
+
+      - name: Install shared dependencies
+        working-directory: shared
+        run: npm ci
 
       - name: Install dependencies
         working-directory: backend
@@ -185,6 +205,30 @@ jobs:
           NODE_ENV: test
         run: npm run test -- --reporter=verbose
 
+      # These suites are opt-in and pass as "skipped" in the run above; without
+      # this step the cross-tenant negative tests never execute in CI.
+      - name: Run tenant-isolation negative suite and Postgres-backed scheduler/webhook suites
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql://test:test@localhost:5432/neryth_test
+          RUN_POSTGRES_INTEGRATION: '1'
+          NERYTH_TENANT_NEGATIVE_DATABASE_URL: postgresql://test:test@localhost:5432/neryth_test
+          NERYTH_FUNCTIONAL_TEST_DATABASE_URL: postgresql://test:test@localhost:5432/neryth_test
+          JWT_SECRET: ci-test-secret-key-not-for-production
+          NODE_ENV: test
+        run: >-
+          npx vitest run
+          src/__tests__/integration/tenant-negative-http.postgres.test.ts
+          src/__tests__/integration/tenant-prisma-operations.postgres.test.ts
+          src/utils/workOrderScheduler.postgres.test.ts
+          src/routes/integrations.postgres.test.ts
+
+      - name: Enforce AI runtime and release-gate contracts (no provider calls)
+        working-directory: backend
+        env:
+          NODE_ENV: test
+        run: npm run quality:ai:contract
+
       - name: Run tests with coverage
         working-directory: backend
         env:
@@ -213,7 +257,7 @@ jobs:
 
   build:
     name: Build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [lint-and-typecheck, test-backend, frontend-test, mobile-quality, i18n-parity]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # releases/v7.0.1
@@ -225,8 +269,14 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: 'npm'
           cache-dependency-path: |
+            shared/package-lock.json
             backend/package-lock.json
             frontend/package-lock.json
+            god-dashboard/package-lock.json
+
+      - name: Install shared dependencies
+        working-directory: shared
+        run: npm ci
 
       - name: Install & build backend
         working-directory: backend
@@ -237,6 +287,12 @@ jobs:
 
       - name: Install & build frontend
         working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Install & build god-dashboard (tsc + vite)
+        working-directory: god-dashboard
         run: |
           npm ci
           npm run build
@@ -252,9 +308,9 @@ jobs:
 
   docker:
     name: Docker Build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [build]
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || github.event_name == 'pull_request'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # releases/v7.0.1
         with:
@@ -272,7 +328,7 @@ jobs:
 
   security-scan:
     name: Security Scan (npm audit + Trivy)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [lint-and-typecheck]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # releases/v7.0.1
@@ -284,8 +340,13 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: 'npm'
           cache-dependency-path: |
+            shared/package-lock.json
             backend/package-lock.json
             frontend/package-lock.json
+
+      - name: Install shared dependencies
+        working-directory: shared
+        run: npm ci
 
       - name: Install backend deps
         working-directory: backend
@@ -345,7 +406,7 @@ jobs:
 
   i18n-parity:
     name: i18n Parity Check (strict)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [lint-and-typecheck]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # releases/v7.0.1
@@ -356,7 +417,7 @@ jobs:
 
   frontend-test:
     name: Frontend Tests (vitest)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [lint-and-typecheck]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # releases/v7.0.1
@@ -411,7 +472,9 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: 'npm'
-          cache-dependency-path: frontend/package-lock.json
+          cache-dependency-path: |
+            frontend/package-lock.json
+            god-dashboard/package-lock.json
 
       - name: Install frontend deps
         working-directory: frontend
@@ -436,9 +499,32 @@ jobs:
           path: frontend/coverage/
           retention-days: 7
 
+      - name: Install god-dashboard deps
+        working-directory: god-dashboard
+        run: npm ci
+
+      - name: Run god-dashboard tests with coverage
+        working-directory: god-dashboard
+        run: npm run test:coverage
+
+      - name: Enforce god-dashboard coverage ratchet and patch policy
+        run: >-
+          node scripts/check-coverage.cjs
+          --project god-dashboard
+          --base "$COVERAGE_BASE_SHA"
+          --head "$GITHUB_SHA"
+
+      - name: Upload god-dashboard coverage
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # releases/v7.0.1
+        with:
+          name: god-dashboard-coverage
+          path: god-dashboard/coverage/
+          retention-days: 7
+
   mobile-quality:
     name: Mobile Quality (Expo 57)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # releases/v7.0.1
         with:
@@ -480,11 +566,21 @@ jobs:
         working-directory: mobile
         run: npm run test:contract
 
+      # Validate against the pinned SDK's own dependency map: the online check
+      # turns red whenever Expo publishes a patch (even hours-old ones we must
+      # not adopt yet), which is freshness, not correctness or security.
       - name: Validate Expo dependency and native configuration
         working-directory: mobile
+        env:
+          EXPO_OFFLINE: '1'
         run: |
           npx --yes expo-doctor@1.20.1
           npx expo config --type public >/dev/null
+
+      - name: Report newer Expo SDK patch releases (non-blocking)
+        working-directory: mobile
+        continue-on-error: true
+        run: npx expo install --check
 
       - name: Generate native projects and verify Apple privacy manifest
         working-directory: mobile
@@ -534,7 +630,7 @@ jobs:
 
   landing-quality:
     name: Landing Quality (SEO, budget, browser)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # releases/v7.0.1
         with:

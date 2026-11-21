@@ -3,11 +3,13 @@ import { body, validationResult } from 'express-validator';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { authenticate, hasPermission, requireRole } from '../middleware';
 import { UserRole } from '@prisma/client';
-import { assertFacilityAccess, getAssignedFacilityIds } from '../middleware/facilityAccess';
+import { assertFacilityAccess, assertFacilityReadAccess, getAssignedFacilityIds } from '../middleware/facilityAccess';
 import logger from '../config/logger';
+import { parsePositiveInteger } from '../utils/queryParams';
 import {
     validateCertificateCreate,
     validateCertificateUpdate,
+    validateDocumentUrl,
     validateUUID} from '../middleware/validators';
 import {
     listCertificates,
@@ -84,8 +86,8 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
             status: status as string,
             facilityId: effectiveFacilityId,
             search: search as string,
-            page: parseInt(page as string, 10),
-            limit: parseInt(limit as string, 10)});
+            page: parsePositiveInteger(page, 1, 1_000_000),
+            limit: parsePositiveInteger(limit, 20, 100)});
 
         res.json({
             success: true,
@@ -161,6 +163,7 @@ router.post(
     validateUUID('id'),
     body('issuedDate').isISO8601().withMessage('Valid issue date is required'),
     body('expiryDate').isISO8601().withMessage('Valid expiry date is required'),
+    validateDocumentUrl(1000),
     async (req: Request, res: Response) => {
         try {
             const errors = validationResult(req);
@@ -229,7 +232,7 @@ router.get('/:id', authenticate, validateUUID('id'), async (req: Request, res: R
 
         // Check facility access for non-admin users
         if (!isAdminRole(user.role)) {
-            if (!(await assertFacilityAccess(user, certificate.facilityId))) {
+            if (!(await assertFacilityReadAccess(user, certificate.facilityId))) {
                 res.status(403).json({ success: false, error: 'You do not have access to this certificate' });
                 return;
             }

@@ -3,10 +3,12 @@ import { validationResult } from 'express-validator';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { authenticate, hasPermission } from '../middleware';
 import { requireRole } from '../middleware/requireRole';
-import { assertFacilityAccess, assertWorkOrderAccess, getAssignedFacilityIds } from '../middleware/facilityAccess';
+import { assertFacilityAccess, assertWorkOrderAccess, getAccessiblePartFacilityId, getAssignedFacilityIds } from '../middleware/facilityAccess';
 import { getAccessibleFacilityIds } from '../services/facilityScopeService';
+import { isAdminRole } from '../config/rbac';
 import { UserRole } from '@prisma/client';
 import logger from '../config/logger';
+import { parsePositiveInteger } from '../utils/queryParams';
 import {
     createWorkOrder,
     updateWorkOrder,
@@ -48,14 +50,31 @@ const requesterRestrictedFields = [
     'totalCost',
 ] as const;
 
+// Who did the work is personnel data; REQUESTER sees only that it was done.
+const requesterRestrictedPersonFields = ['completedBy', 'completedById', 'completedByNameSnapshot', 'performedBy', 'performedById', 'performedByNameSnapshot'] as const;
+
+function withoutPersonFields(row: unknown): unknown {
+    if (!row || typeof row !== 'object') return row;
+    const safeRow = { ...(row as Record<string, unknown>) };
+    for (const field of requesterRestrictedPersonFields) {
+        delete safeRow[field];
+    }
+    return safeRow;
+}
+
 function serializeWorkOrderForRole<T extends Record<string, unknown>>(workOrder: T, role: UserRole): T {
     if (role !== UserRole.REQUESTER) return workOrder;
 
-    const safeWorkOrder = { ...workOrder };
+    const safeWorkOrder = withoutPersonFields(workOrder) as Record<string, unknown>;
     for (const field of requesterRestrictedFields) {
         delete safeWorkOrder[field];
     }
-    return safeWorkOrder;
+    for (const nested of ['checklist', 'stockMovements'] as const) {
+        if (Array.isArray(safeWorkOrder[nested])) {
+            safeWorkOrder[nested] = (safeWorkOrder[nested] as unknown[]).map(withoutPersonFields);
+        }
+    }
+    return safeWorkOrder as T;
 }
 
 // ─── Error helper ──────────────────────────────────────────────────────
@@ -81,6 +100,33 @@ function handleServiceError(res: Response, error: unknown, fallbackMessage: stri
         logger.error(fallbackMessage, { error });
         res.status(500).json({ success: false, error: fallbackMessage });
     }
+}
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * TEN-07: a caller-generated id (idempotent create boundary) must be a UUID, like every id the
+ * schema generates; anything else would create rows the UUID-validated routes cannot reach.
+ */
+function validateClientWorkOrderId(req: Request, res: Response, next: NextFunction): void {
+    const id = req.body?.id;
+    if (id === undefined || (typeof id === 'string' && UUID_PATTERN.test(id))) {
+        next();
+        return;
+    }
+    res.status(400).json({
+        success: false,
+        error: 'Validation failed',
+        details: [{ msg: 'id must be a valid UUID', path: 'id', location: 'body' }],
+    });
+}
+
+/** Primary-key (not work-order-number) unique violation raised by a client-supplied id. */
+function isWorkOrderIdCollision(error: unknown): boolean {
+    const e = error as { code?: unknown; meta?: { target?: unknown } } | null;
+    if (e?.code !== 'P2002') return false;
+    const target = e.meta?.target;
+    return Array.isArray(target) ? target.length === 1 && target[0] === 'id' : /pkey/i.test(String(target));
 }
 
 async function requireWorkOrderFacilityAccess(req: Request, res: Response, next: NextFunction): Promise<void> {
@@ -112,8 +158,8 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
             priority,
             facilityId,
             assignedToId,
-            page = 1,
-            limit = 20,
+            page: rawPage,
+            limit: rawLimit,
             search
         } = req.query;
 
@@ -154,13 +200,18 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
             }
         }
 
-        // Personnel only see work orders assigned to them or in their facilities.
+        // Personnel only see work orders in facilities they are still assigned to.
+        // Being the assignee is not enough: RBAC-03 — removing a user from a facility
+        // must also end their read access to work orders of that facility. The facility
+        // must be live (same predicate as assertFacilityAccess, used by the detail route),
+        // or the list would show rows whose detail is refused. A work order with no
+        // facility is governed by assignment alone (REV-S-05). Keep search.ts in sync.
         // SB (V7.5 run-2): VIEWER and REQUESTER must be scoped too — previously only
         // TECHNICIAN was, so a VIEWER/REQUESTER saw every facility's work orders.
         if (user.role === UserRole.TECHNICIAN || user.role === UserRole.VIEWER || user.role === UserRole.REQUESTER) {
             const personnelFilter = [
-                { assignedToId: user.id },
-                { facility: { assignments: { some: { userId: user.id } } } }
+                { facility: { deletedAt: null, isActive: true, assignments: { some: { userId: user.id } } } },
+                { facilityId: null, assignedToId: user.id },
             ];
 
             if (whereClause.OR) {
@@ -173,7 +224,9 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
             }
         }
 
-        const skip = (Number(page) - 1) * Number(limit);
+        const page = parsePositiveInteger(rawPage, 1, 1_000_000);
+        const limit = parsePositiveInteger(rawLimit, 20, 100);
+        const skip = (page - 1) * limit;
 
         // RBAC rule #1 (run-2 #19) — REQUESTER must not see technician assignments.
         const listInclude: any = {
@@ -236,6 +289,13 @@ router.get('/repeat-check',
             const user = req.user!;
             const db = getTenantPrisma(user.companyId);
             const { partId, title, days } = req.query;
+
+            if (!(await getAccessiblePartFacilityId(user, partId as string))) {
+                res.status(403).json({
+                    error: { code: 'FACILITY_FORBIDDEN', message: 'No access to this part' }
+                });
+                return;
+            }
 
             const result = await findRepeatIssueAlert(
                 db,
@@ -312,6 +372,8 @@ router.get('/assignable-personnel',
 // ============================================
 router.get('/technician-suggestions',
     authenticate,
+    requireRole('TECHNICIAN'),
+    hasPermission('WORK_ORDER_MANAGE'),
     async (req: Request, res: Response) => {
         try {
             const user = req.user!;
@@ -410,12 +472,13 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
         // H1 fix — facility isolation on single work order fetch. The list endpoint
         // scopes non-admins to their assigned facilities, but GET /:id had only a
         // deletedAt filter, so any VIEWER/REQUESTER could read any work order by UUID.
-        // Enforce facility access for non-admins (a TECHNICIAN may also see a work
-        // order assigned personally to them, mirroring the list endpoint).
+        // Enforce facility access for non-admins. Being the assignee is not enough
+        // (RBAC-03): revoking a facility also ends read access to its work orders.
+        // Only a work order with no facility is governed by assignment alone (REV-S-05).
         const isAdmin = user.role === UserRole.SUPER_ADMIN || user.role === UserRole.ADMIN;
         if (!isAdmin) {
-            const personallyAssigned = !!workOrder.assignedToId && workOrder.assignedToId === user.id;
-            if (!personallyAssigned && !(await assertFacilityAccess(user, workOrder.facilityId))) {
+            const assignedWithoutFacility = workOrder.facilityId == null && workOrder.assignedToId === user.id;
+            if (!assignedWithoutFacility && !(await assertFacilityAccess(user, workOrder.facilityId))) {
                 res.status(403).json({ error: { code: 'WORK_ORDER_FORBIDDEN', message: 'No access to this work order' } });
                 return;
             }
@@ -444,6 +507,7 @@ router.post('/',
     authenticate,
     requireRole('TECHNICIAN'),
     hasPermission('WORK_ORDER_CREATE'),
+    validateClientWorkOrderId,
     validateWorkOrderCreate,
     async (req: Request, res: Response) => {
         try {
@@ -469,6 +533,11 @@ router.post('/',
 
             res.status(201).json({ success: true, data: workOrder, repeatIssueAlert });
         } catch (error) {
+            // Same answer whether the id exists in this or another tenant: no existence oracle.
+            if (isWorkOrderIdCollision(error)) {
+                res.status(409).json({ error: { code: 'WORK_ORDER_ID_CONFLICT', message: 'Work order id is not available' } });
+                return;
+            }
             handleServiceError(res, error, 'Failed to create work order');
         }
     }
@@ -492,6 +561,13 @@ router.put('/:id',
             }
 
             const user = req.user!;
+            // Reassigning is a WORK_ORDER_MANAGE action (PATCH /:id/assign); CREATE alone must not reach it through PUT.
+            if (req.body.assignedToId !== undefined
+                && !isAdminRole(user.role)
+                && !user.rank?.permissions?.includes('WORK_ORDER_MANAGE')) {
+                res.status(403).json({ success: false, error: 'Insufficient permissions' });
+                return;
+            }
             const db = getTenantPrisma(user.companyId);
             const updated = await updateWorkOrder(db, req.params.id, req.body, user);
             res.json({ success: true, data: updated });
@@ -538,6 +614,12 @@ router.post('/:id/complete',
     validateWorkOrderComplete,
     async (req: Request, res: Response) => {
         try {
+            const errors = validationResult(req);
+            if (!errors.isEmpty()) {
+                res.status(400).json({ success: false, error: 'Validation failed', details: errors.array() });
+                return;
+            }
+
             const user = req.user!;
             const db = getTenantPrisma(user.companyId);
             const updated = await completeWorkOrder(db, req.params.id, req.body, user);
@@ -559,6 +641,12 @@ router.patch('/:id/assign',
     validateWorkOrderAssign,
     async (req: Request, res: Response) => {
         try {
+            const errors = validationResult(req);
+            if (!errors.isEmpty()) {
+                res.status(400).json({ success: false, error: 'Validation failed', details: errors.array() });
+                return;
+            }
+
             const user = req.user!;
             const db = getTenantPrisma(user.companyId);
             const { assignedToId, version } = req.body;

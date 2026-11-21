@@ -104,7 +104,7 @@ class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
                         <div className="flex gap-3 justify-center">
                             <button
                                 onClick={this.handleReset}
-                                className="inline-flex items-center gap-2 px-4 py-2.5 bg-n-accent text-white rounded-lg hover:bg-n-accent/90 transition-colors duration-200 font-medium"
+                                className="inline-flex items-center gap-2 px-4 py-2.5 bg-n-accent text-[rgb(var(--n-on-accent))] rounded-lg hover:bg-n-accent/90 transition-colors duration-200 font-medium"
                             >
                                 <RefreshCw className="w-4 h-4" />
                                 {t('common.tryAgain')}

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 
@@ -9,6 +9,7 @@ const {
     mockPartsAPI,
     mockInventoryAPI,
     mockBomAPI,
+    mockRunningHoursAPI,
     mockAuthState,
     mockCapabilities,
     mockToast,
@@ -18,6 +19,7 @@ const {
     mockPartsAPI: { create: vi.fn(), update: vi.fn(), delete: vi.fn() },
     mockInventoryAPI: { getAll: vi.fn() },
     mockBomAPI: { getByPart: vi.fn(), create: vi.fn(), delete: vi.fn() },
+    mockRunningHoursAPI: { update: vi.fn() },
     mockAuthState: {
         user: {
             id: 'admin-1',
@@ -36,7 +38,7 @@ vi.mock('../services/api', () => ({
     facilitiesAPI: mockFacilitiesAPI,
     systemsAPI: mockSystemsAPI,
     partsAPI: mockPartsAPI,
-    runningHoursAPI: { update: vi.fn() },
+    runningHoursAPI: mockRunningHoursAPI,
     bomAPI: mockBomAPI,
     inventoryAPI: mockInventoryAPI,
     qrAPI: { getQRInfo: vi.fn() },
@@ -93,6 +95,14 @@ vi.mock('react-i18next', () => ({
             translations[key] ?? (typeof fallback === 'string' ? fallback : key)
         ),
     }),
+}));
+
+vi.mock('../components/QRPrintSheet', () => ({
+    default: ({ facilityId, onClose }: { facilityId: string; onClose: () => void }) => (
+        <div data-testid="qr-print-sheet" data-facility-id={facilityId}>
+            <button type="button" onClick={onClose}>Close sheet</button>
+        </div>
+    ),
 }));
 
 import FacilityDetail from './FacilityDetail';
@@ -176,7 +186,7 @@ describe('FacilityDetail responsive hierarchy actions', () => {
         expect(back).toHaveClass('min-h-11', 'min-w-11');
 
         const print = screen.getByRole('button', { name: 'Print labels' });
-        expect(print).toHaveClass('min-h-11');
+        expect(print).toHaveClass('!min-h-11');
         expect(print.parentElement).toHaveClass('flex-wrap');
 
         const facilityQr = screen.getByRole('button', { name: `QR Code: ${facility.name}` });
@@ -217,6 +227,83 @@ describe('FacilityDetail responsive hierarchy actions', () => {
         const partQr = screen.getByRole('button', { name: `QR Code: ${partName}` });
         expect(partQr).toHaveClass('min-h-11', 'min-w-11');
         expect(partQr.parentElement).toHaveClass('flex-wrap', 'w-full', 'sm:w-auto');
+    });
+
+    it('associates the running-hours fields and ties validation errors to the field (A11Y-02, UX-07)', async () => {
+        renderPage();
+        fireEvent.click(await screen.findByRole('button', { expanded: false }));
+        const partName = facility.systems[0].parts[0].name;
+        fireEvent.click(await screen.findByRole('button', { name: `Update counter: ${partName}` }));
+
+        const dialog = await screen.findByRole('dialog');
+        const reading = within(dialog).getByLabelText(/^runningHours\.newValueLabel/);
+        expect(reading).toBeRequired();
+        expect(reading).toHaveAttribute('inputmode', 'decimal');
+        expect(within(dialog).getByLabelText('measurements.note')).toBeInTheDocument();
+        expect(reading).not.toHaveAttribute('aria-invalid');
+
+        fireEvent.change(reading, { target: { value: '5' } });
+        fireEvent.click(within(dialog).getByRole('button', { name: 'common.update' }));
+
+        const alert = await within(dialog).findByRole('alert');
+        expect(reading).toHaveAttribute('aria-invalid', 'true');
+        expect(reading).toHaveAccessibleDescription(alert.textContent ?? '');
+        expect(mockRunningHoursAPI.update).not.toHaveBeenCalled();
+
+        fireEvent.change(reading, { target: { value: '130' } });
+        expect(within(dialog).queryByRole('alert')).toBeNull();
+        expect(reading).not.toHaveAttribute('aria-invalid');
+    });
+
+    it('rejects a negative running-hours reading without calling the API', async () => {
+        renderPage();
+        fireEvent.click(await screen.findByRole('button', { expanded: false }));
+        fireEvent.click(await screen.findByRole('button', { name: `Update counter: ${facility.systems[0].parts[0].name}` }));
+        const dialog = await screen.findByRole('dialog');
+
+        fireEvent.change(within(dialog).getByLabelText(/^runningHours\.newValueLabel/), { target: { value: '-3' } });
+        fireEvent.click(within(dialog).getByRole('button', { name: 'common.update' }));
+
+        expect(await within(dialog).findByRole('alert')).toHaveTextContent('runningHours.invalidValue');
+        expect(mockRunningHoursAPI.update).not.toHaveBeenCalled();
+    });
+
+    it('submits a valid running-hours reading with its note and closes the dialog', async () => {
+        mockRunningHoursAPI.update.mockResolvedValue({ success: true });
+        const { queryClient } = renderPage();
+        const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+        fireEvent.click(await screen.findByRole('button', { expanded: false }));
+        fireEvent.click(await screen.findByRole('button', { name: `Update counter: ${facility.systems[0].parts[0].name}` }));
+        const dialog = await screen.findByRole('dialog');
+
+        fireEvent.change(within(dialog).getByLabelText(/^runningHours\.newValueLabel/), { target: { value: '130.5' } });
+        fireEvent.change(within(dialog).getByLabelText('measurements.note'), { target: { value: 'Monthly reading' } });
+        fireEvent.click(within(dialog).getByRole('button', { name: 'common.update' }));
+
+        await waitFor(() => expect(mockRunningHoursAPI.update).toHaveBeenCalledWith('part-1', 130.5, 'Monthly reading'));
+        await waitFor(() => expect(mockToast.success).toHaveBeenCalledWith('runningHours.updated'));
+        expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.facilities.detail('facility-1') });
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    });
+
+    it('opens the QR label sheet for the facility and closes it again', async () => {
+        renderPage();
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Print labels' }));
+
+        const dialog = await screen.findByRole('dialog', { name: 'qrPrint.title' });
+        expect(within(dialog).getByTestId('qr-print-sheet')).toHaveAttribute('data-facility-id', 'facility-1');
+
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Close sheet' }));
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    });
+
+    it('hides the QR label print action from roles that cannot manage the facility', async () => {
+        mockAuthState.user.role = 'VIEWER';
+        renderPage();
+
+        await screen.findByRole('heading', { name: facility.name });
+        expect(screen.queryByRole('button', { name: 'Print labels' })).not.toBeInTheDocument();
     });
 
     it('shows the SLA module toggle only for the authoritative configure capability', async () => {

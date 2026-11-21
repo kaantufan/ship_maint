@@ -49,7 +49,7 @@ RUN npm run build
 FROM caddy:2.11.4-builder@sha256:c7ae80243a530d532d20062d56d6198b3ab161eb6971d28716ef7ec55599fea4 AS caddy-builder
 
 RUN xcaddy build \
-    --with github.com/caddy-dns/cloudflare
+    --with github.com/caddy-dns/cloudflare@v0.2.4
 
 # ============================================
 # Production image — Caddy serves landing + SPA

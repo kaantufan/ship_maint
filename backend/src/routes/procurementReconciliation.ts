@@ -6,6 +6,8 @@ import { getTenantPrisma } from '../config/tenantPrisma';
 import { reconcileProcurement } from '../services/procurementReconciliationService';
 import { errorResponse } from '../utils/errors';
 import logger from '../config/logger';
+import { isAdminRole } from '../config/rbac';
+import { assertFacilityAccess, getAssignedFacilityIds } from '../middleware/facilityAccess';
 
 const router = Router();
 
@@ -14,7 +16,16 @@ router.get('/', authenticate, requireRole(UserRole.MANAGER), async (req: Request
     const user = req.user!;
     const purchaseOrderId = typeof req.query.purchaseOrderId === 'string' ? req.query.purchaseOrderId.trim() : undefined;
     const facilityId = typeof req.query.facilityId === 'string' ? req.query.facilityId.trim() : undefined;
-    const report = await reconcileProcurement(getTenantPrisma(user.companyId), { companyId: user.companyId, purchaseOrderId, facilityId });
+    // Managers reconcile only facilities they are assigned to; admins stay company-wide.
+    let facilityIds: string[] | undefined;
+    if (!isAdminRole(user.role)) {
+      if (facilityId && !(await assertFacilityAccess(user, facilityId))) {
+        errorResponse(res, 403, 'Access denied to this facility', 'FACILITY_ACCESS_DENIED');
+        return;
+      }
+      if (!facilityId) facilityIds = await getAssignedFacilityIds(user);
+    }
+    const report = await reconcileProcurement(getTenantPrisma(user.companyId), { companyId: user.companyId, purchaseOrderId, facilityId, facilityIds });
     // Reconciliation is a read/report operation. Drift is returned as a
     // 200 report so operators can investigate; it is never silently repaired.
     res.status(200).json({ success: true, data: report });

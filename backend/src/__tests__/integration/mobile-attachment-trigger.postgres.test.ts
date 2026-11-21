@@ -121,15 +121,22 @@ function actualAttachmentInsert(input: {
 INSERT INTO "mobile_attachment_uploads" (
   "id", "companyId", "facilityId", "userId", "deviceId",
   "clientEvidenceId", "initIdempotencyKey", "initRequestHash", "entityType", "entityId",
-  "fileName", "declaredMimeType", "byteSize", "declaredSha256", "objectKey",
-  "clientAllocationId", "uploadExpiresAt", "state", "providerLifecycle",
+  "fileName", "evidenceKind", "declaredMimeType", "byteSize", "declaredSha256",
+  "multipartPartSize", "multipartPartCount", "multipartManifestHash", "objectKey",
+  "clientAllocationId", "uploadExpiresAt", "multipartIntentExpiresAt", "state", "providerLifecycle",
   "cleanupAction", "cleanupReason", "updatedAt"
 ) VALUES (
   '${input.id}', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
   '${input.userId ?? 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'}', '${input.deviceId ?? 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'}',
   '${input.evidenceId}', '${input.idempotencyKey}', repeat('a', 64), 'WorkOrder', 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
-  'evidence.jpg', 'image/jpeg', ${input.byteSize ?? 128}, repeat('b', 64), 'mobile-private/${input.id}',
-  '${input.allocationId}', clock_timestamp() + interval '15 minutes', 'STAGED', 'ALLOCATING',
+  'evidence.jpg', 'PHOTO', 'image/jpeg', ${input.byteSize ?? 128}, repeat('b', 64),
+  5242880, CEIL(${input.byteSize ?? 128}::numeric / 5242880)::integer,
+  encode(digest(convert_to('mobile-multipart-manifest-v2', 'UTF8') || decode('00', 'hex')
+    || convert_to('${input.byteSize ?? 128}', 'UTF8') || decode('00', 'hex')
+    || convert_to('5242880', 'UTF8') || decode('00', 'hex')
+    || convert_to(CEIL(${input.byteSize ?? 128}::numeric / 5242880)::integer::text, 'UTF8'), 'sha256'), 'hex'),
+  'mobile-private/${input.id}',
+  '${input.allocationId}', clock_timestamp() + interval '15 minutes', clock_timestamp() + interval '15 minutes', 'STAGED', 'ALLOCATING',
   'ABORT', 'PROVIDER_ALLOCATION_RECOVERY', clock_timestamp()
 )
 ON CONFLICT DO NOTHING;
@@ -152,53 +159,78 @@ CREATE TRIGGER c_mobile_attachment_init_idempotency_guard
 BEFORE UPDATE ON attachment_probe
 FOR EACH ROW EXECUTE FUNCTION public.mobile_attachment_init_idempotency_guard();
 
+CREATE TRIGGER d_mobile_attachment_evidence_manifest_immutable_guard
+BEFORE UPDATE ON attachment_probe
+FOR EACH ROW EXECUTE FUNCTION public.mobile_attachment_evidence_manifest_immutable_guard();
+
+CREATE TRIGGER e_mobile_attachment_multipart_intent_expiry_owner_guard
+BEFORE UPDATE ON attachment_probe
+FOR EACH ROW EXECUTE FUNCTION public.mobile_attachment_multipart_intent_expiry_owner_guard();
+
 INSERT INTO attachment_probe (
   "id", "companyId", "facilityId", "userId", "deviceId",
   "clientEvidenceId", "initIdempotencyKey", "initRequestHash", "entityType", "entityId",
-  "fileName", "declaredMimeType", "byteSize", "declaredSha256", "objectKey",
+  "fileName", "evidenceKind", "declaredMimeType", "byteSize", "declaredSha256",
+  "multipartPartSize", "multipartPartCount", "multipartManifestHash", "objectKey",
   "clientAllocationId", "providerUploadHash", "providerUploadIdCiphertext",
-  "uploadExpiresAt", "state", "providerLifecycle",
+  "uploadExpiresAt", "multipartIntentExpiresAt", "state", "providerLifecycle",
   "scannerStatus", "cleanupAttemptCount", "createdAt", "updatedAt"
 ) VALUES
   ('provider-result', 'company', 'facility', 'user', 'device',
    '00000000-0000-4000-8000-000000000001', 'probe-provider-result-0001', repeat('1', 64), 'WorkOrder', 'entity',
-   'evidence.jpg', 'image/jpeg', 128, repeat('a', 64), 'private/provider-result',
+   'evidence.jpg', 'PHOTO', 'image/jpeg', 128, repeat('a', 64), 5242880, 1,
+   encode(digest(convert_to('mobile-multipart-manifest-v2', 'UTF8') || decode('00', 'hex')
+     || convert_to('128', 'UTF8') || decode('00', 'hex') || convert_to('5242880', 'UTF8')
+     || decode('00', 'hex') || convert_to('1', 'UTF8'), 'sha256'), 'hex'), 'private/provider-result',
    'allocation-provider-result', NULL, NULL,
-   clock_timestamp() + interval '15 minutes', 'STAGED', 'ALLOCATING',
+   clock_timestamp() + interval '15 minutes', clock_timestamp() + interval '15 minutes', 'STAGED', 'ALLOCATING',
    'UNAVAILABLE', 0, clock_timestamp(), clock_timestamp()),
   ('initialization', 'company', 'facility', 'user', 'device',
    '00000000-0000-4000-8000-000000000002', 'probe-initialization-0002', repeat('2', 64), 'WorkOrder', 'entity',
-   'evidence.jpg', 'image/jpeg', 128, repeat('a', 64), 'private/initialization',
+   'evidence.jpg', 'PHOTO', 'image/jpeg', 128, repeat('a', 64), 5242880, 1,
+   encode(digest(convert_to('mobile-multipart-manifest-v2', 'UTF8') || decode('00', 'hex')
+     || convert_to('128', 'UTF8') || decode('00', 'hex') || convert_to('5242880', 'UTF8')
+     || decode('00', 'hex') || convert_to('1', 'UTF8'), 'sha256'), 'hex'), 'private/initialization',
    'allocation-initialization', NULL, NULL,
-   clock_timestamp() + interval '15 minutes', 'STAGED', 'ALLOCATING',
+   clock_timestamp() + interval '15 minutes', clock_timestamp() + interval '15 minutes', 'STAGED', 'ALLOCATING',
    'UNAVAILABLE', 0, clock_timestamp(), clock_timestamp()),
   ('completion', 'company', 'facility', 'user', 'device',
    '00000000-0000-4000-8000-000000000003', 'probe-completion-0003', repeat('3', 64), 'WorkOrder', 'entity',
-   'evidence.jpg', 'image/jpeg', 128, repeat('a', 64), 'private/completion',
+   'evidence.jpg', 'PHOTO', 'image/jpeg', 128, repeat('a', 64), 5242880, 1,
+   encode(digest(convert_to('mobile-multipart-manifest-v2', 'UTF8') || decode('00', 'hex')
+     || convert_to('128', 'UTF8') || decode('00', 'hex') || convert_to('5242880', 'UTF8')
+     || decode('00', 'hex') || convert_to('1', 'UTF8'), 'sha256'), 'hex'), 'private/completion',
    'allocation-completion', repeat('b', 64), 'ciphertext',
-   clock_timestamp() + interval '15 minutes', 'UPLOADING', 'MULTIPART',
+   clock_timestamp() + interval '15 minutes', clock_timestamp() + interval '15 minutes', 'UPLOADING', 'MULTIPART',
    'UNAVAILABLE', 0, clock_timestamp(), clock_timestamp());
 
 INSERT INTO attachment_probe (
   "id", "companyId", "facilityId", "userId", "deviceId",
   "clientEvidenceId", "initIdempotencyKey", "initRequestHash", "entityType", "entityId",
-  "fileName", "declaredMimeType", "byteSize", "declaredSha256", "objectKey",
-  "clientAllocationId", "uploadExpiresAt", "state", "providerLifecycle", "scannerStatus",
+  "fileName", "evidenceKind", "declaredMimeType", "byteSize", "declaredSha256",
+  "multipartPartSize", "multipartPartCount", "multipartManifestHash", "objectKey",
+  "clientAllocationId", "uploadExpiresAt", "multipartIntentExpiresAt", "state", "providerLifecycle", "scannerStatus",
   "cleanupAction", "cleanupReason", "cleanupAttemptedAt", "cleanupAttemptCount",
   "cleanupAvailableAt", "cleanupLeaseToken", "cleanupLeaseExpiresAt",
   "providerAbsentConfirmedAt", "storageDeletedAt", "createdAt", "updatedAt"
 ) VALUES
   ('terminal-live', 'company', 'facility', 'user', 'device',
    '00000000-0000-4000-8000-000000000004', 'probe-terminal-live-0004', repeat('4', 64), 'WorkOrder', 'entity',
-   'evidence.jpg', 'image/jpeg', 128, repeat('a', 64), 'private/terminal-live',
-   'allocation-terminal-live', clock_timestamp() + interval '15 minutes', 'REJECTED', 'ABSENT', 'UNAVAILABLE',
+   'evidence.jpg', 'PHOTO', 'image/jpeg', 128, repeat('a', 64), 5242880, 1,
+   encode(digest(convert_to('mobile-multipart-manifest-v2', 'UTF8') || decode('00', 'hex')
+     || convert_to('128', 'UTF8') || decode('00', 'hex') || convert_to('5242880', 'UTF8')
+     || decode('00', 'hex') || convert_to('1', 'UTF8'), 'sha256'), 'hex'), 'private/terminal-live',
+   'allocation-terminal-live', clock_timestamp() + interval '15 minutes', clock_timestamp() + interval '15 minutes', 'REJECTED', 'ABSENT', 'UNAVAILABLE',
    'ABORT', 'PROVIDER_ALLOCATION_RECOVERY', clock_timestamp(), 1, clock_timestamp(),
    'sweeper-live-token', clock_timestamp() + interval '5 minutes',
    clock_timestamp(), clock_timestamp(), clock_timestamp(), clock_timestamp()),
   ('terminal-expired', 'company', 'facility', 'user', 'device',
    '00000000-0000-4000-8000-000000000005', 'probe-terminal-expired-0005', repeat('5', 64), 'WorkOrder', 'entity',
-   'evidence.jpg', 'image/jpeg', 128, repeat('a', 64), 'private/terminal-expired',
-   'allocation-terminal-expired', clock_timestamp() + interval '15 minutes', 'REJECTED', 'ABSENT', 'UNAVAILABLE',
+   'evidence.jpg', 'PHOTO', 'image/jpeg', 128, repeat('a', 64), 5242880, 1,
+   encode(digest(convert_to('mobile-multipart-manifest-v2', 'UTF8') || decode('00', 'hex')
+     || convert_to('128', 'UTF8') || decode('00', 'hex') || convert_to('5242880', 'UTF8')
+     || decode('00', 'hex') || convert_to('1', 'UTF8'), 'sha256'), 'hex'), 'private/terminal-expired',
+   'allocation-terminal-expired', clock_timestamp() + interval '15 minutes', clock_timestamp() + interval '15 minutes', 'REJECTED', 'ABSENT', 'UNAVAILABLE',
    'ABORT', 'PROVIDER_ALLOCATION_RECOVERY', clock_timestamp(), 1, clock_timestamp(),
    'sweeper-expired-token', clock_timestamp() - interval '5 minutes',
    clock_timestamp(), clock_timestamp(), clock_timestamp(), clock_timestamp());
@@ -236,6 +268,48 @@ BEGIN
     IF position('client evidence identity is immutable' IN SQLERRM) = 0 THEN RAISE; END IF;
   END;
 END $probe$;
+
+-- Evidence semantics and every range-manifest identity field are immutable.
+DO $probe$
+BEGIN
+  BEGIN
+    UPDATE attachment_probe SET "evidenceKind" = 'FILE' WHERE "id" = 'provider-result';
+    RAISE EXCEPTION 'expected immutable evidence manifest rejection';
+  EXCEPTION WHEN check_violation THEN
+    IF position('evidence manifest is immutable' IN SQLERRM) = 0 THEN RAISE; END IF;
+  END;
+  BEGIN
+    UPDATE attachment_probe SET "multipartPartSize" = 1 WHERE "id" = 'provider-result';
+    RAISE EXCEPTION 'expected immutable range manifest rejection';
+  EXCEPTION WHEN check_violation THEN
+    IF position('evidence manifest is immutable' IN SQLERRM) = 0 THEN RAISE; END IF;
+  END;
+END $probe$;
+
+-- Presigned intent expiry is mutable only while the exact initialization
+-- owner holds its live lease; an unowned extension is rejected at the DB edge.
+DO $probe$
+BEGIN
+  BEGIN
+    UPDATE attachment_probe
+    SET "multipartIntentExpiresAt" = clock_timestamp() + interval '30 minutes'
+    WHERE "id" = 'provider-result';
+    RAISE EXCEPTION 'expected unowned intent expiry rejection';
+  EXCEPTION WHEN check_violation THEN
+    IF position('intent expiry requires a live initialization owner' IN SQLERRM) = 0 THEN RAISE; END IF;
+  END;
+END $probe$;
+
+UPDATE attachment_probe
+SET "initializationLeaseToken" = 'intent-owner',
+    "initializationLeaseExpiresAt" = clock_timestamp() + interval '5 minutes'
+WHERE "id" = 'provider-result';
+UPDATE attachment_probe
+SET "multipartIntentExpiresAt" = clock_timestamp() + interval '30 minutes'
+WHERE "id" = 'provider-result';
+UPDATE attachment_probe
+SET "initializationLeaseToken" = NULL, "initializationLeaseExpiresAt" = NULL
+WHERE "id" = 'provider-result';
 
 -- A single live initialization owner fences provider allocation and cannot be
 -- preempted by a concurrent duplicate.
@@ -482,7 +556,181 @@ END $probe$;
 SELECT 'HOSTILE_ATTACHMENT_TRIGGER_PROBE_PASS';
 `;
 
+// Reuse only the migrated table/trigger setup and synthetic seed INSERTs. Every
+// write below targets a session-local TEMP table, never a saved native upload.
+const pendingRescanProbeSql = hostileProbeSql.slice(0, hostileProbeSql.indexOf('-- Provider evidence cannot')) + String.raw`
+INSERT INTO attachment_probe
+SELECT (jsonb_populate_record(NULL::attachment_probe, to_jsonb(source) || jsonb_build_object(
+  'id', 'pending-rescan', 'state', 'PENDING_SCAN', 'providerLifecycle', 'OBJECT',
+  'scannerStatus', 'UNAVAILABLE', 'quarantineReason', 'SCANNER_UNAVAILABLE',
+  'observedSha256', source."declaredSha256", 'detectedMimeType', source."declaredMimeType",
+  'finalizedObjectAt', clock_timestamp() - interval '1 hour',
+  'completedAt', clock_timestamp() - interval '1 hour',
+  'completionRequestHash', repeat('c', 64),
+  'multipartIntentExpiresAt', clock_timestamp() - interval '1 hour'
+))).* FROM attachment_probe source WHERE source."id" = 'completion';
+
+-- This exact token-only claim is the RED regression against the old trigger.
+UPDATE attachment_probe SET
+  "completionLeaseToken" = 'rescan-owner',
+  "completionLeaseExpiresAt" = clock_timestamp() + interval '5 minutes'
+WHERE "id" = 'pending-rescan';
+
+DO $probe$
+DECLARE
+  original attachment_probe%ROWTYPE;
+  candidate JSONB;
+  patch JSONB;
+  rejected BOOLEAN;
+  probe_id TEXT;
+  delta TEXT;
+  probe_index INTEGER := 0;
+  prior_completed_at TIMESTAMP(3);
+BEGIN
+  SELECT * INTO STRICT original FROM attachment_probe WHERE "id" = 'pending-rescan';
+  IF original."state" <> 'PENDING_SCAN' OR original."scannerStatus" <> 'UNAVAILABLE'
+     OR original."providerLifecycle" <> 'OBJECT' OR original."cleanupAction" IS NOT NULL
+     OR original."cleanupAvailableAt" IS NOT NULL OR original."storageDeletedAt" IS NOT NULL THEN
+    RAISE EXCEPTION 'rescan claim must retain pending private custody without cleanup';
+  END IF;
+  candidate := to_jsonb(original) || jsonb_build_object(
+    'completionLeaseToken', NULL, 'completionLeaseExpiresAt', NULL
+  );
+
+  -- Valid but ineligible OLD rows must not acquire a rescan owner. Table
+  -- constraints remain enabled, so terminal absence uses its actual phase.
+  FOR patch IN SELECT value FROM jsonb_array_elements(jsonb_build_array(
+    jsonb_build_object('state', 'AVAILABLE'),
+    jsonb_build_object('state', 'QUARANTINED'),
+    jsonb_build_object('scannerStatus', 'CLEAN'),
+    jsonb_build_object('quarantineReason', NULL),
+    jsonb_build_object('quarantineReason', 'OTHER_REASON'),
+    jsonb_build_object('completionRequestHash', NULL),
+    jsonb_build_object('observedSha256', NULL),
+    jsonb_build_object('observedSha256', repeat('b', 64)),
+    jsonb_build_object('detectedMimeType', NULL),
+    jsonb_build_object('detectedMimeType', 'image/png'),
+    jsonb_build_object('completedAt', NULL),
+    jsonb_build_object('cleanupAction', 'DELETE', 'cleanupReason', 'RECOVERY', 'cleanupAvailableAt', clock_timestamp()),
+    jsonb_build_object('cleanupReason', 'RECOVERY'),
+    jsonb_build_object('cleanupAvailableAt', clock_timestamp()),
+    jsonb_build_object('cleanupLeaseToken', 'cleanup-owner', 'cleanupLeaseExpiresAt', clock_timestamp() + interval '5 minutes'),
+    jsonb_build_object('completionLeaseToken', 'live-competitor', 'completionLeaseExpiresAt', clock_timestamp() + interval '5 minutes'),
+    jsonb_build_object('state', 'REJECTED', 'providerLifecycle', 'ABSENT', 'providerAbsentConfirmedAt', clock_timestamp()),
+    jsonb_build_object('state', 'REJECTED', 'providerLifecycle', 'ABSENT',
+      'providerAbsentConfirmedAt', clock_timestamp(), 'storageDeletedAt', clock_timestamp(), 'cleanupAttemptedAt', clock_timestamp())
+  )) LOOP
+    probe_index := probe_index + 1;
+    probe_id := 'rescan-ineligible-' || probe_index;
+    INSERT INTO attachment_probe
+      SELECT (jsonb_populate_record(NULL::attachment_probe, candidate || patch || jsonb_build_object('id', probe_id))).*;
+    rejected := false;
+    BEGIN
+      UPDATE attachment_probe SET
+        "completionLeaseToken" = 'hostile-owner',
+        "completionLeaseExpiresAt" = clock_timestamp() + interval '5 minutes'
+      WHERE "id" = probe_id;
+    EXCEPTION WHEN check_violation THEN rejected := true;
+    END;
+    IF NOT rejected THEN RAISE EXCEPTION 'ineligible rescan claim was accepted: %', probe_index; END IF;
+  END LOOP;
+
+  INSERT INTO attachment_probe
+    SELECT (jsonb_populate_record(NULL::attachment_probe, candidate || jsonb_build_object('id', 'rescan-exact-delta'))).*;
+  FOREACH delta IN ARRAY ARRAY[
+    '"completionRequestHash" = repeat(''d'', 64)',
+    '"completionRequestHash" = NULL',
+    '"state" = ''AVAILABLE'', "scannerStatus" = ''CLEAN'', "quarantineReason" = NULL',
+    '"companyId" = ''other-company''', '"facilityId" = ''other-facility''',
+    '"userId" = ''other-user''', '"deviceId" = ''other-device''',
+    '"objectKey" = ''private/other''', '"clientAllocationId" = ''other-allocation''',
+    '"fileName" = ''changed.jpg''', '"observedSha256" = repeat(''d'', 64)',
+    '"finalizedObjectAt" = NULL', '"completedAt" = clock_timestamp()',
+    '"providerUploadHash" = repeat(''d'', 64)',
+    '"providerAbsentConfirmedAt" = clock_timestamp()',
+    '"cleanupAction" = ''DELETE'', "cleanupReason" = ''RECOVERY'', "cleanupAvailableAt" = clock_timestamp()'
+  ] LOOP
+    rejected := false;
+    BEGIN
+      EXECUTE 'UPDATE attachment_probe SET "completionLeaseToken" = ''hostile-owner'', '
+        || '"completionLeaseExpiresAt" = clock_timestamp() + interval ''5 minutes'', ' || delta
+        || ' WHERE "id" = ''rescan-exact-delta''';
+    EXCEPTION WHEN check_violation THEN rejected := true;
+    END;
+    IF NOT rejected THEN RAISE EXCEPTION 'rescan claim changed fields beyond its exact lease delta'; END IF;
+  END LOOP;
+
+  -- Neither clearing an isolated owner nor committing a stale verdict is valid.
+  rejected := false;
+  BEGIN
+    UPDATE attachment_probe SET "completionLeaseToken" = NULL, "completionLeaseExpiresAt" = NULL
+    WHERE "id" = 'pending-rescan';
+  EXCEPTION WHEN check_violation THEN rejected := true;
+  END;
+  IF NOT rejected THEN RAISE EXCEPTION 'rescan owner was erased without an owned result'; END IF;
+
+  INSERT INTO attachment_probe
+    SELECT (jsonb_populate_record(NULL::attachment_probe, candidate || jsonb_build_object(
+      'id', 'rescan-interrupted', 'completionLeaseToken', 'expired-owner',
+      'completionLeaseExpiresAt', clock_timestamp() - interval '5 minutes'
+    ))).*;
+  rejected := false;
+  BEGIN
+    UPDATE attachment_probe SET "state" = 'AVAILABLE', "scannerStatus" = 'CLEAN',
+      "quarantineReason" = NULL, "completedAt" = clock_timestamp(),
+      "completionLeaseToken" = NULL, "completionLeaseExpiresAt" = NULL
+    WHERE "id" = 'rescan-interrupted';
+  EXCEPTION WHEN check_violation THEN rejected := true;
+  END;
+  IF NOT rejected THEN RAISE EXCEPTION 'expired rescan owner published a verdict'; END IF;
+  UPDATE attachment_probe SET "completionLeaseToken" = 'replacement-owner',
+    "completionLeaseExpiresAt" = clock_timestamp() + interval '5 minutes'
+  WHERE "id" = 'rescan-interrupted';
+
+  -- A failed daemon result remains pending and can receive a new exact claim.
+  UPDATE attachment_probe SET "completedAt" = clock_timestamp(),
+    "completionLeaseToken" = NULL, "completionLeaseExpiresAt" = NULL
+  WHERE "id" = 'pending-rescan';
+  UPDATE attachment_probe SET "completionLeaseToken" = 'rescan-second-owner',
+    "completionLeaseExpiresAt" = clock_timestamp() + interval '5 minutes'
+  WHERE "id" = 'pending-rescan';
+  SELECT "completedAt" INTO STRICT prior_completed_at FROM attachment_probe WHERE "id" = 'pending-rescan';
+  UPDATE attachment_probe SET "state" = 'AVAILABLE', "scannerStatus" = 'CLEAN',
+    "quarantineReason" = NULL,
+    "completionLeaseToken" = NULL, "completionLeaseExpiresAt" = NULL
+  WHERE "id" = 'pending-rescan';
+  IF NOT EXISTS (
+    SELECT 1 FROM attachment_probe WHERE "id" = 'pending-rescan'
+      AND "state" = 'AVAILABLE' AND "scannerStatus" = 'CLEAN'
+      AND "completionRequestHash" = original."completionRequestHash"
+      AND "observedSha256" = original."observedSha256"
+      AND "finalizedObjectAt" = original."finalizedObjectAt"
+      AND "completedAt" = prior_completed_at
+      AND "cleanupAction" IS NULL AND "cleanupAvailableAt" IS NULL
+      AND "completionLeaseToken" IS NULL AND "providerLifecycle" = 'OBJECT'
+  ) THEN RAISE EXCEPTION 'fresh owned rescan verdict did not preserve immutable private evidence'; END IF;
+END $probe$;
+SELECT 'PENDING_ATTACHMENT_RESCAN_TRIGGER_PROBE_PASS';
+`;
+
 integrationDescribe('mobile attachment fencing against disposable PostgreSQL', () => {
+    it('allows exact pending scanner recovery while rejecting hostile rescan claims', () => {
+        const parsed = disposableDatabase(integrationUrl!);
+        const output = runOrThrow('psql', ['--no-psqlrc', '--set', 'ON_ERROR_STOP=1'], {
+            env: {
+                ...process.env,
+                PGHOST: parsed.hostname,
+                PGPORT: parsed.port || '5432',
+                PGUSER: decodeURIComponent(parsed.username),
+                PGPASSWORD: decodeURIComponent(parsed.password),
+                PGDATABASE: decodeURIComponent(parsed.pathname.replace(/^\//, '')),
+            },
+            input: pendingRescanProbeSql,
+            timeout: 30_000,
+        });
+        expect(output).toContain('PENDING_ATTACHMENT_RESCAN_TRIGGER_PROBE_PASS');
+    });
+
     it('proves migrated trigger plus real-table concurrency fencing with the application role', async () => {
         const parsed = disposableDatabase(integrationUrl!);
         const output = runOrThrow('psql', ['--no-psqlrc', '--set', 'ON_ERROR_STOP=1'], {
@@ -609,8 +857,9 @@ ${sleep ? 'SELECT pg_sleep(0.15);' : ''}
 INSERT INTO "mobile_attachment_uploads" (
   "id", "companyId", "facilityId", "userId", "deviceId",
   "clientEvidenceId", "initIdempotencyKey", "initRequestHash", "entityType", "entityId",
-  "fileName", "declaredMimeType", "byteSize", "declaredSha256", "objectKey",
-  "clientAllocationId", "uploadExpiresAt", "state", "providerLifecycle",
+  "fileName", "evidenceKind", "declaredMimeType", "byteSize", "declaredSha256",
+  "multipartPartSize", "multipartPartCount", "multipartManifestHash", "objectKey",
+  "clientAllocationId", "uploadExpiresAt", "multipartIntentExpiresAt", "state", "providerLifecycle",
   "cleanupAction", "cleanupReason", "updatedAt"
 )
 SELECT
@@ -618,9 +867,13 @@ SELECT
   'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
   '${userId}', '${deviceId}',
   '40000000-0000-4000-8000-00000000000${suffix}', 'quota-concurrent-reservation-000${suffix}', repeat('c', 64),
-  'WorkOrder', 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', 'quota.jpg', 'image/jpeg', 100,
-  repeat('d', 64), 'mobile-private/quota-${suffix}', 'allocation-quota-${suffix}',
-  clock_timestamp() + interval '15 minutes', 'STAGED', 'ALLOCATING',
+  'WorkOrder', 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', 'quota.jpg', 'PHOTO', 'image/jpeg', 100,
+  repeat('d', 64), 5242880, 1,
+  encode(digest(convert_to('mobile-multipart-manifest-v2', 'UTF8') || decode('00', 'hex')
+    || convert_to('100', 'UTF8') || decode('00', 'hex') || convert_to('5242880', 'UTF8')
+    || decode('00', 'hex') || convert_to('1', 'UTF8'), 'sha256'), 'hex'),
+  'mobile-private/quota-${suffix}', 'allocation-quota-${suffix}',
+  clock_timestamp() + interval '15 minutes', clock_timestamp() + interval '15 minutes', 'STAGED', 'ALLOCATING',
   'ABORT', 'PROVIDER_ALLOCATION_RECOVERY', clock_timestamp()
 WHERE (
   SELECT COALESCE(sum("byteSize"), 0) + 100

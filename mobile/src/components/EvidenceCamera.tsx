@@ -1,8 +1,11 @@
 import { CameraView, useCameraPermissions, type CameraCapturedPicture } from 'expo-camera';
 import { useEffect, useRef, useState } from 'react';
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Image, Linking, Platform, StyleSheet, View, useWindowDimensions } from 'react-native';
+import { AppText as Text } from './AppText';
 import { useTranslation } from 'react-i18next';
 import { useAppTheme } from '@/design/theme';
+import { Button } from './Button';
+import { resolveCaptureFrame } from '@/design/responsive';
 import { deleteCapturedPlaintext } from '@/evidence/native';
 
 export function EvidenceCamera({
@@ -20,7 +23,18 @@ export function EvidenceCamera({
 }) {
   const { t } = useTranslation();
   const { palette, tokens } = useAppTheme();
+  const { width, height, fontScale } = useWindowDimensions();
+  const captureFrame = resolveCaptureFrame({ width, height, fontScale }, 'photo');
   const [permission, requestPermission] = useCameraPermissions();
+  // Not yet asked: the system prompt (with our purpose string) is requested straight away on the user's
+  // tap, with no screen of our own in between. The explanation below is for denied only.
+  const undetermined = !captureOverride && permission !== null && String(permission.status) === 'undetermined';
+  const promptRequested = useRef(false);
+  useEffect(() => {
+    if (!undetermined || promptRequested.current) return;
+    promptRequested.current = true;
+    void requestPermission().catch(() => undefined);
+  }, [undetermined, requestPermission]);
   const camera = useRef<CameraView>(null);
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -88,7 +102,7 @@ export function EvidenceCamera({
   };
 
   const developmentFixtureEnabled = Boolean(captureOverride);
-  if (!developmentFixtureEnabled && !permission) {
+  if (!developmentFixtureEnabled && (!permission || undetermined)) {
     return <Text accessibilityLiveRegion="polite" style={{ color: palette.text }}>{t('workExecution.camera.checkingPermission')}</Text>;
   }
   if (!developmentFixtureEnabled && permission && !permission.granted) {
@@ -98,6 +112,7 @@ export function EvidenceCamera({
           {t(permission.canAskAgain ? 'workExecution.camera.permissionBody' : 'workExecution.camera.permissionRevoked')}
         </Text>
         {permission.canAskAgain ? <Action label={t('workExecution.camera.allow')} onPress={requestPermission} testID="camera-permission-action" /> : null}
+        {!permission.canAskAgain && Platform.OS === 'ios' ? <Action label={t('actions.openSettings')} onPress={() => Linking.openSettings()} testID="camera-open-settings" /> : null}
         <Action label={t('actions.cancel')} onPress={onCancel} secondary testID="camera-cancel" />
       </View>
     );
@@ -105,7 +120,7 @@ export function EvidenceCamera({
   if (picture) {
     return (
       <View style={styles.stack} testID="camera-review">
-        <Image accessible accessibilityLabel={t('workExecution.camera.previewLabel')} source={{ uri: picture.uri }} style={styles.preview} />
+        <Image accessible accessibilityLabel={t('workExecution.camera.previewLabel')} source={{ uri: picture.uri }} style={[styles.preview, captureFrame]} />
         <Action
           disabled={busy}
           label={t('workExecution.camera.usePhoto')}
@@ -124,27 +139,27 @@ export function EvidenceCamera({
           }}
           testID="camera-use-photo"
         />
-        <Action label={t('workExecution.camera.retake')} onPress={deleteOwnedPicture} secondary testID="camera-retake" />
-        <Action label={t('actions.cancel')} onPress={async () => { await deleteOwnedPicture(); onCancel(); }} secondary testID="camera-cancel" />
+        <Action disabled={busy} label={t('workExecution.camera.retake')} onPress={deleteOwnedPicture} secondary testID="camera-retake" />
+        <Action disabled={busy} label={t('actions.cancel')} onPress={async () => { await deleteOwnedPicture(); onCancel(); }} secondary testID="camera-cancel" />
       </View>
     );
   }
   return (
     <View style={styles.stack} testID="camera-capture">
       {captureError ? (
-        <View accessibilityRole="alert" style={[styles.warning, { borderColor: palette.warning }]} testID={`camera-error-${captureError}`}>
-          <Text style={[styles.warningTitle, { color: palette.text }]}>
-            {t(captureError === 'LOW_STORAGE' ? 'field.more.lowStorageTitle' : 'states.needsAction.title')}
+        <View accessibilityRole="alert" style={[styles.warning, { backgroundColor: palette.warningBg, borderRadius: tokens.radius.control }]} testID={`camera-error-${captureError}`}>
+          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.warningTitle, { color: palette.text }]}>
+            {t(captureError === 'LOW_STORAGE' ? 'field.more.lowStorageTitle' : 'workExecution.camera.failedTitle')}
           </Text>
-          <Text style={[styles.body, { color: palette.mutedText }]}>
-            {t(captureError === 'LOW_STORAGE' ? 'field.more.lowStorageDescription' : 'states.needsAction.description')}
+          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.body, { color: palette.mutedText }]}>
+            {t(captureError === 'LOW_STORAGE' ? 'field.more.lowStorageDescription' : 'workExecution.camera.failedBody')}
           </Text>
         </View>
       ) : null}
       {developmentFixtureEnabled ? (
-        <View accessibilityLabel={t('workExecution.camera.previewLabel')} style={styles.camera} testID="e2e-camera-fixture" />
+        <View accessibilityLabel={t('workExecution.camera.previewLabel')} style={[styles.camera, captureFrame]} testID="e2e-camera-fixture" />
       ) : (
-        <CameraView facing="back" mode="picture" onCameraReady={() => setReady(true)} ref={camera} style={styles.camera} />
+        <CameraView facing="back" mode="picture" onCameraReady={() => setReady(true)} ref={camera} style={[styles.camera, captureFrame]} />
       )}
       <Action
         disabled={(!developmentFixtureEnabled && !ready) || busy}
@@ -157,36 +172,26 @@ export function EvidenceCamera({
   );
 }
 
+// Thin adapter over the shared Button; a rejected action stays silent exactly as before.
 function Action({ label, onPress, secondary = false, disabled = false, testID }: {
   label: string; onPress(): unknown | Promise<unknown>; secondary?: boolean; disabled?: boolean; testID: string;
 }) {
-  const { palette, tokens } = useAppTheme();
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ disabled }}
+    <Button
       disabled={disabled}
+      label={label}
       onPress={() => { void Promise.resolve(onPress()).catch(() => undefined); }}
-      style={({ pressed }) => [styles.action, {
-        backgroundColor: secondary ? palette.surface : pressed ? palette.focus : palette.action,
-        borderColor: secondary ? palette.border : palette.action,
-        minHeight: tokens.size.minimumTouchTarget,
-        opacity: disabled ? 0.55 : 1,
-      }]}
       testID={testID}
-    >
-      <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[styles.actionText, { color: secondary ? palette.text : palette.onAction }]}>{label}</Text>
-    </Pressable>
+      variant={secondary ? 'secondary' : 'primary'}
+    />
   );
 }
 
 const styles = StyleSheet.create({
-  action: { alignItems: 'center', borderRadius: 10, borderWidth: 1, justifyContent: 'center', paddingHorizontal: 16 },
-  actionText: { fontSize: 16, fontWeight: '800' },
   body: { fontSize: 16, lineHeight: 24, textAlign: 'auto', writingDirection: 'auto' },
-  camera: { aspectRatio: 3 / 4, borderRadius: 16, overflow: 'hidden', width: '100%' },
-  preview: { aspectRatio: 3 / 4, borderRadius: 16, width: '100%' },
+  camera: { alignSelf: 'center', borderRadius: 16, overflow: 'hidden' },
+  preview: { alignSelf: 'center', borderRadius: 16 },
   stack: { gap: 12, width: '100%' },
-  warning: { borderRadius: 10, borderWidth: 1, gap: 6, padding: 12 },
-  warningTitle: { fontSize: 16, fontWeight: '800', textAlign: 'auto', writingDirection: 'auto' },
+  warning: { gap: 6, padding: 12 },
+  warningTitle: { fontSize: 16, fontWeight: '700', textAlign: 'auto', writingDirection: 'auto' },
 });

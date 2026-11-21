@@ -166,8 +166,10 @@ export default function CameraCapture({ onCapture, onClose, isOpen }: CameraCapt
             {/* Close button */}
             <div className="absolute top-4 left-4 z-10">
                 <button
+                    type="button"
                     onClick={handleClose}
-                    className="p-2 bg-black/50 rounded-full text-white hover:bg-black/70 transition-colors"
+                    aria-label={t('common.close')}
+                    className="p-3 bg-black/50 rounded-full text-white hover:bg-black/70 transition-colors"
                     style={{ top: 'max(env(safe-area-inset-top, 16px), 16px)' }}
                 >
                     <X className="w-6 h-6" />
@@ -178,8 +180,10 @@ export default function CameraCapture({ onCapture, onClose, isOpen }: CameraCapt
             {isStreaming && (
                 <div className="absolute top-4 right-4 z-10">
                     <button
+                        type="button"
                         onClick={toggleFacing}
-                        className="p-2 bg-black/50 rounded-full text-white hover:bg-black/70 transition-colors"
+                        aria-label={t('common.switchCamera')}
+                        className="p-3 bg-black/50 rounded-full text-white hover:bg-black/70 transition-colors"
                     >
                         <SwitchCamera className="w-6 h-6" />
                     </button>
@@ -259,7 +263,9 @@ export default function CameraCapture({ onCapture, onClose, isOpen }: CameraCapt
                             exit={{ opacity: 0, y: 10 }}
                         >
                             <button
+                                type="button"
                                 onClick={capture}
+                                aria-label={t('common.takePhoto')}
                                 disabled={!isStreaming}
                                 className="p-1 rounded-full border-4 border-white disabled:opacity-50"
                             >

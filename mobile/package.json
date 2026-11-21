@@ -3,13 +3,24 @@
   "version": "1.0.0",
   "private": true,
   "main": "expo-router/entry",
+  "expo": {
+    "autolinking": {
+      "android": {
+        "buildFromSource": [
+          "expo-screen-capture"
+        ]
+      }
+    }
+  },
   "scripts": {
-    "ensure:shared": "node -e \"const fs=require('node:fs');const file='../shared/node_modules/zod/package.json';const ready=fs.existsSync('../shared/node_modules/typescript/bin/tsc')&&fs.existsSync(file)&&JSON.parse(fs.readFileSync(file,'utf8')).version.startsWith('3.');process.exit(ready?0:1)\" || npm ci --prefix ../shared --ignore-scripts --no-audit --no-fund",
+    "ensure:shared": "node -e \"const fs=require('node:fs');const file='../shared/node_modules/zod/package.json';const ready=fs.existsSync('../shared/node_modules/typescript/bin/tsc')&&fs.existsSync(file)&&JSON.parse(fs.readFileSync(file,'utf8')).version.startsWith('4.');process.exit(ready?0:1)\" || npm ci --prefix ../shared --ignore-scripts --no-audit --no-fund",
     "build:shared": "npm run ensure:shared && npm --prefix ../shared run build",
     "verify:assets": "node scripts/verify-bundled-assets.cjs",
     "verify:e2e-release-boundary": "node scripts/verify-e2e-release-boundary.cjs",
+    "verify:release-config": "node scripts/verify-release-config.cjs",
     "prepare": "npm run build:shared",
     "postprepare": "npm run verify:assets",
+    "postinstall": "patch-package --error-on-fail",
     "prestart": "npm run build:shared",
     "preandroid": "npm run build:shared",
     "preios": "npm run build:shared",
@@ -22,7 +33,7 @@
     "pretest:contract": "npm run build:shared",
     "preprebuild": "npm run build:shared",
     "preexport": "npm run build:shared && npm run verify:assets",
-    "eas-build-pre-install": "node scripts/verify-bundled-assets.cjs",
+    "eas-build-pre-install": "npm run verify:release-config && node scripts/verify-bundled-assets.cjs",
     "start": "expo start --dev-client",
     "android": "expo run:android",
     "ios": "expo run:ios",
@@ -34,43 +45,55 @@
     "test:unit": "node --test tests/unit/*.test.cjs",
     "test:component": "jest --runInBand tests/components",
     "test:kernel": "jest --runInBand tests/kernel",
-    "test:contract": "node --test tests/contracts/*.test.cjs"
+    "test:contract": "node --test tests/contracts/*.test.cjs",
+    "preview:design": "vite --config design-preview/vite.config.mjs",
+    "build:design-preview": "vite build --config design-preview/vite.config.mjs"
   },
   "dependencies": {
+    "@expo/vector-icons": "^15.0.2",
     "@hookform/resolvers": "^5.2.2",
     "@neryth/shared": "file:../shared",
     "@noble/ed25519": "2.3.0",
     "@noble/hashes": "1.8.0",
     "@react-native-community/netinfo": "12.0.1",
     "@tanstack/react-query": "^5.90.20",
-    "expo": "~57.0.14",
-    "expo-build-properties": "~57.0.12",
-    "expo-camera": "~57.0.3",
-    "expo-constants": "~57.0.9",
-    "expo-crypto": "~57.0.1",
-    "expo-dev-client": "~57.0.13",
-    "expo-file-system": "~57.0.2",
-    "expo-image-manipulator": "~57.0.11",
-    "expo-linking": "~57.0.6",
-    "expo-localization": "~57.0.1",
-    "expo-notifications": "~57.0.12",
-    "expo-router": "~57.0.14",
-    "expo-secure-store": "~57.0.1",
-    "expo-splash-screen": "~57.0.7",
-    "expo-sqlite": "~57.0.1",
+    "expo": "~57.0.31",
+    "expo-build-properties": "~57.0.22",
+    "expo-camera": "~57.0.6",
+    "expo-constants": "~57.0.22",
+    "expo-crypto": "~57.0.4",
+    "expo-dev-client": "~57.0.20",
+    "expo-document-picker": "~57.0.3",
+    "expo-file-system": "~57.0.7",
+    "expo-font": "~57.0.4",
+    "expo-image-manipulator": "~57.0.21",
+    "expo-linking": "~57.0.13",
+    "expo-local-authentication": "~57.0.3",
+    "expo-localization": "~57.0.2",
+    "expo-notifications": "~57.0.24",
+    "expo-router": "~57.0.29",
+    "expo-screen-capture": "~57.0.4",
+    "expo-secure-store": "~57.0.4",
+    "expo-splash-screen": "~57.0.10",
+    "expo-sqlite": "~57.0.4",
     "expo-status-bar": "~57.0.1",
-    "expo-system-ui": "~57.0.2",
+    "expo-system-ui": "~57.0.4",
     "i18next": "^26.0.0",
-    "image-size": "file:vendor/image-size",
+    "image-size": "2.0.3",
+    "neryth-session-fence": "file:modules/neryth-session-fence",
     "react": "19.2.3",
     "react-dom": "19.2.3",
     "react-hook-form": "^7.62.0",
     "react-i18next": "^17.0.0",
-    "react-native": "0.86.2",
+    "react-native": "0.86.3",
+    "react-native-reanimated": "4.5.1",
     "react-native-safe-area-context": "~5.7.0",
     "react-native-screens": "4.26.2",
+    "react-native-svg": "15.15.4",
+    "react-native-view-shot": "5.1.0",
+    "react-native-worklets": "0.10.1",
     "socket.io-client": "^4.8.3",
-    "zod": "^4.1.5",
+    "zod": "^4.6.7",
     "zustand": "^5.0.8"
   },
   "devDependencies": {
@@ -78,16 +101,31 @@
     "@types/jest": "29.5.14",
     "@types/node": "^24.3.0",
     "@types/react": "~19.2.2",
+    "@vitejs/plugin-react": "^4.7.0",
     "eslint": "^9.34.0",
-    "eslint-config-expo": "~57.0.1",
-    "jest-expo": "~57.0.4",
+    "eslint-config-expo": "~57.0.2",
+    "jest-expo": "~57.0.6",
+    "patch-package": "8.0.1",
     "pngjs": "^7.0.0",
+    "react-native-web": "^0.21.2",
     "react-test-renderer": "^19.2.3",
-    "typescript": "~6.0.3"
+    "typescript": "~6.0.3",
+    "vite": "^7.3.7"
   },
   "overrides": {
     "image-size": "$image-size",
-    "uuid": "11.1.1"
+    "js-yaml@^3.0.0": "3.15.2",
+    "js-yaml@^4.0.0": "4.3.2",
+    "uuid": "11.1.1",
+    "query-string": {
+      "decode-uri-component": "0.5.1"
+    },
+    "shell-quote": "1.11.0",
+    "source-map-js": "1.2.2",
+    "node-forge": "1.4.3",
+    "@expo/cli": {
+      "zod": "$zod"
+    }
   },
   "engines": {
     "node": ">=22.13.0"

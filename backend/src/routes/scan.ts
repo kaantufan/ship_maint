@@ -4,36 +4,37 @@ import logger from '../config/logger';
 
 const router = Router();
 
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SCAN_ENTITY_TYPES = new Set(['facility', 'system', 'part']);
+
+function invalidQrCode(res: Response): void {
+    res.status(400).json({ success: false, error: { code: 'INVALID_QR_CODE', message: 'Invalid QR code' } });
+}
+
 /**
  * GET /scan/:entityType/:entityId
- * 
- * Scan redirect handler — when a user scans a QR code, they hit this URL.
- * It redirects to the appropriate frontend entity detail page.
- * Auth is handled client-side (if not logged in, the frontend will redirect to login).
+ *
+ * Legacy scan redirect handler for QR codes that point at /api/scan/...
+ * (current labels encode the SPA path /scan/{entityType}/{entityId} directly,
+ * see qrCodeService.buildScanUrl).
+ *
+ * Every entity type is redirected to the SPA scan resolver
+ * (frontend pages/ScanRedirect.tsx + lib/scanResolver.ts). That page runs
+ * authenticated and tenant-scoped, and looks up the parent facility of a
+ * system or part before navigating to /facilities/{facilityId}. This public
+ * endpoint deliberately does not query the database, so it cannot be used to
+ * probe whether an entity id exists or which facility it belongs to.
  */
 router.get('/:entityType/:entityId', (req: Request, res: Response) => {
     const { entityType, entityId } = req.params;
 
     // run-2 #22 — entityId is reflected into the redirect URL; require a UUID so it
     // cannot inject extra path segments or query parameters into the redirect.
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(entityId)) {
-        return res.status(400).send('Invalid QR code');
+    if (!UUID_PATTERN.test(entityId) || !SCAN_ENTITY_TYPES.has(entityType)) {
+        return invalidQrCode(res);
     }
 
-    const routeMap: Record<string, string> = {
-        facility: `/facilities/${entityId}`,
-        system: `/facilities/${entityId}`, // systems are viewed via facility detail
-        part: `/facilities/${entityId}`,   // parts are viewed via facility detail  
-    };
-
-    const targetPath = routeMap[entityType];
-    if (!targetPath) {
-        return res.status(400).send('Invalid QR code');
-    }
-
-    // Redirect to frontend with scan context
-    const frontendUrl = config.appUrl;
-    const redirectUrl = `${frontendUrl}${targetPath}?scan=${entityType}&scanId=${entityId}`;
+    const redirectUrl = `${config.appUrl}/scan/${entityType}/${entityId}`;
 
     logger.info('QR scan redirect', { entityType, entityId, redirectUrl });
 

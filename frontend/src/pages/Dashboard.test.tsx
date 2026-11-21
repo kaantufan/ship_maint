@@ -10,6 +10,7 @@ const queryState = vi.hoisted(() => ({
     upcoming: undefined as any,
     overdue: undefined as any,
     activity: undefined as any,
+    'overdue-work-orders': undefined as any,
     recentActions: undefined as any,
     procurement: undefined as any,
     procurementKeys: [] as unknown[][],
@@ -40,7 +41,7 @@ vi.mock('@tanstack/react-query', async (importOriginal) => {
 });
 vi.mock('../services/api', () => ({
     dashboardAPI: {
-        getStats: vi.fn(), getUpcoming: vi.fn(), getOverdue: vi.fn(), getActivity: vi.fn(), getRecentActions: vi.fn(),
+        getStats: vi.fn(), getUpcoming: vi.fn(), getOverdue: vi.fn(), getOverdueWorkOrders: vi.fn(), getActivity: vi.fn(), getRecentActions: vi.fn(),
     },
 }));
 vi.mock('react-i18next', () => ({
@@ -73,15 +74,19 @@ vi.mock('../components/DashboardCalendar', () => ({ default: () => <div data-tes
 vi.mock('../components/LastActions', () => ({ default: () => <div data-testid="last-actions" /> }));
 vi.mock('../components/dashboard/PredictiveWidgets', () => ({ default: () => <div data-testid="predictive-widgets" /> }));
 vi.mock('../components/dashboard/DashboardToday', () => ({
-    default: ({ overdue, actionItems, upcoming, showActionQueue }: {
+    default: ({ overdue, overdueWorkOrders, overdueWorkOrderTotal, actionItems, upcoming, showActionQueue }: {
         overdue: Array<{ id: string }>;
-        actionItems: Array<{ id: string }>;
+        overdueWorkOrders: Array<{ id: string }>;
+        overdueWorkOrderTotal?: number;
+        actionItems: Array<{ id: string; description: string }>;
         upcoming: Array<{ id: string }>;
         showActionQueue: boolean;
     }) => (
         <section data-testid="dashboard-today" data-action-queue={String(showActionQueue)}>
             <output data-testid="today-overdue">{overdue.map((item) => item.id).join(',')}</output>
+            <output data-testid="today-overdue-wos">{overdueWorkOrders.map((item) => item.id).join(',')}|{String(overdueWorkOrderTotal)}</output>
             <output data-testid="today-actions">{actionItems.map((item) => item.id).join(',')}</output>
+            <output data-testid="today-action-text">{actionItems.map((item) => item.description).join('|')}</output>
             <output data-testid="today-upcoming">{upcoming.map((item) => item.id).join(',')}</output>
         </section>
     ),
@@ -286,5 +291,46 @@ describe('Dashboard exception-first IA and role gates', () => {
             'user-MANAGER',
             'epoch-a',
         ]);
+    });
+
+    it('passes overdue work orders and their total to Critical Attention', () => {
+        queryState.stats = { data: { ...queryState.stats.data, overdueWorkOrders: 4 } };
+        queryState['overdue-work-orders'] = { data: [{ id: 'wo-1' }, { id: 'wo-2' }] };
+        renderPage(makeUser('MANAGER'));
+
+        expect(screen.getByTestId('today-overdue-wos')).toHaveTextContent('wo-1,wo-2|4');
+    });
+
+    it('composes the action-center sentence from API fields so it follows the UI language', () => {
+        queryState.activity = { data: [
+            { id: 'a1', status: 'REJECTED', partName: 'Pump', performedByName: 'Ada', description: 'Ada - Pump maintenance' },
+            { id: 'a2', status: 'REJECTED', partName: 'Fan', performedByName: null, description: 'Fan maintenance' },
+            { id: 'a3', status: 'REJECTED', description: 'Legacy server sentence' },
+        ] };
+        renderPage(makeUser('TECHNICIAN'));
+
+        // t() is an identity mock here, so the keys prove which template each row used.
+        expect(screen.getByTestId('today-action-text')).toHaveTextContent(
+            'dashboard.activityByPerson|dashboard.activityMaintenance|Legacy server sentence',
+        );
+    });
+
+    it('hides the setup shortcuts once an admin already has a facility and equipment', () => {
+        renderPage(makeUser('ADMIN'));
+        expect(screen.queryByTestId('quick-actions')).not.toBeInTheDocument();
+    });
+
+    it('keeps the setup shortcuts for an admin of an empty tenant and for non-admins', () => {
+        queryState.stats = { data: { facilities: 0, parts: 0 } };
+        renderPage(makeUser('ADMIN'));
+        expect(screen.getByTestId('quick-actions')).toBeInTheDocument();
+    });
+
+    it('does not render the pending-approvals card when nothing is waiting', () => {
+        capabilitySnapshot.canApprove = true;
+        queryState.procurement = { data: { count: 0 } };
+        renderPage(makeUser('MANAGER'));
+
+        expect(screen.queryByText('dashboard.procurementApprovalHint')).not.toBeInTheDocument();
     });
 });

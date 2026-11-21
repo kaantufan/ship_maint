@@ -25,6 +25,7 @@ describe('expired-session download preflight', () => {
     let restoreSessionRefreshAdapter: () => void = () => undefined;
 
     afterEach(() => {
+        document.cookie = 'csrf-token=; Max-Age=0; path=/';
         api.defaults.adapter = originalAdapter;
         restoreSessionRefreshAdapter();
         restoreSessionRefreshAdapter = () => undefined;
@@ -33,10 +34,16 @@ describe('expired-session download preflight', () => {
     });
 
     it('refreshes a 401 through the shared interceptor before navigating the popup', async () => {
+        document.cookie = 'csrf-token=; Max-Age=0; path=/';
         const requests: string[] = [];
         let meAttempts = 0;
         const adapter: AxiosAdapter = async (config) => {
             requests.push(config.url || '');
+
+            if (config.url === '/csrf-token') {
+                document.cookie = 'csrf-token=download-refresh-csrf; path=/';
+                return response(config, 200, { success: true });
+            }
 
             if (config.url === '/auth/me' && meAttempts++ === 0) {
                 const unauthorized = response(config, 401, {
@@ -57,7 +64,6 @@ describe('expired-session download preflight', () => {
                     success: true,
                     data: {
                         accessToken: 'fresh-access-token',
-                        refreshToken: 'fresh-refresh-token',
                     },
                 });
             }
@@ -98,7 +104,7 @@ describe('expired-session download preflight', () => {
 
         await documentsAPI.openDownload('doc-1');
 
-        expect(requests).toEqual(['/auth/me', '/auth/refresh', '/auth/me', '/auth/me']);
+        expect(requests).toEqual(['/auth/me', '/csrf-token', '/auth/refresh', '/auth/me', '/auth/me']);
         expect(useAuthStore.getState().token).toBe('fresh-access-token');
         expect(popup.location.replace).toHaveBeenCalledWith('/api/documents/doc-1/download');
         expect(popup.close).not.toHaveBeenCalled();

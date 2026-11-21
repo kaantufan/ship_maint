@@ -21,12 +21,13 @@ the app, stores, devices or production capacity have been commissioned.
   tracked/unignored-file secret indicators, lock-bound SBOM semantics,
   artifact attestation semantics and committed load-contract identity.
 - Exact safe dependency overrides are applied. `NERYTH-MOB-DEP-001` is
-  remediated without an audit exception by a provenance-bound vendored
-  `image-size@2.0.3-neryth.0` fork; Node 22.13 `npm audit` is fully clean.
+  remediated without an audit exception by official registry `image-size@2.0.3`
+  (SHA-512 SRI bound in the lock and security policy); the prior vendor copy is
+  retained as an unused historical archive. Node 22.13 `npm audit` is fully clean.
   React Router's web-only migration history remains outside this mobile graph.
 - Expo Doctor 1.20.1 passes all 20 checks on Node 22.13. Metro preserves Expo's
   default extension contract while disabling the affected formats as defense
-  in depth. The fork rejects zero-progress ICNS/HEIF/JXL metadata and project
+  in depth. The official parser rejects malformed ICNS/HEIF/JXL metadata and project
   assets remain independently manifest- and magic-bound.
 
 ## What this packet does not prove

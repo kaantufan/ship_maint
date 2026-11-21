@@ -1,8 +1,10 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { query, param, body, validationResult } from 'express-validator';
 import rateLimit from 'express-rate-limit';
+import { createRateLimitStore } from '../middleware/redisRateLimitStore';
 import { prisma } from '../config/database';
 import logger from '../config/logger';
+import { requireAuditedAdminStepUp } from '../middleware/adminAuthorization';
 import os from 'os';
 
 const router = Router();
@@ -13,6 +15,7 @@ const router = Router();
 const godRateLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
     max: process.env.NODE_ENV === 'production' ? 30 : 300,
+    store: createRateLimitStore('god-dashboard'),
     message: { success: false, error: 'Too many god dashboard requests, slow down' },
     standardHeaders: true,
     legacyHeaders: false,
@@ -33,6 +36,65 @@ const requirePlatformAdmin = (req: Request, res: Response, next: NextFunction): 
     next();
 };
 router.use(requirePlatformAdmin);
+
+// Same invariant as adminTenantUserService: a tenant keeps one active approved ADMIN.
+// shortcut: counted outside a row lock, so two concurrent demotions can race; move to adminTenantUserService if god edits grow.
+async function wouldRemoveLastActiveAdmin(user: { companyId: string; role: string; status: string; isActive: boolean }, change: { role?: string; isActive?: boolean }): Promise<boolean> {
+    // Only an approved active ADMIN is part of the counted set.
+    if (user.role !== 'ADMIN' || user.status !== 'APPROVED' || !user.isActive) return false;
+    if (change.isActive !== false && (change.role === undefined || change.role === 'ADMIN')) return false;
+    const activeAdmins = await prisma.user.count({
+        where: { companyId: user.companyId, role: 'ADMIN', status: 'APPROVED', isActive: true, deletedAt: null },
+    });
+    return activeAdmins <= 1;
+}
+
+const lastAdminBody = { success: false, error: { code: 'LAST_ACTIVE_ADMIN_REQUIRED', message: 'A tenant must keep at least one active administrator.' } };
+
+// ============================================
+// GOD AUDIT TRAIL
+// ============================================
+//
+// Read-only god views: the audit row is written (awaited) BEFORE the response
+// is sent. A failed write is logged at error level with the action and admin
+// id so the gap is visible in monitoring, and the read still succeeds — read
+// semantics are unchanged and an audit-store outage does not lock platform
+// operators out of incident tooling.
+//
+// Mutations (UPDATE_USER, DEACTIVATE_USER) do not use this helper: their
+// audit row is written in the SAME database transaction as the change, so a
+// privileged change can never commit without its audit record (the request
+// fails with 500 and nothing is changed).
+type GodAuditEntry = {
+    action: string;
+    description: string;
+    targetCompanyId?: string | null;
+};
+
+function godAuditData(req: Request, entry: GodAuditEntry) {
+    return {
+        adminUserId: req.adminUser!.id,
+        action: entry.action,
+        description: entry.description,
+        ...(entry.targetCompanyId ? { targetCompanyId: entry.targetCompanyId } : {}),
+        ipAddress: req.ip || 'unknown',
+    };
+}
+
+async function recordGodViewAudit(req: Request, entry: GodAuditEntry): Promise<boolean> {
+    try {
+        await prisma.godAuditLog.create({ data: godAuditData(req, entry) });
+        return true;
+    } catch (error) {
+        logger.error('God audit log write failed', {
+            action: entry.action,
+            adminUserId: req.adminUser?.id,
+            targetCompanyId: entry.targetCompanyId ?? undefined,
+            error: error instanceof Error ? error.message : String(error),
+        });
+        return false;
+    }
+}
 
 // ============================================
 // GOD DASHBOARD — Platform-level monitoring
@@ -101,16 +163,10 @@ router.get('/dashboard', async (req: Request, res: Response) => {
             : [];
         const companyMap = new Map(companies.map(c => [c.id, c]));
 
-        // Audit: log god dashboard access (non-blocking)
-        setImmediate(() => {
-            prisma.godAuditLog.create({
-                data: {
-                    adminUserId: req.adminUser!.id,
-                    action: 'VIEW_DASHBOARD',
-                    description: `Accessed god dashboard`,
-                    ipAddress: req.ip || 'unknown'
-                }
-            }).catch((err) => logger.error('God audit log write failed', { error: err?.message }));
+        // Audit: god dashboard access (awaited before responding)
+        await recordGodViewAudit(req, {
+            action: 'VIEW_DASHBOARD',
+            description: `Accessed god dashboard`,
         });
 
         res.json({
@@ -184,16 +240,10 @@ router.get('/errors',
                 prisma.errorTrackingLog.count({ where })
             ]);
 
-            // Audit: log error log access
-            setImmediate(() => {
-                prisma.godAuditLog.create({
-                    data: {
-                        adminUserId: req.adminUser!.id,
-                        action: 'VIEW_ERRORS',
-                        description: `Queried error logs (page ${page}, filters: ${JSON.stringify({ companyId: req.query.companyId, type: req.query.type, severity: req.query.severity })})`,
-                        ipAddress: req.ip || 'unknown'
-                    }
-                }).catch((err) => logger.error('God audit log write failed', { error: err?.message }));
+            // Audit: error log access (awaited before responding)
+            await recordGodViewAudit(req, {
+                action: 'VIEW_ERRORS',
+                description: `Queried error logs (page ${page}, filters: ${JSON.stringify({ companyId: req.query.companyId, type: req.query.type, severity: req.query.severity })})`,
             });
 
             res.json({
@@ -303,17 +353,11 @@ router.get('/company/:id/users', async (req: Request, res: Response) => {
             orderBy: { createdAt: 'asc' }
         });
 
-        // Audit: log user list access
-        setImmediate(() => {
-            prisma.godAuditLog.create({
-                data: {
-                    adminUserId: req.adminUser!.id,
-                    action: 'VIEW_COMPANY_USERS',
-                    targetCompanyId: companyId,
-                    description: `Viewed user list for company ${companyId}`,
-                    ipAddress: req.ip || 'unknown'
-                }
-            }).catch((err) => logger.error('God audit log write failed', { error: err?.message }));
+        // Audit: user list access (awaited before responding)
+        await recordGodViewAudit(req, {
+            action: 'VIEW_COMPANY_USERS',
+            targetCompanyId: companyId,
+            description: `Viewed user list for company ${companyId}`,
         });
 
         res.json({
@@ -354,16 +398,10 @@ router.get('/sessions', async (req: Request, res: Response) => {
             take: 200
         });
 
-        // Audit: log session list access
-        setImmediate(() => {
-            prisma.godAuditLog.create({
-                data: {
-                    adminUserId: req.adminUser!.id,
-                    action: 'VIEW_SESSIONS',
-                    description: `Viewed all active sessions (${activeSessions.length} returned)`,
-                    ipAddress: req.ip || 'unknown'
-                }
-            }).catch((err) => logger.error('God audit log write failed', { error: err?.message }));
+        // Audit: session list access (awaited before responding)
+        await recordGodViewAudit(req, {
+            action: 'VIEW_SESSIONS',
+            description: `Viewed all active sessions (${activeSessions.length} returned)`,
         });
 
         res.json({ success: true, data: activeSessions });
@@ -376,6 +414,7 @@ router.get('/sessions', async (req: Request, res: Response) => {
 // POST /api/admin/god/users/:id/approve — Approve a PENDING user (god-level)
 router.post('/users/:id/approve',
     param('id').isUUID(),
+    requireAuditedAdminStepUp('GOD_USER_APPROVE'),
     async (req: Request, res: Response) => {
         try {
             const errors = validationResult(req);
@@ -563,16 +602,10 @@ router.get('/personnel',
                 createdAt: u.createdAt
             }));
 
-            // Audit
-            setImmediate(() => {
-                prisma.godAuditLog.create({
-                    data: {
-                        adminUserId: req.adminUser!.id,
-                        action: 'VIEW_PERSONNEL',
-                        description: `Viewed personnel list (page ${page})`,
-                        ipAddress: req.ip || 'unknown'
-                    }
-                }).catch((err) => logger.error('God audit log write failed', { error: err?.message }));
+            // Audit: personnel list access (awaited before responding)
+            await recordGodViewAudit(req, {
+                action: 'VIEW_PERSONNEL',
+                description: `Viewed personnel list (page ${page})`,
             });
 
             res.json({
@@ -760,8 +793,10 @@ router.get('/facilities',
 // PUT /api/admin/god/users/:id — God-level user update (name, role, isActive)
 router.put('/users/:id',
     param('id').isUUID(),
+    requireAuditedAdminStepUp('GOD_USER_UPDATE'),
     body('name').optional().isString().isLength({ min: 2, max: 100 }),
-    body('role').optional().isIn(['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'TECHNICIAN', 'VIEWER', 'REQUESTER']),
+    // Tenant SUPER_ADMIN is never assignable (tenantAccessService forbids it): such a row is hidden from and unmanageable by the tenant.
+    body('role').optional().isIn(['ADMIN', 'MANAGER', 'TECHNICIAN', 'VIEWER', 'REQUESTER']),
     body('isActive').optional().isBoolean(),
     async (req: Request, res: Response) => {
         try {
@@ -773,7 +808,7 @@ router.put('/users/:id',
 
             const user = await prisma.user.findUnique({
                 where: { id: req.params.id, deletedAt: null },
-                select: { id: true, name: true, email: true, role: true, isActive: true, companyId: true }
+                select: { id: true, name: true, email: true, role: true, status: true, isActive: true, companyId: true }
             });
 
             if (!user) {
@@ -790,29 +825,32 @@ router.put('/users/:id',
                 res.status(400).json({ success: false, error: 'No update fields provided' });
                 return;
             }
+            if (await wouldRemoveLastActiveAdmin(user, updateData)) {
+                res.status(409).json(lastAdminBody);
+                return;
+            }
 
-            const updated = await prisma.user.update({
-                where: { id: req.params.id },
-                data: updateData,
-                select: {
-                    id: true, name: true, email: true, role: true,
-                    status: true, isActive: true, companyId: true,
-                    company: { select: { id: true, name: true } },
-                    rank: { select: { id: true, name: true } }
-                }
-            });
-
-            // Audit
-            setImmediate(() => {
-                prisma.godAuditLog.create({
-                    data: {
-                        adminUserId: req.adminUser!.id,
-                        action: 'UPDATE_USER',
-                        description: `Updated user ${updated.name} (${updated.email}): ${JSON.stringify(updateData)}`,
-                        targetCompanyId: updated.companyId,
-                        ipAddress: req.ip || 'unknown'
+            // The audit row commits atomically with the change: if it cannot be
+            // written the update is rolled back and the request fails.
+            const updated = await prisma.$transaction(async (tx) => {
+                const changed = await tx.user.update({
+                    where: { id: req.params.id },
+                    data: updateData,
+                    select: {
+                        id: true, name: true, email: true, role: true,
+                        status: true, isActive: true, companyId: true,
+                        company: { select: { id: true, name: true } },
+                        rank: { select: { id: true, name: true } }
                     }
-                }).catch((err) => logger.error('God audit log write failed', { error: err?.message }));
+                });
+                await tx.godAuditLog.create({
+                    data: godAuditData(req, {
+                        action: 'UPDATE_USER',
+                        description: `Updated user ${changed.name} (${changed.email}): ${JSON.stringify(updateData)}`,
+                        targetCompanyId: changed.companyId,
+                    }),
+                });
+                return changed;
             });
 
             logger.info('God updated user', { userId: updated.id, adminId: req.adminUser!.id, changes: updateData });
@@ -840,6 +878,7 @@ router.put('/users/:id',
 // PUT /api/admin/god/users/:id/deactivate — Soft deactivate user
 router.put('/users/:id/deactivate',
     param('id').isUUID(),
+    requireAuditedAdminStepUp('GOD_USER_DEACTIVATE'),
     async (req: Request, res: Response) => {
         try {
             const errors = validationResult(req);
@@ -850,7 +889,7 @@ router.put('/users/:id/deactivate',
 
             const user = await prisma.user.findUnique({
                 where: { id: req.params.id, deletedAt: null },
-                select: { id: true, name: true, email: true, isActive: true, companyId: true }
+                select: { id: true, name: true, email: true, role: true, status: true, isActive: true, companyId: true }
             });
 
             if (!user) {
@@ -863,7 +902,13 @@ router.put('/users/:id/deactivate',
                 return;
             }
 
-            // Deactivate user and revoke all sessions
+            if (await wouldRemoveLastActiveAdmin(user, { isActive: false })) {
+                res.status(409).json(lastAdminBody);
+                return;
+            }
+
+            // Deactivate user, revoke all sessions and write the audit row in one
+            // transaction: an unaudited deactivation can never commit.
             const [updated] = await prisma.$transaction([
                 prisma.user.update({
                     where: { id: req.params.id },
@@ -873,21 +918,15 @@ router.put('/users/:id/deactivate',
                 prisma.refreshToken.updateMany({
                     where: { userId: req.params.id, revokedAt: null },
                     data: { revokedAt: new Date() }
-                })
-            ]);
-
-            // Audit
-            setImmediate(() => {
+                }),
                 prisma.godAuditLog.create({
-                    data: {
-                        adminUserId: req.adminUser!.id,
+                    data: godAuditData(req, {
                         action: 'DEACTIVATE_USER',
-                        description: `Deactivated user ${updated.name} (${updated.email})`,
-                        targetCompanyId: updated.companyId,
-                        ipAddress: req.ip || 'unknown'
-                    }
-                }).catch((err) => logger.error('God audit log write failed', { error: err?.message }));
-            });
+                        description: `Deactivated user ${user.name} (${user.email})`,
+                        targetCompanyId: user.companyId,
+                    }),
+                }),
+            ]);
 
             logger.info('God deactivated user', { userId: updated.id, adminId: req.adminUser!.id });
             res.json({ success: true, data: updated });

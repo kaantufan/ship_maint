@@ -120,7 +120,25 @@ describe('Facilities create deep-link and RBAC contract', () => {
 
         renderPage(makeUser('ADMIN'));
 
-        expect(await screen.findByRole('heading', { level: 2, name: 'Audit Agriculture' })).toBeVisible();
+        const heading = await screen.findByRole('heading', { level: 2, name: 'Audit Agriculture' });
+        await waitFor(() => expect(heading).toBeVisible());
         expect(screen.queryByRole('heading', { level: 3, name: 'Audit Agriculture' })).not.toBeInTheDocument();
+    });
+
+    it('totals the parts of every system on the facility card', async () => {
+        api.getAll.mockResolvedValue({
+            data: [{
+                id: 'facility-b',
+                name: 'Parts Facility',
+                sector: 'MARITIME',
+                categoryId: 'other',
+                systems: [{ id: 's1', name: 'A', _count: { parts: 3 } }, { id: 's2', name: 'B', _count: { parts: 4 } }],
+                _count: { systems: 2 },
+            }],
+        });
+
+        renderPage(makeUser('ADMIN'));
+
+        expect(await screen.findByText('7')).toBeInTheDocument();
     });
 });

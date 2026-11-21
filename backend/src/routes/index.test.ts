@@ -20,4 +20,23 @@ describe('v1 route composition', () => {
         expect(mounted.some((regexp: string) => regexp.includes('procurement-inbox'))).toBe(true);
         expect(mounted.some((regexp: string) => regexp.includes('procurement'))).toBe(true);
     });
+
+    it.each(['certificates', 'surveys', 'compliance'])('keeps REQUESTER below the %s VIEWER floor', (module) => {
+        type Layer = { regexp: RegExp; handle: ((req: unknown, res: unknown, next: () => void) => void) & { stack?: Layer[] } };
+        const v1Layer = (router as unknown as { stack: Layer[] }).stack.find((layer) => String(layer.regexp).includes('v1'))!;
+        const layers = v1Layer.handle.stack!.filter((layer) => String(layer.regexp).includes(`\\/${module}\\/`));
+        const roleGate = layers[1].handle;
+        const run = (role: string) => {
+            const res = { status: vi.fn(), json: vi.fn() };
+            res.status.mockReturnValue(res);
+            res.json.mockReturnValue(res);
+            const next = vi.fn();
+            roleGate({ user: { role } }, res, next);
+            return { res, next };
+        };
+        const requester = run('REQUESTER');
+        expect(requester.res.status).toHaveBeenCalledWith(403);
+        expect(requester.next).not.toHaveBeenCalled();
+        expect(run('VIEWER').next).toHaveBeenCalledOnce();
+    });
 });

@@ -57,4 +57,48 @@ describe('DashboardToday priority hierarchy', () => {
     expect(screen.getByText('Critical priority')).toBeInTheDocument();
     expect(screen.getByText('Next task')).toBeInTheDocument();
   });
+
+  it('badges show the full count even when only the top three rows are listed', () => {
+    const many = Array.from({ length: 5 }, (_, i) => ({ id: `o${i}`, name: `Overdue ${i}`, daysOverdue: i + 1 }));
+    render(
+      <MemoryRouter>
+        <DashboardToday overdue={many} actionItems={[]} upcoming={[]} showActionQueue={false} />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getAllByText(/^Overdue \d$/)).toHaveLength(3);
+    expect(screen.getByText('5')).toBeInTheDocument();
+  });
+
+  it('lists overdue work orders in Critical Attention, linked to the work order, and counts them in the badge', () => {
+    render(
+      <MemoryRouter>
+        <DashboardToday
+          overdue={[{ id: 'p1', name: 'Pump', daysOverdue: 2, criticality: 'LOW' }]}
+          overdueWorkOrders={[{ id: 'wo-9', workOrderNumber: 'WO-9', title: 'Fix hydraulic leak', facility: 'Dock', priority: 'HIGH', daysOverdue: 4 }]}
+          overdueWorkOrderTotal={4}
+          actionItems={[]}
+          upcoming={[]}
+          showActionQueue={false}
+        />
+      </MemoryRouter>,
+    );
+
+    const link = screen.getByRole('link', { name: /Fix hydraulic leak/ });
+    expect(link).toHaveAttribute('href', '/work-orders/wo-9');
+    expect(link).toHaveTextContent('WO-9 · Dock');
+    // 1 overdue part + 4 overdue work orders, even though only the top three rows are shown
+    expect(screen.getByText('5')).toBeInTheDocument();
+    expect(screen.queryByText('dashboard.allClear')).not.toBeInTheDocument();
+  });
+
+  it('links Action Center rows to the maintenance record', () => {
+    render(
+      <MemoryRouter>
+        <DashboardToday overdue={[]} actionItems={[{ id: 'rec 1', description: 'Pending approval', status: 'PENDING' }]} upcoming={[]} showActionQueue />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByRole('link', { name: /Pending approval/ })).toHaveAttribute('href', '/maintenance?record=rec%201');
+  });
 });

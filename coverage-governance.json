@@ -100,13 +100,57 @@
           }
         ]
       }
+    },
+    "god-dashboard": {
+      "root": "god-dashboard",
+      "sourceRoot": "god-dashboard/src",
+      "lcov": "god-dashboard/coverage/lcov.info",
+      "extensions": [".ts", ".tsx"],
+      "excludedSource": [
+        {
+          "regex": "^god-dashboard/src/(?:__tests__|test)/",
+          "reason": "Test support is not production source; anti-gaming checks still apply."
+        },
+        {
+          "regex": "\\.test\\.(?:ts|tsx)$",
+          "reason": "Tests are excluded from production coverage; anti-gaming checks still apply."
+        },
+        {
+          "regex": "\\.d\\.ts$",
+          "reason": "Type declarations contain no executable statements."
+        },
+        {
+          "regex": "^god-dashboard/src/main\\.tsx$",
+          "reason": "The browser entry point is exercised through build and E2E gates."
+        }
+      ],
+      "newSourceFilesMustAppearInLcov": true,
+      "ratchetMetrics": ["lines"],
+      "baseline": {
+        "lines": 24.55,
+        "functions": 20.17,
+        "branches": 18.64
+      },
+      "target": {
+        "lines": 80,
+        "functions": 80,
+        "branches": 80
+      },
+      "patch": {
+        "lines": 80,
+        "newFiles": 90,
+        "changedFiles": {
+          "minimumInstrumentedLines": 10,
+          "lines": 70
+        }
+      }
     }
   },
   "changePolicy": {
     "failOnUnclassifiedExecutablePaths": true,
     "executableExtensions": [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"],
     "antiGaming": {
-      "scanRoots": ["backend/src", "frontend/src", "tests"],
+      "scanRoots": ["backend/src", "frontend/src", "god-dashboard/src", "tests"],
       "extensions": [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"],
       "testFileRegex": "(?:^|/)(?:__tests__|test|tests)(?:/|$)|\\.(?:test|spec)\\.[cm]?[jt]sx?$"
     },

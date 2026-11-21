@@ -13,8 +13,16 @@ test.describe('Login & Authentication', () => {
         // local/CI runs must not lock out every subsequent authenticated test.
         await page.getByLabel(/email/i).fill(`invalid-e2e-${Date.now()}@example.invalid`);
         await page.getByLabel(/password|şifre/i).fill('WrongPassword');
+        const rejectedLogin = page.waitForResponse((response) => (
+            response.url().includes('/api/auth/login')
+            && response.request().method() === 'POST'
+        ));
         await page.getByRole('button', { name: /sign in|login|giriş/i }).click();
-        await expect(page.locator('text=/invalid|incorrect|hatalı/i')).toBeVisible({ timeout: 5_000 });
+        expect((await rejectedLogin).status()).toBe(401);
+        const error = page.getByRole('alert');
+        await expect(error).toBeVisible({ timeout: 5_000 });
+        await expect(error).toHaveText(/invalid|incorrect|hatalı/i);
+        await expect(page).toHaveURL(/\/login(?:\?|$)/);
     });
 
     test('protected route redirects to /login when logged out', async ({ page }) => {

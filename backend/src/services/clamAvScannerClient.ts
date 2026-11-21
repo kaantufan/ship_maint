@@ -37,6 +37,7 @@ function command(
         const finish = (error?: MalwareScanErrorCode, value?: string) => {
             if (settled) return;
             settled = true;
+            clearTimeout(connectTimer);
             socket.destroy();
             if (error) reject(new Error(error));
             else resolve(value || '');

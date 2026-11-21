@@ -21,7 +21,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/release_line-v7.6-blueviolet" alt="V7.6 release line" />
-  <img src="https://img.shields.io/badge/status-supported_pilot-success" alt="Supported customer pilot" />
+  <img src="https://img.shields.io/badge/status-pilot_hardening_in_progress-orange" alt="Pilot hardening in progress" />
   <img src="https://img.shields.io/badge/TypeScript-5.x-3178C6?logo=typescript&logoColor=white" alt="TypeScript" />
   <img src="https://img.shields.io/badge/Node-22.13+-339933?logo=node.js&logoColor=white" alt="Node 22.13 or newer" />
   <img src="https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black" alt="React 18" />
@@ -38,15 +38,15 @@
 
 **Live:** [app.neryth.com](https://app.neryth.com) — production web/PWA pilot.
 
-**Live executable SHA (verified 2026-08-19):** `f9d9f84973f433ae81057b396408dce113006d4b`.
+**Live executable SHA (re-verified 2026-08-20):** `f9d9f84973f433ae81057b396408dce113006d4b`.
 
-**Current documentation/release line:** `main`. The production application, deploy tooling and backup pull fix are deployed at the exact SHA above; later documentation-only main commits do not change the live runtime.
+**Current documentation/release line:** `main`. The public DataHost origin remains on the exact SHA above. The reliability, cookie-only web refresh credential with a memory-only access token, AI/RAG budget and mobile-pilot hardening changes are a separate candidate until they are committed, pass the exact-SHA release gates and are deployed.
 
-**Decision:** `SUPPORTED_CUSTOMER_PILOT_GO_WITH_OPERATING_ENVELOPE` for at most 3–5 closely supported web/PWA customers. This is not a general-availability, native-mobile, paid-email, legal-approval, or formal-class claim.
+**Decision:** `KEEP_CURRENT_ORIGIN_ONLINE__HOLD_NEW_CUSTOMER_ONBOARDING`. The public service is healthy, but the hardened candidate, real-provider AI quality receipt, signed backup/restore rehearsal and Hostinger malware-scanning parity are not all complete. This is not a general-availability, paid-email, legal-approval or formal-class claim.
 
-**Action-time release gate (2026-08-19 14:36 UTC):** production HEAD and the durable deployed marker match `f9d9f84…`; the public health endpoint returns 200, core containers are healthy, queues are empty, ClamAV is current, the latest exact-SHA predeploy backup is encrypted and verified on the owner Mac, and the monitor published a fresh PASS receipt. The bounded 3–5 customer web/PWA pilot is technically open inside the operating envelope; legal/privacy/DPA approval remains a per-customer prerequisite.
+**Live audit (2026-08-20):** production HEAD and the durable deployed marker match `f9d9f84…`; repeated public API and frontend probes returned HTTP 200 and the DataHost containers are healthy. Hostinger is not yet a safe cutover target: its database is behind the authoritative DataHost database, ClamAV is absent, and its backup/WAL/off-site state is stale. See the [current reliability audit](docs/reports/reliability-live-audit-2026-08-20.md) and [cutover authority report](docs/reports/database-authority-and-cutover-2026-08-20.md).
 
-**Provider boundary:** OpenAI chat and embeddings are enabled and live-smoke verified. SendGrid is deliberately disabled by owner no-payment policy; invitation and credential-recovery delivery remain owner-supported.
+**Provider boundary:** OpenAI remains enabled using the owner's existing prepaid balance, with no new credit purchase or auto-recharge authorized. The 2026-08-20 billing readback found auto-reload still enabled, so pilot release remains blocked until the owner-approved disable action is completed and re-read. The hardened candidate adds strict budget, timeout, exact-1536 embedding and signed quality gates plus a crash-safe Darwin/arm64 launcher that runs the evaluator in a dedicated `neryth-staging` Colima authority; its real-provider evaluation and root-owned authority installation remain action-time release gates. SendGrid remains disabled under the no-payment policy; Gmail SMTP is the pilot path and must be delivery-tested before onboarding.
 
 ---
 
@@ -124,7 +124,7 @@ Rate-limited per user: 5 req/min (anti-burst) + 100/day (anti-abuse).
 
 **AI** — LangChain (OpenAI provider, Anthropic + Ollama factories available), pgvector embeddings (text-embedding-3-small)
 
-**Infra** — Docker Compose, Caddy 2.10+, DataHost deployment, Cloudflare DNS + proxy
+**Infra** — Docker Compose, Caddy 2.10+, current DataHost origin, Hostinger cutover candidate, Cloudflare DNS + proxy
 
 ---
 
@@ -200,7 +200,7 @@ neryth/
 ├── god-dashboard/               # Platform admin SPA (admin.neryth.com)
 ├── landing_page/                # Public marketing site (neryth.com)
 ├── ad-landing/                  # Ad campaign landing pages
-├── mobile/                      # Expo React Native (early stage)
+├── mobile/                      # Expo React Native pilot client with offline/runtime security gates
 ├── zapier-integration/          # Zapier triggers + actions
 │
 ├── shared/types/                # Cross-tier TypeScript types
@@ -278,11 +278,18 @@ Breaking these is a **ship-blocker**. See `backend/src/middleware/tenantResolver
 
 | Path | Contents |
 |------|----------|
+| [Mobile security preflight handoff — 2026-09-29](docs/reports/2026-09-29-mobile-security-preflight-handoff.md) | Completed work, source-bound evidence, unresolved checks, and test-branch publication versus deployment boundary |
+| [Project progress / memory](.superpowers/sdd/progress.md) | Current handoff first; older checkpoints retained as historical evidence |
 | [`docs/specs/NERYTH_SOFTWARE_REQUIREMENTS_SPECIFICATION.md`](docs/specs/NERYTH_SOFTWARE_REQUIREMENTS_SPECIFICATION.md) | Current SRS, requirement IDs, pilot acceptance boundary and 8 rendered Mermaid requirement views |
-| [`docs/specs/NERYTH_SOFTWARE_DESIGN_DESCRIPTION.md`](docs/specs/NERYTH_SOFTWARE_DESIGN_DESCRIPTION.md) | Current SDD with 15 rendered Mermaid context, container, component, ER, sequence, state, trust, recovery and deploy views |
+| [`docs/specs/NERYTH_SOFTWARE_DESIGN_DESCRIPTION.md`](docs/specs/NERYTH_SOFTWARE_DESIGN_DESCRIPTION.md) | Current SDD with 18 rendered Mermaid context, container, component, ER, sequence, state, trust, recovery and deploy views |
+| [`docs/superpowers/plans/2026-08-20-neryth-reliability-hardening.md`](docs/superpowers/plans/2026-08-20-neryth-reliability-hardening.md) | Active reliability, AI/RAG, security, mobile and Hostinger cutover implementation plan |
+| [`docs/reports/reliability-live-audit-2026-08-20.md`](docs/reports/reliability-live-audit-2026-08-20.md) | Historical August 20 live audit; not a current provider/ownership verification |
+| [`docs/reports/database-authority-and-cutover-2026-08-20.md`](docs/reports/database-authority-and-cutover-2026-08-20.md) | Authoritative database decision, restore-only cutover and rollback boundary |
+| [`docs/reports/repository-hygiene-2026-08-20.md`](docs/reports/repository-hygiene-2026-08-20.md) | Branch/worktree cleanup receipt and preserved unique work |
+| [`docs/runbooks/zero-cost-customer-pilot.md`](docs/runbooks/zero-cost-customer-pilot.md) | No-new-payment pilot configuration and terminal release gates |
 | [`docs/program-management/README.md`](docs/program-management/README.md) | Canonical plan/report center and reading order |
-| [`docs/program-management/2026-08-19-current-state-summary.md`](docs/program-management/2026-08-19-current-state-summary.md) | Current production, verification and plan/report status |
-| [`docs/program-management/2026-08-19-remaining-work-plan.md`](docs/program-management/2026-08-19-remaining-work-plan.md) | Completed, waiting and deferred work with acceptance boundaries |
+| [`docs/program-management/2026-08-19-current-state-summary.md`](docs/program-management/2026-08-19-current-state-summary.md) | Previous pilot snapshot; superseded for release decisions by the 2026-08-20 audit above |
+| [`docs/program-management/2026-08-19-remaining-work-plan.md`](docs/program-management/2026-08-19-remaining-work-plan.md) | Previous completed/waiting/deferred snapshot; retain for history |
 | [`docs/program-management/release/2026-08-19-production-closure-packet.md`](docs/program-management/release/2026-08-19-production-closure-packet.md) | Pilot release evidence and exact-SHA closure |
 | [`docs/program-management/release/2026-08-19-customer-pilot-operating-envelope.md`](docs/program-management/release/2026-08-19-customer-pilot-operating-envelope.md) | Allowed 3–5 customer operating envelope and stop conditions |
 | [`docs/program-management/release/2026-08-20-open-gate-register.md`](docs/program-management/release/2026-08-20-open-gate-register.md) | Gates that remain action-time, intentionally open, GA-blocking or separate |
@@ -349,6 +356,22 @@ Production backups are encrypted and signed. The pilot operating boundary also r
 npm run backup:owner:pull                   # pull/verify the encrypted set on owner Mac
 ./scripts/restore-offsite.sh <receipt-path> # controlled restore path; rehearse before use
 ```
+
+Before enabling the scheduled owner-Mac pull, install it with the independently
+reviewed full signing fingerprint (never a fingerprint learned from the remote
+backup metadata):
+
+```bash
+bash scripts/install-owner-mac-recovery-toolchain.sh \
+  --expected-sha <full-40-hex-release-sha>
+bash scripts/install-owner-mac-backup-pull.sh \
+  --signer-fingerprint <full-40-or-64-hex-signing-fingerprint>
+```
+
+The first command downloads hash-pinned upstream sources, builds a
+dependency-closed recovery runtime, and commissions it atomically under the
+root-owned `/opt/neryth/owner-mac-recovery/toolchains/v1` authority. Run both
+commands from the same clean, reviewed release checkout.
 
 For the full production setup guide, see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 

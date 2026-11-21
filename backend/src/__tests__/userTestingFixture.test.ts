@@ -111,7 +111,13 @@ describe('nonce-bound release fixture source contract', () => {
         expect(source).toContain('status: UserStatus.APPROVED');
         expect(source).toContain('isActive: true');
         expect(source).toContain('expiresIn: \'30m\'');
+        expect(source.match(/securityVersion: user\.securityVersion/g)).toHaveLength(2);
         expect(source).toContain('releaseLoadFacilityId: facilities[index % facilities.length].id');
+        const releaseManifest = source.slice(
+            source.indexOf('writeOwnedIdentityManifest({'),
+            source.indexOf('async function cleanupChildren()'),
+        );
+        expect(releaseManifest).toContain('schemaVersion: 1');
         expect(source).not.toContain('refreshToken.create');
     });
 

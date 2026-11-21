@@ -6,9 +6,250 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 const test = require('node:test');
+const vm = require('node:vm');
 
 const root = path.resolve(__dirname, '..');
 const script = path.join(root, 'scripts/bootstrap-host.sh');
+
+function checkProxyContract(caddySource, composeSource) {
+  const checker = path.join(root, 'scripts/check-ops-security.cjs');
+  const messages = [];
+  const stopped = new Error('checker exited');
+  let status = 0;
+  const context = {
+    __dirname: path.dirname(checker),
+    require(name) {
+      if (name === 'path') return path;
+      if (name === 'fs') return {
+        readFileSync(file, encoding) {
+          if (file === path.join(root, 'Caddyfile')) return caddySource;
+          if (composeSource && file === path.join(root, 'docker-compose.prod.yml')) return composeSource;
+          return fs.readFileSync(file, encoding);
+        },
+      };
+      throw new Error(`Unexpected checker dependency: ${name}`);
+    },
+    console: { log: (message) => messages.push(message), error: (message) => messages.push(message) },
+    process: { exit(code) { status = code; throw stopped; } },
+  };
+  try {
+    vm.runInNewContext(fs.readFileSync(checker, 'utf8'), context, { filename: checker, timeout: 1000 });
+  } catch (error) {
+    if (error !== stopped) throw error;
+  }
+  return { status, messages: messages.join('\n') };
+}
+
+test('normalized backend proxy contract accepts all twelve proxies including the three mobile routes', () => {
+  const result = checkProxyContract(fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8'));
+  assert.equal(result.status, 0, result.messages);
+});
+
+test('real-time proxy contract rejects the unserved /socket.io engine path', () => {
+  const source = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8');
+  const changed = source.replace(/handle \/ws\/\* \{/g, 'handle /socket.io/* {');
+  assert.notEqual(changed, source);
+  const result = checkProxyContract(changed);
+  assert.notEqual(result.status, 0);
+  assert.match(result.messages, /must share the \/ws engine path/);
+  assert.match(result.messages, /exactly one \/ws\/\* backend proxy/);
+});
+
+test('normalized backend proxy contract rejects a retained client X-Forwarded-Host', () => {
+  const source = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8');
+  const changed = source.replace(/^[ \t]*header_up X-Forwarded-Host \{host\}\n/m, '');
+  assert.notEqual(changed, source);
+  const result = checkProxyContract(changed);
+  assert.notEqual(result.status, 0);
+  assert.match(result.messages, /X-Forwarded-Host/);
+});
+
+test('normalized backend proxy contract rejects a missing import hidden by a decoy comment', () => {
+  const source = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8');
+  const changed = source.replace('            import backend_proxy_headers', '            # missing normalized contract')
+    + '\n# import backend_proxy_headers\n';
+  assert.equal((changed.match(/import backend_proxy_headers/g) || []).length, 12);
+  const result = checkProxyContract(changed);
+  assert.notEqual(result.status, 0);
+  assert.match(result.messages, /Every API, upload, and socket proxy/);
+});
+
+test('normalized backend proxy contract rejects duplicate imports even when the total remains twelve', () => {
+  const source = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8');
+  const imports = [...source.matchAll(/^[ \t]*import backend_proxy_headers$/gm)];
+  assert.equal(imports.length, 12);
+  const changed = source.slice(0, imports[0].index)
+    + '            # missing normalized contract'
+    + source.slice(imports[0].index + imports[0][0].length, imports[1].index)
+    + `${imports[1][0]}\n${imports[1][0]}`
+    + source.slice(imports[1].index + imports[1][0].length);
+  const result = checkProxyContract(changed);
+  assert.notEqual(result.status, 0);
+  assert.match(result.messages, /Every API, upload, and socket proxy/);
+});
+
+test('normalized backend proxy contract rejects removal of all three private mobile routes', () => {
+  const source = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8');
+  const changed = source.replace(/^([ \t]*)handle \/mobile-private\/\* \{[\s\S]*?^\1\}/gm, '');
+  assert.equal((changed.match(/import backend_proxy_headers/g) || []).length, 9);
+  const result = checkProxyContract(changed);
+  assert.notEqual(result.status, 0);
+  assert.match(result.messages, /mobile-private|Every API, upload, and socket proxy/);
+});
+
+for (const [index, scope] of ['app', 'wildcard', 'custom-domain'].entries()) {
+  test(`normalized backend proxy contract rejects a renamed mobile route on the ${scope} scope`, () => {
+    const source = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8');
+    let seen = 0;
+    const changed = source.replace(/handle \/mobile-private\/\*/g, (match) => seen++ === index ? 'handle /uncommissioned-private/*' : match);
+    assert.equal(seen, 3);
+    assert.equal((changed.match(/import backend_proxy_headers/g) || []).length, 12);
+    const result = checkProxyContract(changed);
+    assert.notEqual(result.status, 0);
+    assert.match(result.messages, /mobile-private/);
+  });
+}
+
+test('SPA static-asset contract accepts immutable assets with real 404s on every SPA scope', () => {
+  const source = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8');
+  assert.equal((source.match(/^[ \t]*import spa_static_assets$/gm) || []).length, 3);
+  const result = checkProxyContract(source);
+  assert.equal(result.status, 0, result.messages);
+});
+
+for (const [index, scope] of ['app', 'wildcard', 'custom-domain'].entries()) {
+  test(`SPA static-asset contract rejects a missing asset import on the ${scope} scope`, () => {
+    const source = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8');
+    let seen = 0;
+    const changed = source.replace(/^([ \t]*)import spa_static_assets$/gm, (match, indent) => (
+      seen++ === index ? `${indent}# import spa_static_assets` : match
+    )) + '\n    import spa_static_assets\n';
+    assert.equal(seen, 3);
+    const result = checkProxyContract(changed);
+    assert.notEqual(result.status, 0);
+    assert.match(result.messages, new RegExp(`The ${scope} scope must import the SPA static-asset contract`));
+  });
+}
+
+test('/api/internal contract accepts a 404 block before every /api/* proxy', () => {
+  const source = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8');
+  assert.equal((source.match(/^[ \t]*import block_internal_api$/gm) || []).length, 3);
+  assert.match(source, /ask http:\/\/backend:3001\/api\/internal\/check-domain/);
+  assert.equal(checkProxyContract(source).status, 0);
+});
+
+for (const [index, scope] of ['app', 'wildcard', 'custom-domain'].entries()) {
+  test(`/api/internal contract rejects a missing 404 import on the ${scope} scope`, () => {
+    const source = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8');
+    let seen = 0;
+    const changed = source.replace(/^([ \t]*)import block_internal_api$/gm, (match, indent) => (
+      seen++ === index ? `${indent}# import block_internal_api` : match
+    )) + '\n    import block_internal_api\n';
+    assert.equal(seen, 3);
+    const result = checkProxyContract(changed);
+    assert.notEqual(result.status, 0);
+    assert.match(result.messages, new RegExp(`The ${scope} scope must import the /api/internal 404 block`));
+  });
+}
+
+test('/api/internal contract rejects a 404 block placed after the /api/* proxy', () => {
+  const source = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8');
+  const changed = source.replace(/^([ \t]*import block_internal_api\n)([ \t]*handle \/api\/\* \{[\s\S]*?^[ \t]{4}\}\n)/m, '$2$1');
+  assert.notEqual(changed, source);
+  const result = checkProxyContract(changed);
+  assert.notEqual(result.status, 0);
+  assert.match(result.messages, /The app scope must import the \/api\/internal 404 block/);
+});
+
+test('/api/internal contract rejects a snippet that no longer responds 404', () => {
+  const source = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8');
+  const changed = source.replace(/(handle @internal_api \{\s*)respond 404/, '$1respond 200');
+  assert.notEqual(changed, source);
+  const result = checkProxyContract(changed);
+  assert.notEqual(result.status, 0);
+  assert.match(result.messages, /answer \/api\/internal and \/api\/internal\/\* with 404/);
+});
+
+test('production compose pins 2G memory limits on backend and worker', () => {
+  const compose = fs.readFileSync(path.join(root, 'docker-compose.prod.yml'), 'utf8');
+  const changed = compose.replace(/(  worker:[\s\S]*?limits:\n\s+memory: )2G/, '$13G');
+  assert.notEqual(changed, compose);
+  const fakeCompose = checkProxyContract(fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8'), changed);
+  assert.notEqual(fakeCompose.status, 0);
+  assert.match(fakeCompose.messages, /Production worker must keep an explicit 2G memory limit/);
+});
+
+test('landing asset contract rejects an immutable header on missing landing assets', () => {
+  const source = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8');
+  const changed = source.replace(/(@landing_assets \{\s*path \/assets\/\*)\s*file\s*\}/, '$1\n    }');
+  assert.notEqual(changed, source);
+  const result = checkProxyContract(changed);
+  assert.notEqual(result.status, 0);
+  assert.match(result.messages, /Missing landing \/assets\/\* files must return an uncacheable 404/);
+});
+
+test('SPA static-asset contract rejects an SPA index.html fallback for missing assets', () => {
+  const source = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8');
+  const changed = source.replace(
+    /(handle @spa_asset_missing \{[\s\S]*?)respond 404/,
+    '$1try_files {path} /index.html\n        file_server',
+  );
+  assert.notEqual(changed, source);
+  const result = checkProxyContract(changed);
+  assert.notEqual(result.status, 0);
+  assert.match(result.messages, /Missing SPA \/assets\/\* files must return an uncacheable 404/);
+});
+
+test('SPA static-asset contract rejects an immutable cache header on the missing-asset 404', () => {
+  const source = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8');
+  const changed = source.replace(
+    /(handle @spa_asset_missing \{\n[ \t]*)header Cache-Control "no-store"/,
+    '$1header Cache-Control "public, max-age=31536000, immutable"',
+  );
+  assert.notEqual(changed, source);
+  const result = checkProxyContract(changed);
+  assert.notEqual(result.status, 0);
+  assert.match(result.messages, /Missing SPA \/assets\/\* files/);
+});
+
+test('SPA static-asset contract rejects serving existing assets without the immutable cache', () => {
+  const source = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8');
+  const changed = source.replace('header Cache-Control "public, max-age=31536000, immutable"\n        header CDN-Cache-Control', 'header CDN-Cache-Control');
+  assert.notEqual(changed, source);
+  const result = checkProxyContract(changed);
+  assert.notEqual(result.status, 0);
+  assert.match(result.messages, /one-year immutable cache/);
+});
+
+test('SPA static-asset contract rejects an existing-asset matcher that no longer requires the file', () => {
+  const source = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8');
+  const changed = source.replace(/(@spa_asset_file \{[\s\S]*?)\n[ \t]*file\n/, '$1\n');
+  assert.notEqual(changed, source);
+  const result = checkProxyContract(changed);
+  assert.notEqual(result.status, 0);
+  assert.match(result.messages, /one-year immutable cache/);
+});
+
+test('SPA static-asset contract rejects source maps falling through to the SPA fallback', () => {
+  const source = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8');
+  const changed = source.replace(/^[ \t]*@source_maps path \*\.map\n/m, '');
+  assert.notEqual(changed, source);
+  const result = checkProxyContract(changed);
+  assert.notEqual(result.status, 0);
+  assert.match(result.messages, /SPA source maps must always return an uncacheable 404/);
+});
+
+test('SPA static-asset contract rejects importing the SPA asset rules into the landing block', () => {
+  const source = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8');
+  const changed = source.replace(
+    /(\{\$APP_DOMAIN:localhost\} \{\n[ \t]*import cloudflare_origin_only\n)/,
+    '$1    import spa_static_assets\n',
+  );
+  assert.notEqual(changed, source);
+  const result = checkProxyContract(changed);
+  assert.notEqual(result.status, 0);
+  assert.match(result.messages, /Only the app, wildcard, and custom-domain SPA blocks/);
+});
 
 function inventory(overrides = {}) {
   return {

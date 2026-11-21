@@ -34,7 +34,9 @@ export type EmailTemplateId =
   | 'SCHEDULED_REPORT'
   | 'COUNTER_THRESHOLD'
   | 'SYSTEM_ALERT'
-  | 'PROCUREMENT_EVENT';
+  | 'PROCUREMENT_EVENT'
+  | 'EVALUATION_REVIEW_REQUEST'
+  | 'MOBILE_DELETION_REQUEST_NOTICE';
 
 export interface EmailTemplateResult {
   subject: string;
@@ -208,7 +210,7 @@ function renderEmailVerification(data: EmailTemplateData): EmailTemplateResult {
     subject,
     html: wrapHtml(subject, body),
     text: usesLink
-      ? `Hi ${userName}, verify your email address: ${verificationUrl}. This link expires in ${expiresIn}.`
+      ? `Hi ${userName}, verify your email address:\n${verificationUrl}\nThis link expires in ${expiresIn}.`
       : `Hi ${userName}, your verification code is: ${code}. It expires in ${expiresIn}.`,
   };
 }
@@ -805,6 +807,74 @@ function renderProcurementEvent(data: EmailTemplateData): EmailTemplateResult {
   };
 }
 
+function renderEvaluationReviewRequest(data: EmailTemplateData): EmailTemplateResult {
+  const companyName = safeText(data.companyName, 'Unknown company');
+  const safeCompanySubject = companyName.replace(/[\r\n]+/g, ' ').slice(0, 160);
+  const workspaceCode = safeText(data.workspaceCode, 'Unknown workspace');
+  const ownerName = safeText(data.ownerName, 'Unknown owner');
+  const ownerEmail = safeText(data.ownerEmail, 'Unknown email');
+  const verifiedAt = safeText(data.verifiedAt, 'Unknown time');
+  const adminReviewUrl = isSafeEmailUrl(data.adminReviewUrl) ? data.adminReviewUrl : undefined;
+  const subject = `30-day evaluation review: ${safeCompanySubject}`;
+  const body = `
+    ${heading('Verified evaluation request')}
+    ${paragraph('A verified 30-day evaluation request is waiting for platform-admin review.')}
+    ${paragraph(`Company: <strong>${escapeHtml(companyName)}</strong>`)}
+    ${paragraph(`Workspace: <strong>${escapeHtml(workspaceCode)}</strong>`)}
+    ${paragraph(`Owner: <strong>${escapeHtml(ownerName)}</strong> (${escapeHtml(ownerEmail)})`)}
+    ${paragraph(`Email verified at: <strong>${escapeHtml(verifiedAt)}</strong>`)}
+    ${adminReviewUrl ? actionButton(adminReviewUrl, 'Review request') : ''}
+    ${paragraph('The evaluation remains inactive until an authorized platform administrator approves it.')}
+  `;
+  return {
+    subject,
+    html: wrapHtml(subject, body),
+    text: [
+      'A verified 30-day evaluation request is waiting for platform-admin review.',
+      `Company: ${companyName}`,
+      `Workspace: ${workspaceCode}`,
+      `Owner: ${ownerName} (${ownerEmail})`,
+      `Email verified at: ${verifiedAt}`,
+      ...(adminReviewUrl ? [`Review: ${adminReviewUrl}`] : []),
+      'The evaluation remains inactive until an authorized platform administrator approves it.',
+    ].join('\n'),
+  };
+}
+
+// Operator-only; fields are internal ids and times, never contact or device data.
+function renderMobileDeletionRequestNotice(data: EmailTemplateData): EmailTemplateResult {
+  const companyName = safeText(data.companyName, 'Unknown company');
+  const companyId = safeText(data.companyId, 'Unknown id');
+  const deletionRequestId = safeText(data.deletionRequestId, 'Unknown id');
+  const userId = safeText(data.userId, 'Unknown id');
+  const userRole = safeText(data.userRole, 'Unknown role');
+  const requestedAt = safeText(data.requestedAt, 'Unknown time');
+  const dueAt = safeText(data.dueAt, 'Unknown time');
+  const dueDate = dueAt.slice(0, 10).replace(/[^0-9-]/g, '');
+  const subject = `[Neryth] Account deletion request — due ${dueDate}`;
+  const body = `
+    ${heading('Account deletion request')}
+    ${paragraph('A mobile user requested deletion of their account. Fulfil it within 30 days.')}
+    ${paragraph(`Workspace: <strong>${escapeHtml(companyName)}</strong> (${escapeHtml(companyId)})`)}
+    ${paragraph(`Request id: <strong>${escapeHtml(deletionRequestId)}</strong>`)}
+    ${paragraph(`User id: <strong>${escapeHtml(userId)}</strong> (role ${escapeHtml(userRole)})`)}
+    ${paragraph(`Requested at: <strong>${escapeHtml(requestedAt)}</strong>`)}
+    ${paragraph(`Due by: <strong>${escapeHtml(dueAt)}</strong>`)}
+  `;
+  return {
+    subject,
+    html: wrapHtml(subject, body),
+    text: [
+      'A mobile user requested deletion of their account. Fulfil it within 30 days.',
+      `Workspace: ${companyName} (${companyId})`,
+      `Request id: ${deletionRequestId}`,
+      `User id: ${userId} (role ${userRole})`,
+      `Requested at: ${requestedAt}`,
+      `Due by: ${dueAt}`,
+    ].join('\n'),
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Template registry
 // ---------------------------------------------------------------------------
@@ -841,6 +911,8 @@ const templateRenderers: Record<EmailTemplateId, (data: EmailTemplateData) => Em
   COUNTER_THRESHOLD: renderCounterThreshold,
   SYSTEM_ALERT: renderSystemAlert,
   PROCUREMENT_EVENT: renderProcurementEvent,
+  EVALUATION_REVIEW_REQUEST: renderEvaluationReviewRequest,
+  MOBILE_DELETION_REQUEST_NOTICE: renderMobileDeletionRequestNotice,
 };
 
 /**

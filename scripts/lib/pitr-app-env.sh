@@ -15,6 +15,7 @@ write_pitr_app_env() {
         'JWT_SECRET=pitr-drill-only-jwt-secret-000000000000000000000000' \
         'ADMIN_JWT_SECRET=pitr-drill-only-admin-jwt-secret-000000000000000000' \
         'ADMIN_SESSION_HMAC_SECRET=pitr-drill-only-admin-hmac-0000000000000000000' \
+        'SECRET_ENCRYPTION_KEY=pitr-drill-only-encryption-key-0000000000000000000' \
         'SIGNED_URL_SECRET=pitr-drill-only-signed-url-secret-00000000000000000' \
         'CUTOVER_WRITE_MODE=blocked' \
         'APP_DOMAIN=pitr.invalid' \
@@ -25,6 +26,7 @@ write_pitr_app_env() {
         'SMTP_USER=pitr-drill' \
         'SMTP_PASS=pitr-drill-only-smtp-secret-0000000000000000000000' \
         'EMAIL_FROM=pitr@example.invalid' \
+        'TENANT_ACCESS_INVITATION_TRANSPORT_PROFILE=default' \
         'TURNSTILE_SECRET_KEY=pitr-drill-only-turnstile-secret' \
         'TURNSTILE_EXPECTED_HOSTNAME=pitr.invalid' \
         'TURNSTILE_EXPECTED_ACTION=admin-login' \

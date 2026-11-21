@@ -7,6 +7,7 @@ import { MobileApiError } from './mobileAuthService';
 import {
     assertMobileAssetReadRole,
     assertMobileMutationRole,
+    assertMobileWorkReviewRole,
     assertMobileWorkReadRole,
     mobileRequestScope,
     mobileWorkOrderScope,
@@ -24,6 +25,13 @@ function mobileAuth(role: UserRole): MobileAuthContext {
         claims: {} as MobileAuthContext['claims'],
         accessToken: 'test-access-token',
         authzFingerprint: 'test-authz-version',
+        contractVersion: 2,
+        accountAccess: {
+            state: 'ACTIVE', mode: 'FULL',
+            dates: { trialStartedAt: null, trialEndsAt: null, readOnlyEndsAt: null },
+            support: { email: null, url: null }, checkoutEnabled: false,
+        },
+        accountAccessRevision: 'b'.repeat(64),
         device: { id: 'device-id', sessionId: 'session-id', userId: USER_ID, companyId: COMPANY_ID, platform: 'IOS' },
         user: { id: USER_ID, companyId: COMPANY_ID, email: 'crew@example.test', name: 'Crew', role, rank: null },
     };
@@ -106,5 +114,18 @@ describe('resolveMobileFieldFacility', () => {
         expect(mobileRequestScope(requester, FACILITY_ID, 'request')).toEqual({
             id: 'request', facilityId: FACILITY_ID, createdById: USER_ID, deletedAt: null,
         });
+    });
+
+    it.each([
+        [UserRole.MANAGER, true],
+        [UserRole.ADMIN, true],
+        [UserRole.SUPER_ADMIN, true],
+        [UserRole.TECHNICIAN, false],
+        [UserRole.VIEWER, false],
+        [UserRole.REQUESTER, false],
+    ])('enforces the exact live mobile work-review role for %s', (role, allowed) => {
+        const action = () => assertMobileWorkReviewRole(mobileAuth(role));
+        if (allowed) expect(action).not.toThrow();
+        else expect(action).toThrow(expect.objectContaining({ code: 'MOBILE_APPROVAL_FORBIDDEN' }));
     });
 });

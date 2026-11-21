@@ -25,7 +25,7 @@ import Modal from '../components/Modal';
 import SearchInput from '../components/SearchInput';
 import StockLevelBar from '../components/StockLevelBar';
 import { useTerminology } from '../hooks/useTerminology';
-import { facilitiesAPI, inventoryAPI, suppliersAPI } from '../services/api';
+import { dashboardAPI, facilitiesAPI, inventoryAPI, suppliersAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import {
     clearInventoryCommand,
@@ -44,6 +44,7 @@ import { useAuthStore } from '../store/authStore';
 import { useFacilityStore } from '../store/facilityStore';
 import { offlineMutationMessage } from '../db/offlinePolicy';
 import { parseQuantityDecimalString, parseStockDecimalString } from '../lib/decimalString';
+import { lowerCase } from '../lib/format';
 
 interface CatalogForm {
     name: string;
@@ -205,6 +206,14 @@ export default function Inventory() {
         enabled: canManageCatalog,
     });
     const suppliers = (suppliersQuery.data?.data ?? []) as SupplierOption[];
+
+    // The legacy-reconciliation entry only matters while quarantined items exist (dashboard stats, tenant-wide).
+    const quarantineStatsQuery = useQuery({
+        queryKey: queryKeys.dashboard.stats(undefined),
+        queryFn: () => dashboardAPI.getStats(),
+        enabled: canAssignLegacyFacility,
+    });
+    const hasQuarantinedItems = Number(quarantineStatsQuery.data?.data?.quarantinedInventoryItems ?? 0) > 0;
 
     const legacyQuery = useQuery({
         queryKey: queryKeys.inventory.legacy(),
@@ -760,18 +769,23 @@ export default function Inventory() {
         </div>
     );
 
+    const hasActiveFilters = Boolean(searchQuery.trim())
+        || showLowStock
+        || showShortageOnly
+        || facilityFilter !== (currentFacilityId ?? '');
+
     return (
         <div className="space-y-6">
             <header className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                 <div>
                     <div className="flex items-center gap-2">
                         <h1 className="page-title">{t('inventory.title')}</h1>
-                        <HintButton hint={t('inventory.hint', { part: terminology.part.toLowerCase(), lowStock: t('inventory.lowStock') })} />
+                        <HintButton hint={t('inventory.hint', { part: lowerCase(terminology.part), lowStock: t('inventory.lowStock') })} />
                     </div>
                     <p className="page-subtitle">{t('inventory.subtitle')}</p>
                 </div>
                 <div className="flex flex-wrap gap-2">
-                    {canAssignLegacyFacility && (
+                    {canAssignLegacyFacility && (hasQuarantinedItems || showLegacy) && (
                         <button type="button" className="btn-secondary min-h-11" onClick={() => setShowLegacy((value) => !value)}>
                             {t('inventory.legacyReconciliation')}
                         </button>
@@ -859,21 +873,34 @@ export default function Inventory() {
             ) : items.length === 0 ? (
                 <div className="card flex flex-col items-center py-16 text-center">
                     <Package size={32} className="mb-4 text-n-muted" />
-                    <p className="font-semibold text-n-text">{t('common.noItemsFound')}</p>
-                    <p className="mt-1 text-sm text-n-muted">{t('inventory.emptyForFilters')}</p>
+                    {hasActiveFilters ? (
+                        <>
+                            <p className="font-semibold text-n-text">{t('common.noItemsFound')}</p>
+                            <p className="mt-1 text-sm text-n-muted">{t('inventory.emptyForFilters')}</p>
+                        </>
+                    ) : (
+                        <>
+                            <p className="font-semibold text-n-text">{t('inventory.emptyNoItems')}</p>
+                            {canManageCatalog && (
+                                <button type="button" className="btn-primary mt-4 min-h-11" onClick={() => openCatalog()} disabled={!facilitiesReady}>
+                                    <Plus className="mr-2 h-5 w-5" />{t('common.newItem')}
+                                </button>
+                            )}
+                        </>
+                    )}
                 </div>
             ) : (
                 <>
                     <div data-testid="inventory-desktop" className="card hidden overflow-x-auto md:block">
                         <table className="w-full">
                             <thead><tr className="border-b border-n-border text-left text-xs uppercase text-n-muted">
-                                <th className="px-4 py-3">{t('inventory.item')}</th>
-                                <th className="px-4 py-3">{t('inventory.facility')}</th>
-                                <th className="px-4 py-3">{t('inventory.partNo')}</th>
-                                <th className="px-4 py-3 text-center">{t('inventory.stock')}</th>
-                                <th className="px-4 py-3 text-center">{t('inventory.min')}</th>
-                                <th className="px-4 py-3">{t('inventory.location')}</th>
-                                <th className="px-4 py-3"><span className="sr-only">{t('common.actions')}</span></th>
+                                <th scope="col" className="px-4 py-3">{t('inventory.item')}</th>
+                                <th scope="col" className="px-4 py-3">{t('inventory.facility')}</th>
+                                <th scope="col" className="px-4 py-3">{t('inventory.partNo')}</th>
+                                <th scope="col" className="px-4 py-3 text-center">{t('inventory.stock')}</th>
+                                <th scope="col" className="px-4 py-3 text-center">{t('inventory.min')}</th>
+                                <th scope="col" className="px-4 py-3">{t('inventory.location')}</th>
+                                <th scope="col" className="px-4 py-3"><span className="sr-only">{t('common.actions')}</span></th>
                             </tr></thead>
                             <tbody className="divide-y divide-n-border/50">
                                 {items.map((item) => (

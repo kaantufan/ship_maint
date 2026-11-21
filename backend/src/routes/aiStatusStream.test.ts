@@ -8,6 +8,7 @@ const {
   mockCheckChatHealth,
   mockAssertAiQuotaAvailable,
   mockAssertFacilityAccess,
+  mockGetAssignedFacilityIds,
   mockResolveWorkOrderCopilotFacility,
   mockGetTenantPrisma,
   mockConversationFindMany,
@@ -21,6 +22,7 @@ const {
   mockCheckChatHealth: vi.fn(),
   mockAssertAiQuotaAvailable: vi.fn(),
   mockAssertFacilityAccess: vi.fn(),
+  mockGetAssignedFacilityIds: vi.fn(),
   mockResolveWorkOrderCopilotFacility: vi.fn(),
   mockGetTenantPrisma: vi.fn(),
   mockConversationFindMany: vi.fn(),
@@ -35,7 +37,10 @@ vi.mock('../middleware', () => ({
 vi.mock('../middleware/requireRole', () => ({
   requireRole: () => (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
-vi.mock('../middleware/facilityAccess', () => ({ assertFacilityAccess: mockAssertFacilityAccess }));
+vi.mock('../middleware/facilityAccess', () => ({
+  assertFacilityAccess: mockAssertFacilityAccess,
+  getAssignedFacilityIds: mockGetAssignedFacilityIds,
+}));
 vi.mock('../services/ai/chatService', () => ({
   chat: mockChat,
   streamChat: mockStreamChat,
@@ -85,12 +90,12 @@ function routeHandler(method: 'delete' | 'get' | 'post', path: string) {
   return layer.route.stack[layer.route.stack.length - 1].handle;
 }
 
-function request(body: Record<string, unknown> = {}) {
+function request(body: Record<string, unknown> = {}, role = 'VIEWER') {
   return {
     user: {
       id: 'user-1',
       companyId: 'company-1',
-      role: 'VIEWER',
+      role,
       name: 'User',
       email: 'user@example.com',
     },
@@ -146,6 +151,7 @@ describe('AI status and streaming route hardening', () => {
     mockCheckChatHealth.mockReset();
     mockAssertAiQuotaAvailable.mockReset();
     mockAssertFacilityAccess.mockReset();
+    mockGetAssignedFacilityIds.mockReset();
     mockResolveWorkOrderCopilotFacility.mockReset();
     mockGetTenantPrisma.mockReset();
     mockConversationFindMany.mockReset();
@@ -160,6 +166,7 @@ describe('AI status and streaming route hardening', () => {
     });
     mockAssertAiQuotaAvailable.mockResolvedValue(null);
     mockAssertFacilityAccess.mockResolvedValue(true);
+    mockGetAssignedFacilityIds.mockResolvedValue(['facility-1']);
     mockResolveWorkOrderCopilotFacility.mockResolvedValue('facility-from-work-order');
     mockGetTenantPrisma.mockReturnValue({
       ragConversation: {
@@ -228,7 +235,7 @@ describe('AI status and streaming route hardening', () => {
     expect(JSON.stringify(mockLogger.error.mock.calls)).not.toContain('private upstream failure');
   });
 
-  it('lists only the authenticated user conversations in recency order', async () => {
+  it('lists only current assigned-facility or unscoped conversations for a non-admin', async () => {
     const conversations = [{ id: 'conversation-1' }];
     mockConversationFindMany.mockResolvedValue(conversations);
     const res = jsonResponse();
@@ -236,6 +243,33 @@ describe('AI status and streaming route hardening', () => {
     await routeHandler('get', '/conversations')(request(), res);
 
     expect(mockGetTenantPrisma).toHaveBeenCalledWith('company-1');
+    expect(mockGetAssignedFacilityIds).toHaveBeenCalledWith(expect.objectContaining({
+      id: 'user-1',
+      companyId: 'company-1',
+      role: 'VIEWER',
+    }));
+    expect(mockConversationFindMany).toHaveBeenCalledWith({
+      where: {
+        userId: 'user-1',
+        OR: [
+          { facilityId: null },
+          { facilityId: { in: ['facility-1'] } },
+        ],
+      },
+      orderBy: { updatedAt: 'desc' },
+      take: 20,
+    });
+    expect(res.body).toEqual({ success: true, data: conversations });
+  });
+
+  it.each(['ADMIN', 'SUPER_ADMIN'])('preserves tenant-wide conversation reads for %s', async (role) => {
+    const conversations = [{ id: 'conversation-1', facilityId: 'facility-2' }];
+    mockConversationFindMany.mockResolvedValue(conversations);
+    const res = jsonResponse();
+
+    await routeHandler('get', '/conversations')(request({}, role), res);
+
+    expect(mockGetAssignedFacilityIds).not.toHaveBeenCalled();
     expect(mockConversationFindMany).toHaveBeenCalledWith({
       where: { userId: 'user-1' },
       orderBy: { updatedAt: 'desc' },
@@ -267,6 +301,44 @@ describe('AI status and streaming route hardening', () => {
     });
   });
 
+  it('hides facility-bound conversation detail after a non-admin assignment is revoked', async () => {
+    mockConversationFindFirst.mockResolvedValue({
+      id: 'conversation-1',
+      facilityId: 'facility-revoked',
+      messages: [{ role: 'assistant', content: 'facility-sensitive answer' }],
+    });
+    mockAssertFacilityAccess.mockResolvedValue(false);
+    const req = request();
+    req.params = { id: 'conversation-1' };
+    const res = jsonResponse();
+
+    await routeHandler('get', '/conversations/:id')(req, res);
+
+    expect(mockAssertFacilityAccess).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'user-1', companyId: 'company-1', role: 'VIEWER' }),
+      'facility-revoked',
+    );
+    expect(res.statusCode).toBe(404);
+    expect(res.body).toEqual({
+      error: { code: 'NOT_FOUND', message: 'Conversation not found' },
+    });
+    expect(JSON.stringify(res.body)).not.toContain('facility-sensitive answer');
+  });
+
+  it('preserves tenant-wide facility conversation detail for admins', async () => {
+    const conversation = { id: 'conversation-1', facilityId: 'facility-2' };
+    mockConversationFindFirst.mockResolvedValue(conversation);
+    mockAssertFacilityAccess.mockResolvedValue(false);
+    const req = request({}, 'ADMIN');
+    req.params = { id: 'conversation-1' };
+    const res = jsonResponse();
+
+    await routeHandler('get', '/conversations/:id')(req, res);
+
+    expect(mockAssertFacilityAccess).not.toHaveBeenCalled();
+    expect(res.body).toEqual({ success: true, data: conversation });
+  });
+
   it('deletes only a conversation owned by the authenticated user', async () => {
     const req = request();
     req.params = { id: 'conversation-1' };
@@ -281,6 +353,65 @@ describe('AI status and streaming route hardening', () => {
     expect(mockConversationDelete).toHaveBeenCalledWith({
       where: { id: 'conversation-1' },
     });
+    expect(res.body).toEqual({ success: true });
+  });
+
+  it('refuses to delete a facility conversation after non-admin assignment revocation', async () => {
+    const req = request();
+    req.params = { id: 'conversation-1' };
+    mockConversationFindFirst.mockResolvedValue({
+      id: 'conversation-1',
+      facilityId: 'facility-revoked',
+    });
+    mockAssertFacilityAccess.mockResolvedValue(false);
+    const res = jsonResponse();
+
+    await routeHandler('delete', '/conversations/:id')(req, res);
+
+    expect(mockAssertFacilityAccess).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'user-1', companyId: 'company-1', role: 'VIEWER' }),
+      'facility-revoked',
+    );
+    expect(mockConversationDelete).not.toHaveBeenCalled();
+    expect(res.statusCode).toBe(404);
+    expect(res.body).toEqual({
+      error: { code: 'NOT_FOUND', message: 'Conversation not found' },
+    });
+  });
+
+  it('allows an assigned non-admin to delete their facility conversation', async () => {
+    const req = request();
+    req.params = { id: 'conversation-1' };
+    mockConversationFindFirst.mockResolvedValue({
+      id: 'conversation-1',
+      facilityId: 'facility-assigned',
+    });
+    mockAssertFacilityAccess.mockResolvedValue(true);
+    const res = jsonResponse();
+
+    await routeHandler('delete', '/conversations/:id')(req, res);
+
+    expect(mockAssertFacilityAccess).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'user-1', companyId: 'company-1', role: 'VIEWER' }),
+      'facility-assigned',
+    );
+    expect(mockConversationDelete).toHaveBeenCalledWith({ where: { id: 'conversation-1' } });
+    expect(res.body).toEqual({ success: true });
+  });
+
+  it.each(['ADMIN', 'SUPER_ADMIN'])('preserves tenant-admin deletion of owned facility conversations for %s', async (role) => {
+    const req = request({}, role);
+    req.params = { id: 'conversation-1' };
+    mockConversationFindFirst.mockResolvedValue({
+      id: 'conversation-1',
+      facilityId: 'facility-2',
+    });
+    const res = jsonResponse();
+
+    await routeHandler('delete', '/conversations/:id')(req, res);
+
+    expect(mockAssertFacilityAccess).not.toHaveBeenCalled();
+    expect(mockConversationDelete).toHaveBeenCalledWith({ where: { id: 'conversation-1' } });
     expect(res.body).toEqual({ success: true });
   });
 

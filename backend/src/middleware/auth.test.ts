@@ -2,9 +2,21 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import jwt from 'jsonwebtoken';
 import express, { type Response } from 'express';
 import { createMockReq, createMockRes, createMockNext, createMockUser } from '../__tests__/helpers';
+import type { MockResponse } from '../__tests__/helpers/mockExpress';
+
+function createMiddlewareResponse(): Response & MockResponse {
+    return Object.assign(Object.create(express.response), createMockRes());
+}
 
 // Use vi.hoisted so mock objects are available in vi.mock factories
-const { mockPrisma, mockPublish, mockOnRemote, capturedCallback } = vi.hoisted(() => {
+const {
+    mockPrisma,
+    mockPublish,
+    mockOnRemote,
+    mockRedisIsRevokedToken,
+    mockLogger,
+    capturedCallback,
+} = vi.hoisted(() => {
     // capturedCallback is set the first time onRemoteInvalidation is called (at
     // auth.ts module-load time) and survives vi.clearAllMocks() because it is a
     // plain variable, not a mock call record.
@@ -23,6 +35,13 @@ const { mockPrisma, mockPublish, mockOnRemote, capturedCallback } = vi.hoisted((
             partAssignment: { findUnique: vi.fn() },
         },
         mockPublish: vi.fn().mockResolvedValue(true),
+        mockRedisIsRevokedToken: vi.fn().mockResolvedValue(false),
+        mockLogger: {
+            info: vi.fn(),
+            warn: vi.fn(),
+            error: vi.fn(),
+            debug: vi.fn(),
+        },
         mockOnRemote: mockOnRemoteFn,
         capturedCallback: { get current() { return _captured; } },
     };
@@ -39,6 +58,8 @@ vi.mock('../config/database', () => ({
     prisma: mockPrisma,
 }));
 
+vi.mock('../config/logger', () => ({ default: mockLogger }));
+
 vi.mock('../config/tenantPrisma', () => ({
     getTenantPrisma: vi.fn(() => mockPrisma),
 }));
@@ -48,8 +69,16 @@ vi.mock('../services/cacheInvalidator', () => ({
     publishUserCacheInvalidation: mockPublish,
     onRemoteInvalidation: mockOnRemote,
     // authService now imports these for Redis-backed token revocation (#13).
-    redisIsRevokedToken: vi.fn().mockResolvedValue(false),
+    redisIsRevokedToken: mockRedisIsRevokedToken,
     redisSetRevokedToken: vi.fn().mockResolvedValue(undefined),
+    RevocationStoreUnavailableError: class RevocationStoreUnavailableError extends Error {
+        readonly code = 'REVOCATION_STORE_UNAVAILABLE';
+
+        constructor() {
+            super('Redis revocation store unavailable');
+            this.name = 'RevocationStoreUnavailableError';
+        }
+    },
 }));
 
 // Now import the module under test
@@ -63,6 +92,7 @@ import {
     _clearUserCacheForTesting,
     invalidateUserCache,
 } from './auth';
+import { RevocationStoreUnavailableError } from '../services/cacheInvalidator';
 import { buildUserAuthorizationVersion } from '../utils/userAuthorizationVersion';
 
 function expressResponse(response: ReturnType<typeof createMockRes>): Response {
@@ -131,7 +161,7 @@ describe('authenticate middleware', () => {
 
     it('returns 401 when no token provided', async () => {
         const req = createMockReq({ headers: {}, cookies: {} });
-        const res = createMockRes();
+        const res = createMiddlewareResponse();
         const { next } = createMockNext();
 
         await authenticate(req, res as never, next);
@@ -147,7 +177,7 @@ describe('authenticate middleware', () => {
             headers: { authorization: `Bearer ${token}` },
             cookies: {},
         });
-        const res = createMockRes();
+        const res = createMiddlewareResponse();
         const { next } = createMockNext();
 
         mockPrisma.user.findFirst.mockResolvedValue(current);
@@ -173,6 +203,60 @@ describe('authenticate middleware', () => {
         await authenticate(req, res as never, next);
 
         expect(next).toHaveBeenCalled();
+    });
+
+    it('fails closed with a canonical 503 when access-token revocation is unavailable', async () => {
+        const current = buildAuthDbUser();
+        const token = signUserToken(current);
+        mockRedisIsRevokedToken.mockRejectedValueOnce(new RevocationStoreUnavailableError());
+        const req = createMockReq({
+            headers: { authorization: `Bearer ${token}` },
+            cookies: {},
+            requestId: 'request-redis-outage',
+        });
+        const res = createMockRes();
+        const { next } = createMockNext();
+
+        await authenticate(req, res as never, next);
+
+        expect(res.statusCode).toBe(503);
+        expect(res.body).toEqual({
+            success: false,
+            error: {
+                code: 'AUTHORIZATION_UNAVAILABLE',
+                message: 'Authentication is temporarily unavailable',
+            },
+        });
+        expect(mockPrisma.user.findFirst).not.toHaveBeenCalled();
+        expect(next).not.toHaveBeenCalled();
+        expect(mockLogger.warn).toHaveBeenCalledWith(
+            'Authentication denied because access-token revocation is unavailable',
+            {
+                requestId: 'request-redis-outage',
+                code: 'REVOCATION_STORE_UNAVAILABLE',
+            },
+        );
+        expect(JSON.stringify(mockLogger.warn.mock.calls)).not.toContain(token);
+        expect(JSON.stringify(mockLogger.warn.mock.calls)).not.toContain(current.companyId);
+    });
+
+    it('rejects a known revoked access token before loading tenant data', async () => {
+        const current = buildAuthDbUser();
+        const token = signUserToken(current);
+        mockRedisIsRevokedToken.mockResolvedValueOnce(true);
+        const req = createMockReq({
+            headers: { authorization: `Bearer ${token}` },
+            cookies: {},
+        });
+        const res = createMockRes();
+        const { next } = createMockNext();
+
+        await authenticate(req, res as never, next);
+
+        expect(res.statusCode).toBe(401);
+        expect(res.body.error.code).toBe('TOKEN_REVOKED');
+        expect(mockPrisma.user.findFirst).not.toHaveBeenCalled();
+        expect(next).not.toHaveBeenCalled();
     });
 
     it('accepts a pre-epoch token only while the user remains at the initial security version', async () => {
@@ -246,9 +330,8 @@ describe('authenticate middleware', () => {
         expect(res.body.error.code).toBe('INVALID_TOKEN_TYPE');
     });
 
-    it('fails closed when impersonation authority changes later in the JWT issue second', async () => {
-        const issuedAt = 1_752_448_000;
-        const token = jwt.sign({
+    function signImpersonation(claims: Record<string, unknown> = {}) {
+        return jwt.sign({
             userId: 'u1',
             email: 'test@test.com',
             role: 'ADMIN',
@@ -256,26 +339,49 @@ describe('authenticate middleware', () => {
             type: 'impersonation',
             isGodSession: true,
             godAdminId: 'god-1',
-            iat: issuedAt,
+            godSecurityVersion: 3,
+            ...claims,
         }, 'test-secret-key-at-least-16-chars');
-        mockPrisma.adminUser.findUnique.mockResolvedValue({
-            isActive: true,
-            role: 'PLATFORM_ADMIN',
-            updatedAt: new Date(issuedAt * 1_000 + 500),
-        });
-        const req = createMockReq({
-            headers: { authorization: `Bearer ${token}` },
-            cookies: {},
-        });
+    }
+
+    async function authenticateImpersonation(token: string) {
+        const req = createMockReq({ headers: { authorization: `Bearer ${token}` }, cookies: {} });
         const res = createMockRes();
         const { next } = createMockNext();
-
         await authenticate(req, res as any, next);
+        return { res, next };
+    }
+
+    it.each([
+        ['the admin security version moved', { isActive: true, role: 'PLATFORM_ADMIN', securityVersion: 4 }],
+        ['the admin was deactivated', { isActive: false, role: 'PLATFORM_ADMIN', securityVersion: 3 }],
+        ['the admin role lost tenant.impersonate', { isActive: true, role: 'PLATFORM_SUPPORT', securityVersion: 3 }],
+    ])('fails closed when %s', async (_label, godAdmin) => {
+        mockPrisma.adminUser.findUnique.mockResolvedValue(godAdmin);
+
+        const { res, next } = await authenticateImpersonation(signImpersonation());
 
         expect(res.statusCode).toBe(401);
         expect(res.body.error.code).toBe('IMPERSONATION_REVOKED');
         expect(mockPrisma.user.findFirst).not.toHaveBeenCalled();
         expect(next).not.toHaveBeenCalled();
+    });
+
+    it('rejects impersonation tokens without the admin security version claim', async () => {
+        const { res } = await authenticateImpersonation(signImpersonation({ godSecurityVersion: undefined }));
+
+        expect(res.statusCode).toBe(401);
+        expect(res.body.error.code).toBe('INVALID_TOKEN');
+        expect(mockPrisma.adminUser.findUnique).not.toHaveBeenCalled();
+    });
+
+    it('keeps an impersonation session when routine admin writes (e.g. a new login) touch the admin row', async () => {
+        mockPrisma.adminUser.findUnique.mockResolvedValue({ isActive: true, role: 'SUPER_ADMIN', securityVersion: 3 });
+
+        await authenticateImpersonation(signImpersonation());
+
+        // Passed the god-authority gate and moved on to loading the impersonated user.
+        expect(mockPrisma.user.findFirst).toHaveBeenCalled();
     });
 
     it('returns 401 for inactive user', async () => {
@@ -378,10 +484,10 @@ describe('authenticateAdmin middleware', () => {
 
     it('returns 401 when no Bearer token', async () => {
         const req = createMockReq({ headers: {} });
-        const res = createMockRes();
+        const res = createMiddlewareResponse();
         const { next } = createMockNext();
 
-        await authenticateAdmin(req, res as any, next);
+        await authenticateAdmin(req, res, next);
 
         expect(res.statusCode).toBe(401);
     });
@@ -393,10 +499,10 @@ describe('authenticateAdmin middleware', () => {
             { issuer: 'neryth-admin', audience: 'neryth-admin-api' }
         );
         const req = createMockReq({ headers: { authorization: `Bearer ${token}` } });
-        const res = createMockRes();
+        const res = createMiddlewareResponse();
         const { next } = createMockNext();
 
-        await authenticateAdmin(req, res as any, next);
+        await authenticateAdmin(req, res, next);
 
         expect(res.statusCode).toBe(401);
         expect(res.body.error).toContain('Invalid token type');
@@ -421,6 +527,32 @@ describe('authenticateAdmin middleware', () => {
 
         expect(next).toHaveBeenCalled();
         expect(req.adminUser?.id).toBe('a1');
+    });
+
+    it('accepts the password-only admin session contract and preserves its freshness timestamp', async () => {
+        const token = jwt.sign(
+            { adminId: 'a1', email: 'admin@test.com', role: 'SUPER_ADMIN', type: 'admin', sid: 's1', authLevel: 'PASSWORD', securityVersion: 1 },
+            'admin-test-secret-key-at-least-32-chars',
+            { issuer: 'neryth-admin', audience: 'neryth-admin-api' }
+        );
+        const req = createMockReq({ headers: { authorization: `Bearer ${token}` } });
+        const res = createMiddlewareResponse();
+        const { next } = createMockNext();
+        const stepUpAt = new Date();
+
+        mockPrisma.adminUser.findUnique.mockResolvedValue({
+            id: 'a1', email: 'admin@test.com', name: 'Admin', role: 'SUPER_ADMIN', isActive: true, securityVersion: 1,
+        });
+        mockPrisma.adminSession.findUnique.mockResolvedValue({
+            id: 's1', adminUserId: 'a1', authLevel: 'PASSWORD', stepUpAt, revokedAt: null,
+            idleExpiresAt: new Date(Date.now() + 60_000), absoluteExpiresAt: new Date(Date.now() + 60_000),
+        });
+
+        await authenticateAdmin(req, res, next);
+
+        expect(next).toHaveBeenCalledOnce();
+        expect(req.adminAuthLevel).toBe('PASSWORD');
+        expect(req.adminStepUpAt).toBe(stepUpAt);
     });
 
     it('returns 401 for inactive admin', async () => {

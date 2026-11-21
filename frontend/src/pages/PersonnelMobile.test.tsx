@@ -25,6 +25,15 @@ vi.mock('../services/api', () => ({
 vi.mock('../hooks/useTerminology', () => ({
     useTerminology: () => ({ facility: 'Facility', facilities: 'Facilities' }),
 }));
+vi.mock('../hooks/useSubscription', () => ({
+    useSubscription: () => ({
+        summary: undefined,
+        usage: undefined,
+        isLoading: true,
+        isError: false,
+        refetch: vi.fn(),
+    }),
+}));
 vi.mock('../hooks/useUndoToast', () => ({ useUndoToast: () => ({ showUndo: vi.fn() }) }));
 vi.mock('../hooks/useCreateQueryModal', () => ({
     useCreateQueryModal: () => ({ isOpen: false, open: vi.fn(), close: vi.fn() }),

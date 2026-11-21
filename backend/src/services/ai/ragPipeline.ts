@@ -67,6 +67,10 @@ interface RawVectorSearchRow {
     similarity: number;
     documentTitle?: string | null;
     documentFileName?: string | null;
+    documentDescription?: string | null;
+    documentFacilityName?: string | null;
+    documentSystemName?: string | null;
+    documentPartName?: string | null;
 }
 
 interface RawAdjacentVectorSearchRow extends RawVectorSearchRow {
@@ -173,6 +177,7 @@ interface PreparedContextCandidate {
     result: VectorSearchResult;
     safeContent: string;
     safeSource?: string;
+    safeHeader?: string;
     pages: {
         pageNumber?: number;
         pageStart?: number;
@@ -493,6 +498,13 @@ function parseVectorSearchRow(row: RawVectorSearchRow): VectorSearchResult {
             ...metadata,
             ...(sourceDocument ? { sourceDocument } : {}),
             ...pages,
+            // Document-level context from the tenant-scoped joins; context only,
+            // never embedded, and sanitized again when the header is built.
+            ...(row.documentTitle ? { documentTitle: row.documentTitle } : {}),
+            ...(row.documentDescription ? { documentDescription: row.documentDescription } : {}),
+            ...(row.documentFacilityName ? { documentFacilityName: row.documentFacilityName } : {}),
+            ...(row.documentSystemName ? { documentSystemName: row.documentSystemName } : {}),
+            ...(row.documentPartName ? { documentPartName: row.documentPartName } : {}),
         },
     };
 }
@@ -500,6 +512,7 @@ function parseVectorSearchRow(row: RawVectorSearchRow): VectorSearchResult {
 function sanitizePromptSourceName(
     value: unknown,
     projectProviderText: ProviderContextProjection,
+    maxLength: number = MAX_PROMPT_SOURCE_NAME_LENGTH,
 ): string | undefined {
     if (typeof value !== 'string') return undefined;
     const normalized = sanitizeContext(value.normalize('NFKC'));
@@ -519,8 +532,32 @@ function sanitizePromptSourceName(
     const sanitized = providerSafe
         .replace(/\s+/g, ' ')
         .trim()
-        .slice(0, MAX_PROMPT_SOURCE_NAME_LENGTH);
+        .slice(0, maxLength);
     return sanitized || undefined;
+}
+
+/**
+ * One short line of document-level context (title, description, linked
+ * facility/system/part names) so a chunk can be tied to the asset the manual
+ * describes even when the chunk text itself never names it. Every field takes
+ * the same sanitizer and provider projection as source names and is bounded.
+ */
+function buildDocumentContextHeader(
+    metadata: VectorSearchResult['metadata'],
+    projectProviderText: ProviderContextProjection,
+): string {
+    const fields: Array<[string, unknown, number]> = [
+        ['Document', metadata.documentTitle, 100],
+        ['Description', metadata.documentDescription, 200],
+        ['Facility', metadata.documentFacilityName, 60],
+        ['System', metadata.documentSystemName, 60],
+        ['Part', metadata.documentPartName, 60],
+    ];
+    const parts = fields.flatMap(([label, value, maxLength]) => {
+        const safe = sanitizePromptSourceName(value, projectProviderText, maxLength);
+        return safe ? [`${label}: ${safe}`] : [];
+    });
+    return parts.join(' | ');
 }
 
 function formatPromptPageMarker(pages: {
@@ -989,11 +1026,24 @@ export async function searchVectors(
                 de.metadata::text as metadata,
                 d.title AS "documentTitle",
                 d."fileName" AS "documentFileName",
+                d.description AS "documentDescription",
+                df.name AS "documentFacilityName",
+                ds.name AS "documentSystemName",
+                dp.name AS "documentPartName",
                 1 - (de.embedding <=> $1::vector) as similarity
             FROM document_embeddings de
             LEFT JOIN documents d
                 ON d.id = de."documentId"
                 AND d."companyId" = de."companyId"
+            LEFT JOIN facilities df
+                ON df.id = d."facilityId"
+                AND df."companyId" = de."companyId"
+            LEFT JOIN systems ds
+                ON ds.id = d."systemId"
+                AND ds."companyId" = de."companyId"
+            LEFT JOIN parts dp
+                ON dp.id = d."partId"
+                AND dp."companyId" = de."companyId"
             WHERE de."companyId" = $2
                 AND de.embedding IS NOT NULL
                 ${filterClause}
@@ -1121,11 +1171,24 @@ export async function searchVectors(
                     ra."anchorId",
                     ra."anchorDistance",
                     d.title AS "documentTitle",
-                    d."fileName" AS "documentFileName"
+                    d."fileName" AS "documentFileName",
+                    d.description AS "documentDescription",
+                    df.name AS "documentFacilityName",
+                    ds.name AS "documentSystemName",
+                    dp.name AS "documentPartName"
                 FROM deduped_adjacency ra
                 LEFT JOIN documents d
                     ON d.id = ra."documentId"
                     AND d."companyId" = $2
+                LEFT JOIN facilities df
+                    ON df.id = d."facilityId"
+                    AND df."companyId" = $2
+                LEFT JOIN systems ds
+                    ON ds.id = d."systemId"
+                    AND ds."companyId" = $2
+                LEFT JOIN parts dp
+                    ON dp.id = d."partId"
+                    AND dp."companyId" = $2
                 WHERE ra."candidateRank" = 1
                 ORDER BY
                     ra.similarity DESC,
@@ -1259,30 +1322,44 @@ export function assembleContext(
                 result,
                 safeContent,
                 safeSource,
+                safeHeader: buildDocumentContextHeader(result.metadata, providerProjection),
                 pages,
                 dedupeScope: contextDedupeScope(result, pages),
                 dedupeFingerprint: buildDedupeFingerprint(safeContent),
             };
         });
     const uniqueCandidates = suppressDuplicateContextCandidates(preparedCandidates);
+    const headedDocuments = new Set<string>();
 
     for (let i = 0; i < uniqueCandidates.length; i++) {
         const {
             result,
             safeContent,
             safeSource,
+            safeHeader,
             pages: normalizedPages,
         } = uniqueCandidates[i];
         const pageMarker = formatPromptPageMarker(normalizedPages);
         const sourceMarker = `[Source ${i + 1}${safeSource ? `: ${safeSource}` : ''}${pageMarker}]\n`;
         const separator = contextParts.length > 0 ? '\n\n' : '';
         const available = boundedMaxLength - currentLength - separator.length;
+        // The header is shown once per document and only if the whole chunk still
+        // fits beside it, so it never truncates evidence; it is context, never a citation.
+        const documentKey = result.sourceKey ?? `result:${result.id}`;
+        let header = safeHeader && !headedDocuments.has(documentKey)
+            ? `${safeHeader}\n`
+            : '';
+        if (available < sourceMarker.length + header.length + safeContent.length) header = '';
         if (available <= sourceMarker.length) break;
+        if (header) headedDocuments.add(documentKey);
 
-        const includedContent = safeContent.slice(0, available - sourceMarker.length);
+        const includedContent = safeContent.slice(
+            0,
+            available - sourceMarker.length - header.length,
+        );
         if (!includedContent) break;
 
-        const part = `${sourceMarker}${includedContent}`;
+        const part = `${sourceMarker}${header}${includedContent}`;
         contextParts.push(part);
         currentLength += separator.length + part.length;
         sources.push({
@@ -1310,6 +1387,38 @@ export function assembleContext(
 }
 
 /**
+ * Primary results keep their own reranked order; results from additional
+ * queries are appended in their own order unless the chunk (id) or its
+ * normalized content is already present. A chunk found by both keeps the
+ * primary position with the higher similarity. topK applies last, so a
+ * lexically promoted primary chunk is never evicted by a translated hit.
+ */
+function mergeVectorSearchResults(
+    primaryResults: readonly VectorSearchResult[],
+    additionalResultLists: readonly VectorSearchResult[][],
+    requestedTopK: number | undefined,
+): VectorSearchResult[] {
+    const merged = [...primaryResults];
+    const indexById = new Map(merged.map((result, index) => [result.id, index] as const));
+    const seenContent = new Set(merged.map(result => normalizeDedupeText(result.content)));
+    for (const result of additionalResultLists.flat()) {
+        const index = indexById.get(result.id);
+        if (index !== undefined) {
+            if (result.similarity > merged[index].similarity) {
+                merged[index] = { ...merged[index], similarity: result.similarity };
+            }
+            continue;
+        }
+        const contentKey = normalizeDedupeText(result.content);
+        if (seenContent.has(contentKey)) continue;
+        seenContent.add(contentKey);
+        indexById.set(result.id, merged.length);
+        merged.push(result);
+    }
+    return merged.slice(0, normalizeRequestedTopK(requestedTopK));
+}
+
+/**
  * Complete RAG retrieval: search + assemble.
  *
  * @param query - User query
@@ -1329,14 +1438,34 @@ export async function retrieveContext(
         providerContextProjection?: ProviderContextProjection;
         /** Internal deterministic release-test seam; never populated from an HTTP request. */
         queryEmbedding?: readonly number[];
+        /**
+         * Extra retrieval queries (for example an English translation of a
+         * non-English question). Each runs the full tenant-scoped search and the
+         * results merge by chunk, keeping the higher similarity. A failing extra
+         * query is skipped; only the primary query can fail the retrieval.
+         */
+        additionalQueries?: readonly string[];
     }
 ): Promise<RAGContext> {
     const {
         providerContextProjection,
         maxContextLength,
+        additionalQueries = [],
         ...searchOptions
     } = options;
-    const results = await searchVectors(query, companyId, searchOptions);
+    const primarySearch = searchVectors(query, companyId, searchOptions);
+    const additionalSearches = additionalQueries.map(additionalQuery => (
+        searchVectors(additionalQuery, companyId, searchOptions)
+            .catch((): VectorSearchResult[] => [])
+    ));
+    const primaryResults = await primarySearch;
+    const results = additionalSearches.length === 0
+        ? primaryResults
+        : mergeVectorSearchResults(
+            primaryResults,
+            await Promise.all(additionalSearches),
+            searchOptions.topK,
+        );
     return assembleContext(
         results,
         maxContextLength,

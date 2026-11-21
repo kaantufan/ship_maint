@@ -122,8 +122,8 @@ describe('checklist service facility and completion contract', () => {
     expect(db.checklistResponse.create).not.toHaveBeenCalled();
   });
 
-  it('creates a tenant-owned global template only after re-reading the live manager role', async () => {
-    const manager = { ...actor, role: UserRole.MANAGER };
+  it('creates a tenant-owned global template only after re-reading the live admin role', async () => {
+    const manager = { ...actor, role: UserRole.ADMIN };
     db.user.findFirst.mockResolvedValue(manager);
 
     await expect(createTemplate(manager, {
@@ -157,6 +157,45 @@ describe('checklist service facility and completion contract', () => {
       data: expect.objectContaining({
         name: 'Copy', facilityId: 'facility-assigned', companyId: 'company-1',
       }),
+    });
+  });
+
+  describe('org-wide templates are ADMIN-only', () => {
+    const manager = { ...actor, role: UserRole.MANAGER };
+    const fields = [{ id: 'ready', type: 'YES_NO', label: 'Ready', required: true }] as never;
+
+    beforeEach(() => db.user.findFirst.mockResolvedValue(manager));
+
+    it('refuses MANAGER creating an org-wide template but allows a facility-scoped one', async () => {
+      await expect(createTemplate(manager, { name: 'Org', fields }))
+        .rejects.toMatchObject({ status: 403, code: 'CHECKLIST_ORG_TEMPLATE_ADMIN_ONLY' });
+      expect(db.checklistTemplate.create).not.toHaveBeenCalled();
+      await expect(createTemplate(manager, { name: 'Local', fields, facilityId: 'facility-assigned' }))
+        .resolves.toEqual({ id: 'template-created' });
+    });
+
+    it('refuses MANAGER editing or cloning an org-wide template', async () => {
+      db.checklistTemplate.findFirst.mockResolvedValue({ id: 'template-1', facilityId: null, fields: [] });
+      await expect(updateTemplate(manager, 'template-1', { name: 'X' }))
+        .rejects.toMatchObject({ code: 'CHECKLIST_ORG_TEMPLATE_ADMIN_ONLY' });
+      await expect(cloneTemplate(manager, 'template-1', 'Copy'))
+        .rejects.toMatchObject({ code: 'CHECKLIST_ORG_TEMPLATE_ADMIN_ONLY' });
+      expect(db.checklistTemplate.update).not.toHaveBeenCalled();
+      expect(db.checklistTemplate.create).not.toHaveBeenCalled();
+    });
+
+    it('refuses MANAGER re-scoping a facility template to org-wide', async () => {
+      db.checklistTemplate.findFirst.mockResolvedValue({ id: 'template-1', facilityId: 'facility-assigned', fields: [] });
+      await expect(updateTemplate(manager, 'template-1', { facilityId: null as never }))
+        .rejects.toMatchObject({ code: 'CHECKLIST_ORG_TEMPLATE_ADMIN_ONLY' });
+    });
+
+    it('lets ADMIN edit and clone an org-wide template', async () => {
+      const admin = { ...actor, role: UserRole.ADMIN };
+      db.user.findFirst.mockResolvedValue(admin);
+      db.checklistTemplate.findFirst.mockResolvedValue({ id: 'template-1', facilityId: null, fields: [] });
+      await expect(updateTemplate(admin, 'template-1', { name: 'X' })).resolves.toEqual({ id: 'template-updated' });
+      await expect(cloneTemplate(admin, 'template-1', 'Copy')).resolves.toEqual({ id: 'template-created' });
     });
   });
 });

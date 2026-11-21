@@ -203,6 +203,19 @@ describe('SurveyDetail canonical workflow', () => {
         expect(mocks.deleteMutate).toHaveBeenCalledOnce();
     });
 
+    it('renders a non-http documentUrl as plain text, never as a link (APP-03)', () => {
+        mocks.useQuery.mockReturnValue({
+            data: { data: { ...survey, documentUrl: 'javascript:alert(1)' } },
+            isLoading: false,
+            isError: false,
+        });
+
+        renderPage();
+
+        expect(screen.queryByRole('link', { name: 'surveys.downloadReport' })).toBeNull();
+        expect(screen.getByText('javascript:alert(1)')).toBeInTheDocument();
+    });
+
     it('uses the shared locale-aware date and currency formatters', () => {
         renderPage();
 

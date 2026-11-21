@@ -451,6 +451,7 @@ async function uploadPDFToStorage(
         category,
         fileName,
         REPORT_STORAGE_RETENTION_MS,
+        buffer.byteLength,
     );
     await writeReservedStorageUpload(
         reservation,

@@ -369,7 +369,7 @@ router.get('/alerts', authenticate, async (req: Request, res: Response) => {
         // Sort by severity, then by date
         const severityOrder: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3 };
         alerts.sort((a, b) => {
-            const sevDiff = (severityOrder[a.severity] || 3) - (severityOrder[b.severity] || 3);
+            const sevDiff = (severityOrder[a.severity] ?? 3) - (severityOrder[b.severity] ?? 3);
             if (sevDiff !== 0) return sevDiff;
             return new Date(a.date).getTime() - new Date(b.date).getTime();
         });

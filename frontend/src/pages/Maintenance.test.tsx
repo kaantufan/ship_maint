@@ -7,7 +7,7 @@ import WorkOrderCreateModal from '../components/WorkOrderCreateModal';
 import { useAuthStore, type User, type UserRole } from '../store/authStore';
 
 const api = vi.hoisted(() => ({
-    maintenance: { getAll: vi.fn(), create: vi.fn(), update: vi.fn(), review: vi.fn(), delete: vi.fn() },
+    maintenance: { getAll: vi.fn(), getById: vi.fn(), create: vi.fn(), update: vi.fn(), review: vi.fn(), delete: vi.fn() },
     facilities: { getAll: vi.fn() },
     systems: { getAll: vi.fn() },
     parts: { getAll: vi.fn() },
@@ -144,6 +144,18 @@ describe('Maintenance create deep-link, RBAC, and mobile controls', () => {
         api.workOrders.getTechnicianSuggestions.mockResolvedValue({ data: [] });
         api.workOrders.getAssignablePersonnel.mockResolvedValue({ data: [] });
         useAuthStore.setState({ user: null, isAuthenticated: false, token: null, refreshToken: null });
+    });
+
+    it('opens the record detail for a ?record=<id> deep link and removes the parameter', async () => {
+        api.maintenance.getById.mockResolvedValue({ data: {
+            id: 'rec-1', status: 'PENDING', workDescription: 'Replace seal', createdAt: '2026-11-19T10:00:00.000Z',
+            part: { name: 'Pump', system: { name: 'Cooling', facility: { name: 'North Plant' } } },
+        } });
+        renderPage(makeUser('MANAGER'), '/maintenance?record=rec-1');
+
+        expect(await screen.findByRole('dialog', { name: 'maintenance.detail' })).toBeInTheDocument();
+        expect(api.maintenance.getById).toHaveBeenCalledWith('rec-1');
+        await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(/^\/maintenance$/));
     });
 
     it('uses the sector terminology identity for the page heading', async () => {

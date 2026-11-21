@@ -1,6 +1,6 @@
 import { Outlet, NavLink, useNavigate, Link } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { useAuthStore, getRankDisplayName, isAdmin } from '../store/authStore';
+import { useAuthStore, getRankDisplayName, isAdmin, isRoleAtLeast } from '../store/authStore';
 import { useTerminology } from '../hooks/useTerminology';
 import { useTranslation } from 'react-i18next';
 import { useAdminStore } from '../store/adminStore';
@@ -15,6 +15,7 @@ import {
     CaretDown as ChevronDown,
     Shield,
     Command,
+    CreditCard,
 } from '@phosphor-icons/react';
 import { useState, useEffect, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -47,6 +48,7 @@ import { getSidebarItemsForSector, type SidebarItemDef } from "../config/sidebar
 import { useCapabilities } from '../hooks/useCapabilities';
 
 const DESKTOP_MEDIA_QUERY = '(min-width: 768px)';
+const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform);
 
 /* ── Navigation sections ── */
 export default function Layout() {
@@ -87,6 +89,12 @@ export default function Layout() {
     const referenceNav: NavItemType[] = itemsToNav(getSidebarItemsForSector(sector, 'REFERENCE', user, modules));
     const insightsNav: NavItemType[] = itemsToNav(getSidebarItemsForSector(sector, 'INSIGHTS', user, modules));
     const managementNav: NavItemType[] = itemsToNav(getSidebarItemsForSector(sector, 'MANAGEMENT', user, modules));
+    const canViewSubscription = isRoleAtLeast(user, 'ADMIN');
+    const subscriptionNav: NavItemType = {
+        name: i18t('nav.subscription'),
+        href: '/settings/subscription',
+        icon: CreditCard,
+    };
 
     const [sidebarOpen, setSidebarOpen] = useState(false);
     const [isDesktop, setIsDesktop] = useState(() => {
@@ -188,6 +196,18 @@ export default function Layout() {
         return () => document.removeEventListener('mousedown', handler);
     }, []);
 
+    // A11Y-08: Escape closes the profile menu and returns focus to its trigger.
+    useEffect(() => {
+        if (!profileOpen) return undefined;
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key !== 'Escape') return;
+            setProfileOpen(false);
+            profileRef.current?.querySelector<HTMLButtonElement>('button[aria-haspopup]')?.focus();
+        };
+        document.addEventListener('keydown', onKeyDown);
+        return () => document.removeEventListener('keydown', onKeyDown);
+    }, [profileOpen]);
+
     const handleLogout = async () => {
         // BUG-5 fix: Call backend logout BEFORE clearing local state so the
         // server can revoke the refresh token AND mark the access token as
@@ -196,7 +216,11 @@ export default function Layout() {
         try {
             await authAPI.logout();
         } catch {
-            // Swallow network errors — user wants out, log them out locally either way
+            // Durable revocation is a server-side security decision. Preserve
+            // the local session if the server cannot confirm it so the UI never
+            // claims that a still-valid remote session ended.
+            toast.error(i18t('auth.logoutUnconfirmed'));
+            return;
         }
         logout();
         // Belt-and-suspenders: nuke persisted Zustand slice so a stale
@@ -268,7 +292,7 @@ export default function Layout() {
         <div className="min-h-[100dvh] overflow-x-hidden relative">
             <a
                 href="#main-content"
-                className="sr-only focus:not-sr-only focus:fixed focus:start-4 focus:top-4 focus:z-[100] focus:rounded-lg focus:bg-n-accent focus:px-4 focus:py-3 focus:text-white"
+                className="sr-only focus:not-sr-only focus:fixed focus:start-4 focus:top-4 focus:z-[100] focus:rounded-lg focus:bg-n-accent focus:px-4 focus:py-3 focus:text-[rgb(var(--n-on-accent))]"
             >
                 {i18t('common.skipToContent')}
             </a>
@@ -280,7 +304,7 @@ export default function Layout() {
 
             {/* ===== Impersonation banner ===== */}
             {impersonation.isImpersonating && (
-                <div className="fixed top-0 left-0 right-0 z-[60] bg-n-accent text-white text-center py-2 text-sm font-medium">
+                <div className="fixed top-0 left-0 right-0 z-[60] bg-n-accent text-[rgb(var(--n-on-accent))] text-center py-2 text-sm font-medium">
                     {i18t('layout.impersonating', { name: impersonation.impersonatedCompanyName })}
                     <button
                         onClick={() => { stopImpersonation(); logout(); navigate('/admin'); }}
@@ -365,7 +389,7 @@ export default function Layout() {
                 </div>
 
                 {/* Navigation */}
-                <nav className="relative z-10 flex-1 min-h-0 overflow-y-auto sidebar-scroll p-2 space-y-0.5 mt-1">
+                <nav aria-label={i18t('nav.primary')} className="relative z-10 flex-1 min-h-0 overflow-y-auto sidebar-scroll sidebar-scroll-fade p-2 pb-7 space-y-0.5 mt-1">
                     {/* Operations */}
                     {!collapsed && (
                         <p className="nav-section px-3 pt-1 pb-1.5">{t.mainMenu}</p>
@@ -384,10 +408,11 @@ export default function Layout() {
                     {insightsNav.map(item => <NavItem key={item.href} item={item} />)}
 
                     {/* Management — projected from the same capability registry as every other surface. */}
-                    {managementNav.length > 0 && (
+                    {(managementNav.length > 0 || canViewSubscription) && (
                         <>
                             <SectionLabel label={t.management} />
                             {managementNav.map(item => <NavItem key={item.href} item={item} />)}
+                            {canViewSubscription && <NavItem item={subscriptionNav} />}
                         </>
                     )}
                 </nav>
@@ -411,16 +436,16 @@ export default function Layout() {
                     </button>
                 </div>
 
-                {/* User section */}
-                <div className={`relative z-10 flex-shrink-0 ${collapsed ? 'p-2' : 'p-2'}`}
+                {/* User section — logout sits in the same row to keep the footer short */}
+                <div className={`relative z-10 flex-shrink-0 p-2 flex ${collapsed ? 'flex-col items-center' : 'items-center gap-1'}`}
                     style={{ borderTop: '1px solid rgb(var(--n-border) / 0.24)' }}>
                     <Link
                         to="/account"
-                        className={`flex items-center gap-3 rounded-xl hover:bg-white/5 transition-all duration-200 ${collapsed ? 'justify-center p-2' : 'px-3 py-2.5'}`}
+                        className={`flex min-w-0 items-center gap-3 rounded-xl hover:bg-white/5 transition-all duration-200 ${collapsed ? 'justify-center p-2' : 'flex-1 px-3 py-2'}`}
                         onClick={() => setSidebarOpen(false)}
                         title={collapsed ? user?.name : undefined}
                     >
-                        <div className="w-8 h-8 rounded-xl flex items-center justify-center flex-shrink-0 text-white text-xs font-bold"
+                        <div className="w-8 h-8 rounded-xl flex items-center justify-center flex-shrink-0 text-[rgb(var(--n-on-accent))] text-xs font-bold"
                             style={{ background: 'rgb(var(--n-accent))' }}>
                             {user?.name?.charAt(0)?.toUpperCase() || 'U'}
                         </div>
@@ -431,14 +456,13 @@ export default function Layout() {
                             </div>
                         )}
                     </Link>
-                        <button
-                            onClick={handleLogout}
-                            className={`min-h-11 flex items-center gap-3 w-full mt-0.5 text-n-muted hover:bg-n-crit/10 hover:text-n-crit rounded-xl transition-all duration-200 ${collapsed ? 'justify-center p-2' : 'px-3 py-2.5'}`}
-                            title={collapsed ? i18t('nav.logOut') : undefined}
-                            aria-label={i18t('nav.logOut')}
-                        >
+                    <button
+                        onClick={handleLogout}
+                        className="min-h-11 min-w-11 flex flex-shrink-0 items-center justify-center text-n-muted hover:bg-n-crit/10 hover:text-n-crit rounded-xl transition-all duration-200"
+                        title={i18t('nav.logOut')}
+                        aria-label={i18t('nav.logOut')}
+                    >
                         <LogOut className="w-[18px] h-[18px]" />
-                        {!collapsed && <span className="font-medium text-[13px]">{i18t('nav.logOut')}</span>}
                     </button>
                 </div>
             </aside>
@@ -448,6 +472,7 @@ export default function Layout() {
                 {/* Trial banner */}
                 <TrialBanner
                     trialEndsAt={companyInfo?.trialEndsAt}
+                    plan={companyInfo?.plan}
                     status={companyInfo?.status}
                 />
 
@@ -475,6 +500,16 @@ export default function Layout() {
                         <div className="hidden md:block">
                             <FacilitySwitcher />
                         </div>
+                        {/* Phones: compact current-facility chip that opens the facility picker page */}
+                        {currentFacility && (
+                            <Link
+                                to="/my-facilities"
+                                className="md:hidden flex min-h-11 min-w-0 max-w-[9rem] items-center rounded-lg px-2 text-xs font-medium text-n-text-sub hover:bg-n-panel-alt/50"
+                                title={currentFacility.name}
+                            >
+                                <span className="truncate">{currentFacility.name}</span>
+                            </Link>
+                        )}
 
                         <div className="flex-1" />
 
@@ -498,7 +533,7 @@ export default function Layout() {
                                 title={i18t('layout.commandPaletteTitle')}
                             >
                                 <Command className="w-4 h-4" />
-                                <span className="text-xs font-medium">Ctrl K</span>
+                                <span className="text-xs font-medium">{IS_MAC ? '⌘K' : 'Ctrl K'}</span>
                             </button>
 
                             <QRScanButton onScan={handleQrScan} />
@@ -507,13 +542,17 @@ export default function Layout() {
                             {/* Profile dropdown — Glass */}
                             <div className="relative hidden sm:block" ref={profileRef}>
                                 <button
+                                    type="button"
                                     onClick={() => setProfileOpen(!profileOpen)}
+                                    aria-haspopup="true"
+                                    aria-expanded={profileOpen}
+                                    aria-label={user?.name ? `${i18t('nav.myAccount')}: ${user.name}` : i18t('nav.myAccount')}
                                     className="min-h-11 flex items-center gap-2.5 pl-3 pr-2 py-1.5 rounded-xl transition-all duration-200"
                                     style={{ background: profileOpen ? 'rgb(var(--n-accent) / 0.12)' : 'transparent' }}
                                     onMouseEnter={e => { if (!profileOpen) (e.currentTarget as HTMLButtonElement).style.background = 'rgb(var(--n-panel-alt) / 0.45)'; }}
                                     onMouseLeave={e => { if (!profileOpen) (e.currentTarget as HTMLButtonElement).style.background = 'transparent'; }}
                                 >
-                                    <div className="w-7 h-7 rounded-xl flex items-center justify-center text-white text-xs font-bold flex-shrink-0"
+                                    <div className="w-7 h-7 rounded-xl flex items-center justify-center text-[rgb(var(--n-on-accent))] text-xs font-bold flex-shrink-0"
                                         style={{ background: 'rgb(var(--n-accent))' }}>
                                         {user?.name?.charAt(0)?.toUpperCase() || 'U'}
                                     </div>
@@ -567,7 +606,7 @@ export default function Layout() {
                 </header>
 
                 {/* Page content */}
-                <main id="main-content" tabIndex={-1} className="bg-n-bg p-4 lg:p-6 xl:p-8 pb-24 lg:pb-8">
+                <main id="main-content" tabIndex={-1} className="bg-n-bg p-4 lg:p-6 xl:p-8 pb-24">
                     <Outlet />
                 </main>
             </div>

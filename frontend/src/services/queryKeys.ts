@@ -20,6 +20,7 @@ export const queryKeys = {
         stats: (facilityId?: string) => ['dashboard', 'stats', facilityId] as const,
         upcoming: (facilityId?: string) => ['dashboard', 'upcoming', facilityId] as const,
         overdue: (facilityId?: string) => ['dashboard', 'overdue', facilityId] as const,
+        overdueWorkOrders: (facilityId?: string) => ['dashboard', 'overdue-work-orders', facilityId] as const,
         activity: (facilityId?: string) => ['dashboard', 'activity', facilityId] as const,
         recentActions: (facilityId?: string) => ['dashboard', 'recent-actions', facilityId] as const,
     },
@@ -71,6 +72,7 @@ export const queryKeys = {
     workOrders: {
         all: () => ['workOrders'] as const,
         list: (params: Record<string, unknown>) => ['workOrders', 'list', params] as const,
+        stats: (facilityId?: string) => ['workOrders', 'stats', facilityId] as const,
         detail: (id: string) => ['workOrders', 'detail', id] as const,
         materials: (id: string) => ['workOrders', 'detail', id, 'materials'] as const,
         assignablePersonnel: (facilityId?: string) => ['workOrders', 'assignable-personnel', facilityId] as const,

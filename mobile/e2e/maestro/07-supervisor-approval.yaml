@@ -1,0 +1,158 @@
+appId: com.neryth.cmms
+name: P1 supervisor operational approval
+---
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - launchApp:
+          clearState: true
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - launchApp:
+          clearState: false
+- extendedWaitUntil:
+    visible:
+      text: Load embedded bundle
+    timeout: 30000
+- tapOn:
+    text: Load embedded bundle
+- extendedWaitUntil:
+    visible:
+      id: production-sign-in
+    timeout: 30000
+- tapOn:
+    id: sign-in-workspace
+- setClipboard: "${MAESTRO_E2E_WORKSPACE}"
+- pasteText
+- setClipboard: "NERYTH_E2E_CLIPBOARD_CLEARED"
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn:
+          id: dismiss-keyboard
+      - assertNotVisible:
+          id: dismiss-keyboard
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - hideKeyboard
+- tapOn:
+    id: sign-in-identifier
+- setClipboard: "${MAESTRO_E2E_MANAGER_IDENTIFIER}"
+- pasteText
+- setClipboard: "NERYTH_E2E_CLIPBOARD_CLEARED"
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn:
+          id: dismiss-keyboard
+      - assertNotVisible:
+          id: dismiss-keyboard
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: sign-in-password
+    direction: DOWN
+    timeout: 20000
+- tapOn:
+    id: sign-in-password
+- setClipboard: "${MAESTRO_E2E_PASSWORD}"
+- pasteText
+- setClipboard: "NERYTH_E2E_CLIPBOARD_CLEARED"
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn:
+          id: dismiss-keyboard
+      - assertNotVisible:
+          id: dismiss-keyboard
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: sign-in-submit
+    direction: DOWN
+    timeout: 20000
+- tapOn:
+    id: sign-in-submit
+- extendedWaitUntil:
+    visible:
+      id: secure-unlock-action
+    timeout: 60000
+- tapOn:
+    id: secure-unlock-action
+- extendedWaitUntil:
+    visible:
+      id: facility-selection-option-${MAESTRO_E2E_SECONDARY_FACILITY_ID}
+    timeout: 60000
+- tapOn:
+    id: facility-selection-option-${MAESTRO_E2E_SECONDARY_FACILITY_ID}
+- tapOn:
+    id: facility-selection-confirm
+- tapOn:
+    id: tab-label-work
+- scrollUntilVisible:
+    element:
+      id: work-${MAESTRO_E2E_APPROVAL_WORK_ORDER_ID}
+    direction: DOWN
+    timeout: 20000
+    visibilityPercentage: 100
+    centerElement: true
+- extendedWaitUntil:
+    visible:
+      id: work-${MAESTRO_E2E_APPROVAL_WORK_ORDER_ID}
+    timeout: 60000
+- tapOn:
+    id: work-${MAESTRO_E2E_APPROVAL_WORK_ORDER_ID}
+- scrollUntilVisible:
+    element:
+      id: work-approve
+    direction: DOWN
+    timeout: 20000
+    visibilityPercentage: 100
+    centerElement: true
+- extendedWaitUntil:
+    visible:
+      id: work-approve
+    timeout: 60000
+- tapOn:
+    id: work-approve
+- extendedWaitUntil:
+    visible:
+      id: work-review-receipt
+    timeout: 60000
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn:
+          id: tab-label-more
+      - scrollUntilVisible:
+          element:
+            id: sign-out
+          direction: DOWN
+          timeout: 30000
+          visibilityPercentage: 100
+          centerElement: true
+      - tapOn:
+          id: sign-out
+          enabled: true
+      - extendedWaitUntil:
+          visible:
+            id: sign-in-workspace
+            enabled: true
+          timeout: 30000

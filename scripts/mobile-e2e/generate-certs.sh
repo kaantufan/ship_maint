@@ -12,7 +12,11 @@ if [[ ! "$run_root" = /private/tmp/neryth-mobile-e2e.* && ! "$run_root" = /tmp/n
   echo "refusing certificate output outside a mobile E2E run root" >&2
   exit 65
 fi
-if [[ -L "$run_root" || ! -d "$run_root" || "$(stat -f '%Lp' "$run_root")" != 700 ]]; then
+run_root_mode="$(stat -c '%a' "$run_root" 2>/dev/null || true)"
+if [[ -z "$run_root_mode" ]]; then
+  run_root_mode="$(stat -f '%Lp' "$run_root" 2>/dev/null || true)"
+fi
+if [[ -L "$run_root" || ! -d "$run_root" || "$run_root_mode" != 700 ]]; then
   echo "mobile E2E run root must be a non-symlink 0700 directory" >&2
   exit 65
 fi

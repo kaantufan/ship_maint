@@ -4,6 +4,7 @@ import { authenticate, requireRole, checkFacilityAccess, hasPermission } from '.
 import { DocumentCategory, DocumentRagStatus, Prisma } from '@prisma/client';
 import multer from 'multer';
 import rateLimit from 'express-rate-limit';
+import { createRateLimitStore } from '../middleware/redisRateLimitStore';
 import path from 'path';
 import logger from '../config/logger';
 import { getStorageService, StorageObjectTooLargeError } from '../services/storageService';
@@ -62,6 +63,7 @@ import {
     readDocumentMalwareTrustedBytes,
     resetDocumentMalwareScanData,
 } from '../services/documentMalwareScanService';
+import { lockTenantQuotaBoundary } from '../services/tenantQuotaService';
 
 const MANUAL_MAX_FILE_SIZE = 10 * 1024 * 1024;
 const MANUAL_STORAGE_CATEGORY = 'manuals';
@@ -87,6 +89,7 @@ const manualUploadLimiter = rateLimit({
     // Authentication runs before this limiter, so quota uploads per actor
     // instead of letting users behind one NAT consume each other's allowance.
     keyGenerator: (req) => req.user!.id,
+    store: createRateLimitStore('manual-upload'),
     standardHeaders: true,
     legacyHeaders: false,
     message: {
@@ -563,7 +566,11 @@ router.post(
             const [uploadReservation] = await reserveStorageUploadsForWrite(
                 db,
                 req.user!.companyId,
-                [{ category: MANUAL_STORAGE_CATEGORY, filename: req.file.originalname }],
+                [{
+                    category: MANUAL_STORAGE_CATEGORY,
+                    filename: req.file.originalname,
+                    byteSize: req.file.size,
+                }],
             );
             await writeReservedStorageUpload(
                 uploadReservation,
@@ -581,6 +588,7 @@ router.post(
             const ragEligible = isDocumentRagEligible(req.file.originalname, req.file.mimetype);
             const doc = await db.$transaction(async (tx) => {
                 await enforceStorageReferenceWriteDeadline(tx);
+                await lockTenantQuotaBoundary(tx, req.user!.companyId);
                 const created = await tx.document.create({
                     data: {
                         title,
@@ -650,6 +658,16 @@ router.post(
                 data: toManualResponse(responseDocument),
             });
         } catch (error) {
+            if (error && typeof error === 'object' && 'code' in error
+                && error.code === 'SUBSCRIPTION_STORAGE_LIMIT_REACHED') {
+                sendManualError(
+                    res,
+                    413,
+                    String(error.code),
+                    'The subscription storage allowance would be exceeded.',
+                );
+                return;
+            }
             if (error instanceof ManualRequestError || error instanceof FacilityScopeError) {
                 const code = error instanceof ManualRequestError
                     ? error.code
@@ -706,7 +724,11 @@ router.post(
             const [uploadReservation] = await reserveStorageUploadsForWrite(
                 db,
                 req.user!.companyId,
-                [{ category: MANUAL_STORAGE_CATEGORY, filename: req.file.originalname }],
+                [{
+                    category: MANUAL_STORAGE_CATEGORY,
+                    filename: req.file.originalname,
+                    byteSize: req.file.size,
+                }],
             );
             await writeReservedStorageUpload(
                 uploadReservation,
@@ -751,6 +773,16 @@ router.post(
             }
             res.status(201).json({ success: true, data: toManualResponse(responseDocument) });
         } catch (error) {
+            if (error && typeof error === 'object' && 'code' in error
+                && error.code === 'SUBSCRIPTION_STORAGE_LIMIT_REACHED') {
+                sendManualError(
+                    res,
+                    413,
+                    String(error.code),
+                    'The subscription storage allowance would be exceeded.',
+                );
+                return;
+            }
             if (error instanceof DocumentEvidenceError) {
                 sendManualError(res, error.status, error.code, error.message);
                 return;
@@ -1131,8 +1163,9 @@ router.delete('/:id', authenticate, requireRole('ADMIN'),
         try {
             const db = getTenantPrisma(req.user!.companyId);
             const deletion = await db.$transaction(async (tx) => {
+                await lockTenantQuotaBoundary(tx, req.user!.companyId);
                 const locked = await tx.$queryRaw(Prisma.sql`
-                    SELECT d."id", d."filePath",
+                    SELECT d."id", d."filePath", d."fileSize",
                            (
                              d."supersedesDocumentId" IS NOT NULL
                              OR EXISTS (
@@ -1146,7 +1179,12 @@ router.delete('/:id', authenticate, requireRole('ADMIN'),
                     WHERE d."id" = ${req.params.id}
                       AND d."companyId" = ${req.user!.companyId}
                     FOR UPDATE
-                `) as Array<{ id: string; filePath: string; inRevisionLineage: boolean }>;
+                `) as Array<{
+                    id: string;
+                    filePath: string;
+                    fileSize: number;
+                    inRevisionLineage: boolean;
+                }>;
                 if (locked.length === 0) {
                     throw new ManualRequestError(404, 'MANUAL_NOT_FOUND', 'Document not found');
                 }
@@ -1168,6 +1206,7 @@ router.delete('/:id', authenticate, requireRole('ADMIN'),
                     tx,
                     req.user!.companyId,
                     locked[0].filePath,
+                    { byteSize: locked[0].fileSize ?? null },
                 );
                 await tx.document.delete({ where: { id: req.params.id } });
                 return queued;

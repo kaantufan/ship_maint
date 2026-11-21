@@ -48,3 +48,37 @@ write_rollback_compose_override() {
         return 1
     fi
 }
+
+# Rollback must not reuse the failed release's Compose file: on 2026-11-06 an
+# invalid new file broke both the deploy and its rollback. Put the running
+# release's tracked file back in the checkout so rollback, monitor.sh and every
+# `docker compose -f` probe parse the configuration the old containers came from.
+restore_release_compose_file() {
+    local project_dir="${1:-}"
+    local release_sha="${2:-}"
+    local compose_file="${3:-}"
+    local relative_path="${compose_file#"${project_dir}/"}"
+    local staging_file="${compose_file}.rollback-$$"
+
+    if [ -z "$project_dir" ] || [[ ! "$release_sha" =~ ^[0-9a-f]{40}$ ]] || \
+       [ "$relative_path" = "$compose_file" ] || [ ! -f "$compose_file" ] || [ -L "$compose_file" ]; then
+        echo "Release Compose restore needs a project dir, a full release SHA and a regular tracked file." >&2
+        return 1
+    fi
+    if [ -e "$staging_file" ] || [ -L "$staging_file" ]; then
+        echo "Release Compose staging path already exists." >&2
+        return 1
+    fi
+    if ! git -C "$project_dir" show "${release_sha}:${relative_path}" > "$staging_file"; then
+        rm -f -- "$staging_file"
+        return 1
+    fi
+    if cmp -s -- "$staging_file" "$compose_file"; then
+        rm -f -- "$staging_file"
+        return 0
+    fi
+    if ! mv -f -- "$staging_file" "$compose_file"; then
+        rm -f -- "$staging_file"
+        return 1
+    fi
+}

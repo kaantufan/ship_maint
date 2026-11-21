@@ -505,7 +505,7 @@ describe('Parts Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to create part');
+            expect(res.body.error).toEqual({ code: 'PART_CREATE_FAILED', message: 'Failed to create part' });
         });
     });
 

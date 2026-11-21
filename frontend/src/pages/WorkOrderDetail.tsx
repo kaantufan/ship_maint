@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
+import { useState, useCallback, useEffect, useId, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query';
@@ -12,10 +12,12 @@ import {
 import { workOrdersAPI, documentsAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import { apiErrorMessage } from '../lib/apiError';
+import { formatDate, formatDateTime, lowerCase } from '../lib/format';
 import { useAuthStore, isAdmin, hasPermission, isRoleAtLeast } from '../store/authStore';
 import { useTerminology } from '../hooks/useTerminology';
 import { useSocket } from '../hooks/useSocket';
 import ConfirmDialog from '../components/ConfirmDialog';
+import Modal from '../components/Modal';
 import HintButton from '../components/HintButton';
 import StatusBadge from '../components/StatusBadge';
 import { CommentPanel } from '../components/workorders/CommentPanel';
@@ -23,6 +25,7 @@ import { CommentInput } from '../components/workorders/CommentInput';
 import WorkOrderMaterials from '../components/workorders/WorkOrderMaterials';
 import WorkOrderCopilot from '../components/workorders/WorkOrderCopilot';
 import toast from 'react-hot-toast';
+import { useUndoToast } from '../hooks/useUndoToast';
 
 interface Comment {
     id: string;
@@ -52,8 +55,12 @@ export default function WorkOrderDetail() {
     const { user } = useAuthStore();
     const t = useTerminology();
     const [newChecklistItem, setNewChecklistItem] = useState('');
+    const [pendingChecklistDeletes, setPendingChecklistDeletes] = useState<Set<string>>(new Set());
+    const { showUndo } = useUndoToast();
     const [showCompleteModal, setShowCompleteModal] = useState(false);
     const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+    const [showCancelConfirm, setShowCancelConfirm] = useState(false);
+    const completeFieldId = useId();
     const [completionForm, setCompletionForm] = useState({ workDescription: '', actualHours: '', notes: '' });
     const [submitting, setSubmitting] = useState(false);
 
@@ -221,16 +228,33 @@ export default function WorkOrderDetail() {
             await invalidate();
         } catch (error) {
             console.error('Failed to toggle checklist item:', error);
+            toast.error(i18t('common.couldNotUpdate'));
         }
     };
 
-    const handleDeleteChecklist = async (checklistId: string) => {
-        try {
-            await workOrdersAPI.deleteChecklistItem(id!, checklistId);
-            await invalidate();
-        } catch (error) {
-            console.error('Failed to delete checklist item:', error);
-        }
+    // Deleting a step hides it right away and only calls the API after the undo window closes.
+    const handleDeleteChecklist = (checklistId: string) => {
+        setPendingChecklistDeletes((prev) => new Set(prev).add(checklistId));
+        const release = () => setPendingChecklistDeletes((prev) => {
+            const next = new Set(prev);
+            next.delete(checklistId);
+            return next;
+        });
+        showUndo({
+            message: i18t('workOrders.checklistStepRemoved'),
+            onUndo: release,
+            onConfirm: async () => {
+                try {
+                    await workOrdersAPI.deleteChecklistItem(id!, checklistId);
+                    await invalidate();
+                } catch (error) {
+                    console.error('Failed to delete checklist item:', error);
+                    toast.error(i18t('common.couldNotDelete'));
+                } finally {
+                    release();
+                }
+            },
+        });
     };
 
     const handleSaveWaitReason = async () => {
@@ -266,19 +290,6 @@ export default function WorkOrderDetail() {
         }
     };
 
-    const formatDate = (dateStr?: string) => {
-        if (!dateStr) return '-';
-        return new Date(dateStr).toLocaleDateString('en-US', { day: '2-digit', month: 'long', year: 'numeric' });
-    };
-
-    const formatDateTime = (dateStr?: string) => {
-        if (!dateStr) return '-';
-        return new Date(dateStr).toLocaleString('en-US', {
-            day: '2-digit', month: '2-digit', year: 'numeric',
-            hour: '2-digit', minute: '2-digit'
-        });
-    };
-
     const formatFileSize = (bytes?: number) => {
         if (!bytes) return '-';
         if (bytes < 1024) return `${bytes} B`;
@@ -286,7 +297,8 @@ export default function WorkOrderDetail() {
         return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
     };
 
-    const isOverdue = workOrder?.dueDate && !isFinished && new Date(workOrder.dueDate) < new Date();
+    // Drafts and paused (ON_HOLD) orders are not overdue, matching the list and stats.
+    const isOverdue = workOrder?.dueDate && ['OPEN', 'IN_PROGRESS'].includes(workOrder.status) && new Date(workOrder.dueDate) < new Date();
 
     if (loading) {
         return (
@@ -305,8 +317,9 @@ export default function WorkOrderDetail() {
         );
     }
 
-    const checklistTotal = workOrder.checklist?.length || 0;
-    const checklistCompleted = workOrder.checklist?.filter((c: any) => c.isCompleted).length || 0;
+    const visibleChecklist = (workOrder.checklist ?? []).filter((c: any) => !pendingChecklistDeletes.has(c.id));
+    const checklistTotal = visibleChecklist.length;
+    const checklistCompleted = visibleChecklist.filter((c: any) => c.isCompleted).length;
     const checklistPercent = checklistTotal > 0 ? Math.round((checklistCompleted / checklistTotal) * 100) : 0;
 
     return (
@@ -316,7 +329,8 @@ export default function WorkOrderDetail() {
                 <div className="flex items-start gap-3">
                     <button
                         onClick={() => navigate('/work-orders')}
-                        className="p-2 rounded-lg hover:bg-n-panel-alt text-n-muted mt-0.5 transition-colors duration-200 ease-maritime"
+                        aria-label={i18t('common.goBack')}
+                        className="p-2 min-h-11 min-w-11 inline-flex items-center justify-center rounded-lg hover:bg-n-panel-alt text-n-muted mt-0.5 transition-colors duration-200 ease-maritime"
                     >
                         <ArrowLeft size={20} />
                     </button>
@@ -324,7 +338,7 @@ export default function WorkOrderDetail() {
                         <div className="flex items-center gap-2 flex-wrap">
                             <span className="text-sm font-mono text-n-muted">{workOrder.workOrderNumber}</span>
                             <StatusBadge status={workOrder.status} size="md" />
-                            <StatusBadge status={workOrder.priority} size="md" />
+                            {workOrder.status !== 'COMPLETED' && workOrder.status !== 'CANCELLED' && <StatusBadge status={workOrder.priority} size="md" />}
                             {isOverdue && <StatusBadge status="OVERDUE" size="md" />}
                         </div>
                         <h1 className="text-xl font-bold text-n-text mt-1">{workOrder.title}</h1>
@@ -353,12 +367,12 @@ export default function WorkOrderDetail() {
                             </button>
                         )}
                         {workOrder.status !== 'CANCELLED' && canManage && (
-                            <button onClick={() => handleStatusChange('CANCELLED')} className="btn-secondary text-n-crit flex items-center gap-1.5 text-sm">
+                            <button onClick={() => setShowCancelConfirm(true)} className="btn-secondary text-n-crit flex items-center gap-1.5 text-sm">
                                 <XCircle size={14} /> {i18t('workOrders.cancelAction')}
                             </button>
                         )}
                         {canManage && (
-                            <button onClick={() => setShowDeleteConfirm(true)} className="p-2 rounded-lg text-n-crit/60 hover:bg-n-crit/10 hover:text-n-crit transition-colors duration-200 ease-maritime">
+                            <button onClick={() => setShowDeleteConfirm(true)} aria-label={i18t('workOrders.deleteTitle')} className="p-2 min-h-11 min-w-11 inline-flex items-center justify-center rounded-lg text-n-crit/60 hover:bg-n-crit/10 hover:text-n-crit transition-colors duration-200 ease-maritime">
                                 <Trash2 size={16} />
                             </button>
                         )}
@@ -409,12 +423,16 @@ export default function WorkOrderDetail() {
 
                         {/* Items */}
                         <div className="space-y-2">
-                            {workOrder.checklist?.map((item: any) => (
+                            {visibleChecklist.map((item: any) => (
                                 <div key={item.id} className="flex items-center gap-3 group">
                                     {canEdit && !isFinished ? (
                                         <button
+                                            type="button"
+                                            role="checkbox"
+                                            aria-checked={!!item.isCompleted}
+                                            aria-label={item.description}
                                             onClick={() => handleToggleChecklist(item.id)}
-                                            className="flex-shrink-0 cursor-pointer"
+                                            className="flex-shrink-0 cursor-pointer p-3 -m-3"
                                         >
                                             {item.isCompleted ? (
                                                 <CheckCircle2 size={20} className="text-n-ok" />
@@ -439,8 +457,10 @@ export default function WorkOrderDetail() {
                                     )}
                                     {!isFinished && canEdit && (
                                         <button
+                                            type="button"
                                             onClick={() => handleDeleteChecklist(item.id)}
-                                            className="opacity-0 group-hover:opacity-100 text-n-crit/60 hover:text-n-crit transition-all duration-200 ease-maritime"
+                                            aria-label={i18t('workOrders.deleteChecklistStep', { step: item.description })}
+                                            className="p-3 -m-3 text-n-crit/60 hover:text-n-crit transition-all duration-200 ease-maritime opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
                                         >
                                             <Trash2 size={14} />
                                         </button>
@@ -458,9 +478,10 @@ export default function WorkOrderDetail() {
                                     onChange={(e) => setNewChecklistItem(e.target.value)}
                                     onKeyDown={(e) => e.key === 'Enter' && handleAddChecklistItem()}
                                     className="input flex-1"
+                                    aria-label={i18t('workOrders.addNewStep', 'Add new step...')}
                                     placeholder={i18t('workOrders.addNewStep', 'Add new step...')}
                                 />
-                                <button onClick={handleAddChecklistItem} className="btn-secondary px-3">
+                                <button type="button" onClick={handleAddChecklistItem} aria-label={i18t('workOrders.addChecklistStep')} className="btn-secondary px-3">
                                     <Plus size={16} />
                                 </button>
                             </div>
@@ -599,7 +620,7 @@ export default function WorkOrderDetail() {
                 <div className="space-y-4">
                     {/* Details card */}
                     <div className="bg-n-panel rounded-lg border border-n-border p-5 space-y-4 shadow-panel">
-                        <h3 className="text-sm font-semibold text-n-text flex items-center gap-1.5">{i18t('workOrders.details', 'Details')} <HintButton hint={i18t('workOrders.detailsHint', { facility: t.facility.toLowerCase(), system: t.system.toLowerCase(), part: t.part.toLowerCase() })} /></h3>
+                        <h3 className="text-sm font-semibold text-n-text flex items-center gap-1.5">{i18t('workOrders.details', 'Details')} <HintButton hint={i18t('workOrders.detailsHint', { facility: lowerCase(t.facility), system: lowerCase(t.system), part: lowerCase(t.part) })} /></h3>
 
                         <div className="space-y-3">
                             {workOrder.facility && (
@@ -654,8 +675,9 @@ export default function WorkOrderDetail() {
                             {editingWaitReason ? (
                                 <div className="space-y-3">
                                     <div>
-                                        <label className="label text-xs">{i18t('workOrders.reason', 'Reason')}</label>
+                                        <label htmlFor={`${completeFieldId}-wait-reason`} className="label text-xs">{i18t('workOrders.reason', 'Reason')}</label>
                                         <select
+                                            id={`${completeFieldId}-wait-reason`}
                                             value={waitReasonCode}
                                             onChange={(e) => setWaitReasonCode(e.target.value)}
                                             className="input"
@@ -670,8 +692,9 @@ export default function WorkOrderDetail() {
                                     </div>
                                     {waitReasonCode && (
                                         <div>
-                                            <label className="label text-xs">{i18t('common.note', 'Note')}</label>
+                                            <label htmlFor={`${completeFieldId}-wait-note`} className="label text-xs">{i18t('common.note', 'Note')}</label>
                                             <textarea
+                                                id={`${completeFieldId}-wait-note`}
                                                 value={waitReasonNote}
                                                 onChange={(e) => setWaitReasonNote(e.target.value)}
                                                 className="input"
@@ -738,56 +761,71 @@ export default function WorkOrderDetail() {
                 </div>
             </div>
 
-            {/* Complete Modal */}
-            {showCompleteModal && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50">
-                    <motion.div
-                        initial={{ opacity: 0, scale: 0.95 }}
-                        animate={{ opacity: 1, scale: 1 }}
-                        className="bg-n-panel rounded-lg border border-n-border shadow-elevated max-w-lg w-full p-6"
-                    >
-                        <h3 className="text-lg font-semibold text-n-text mb-4">{i18t('workOrders.completeModalTitle')}</h3>
-                        <div className="space-y-4">
-                            <div>
-                                <label className="label">{i18t('workOrders.workDescription')}</label>
-                                <textarea
-                                    value={completionForm.workDescription}
-                                    onChange={(e) => setCompletionForm({ ...completionForm, workDescription: e.target.value })}
-                                    className="input w-full"
-                                    rows={3}
-                                    placeholder={workOrder.title}
-                                />
-                            </div>
-                            <div>
-                                <label className="label">{i18t('workOrders.actualDuration')}</label>
-                                <input
-                                    type="number"
-                                    step="0.5"
-                                    min="0"
-                                    value={completionForm.actualHours}
-                                    onChange={(e) => setCompletionForm({ ...completionForm, actualHours: e.target.value })}
-                                    className="input w-full"
-                                />
-                            </div>
-                            <div>
-                                <label className="label">{i18t('common.notes')}</label>
-                                <textarea
-                                    value={completionForm.notes}
-                                    onChange={(e) => setCompletionForm({ ...completionForm, notes: e.target.value })}
-                                    className="input w-full"
-                                    rows={2}
-                                />
-                            </div>
-                        </div>
-                        <div className="flex justify-end gap-3 mt-6 pt-4 border-t border-n-border">
-                            <button onClick={() => setShowCompleteModal(false)} className="btn-secondary">{i18t('common.cancel')}</button>
-                            <button onClick={handleComplete} disabled={submitting} className="btn-success">
-                                {submitting ? i18t('workOrders.completing') : i18t('workOrders.complete')}
-                            </button>
-                        </div>
-                    </motion.div>
+            {/* Complete Modal — shared Modal: role=dialog, focus trap, Escape, focus return */}
+            <Modal
+                isOpen={showCompleteModal}
+                onClose={() => { if (!submitting) setShowCompleteModal(false); }}
+                title={i18t('workOrders.completeModalTitle')}
+                size="lg"
+            >
+                <div className="space-y-4">
+                    <div>
+                        <label htmlFor={`${completeFieldId}-desc`} className="label">{i18t('workOrders.workDescription')}</label>
+                        <textarea
+                            id={`${completeFieldId}-desc`}
+                            value={completionForm.workDescription}
+                            onChange={(e) => setCompletionForm({ ...completionForm, workDescription: e.target.value })}
+                            className="input w-full"
+                            rows={3}
+                            placeholder={workOrder.title}
+                        />
+                    </div>
+                    <div>
+                        <label htmlFor={`${completeFieldId}-hours`} className="label">{i18t('workOrders.actualDuration')}</label>
+                        <input
+                            id={`${completeFieldId}-hours`}
+                            type="number"
+                            inputMode="decimal"
+                            step="0.5"
+                            min="0"
+                            value={completionForm.actualHours}
+                            onChange={(e) => setCompletionForm({ ...completionForm, actualHours: e.target.value })}
+                            className="input w-full"
+                        />
+                    </div>
+                    <div>
+                        <label htmlFor={`${completeFieldId}-notes`} className="label">{i18t('common.notes')}</label>
+                        <textarea
+                            id={`${completeFieldId}-notes`}
+                            value={completionForm.notes}
+                            onChange={(e) => setCompletionForm({ ...completionForm, notes: e.target.value })}
+                            className="input w-full"
+                            rows={2}
+                        />
+                    </div>
                 </div>
-            )}
+                <div className="flex justify-end gap-3 mt-6 pt-4 border-t border-n-border">
+                    <button type="button" onClick={() => setShowCompleteModal(false)} disabled={submitting} className="btn-secondary">{i18t('common.cancel')}</button>
+                    <button type="button" onClick={handleComplete} disabled={submitting} className="btn-success">
+                        {submitting ? i18t('workOrders.completing') : i18t('workOrders.complete')}
+                    </button>
+                </div>
+            </Modal>
+
+            {/* Cancel Confirm — cancelling is terminal (UX-04) */}
+            <ConfirmDialog
+                isOpen={showCancelConfirm}
+                onClose={() => setShowCancelConfirm(false)}
+                onConfirm={async () => {
+                    setShowCancelConfirm(false);
+                    await handleStatusChange('CANCELLED');
+                }}
+                title={i18t('workOrders.cancelConfirmTitle')}
+                message={i18t('workOrders.cancelConfirmMessage')}
+                confirmText={i18t('workOrders.cancelConfirmAction')}
+                cancelText={i18t('workOrders.cancelKeep')}
+                isDestructive
+            />
 
             {/* Delete Confirm */}
             <ConfirmDialog

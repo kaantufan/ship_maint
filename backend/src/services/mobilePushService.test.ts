@@ -124,6 +124,17 @@ describe('mobile push provider boundary', () => {
             code: 'MOBILE_PUSH_DELIVERY_DISABLED',
         });
         expect(findMany).not.toHaveBeenCalled();
+
+        const accessDisabled = createMobilePushService({
+            tenantDb: () => ({
+                company: { findFirst: vi.fn().mockResolvedValue({ id: COMPANY_ID, features: { mobileAccessDisabled: true } }) },
+                mobilePushToken: { findMany },
+            }),
+        });
+        await expect(accessDisabled.dispatch(COMPANY_ID, USER_ID, payload)).rejects.toMatchObject({
+            code: 'MOBILE_PUSH_DELIVERY_DISABLED',
+        });
+        expect(findMany).not.toHaveBeenCalled();
     });
 
     it('reports unsupported platforms, missing adapters, and all non-terminal provider dispositions', async () => {

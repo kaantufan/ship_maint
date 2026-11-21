@@ -1,9 +1,11 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import path from 'node:path';
 
 const DATABASE_PREFIX = 'neryth_mobile_push_race_';
 const E2E_MODE_SENTINEL = 'NERYTH_DISPOSABLE_MOBILE_E2E';
 const HOSTILE_TEST_SENTINEL = 'NERYTH_DISPOSABLE_MOBILE_SYNC_HOSTILE';
+const RUN_BASE = fs.realpathSync(fs.existsSync('/private/tmp') ? '/private/tmp' : '/tmp');
 
 export type MobileSyncHostileEnvironment = {
     databaseUrl: string;
@@ -43,11 +45,12 @@ function deterministicFixtureUuid(runNonce: string, label: string): string {
 }
 
 function readOwnedManifest(manifestPath: string, runNonce: string): Manifest {
-    const expectedPath = `/private/tmp/neryth-mobile-e2e.${runNonce}/manifest.json`;
+    const runRoot = path.join(RUN_BASE, `neryth-mobile-e2e.${runNonce}`);
+    const expectedPath = path.join(runRoot, 'manifest.json');
     if (manifestPath !== expectedPath) {
         throw new Error('Mobile sync hostile test manifest is not the exact run-owned path');
     }
-    const parent = fs.lstatSync(`/private/tmp/neryth-mobile-e2e.${runNonce}`);
+    const parent = fs.lstatSync(runRoot);
     const manifest = fs.lstatSync(manifestPath);
     if (!parent.isDirectory() || parent.isSymbolicLink() || (parent.mode & 0o777) !== 0o700
         || !manifest.isFile() || manifest.isSymbolicLink() || (manifest.mode & 0o777) !== 0o600) {
@@ -58,10 +61,10 @@ function readOwnedManifest(manifestPath: string, runNonce: string): Manifest {
 
 export function validateMobileSyncHostileEnvironment(environment: NodeJS.ProcessEnv): MobileSyncHostileEnvironment {
     const databaseUrl = environment.NERYTH_MOBILE_SYNC_HOSTILE_TEST_DATABASE_URL || '';
-    const runNonce = environment.NERYTH_MOBILE_E2E_RUN_NONCE || '';
-    const manifestPath = environment.NERYTH_MOBILE_E2E_MANIFEST || '';
+    const runNonce = environment.NERYTH_MOBILE_SYNC_TEST_RUN_NONCE || '';
+    const manifestPath = environment.NERYTH_MOBILE_SYNC_TEST_MANIFEST || '';
     if (environment.NERYTH_MOBILE_SYNC_HOSTILE_TEST_SENTINEL !== HOSTILE_TEST_SENTINEL
-        || environment.NERYTH_MOBILE_E2E_MODE !== E2E_MODE_SENTINEL
+        || environment.NERYTH_MOBILE_SYNC_TEST_MODE !== E2E_MODE_SENTINEL
         || !/^[0-9a-f]{32,64}$/.test(runNonce)) {
         throw new Error('Mobile sync hostile PostgreSQL test requires exact disposable sentinels');
     }

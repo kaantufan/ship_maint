@@ -324,3 +324,33 @@ describe('Modal — focus and interaction (B6)', () => {
         expect(handleClose).toHaveBeenCalledTimes(1);
     });
 });
+
+describe('Modal — semantics and stacking (A11Y-03)', () => {
+    afterEach(() => {
+        document.getElementById('modal-portal-root')?.remove();
+    });
+
+    it('is a named modal dialog', async () => {
+        await renderAndFlush(<Modal isOpen title="Named dialog" onClose={() => {}}><p>body</p></Modal>);
+        const dialog = screen.getByRole('dialog', { name: 'Named dialog' });
+        expect(dialog).toHaveAttribute('aria-modal', 'true');
+    });
+
+    it('gives stacked modals distinct title ids and closes only the topmost on Escape', async () => {
+        const closeOuter = vi.fn();
+        const closeInner = vi.fn();
+        await renderAndFlush(
+            <>
+                <Modal isOpen title="Outer" onClose={closeOuter}><p>outer</p></Modal>
+                <Modal isOpen title="Inner" onClose={closeInner}><p>inner</p></Modal>
+            </>
+        );
+
+        const ids = screen.getAllByRole('dialog').map((d) => d.getAttribute('aria-labelledby'));
+        expect(new Set(ids).size).toBe(2);
+
+        fireEvent.keyDown(document, { key: 'Escape' });
+        expect(closeInner).toHaveBeenCalledTimes(1);
+        expect(closeOuter).not.toHaveBeenCalled();
+    });
+});

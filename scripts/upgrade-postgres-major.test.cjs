@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 
 const assert = require('node:assert/strict');
+const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 
@@ -97,4 +99,58 @@ test('hostile ambient Docker and volume routing is refused', () => {
     assert.match(source, new RegExp(name));
   }
   assert.match(source, /Refusing inherited Docker\/Compose routing variable/);
+});
+
+test('major upgrade rejects unsigned and forged owner-Mac evidence', () => {
+  const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-upgrade-owner-ack-'));
+  const state = path.join(fixture, 'state');
+  const backups = path.join(fixture, 'backups');
+  const calls = path.join(fixture, 'calls');
+  const sourceSha = '5'.repeat(40);
+  const setId = 'predeploy_20260820_230000';
+  const manifest = path.join(backups, `backup_${setId}.manifest.json`);
+  const marker = path.join(state, 'last-backup.json');
+  const functionSource = source.match(/validate_recent_backup\(\) \{[\s\S]*?^\}/m)?.[0] ?? '';
+  try {
+    fs.mkdirSync(state, { mode: 0o700 });
+    fs.mkdirSync(backups, { mode: 0o700 });
+    fs.writeFileSync(manifest, '{"fixture":true}\n', { mode: 0o600 });
+    const manifestSha = require('node:crypto').createHash('sha256')
+      .update(fs.readFileSync(manifest)).digest('hex');
+    const harness = path.join(fixture, 'run.sh');
+    fs.writeFileSync(harness, `#!/bin/bash
+set -euo pipefail
+STATE_DIR="$HARNESS_STATE"
+PROJECT_DIR="$HARNESS_PROJECT"
+SOURCE_SHA="$HARNESS_SHA"
+require_owner_file() { [ -f "$1" ] && [ ! -L "$1" ]; }
+sha256_file() { /usr/bin/shasum -a 256 "$1" | /usr/bin/awk '{print $1}'; }
+verify_owner_mac_recovery_evidence() { printf 'VERIFY:%s\n' "$1" >> "$HARNESS_CALLS"; [ "$HARNESS_VERIFY" = pass ]; }
+${functionSource}
+validate_recent_backup
+`, { mode: 0o700 });
+    const base = {
+      version: 2, set_id: setId, kind: 'predeploy', source_sha: sourceSha,
+      completed_epoch: Math.floor(Date.now() / 1000), manifest_sha256: manifestSha,
+      offsite_committed: true, offsite_provider: 'owner-mac-encrypted-pull',
+    };
+    const invoke = (value, verifier = 'pass') => {
+      fs.writeFileSync(marker, JSON.stringify(value), { mode: 0o600 });
+      fs.rmSync(calls, { force: true });
+      const result = spawnSync('bash', [harness], { encoding: 'utf8', env: {
+        ...process.env, HARNESS_CALLS: calls, HARNESS_PROJECT: fixture,
+        HARNESS_SHA: sourceSha, HARNESS_STATE: state, HARNESS_VERIFY: verifier,
+      } });
+      return { result, calls: fs.existsSync(calls) ? fs.readFileSync(calls, 'utf8') : '' };
+    };
+    assert.notEqual(invoke(base).result.status, 0);
+    const candidate = { ...base, owner_mac_recovery_ack: { version: 1,
+      identity: 'neryth-owner-mac-backup', namespace: 'neryth-owner-mac-recovery-ack-v1' } };
+    const forged = invoke(candidate, 'fail');
+    assert.notEqual(forged.result.status, 0);
+    assert.equal(forged.calls, 'VERIFY:latest\n');
+    assert.equal(invoke(candidate).result.status, 0);
+  } finally {
+    fs.rmSync(fixture, { recursive: true, force: true });
+  }
 });

@@ -101,6 +101,7 @@ describe('PDF inventory report low-stock filter', () => {
       id: 'report-reservation',
       generation: 0,
       objectKey: 'company-a/reports/report.pdf',
+      byteSize: 3n,
     });
     mocks.writeReservedStorageUpload.mockResolvedValue(undefined);
     mocks.storageGetSignedUrl.mockResolvedValue('https://storage.test/signed');
@@ -413,6 +414,7 @@ describe('PDF inventory report low-stock filter', () => {
       'reports',
       expect.any(String),
       REPORT_STORAGE_RETENTION_MS,
+      3,
     );
     expect(REPORT_STORAGE_RETENTION_MS)
       .toBeGreaterThan(REPORT_SIGNED_URL_TTL_SECONDS * 1_000);

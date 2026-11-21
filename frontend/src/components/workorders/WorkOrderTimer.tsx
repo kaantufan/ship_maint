@@ -18,7 +18,9 @@ import { Input, Textarea } from '../ui/input';
 import { Badge } from '../ui/badge';
 import { Card, CardHeader, CardContent } from '../ui/card';
 import { cn } from '../../lib/utils';
+import { formatDate } from '../../lib/format';
 import type { TimeEntry } from '../../types/timeEntry';
+import ConfirmDialog from '../ConfirmDialog';
 
 interface WorkOrderTimerProps {
     workOrderId: string;
@@ -42,10 +44,6 @@ function formatDuration(minutes: number): string {
 
 function formatTime(dateString: string): string {
     return new Date(dateString).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-}
-
-function formatDate(dateString: string): string {
-    return new Date(dateString).toLocaleDateString();
 }
 
 export function WorkOrderTimer({
@@ -102,11 +100,8 @@ export function WorkOrderTimer({
         }
     };
 
-    const handleDelete = (entryId: string) => {
-        if (confirm(t('workOrders.confirmDeleteTimeEntry'))) {
-            onDelete(entryId);
-        }
-    };
+    const [deleteEntryId, setDeleteEntryId] = useState<string | null>(null);
+    const handleDelete = (entryId: string) => setDeleteEntryId(entryId);
 
     const handleEdit = (entry: TimeEntry) => {
         setEditingEntry(entry.id);
@@ -148,7 +143,7 @@ export function WorkOrderTimer({
                         <div className="flex items-center gap-3">
                             <div className={cn(
                                 'w-12 h-12 rounded-full flex items-center justify-center',
-                                activeEntry ? 'bg-[rgb(var(--n-accent))] text-white animate-pulse' : 'bg-[rgb(var(--n-panel-alt))] text-[rgb(var(--n-muted))]'
+                                activeEntry ? 'bg-[rgb(var(--n-accent))] text-[rgb(var(--n-on-accent))] animate-pulse' : 'bg-[rgb(var(--n-panel-alt))] text-[rgb(var(--n-muted))]'
                             )}>
                                 <Clock className="w-6 h-6" />
                             </div>
@@ -240,12 +235,14 @@ export function WorkOrderTimer({
                                                         value={editDuration}
                                                         onChange={(e) => setEditDuration(e.target.value)}
                                                         className="w-24 text-sm"
+                                                        aria-label={t('workOrders.actualDuration')}
                                                         placeholder="HH:MM"
                                                     />
                                                     <Button
                                                         variant="ghost"
                                                         size="icon"
-                                                        className="h-8 w-8"
+                                                        className="h-11 w-11"
+                                                        aria-label={t('common.save')}
                                                         onClick={() => handleSaveEdit(entry.id)}
                                                     >
                                                         <Check className="w-4 h-4 text-[rgb(var(--n-ok))]" />
@@ -253,7 +250,8 @@ export function WorkOrderTimer({
                                                     <Button
                                                         variant="ghost"
                                                         size="icon"
-                                                        className="h-8 w-8"
+                                                        className="h-11 w-11"
+                                                        aria-label={t('common.cancel')}
                                                         onClick={() => setEditingEntry(null)}
                                                     >
                                                         <X className="w-4 h-4 text-[rgb(var(--n-crit))]" />
@@ -283,7 +281,8 @@ export function WorkOrderTimer({
                                                 <Button
                                                     variant="ghost"
                                                     size="icon"
-                                                    className="h-8 w-8"
+                                                    className="h-11 w-11"
+                                                    aria-label={t('common.edit')}
                                                     onClick={() => handleEdit(entry)}
                                                 >
                                                     <Edit2 className="w-4 h-4 text-[rgb(var(--n-muted))]" />
@@ -292,7 +291,8 @@ export function WorkOrderTimer({
                                             <Button
                                                 variant="ghost"
                                                 size="icon"
-                                                className="h-8 w-8"
+                                                className="h-11 w-11"
+                                                aria-label={t('common.delete')}
                                                 onClick={() => handleDelete(entry.id)}
                                             >
                                                 <Trash2 className="w-4 h-4 text-[rgb(var(--n-crit))]" />
@@ -314,6 +314,19 @@ export function WorkOrderTimer({
                     </div>
                 )}
             </CardContent>
+
+            <ConfirmDialog
+                isOpen={deleteEntryId !== null}
+                onClose={() => setDeleteEntryId(null)}
+                onConfirm={() => {
+                    if (deleteEntryId) onDelete(deleteEntryId);
+                    setDeleteEntryId(null);
+                }}
+                title={t('workOrders.confirmDeleteTimeEntryTitle')}
+                message={t('workOrders.confirmDeleteTimeEntry')}
+                confirmText={t('common.delete')}
+                isDestructive
+            />
         </Card>
     );
 }

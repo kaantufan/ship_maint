@@ -17,12 +17,14 @@ import {
 } from '@phosphor-icons/react';
 import { certificatesAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
-import { useAuthStore, isAdmin, hasPermission } from '../store/authStore';
+import { useAuthStore, canWriteWithPermission } from '../store/authStore';
 import { useTerminology } from '../hooks/useTerminology';
 import Modal from '../components/Modal';
+import { safeExternalUrl } from '../lib/safeNavigation';
 import toast from 'react-hot-toast';
 import ExpiryBadge, { CertificateStatusBadge } from '../components/certificates/ExpiryBadge';
 import { ClassSocietyBadge } from '../components/certificates/ClassSocietySelector';
+import { formatDate } from '../lib/format';
 
 interface Certificate {
   id: string;
@@ -84,8 +86,8 @@ export default function CertificateDetail() {
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
-  const canEdit = hasPermission(user, 'CERTIFICATE_UPDATE') || isAdmin(user);
-  const canDelete = hasPermission(user, 'CERTIFICATE_DELETE') || isAdmin(user);
+  const canEdit = canWriteWithPermission(user, 'CERTIFICATE_UPDATE');
+  const canDelete = canWriteWithPermission(user, 'CERTIFICATE_DELETE');
 
   // Fetch certificate
   const { data: certificateData, isLoading: loading } = useQuery({
@@ -96,14 +98,6 @@ export default function CertificateDetail() {
 
   const certificate: Certificate | undefined = certificateData?.data;
 
-  const formatDate = (dateStr?: string | null) => {
-    if (!dateStr) return '-';
-    return new Date(dateStr).toLocaleDateString('en-US', {
-      day: '2-digit',
-      month: 'long',
-      year: 'numeric',
-    });
-  };
 
   const handleDelete = async () => {
     if (!id) return;
@@ -146,8 +140,10 @@ export default function CertificateDetail() {
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div className="flex items-center gap-3">
           <button
+            type="button"
             onClick={() => navigate('/certificates')}
-            className="p-2 rounded-lg hover:bg-n-panel-alt transition-colors"
+            aria-label={i18t('common.back')}
+            className="p-2 min-h-11 min-w-11 inline-flex items-center justify-center rounded-lg hover:bg-n-panel-alt transition-colors"
           >
             <ArrowLeft size={20} className="text-n-muted" />
           </button>
@@ -401,15 +397,19 @@ export default function CertificateDetail() {
                     {certificate.documentUrl.split('/').pop()}
                   </span>
                 </div>
-                <a
-                  href={certificate.documentUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="btn-secondary w-full flex items-center justify-center gap-2 text-sm"
-                >
-                  <ExternalLink size={14} />
-                  {i18t('certificates.viewDocument')}
-                </a>
+                {safeExternalUrl(certificate.documentUrl) ? (
+                  <a
+                    href={safeExternalUrl(certificate.documentUrl) ?? undefined}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn-secondary w-full flex items-center justify-center gap-2 text-sm"
+                  >
+                    <ExternalLink size={14} />
+                    {i18t('certificates.viewDocument')}
+                  </a>
+                ) : (
+                  <p className="text-xs text-n-muted break-all">{certificate.documentUrl}</p>
+                )}
               </div>
             </motion.div>
           )}

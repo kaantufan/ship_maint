@@ -9,12 +9,15 @@ import {
   MobileAttachmentState,
   MobileChangeEventSchema,
   MobileDeletionRequestCreateSchema,
+  MobileDeletionRequestCreateResponseSchema,
+  MobileDeletionRequestCurrentResponseSchema,
   MobileDeletionRequestQuerySchema,
   MobileOperationEnvelopeSchema,
   MobileOperationState,
   MobileSyncBatchRequestSchema,
   MobileSyncBatchStatusRequestSchema,
   MobileSyncChangesRequestSchema,
+  mobileExpectedEntityType,
 } from './index.js';
 
 const IDS = {
@@ -77,6 +80,32 @@ function batch(overrides: Record<string, unknown> = {}) {
 }
 
 describe('mobile Task 4 request contracts', () => {
+  it('exports the authoritative operation entity mapping and fails closed for unknown operations', () => {
+    expect([
+      'WORK_ORDER_START',
+      'WORK_ORDER_PAUSE',
+      'WORK_ORDER_COMPLETION_SUBMIT',
+      'CHECKLIST_ITEM_CAS',
+      'MEASUREMENT_APPEND',
+      'COMMENT_APPEND',
+      'TIME_ENTRY_APPEND',
+      'EVIDENCE_DESCRIPTOR_APPEND',
+      'INVENTORY_CONSUMPTION_APPEND',
+    ].map((operationType) => [operationType, mobileExpectedEntityType(operationType)])).toStrictEqual([
+      ['WORK_ORDER_START', 'WorkOrder'],
+      ['WORK_ORDER_PAUSE', 'WorkOrder'],
+      ['WORK_ORDER_COMPLETION_SUBMIT', 'WorkOrder'],
+      ['CHECKLIST_ITEM_CAS', 'WorkOrderChecklist'],
+      ['MEASUREMENT_APPEND', 'Part'],
+      ['COMMENT_APPEND', 'WorkOrder'],
+      ['TIME_ENTRY_APPEND', 'WorkOrder'],
+      ['EVIDENCE_DESCRIPTOR_APPEND', 'WorkOrder'],
+      ['INVENTORY_CONSUMPTION_APPEND', 'WorkOrder'],
+    ]);
+    expect(mobileExpectedEntityType('WORK_ORDER_APPROVE')).toBeNull();
+    expect(mobileExpectedEntityType('__proto__')).toBeNull();
+  });
+
   it('accepts only the exact queued operation ingress envelope', () => {
     expect(MobileOperationEnvelopeSchema.safeParse(operation()).success).toBe(true);
     expect(MobileOperationEnvelopeSchema.safeParse(operation({
@@ -114,6 +143,16 @@ describe('mobile Task 4 request contracts', () => {
     }
     expect(MobileOperationEnvelopeSchema.safeParse(operation({ deviceSignature: 'a'.repeat(MOBILE_MAX_SIGNATURE_LENGTH + 1) })).success).toBe(false);
     expect(MobileOperationEnvelopeSchema.safeParse(operation({ baseVersion: 'v'.repeat(257) })).success).toBe(false);
+  });
+
+  it('binds a correction successor to the original operation inside the signed strict envelope', () => {
+    const originalOperationId = '99999999-9999-4999-8999-999999999999';
+    expect(MobileOperationEnvelopeSchema.safeParse(operation({
+      correctionForOperationId: originalOperationId,
+    })).success).toBe(true);
+    expect(MobileOperationEnvelopeSchema.safeParse(operation({
+      correctionForOperationId: 'not-a-uuid',
+    })).success).toBe(false);
   });
 
   it('requires exact outer/operation scope and batch consistency', () => {
@@ -200,6 +239,7 @@ describe('mobile Task 4 request contracts', () => {
       entityType: 'workOrder',
       entityId: IDS.entityId,
       fileName: 'evidence.jpg',
+      evidenceKind: 'PHOTO',
       mimeType: 'image/jpeg',
       byteSize: 4_194_304,
       sha256: SHA256,
@@ -216,6 +256,7 @@ describe('mobile Task 4 request contracts', () => {
       protocolVersion: 1,
       clientEvidenceId: undefined,
       idempotencyKey: undefined,
+      evidenceKind: undefined,
     }).success).toBe(true);
 
     const completeRequest = {
@@ -238,15 +279,76 @@ describe('mobile Task 4 request contracts', () => {
       protocolVersion: 2,
       schemaVersion: 1,
       confirmation: 'DELETE_MY_ACCOUNT',
+      currentPassword: 'current-password',
       reason: 'No longer needed',
     }).success).toBe(true);
     expect(MobileDeletionRequestCreateSchema.safeParse({
       protocolVersion: 2,
       schemaVersion: 1,
       confirmation: 'DELETE',
+      currentPassword: 'current-password',
+    }).success).toBe(false);
+    expect(MobileDeletionRequestCreateSchema.safeParse({
+      protocolVersion: 2,
+      schemaVersion: 1,
+      confirmation: 'DELETE_MY_ACCOUNT',
+    }).success).toBe(false);
+    expect(MobileDeletionRequestCreateSchema.safeParse({
+      protocolVersion: 2,
+      schemaVersion: 1,
+      confirmation: 'DELETE_MY_ACCOUNT',
+      currentPassword: 'x'.repeat(1_025),
     }).success).toBe(false);
     expect(MobileDeletionRequestQuerySchema.safeParse({}).success).toBe(true);
     expect(MobileDeletionRequestQuerySchema.safeParse({ principalId: IDS.principalId }).success).toBe(false);
+  });
+
+  it('requires the privacy status credential response bundle to be all-or-none', () => {
+    const base = {
+      deletionRequestId: IDS.opId,
+      status: 'PSEUDONYMIZATION_PENDING' as const,
+      requestedAt: TIMESTAMP,
+      pseudonymizationComplete: false,
+      legalAuditReferencesPreserved: true as const,
+      replayed: false,
+    };
+    const credentials = {
+      privacyStatusToken: 'opaque-privacy-status-token',
+      tokenType: 'Bearer' as const,
+      expiresInSeconds: 900,
+      access: 'PRIVACY_STATUS_ONLY' as const,
+    };
+    expect(MobileDeletionRequestCreateResponseSchema.safeParse(base).success).toBe(false);
+    expect(MobileDeletionRequestCreateResponseSchema.safeParse({ ...base, ...credentials }).success).toBe(true);
+    for (const key of Object.keys(credentials) as Array<keyof typeof credentials>) {
+      const partial: Partial<typeof credentials> = { ...credentials };
+      delete partial[key];
+      expect(MobileDeletionRequestCreateResponseSchema.safeParse({ ...base, ...partial }).success).toBe(false);
+    }
+  });
+
+  it('accepts only authoritative deletion lifecycle states on the current-status boundary', () => {
+    const base = {
+      deletionRequestId: IDS.opId,
+      requestedAt: TIMESTAMP,
+      pseudonymizationComplete: false,
+      legalAuditReferencesPreserved: true as const,
+    };
+    for (const status of ['PSEUDONYMIZATION_PENDING', 'PROCESSING', 'COMPLETED', 'REJECTED']) {
+      expect(MobileDeletionRequestCurrentResponseSchema.safeParse({
+        deletionRequest: {
+          ...base,
+          status,
+          pseudonymizationComplete: status === 'COMPLETED',
+        },
+      }).success).toBe(true);
+    }
+    expect(MobileDeletionRequestCurrentResponseSchema.safeParse({
+      deletionRequest: { ...base, status: 'ADMIN_OVERRIDE_COMPLETE' },
+    }).success).toBe(false);
+    expect(MobileDeletionRequestCurrentResponseSchema.safeParse({
+      deletionRequest: { ...base, status: 'PROCESSING', rawProviderReceipt: 'secret' },
+    }).success).toBe(false);
   });
 
   it('exposes honest attachment states', () => {

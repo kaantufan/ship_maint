@@ -116,6 +116,12 @@ export function assertTenantOwnedStorageKey(
     }
 }
 
+export type S3PrivateObjectStore = {
+    client: S3Client;
+    bucket: string;
+    withWriteBudget: <T>(additionalBytes: number, write: () => Promise<T>, signal?: AbortSignal) => Promise<T>;
+};
+
 /**
  * S3-compatible storage service.
  * Works with AWS S3, Hetzner Object Storage, MinIO, Cloudflare R2, etc.
@@ -246,6 +252,41 @@ export class S3StorageService implements IStorageService {
         }
     }
 
+    /** The caller reserves peak new bytes; zero-growth cleanup and replays stay possible at a full budget. */
+    async withPrivateWriteBudget<T>(
+        additionalBytes: number,
+        write: () => Promise<T>,
+        signal?: AbortSignal,
+    ): Promise<T> {
+        if (!Number.isSafeInteger(additionalBytes) || additionalBytes < 0) {
+            throw new Error('S3_STORAGE_BUDGET_INPUT_INVALID');
+        }
+        if (additionalBytes === 0 || config.storageBudgetHardLimitBytes == null) {
+            throwIfStorageReadAborted(signal);
+            return write();
+        }
+        const previousTail = this.budgetWriteTail;
+        let release: (() => void) | undefined;
+        this.budgetWriteTail = new Promise<void>((resolve) => { release = resolve; });
+        await previousTail;
+        try {
+            await this.assertWriteWithinBudget(additionalBytes, signal);
+            throwIfStorageReadAborted(signal);
+            return await write();
+        } finally {
+            release?.();
+        }
+    }
+
+    /** Shares this service's client, bucket and budget mutex with the private mobile attachment provider. */
+    privateObjectStore(): S3PrivateObjectStore {
+        return {
+            client: this.client,
+            bucket: this.bucket,
+            withWriteBudget: (additionalBytes, write, signal) => this.withPrivateWriteBudget(additionalBytes, write, signal),
+        };
+    }
+
     async getSignedUrl(key: string, expiresInSeconds: number = 300): Promise<string> {
         const command = new GetObjectCommand({
             Bucket: this.bucket,
@@ -355,20 +396,39 @@ export class S3StorageService implements IStorageService {
  * Stores files in uploads/{tenantId}/{category}/ directory.
  * Signed URLs are simulated using HMAC tokens with expiry.
  */
+export type LocalPrivateWriteBudgetOptions = {
+    storageRoot: string;
+    productionMode: boolean;
+    productionEnabled: boolean;
+    hardLimitBytes: number | null;
+};
+
+export type LocalPrivateWriteBudget = <T>(
+    additionalBytes: number,
+    write: () => Promise<T> | T,
+    signal?: AbortSignal,
+) => Promise<T>;
+
 export class LocalStorageService implements IStorageService {
     private basePath: string;
     private readonly productionMode: boolean;
+    private readonly hardLimitBytes: number | null;
 
     private static readonly BUDGET_LOCK_NAME = '.neryth-storage-budget.lock';
-    private static readonly BUDGET_LOCK_STALE_MS = 120_000;
     private static readonly BUDGET_LOCK_WAIT_MS = 10_000;
     private static readonly INVENTORY_ENTRY_LIMIT = 100_000;
 
-    constructor() {
-        this.productionMode = config.nodeEnv === 'production';
-        this.basePath = path.isAbsolute(config.uploadDir)
-            ? config.uploadDir
-            : path.join(process.cwd(), config.uploadDir);
+    constructor(options?: LocalPrivateWriteBudgetOptions) {
+        this.productionMode = options?.productionMode ?? (config.nodeEnv === 'production');
+        this.hardLimitBytes = options ? options.hardLimitBytes : config.storageBudgetHardLimitBytes;
+        if (options && this.hardLimitBytes !== null
+            && (!Number.isSafeInteger(this.hardLimitBytes) || this.hardLimitBytes <= 0)) {
+            throw new Error('STORAGE_BUDGET_HARD_LIMIT_BYTES_INVALID');
+        }
+        const storageRoot = options?.storageRoot ?? config.uploadDir;
+        this.basePath = path.isAbsolute(storageRoot)
+            ? storageRoot
+            : path.join(process.cwd(), storageRoot);
 
         // Ensure base directory exists
         if (!fs.existsSync(this.basePath)) {
@@ -376,7 +436,7 @@ export class LocalStorageService implements IStorageService {
             fs.mkdirSync(this.basePath, { recursive: true });
         }
         if (this.productionMode) {
-            if (!config.localStorageProductionEnabled) {
+            if (!(options?.productionEnabled ?? config.localStorageProductionEnabled)) {
                 throw new Error('LOCAL_STORAGE_PRODUCTION_DISABLED');
             }
             this.assertSafeProductionDirectory(this.basePath);
@@ -485,16 +545,8 @@ export class LocalStorageService implements IStorageService {
                     || stat.uid !== this.currentUid()
                     || (stat.mode & 0o077) !== 0
                 ) throw new Error('LOCAL_STORAGE_BUDGET_LOCK_UNSAFE');
-                if (Date.now() - stat.mtimeMs > LocalStorageService.BUDGET_LOCK_STALE_MS) {
-                    const stalePath = `${lockPath}.stale.${crypto.randomUUID()}`;
-                    try {
-                        fs.renameSync(lockPath, stalePath);
-                        fs.rmSync(stalePath, { recursive: true });
-                    } catch (renameError) {
-                        if ((renameError as NodeJS.ErrnoException).code !== 'ENOENT') throw renameError;
-                    }
-                    continue;
-                }
+                // Age cannot prove that a writer stopped. Reconcile orphaned
+                // locks only while every producer for this root is quiesced.
                 await new Promise((resolve) => setTimeout(resolve, 50));
             }
         }
@@ -518,6 +570,35 @@ export class LocalStorageService implements IStorageService {
             fs.closeSync(descriptor);
         }
         fs.rmSync(lockPath, { recursive: true });
+    }
+
+    /** The caller reserves peak new bytes, including staging, temporary files and metadata. */
+    async withPrivateWriteBudget<T>(
+        additionalBytes: number,
+        write: () => Promise<T> | T,
+        signal?: AbortSignal,
+    ): Promise<T> {
+        if (!Number.isSafeInteger(additionalBytes) || additionalBytes < 0) {
+            throw new Error('LOCAL_STORAGE_BUDGET_INPUT_INVALID');
+        }
+        this.assertSafeProductionDirectory(this.basePath);
+        const token = await this.acquireProductionBudgetLock(signal);
+        try {
+            const limit = this.hardLimitBytes;
+            if (this.productionMode && limit === null) throw new Error('LOCAL_STORAGE_BUDGET_REQUIRED');
+            const existingBytes = this.inventoryProductionBytes();
+            // Cleanup and no-growth operations must remain possible after a ceiling is lowered.
+            if (additionalBytes > 0 && limit !== null
+                && (additionalBytes > limit || existingBytes > limit - additionalBytes)) {
+                throw new StorageBudgetExceededError();
+            }
+            throwIfStorageReadAborted(signal);
+            const result = await write();
+            throwIfStorageReadAborted(signal);
+            return result;
+        } finally {
+            this.releaseProductionBudgetLock(token);
+        }
     }
 
     private writeProductionObject(fullPath: string, buffer: Buffer): void {
@@ -573,19 +654,9 @@ export class LocalStorageService implements IStorageService {
         const fullDir = path.dirname(fullPath);
         if (this.productionMode) {
             this.ensureSafeProductionObjectDirectory(fullDir);
-            const token = await this.acquireProductionBudgetLock(signal);
-            try {
-                const limit = config.storageBudgetHardLimitBytes;
-                if (limit === null) throw new Error('LOCAL_STORAGE_BUDGET_REQUIRED');
-                if (buffer.length > limit || this.inventoryProductionBytes() + buffer.length > limit) {
-                    throw new StorageBudgetExceededError();
-                }
-                throwIfStorageReadAborted(signal);
+            await this.withPrivateWriteBudget(buffer.length, () => {
                 this.writeProductionObject(fullPath, buffer);
-                throwIfStorageReadAborted(signal);
-            } finally {
-                this.releaseProductionBudgetLock(token);
-            }
+            }, signal);
             return;
         }
         if (!fs.existsSync(fullDir)) {
@@ -726,6 +797,15 @@ export class LocalStorageService implements IStorageService {
     }
 }
 
+/** Shares the generic LOCAL writer's filesystem mutex and complete root inventory. */
+export function createLocalPrivateWriteBudget(options: LocalPrivateWriteBudgetOptions): LocalPrivateWriteBudget {
+    if (!path.isAbsolute(options.storageRoot)) throw new Error('LOCAL_STORAGE_BUDGET_ROOT_INVALID');
+    const service = new LocalStorageService(options);
+    return <T>(additionalBytes: number, write: () => Promise<T> | T, signal?: AbortSignal) => (
+        service.withPrivateWriteBudget(additionalBytes, write, signal)
+    );
+}
+
 /**
  * Get the secret used for signing/verifying local-storage signed URLs.
  * Uses a dedicated SIGNED_URL_SECRET in production so a file-link key can
@@ -758,4 +838,11 @@ export function getStorageService(): IStorageService {
     }
 
     return storageInstance;
+}
+
+/** The configured S3 client/bucket for private custody; any other provider is a configuration error. */
+export function getS3PrivateObjectStore(): S3PrivateObjectStore {
+    const storage = getStorageService();
+    if (!(storage instanceof S3StorageService)) throw new Error('STORAGE_PROVIDER_S3_REQUIRED');
+    return storage.privateObjectStore();
 }

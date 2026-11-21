@@ -241,22 +241,22 @@
       "phase": "focused",
       "runner": "playwright",
       "project": "chromium",
-      "repoRelativeFile": "tests/e2e/admin-passkey-session.spec.ts",
+      "repoRelativeFile": "tests/e2e/admin-totp-session.spec.ts",
       "expectedStatus": "passed",
-      "criticalTags": ["admin", "auth", "webauthn"],
+      "criticalTags": ["admin", "auth", "totp", "trusted-device"],
       "fullTitlePaths": [
-        "admin passkey session bootstrap > enrolls a virtual passkey then keeps the protected route after atomic verification and me bootstrap"
+        "admin authenticator session bootstrap > enrolls TOTP, issues 16 recovery codes, and proves the trusted-browser login"
       ]
     },
     {
       "phase": "full",
       "runner": "playwright",
       "project": "chromium",
-      "repoRelativeFile": "tests/e2e/admin-passkey-session.spec.ts",
+      "repoRelativeFile": "tests/e2e/admin-totp-session.spec.ts",
       "expectedStatus": "passed",
-      "criticalTags": ["admin", "auth", "webauthn"],
+      "criticalTags": ["admin", "auth", "totp", "trusted-device"],
       "fullTitlePaths": [
-        "admin passkey session bootstrap > enrolls a virtual passkey then keeps the protected route after atomic verification and me bootstrap"
+        "admin authenticator session bootstrap > enrolls TOTP, issues 16 recovery codes, and proves the trusted-browser login"
       ]
     },
     {
@@ -267,7 +267,7 @@
       "expectedStatus": "passed",
       "criticalTags": ["tenant", "auth", "provider"],
       "fullTitlePaths": [
-        "auth/email lifecycle PostgreSQL contract (opt-in) > stores only a hashed, purpose-bound invitation and consumes it once"
+        "auth/email lifecycle PostgreSQL contract (opt-in) > consumes a purpose-bound invitation once and starts a 30-day trial only after explicit admin approval"
       ]
     },
     {
@@ -570,6 +570,7 @@
       "expectedStatus": "passed",
       "criticalTags": ["tenant", "facility", "mobile"],
       "fullTitlePaths": [
+        "mobile attachment fencing against disposable PostgreSQL > allows exact pending scanner recovery while rejecting hostile rescan claims",
         "mobile attachment fencing against disposable PostgreSQL > proves migrated trigger plus real-table concurrency fencing with the application role"
       ]
     },

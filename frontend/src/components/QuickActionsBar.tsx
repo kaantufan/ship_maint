@@ -22,7 +22,7 @@ export default function QuickActionsBar() {
 
     // v7.4 A4: defaultValue must be English (fallbackLng=en) — TR lives in tr.json
     const actions = [
-        ...(canCreateMaintenance ? [{ to: "/maintenance?create=true", icon: Wrench, label: t("dashboard.quickActions.newMaintenance", "New Maintenance"), color: "text-n-ok" }] : []),
+        ...(canCreateMaintenance ? [{ to: "/maintenance?create=true", icon: Wrench, label: t("dashboard.quickActions.newMaintenance", "New maintenance record"), color: "text-n-ok" }] : []),
         ...(isAdmin(user) ? [{ to: "/facilities?create=true", icon: Buildings, label: t("dashboard.quickActions.newFacility", { defaultValue: "New {{facility}}", facility: term.facility }), color: "text-n-warn" }] : []),
         ...(isTenantAdmin(user) ? [{ to: "/access-management?create=true", icon: UserPlus, label: t("accessManagement.create", "Create user"), color: "text-n-crit" }] : []),
     ];

@@ -24,6 +24,7 @@ const PUBLIC_BINARY_PATTERNS = Object.freeze([
   /^assets\/neryth-(?:display|mono|sans)-latin-ext\.[a-f0-9]{10}\.woff2$/,
   /^assets\/favicon-(?:192|512)\.[a-f0-9]{10}\.png$/,
   /^assets\/favicon\.[a-f0-9]{10}\.ico$/,
+  /^favicon\.ico$/,
 ]);
 
 function normalizedPath(file) {

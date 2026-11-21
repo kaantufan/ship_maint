@@ -17,6 +17,8 @@ const namedEntities = Object.freeze({
   zerowidthspace: '\u200b', zwj: '\u200d', zwnj: '\u200c',
 });
 
+const storageTechnologyDisclosure = /document\s*\.\s*cookie|\blocalStorage\b|\bsessionStorage\b|\bindexedDB\b/i;
+const shortLatencyClaim = /15\s*[- ]\s*minute|15 dakika/i;
 const forbiddenText = [
   /\x54\x4f\x44\x4f/i,
   /\x46\x49\x58\x4d\x45/i,
@@ -30,12 +32,15 @@ const forbiddenText = [
   /(?:^|[\s"'`{,;])(?:TOKEN|SECRET|PASSWORD|CREDENTIALS?|API[_-]?KEY|[A-Z][A-Z0-9_]*(?:_TOKEN|_SECRET|_PASSWORD|_CREDENTIALS?|_API_KEY))\s*(?:=|:)\s*["']?[A-Za-z0-9_./+=$-]{4,}/m,
   /(?:offline|çevrim[\s-]*dışı).{0,40}(?:sync|synchronization|senkronizasyon|eşitle)|(?:sync|synchronization|senkronizasyon|eşitle).{0,40}(?:offline|çevrim[\s-]*dışı)/i,
   /never hallucinates|asla (?:uydurmaz|halüsinasyon)|automatic technician assignment|otomatik teknisyen atama/i,
-  /audit\s*[- ]\s*ready|denetime hazır|real\s*[- ]\s*time|gerçek zamanlı|15\s*[- ]\s*minute|15 dakika/i,
+  /audit\s*[- ]\s*ready|denetime hazır|real\s*[- ]\s*time|gerçek zamanlı/i,
+  shortLatencyClaim,
   /\b(?:TLS|AES|KMS|SOC|ISO)\b|EU\s*[- ]\s*only|yalnızca AB|Frankfurt|24\s*\/\s*7|7\s*\/\s*24|72\s*[- ]\s*hour|72 saat/i,
   /Neryth\s+(?:Yazılım\s+)?(?:A\.\s*Ş\.?|Ltd\.?|LLC|Inc\.?|GmbH)/i,
   /(?:prompt|provenance|private master|generation metadata).{0,24}(?:manifest|record|asset|image)/i,
   /googletagmanager|google-analytics|\bgtag\s*\(/i,
-  /document\s*\.\s*cookie|\blocalStorage\b|\bsessionStorage\b|\bindexedDB\b/i,
+  storageTechnologyDisclosure,
+  /free[\s-]*forever|\blifetime\s+(?:offer|plan|access)|\bunlimited\b|\bsınırsız\b|süresiz\s+ücretsiz/i,
+  /(?:checkout|buy)\.paddle\.com|cdn\.paddle\.com\/paddle/i,
 ];
 const forbiddenPublicIdentifiers = [
   /(?:^|[^\p{L}\p{N}])(?:demo|synthetic|sentetik)(?=$|[^\p{L}\p{N}])/iu,
@@ -46,12 +51,18 @@ const forbiddenPublicIdentifiers = [
   /(?:^|[^\p{L}\p{N}])(?:DEMO|SYNTHETIC|SENTETIK)(?=\p{Lu}\p{Ll})/u,
   /(?<=\p{Ll})(?:DEMO|SYNTHETIC|SENTETIK)(?=\p{Lu}\p{Ll})/u,
 ];
+const apiDisclosure = /(?:^|[^\p{L}\p{N}])(?:API)(?=$|[^\p{L}\p{N}])/iu;
+const subprocessorDisclosure = /(?:^|[^\p{L}\p{N}])(?:subprocessors?)(?=$|[^\p{L}\p{N}])/iu;
+const turkishSubprocessorDisclosure = /(?:^|[^\p{L}\p{N}])alt\s+işleyen(?:ler|leri)?(?=$|[^\p{L}\p{N}])/iu;
+const tenantArchitectureDisclosure = /(?:^|[^\p{L}\p{N}])(?:multi[\s-]+tenant|tenant\s+isolation)(?=$|[^\p{L}\p{N}])/iu;
 const forbiddenHtmlDisclosure = [
   /(?:^|[^\p{L}\p{N}])(?:temsili(?:dir)?|illustrative)(?=$|[^\p{L}\p{N}])/iu,
-  /(?:^|[^\p{L}\p{N}])(?:RBAC|Open(?:AI|\s+AI|[.\-/·]AI)|GPT|LLM|R(?:\s+|[.\-/·]?)A(?:\s+|[.\-/·]?)G|pgvector|Prisma|Redis|BullMQ|JWT|API)(?=$|[^\p{L}\p{N}])/iu,
-  /(?:^|[^\p{L}\p{N}])(?:webhooks?|subprocessors?)(?=$|[^\p{L}\p{N}])/iu,
-  /(?:^|[^\p{L}\p{N}])alt\s+işleyen(?:ler|leri)?(?=$|[^\p{L}\p{N}])/iu,
-  /(?:^|[^\p{L}\p{N}])(?:multi[\s-]+tenant|tenant\s+isolation)(?=$|[^\p{L}\p{N}])/iu,
+  /(?:^|[^\p{L}\p{N}])(?:RBAC|Open(?:AI|\s+AI|[.\-/·]AI)|GPT|LLM|R(?:\s+|[.\-/·]?)A(?:\s+|[.\-/·]?)G|pgvector|Prisma|Redis|BullMQ|JWT)(?=$|[^\p{L}\p{N}])/iu,
+  /(?:^|[^\p{L}\p{N}])(?:webhooks?)(?=$|[^\p{L}\p{N}])/iu,
+  apiDisclosure,
+  subprocessorDisclosure,
+  turkishSubprocessorDisclosure,
+  tenantArchitectureDisclosure,
   /(?:^|[^\p{L}\p{N}])(?:(?:11|eleven)(?:\s+(?:supported|operational|configurable)){0,2}(?:\s*-\s*|\s*)sectors?|(?:11|on\s*bir)(?:\s+(?:farklı|desteklenen|operasyonel|yapılandırılabilir)){0,2}(?:\s*-\s*|\s*)sektör(?:ler)?|(?:6|six)(?:\s+(?:supported|operational|configurable)){0,2}(?:\s*-\s*|\s*)roles?|(?:6|altı)(?:\s+(?:farklı|desteklenen|operasyonel|yapılandırılabilir)){0,2}(?:\s*-\s*|\s*)rol(?:ler)?)(?=$|[^\p{L}\p{N}])/iu,
   /(?:^|[^\p{L}\p{N}])(?:manual\s*excerpts?|kılavuz\s*parçalar(?:ı|i))(?=$|[^\p{L}\p{N}])/iu,
   /(?:^|[^\p{L}\p{N}])(?:sample[\s-]+(?:data|records?)|(?:data|records?)[\s-]+sample)(?=$|[^\p{L}\p{N}])/iu,
@@ -86,6 +97,7 @@ const allowedNamespaceUrls = new Set([
   'https://www.w3.org/2000/svg',
   'http://www.w3.org/2000/svg',
   'http://www.sitemaps.org/schemas/sitemap/0.9',
+  'http://www.w3.org/1999/xhtml',
 ]);
 const absoluteOrigin = /\bhttps?:\/\/[^\s"'<>`]+/gi;
 const protocolRelativeOrigin = /(?<!:)\/\/[^\s"'<>`]+/gi;
@@ -322,7 +334,7 @@ function assertSafeUrlValue(rawValue, { attribute, tag, attributes, file }) {
     return;
   }
   const rel = attributes.get('rel')?.toLowerCase().split(/\s+/).filter(Boolean) ?? [];
-  if (tag === 'link' && attribute === 'href' && rel.length === 1 && ['canonical', 'alternate'].includes(rel[0])) {
+  if ((tag === 'link' || tag === 'xhtml:link') && attribute === 'href' && rel.length === 1 && ['canonical', 'alternate'].includes(rel[0])) {
     if (parsed.hostname.toLowerCase() !== 'neryth.com') throw new Error(`undeclared metadata origin: ${file}`);
     return;
   }
@@ -552,16 +564,29 @@ function auditText(body, file, publicCopy) {
   const visibleBody = visibleSecurityText(body);
   const joinedVisibleBody = joinedVisibleSecurityText(body);
   const extension = path.posix.extname(file).toLowerCase();
-  const hasForbiddenGeneralText = forbiddenText.some((pattern) => pattern.test(normalizedBody) || pattern.test(visibleBody));
+  const cookieNotice = /^(?:tr\/cerez-politikasi|en\/cookies)\/index\.html$/.test(file);
+  const legalNotice = /^(?:tr\/(?:legal\/app\/)?(?:gizlilik|kullanim-kosullari|cerez-politikasi|iade-politikasi|guvenlik|dpa|hesap-silme)|en\/(?:legal\/app\/)?(?:privacy|terms|cookies|refunds|security|dpa|account-deletion))\/index\.html$/.test(file);
+  const pricingPage = /^(?:tr\/fiyatlandirma|en\/pricing)\/index\.html$/.test(file);
+  const legalDisclosureAllowlist = new Set([
+    apiDisclosure,
+    subprocessorDisclosure,
+    turkishSubprocessorDisclosure,
+    tenantArchitectureDisclosure,
+  ]);
+  const hasForbiddenGeneralText = forbiddenText.some((pattern) => {
+    if (cookieNotice && (pattern === storageTechnologyDisclosure || pattern === shortLatencyClaim)) return false;
+    return pattern.test(normalizedBody) || pattern.test(visibleBody);
+  });
   const hasForbiddenIdentifier = publicCopy
     && forbiddenPublicIdentifiers.some((pattern) => pattern.test(identifierSecurityText(normalizedBody, extension)));
   const hasForbiddenHtmlCopy = publicCopy && extension === '.html' && (
     hasForbiddenMarketingStem(normalizedBody)
     || hasForbiddenMarketingStem(visibleBody)
     || hasForbiddenMarketingStem(joinedVisibleBody)
-    || forbiddenHtmlDisclosure.some((pattern) => (
-      pattern.test(normalizedBody) || pattern.test(visibleBody) || pattern.test(joinedVisibleBody)
-    ))
+    || forbiddenHtmlDisclosure.some((pattern) => {
+      if ((legalNotice || pricingPage) && legalDisclosureAllowlist.has(pattern)) return false;
+      return pattern.test(normalizedBody) || pattern.test(visibleBody) || pattern.test(joinedVisibleBody);
+    })
     || forbiddenHtmlProsePunctuation.some((pattern) => pattern.test(visibleBody))
   );
   if (hasForbiddenGeneralText || hasForbiddenIdentifier || hasForbiddenHtmlCopy) {

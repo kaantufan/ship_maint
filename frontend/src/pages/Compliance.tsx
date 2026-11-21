@@ -21,6 +21,7 @@ import { motion } from 'framer-motion';
 import { ComplianceProgressBar, ComplianceBadge } from '../components/compliance/ComplianceProgressBar';
 import Modal from '../components/Modal';
 import { cn } from '../lib/utils';
+import { formatDate } from '../lib/format';
 
 const FRAMEWORK_ICONS: Record<string, typeof Shield> = {
   ISM: Ship,
@@ -68,8 +69,9 @@ export default function Compliance() {
 
   // Calculate overall stats
   const totalChecks = frameworks.reduce((sum, fw) => sum + fw.totalChecks, 0);
-  const totalCompliant = frameworks.reduce((sum, fw) => fw.compliancePercentage > 0 ? sum + (fw.totalChecks * fw.compliancePercentage / 100) : sum, 0);
-  const overallPercentage = totalChecks > 0 ? Math.round(totalCompliant / totalChecks) : 0;
+  // API contract: compliantChecks is a count, compliancePercentage is 0-100 (not a ratio).
+  const totalCompliant = frameworks.reduce((sum, fw) => sum + fw.compliantChecks, 0);
+  const overallPercentage = totalChecks > 0 ? Math.round((totalCompliant / totalChecks) * 100) : 0;
   const criticalFrameworks = frameworks.filter(fw => fw.compliancePercentage < 40).length;
 
   if (isLoading) {
@@ -284,7 +286,7 @@ export default function Compliance() {
               <div className="p-3 rounded-lg bg-[rgb(var(--n-panel-alt))]">
                 <p className="text-xs text-[rgb(var(--n-muted))]">{t('compliance.lastUpdated')}</p>
                 <p className="text-sm font-medium text-[rgb(var(--n-text))]">
-                  {new Date(selectedFramework.updatedAt).toLocaleDateString()}
+                  {formatDate(selectedFramework.updatedAt)}
                 </p>
               </div>
             </div>

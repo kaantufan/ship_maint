@@ -165,7 +165,7 @@ function WorksTable({ works, searchQuery, onSearchChange }: WorksTableProps) {
                 <table className="w-full">
                     <thead>
                         <tr className="border-b border-white/10">
-                            <th
+                            <th scope="col"
                                 className="px-4 py-3 text-left text-xs font-medium text-zinc-400 uppercase tracking-wider cursor-pointer hover:text-amber-400 transition-colors"
                                 onClick={() => handleSort('title')}
                             >
@@ -174,7 +174,7 @@ function WorksTable({ works, searchQuery, onSearchChange }: WorksTableProps) {
                                     <ArrowUpDown className="w-3 h-3" />
                                 </div>
                             </th>
-                            <th
+                            <th scope="col"
                                 className="px-4 py-3 text-left text-xs font-medium text-zinc-400 uppercase tracking-wider cursor-pointer hover:text-amber-400 transition-colors"
                                 onClick={() => handleSort('status')}
                             >
@@ -183,7 +183,7 @@ function WorksTable({ works, searchQuery, onSearchChange }: WorksTableProps) {
                                     <ArrowUpDown className="w-3 h-3" />
                                 </div>
                             </th>
-                            <th
+                            <th scope="col"
                                 className="px-4 py-3 text-left text-xs font-medium text-zinc-400 uppercase tracking-wider cursor-pointer hover:text-amber-400 transition-colors"
                                 onClick={() => handleSort('priority')}
                             >
@@ -192,8 +192,8 @@ function WorksTable({ works, searchQuery, onSearchChange }: WorksTableProps) {
                                     <ArrowUpDown className="w-3 h-3" />
                                 </div>
                             </th>
-                            <th className="px-4 py-3 text-left text-xs font-medium text-zinc-400 uppercase tracking-wider">{t('common.facility')}</th>
-                            <th
+                            <th scope="col" className="px-4 py-3 text-left text-xs font-medium text-zinc-400 uppercase tracking-wider">{t('common.facility')}</th>
+                            <th scope="col"
                                 className="px-4 py-3 text-left text-xs font-medium text-zinc-400 uppercase tracking-wider cursor-pointer hover:text-amber-400 transition-colors"
                                 onClick={() => handleSort('createdAt')}
                             >
@@ -202,7 +202,7 @@ function WorksTable({ works, searchQuery, onSearchChange }: WorksTableProps) {
                                     <ArrowUpDown className="w-3 h-3" />
                                 </div>
                             </th>
-                            <th className="px-4 py-3 text-left text-xs font-medium text-zinc-400 uppercase tracking-wider">{t('workOrders.dueDate')}</th>
+                            <th scope="col" className="px-4 py-3 text-left text-xs font-medium text-zinc-400 uppercase tracking-wider">{t('workOrders.dueDate')}</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -270,9 +270,11 @@ function WorksTable({ works, searchQuery, onSearchChange }: WorksTableProps) {
                     </div>
                     <div className="flex items-center gap-2">
                         <button
+                            type="button"
                             onClick={() => setCurrentPage(p => Math.max(0, p - 1))}
                             disabled={currentPage === 0}
-                            className="p-1.5 rounded-lg bg-white/5 border border-white/10 text-zinc-400 hover:bg-white/10 hover:text-zinc-200 disabled:opacity-30 disabled:cursor-not-allowed transition-all"
+                            aria-label={t('common.previous')}
+                            className="p-3 rounded-lg bg-white/5 border border-white/10 text-zinc-400 hover:bg-white/10 hover:text-zinc-200 disabled:opacity-30 disabled:cursor-not-allowed transition-all"
                         >
                             <ChevronLeft className="w-4 h-4" />
                         </button>
@@ -280,9 +282,11 @@ function WorksTable({ works, searchQuery, onSearchChange }: WorksTableProps) {
                             {t('admin.userDetail.pageOf', { current: currentPage + 1, total: totalPages })}
                         </span>
                         <button
+                            type="button"
                             onClick={() => setCurrentPage(p => Math.min(totalPages - 1, p + 1))}
                             disabled={currentPage >= totalPages - 1}
-                            className="p-1.5 rounded-lg bg-white/5 border border-white/10 text-zinc-400 hover:bg-white/10 hover:text-zinc-200 disabled:opacity-30 disabled:cursor-not-allowed transition-all"
+                            aria-label={t('common.next')}
+                            className="p-3 rounded-lg bg-white/5 border border-white/10 text-zinc-400 hover:bg-white/10 hover:text-zinc-200 disabled:opacity-30 disabled:cursor-not-allowed transition-all"
                         >
                             <ChevronRight className="w-4 h-4" />
                         </button>
@@ -424,8 +428,10 @@ export function UserDetailModal({ userId, isOpen, onClose }: UserDetailModalProp
                                         </div>
                                     </div>
                                     <button
+                                        type="button"
                                         onClick={onClose}
-                                        className="p-2 rounded-lg text-zinc-400 hover:text-zinc-200 hover:bg-white/10 transition-colors"
+                                        aria-label={t('common.close')}
+                                        className="p-3 rounded-lg text-zinc-400 hover:text-zinc-200 hover:bg-white/10 transition-colors"
                                     >
                                         <X size={20} />
                                     </button>

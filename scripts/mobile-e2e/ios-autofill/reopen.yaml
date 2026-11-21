@@ -1,0 +1,27 @@
+appId: com.apple.Preferences
+---
+- assertVisible:
+    id: AutoFillToggle
+    checked: false
+- repeat:
+    times: 3
+    while:
+      visible:
+        id: AutoFillToggle
+      notVisible:
+        id: AUTOFILL
+    commands:
+      - tapOn:
+          id: BackButton
+          enabled: true
+      - waitForAnimationToEnd:
+          timeout: 2000
+- extendedWaitUntil:
+    visible:
+      id: AUTOFILL
+    timeout: 10000
+- tapOn:
+    id: AUTOFILL
+- assertVisible:
+    id: AutoFillToggle
+    checked: false

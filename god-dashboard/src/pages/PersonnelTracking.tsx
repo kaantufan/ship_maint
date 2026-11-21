@@ -20,6 +20,16 @@ const Skeleton: React.FC<{ className?: string }> = ({ className = '' }) => (
   <div className={`animate-pulse rounded-xl bg-n-panel-alt ${className}`} />
 );
 
+// Must match the tenant UserRole values accepted by /admin/god/personnel and PUT /admin/god/users/:id.
+const TENANT_ROLE_OPTIONS = [
+  { value: 'SUPER_ADMIN', label: 'Super Admin' },
+  { value: 'ADMIN', label: 'Admin' },
+  { value: 'MANAGER', label: 'Manager' },
+  { value: 'TECHNICIAN', label: 'Technician' },
+  { value: 'VIEWER', label: 'Viewer' },
+  { value: 'REQUESTER', label: 'Requester' },
+];
+
 const PersonnelTracking: React.FC = () => {
   /* ---- state ---- */
   const [page, setPage] = useState(1);
@@ -186,11 +196,11 @@ const PersonnelTracking: React.FC = () => {
             Operational Personnel
           </h1>
           <p className="text-sm text-n-muted mt-2">
-            Manage crew certifications and facility assignments across the fleet.
+            Manage personnel and facility assignments across all tenants.
           </p>
         </div>
         <div className="glass-card ghost-border px-4 py-2 rounded-xl">
-          <div className="text-xs text-n-muted">Active Crew</div>
+          <div className="text-xs text-n-muted">Active Personnel</div>
           <div className="text-2xl font-bold text-primary mt-1">
             {formatNumber(personnel.length)}
           </div>
@@ -218,7 +228,7 @@ const PersonnelTracking: React.FC = () => {
               }}
             />
           </div>
-          <p className="text-xs text-n-muted mt-2">Operational fleet strength</p>
+          <p className="text-xs text-n-muted mt-2">Across all tenants</p>
         </div>
 
         {/* Certified */}
@@ -363,8 +373,7 @@ const PersonnelTracking: React.FC = () => {
             },
             options: [
               { value: '', label: 'All Roles' },
-              { value: 'SYSTEM_ADMIN', label: 'System Admin' },
-              { value: 'PERSONNEL', label: 'Personnel' },
+              ...TENANT_ROLE_OPTIONS,
             ],
           },
           {
@@ -527,32 +536,6 @@ const PersonnelTracking: React.FC = () => {
               <p className="text-xs text-n-muted mt-1">Performance data not yet available</p>
             </div>
 
-            {/* Training Progress */}
-            <div className="glass-card ghost-border rounded-xl p-4">
-              <h4 className="text-xs font-semibold font-body text-n-text-sub uppercase mb-3">
-                Training Progress
-              </h4>
-              <div className="space-y-3">
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="text-xs font-body text-n-text">Basic Safety</span>
-                    <span className="text-xs text-n-muted">100%</span>
-                  </div>
-                  <div className="w-full h-1.5 bg-secondary/20 rounded-full overflow-hidden">
-                    <div className="h-full bg-secondary w-full" />
-                  </div>
-                </div>
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="text-xs font-body text-n-text">Advanced Systems</span>
-                    <span className="text-xs text-n-muted">75%</span>
-                  </div>
-                  <div className="w-full h-1.5 bg-tertiary/20 rounded-full overflow-hidden">
-                    <div className="h-full bg-tertiary w-3/4" />
-                  </div>
-                </div>
-              </div>
-            </div>
 
             {/* Details */}
             <div className="glass-card ghost-border rounded-xl p-4">
@@ -618,8 +601,10 @@ const PersonnelTracking: React.FC = () => {
                     onChange={(e) => setEditRole(e.target.value)}
                     className="w-full h-9 rounded-lg bg-surface-container-low px-3 text-sm text-[color:var(--cm-on-surface)] border border-[color:var(--cm-outline-variant)] focus:border-primary/50 focus:ring-1 focus:ring-primary/20 outline-none transition-all appearance-none"
                   >
-                    <option value="SYSTEM_ADMIN">System Admin</option>
-                    <option value="PERSONNEL">Personnel</option>
+                    {/* Tenant SUPER_ADMIN is not assignable (PUT /admin/god/users/:id rejects it); keep it only to display a legacy current role. */}
+                    {TENANT_ROLE_OPTIONS.filter((option) => option.value !== 'SUPER_ADMIN' || option.value === selectedPerson?.role).map((option) => (
+                      <option key={option.value} value={option.value}>{option.label}</option>
+                    ))}
                   </select>
                 </div>
                 <div className="flex gap-2 pt-2">

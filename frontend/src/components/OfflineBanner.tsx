@@ -22,10 +22,10 @@ export default function OfflineBanner() {
         <AnimatePresence>
             {showOffline && (
                 <motion.div
-                    className="fixed bottom-4 start-4 end-4 z-[60] md:start-auto md:end-4 md:w-96"
-                    initial={{ y: 100, opacity: 0 }}
+                    className="fixed top-16 start-4 end-4 z-[60] md:start-auto md:end-4 md:w-96"
+                    initial={{ y: -100, opacity: 0 }}
                     animate={{ y: 0, opacity: 1 }}
-                    exit={{ y: 100, opacity: 0 }}
+                    exit={{ y: -100, opacity: 0 }}
                 >
                     <Card variant="elevated" className="border-s-4 border-s-n-crit">
                         <div
@@ -45,7 +45,7 @@ export default function OfflineBanner() {
             )}
             {showReconnected && (
                 <motion.div
-                    className="fixed start-0 end-0 top-0 z-[60] flex items-center justify-center gap-2 bg-n-ok py-2 text-sm font-medium text-white"
+                    className="fixed start-0 end-0 top-0 z-[60] flex items-center justify-center gap-2 bg-[rgb(var(--n-ok-strong))] py-2 text-sm font-medium text-[rgb(var(--n-on-ok))]"
                     initial={{ y: -50, opacity: 0 }}
                     animate={{ y: 0, opacity: 1 }}
                     exit={{ y: -50, opacity: 0 }}

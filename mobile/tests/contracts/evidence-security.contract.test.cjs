@@ -9,8 +9,8 @@ const pkg = require(path.join(root, 'package.json'));
 const app = require(path.join(root, 'app.json')).expo;
 
 test('pins Expo 57 camera and image re-encoding without gallery dependencies', () => {
-  assert.equal(pkg.dependencies['expo-camera'], '~57.0.3');
-  assert.equal(pkg.dependencies['expo-image-manipulator'], '~57.0.11');
+  assert.equal(pkg.dependencies['expo-camera'], '~57.0.6');
+  assert.equal(pkg.dependencies['expo-image-manipulator'], '~57.0.21');
   assert.equal(pkg.dependencies['expo-media-library'], undefined);
   assert.equal(pkg.dependencies['expo-image-picker'], undefined);
   assert.equal(app.ios.infoPlist.NSPhotoLibraryUsageDescription, undefined);
@@ -36,7 +36,10 @@ test('uses random-nonce native AES-GCM and ThisDeviceOnly evidence keys', () => 
   assert.match(native, /expoSecureSecretStore\.get\(name, 'VAULT_KEY'\)/);
   assert.match(native, /expoSecureSecretStore\.set\(name, value, 'VAULT_KEY'\)/);
   assert.match(secureStore, /WHEN_UNLOCKED_THIS_DEVICE_ONLY/);
-  assert.match(secureStore, /requireAuthentication: secretClass === 'VAULT_KEY'/);
+  assert.match(secureStore, /secretClass === 'BIOMETRIC_VAULT_KEY'/);
+  assert.match(secureStore, /secretClass === 'BIOMETRIC_SIGNING_KEY'/);
+  assert.match(secureStore, /requireAuthentication: access\?\.requireAuthentication \?\? biometricAlias/);
+  assert.doesNotMatch(secureStore, /secretClass === 'VAULT_KEY' \|\| secretClass === 'SIGNING_KEY'/);
   assert.match(pipeline, /randomBytes\(12\)/);
   assert.match(pipeline, /inspectSanitizedJpeg\(plaintext\)/);
   assert.match(pipeline, /plaintextSha256: inspected\.sha256/);
@@ -56,7 +59,10 @@ test('does not claim a server queue before evidence is remotely available', () =
   assert.match(source, /status: 'PENDING_EVIDENCE'/);
   assert.match(source, /draft\.status !== 'PENDING_EVIDENCE'/);
   assert.match(source, /sealQueuedBatch/);
-  assert.match(source, /isAvailableAttachmentReceipt\(availableAttachment\)/);
+  assert.match(source, /availableAttachments\.length !== evidenceItems\.length/);
+  assert.match(source, /availableAttachments\.some\(\(receipt\) => !isAvailableAttachmentReceipt\(receipt\)\)/);
+  assert.match(source, /attachmentBindings = evidenceItems\.map/);
+  assert.match(source, /EVIDENCE_DESCRIPTOR_APPEND/);
   assert.match(upload, /AvailableAttachmentReceipt/);
   assert.match(upload, /ATTACHMENT_RECEIPT_PERSISTENCE_FAILED/);
   assert.match(upload, /receipt\.state === 'AVAILABLE'/);
@@ -69,4 +75,12 @@ test('contains no evidence secret, URL or plaintext logging', () => {
     .map((file) => read(path.join('src/evidence', file)))
     .join('\n');
   assert.doesNotMatch(sources, /console\.|logger\.|SecureStore.*console|plaintext.*console/i);
+});
+
+test('uses one deterministic focus announcement for biometric recovery states', () => {
+  const source = read('src/components/SecureUnlockGate.tsx');
+  assert.match(source, /AccountStateFocusHeading focusKey=\{effectiveState\}/);
+  assert.doesNotMatch(source, /accessibilityLiveRegion="polite"/);
+  assert.match(source, /BIOMETRIC_RETRY/);
+  assert.match(source, /secure-unlock-password-fallback/);
 });

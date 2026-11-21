@@ -41,10 +41,12 @@ test('pins the Expo 57 store identity and development-build runtime', () => {
   assert.equal(app.android.package, 'com.neryth.cmms');
   assert.equal(app.scheme, 'neryth');
   assert.equal(app.ios.deploymentTarget, '16.4');
-  assert.equal(pkg.dependencies.expo, '~57.0.14');
-  assert.equal(pkg.dependencies['expo-dev-client'], '~57.0.13');
-  assert.equal(pkg.dependencies['expo-router'], '~57.0.14');
-  assert.equal(pkg.dependencies['react-native'], '0.86.2');
+  assert.equal(pkg.dependencies.expo, '~57.0.31');
+  assert.equal(pkg.dependencies['expo-dev-client'], '~57.0.20');
+  assert.equal(pkg.dependencies['expo-router'], '~57.0.29');
+  assert.equal(pkg.dependencies['react-native'], '0.86.3');
+  assert.equal(pkg.dependencies['react-native-reanimated'], '4.5.1');
+  assert.equal(pkg.dependencies['react-native-worklets'], '0.10.1');
   assert.equal(pkg.dependencies.react, '19.2.3');
   assert.equal(pkg.main, 'expo-router/entry');
   assert.deepEqual(pluginOptions('expo-dev-client'), {
@@ -53,6 +55,13 @@ test('pins the Expo 57 store identity and development-build runtime', () => {
     showMenuAtLaunch: false,
     skipOnboarding: true,
   });
+});
+
+test('disables Android native-stack transitions for the RN 0.86 Fabric mount boundary', () => {
+  const rootLayout = fs.readFileSync(path.join(mobileRoot, 'src/app/_layout.tsx'), 'utf8');
+
+  assert.match(rootLayout, /import \{ Platform \} from 'react-native';/);
+  assert.match(rootLayout, /animation:\s*Platform\.OS === 'android' \? 'none' : 'default'/);
 });
 
 test('enables SQLCipher for both CNG platforms and pins native targets', () => {
@@ -79,9 +88,19 @@ test('disables OTA and carries no project IDs, credentials, or placeholder value
 
   const serialized = JSON.stringify({ app, eas }).toLowerCase();
   assert.doesNotMatch(serialized, /projectid|serviceaccountkeypath|ascapikey|your-|placeholder/);
-  assert.deepEqual(Object.keys(eas.build).sort(), ['development', 'preview', 'production']);
+  assert.deepEqual(Object.keys(eas.build).sort(), [
+    'development', 'preview', 'production', 'production-apk',
+  ]);
   assert.equal(eas.build.development.developmentClient, true);
+  assert.equal(eas.build.production.environment, 'production');
+  assert.equal(eas.build.production.developmentClient, false);
   assert.equal(eas.build.production.distribution, 'store');
+  assert.equal(eas.build.production.android.buildType, 'app-bundle');
+  assert.equal(eas.build['production-apk'].extends, 'production');
+  assert.equal(eas.build['production-apk'].environment, 'production');
+  assert.equal(eas.build['production-apk'].developmentClient, false);
+  assert.equal(eas.build['production-apk'].distribution, 'internal');
+  assert.equal(eas.build['production-apk'].android.buildType, 'apk');
   assert.equal(eas.submit, undefined);
 });
 

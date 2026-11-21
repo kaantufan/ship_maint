@@ -59,3 +59,37 @@ token sheet, spacing/typography rules and responsive behavior notes.
 - **Dalga 4 — Recovery/store:** Sync Center, retry/quarantine/recovery, low storage, lost-device guidance, privacy/deletion request, accessibility settings ve mağaza screenshot setleri.
 
 Each wave must state that accessibility review, role-matrix review, EN/TR/AR content expansion, and real-device prototype testing are required before conversion into product code.
+
+## Implemented product crosswalk
+
+The approved prompt above remains the design-session input. Use this crosswalk when turning a design exploration into an implementation proposal; it records the current reusable source boundaries and prevents prototypes from inventing a second design system.
+
+| Product responsibility | Reusable implementation |
+|---|---|
+| Screen shell and operational truth | `AppScaffold`, `RuntimeScaffold`, `OperationalContext` |
+| Projection and failure states | `FieldProjectionState`, `FieldStatePanel`, `AccessibleStateMessage` |
+| Operational records and actions | `FieldRecordCard`, `StatusLabel`, `FoundationPanel` |
+| Actions, grouped lists and segmented views | `Button`, `ListSection` / `ListRow`, `SegmentedControl` |
+| Pinned action footer and tablet list-detail | `PinnedFrame` (scrolling body plus a footer that stays on screen), `ListDetailLayout` / `useListSelection` (Work facility and requests segments, Approvals and Assets on tablets; assigned work stays full-screen task mode) |
+| Assigned work and completion | `ProductionMyWork`, `AssignedWorkList`, `WorkExecutionRunner` |
+| Evidence capture | `EvidenceCamera`, `EvidenceSignature`; document selection remains a bounded runtime action |
+| Recovery | `SyncCenter`, `RecoveryActionButtons`, `DeviceRecoveryPanel`, `LogoutRecoveryGate` |
+| Account and settings | `AccountAccessPanel`, `PrivacyStatusCard`, `AccountSettingsCard`; the Account root keeps profile, sync center, facility radios, appearance radios, device recovery and sign-out inline as `ListSection` groups, and only Security (`MoreSecuritySection`) and Privacy (`MorePrivacySection`) open as sub-pages |
+
+Do not merge or rename truthful states for visual convenience. Designs must keep loading, empty, offline-no-cache, verified stale, permission denied, interrupted, queued, partial, conflict, rejected, recovered, server error and rate-limit states distinct. A queued or partial operation is not server-applied; recovered data must retain its durable receipt boundary. Rate-limit guidance is announced once while its visual countdown remains non-live.
+
+The phrase “offline-first” in the approved prompt means scoped work execution under a valid cached device/facility authority. It does not mean every operation is offline. Request creation, QR authorization, supervisor approval/correction, device revocation and privacy mutations remain online-only.
+
+## Token and responsive contract
+
+Use `mobile/src/design/tokens.json` through the theme layer, not copied literals:
+
+- `size.minimumTouchTarget`: 48 and `size.minimumOperationalRow`: 56;
+- `type.maximumScale`: 2;
+- `accessibility.focusIndicatorWidth`: 3 with `accessibility.minimumNonTextContrast`: 3;
+- `breakpoint.tablet`: 768;
+- spacing scale `space.xs` through `space.xxl` and radius scale `radius.sm` through `radius.pill`.
+
+The tab shell keeps five route IDs (`my-work`, `work`, `assets`, `inbox`, `more`) but technicians see four tabs: reviewers (`canReviewWork`) also get Approvals (`work`), and unauthorized tabs are hidden with `href: null`. Tab labels are Work, Approvals, Assets, Notifications and Account. Labels sit below icons at every width. At ≥768pt width and ≥600pt height the bottom bar becomes a left rail (`tabBarPosition: 'left'` with the `material` variant, because expo-router rejects `uikit` + left + `below-icon`); a landscape phone such as 932×430 keeps the bottom bar. The rail is 112pt wide and grows with text scale up to 160pt. At 200% text, reserve two scaled label lines plus icon, item/bar padding and the bottom safe-area inset (bottom bar) or the scaled rail width (rail); do not switch tablet labels beside icons. Use logical layout and `writingDirection: auto`; never manually reverse route order for Arabic.
+
+Camera and QR frames use the shared responsive capture policy for 360×800, 768×1024, 1024×768 and 1280×800 at normal and 200% text. Dense rows wrap into responsive grids only when content remains readable. Every status needs text/non-color semantics, every error needs localized bounded copy, and reduced-motion behavior comes from the global setting rather than one-off animation branches.

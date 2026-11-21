@@ -89,7 +89,7 @@ describe('APNs mobile push adapter', () => {
         }));
     });
 
-    it('sends only a bounded opaque background payload with ES256 token auth', async () => {
+    it('sends a generic visible alert plus the opaque payload with ES256 token auth', async () => {
         const { adapter, request } = fixture();
 
         await expect(adapter.send(intent)).resolves.toEqual({ providerMessageId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' });
@@ -102,12 +102,15 @@ describe('APNs mobile push adapter', () => {
             requestTimeoutMs: 2_000,
             headers: {
                 'apns-topic': 'com.neryth.mobile',
-                'apns-push-type': 'background',
-                'apns-priority': '5',
+                'apns-push-type': 'alert',
+                'apns-priority': '10',
             },
         });
         const body = JSON.parse(outbound.body);
-        expect(body).toEqual({ aps: { 'content-available': 1 }, neryth: intent.payload });
+        expect(body).toEqual({
+            aps: { alert: { title: 'Neryth CMMS', body: 'You have a new work update.' }, sound: 'default' },
+            body: { neryth: intent.payload },
+        });
         expect(JSON.stringify(body)).not.toMatch(/person|facility|defect|cost|maintenance/i);
         const jwt = outbound.headers.authorization.replace('bearer ', '').split('.');
         expect(decodeJwtPart(jwt[0])).toEqual({ alg: 'ES256', kid: 'KEYID12345' });

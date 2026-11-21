@@ -27,6 +27,15 @@ function fakeDb(currentStock = '1.3') {
 }
 
 describe('procurement reconciliation', () => {
+  it('restricts purchase orders to the caller-provided facility set', async () => {
+    const db = fakeDb();
+    const original = db.purchaseOrder.findMany;
+    const findMany = vi.fn((args: { where: unknown }) => original(args));
+    db.purchaseOrder.findMany = findMany;
+    await reconcileProcurement(db, { companyId: 'company-1', facilityIds: ['facility-1'] });
+    expect(findMany.mock.calls[0][0].where).toEqual({ companyId: 'company-1', facilityId: { in: ['facility-1'] } });
+  });
+
   it('uses receipt lines as source of truth with exact decimal arithmetic', async () => {
     const report = await reconcileProcurement(fakeDb(), { companyId: 'company-1', purchaseOrderId: 'po-1' });
     expect(report.driftCount).toBe(0);

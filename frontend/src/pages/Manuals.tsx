@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useState, type ChangeEvent } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { manualsAPI, facilitiesAPI } from '../services/api';
+import { manualsAPI, facilitiesAPI, systemsAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import {
     ArrowsClockwise,
@@ -22,8 +22,10 @@ import Modal from '../components/Modal';
 import ConfirmDialog from '../components/ConfirmDialog';
 import { useForm } from 'react-hook-form';
 import { format } from 'date-fns';
-import { enUS } from 'date-fns/locale';
-import type { ManualCategory, ManualDocument } from '../services/api/documents';
+import { getDateLocale } from '../lib/dateLocale';
+import { foldForSearch, lowerCase } from '../lib/format';
+import { useFacilityStore } from '../store/facilityStore';
+import { DownloadWindowBlockedError, type ManualCategory, type ManualDocument } from '../services/api/documents';
 
 export type SupportedManualCategory = Exclude<ManualCategory, 'MAINTENANCE_RECORD'>;
 
@@ -37,6 +39,9 @@ export const SUPPORTED_MANUAL_CATEGORIES = [
     { value: 'TECHNICAL_MANUAL', labelKey: 'manuals.categories.TECHNICAL_MANUAL' },
     { value: 'USER_GUIDE', labelKey: 'manuals.categories.USER_GUIDE' },
 ] as const satisfies readonly SupportedManualCategoryDefinition[];
+
+/** Server limit (routes/manuals.ts MANUAL_MAX_FILE_SIZE). */
+const MANUAL_MAX_BYTES = 10 * 1024 * 1024;
 
 interface ManualForm {
     title: string;
@@ -67,8 +72,9 @@ export default function Manuals() {
     const [categoryFilter, setCategoryFilter] = useState<'' | SupportedManualCategory>('');
     const [facilityFilter, setFacilityFilter] = useState('');
     const [selectedFile, setSelectedFile] = useState<File | null>(null);
+    const currentFacilityId = useFacilityStore((s) => s.currentFacilityId);
 
-    const { register, handleSubmit, reset, watch } = useForm<ManualForm>();
+    const { register, handleSubmit, reset, watch, setValue } = useForm<ManualForm>();
     const watchFacilityId = watch('facilityId');
 
     const { data: manualsData, isLoading } = useQuery({
@@ -91,6 +97,19 @@ export default function Manuals() {
     const { data: facilitiesData } = useQuery({
         queryKey: queryKeys.facilities.all(),
         queryFn: () => facilitiesAPI.getAll()
+    });
+
+    // Same query key and array shape as the other facility-scoped system pickers.
+    const { data: systemsData, isLoading: systemsLoading } = useQuery({
+        queryKey: queryKeys.systems.byFacility(watchFacilityId || undefined),
+        queryFn: async () => {
+            const response = await systemsAPI.getAll(watchFacilityId);
+            return response.data || [];
+        },
+        enabled: isModalOpen && Boolean(watchFacilityId),
+        retry: false,
+        staleTime: 0,
+        refetchOnMount: 'always',
     });
 
     const uploadMutation = useMutation({
@@ -122,10 +141,27 @@ export default function Manuals() {
         onError: () => toast.error(t('manuals.rag.retryFailed')),
     });
 
+    // New manuals default to the facility being worked in: without one the backend
+    // stores the file but never indexes it for the AI assistant.
+    const openModal = () => {
+        setValue('facilityId', currentFacilityId ?? '');
+        setIsModalOpen(true);
+    };
+
     const closeModal = () => {
         setIsModalOpen(false);
         setSelectedFile(null);
         reset();
+    };
+
+    const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
+        const file = event.target.files?.[0] || null;
+        if (file && file.size > MANUAL_MAX_BYTES) {
+            toast.error(t('manuals.fileTooLarge'));
+            event.target.value = '';
+            return;
+        }
+        setSelectedFile(file);
     };
 
     const onSubmit = (d: ManualForm) => {
@@ -143,11 +179,13 @@ export default function Manuals() {
         uploadMutation.mutate(formData);
     };
 
+    const query = foldForSearch(search);
     const manuals = (manualsData?.data || []).filter((m) =>
-        !search || m.title?.toLowerCase().includes(search.toLowerCase()) || m.description?.toLowerCase().includes(search.toLowerCase())
+        !search || foldForSearch(m.title ?? '').includes(query) || foldForSearch(m.description ?? '').includes(query)
     );
 
     const facilities = (facilitiesData?.data || []) as Array<{ id: string; name: string }>;
+    const systems = (systemsData || []) as Array<{ id: string; name: string }>;
     const manualCategoryLabel = (category: ManualCategory) => {
         const definition = SUPPORTED_MANUAL_CATEGORIES.find(
             (candidate) => candidate.value === category,
@@ -211,11 +249,11 @@ export default function Manuals() {
                 <div>
                     <div className="flex items-center gap-2">
                         <h1 className="page-title">{t('manuals.title')}</h1>
-                        <HintButton hint={`${t('manuals.searchPlaceholder')} ${t('manuals.filterByCategory')} ${term.facility.toLowerCase()} ${t('common.and')} ${term.system.toLowerCase()}.`} />
+                        <HintButton hint={`${t('manuals.searchPlaceholder')} ${t('manuals.filterByCategory')} ${lowerCase(term.facility)} ${t('common.and')} ${lowerCase(term.system)}.`} />
                     </div>
                     <p className="page-subtitle">{t('manuals.subtitle')}</p>
                 </div>
-                <button className="btn-primary min-h-11" onClick={() => setIsModalOpen(true)}>
+                <button className="btn-primary min-h-11" onClick={openModal}>
                     <Upload size={16} className="mr-2" /> {t('manuals.upload')}
                 </button>
             </div>
@@ -226,17 +264,17 @@ export default function Manuals() {
                 <select
                     value={categoryFilter}
                     onChange={(event) => setCategoryFilter(event.target.value as '' | SupportedManualCategory)}
-                    className="select min-h-11 min-w-[160px]"
+                    className="select min-h-11 min-w-[160px] sm:w-auto"
                     aria-label={t('manuals.filterByCategory')}
                 >
-                    <option value="">{t('manuals.all')}</option>
+                    <option value="">{t('manuals.allCategories')}</option>
                     {SUPPORTED_MANUAL_CATEGORIES.map((category) => (
                         <option key={category.value} value={category.value}>
                             {t(category.labelKey)}
                         </option>
                     ))}
                 </select>
-                <select value={facilityFilter} onChange={e => setFacilityFilter(e.target.value)} className="select min-h-11 min-w-[160px]" aria-label={t('manuals.allFacilities')}>
+                <select value={facilityFilter} onChange={e => setFacilityFilter(e.target.value)} className="select min-h-11 min-w-[160px] sm:w-auto" aria-label={t('manuals.allFacilities')}>
                     <option value="">{t('manuals.allFacilities')}</option>
                     {facilities.map((f) => (
                         <option key={f.id} value={f.id}>{f.name}</option>
@@ -310,7 +348,7 @@ export default function Manuals() {
                             )}
                             <div className="mt-3 flex items-center justify-between text-xs text-n-muted">
                                 <span>{manual.fileName} · {formatFileSize(manual.fileSize)}</span>
-                                <span>{manual.createdAt && format(new Date(manual.createdAt), 'dd MMM yyyy', { locale: enUS })}</span>
+                                <span>{manual.createdAt && format(new Date(manual.createdAt), 'dd MMM yyyy', { locale: getDateLocale() })}</span>
                             </div>
                             <div className="mt-3 flex justify-end gap-2 border-t border-n-border pt-3">
                                 {isRetryableRagState(manual) && (
@@ -331,17 +369,26 @@ export default function Manuals() {
                                 <button
                                     type="button"
                                     aria-label={t('manuals.download')}
+                                    // Unscanned or infected files are refused by the API; don't open a tab with raw JSON.
+                                    disabled={manual.malwareScanStatus !== 'CLEAN'}
+                                    title={manual.malwareScanStatus !== 'CLEAN' ? t('manuals.downloadBlocked') : undefined}
                                     onClick={() => {
                                         void manualsAPI.openDownload(manual.id)
-                                            .catch(() => toast.error(t('common.downloadFailed')));
+                                            .catch((error) => toast.error(t(
+                                                error instanceof DownloadWindowBlockedError
+                                                    ? 'common.downloadPopupBlocked'
+                                                    : 'common.downloadFailed',
+                                            )));
                                     }}
-                                    className="btn-secondary btn-sm"
+                                    className="btn-secondary btn-sm disabled:cursor-not-allowed disabled:opacity-50"
                                 >
                                     <Download className="w-3.5 h-3.5 mr-1" /> {t('manuals.download')}
                                 </button>
                                 <button
+                                    type="button"
                                     onClick={() => setDeleteId(manual.id)}
-                                    className="btn-sm text-n-crit hover:bg-n-crit/10 rounded-lg transition-colors duration-200 ease-maritime"
+                                    aria-label={`${t('common.delete')}: ${manual.title}`}
+                                    className="btn-sm min-w-11 inline-flex items-center justify-center text-n-crit hover:bg-n-crit/10 rounded-lg transition-colors duration-200 ease-maritime"
                                 >
                                     <Trash2 className="w-3.5 h-3.5" />
                                 </button>
@@ -352,7 +399,7 @@ export default function Manuals() {
             )}
 
             {/* Upload Modal */}
-            <Modal isOpen={isModalOpen} onClose={closeModal} title={t('common.upload') + ' ' + t('manuals.title').toLowerCase()} size="md">
+            <Modal isOpen={isModalOpen} onClose={closeModal} title={t('manuals.uploadTitle')} size="md">
                 <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
                     <div>
                         <label className="label">{t('manuals.titleField')} *</label>
@@ -379,8 +426,11 @@ export default function Manuals() {
                     <div className="grid grid-cols-2 gap-3">
                         <div>
                             <label className="label">{term.facility}</label>
-                            <select {...register('facilityId')} className="select">
-                                <option value="">{t('manuals.general')} ({t('manuals.notTied')} {term.facility.toLowerCase()})</option>
+                            <select
+                                {...register('facilityId', { onChange: () => setValue('systemId', '') })}
+                                className="select"
+                            >
+                                <option value="">{t('manuals.general')} ({t('manuals.notTied')})</option>
                                 {facilities.map((f) => (
                                     <option key={f.id} value={f.id}>{f.name}</option>
                                 ))}
@@ -388,10 +438,21 @@ export default function Manuals() {
                         </div>
                         <div>
                             <label className="label">{term.system}</label>
-                            <select {...register('systemId')} className="select" disabled={!watchFacilityId}>
+                            <select
+                                {...register('systemId')}
+                                className="select"
+                                disabled={!watchFacilityId || systemsLoading}
+                            >
                                 <option value="">{t('common.select')}</option>
+                                {systems.map((system) => (
+                                    <option key={system.id} value={system.id}>{system.name}</option>
+                                ))}
                             </select>
-                            <p className="text-xs text-n-muted mt-0.5">{t('manuals.selectFirst')} {term.facility.toLowerCase()}</p>
+                            {!watchFacilityId && (
+                                <p className="text-xs text-n-muted mt-0.5">
+                                    {t('manuals.selectFirst', { item: lowerCase(term.facility) })}
+                                </p>
+                            )}
                         </div>
                     </div>
                     <div>
@@ -409,12 +470,15 @@ export default function Manuals() {
                                     <Upload className="w-8 h-8 text-n-muted mx-auto mb-2" />
                                     <p className="text-sm text-n-muted">{t('manuals.clickToSelect')}</p>
                                     <p className="text-xs text-n-muted mt-1">{t('manuals.fileTypes')}</p>
-                                    <input type="file" className="hidden" onChange={e => setSelectedFile(e.target.files?.[0] || null)} />
+                                    <input type="file" className="hidden" onChange={handleFileChange} />
                                 </label>
                             )}
                         </div>
                     </div>
-                    <div className="flex justify-end gap-3 pt-2">
+                    {!watchFacilityId && (
+                        <p className="text-xs text-n-warn" role="note">{t('manuals.aiNeedsFacility')}</p>
+                    )}
+                    <div className="sticky bottom-0 -mx-6 -mb-5 flex justify-end gap-3 border-t border-n-border bg-n-panel px-6 py-3">
                         <button type="button" onClick={closeModal} className="btn-secondary">{t('common.cancel')}</button>
                         <button type="submit" disabled={uploadMutation.isPending} className="btn-primary">
                             {uploadMutation.isPending ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : <Upload className="w-4 h-4 mr-2" />}
@@ -428,7 +492,7 @@ export default function Manuals() {
                 isOpen={!!deleteId}
                 onClose={() => setDeleteId(null)}
                 onConfirm={() => deleteId && deleteMutation.mutate(deleteId)}
-                title={t('common.delete') + ' ' + t('manuals.title').toLowerCase()}
+                title={t('manuals.deleteTitle')}
                 message={t('manuals.areYouSure')}
                 confirmText={t('common.delete')}
                 isDestructive

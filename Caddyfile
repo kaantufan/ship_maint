@@ -35,6 +35,10 @@
             2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32
         trusted_proxies_strict
         client_ip_headers CF-Connecting-IP X-Forwarded-For
+        # Header read only: read_body/write/idle would cut uploads, Socket.IO, SSE and the APK download.
+        timeouts {
+            read_header 10s
+        }
     }
 
     # On-demand TLS for verified custom domains (tenant white-label)
@@ -70,6 +74,48 @@
     }
 }
 
+# ═══════════════════════════════════════════════════════════════════
+# REUSABLE SNIPPET — SPA static assets (O-6 / D-2, 28 Oct 2026)
+# ═══════════════════════════════════════════════════════════════════
+# Vite emits content-hashed files under /assets/, so an existing asset can be
+# cached for a year by browsers and Cloudflare (otherwise Cloudflare applies
+# its default 4h TTL). A missing asset or any source map must be a real,
+# uncacheable 404 instead of the SPA index.html fallback with 200: that
+# fallback breaks chunk-load error handling, and a cached HTML body for a
+# hashed asset URL would poison clients until the edge TTL expires. Source
+# maps are never published. The `file` matcher splits existing and missing
+# assets so the immutable header never lands on an error response.
+#
+# Used in the app, wildcard and custom-domain blocks via `import spa_static_assets`.
+(spa_static_assets) {
+    @source_maps path *.map
+    handle @source_maps {
+        header Cache-Control "no-store"
+        header CDN-Cache-Control "no-store"
+        respond 404
+    }
+    @spa_asset_file {
+        path /assets/*
+        not path *.map
+        file
+    }
+    handle @spa_asset_file {
+        header Cache-Control "public, max-age=31536000, immutable"
+        header CDN-Cache-Control "public, max-age=31536000, immutable"
+        file_server
+    }
+    @spa_asset_missing {
+        path /assets/*
+        not path *.map
+        not file
+    }
+    handle @spa_asset_missing {
+        header Cache-Control "no-store"
+        header CDN-Cache-Control "no-store"
+        respond 404
+    }
+}
+
 # Keep the landing header contract in one place so ordinary responses and
 # file-server errors cannot drift. Caddy's deferred header operations do not
 # run when a later handler returns an error, so the error route imports the
@@ -92,18 +138,35 @@
 # Every backend route receives one normalized client identity. This includes
 # uploads and sockets: Express middleware runs before route dispatch, so
 # leaving the original CF-Connecting-IP on either path would reopen spoofing.
+# Caddy keeps an incoming X-Forwarded-Host from trusted Cloudflare peers, and
+# Express (trust proxy) resolves req.hostname from it, so pin it to the routed
+# Host to keep tenant and admin-domain resolution bound to the real host.
 (backend_proxy_headers) {
     header_up CF-Connecting-IP {client_ip}
     header_up X-Real-IP {client_ip}
     header_up X-Forwarded-For {client_ip}
+    header_up X-Forwarded-Host {host}
+}
+
+# Caddy's own on-demand TLS `ask` (global options) calls
+# http://backend:3001/api/internal/check-domain over the internal network and
+# never traverses a public site block, so this deny does not affect it.
+# /api/internal/* is for in-cluster callers only: answer 404 on every public
+# site before `handle /api/*` can proxy it to the backend. Caddy's path matcher
+# is case-insensitive and merges duplicate slashes, like Express routing.
+(block_internal_api) {
+    @internal_api path /api/internal /api/internal/*
+    handle @internal_api {
+        respond 404
+    }
 }
 
 # Fixed Neryth hosts are published through Cloudflare, so accepting a public
 # request directly at Caddy would bypass the edge WAF, rate limits and TLS
 # policy. Match the immediate TCP peer (not {client_ip}, which is deliberately
 # rewritten from Cloudflare headers) and terminate every non-Cloudflare HTTP
-# request without a response. The on-demand custom-domain listener remains
-# direct because customer DNS is not guaranteed to use Cloudflare.
+# request without a response. The on-demand custom-domain listener imports it
+# too while custom domains are off (see the shortcut note in section 4).
 (cloudflare_origin_only) {
     # `abort` is normally sorted after redirect/file handlers. The globally
     # first route keeps this gate ahead of every host content handler.
@@ -144,12 +207,63 @@
 
     # Hashed landing assets are immutable. They are regenerated with a new
     # filename whenever their bytes change, so Cloudflare can safely retain
-    # them for a year.
-    @landing_assets path /assets/*
+    # them for a year. A missing asset must not inherit that header, or the
+    # edge would retain the 404 for a year after the file is published.
+    @landing_assets {
+        path /assets/*
+        file
+    }
     handle @landing_assets {
         header Cache-Control "public, max-age=31536000, immutable"
         header CDN-Cache-Control "public, max-age=31536000, immutable"
         file_server
+    }
+    @landing_assets_missing {
+        path /assets/*
+        not file
+    }
+    handle @landing_assets_missing {
+        header Cache-Control "no-store"
+        header CDN-Cache-Control "no-store"
+        respond 404
+    }
+
+    # Pilot Android build (owner-approved, 2026-11-14). The APK is never baked
+    # into the image: the host's ./downloads is bind-mounted read-only at
+    # /srv/downloads. Only a single *.apk file name directly under
+    # /downloads/android/ is served, for GET and HEAD. Everything else below
+    # /downloads is an uncacheable 404, so there is no directory listing and no
+    # other file type can be published. HSTS, CSP and the other landing headers
+    # still reach these responses through the site-level header snippet below,
+    # and `encode` leaves this content type alone, so Range stays intact.
+    # The `file` check keeps a missing APK from inheriting the day-long cache.
+    @android_apk {
+        method GET HEAD
+        path /downloads/android/*.apk
+    }
+    handle @android_apk {
+        uri strip_prefix /downloads
+        root * /srv/downloads
+        @android_apk_present file
+        handle @android_apk_present {
+            header Content-Type "application/vnd.android.package-archive"
+            header Content-Disposition "attachment"
+            header X-Content-Type-Options "nosniff"
+            header Cache-Control "public, max-age=86400"
+            header CDN-Cache-Control "public, max-age=86400"
+            file_server
+        }
+        handle {
+            header Cache-Control "no-store"
+            header CDN-Cache-Control "no-store"
+            respond 404
+        }
+    }
+    @downloads_other path /downloads /downloads/*
+    handle @downloads_other {
+        header Cache-Control "no-store"
+        header CDN-Cache-Control "no-store"
+        respond 404
     }
 
     # HTML, gateways and compatibility pages must not remain stale at the
@@ -222,6 +336,9 @@ app.{$APP_DOMAIN:localhost} {
     # P1 fix (12 May 2026): bot-scan deny before SPA fallback
     import bot_scan_deny
 
+    # Immutable hashed assets; missing assets and source maps are real 404s.
+    import spa_static_assets
+
     # robots.txt — block all crawlers from app subdomain
     handle /robots.txt {
         respond "User-agent: *
@@ -240,8 +357,13 @@ Disallow: /
         file_server
     }
 
-    # API reverse proxy
+    # API reverse proxy (after the /api/internal 404 block)
+    import block_internal_api
     handle /api/* {
+        # Largest legitimate API request is 5 photos x 10 MiB (maintenance.ts); 64MB leaves margin.
+        request_body {
+            max_size 64MB
+        }
         reverse_proxy backend:3001 {
             header_up Host {host}
             import backend_proxy_headers
@@ -249,14 +371,20 @@ Disallow: /
     }
 
     # Upload files reverse proxy
+    handle /mobile-private/* {
+        reverse_proxy backend:3001 {
+            import backend_proxy_headers
+        }
+    }
     handle /uploads/* {
         reverse_proxy backend:3001 {
             import backend_proxy_headers
         }
     }
 
-    # Socket.io (real-time WO comments)
-    handle /socket.io/* {
+    # Socket.IO real-time (web WO comments and the mobile namespace). The
+    # server, web client and mobile client all use the /ws engine path.
+    handle /ws/* {
         reverse_proxy backend:3001 {
             import backend_proxy_headers
         }
@@ -264,6 +392,9 @@ Disallow: /
 
     # SPA fallback — all other paths return index.html
     handle {
+        # index.html must revalidate so a deploy never leaves clients on the old build.
+        header Cache-Control "no-cache"
+        header CDN-Cache-Control "no-store"
         try_files {path} /index.html
         file_server
     }
@@ -281,7 +412,7 @@ Disallow: /
         # the CSP nonce Cloudflare can attach to its JavaScript Detections shim.
         # This keeps inline execution locked to the current response; never use
         # unsafe-inline here.
-        Content-Security-Policy "default-src 'self'; script-src 'self' 'nonce-{http.request.uuid}' https://static.cloudflareinsights.com https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://cloudflareinsights.com https://challenges.cloudflare.com https://*.ingest.sentry.io https://*.ingest.de.sentry.io wss:; frame-src https://challenges.cloudflare.com; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests"
+        Content-Security-Policy "default-src 'self'; script-src 'self' 'nonce-{http.request.uuid}' https://static.cloudflareinsights.com https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://cloudflareinsights.com https://challenges.cloudflare.com https://*.ingest.sentry.io https://*.ingest.de.sentry.io wss:; frame-src https://challenges.cloudflare.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
         # SECURITY fingerprint strip:
         -Server          # Cloudflare/Caddy "server" header
         -Via             # "via: 1.1 Caddy" reverse-proxy fingerprint
@@ -305,15 +436,28 @@ Disallow: /
     # P1 fix (12 May 2026): bot-scan deny before SPA fallback
     import bot_scan_deny
 
+    # Immutable hashed assets; missing assets and source maps are real 404s.
+    import spa_static_assets
+
     @sw path /sw.js /sw-network-only-v*.js /workbox-*.js /registerSW.js
     handle @sw {
         header Cache-Control "no-store, no-cache, must-revalidate, max-age=0"
         header CDN-Cache-Control "no-store"
         file_server
     }
+    import block_internal_api
     handle /api/* {
+        # Largest legitimate API request is 5 photos x 10 MiB (maintenance.ts); 64MB leaves margin.
+        request_body {
+            max_size 64MB
+        }
         reverse_proxy backend:3001 {
             header_up Host {host}
+            import backend_proxy_headers
+        }
+    }
+    handle /mobile-private/* {
+        reverse_proxy backend:3001 {
             import backend_proxy_headers
         }
     }
@@ -322,12 +466,15 @@ Disallow: /
             import backend_proxy_headers
         }
     }
-    handle /socket.io/* {
+    handle /ws/* {
         reverse_proxy backend:3001 {
             import backend_proxy_headers
         }
     }
     handle {
+        # index.html must revalidate so a deploy never leaves clients on the old build.
+        header Cache-Control "no-cache"
+        header CDN-Cache-Control "no-store"
         try_files {path} /index.html
         file_server
     }
@@ -340,7 +487,7 @@ Disallow: /
         # consistency with apex/app: same 2y + preload directive
         Strict-Transport-Security "max-age=63072000; includeSubDomains; preload"
         # P3-01 (12 May 2026): Google Fonts removed
-        Content-Security-Policy "default-src 'self'; script-src 'self' 'nonce-{http.request.uuid}' https://static.cloudflareinsights.com https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://cloudflareinsights.com https://challenges.cloudflare.com https://*.ingest.sentry.io https://*.ingest.de.sentry.io wss:; frame-src https://challenges.cloudflare.com; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests"
+        Content-Security-Policy "default-src 'self'; script-src 'self' 'nonce-{http.request.uuid}' https://static.cloudflareinsights.com https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://cloudflareinsights.com https://challenges.cloudflare.com https://*.ingest.sentry.io https://*.ingest.de.sentry.io wss:; frame-src https://challenges.cloudflare.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
         # SECURITY fingerprint strip
         -Server
         -Via
@@ -353,6 +500,8 @@ Disallow: /
 # 4) ON-DEMAND TLS — Tenant fully-custom domains (e.g. maintenance.acme.com)
 # ═══════════════════════════════════════════════════════════════════
 :443 {
+    # shortcut: custom domains are off, so direct-to-origin traffic is refused here too; when enabling custom domains this gate must be replaced by a Host-equals-SNI check (strict_sni_host) plus an early per-IP rate limit
+    import cloudflare_origin_only
     tls {
         on_demand
     }
@@ -362,15 +511,28 @@ Disallow: /
     # P1 fix (12 May 2026): bot-scan deny before SPA fallback
     import bot_scan_deny
 
+    # Immutable hashed assets; missing assets and source maps are real 404s.
+    import spa_static_assets
+
     @sw path /sw.js /sw-network-only-v*.js /workbox-*.js /registerSW.js
     handle @sw {
         header Cache-Control "no-store, no-cache, must-revalidate, max-age=0"
         header CDN-Cache-Control "no-store"
         file_server
     }
+    import block_internal_api
     handle /api/* {
+        # Largest legitimate API request is 5 photos x 10 MiB (maintenance.ts); 64MB leaves margin.
+        request_body {
+            max_size 64MB
+        }
         reverse_proxy backend:3001 {
             header_up Host {host}
+            import backend_proxy_headers
+        }
+    }
+    handle /mobile-private/* {
+        reverse_proxy backend:3001 {
             import backend_proxy_headers
         }
     }
@@ -379,12 +541,15 @@ Disallow: /
             import backend_proxy_headers
         }
     }
-    handle /socket.io/* {
+    handle /ws/* {
         reverse_proxy backend:3001 {
             import backend_proxy_headers
         }
     }
     handle {
+        # index.html must revalidate so a deploy never leaves clients on the old build.
+        header Cache-Control "no-cache"
+        header CDN-Cache-Control "no-store"
         try_files {path} /index.html
         file_server
     }
@@ -396,7 +561,7 @@ Disallow: /
         Permissions-Policy "camera=(), microphone=(), geolocation=()"
         Strict-Transport-Security "max-age=63072000; includeSubDomains"
         # P3-01 (12 May 2026): Google Fonts removed (consistency with apex/app/wildcard)
-        Content-Security-Policy "default-src 'self'; script-src 'self' 'nonce-{http.request.uuid}' https://static.cloudflareinsights.com https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://cloudflareinsights.com https://challenges.cloudflare.com https://*.ingest.sentry.io https://*.ingest.de.sentry.io wss:; frame-src https://challenges.cloudflare.com; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests"
+        Content-Security-Policy "default-src 'self'; script-src 'self' 'nonce-{http.request.uuid}' https://static.cloudflareinsights.com https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://cloudflareinsights.com https://challenges.cloudflare.com https://*.ingest.sentry.io https://*.ingest.de.sentry.io wss:; frame-src https://challenges.cloudflare.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
         # SECURITY fingerprint strip
         -Server
         -Via

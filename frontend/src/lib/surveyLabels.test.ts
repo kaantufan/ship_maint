@@ -98,10 +98,7 @@ describe('survey label contract', () => {
         i18n.language = 'de';
         const date = '2030-03-01T12:30:00.000Z';
 
-        expect(formatDateTime(date)).toBe(new Intl.DateTimeFormat('de', {
-            dateStyle: 'medium',
-            timeStyle: 'short',
-        }).format(new Date(date)));
+        expect(formatDateTime(date)).toMatch(/^\d{2} März 2030, \d{2}:\d{2}$/);
         expect(formatCurrency(1234.5)).toBe(new Intl.NumberFormat('de', {
             style: 'currency',
             currency: 'USD',

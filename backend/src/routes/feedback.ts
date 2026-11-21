@@ -7,6 +7,7 @@ import { sendMail } from '../config/email';
 import { safeEmailErrorMetadata } from '../utils/emailSafety';
 import { renderFeedbackNotificationEmail } from '../templates/feedbackNotificationEmail';
 import logger from '../config/logger';
+import { isAdminRole } from '../config/rbac';
 
 const router = Router();
 
@@ -72,7 +73,7 @@ router.get('/',
     async (req: Request, res: Response) => {
         try {
             const db = getTenantPrisma(req.user!.companyId);
-            const isAdminUser = req.user!.role === UserRole.ADMIN;
+            const isAdminUser = isAdminRole(req.user!.role);
             const page = Math.max(1, Math.min(10000, parseInt(req.query.page as string) || 1));
             const limit = Math.max(1, Math.min(100, parseInt(req.query.limit as string) || 20));
             const skip = (page - 1) * limit;
@@ -210,7 +211,7 @@ router.delete('/:id',
             }
 
             // Only admin or the original author can delete
-            if (req.user!.role !== UserRole.ADMIN && existing.userId !== req.user!.id) {
+            if (!isAdminRole(req.user!.role) && existing.userId !== req.user!.id) {
                 res.status(403).json({ success: false, error: 'Not authorized to delete this feedback' });
                 return;
             }

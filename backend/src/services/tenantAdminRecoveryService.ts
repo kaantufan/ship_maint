@@ -1,11 +1,11 @@
 import { AdminRole, Prisma, UserRole, UserStatus } from '@prisma/client';
 import { compare as bcryptCompare } from 'bcryptjs';
-import { verifySync } from 'otplib';
 import { invalidateUserCache } from '../middleware/auth';
 import { disconnectPersonnelSockets } from '../socket/socketServer';
 import { ConflictError, HttpError, NotFoundError } from '../utils/errors';
 import { nextAuthorizationUpdatedAt } from '../utils/userAuthorizationVersion';
 import { isBcryptCompatiblePassword } from '../utils/passwordPolicy';
+import { verifyAdminTotp } from './adminTotpService';
 
 /** A stable error type for the break-glass CLI and focused tests. */
 export class TenantAdminRecoveryError extends HttpError {
@@ -50,7 +50,10 @@ export interface TenantAdminRecoveryDb {
 
 interface TenantAdminRecoveryTx {
     $queryRaw(query: Prisma.Sql): Promise<unknown>;
-    adminUser: { findUnique(args: unknown): Promise<PlatformAdminRow | null> };
+    adminUser: {
+        findUnique(args: unknown): Promise<PlatformAdminRow | null>;
+        updateMany(args: unknown): Promise<{ count: number }>;
+    };
     user: {
         findFirst(args: unknown): Promise<RecoveryTargetRow | null>;
         updateMany(args: unknown): Promise<{ count: number }>;
@@ -78,6 +81,8 @@ interface PlatformAdminRow {
     isActive: boolean;
     totpEnabled: boolean;
     totpSecret: string | null;
+    totpLastUsedStep: number | null;
+    securityVersion: number;
 }
 
 interface RecoveryTargetRow {
@@ -107,6 +112,8 @@ const PLATFORM_ADMIN_SELECT = {
     isActive: true,
     totpEnabled: true,
     totpSecret: true,
+    totpLastUsedStep: true,
+    securityVersion: true,
 } as const;
 
 const RECOVERY_TARGET_SELECT = {
@@ -173,7 +180,7 @@ function validateInput(input: TenantAdminRecoveryInput): TenantAdminRecoveryInpu
 async function authenticatePlatformAdmin(
     db: TenantAdminRecoveryDb,
     input: TenantAdminRecoveryInput & { now: Date },
-): Promise<PlatformAdminRow> {
+): Promise<{ actor: PlatformAdminRow; verifiedTotpStep: number | null }> {
     const admin = await db.adminUser.findUnique({
         where: { id: input.platformAdminId },
         select: PLATFORM_ADMIN_SELECT,
@@ -204,18 +211,18 @@ async function authenticatePlatformAdmin(
         if (!admin.totpSecret || !input.totpCode) {
             throw new TenantAdminRecoveryError(401, 'RECOVERY_TOTP_REQUIRED', 'A TOTP code is required for this platform administrator');
         }
-        let valid: boolean;
-        try {
-            valid = verifySync({ token: input.totpCode, secret: admin.totpSecret, strategy: 'totp' }).valid;
-        } catch {
-            valid = false;
-        }
-        if (!valid) {
+        const verification = verifyAdminTotp({
+            token: input.totpCode,
+            encryptedSecret: admin.totpSecret,
+            afterTimeStep: admin.totpLastUsedStep,
+        });
+        if (!verification.valid) {
             throw new TenantAdminRecoveryError(401, 'RECOVERY_TOTP_INVALID', 'Platform administrator TOTP verification failed');
         }
+        return { actor: admin, verifiedTotpStep: verification.timeStep };
     }
 
-    return admin;
+    return { actor: admin, verifiedTotpStep: null };
 }
 
 function targetEligibilityError(target: RecoveryTargetRow): TenantAdminRecoveryError | null {
@@ -297,7 +304,7 @@ export async function recoverTenantAdmin(
     rawInput: TenantAdminRecoveryInput,
 ): Promise<TenantAdminRecoveryResult> {
     const input = validateInput(rawInput);
-    const actor = await authenticatePlatformAdmin(db, input);
+    const { actor, verifiedTotpStep } = await authenticatePlatformAdmin(db, input);
 
     const preflightTarget = await db.user.findFirst({
         where: targetWhere(input.companyId, input.targetUserId),
@@ -338,12 +345,33 @@ export async function recoverTenantAdmin(
             || lockedActor.passwordHash !== actor.passwordHash
             || lockedActor.totpEnabled !== actor.totpEnabled
             || lockedActor.totpSecret !== actor.totpSecret
+            || lockedActor.totpLastUsedStep !== actor.totpLastUsedStep
+            || lockedActor.securityVersion !== actor.securityVersion
         ) {
             throw new TenantAdminRecoveryError(
                 403,
                 'RECOVERY_PLATFORM_ACTOR_FORBIDDEN',
                 'The platform actor authorization changed before recovery committed',
             );
+        }
+        if (verifiedTotpStep !== null) {
+            const consumedTotp = await tx.adminUser.updateMany({
+                where: {
+                    id: actor.id,
+                    isActive: true,
+                    securityVersion: actor.securityVersion,
+                    totpSecret: actor.totpSecret,
+                    totpLastUsedStep: actor.totpLastUsedStep,
+                },
+                data: { totpLastUsedStep: verifiedTotpStep },
+            });
+            if (consumedTotp.count !== 1) {
+                throw new TenantAdminRecoveryError(
+                    409,
+                    'RECOVERY_TOTP_REPLAYED',
+                    'The platform administrator TOTP code was already consumed',
+                );
+            }
         }
         await tx.$queryRaw(Prisma.sql`
             SELECT "id"

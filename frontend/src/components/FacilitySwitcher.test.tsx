@@ -118,6 +118,20 @@ describe('FacilitySwitcher facility status boundary', () => {
       isDeleted: false,
     });
   });
+
+  it('closes on Escape and returns focus to the trigger (A11Y-08)', async () => {
+    renderSwitcher();
+    await openSwitcher();
+    await screen.findByRole('option', { name: /Active Facility/i });
+    const trigger = screen.getByTestId('facility-switcher-trigger');
+    expect(trigger).toHaveAttribute('aria-expanded', 'true');
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+
+    await waitFor(() => expect(screen.queryByRole('option', { name: /Active Facility/i })).not.toBeInTheDocument());
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    expect(document.activeElement).toBe(trigger);
+  });
 });
 
 describe('FacilitySwitcher principal/data hydration ordering', () => {

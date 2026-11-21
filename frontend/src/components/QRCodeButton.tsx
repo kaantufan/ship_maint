@@ -6,6 +6,7 @@ import { queryKeys } from '../services/queryKeys';
 import { QrCode, DownloadSimple as Download, X, Copy, Check } from '@phosphor-icons/react';
 import { motion, AnimatePresence } from 'framer-motion';
 import toast from 'react-hot-toast';
+import { buildQrSinglePrintDocument } from '../lib/qrPrintDocument';
 
 interface QRCodeButtonProps {
     entityType: 'facility' | 'system' | 'part';
@@ -39,7 +40,7 @@ export default function QRCodeButton({
         link.href = qrInfo.pngDataUrl;
         link.download = `${entityType}-${qrInfo.entityName || entityId}.png`;
         link.click();
-        toast.success('PNG downloaded');
+        toast.success(t('qr.pngDownloaded'));
     };
 
     const handleDownloadSvg = () => {
@@ -51,7 +52,7 @@ export default function QRCodeButton({
         link.download = `${entityType}-${qrInfo.entityName || entityId}.svg`;
         link.click();
         URL.revokeObjectURL(url);
-        toast.success('SVG downloaded');
+        toast.success(t('qr.svgDownloaded'));
     };
 
     const handleCopyUrl = async () => {
@@ -60,9 +61,9 @@ export default function QRCodeButton({
             await navigator.clipboard.writeText(qrInfo.scanUrl);
             setCopied(true);
             setTimeout(() => setCopied(false), 2000);
-            toast.success('URL copied');
+            toast.success(t('qr.urlCopied'));
         } catch {
-            toast.error('Copy failed');
+            toast.error(t('qr.copyFailed'));
         }
     };
 
@@ -70,16 +71,14 @@ export default function QRCodeButton({
         if (!qrInfo?.pngDataUrl) return;
         const printWindow = window.open('', '_blank', 'width=400,height=500');
         if (!printWindow) return;
-        printWindow.document.write(`
-            <html>
-            <head><title>${t('qr.title')} - ${qrInfo.entityName || entityId}</title></head>
-            <body style="display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100vh;margin:0;font-family:sans-serif;">
-                <img src="${qrInfo.pngDataUrl}" style="width:250px;height:250px;" />
-                <p style="margin-top:16px;font-size:14px;font-weight:bold;">${qrInfo.entityName || ''}</p>
-                <p style="font-size:11px;color:#666;">${entityType.toUpperCase()}</p>
-            </body>
-            </html>
-        `);
+        // Entity names are tenant-controlled — the builder escapes every value.
+        printWindow.document.write(buildQrSinglePrintDocument({
+            title: t('qr.title'),
+            entityName: qrInfo.entityName,
+            entityId,
+            entityType,
+            pngDataUrl: qrInfo.pngDataUrl,
+        }));
         printWindow.document.close();
         printWindow.onload = () => {
             printWindow.print();
@@ -132,8 +131,10 @@ export default function QRCodeButton({
                             >
                                 {/* Close */}
                                 <button
+                                    type="button"
                                     onClick={() => setOpen(false)}
-                                    className="absolute top-3 right-3 p-1 rounded-lg hover:bg-n-panel-alt text-n-muted"
+                                    aria-label={t('common.close')}
+                                    className="absolute top-1 right-1 p-3 rounded-lg hover:bg-n-panel-alt text-n-muted"
                                 >
                                     <X className="h-5 w-5" />
                                 </button>
@@ -168,7 +169,7 @@ export default function QRCodeButton({
                                             <button
                                                 onClick={handleCopyUrl}
                                                 className="p-1 rounded hover:bg-n-panel-alt text-n-muted flex-shrink-0"
-                                                title="Copy URL"
+                                                title={t('qr.copyUrl')}
                                             >
                                                 {copied ? <Check className="h-4 w-4 text-n-ok" /> : <Copy className="h-4 w-4" />}
                                             </button>

@@ -1,7 +1,6 @@
 import axios from 'axios';
 import {
     startRegistration,
-    startAuthentication,
     type AuthenticationResponseJSON,
     type PublicKeyCredentialCreationOptionsJSON,
     type PublicKeyCredentialRequestOptionsJSON,
@@ -33,21 +32,22 @@ export interface AdminLoginChallenge {
     user: AdminUser;
 }
 
-interface AdminStepUpChallenge {
-    loginId: string;
-    options: PublicKeyCredentialRequestOptionsJSON;
-}
-
-interface AdminStepUpResponse {
-    accessToken: string;
-    stepUpAt: string;
-}
-
 export interface AdminSessionBootstrap {
     accessToken: string;
     user: AdminUser;
+    authLevel?: AdminAuthLevel;
     recoveryRestricted?: boolean;
 }
+
+export type AdminPasswordLoginResult = AdminSessionBootstrap & {
+    mfaRequired?: false;
+    mfaSetupRequired?: boolean;
+    trustedDevice?: boolean;
+} | {
+    mfaRequired: true;
+    method: 'TOTP';
+    challengeToken: string;
+};
 
 export interface AdminMeResponse {
     user: AdminUser;
@@ -101,6 +101,43 @@ export interface AdminRecoveryCodesPayload {
     codes: string[];
 }
 
+export interface AdminAuthenticatorStatus {
+    enabled: boolean;
+    setupPending: boolean;
+    periodSeconds: number;
+    digits: number;
+}
+
+export interface AdminTrustedDeviceRecord {
+    id: string;
+    userAgent?: string | null;
+    createdAt: string;
+    lastUsedAt: string;
+    expiresAt: string;
+}
+
+export interface AdminSecurityInventory {
+    authenticator: AdminAuthenticatorStatus;
+    recovery: AdminRecoveryStatus & { requiredCodes: number };
+    trustedDevices: AdminTrustedDeviceRecord[];
+    enrollmentRequired: boolean;
+}
+
+export interface AdminTotpSetupPayload {
+    secret: string;
+    otpauthUrl: string;
+    qrDataUrl: string;
+    periodSeconds: number;
+    digits: number;
+}
+
+export interface AdminTotpEnablePayload {
+    accessToken: string;
+    authLevel: AdminAuthLevel;
+    recoveryRestricted: boolean;
+    recoveryCodes: string[];
+}
+
 // Helper to get cookie value
 function getCookie(name: string): string | null {
     const value = `; ${document.cookie}`;
@@ -125,27 +162,64 @@ function extractAdminData<T>(payload: AdminApiEnvelope<T> | T): T {
     return payload as T;
 }
 
-function redirectToAdminLogin() {
+const ADMIN_ERROR_MESSAGE_KEYS: Record<string, string> = {
+    ADMIN_STEP_UP_REQUIRED: 'admin.errors.stepUpRequired',
+    ADMIN_MFA_RATE_LIMITED: 'admin.errors.mfaRateLimited',
+    ADMIN_LOGIN_RATE_LIMITED: 'admin.errors.loginRateLimited',
+    ADMIN_AUTH_UNAVAILABLE: 'admin.errors.authUnavailable',
+    ADMIN_PERMISSION_DENIED: 'admin.errors.permissionDenied',
+    LAST_ACTIVE_ADMIN_REQUIRED: 'admin.errors.lastActiveAdminRequired',
+    OWNERSHIP_CHALLENGE_FAILED: 'admin.errors.ownershipChallengeFailed',
+    OWNERSHIP_CHALLENGE_EXPIRED: 'admin.errors.ownershipChallengeExpired',
+    INVALID_CREDENTIALS: 'admin.login.errors.passwordStepFailed',
+    ADMIN_TOTP_INVALID: 'admin.login.errors.authenticatorFailed',
+    ADMIN_TOTP_REPLAYED: 'admin.login.errors.authenticatorFailed',
+    RECOVERY_CODE_INVALID: 'admin.login.errors.recoveryFailed',
+    RECOVERY_CODE_REUSED: 'admin.login.errors.recoveryFailed',
+};
+
+/** Translated text for known admin API error codes, else the server message or the fallback. */
+export function adminErrorMessage(error: unknown, t: (key: string) => string, fallback: string): string {
+    const payload = (error as { response?: { data?: { error?: unknown } } })?.response?.data?.error;
+    if (typeof payload === 'string') return payload;
+    if (payload && typeof payload === 'object') {
+        const { code, message } = payload as { code?: unknown; message?: unknown };
+        if (typeof code === 'string' && ADMIN_ERROR_MESSAGE_KEYS[code]) return t(ADMIN_ERROR_MESSAGE_KEYS[code]);
+        if (typeof message === 'string') return message;
+    }
+    return fallback;
+}
+
+/** Only same-app admin paths may be used as a post-login destination. */
+export function safeAdminReturnPath(path: string | null): string | null {
+    return path && /^\/admin(\/|$)/.test(path) && !path.startsWith('/admin/login') ? path : null;
+}
+
+function redirectToAdminLogin(reason?: 'step-up') {
     if (typeof window === 'undefined') return;
-    if (!window.location.pathname.startsWith('/admin')) return;
-    if (window.location.pathname.startsWith('/admin/login')) return;
-    window.location.assign('/admin/login');
+    const { pathname } = window.location;
+    if (!pathname.startsWith('/admin')) return;
+    if (pathname.startsWith('/admin/login')) return;
+    window.location.assign(reason
+        ? `/admin/login?${new URLSearchParams({ reason, next: pathname })}`
+        : '/admin/login');
 }
 
 export function isAdminBootstrapRoute(url?: string) {
     return Boolean(url && [
         '/auth/admin/login',
+        '/auth/admin/login/totp',
+        '/auth/admin/login/recovery/verify',
         '/auth/admin/login/passkey/verify',
         '/auth/admin/login/recovery',
         '/auth/admin/session/refresh',
         '/auth/admin/session/step-up/options',
         '/auth/admin/session/step-up/verify',
-        '/admin/me',
+        '/auth/admin/me',
     ].some((route) => url.includes(route)));
 }
 
 let refreshPromise: Promise<string | null> | null = null;
-let stepUpPromise: Promise<string | null> | null = null;
 
 async function refreshAdminAccessToken(): Promise<string | null> {
     if (!refreshPromise) {
@@ -158,10 +232,10 @@ async function refreshAdminAccessToken(): Promise<string | null> {
                         adminUser: me.user,
                         adminAuthLevel: me.authLevel,
                         adminSessionId: me.sessionId,
-                        isRecoveryRestricted: me.authLevel === 'RECOVERY',
+                        isRecoveryRestricted: me.authLevel === 'RECOVERY' || me.authLevel === 'PASSWORD',
                     });
                 } catch {
-                    // Access token is refreshed already. If `/admin/me` fails we keep the
+                    // Access token is refreshed already. If `/auth/admin/me` fails we keep the
                     // session minimal and let the caller surface a section-level error.
                 }
                 return accessToken;
@@ -176,18 +250,6 @@ async function refreshAdminAccessToken(): Promise<string | null> {
     }
 
     return refreshPromise;
-}
-
-async function ensureAdminStepUp(): Promise<string | null> {
-    if (!stepUpPromise) {
-        stepUpPromise = adminAuthAPI.stepUp()
-            .then(({ accessToken }) => accessToken)
-            .catch(() => null)
-            .finally(() => {
-                stepUpPromise = null;
-            });
-    }
-    return stepUpPromise;
 }
 
 // Request interceptor to add admin auth token + CSRF token
@@ -217,7 +279,7 @@ adminApi.interceptors.response.use(
     (response) => response,
     async (error) => {
         const status = error.response?.status;
-        const originalRequest = error.config as (typeof error.config & { _retry?: boolean; _stepUpRetry?: boolean }) | undefined;
+        const originalRequest = error.config as (typeof error.config & { _retry?: boolean }) | undefined;
 
         if (status === 401 && originalRequest && !originalRequest._retry && !isAdminBootstrapRoute(originalRequest.url)) {
             originalRequest._retry = true;
@@ -235,18 +297,18 @@ adminApi.interceptors.response.use(
         const errorCode = typeof error.response?.data?.error === 'object'
             ? error.response.data.error.code
             : undefined;
-        if (status === 403 && errorCode === 'ADMIN_STEP_UP_REQUIRED' && originalRequest && !originalRequest._stepUpRetry) {
-            const steppedUpToken = await ensureAdminStepUp();
-            if (steppedUpToken) {
-                originalRequest._stepUpRetry = true;
-                originalRequest.headers = originalRequest.headers ?? {};
-                originalRequest.headers.Authorization = `Bearer ${steppedUpToken}`;
-                return adminApi(originalRequest);
-            }
+        if (status === 403 && errorCode === 'ADMIN_STEP_UP_REQUIRED') {
+            useAdminStore.getState().adminLogout();
+            redirectToAdminLogin('step-up');
+        }
+        // Incomplete MFA enrollment (e.g. a spent recovery code) closes the whole control plane;
+        // switch the layout to its security-only mode instead of failing every page.
+        if (status === 403 && errorCode === 'ADMIN_MFA_ENROLLMENT_REQUIRED') {
+            useAdminStore.getState().adminSyncSession({ isRecoveryRestricted: true });
         }
 
         // Bootstrap probes must be handled by their owning state machine. A
-        // generic interceptor redirect here turns an expired `/admin/me`
+        // generic interceptor redirect here turns an expired `/auth/admin/me`
         // probe into a refresh/login loop and hides the actual failure.
         if (status === 401 && !isAdminBootstrapRoute(originalRequest?.url)) {
             useAdminStore.getState().adminLogout();
@@ -260,26 +322,24 @@ adminApi.interceptors.response.use(
 // ADMIN AUTH
 // ============================================
 export const adminAuthAPI = {
-    passwordLogin: async (email: string, password: string, turnstileToken?: string): Promise<AdminLoginChallenge> => {
+    passwordLogin: async (email: string, password: string, turnstileToken?: string): Promise<AdminPasswordLoginResult> => {
         const { data } = await adminApi.post('/auth/admin/login', { email, password, turnstileToken });
-        return extractAdminData<AdminLoginChallenge>(data);
+        return extractAdminData<AdminSessionBootstrap>(data);
     },
-    login: async (email: string, password: string, turnstileToken?: string): Promise<AdminLoginChallenge> => {
+    login: async (email: string, password: string, turnstileToken?: string): Promise<AdminPasswordLoginResult> => {
         return adminAuthAPI.passwordLogin(email, password, turnstileToken);
+    },
+    verifyTotp: async (challengeToken: string, totpCode: string, rememberDevice: boolean): Promise<AdminSessionBootstrap & { trustedDevice?: boolean }> => {
+        const { data } = await adminApi.post('/auth/admin/login/totp', { challengeToken, totpCode, rememberDevice });
+        return extractAdminData<AdminSessionBootstrap & { trustedDevice?: boolean }>(data);
+    },
+    verifyRecoveryChallenge: async (challengeToken: string, recoveryCode: string): Promise<AdminSessionBootstrap> => {
+        const { data } = await adminApi.post('/auth/admin/login/recovery/verify', { challengeToken, recoveryCode });
+        return extractAdminData<AdminSessionBootstrap>(data);
     },
     verifyPasskey: async (loginId: string, response: AuthenticationResponseJSON): Promise<AdminSessionBootstrap> => {
         const { data } = await adminApi.post('/auth/admin/login/passkey/verify', { loginId, response });
         return extractAdminData<AdminSessionBootstrap>(data);
-    },
-    stepUp: async (): Promise<AdminStepUpResponse> => {
-        const optionsResponse = await adminApi.post('/auth/admin/session/step-up/options');
-        const challenge = extractAdminData<AdminStepUpChallenge>(optionsResponse.data);
-        const response = await startAuthentication({ optionsJSON: challenge.options });
-        const verificationResponse = await adminApi.post('/auth/admin/session/step-up/verify', { loginId: challenge.loginId, response });
-        const verified = extractAdminData<AdminStepUpResponse>(verificationResponse.data);
-        const currentUser = useAdminStore.getState().adminUser;
-        if (currentUser) useAdminStore.getState().adminLogin(verified.accessToken, currentUser, { authLevel: 'PASSWORD_WEBAUTHN' });
-        return verified;
     },
     loginWithRecovery: async (email: string, password: string, recoveryCode: string): Promise<AdminSessionBootstrap> => {
         const { data } = await adminApi.post('/auth/admin/login/recovery', { email, password, recoveryCode });
@@ -298,7 +358,11 @@ export const adminAuthAPI = {
         return extractAdminData<{ loggedOut: boolean }>(data);
     },
     me: async (): Promise<AdminMeResponse> => {
-        const { data } = await adminApi.get('/admin/me');
+        // This authenticated identity endpoint intentionally sits outside the
+        // fully-enrolled control-plane gate. Password-only and recovery
+        // sessions need it to render the one safe /admin/security enrollment
+        // route; all other admin data remains behind /admin/* authorization.
+        const { data } = await adminApi.get('/auth/admin/me');
         const payload = extractAdminData<{
             user: AdminUser;
             authLevel: AdminAuthLevel;
@@ -368,6 +432,30 @@ export const adminSecurityAPI = {
     regenerateRecoveryCodes: async (): Promise<AdminRecoveryCodesPayload> => {
         const { data } = await adminApi.post('/auth/admin/recovery-codes/regenerate');
         return extractAdminData<AdminRecoveryCodesPayload>(data);
+    },
+    getSecurity: async (): Promise<AdminSecurityInventory> => {
+        const { data } = await adminApi.get('/auth/admin/security');
+        return extractAdminData<AdminSecurityInventory>(data);
+    },
+    startTotpSetup: async (): Promise<AdminTotpSetupPayload> => {
+        const { data } = await adminApi.post('/auth/admin/totp/setup');
+        return extractAdminData<AdminTotpSetupPayload>(data);
+    },
+    enableTotp: async (totpCode: string): Promise<AdminTotpEnablePayload> => {
+        const { data } = await adminApi.post('/auth/admin/totp/enable', { totpCode });
+        return extractAdminData<AdminTotpEnablePayload>(data);
+    },
+    stepUpTotp: async (totpCode: string): Promise<{ accessToken: string; stepUpAt: string }> => {
+        const { data } = await adminApi.post('/auth/admin/totp/step-up', { totpCode });
+        return extractAdminData<{ accessToken: string; stepUpAt: string }>(data);
+    },
+    regenerateTotpRecoveryCodes: async (totpCode: string): Promise<AdminRecoveryCodesPayload> => {
+        const { data } = await adminApi.post('/auth/admin/recovery-codes/regenerate', { totpCode });
+        return extractAdminData<AdminRecoveryCodesPayload>(data);
+    },
+    revokeTrustedDevice: async (deviceId: string): Promise<{ revoked: boolean }> => {
+        const { data } = await adminApi.delete(`/auth/admin/trusted-devices/${deviceId}`);
+        return extractAdminData<{ revoked: boolean }>(data);
     },
 };
 
@@ -500,10 +588,14 @@ export interface AdminAiUsageOverview {
 
 export interface AdminAiUsageQuota { id: string; companyId: string; userId?: string | null; monthlyTokenLimit?: number | null; monthlyCostLimitUsd?: number | null; hardStop: boolean; enabled: boolean; }
 
+export interface AdminAiAllowance { plan: string; activeUsers: number; perUserDefault: number; perUserOverride: number | null; companyCap: number | null; allowance: number; usedThisMonth: number; }
+
 export const adminAiUsageAPI = {
     overview: async (params: { companyId?: string; userId?: string; startDate?: string; endDate?: string } = {}) => extractAdminData<AdminAiUsageOverview>((await adminApi.get('/admin/ai-usage/overview', { params })).data),
     quotas: async (companyId?: string) => extractAdminData<AdminAiUsageQuota[]>((await adminApi.get('/admin/ai-usage/quotas', { params: companyId ? { companyId } : undefined })).data),
     saveQuota: async (data: Record<string, unknown>) => extractAdminData<AdminAiUsageQuota>((await adminApi.post('/admin/ai-usage/quotas', data)).data),
+    allowance: async (companyId: string) => extractAdminData<AdminAiAllowance>((await adminApi.get('/admin/ai-usage/allowance', { params: { companyId } })).data),
+    saveAllowance: async (data: { companyId: string; aiAssistsPerUserOverride: number | null; aiAssistsCompanyCap: number | null }) => extractAdminData<{ aiAssistsPerUserOverride: number | null; aiAssistsCompanyCap: number | null }>((await adminApi.post('/admin/ai-usage/allowance', data)).data),
 };
 
 export const adminSupportAPI = {
@@ -612,6 +704,156 @@ export const adminUsersAPI = {
     deactivate: async (id: string) => {
         const { data } = await adminApi.delete(`/admin/users/${id}`);
         return data?.data ?? data;
+    },
+};
+
+export type AdminEnrollmentStatus =
+    | 'PENDING_EMAIL_VERIFICATION'
+    | 'PENDING_ADMIN_APPROVAL'
+    | 'APPROVED'
+    | 'REJECTED'
+    | 'EXPIRED'
+    | 'CANCELED';
+export type AdminSubscriptionStatus =
+    | 'PENDING_EMAIL_VERIFICATION'
+    | 'PENDING_ADMIN_APPROVAL'
+    | 'TRIALING'
+    | 'ACTIVE'
+    | 'PAST_DUE'
+    | 'SUSPENDED'
+    | 'CANCELED'
+    | 'EXPIRED';
+
+export interface AdminRegistrationRecord {
+    id: string;
+    status: AdminEnrollmentStatus;
+    expiresAt: string;
+    verifiedAt: string | null;
+    reviewRequestedAt?: string | null;
+    reviewedAt?: string | null;
+    decisionReason?: string | null;
+    approvedTrialDays?: number | null;
+    createdAt: string;
+    owner: {
+        id: string;
+        name: string;
+        email: string;
+        role: string;
+        status: string;
+        isActive: boolean;
+        emailVerified: boolean;
+        onboardingCompleted: boolean;
+        createdAt: string;
+        updatedAt: string;
+        lastActivityAt: string | null;
+    };
+    company: {
+        id: string;
+        name: string;
+        subdomain: string;
+        status: string;
+        isActive: boolean;
+        createdAt: string;
+        suspendedAt: string | null;
+    };
+    subscription: {
+        id: string;
+        planCode: string;
+        status: AdminSubscriptionStatus;
+        trialEndsAt: string | null;
+        updatedAt: string;
+    };
+}
+
+export interface AdminRegistrationPage {
+    success?: boolean;
+    data: AdminRegistrationRecord[];
+    total: number;
+    page: number;
+    pageSize: number;
+    totalPages: number;
+}
+
+export interface AdminRegistrationMutationResponse {
+    success: boolean;
+    data: {
+        registration: {
+            id: string;
+            status: AdminEnrollmentStatus;
+            reviewedAt: string | null;
+            reviewedByAdminId: string | null;
+            decisionReason: string | null;
+            approvedTrialDays: number | null;
+        };
+        subscription: {
+            id: string;
+            status: AdminSubscriptionStatus;
+            trialStartedAt: string | null;
+            trialEndsAt: string | null;
+        };
+        replayed: boolean;
+    };
+}
+
+export const adminRegistrationsAPI = {
+    list: async (params: {
+        page?: number;
+        pageSize?: number;
+        search?: string;
+        status?: AdminEnrollmentStatus;
+        subscriptionStatus?: AdminSubscriptionStatus;
+        emailVerified?: boolean;
+    } = {}): Promise<AdminRegistrationPage> => {
+        const { data } = await adminApi.get('/admin/registrations', { params });
+        return data;
+    },
+    approve: async (id: string, payload: { trialDays: 30 }): Promise<AdminRegistrationMutationResponse> => {
+        const { data } = await adminApi.post(`/admin/registrations/${id}/approve`, payload);
+        return data;
+    },
+    reject: async (id: string, payload: { reason: string }): Promise<AdminRegistrationMutationResponse> => {
+        const { data } = await adminApi.post(`/admin/registrations/${id}/reject`, payload);
+        return data;
+    },
+    setRemainingDays: async (id: string, payload: { daysRemaining: number }): Promise<AdminRegistrationMutationResponse> => {
+        const { data } = await adminApi.patch(`/admin/registrations/${id}/remaining-days`, payload);
+        return data;
+    },
+};
+
+export interface AdminTenantUserRecord {
+    id: string;
+    name: string;
+    email: string;
+    role: string;
+    status: string;
+    isActive: boolean;
+    emailVerified: boolean;
+    lastActivityAt: string | null;
+    lastActiveAdminRequired?: boolean;
+}
+
+export interface AdminTenantUserPage {
+    success?: boolean;
+    data: AdminTenantUserRecord[];
+    total: number;
+    page: number;
+    pageSize: number;
+    totalPages: number;
+}
+
+export const adminTenantUsersAPI = {
+    list: async (tenantId: string, params: { page?: number; pageSize?: number; search?: string } = {}): Promise<AdminTenantUserPage> => {
+        const { data } = await adminApi.get(`/admin/tenants/${tenantId}/users`, { params });
+        return data;
+    },
+    updateAccess: async (
+        tenantId: string,
+        userId: string,
+        payload: { action: 'SUSPEND' | 'REACTIVATE'; reason: string },
+    ): Promise<{ success: boolean; data?: AdminTenantUserRecord }> => {
+        const { data } = await adminApi.patch(`/admin/tenants/${tenantId}/users/${userId}/access`, payload);
+        return data;
     },
 };
 

@@ -4,7 +4,8 @@ import { authenticate, requireRole } from '../middleware';
 import { UserRole } from '@prisma/client';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import logger from '../config/logger';
-import { assertFacilityAccess } from '../middleware/facilityAccess';
+import { validateDocumentUrl } from '../middleware/validators';
+import { assertFacilityAccess, assertFacilityReadAccess } from '../middleware/facilityAccess';
 import {
   listFrameworks,
   getFrameworkSections,
@@ -46,7 +47,7 @@ router.get('/frameworks',
       const user = req.user!;
       const facilityId = req.query.facilityId as string | undefined;
 
-      if (facilityId && !(await assertFacilityAccess(user, facilityId))) {
+      if (facilityId && !(await assertFacilityReadAccess(user, facilityId))) {
         res.status(403).json({ error: { code: 'FACILITY_FORBIDDEN', message: 'No access to this facility' } });
         return;
       }
@@ -109,7 +110,7 @@ router.get('/frameworks/:id/sections',
       const frameworkId = req.params.id;
       const facilityId = req.query.facilityId as string | undefined;
 
-      if (facilityId && !(await assertFacilityAccess(user, facilityId))) {
+      if (facilityId && !(await assertFacilityReadAccess(user, facilityId))) {
         res.status(403).json({ error: { code: 'FACILITY_FORBIDDEN', message: 'No access to this facility' } });
         return;
       }
@@ -150,7 +151,7 @@ router.get('/frameworks/:id/stats',
       const frameworkId = req.params.id;
       const facilityId = req.query.facilityId as string;
 
-      if (!(await assertFacilityAccess(user, facilityId))) {
+      if (!(await assertFacilityReadAccess(user, facilityId))) {
         res.status(403).json({ error: { code: 'FACILITY_FORBIDDEN', message: 'No access to this facility' } });
         return;
       }
@@ -179,7 +180,7 @@ router.get('/sections/:id/checks',
       const sectionId = req.params.id;
       const facilityId = req.query.facilityId as string;
 
-      if (!(await assertFacilityAccess(user, facilityId))) {
+      if (!(await assertFacilityReadAccess(user, facilityId))) {
         res.status(403).json({ error: { code: 'FACILITY_FORBIDDEN', message: 'No access to this facility' } });
         return;
       }
@@ -223,7 +224,7 @@ router.put('/checks/:id',
   body('status').isIn(VALID_CHECK_STATUSES).withMessage('Invalid status value'),
   body('notes').optional().isString().trim().isLength({ max: 2000 }),
   body('evidence').optional().isString().trim().isLength({ max: 1000 }),
-  body('documentUrl').optional().isString().trim().isLength({ max: 500 }),
+  validateDocumentUrl(500),
   body('evidenceDocumentId').optional().isUUID(),
   body('nextReviewDate').optional().isISO8601().toDate(),
   async (req: Request, res: Response) => {
@@ -311,7 +312,7 @@ router.get('/checks/:id',
         return;
       }
 
-      if (!(await assertFacilityAccess(user, check.facilityId))) {
+      if (!(await assertFacilityReadAccess(user, check.facilityId))) {
         res.status(403).json({ error: { code: 'FACILITY_FORBIDDEN', message: 'No access to this compliance check' } });
         return;
       }
@@ -336,7 +337,7 @@ router.get('/facility/:facilityId/overview',
       const user = req.user!;
       const facilityId = req.params.facilityId;
 
-      if (!(await assertFacilityAccess(user, facilityId))) {
+      if (!(await assertFacilityReadAccess(user, facilityId))) {
         res.status(403).json({ error: { code: 'FACILITY_FORBIDDEN', message: 'No access to this facility' } });
         return;
       }

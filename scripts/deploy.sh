@@ -3,9 +3,12 @@
 # Usage: ./scripts/deploy.sh --expected-sha <full-sha> [--branch <branch>] [--skip-backup]
 #        ./scripts/deploy.sh --bootstrap-empty-host --expected-sha <full-sha> [--branch <branch>]
 #        ./scripts/deploy.sh --resume-forward --expected-sha <full-sha>
+#        ./scripts/deploy.sh --reapply-env --expected-sha <deployed-sha> [--skip-backup]
 #   --expected-sha Deploy only this exact, previously tested commit (required)
 #   --branch      Deploy this branch (defaults to the currently checked-out branch)
 #   --skip-backup Skip the pre-deploy backup (intended only when one was just taken)
+#   --reapply-env Recreate backend/worker/frontend of the already-deployed SHA with
+#                 the current .env (runtime env only; no build, no migration)
 #   --approval    External production approval JSON for codex/Neryth_prod_12Aug
 #   --evidence    Tracked evidence packet bound to the approval checkpoint
 #   --image-manifest Actual regular image manifest bound to the approval
@@ -49,6 +52,7 @@ source "${SCRIPT_DIR}/lib/deploy-rollback.sh"
 SKIP_BACKUP=false
 RESUME_FORWARD=false
 BOOTSTRAP_EMPTY_HOST=false
+REAPPLY_ENV=false
 NORMAL_DEPLOY_OPTION_USED=false
 DEPLOY_BRANCH="${DEPLOY_BRANCH:-}"
 EXPECTED_SHA="${DEPLOY_EXPECTED_SHA:-}"
@@ -84,10 +88,17 @@ NEW_WORKER_IMAGE_ID=""
 NEW_FRONTEND_IMAGE_ID=""
 EMAIL_MIGRATION_ONE="20260719120000_email_submission_quarantine"
 EMAIL_MIGRATION_TWO="20260719123000_email_submission_quarantine_hardening"
+MANUAL_APPROVAL_MIGRATION="20260824160000_manual_evaluation_approval"
 EMAIL_MIGRATION_ONE_CHECKSUM=""
 EMAIL_MIGRATION_TWO_CHECKSUM=""
+MANUAL_APPROVAL_MIGRATION_CHECKSUM=""
 EMAIL_MIGRATION_ONE_STATE=""
 EMAIL_MIGRATION_TWO_STATE=""
+EMAIL_MIGRATION_TWO_SUCCESS_AT=""
+MANUAL_APPROVAL_MIGRATION_STATE=""
+MANUAL_APPROVAL_MIGRATION_SUCCESS_AT=""
+# shellcheck source=scripts/lib/deploy-migrations.sh
+source "${SCRIPT_DIR}/lib/deploy-migrations.sh"
 ROLLBACK_TAG_SHA=""
 ROLLBACK_COMPOSE_OVERRIDE=""
 ROLLBACK_COMPOSE_OVERRIDE_STAGING=""
@@ -115,6 +126,8 @@ MANIFEST_RUNNING_RELEASE_SHA=""
 CLOUDFLARE_AUTH_FILE=""
 LOCAL_STORAGE_AUTHORITY_STAGING=""
 LOCAL_STORAGE_IDENTITY_STAGING=""
+DEPLOY_MONITOR_TIMEOUT_SECONDS=120
+DEPLOY_HEALTH_TOTAL_TIMEOUT_SECONDS=180
 
 cleanup_rollback_compose_override() {
     if [ -n "$ROLLBACK_COMPOSE_OVERRIDE_STAGING" ]; then
@@ -206,13 +219,14 @@ load_env_file_safely() {
         value="${BASH_REMATCH[2]}"
         case "$key" in
             SCRIPT_DIR|PROJECT_DIR|COMPOSE_FILE|STATE_DIR|DEPLOYED_SHA_FILE|APPROVAL_RECEIPT_PATH|CLOUDFLARE_AUTH_FILE|\
-            SKIP_BACKUP|RESUME_FORWARD|BOOTSTRAP_EMPTY_HOST|NORMAL_DEPLOY_OPTION_USED|\
+            SKIP_BACKUP|RESUME_FORWARD|BOOTSTRAP_EMPTY_HOST|REAPPLY_ENV|NORMAL_DEPLOY_OPTION_USED|\
             DEPLOY_BRANCH|DEPLOY_EXPECTED_SHA|EXPECTED_SHA|NERYTH_RELEASE_SHA|PREVIOUS_RELEASE_SHA|RELEASE_APPROVAL_BRANCH|\
             DEPLOY_APPROVAL_PATH|DEPLOY_EVIDENCE_PATH|DEPLOY_IMAGE_MANIFEST_PATH|NERYTH_APPROVAL_PATH|NERYTH_EVIDENCE_INDEX|NERYTH_IMAGE_MANIFEST_PATH|\
             APP_REPLACEMENT_ATTEMPTED|MAINTENANCE_MODE|MIGRATION_STARTED|OLD_WRITERS_STOPPED|DEPLOY_COMMITTED|\
-            RUNNING_RELEASE_SHA|PUBLIC_APP_URL|MIGRATION_DATABASE_URL|MIN_FREE_DISK_GB|AVAILABLE_KB|REQUIRED_KB|\
+            RUNNING_RELEASE_SHA|PUBLIC_APP_URL|MIGRATION_DATABASE_URL|ENV_PREFLIGHT_SHA256|MIN_FREE_DISK_GB|AVAILABLE_KB|REQUIRED_KB|\
+            DEPLOY_MONITOR_TIMEOUT_SECONDS|DEPLOY_HEALTH_TOTAL_TIMEOUT_SECONDS|\
             OLD_*|NEW_*|BACKEND_IMAGE_*|BACKEND_ROLLBACK_*|WORKER_IMAGE_*|WORKER_ROLLBACK_*|\
-            FRONTEND_IMAGE_*|FRONTEND_ROLLBACK_*|EMAIL_MIGRATION_*|ROLLBACK_*|RECOVERY_*|\
+            FRONTEND_IMAGE_*|FRONTEND_ROLLBACK_*|EMAIL_MIGRATION_*|MANUAL_APPROVAL_*|MOBILE_MIGRATION_*|QUIESCENCE_MIGRATION_*|ROLLBACK_*|RECOVERY_*|\
             RELEASE_IMAGE_DIGESTS_*|MANIFEST_RUNNING_RELEASE_SHA|APPROVAL_RECEIPT_*|APPROVED_IMAGE_MANIFEST_SHA256|USE_PREPARED_IMAGES|PREPARED_*|COMPOSE_*|DOCKER_*)
                 echo "❌ .env may not override deploy control variable ${key}."
                 return 1
@@ -249,7 +263,7 @@ load_env_file_safely() {
 trap cleanup_deploy_temp_files EXIT
 
 usage() {
-    sed -n '2,9p' "$0" | sed 's/^# //'
+    sed -n '2,14p' "$0" | sed 's/^# //'
     echo "Use --bootstrap-empty-host only for a proved-empty first production deploy."
 }
 
@@ -305,6 +319,10 @@ while [ "$#" -gt 0 ]; do
             BOOTSTRAP_EMPTY_HOST=true
             shift
             ;;
+        --reapply-env)
+            REAPPLY_ENV=true
+            shift
+            ;;
         -h|--help)
             usage
             exit 0
@@ -321,6 +339,10 @@ if [ "$BOOTSTRAP_EMPTY_HOST" = true ] && [ "$RESUME_FORWARD" = true ]; then
     echo "❌ --bootstrap-empty-host and --resume-forward are mutually exclusive."
     exit 2
 fi
+if [ "$REAPPLY_ENV" = true ] && { [ "$BOOTSTRAP_EMPTY_HOST" = true ] || [ "$RESUME_FORWARD" = true ]; }; then
+    echo "❌ --reapply-env is mutually exclusive with --bootstrap-empty-host and --resume-forward."
+    exit 2
+fi
 if [ "$BOOTSTRAP_EMPTY_HOST" = true ] && [ "$SKIP_BACKUP" = true ]; then
     echo "❌ --skip-backup is invalid with --bootstrap-empty-host; there is no prior database to back up."
     exit 2
@@ -334,7 +356,11 @@ current_service_image() {
     local service="$1"
     local container_id
 
-    container_id=$(docker compose -f "$COMPOSE_FILE" ps -q "$service" 2>/dev/null || true)
+    # A Compose replacement interrupted by a dependency failure can leave the
+    # exact new container in `created` state. Include stopped/created containers
+    # so fail-forward recovery can attest that image instead of misclassifying it
+    # as absent.
+    container_id=$(docker compose -f "$COMPOSE_FILE" ps -aq "$service" 2>/dev/null || true)
     [ -n "$container_id" ] || return 1
     docker inspect --format '{{.Image}}' "$container_id"
 }
@@ -348,9 +374,25 @@ sha256_file() {
     fi
 }
 
+verify_owner_mac_recovery_evidence() {
+    local marker_kind="${1:-}" command node_bin=/usr/bin/node
+    [ "$#" -eq 1 ] || return 2
+    case "$marker_kind" in
+        latest) command=verify-latest-committed ;;
+        durable) command=verify-durable-committed ;;
+        *) echo "Owner-Mac recovery evidence selection is invalid." >&2; return 2 ;;
+    esac
+    [ -f "$node_bin" ] && [ ! -L "$node_bin" ] && [ -x "$node_bin" ] || {
+        echo "A trusted absolute Node.js runtime is required for owner-Mac recovery verification." >&2
+        return 1
+    }
+    /usr/bin/env -i HOME="$HOME" NERYTH_STATE_DIR="$STATE_DIR" PATH=/usr/bin:/bin \
+        "$node_bin" "${SCRIPT_DIR}/lib/owner-mac-recovery-contract.cjs" "$command"
+}
+
 verify_recent_skipped_predeploy_backup() {
     local marker_path="${STATE_DIR}/last-backup.json"
-    local set_id manifest_sha source_sha completed_epoch now_epoch age manifest_path
+    local set_id manifest_sha source_sha completed_epoch now_epoch age manifest_path offsite_provider
     local expected_source_sha="$RUNNING_RELEASE_SHA"
 
     if [ -L "$marker_path" ] || [ ! -s "$marker_path" ]; then
@@ -363,7 +405,11 @@ verify_recent_skipped_predeploy_backup() {
           and .kind == "predeploy"
           and .source_sha == $sourceSha
           and .offsite_committed == true
-          and (.offsite_provider == "b2" or .offsite_provider == "owner-mac-encrypted-pull")' \
+          and (.offsite_provider == "b2" or (
+            .offsite_provider == "owner-mac-encrypted-pull"
+            and .owner_mac_recovery_ack.version == 1
+            and .owner_mac_recovery_ack.identity == "neryth-owner-mac-backup"
+            and .owner_mac_recovery_ack.namespace == "neryth-owner-mac-recovery-ack-v1"))' \
         "$marker_path" >/dev/null; then
         echo "❌ --skip-backup evidence is not an exact off-site predeploy set for the running SHA." >&2
         return 1
@@ -371,6 +417,7 @@ verify_recent_skipped_predeploy_backup() {
     set_id=$(jq -er '.set_id | select(type == "string")' "$marker_path")
     manifest_sha=$(jq -er '.manifest_sha256 | select(type == "string")' "$marker_path")
     source_sha=$(jq -er '.source_sha | select(type == "string")' "$marker_path")
+    offsite_provider=$(jq -er '.offsite_provider | select(type == "string")' "$marker_path")
     completed_epoch=$(jq -er '.completed_epoch | select(type == "number" and floor == .)' "$marker_path")
     [[ "$set_id" =~ ^predeploy_[0-9]{8}_[0-9]{6}$ ]] || return 1
     [[ "$manifest_sha" =~ ^[0-9a-f]{64}$ ]] || return 1
@@ -386,6 +433,12 @@ verify_recent_skipped_predeploy_backup() {
         || [ "$(sha256_file "$manifest_path")" != "$manifest_sha" ]; then
         echo "❌ --skip-backup manifest bytes do not match the freshness evidence." >&2
         return 1
+    fi
+    if [ "$offsite_provider" = owner-mac-encrypted-pull ]; then
+        verify_owner_mac_recovery_evidence latest >/dev/null || {
+            echo "❌ Owner-Mac predeploy evidence is not backed by the exact signed acknowledgement." >&2
+            return 1
+        }
     fi
     echo "✅ Fresh exact-SHA off-site predeploy backup evidence verified."
 }
@@ -404,10 +457,13 @@ await_owner_mac_predeploy_acknowledgement() {
                   and .kind == "predeploy"
                   and .source_sha == $sourceSha
                   and .offsite_committed == true
-                  and .offsite_provider == "owner-mac-encrypted-pull"' \
+                  and .offsite_provider == "owner-mac-encrypted-pull"
+                  and .owner_mac_recovery_ack.version == 1
+                  and .owner_mac_recovery_ack.identity == "neryth-owner-mac-backup"
+                  and .owner_mac_recovery_ack.namespace == "neryth-owner-mac-recovery-ack-v1"' \
                 "$marker_path" >/dev/null 2>&1; then
-            verify_recent_skipped_predeploy_backup
-            return
+            verify_recent_skipped_predeploy_backup || return 1
+            return 0
         fi
         sleep 5
     done
@@ -564,6 +620,14 @@ verify_local_storage_migration_receipt() {
         echo "❌ Existing local storage volume authority is unsafe or stale." >&2
         return 1
     fi
+}
+
+verify_deploy_environment_and_storage() {
+    [ "$(sha256_file "${PROJECT_DIR}/.env")" = "$ENV_PREFLIGHT_SHA256" ] || {
+        echo "❌ .env changed after release preflight; refusing the migration/start boundary."
+        return 1
+    }
+    verify_local_storage_migration_receipt
 }
 
 validate_approval_receipt() {
@@ -907,7 +971,7 @@ validate_postgres_wal_archive_compose_contract() {
       (.services.db.command | index(
         "archive_command=test ! -f /var/lib/postgresql/wal-archive/%f && cp %p /var/lib/postgresql/wal-archive/%f"
       )) != null and
-      (.services.db.command | index("archive_timeout=300s")) != null and
+      (.services.db.command | index("archive_timeout=3600s")) != null and
       (wal_mount("db") | length) == 1 and
       (wal_mount("wal-archive-init") | length) == 1 and
       (wal_mount("db")[0].source == wal_mount("wal-archive-init")[0].source) and
@@ -939,7 +1003,7 @@ SELECT
   (SELECT setting FROM pg_settings WHERE name = 'archive_timeout');
 SQL
 )" || return 1
-    [ "$settings" = 't|on|test ! -f /var/lib/postgresql/wal-archive/%f && cp %p /var/lib/postgresql/wal-archive/%f|300' ] || {
+    [ "$settings" = 't|on|test ! -f /var/lib/postgresql/wal-archive/%f && cp %p /var/lib/postgresql/wal-archive/%f|3600' ] || {
         echo "❌ Live PostgreSQL WAL archive settings do not match the PG16 release contract."
         return 1
     }
@@ -1100,6 +1164,7 @@ SQL
 
     EMAIL_MIGRATION_ONE_STATE=""
     EMAIL_MIGRATION_TWO_STATE=""
+    EMAIL_MIGRATION_TWO_SUCCESS_AT=""
     while IFS= read -r line; do
         [ -n "$line" ] || continue
         separators="${line//[^|]/}"
@@ -1154,6 +1219,60 @@ SQL
         EMAIL_MIGRATION_TWO_STATE=invalid
     else
         EMAIL_MIGRATION_TWO_STATE=applied
+        EMAIL_MIGRATION_TWO_SUCCESS_AT="$two_success_at"
+    fi
+}
+
+classify_manual_approval_migration() {
+    local output line name checksum started_at finished rolled_back extra separators
+    local rows=0 successes=0 success_at=0 max_rollback_at=0 invalid=false
+
+    output="$(owner_psql \
+        -v migration_name="$MANUAL_APPROVAL_MIGRATION" \
+        -v expected_checksum="$MANUAL_APPROVAL_MIGRATION_CHECKSUM" <<'SQL'
+/* neryth:manual-approval-migration-history */
+SELECT history.migration_name || '|' || history.checksum || '|' ||
+       ((extract(epoch FROM history.started_at) * 1000000)::bigint)::text || '|' ||
+       CASE WHEN history.finished_at IS NULL THEN '0' ELSE '1' END || '|' ||
+       CASE WHEN history.rolled_back_at IS NULL THEN '0' ELSE '1' END
+  FROM "_prisma_migrations" AS history
+ WHERE history.migration_name = :'migration_name'
+ ORDER BY history.started_at, history.id;
+SQL
+    )" || return 1
+
+    MANUAL_APPROVAL_MIGRATION_STATE=""
+    MANUAL_APPROVAL_MIGRATION_SUCCESS_AT=""
+    while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        separators="${line//[^|]/}"
+        [ "${#separators}" -eq 4 ] || return 1
+        IFS='|' read -r name checksum started_at finished rolled_back extra <<<"$line"
+        [ -z "$extra" ] && [ "$name" = "$MANUAL_APPROVAL_MIGRATION" ] &&
+            [[ "$checksum" =~ ^[0-9a-f]{64}$ ]] && [[ "$started_at" =~ ^[0-9]+$ ]] &&
+            [[ "$finished" =~ ^[01]$ ]] && [[ "$rolled_back" =~ ^[01]$ ]] || return 1
+        rows=$((rows + 1))
+        [ "$checksum" = "$MANUAL_APPROVAL_MIGRATION_CHECKSUM" ] || invalid=true
+        if [ "$rolled_back" = 1 ]; then
+            [ "$started_at" -le "$max_rollback_at" ] || max_rollback_at="$started_at"
+        elif [ "$finished" = 1 ]; then
+            successes=$((successes + 1))
+            success_at="$started_at"
+        else
+            invalid=true
+        fi
+    done <<<"$output"
+
+    if [ "$rows" -eq 0 ]; then
+        MANUAL_APPROVAL_MIGRATION_STATE=pending
+    elif [ "$invalid" = true ] || [ "$successes" -ne 1 ] || [ "$max_rollback_at" -ge "$success_at" ] ||
+         [ "$EMAIL_MIGRATION_ONE_STATE" != applied ] || [ "$EMAIL_MIGRATION_TWO_STATE" != applied ] ||
+         [[ ! "$EMAIL_MIGRATION_TWO_SUCCESS_AT" =~ ^[0-9]+$ ]] ||
+         [ "$EMAIL_MIGRATION_TWO_SUCCESS_AT" -ge "$success_at" ]; then
+        MANUAL_APPROVAL_MIGRATION_STATE=invalid
+    else
+        MANUAL_APPROVAL_MIGRATION_STATE=applied
+        MANUAL_APPROVAL_MIGRATION_SUCCESS_AT="$success_at"
     fi
 }
 
@@ -1339,7 +1458,8 @@ verify_prepared_images_before_mutation() {
 }
 
 write_recovery_manifest() {
-    local approval_context='null'
+    local approval_context='null' migration_manifest
+    migration_manifest="$(quiescence_migration_source_manifest)" || return 1
     RECOVERY_MANIFEST_STAGING="${RECOVERY_MANIFEST}.tmp.$$"
     if [ -e "$RECOVERY_MANIFEST" ] || [ -L "$RECOVERY_MANIFEST" ] || [ -e "$RECOVERY_MANIFEST_STAGING" ]; then
         echo "❌ Forward-recovery state already exists; refusing to overwrite it."
@@ -1371,10 +1491,8 @@ write_recovery_manifest() {
     if ! jq -n \
         --arg expectedSha "$EXPECTED_SHA" \
         --arg runningReleaseSha "$RUNNING_RELEASE_SHA" \
-        --arg migrationOne "$EMAIL_MIGRATION_ONE" \
-        --arg migrationOneChecksum "$EMAIL_MIGRATION_ONE_CHECKSUM" \
-        --arg migrationTwo "$EMAIL_MIGRATION_TWO" \
-        --arg migrationTwoChecksum "$EMAIL_MIGRATION_TWO_CHECKSUM" \
+        --argjson migrations "$migration_manifest" \
+        --arg environmentSha256 "$ENV_PREFLIGHT_SHA256" \
         --arg oldBackendId "$OLD_BACKEND_CONTAINER_ID" \
         --arg oldBackendImage "$BACKEND_IMAGE_ID" \
         --arg oldBackendConfig "$OLD_BACKEND_CONFIG_HASH" \
@@ -1392,10 +1510,8 @@ write_recovery_manifest() {
           version: 1,
           expectedSha: $expectedSha,
           runningReleaseSha: $runningReleaseSha,
-          migrations: [
-            {name: $migrationOne, checksum: $migrationOneChecksum},
-            {name: $migrationTwo, checksum: $migrationTwoChecksum}
-          ],
+          migrations: $migrations,
+          environmentSha256: $environmentSha256,
           old: {
             backend: {containerId: $oldBackendId, imageId: $oldBackendImage, configHash: $oldBackendConfig},
             worker: {containerId: $oldWorkerId, imageId: $oldWorkerImage, configHash: $oldWorkerConfig},
@@ -1409,9 +1525,12 @@ write_recovery_manifest() {
         } | if $approval == null then . else . + {approval: $approval} end' > "$RECOVERY_MANIFEST_STAGING"; then
         return 1
     fi
+    # Persist the receipt bytes and directory entry before crossing the schema boundary.
+    sync -f "$RECOVERY_MANIFEST_STAGING" || return 1
     mv -f -- "$RECOVERY_MANIFEST_STAGING" "$RECOVERY_MANIFEST"
     RECOVERY_MANIFEST_STAGING=""
-    chmod 600 "$RECOVERY_MANIFEST"
+    chmod 600 "$RECOVERY_MANIFEST" || return 1
+    sync -f "$STATE_DIR"
 }
 
 write_deployed_marker() {
@@ -1557,6 +1676,12 @@ verify_image_ref_id() {
     [ "$actual_id" = "$expected_id" ]
 }
 
+run_monitor_bounded() {
+    local timeout_seconds="${1:-$DEPLOY_MONITOR_TIMEOUT_SECONDS}"
+    bash "${SCRIPT_DIR}/lib/run-bounded-command.sh" \
+        "$timeout_seconds" "${SCRIPT_DIR}/monitor.sh"
+}
+
 prepare_rollback_compose_override() {
     ROLLBACK_COMPOSE_OVERRIDE="${STATE_DIR}/rollback-compose-${ROLLBACK_TAG_SHA}-$$.json"
     ROLLBACK_COMPOSE_OVERRIDE_STAGING="${ROLLBACK_COMPOSE_OVERRIDE}.tmp"
@@ -1592,9 +1717,22 @@ wait_for_health() {
     local expected_backend_image_id="${7:-}"
     local expected_worker_image_id="${8:-}"
     local expected_frontend_image_id="${9:-}"
-    local attempt
+    local attempt now_epoch remaining_seconds monitor_timeout_seconds
+    local health_deadline_epoch
+
+    health_deadline_epoch=$(($(date -u +%s) + DEPLOY_HEALTH_TOTAL_TIMEOUT_SECONDS))
 
     for attempt in $(seq 1 "$attempts"); do
+        now_epoch=$(date -u +%s)
+        remaining_seconds=$((health_deadline_epoch - now_epoch))
+        if [ "$remaining_seconds" -le 0 ]; then
+            echo "   ${label} health deadline exhausted."
+            return 1
+        fi
+        monitor_timeout_seconds="$DEPLOY_MONITOR_TIMEOUT_SECONDS"
+        if [ "$remaining_seconds" -lt "$monitor_timeout_seconds" ]; then
+            monitor_timeout_seconds="$remaining_seconds"
+        fi
         if CHECK_SERVICE_WORKER="$check_service_worker" \
             CHECK_LANDING="$check_landing" \
             CHECK_RELEASE_IDENTITY="$check_release_identity" \
@@ -1602,11 +1740,18 @@ wait_for_health() {
             MONITOR_EXPECTED_BACKEND_IMAGE_ID="$expected_backend_image_id" \
             MONITOR_EXPECTED_WORKER_IMAGE_ID="$expected_worker_image_id" \
             MONITOR_EXPECTED_FRONTEND_IMAGE_ID="$expected_frontend_image_id" \
-            "${SCRIPT_DIR}/monitor.sh"; then
+            run_monitor_bounded "$monitor_timeout_seconds"; then
             return 0
         fi
         echo "   ${label} not healthy yet (${attempt}/${attempts})..."
-        sleep 5
+        now_epoch=$(date -u +%s)
+        remaining_seconds=$((health_deadline_epoch - now_epoch))
+        [ "$remaining_seconds" -gt 0 ] || return 1
+        if [ "$remaining_seconds" -lt 5 ]; then
+            sleep "$remaining_seconds"
+        else
+            sleep 5
+        fi
     done
     return 1
 }
@@ -1766,6 +1911,7 @@ reconcile_cron() {
         neryth-monitor.timer
         neryth-wal-archive.timer
         neryth-backup.timer
+        neryth-pitr-local.timer
         neryth-pitr-base.timer
     )
 
@@ -1807,7 +1953,7 @@ reconcile_cron() {
                 done
             fi
             updated_crontab="$(awk '
-                /\/(neryth[^[:space:]]*|ship_maint)\/scripts\/(backup|monitor)\.sh([[:space:]]|$)/ { next }
+                /\/(neryth[^[:space:]]*|ship_maint)\/scripts\/(backup|monitor|wal-archive|pitr-local-rotate|pitr-base-backup)\.sh([[:space:]]|$)/ { next }
                 { print }
             ' <<<"$updated_crontab")"
             if [ "$updated_crontab" != "$current_crontab" ]; then
@@ -1818,7 +1964,7 @@ reconcile_cron() {
             ;;
         legacy-cron)
             if command -v systemctl >/dev/null 2>&1; then
-                for timer in neryth-monitor.timer neryth-backup.timer; do
+                for timer in "${systemd_timers[@]}"; do
                     if systemctl is-enabled --quiet "$timer" 2>/dev/null || systemctl is-active --quiet "$timer" 2>/dev/null; then
                         echo "❌ Refusing mixed schedule ownership: ${timer} conflicts with legacy cron."
                         return 1
@@ -1880,23 +2026,27 @@ prune_old_rollback_images() {
 
 load_and_validate_recovery_manifest() {
     local mode
-    local owner
+    local owner migration_manifest
 
     [ -f "$RECOVERY_MANIFEST" ] && [ ! -L "$RECOVERY_MANIFEST" ] || return 1
     mode="$(stat -c '%a' "$RECOVERY_MANIFEST" 2>/dev/null || stat -f '%Lp' "$RECOVERY_MANIFEST")" || return 1
     owner="$(stat -c '%u' "$RECOVERY_MANIFEST" 2>/dev/null || stat -f '%u' "$RECOVERY_MANIFEST")" || return 1
     [ "$mode" = 600 ] && [ "$owner" = "$(id -u)" ] || return 1
+    [ "$(stat -c '%h' "$RECOVERY_MANIFEST" 2>/dev/null || stat -f '%l' "$RECOVERY_MANIFEST")" = 1 ] || return 1
+    migration_manifest="$(quiescence_migration_source_manifest)" || return 1
 
-    jq -e '
+    jq -e --argjson sourceMigrations "$migration_manifest" --arg environmentSha256 "$ENV_PREFLIGHT_SHA256" '
       type == "object" and
-      (keys == ["expectedSha", "migrations", "new", "old", "runningReleaseSha", "version"] or
-       keys == ["approval", "expectedSha", "migrations", "new", "old", "runningReleaseSha", "version"]) and
+      (keys - ["approval", "environmentSha256"] == ["expectedSha", "migrations", "new", "old", "runningReleaseSha", "version"]) and
       .version == 1 and
       (.expectedSha | type == "string") and
       (.runningReleaseSha | type == "string") and
-      (.migrations | type == "array" and length == 2) and
-      (.migrations[0] | type == "object" and keys == ["checksum", "name"]) and
-      (.migrations[1] | type == "object" and keys == ["checksum", "name"]) and
+      (.migrations | type == "array") and
+      (if (.migrations | length) == 2 then .migrations == $sourceMigrations[0:2]
+       else (.migrations == $sourceMigrations and .environmentSha256 == $environmentSha256) end) and
+      (if has("environmentSha256") then
+        (.environmentSha256 | type == "string" and test("^[0-9a-f]{64}$")) and .environmentSha256 == $environmentSha256
+       else true end) and
       (.old | type == "object" and keys == ["backend", "frontend", "worker"]) and
       (.new | type == "object" and keys == ["backend", "frontend", "worker"]) and
       ([.old.backend, .old.worker, .old.frontend] | all(
@@ -2002,12 +2152,13 @@ resume_forward_deployment() {
             echo "❌ One or more recorded forward image IDs are unavailable."
             return 1
     fi
-    classify_email_migrations || {
+    classify_email_migrations && classify_manual_approval_migration && classify_mobile_migrations || {
         echo "❌ Could not prove exact migration history for forward recovery."
         return 1
     }
-    if [ "$EMAIL_MIGRATION_ONE_STATE" != applied ] || [ "$EMAIL_MIGRATION_TWO_STATE" != applied ]; then
-        echo "❌ Forward recovery requires both quarantine migrations terminal-successful."
+    if [ "$EMAIL_MIGRATION_ONE_STATE" != applied ] || [ "$EMAIL_MIGRATION_TWO_STATE" != applied ] ||
+       [ "$MANUAL_APPROVAL_MIGRATION_STATE" != applied ] || [ "$MOBILE_MIGRATION_STATE" != applied ]; then
+        echo "❌ Forward recovery requires every quiescence migration terminal-successful."
         return 1
     fi
 
@@ -2019,6 +2170,10 @@ resume_forward_deployment() {
     MIGRATION_STARTED=true
     APP_REPLACEMENT_ATTEMPTED=true
     NEW_SHA="$EXPECTED_SHA"
+    # Re-attest current environment and volume authority after all history/image checks.
+    verify_deploy_environment_and_storage || return 1
+    # Final no-writer proof immediately before starting the exact forward images.
+    require_zero_app_sessions || return 1
     docker compose -f "$COMPOSE_FILE" -f "$RECOVERY_COMPOSE_OVERRIDE" \
         up -d --no-build --no-deps backend worker frontend
     if ! wait_for_health "Forward recovery" 12 true true true \
@@ -2035,7 +2190,7 @@ resume_forward_deployment() {
     write_deployed_marker "$EXPECTED_SHA"
     DEPLOY_COMMITTED=true
     finalize_release_image_manifest
-    if ! "${SCRIPT_DIR}/monitor.sh"; then
+    if ! run_monitor_bounded; then
         echo "❌ Forward-recovery marker is committed, but the post-commit production monitor failed."
         false
     fi
@@ -2103,7 +2258,9 @@ deployment_failed() {
     elif [ "$IMAGES_SNAPSHOTTED" = true ]; then
         if [ "$APP_REPLACEMENT_ATTEMPTED" = true ]; then
             echo "↩️  Recreating application services from immutable pre-deploy image tags..."
-            if ! prepare_rollback_compose_override; then
+            if ! restore_release_compose_file "$PROJECT_DIR" "$RUNNING_RELEASE_SHA" "$COMPOSE_FILE"; then
+                echo "❌ CRITICAL: the running release's Compose file could not be restored for rollback."
+            elif ! prepare_rollback_compose_override; then
                 echo "❌ CRITICAL: rollback Compose override could not be created."
             elif WORKER_READINESS_REQUIRED=false docker compose \
                 -f "$COMPOSE_FILE" -f "$ROLLBACK_COMPOSE_OVERRIDE" \
@@ -2124,6 +2281,10 @@ deployment_failed() {
                 echo "❌ Automatic application image rollback failed."
             fi
             cleanup_rollback_compose_override
+            if ! git -C "$PROJECT_DIR" diff --quiet -- "$COMPOSE_FILE"; then
+                echo "⚠️  The checkout's Compose file now matches running release ${RUNNING_RELEASE_SHA}, so monitoring keeps parsing it."
+                echo "   The next deploy refuses this dirty tree until: git -C ${PROJECT_DIR} checkout -- docker-compose.prod.yml"
+            fi
         fi
     fi
 
@@ -2366,8 +2527,10 @@ if [ "$BOOTSTRAP_EMPTY_HOST" = false ] && [ "$RUNNING_RELEASE_SHA" = "$EXPECTED_
         echo "❌ Deployed marker matches expected SHA but the checkout does not."
         exit 1
     }
-    EMAIL_MIGRATION_ONE_CHECKSUM="$(sha256_file "backend/prisma/migrations/${EMAIL_MIGRATION_ONE}/migration.sql")"
-    EMAIL_MIGRATION_TWO_CHECKSUM="$(sha256_file "backend/prisma/migrations/${EMAIL_MIGRATION_TWO}/migration.sql")"
+    load_quiescence_migration_checksums || {
+        echo "❌ Could not establish immutable local migration checksums."
+        exit 1
+    }
     if [ -e "$RECOVERY_MANIFEST" ] || [ -L "$RECOVERY_MANIFEST" ]; then
         load_and_validate_recovery_manifest || {
             echo "❌ Committed marker has a stale or unsafe recovery manifest; refusing cleanup."
@@ -2401,7 +2564,36 @@ if [ "$BOOTSTRAP_EMPTY_HOST" = false ] && [ "$RUNNING_RELEASE_SHA" = "$EXPECTED_
     DEPLOY_COMMITTED=true
     finalize_release_image_manifest
     echo "✅ Deployment state is already committed and finalized at ${EXPECTED_SHA}."
+    [ "$REAPPLY_ENV" = true ] || exit 0
+
+    # Env-only re-apply (2026-11-07): same release, same images, new runtime
+    # .env. Compose recreates only services whose config hash changed. There is
+    # no automatic rollback because the previous .env no longer exists.
+    echo "🔁 Re-applying the current .env to the committed release ${EXPECTED_SHA}..."
+    if [ "$SKIP_BACKUP" = false ]; then
+        echo "📦 Creating pre-apply backup..."
+        BACKUP_KIND=predeploy BACKUP_SOURCE_RELEASE_SHA="$RUNNING_RELEASE_SHA" "${SCRIPT_DIR}/backup.sh"
+        if [ "${BACKUP_OFFSITE_MODE:-}" = owner-mac-pull ]; then
+            await_owner_mac_predeploy_acknowledgement
+        fi
+    else
+        verify_recent_skipped_predeploy_backup || exit 1
+    fi
+    verify_deploy_environment_and_storage || exit 1
+    docker compose -f "$COMPOSE_FILE" up -d --no-build --no-deps backend worker frontend
+    if ! wait_for_health "Env re-apply" 12 true true true \
+        "$EXPECTED_SHA" "$NEW_BACKEND_IMAGE_ID" "$NEW_WORKER_IMAGE_ID" "$NEW_FRONTEND_IMAGE_ID" || \
+       ! verify_new_runtime_images; then
+        echo "❌ Env re-apply is unhealthy; fix .env and rerun --reapply-env (images and DB were not changed)."
+        exit 1
+    fi
+    trap - ERR INT TERM HUP
+    echo "✅ Current .env re-applied at ${EXPECTED_SHA}; public health checks passed."
     exit 0
+fi
+if [ "$REAPPLY_ENV" = true ]; then
+    echo "❌ --reapply-env requires the deployed marker to equal --expected-sha (${RUNNING_RELEASE_SHA} is deployed)."
+    exit 2
 fi
 
 if [ "$RESUME_FORWARD" = true ]; then
@@ -2409,13 +2601,10 @@ if [ "$RESUME_FORWARD" = true ]; then
         echo "❌ Forward recovery requires the clean checkout at the exact expected SHA."
         exit 1
     fi
-    EMAIL_MIGRATION_ONE_CHECKSUM="$(sha256_file "backend/prisma/migrations/${EMAIL_MIGRATION_ONE}/migration.sql")"
-    EMAIL_MIGRATION_TWO_CHECKSUM="$(sha256_file "backend/prisma/migrations/${EMAIL_MIGRATION_TWO}/migration.sql")"
-    if [[ ! "$EMAIL_MIGRATION_ONE_CHECKSUM" =~ ^[0-9a-f]{64}$ ]] || \
-       [[ ! "$EMAIL_MIGRATION_TWO_CHECKSUM" =~ ^[0-9a-f]{64}$ ]]; then
+    load_quiescence_migration_checksums || {
         echo "❌ Could not establish immutable local migration checksums."
         exit 1
-    fi
+    }
     resume_forward_deployment
     exit 0
 fi
@@ -2479,13 +2668,10 @@ if [ "$NEW_SHA" != "$EXPECTED_SHA" ]; then
 fi
 echo "   Deploy commit: ${NEW_SHA}"
 
-EMAIL_MIGRATION_ONE_CHECKSUM="$(sha256_file "backend/prisma/migrations/${EMAIL_MIGRATION_ONE}/migration.sql")"
-EMAIL_MIGRATION_TWO_CHECKSUM="$(sha256_file "backend/prisma/migrations/${EMAIL_MIGRATION_TWO}/migration.sql")"
-if [[ ! "$EMAIL_MIGRATION_ONE_CHECKSUM" =~ ^[0-9a-f]{64}$ ]] || \
-   [[ ! "$EMAIL_MIGRATION_TWO_CHECKSUM" =~ ^[0-9a-f]{64}$ ]]; then
+load_quiescence_migration_checksums || {
     echo "❌ Could not establish immutable local migration checksums."
     false
-fi
+}
 
 # Reconcile operational schedules before touching application images. A cron
 # failure must never happen after a successful app rollout and trigger rollback.
@@ -2586,19 +2772,21 @@ if [ "$BOOTSTRAP_EMPTY_HOST" = true ]; then
     echo "🔐 Provisioning least-privilege application database roles..."
     provision_app_database_roles || false
     echo "🗄️  Applying all migrations to the proved-empty database..."
+    verify_deploy_environment_and_storage || false
     MIGRATION_STARTED=true
     DIRECT_URL="$MIGRATION_DATABASE_URL" docker compose -f "$COMPOSE_FILE" run --rm --no-deps \
         -e DIRECT_URL \
         backend npx prisma migrate deploy
 else
-  # Classify both exact migrations from owner-visible Prisma history. Human prose
+  # Classify all exact quiescence migrations from owner-visible Prisma history. Human prose
   # from `prisma migrate status` is intentionally never parsed.
-  if ! classify_email_migrations; then
-    echo "❌ Email-quarantine migration history is malformed or could not be classified."
+  if ! classify_email_migrations || ! classify_manual_approval_migration || ! classify_mobile_migrations; then
+    echo "❌ Quiescence migration history is malformed or could not be classified."
     false
   fi
-  if [ "$EMAIL_MIGRATION_ONE_STATE" = invalid ] || [ "$EMAIL_MIGRATION_TWO_STATE" = invalid ]; then
-    echo "❌ Email-quarantine migration history is unresolved, duplicated, or checksum-invalid."
+  if [ "$EMAIL_MIGRATION_ONE_STATE" = invalid ] || [ "$EMAIL_MIGRATION_TWO_STATE" = invalid ] ||
+     [ "$MANUAL_APPROVAL_MIGRATION_STATE" = invalid ] || [ "$MOBILE_MIGRATION_STATE" = invalid ]; then
+    echo "❌ Quiescence migration history is unresolved, duplicated, out of order, or checksum-invalid."
     false
   fi
   if [ "$EMAIL_MIGRATION_ONE_STATE" = pending ] && [ "$EMAIL_MIGRATION_TWO_STATE" = applied ]; then
@@ -2606,7 +2794,8 @@ else
     false
   fi
 
-  if [ "$EMAIL_MIGRATION_ONE_STATE" = pending ] || [ "$EMAIL_MIGRATION_TWO_STATE" = pending ]; then
+  if [ "$EMAIL_MIGRATION_ONE_STATE" = pending ] || [ "$EMAIL_MIGRATION_TWO_STATE" = pending ] ||
+     [ "$MANUAL_APPROVAL_MIGRATION_STATE" = pending ] || [ "$MOBILE_MIGRATION_STATE" = pending ]; then
     MAINTENANCE_MODE=true
     APP_REPLACEMENT_ATTEMPTED=true
     OLD_WRITERS_STOPPED=true
@@ -2662,12 +2851,14 @@ else
     fi
     echo "ℹ️  ${EXPIRED_EMAIL_LEASE_COUNT} expired EMAIL PROCESSING rows will be quarantined as ambiguous."
 
+    verify_deploy_environment_and_storage || false
     write_recovery_manifest || {
         echo "❌ Could not atomically persist owner-only forward-recovery state."
         false
     }
 
     echo "🗄️  Running database migrations across the fail-forward boundary..."
+    verify_deploy_environment_and_storage || false
     # TOCTOU gate: nothing may run between this second app-role session proof
     # and the explicit migration-started boundary.
     require_zero_app_sessions || false
@@ -2676,9 +2867,10 @@ else
         -e DIRECT_URL \
         backend npx prisma migrate deploy
   else
-    # Both exact migrations are terminal-successful: preserve the established
+    # All incompatible migrations are terminal-successful: preserve the established
     # zero-downtime migration/app replacement path and normal image rollback.
     echo "🗄️  Running database migrations..."
+    verify_deploy_environment_and_storage || false
     DIRECT_URL="$MIGRATION_DATABASE_URL" docker compose -f "$COMPOSE_FILE" run --rm --no-deps \
         -e DIRECT_URL \
         backend npx prisma migrate deploy
@@ -2695,6 +2887,7 @@ provision_app_database_roles || false
 # Recreate only services whose image or configuration changed. This avoids a
 # full-stack outage and preserves healthy database/Redis containers.
 echo "🚀 Starting application services..."
+verify_deploy_environment_and_storage || false
 APP_REPLACEMENT_ATTEMPTED=true
 docker compose -f "$COMPOSE_FILE" up -d --remove-orphans
 
@@ -2737,7 +2930,7 @@ write_deployed_marker "$NEW_SHA"
 DEPLOY_COMMITTED=true
 finalize_release_image_manifest
 if [ "$BOOTSTRAP_EMPTY_HOST" = false ]; then
-    if ! "${SCRIPT_DIR}/monitor.sh"; then
+    if ! run_monitor_bounded; then
         echo "❌ Release marker is committed, but the post-commit production monitor failed."
         false
     fi

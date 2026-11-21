@@ -3,6 +3,7 @@
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
+import { verifySessionFenceProvenance } from './neryth-session-fence-provenance.mjs';
 
 const supportedSpecVersions = new Set(['1.5', '1.6', '1.7']);
 const repositoryRoot = resolve(new URL('../..', import.meta.url).pathname);
@@ -79,6 +80,8 @@ async function expectedLockContract() {
   const required = new Set();
   const allowed = new Set();
   const edges = new Map();
+  const localModule = await verifySessionFenceProvenance(repositoryRoot);
+  const localIdentity = `${localModule.name}@${localModule.version}`;
   for (const [lockPath, includeRoot] of [
     [`${repositoryRoot}/mobile/package-lock.json`, false],
     [`${repositoryRoot}/shared/package-lock.json`, true],
@@ -100,11 +103,14 @@ async function expectedLockContract() {
     }
     for (const [path, value] of Object.entries(lock.packages)) {
       if (value?.link === true || path.startsWith('../')) continue;
-      const sourceIdentity = path === '' ? rootIdentity : packageIdentity(path, value);
+      const sourceIdentity = path === ''
+        ? rootIdentity
+        : path === localModule.lockPath ? localIdentity : packageIdentity(path, value);
       if (!sourceIdentity) continue;
       const sourceEdges = edges.get(sourceIdentity) ?? new Set();
       for (const [dependencyName, kind] of dependencyDeclarations(value, path === '')) {
-        const resolved = resolvePackageEntry(lock, path, dependencyName);
+        const resolutionPath = path === localModule.lockPath ? 'node_modules/neryth-session-fence' : path;
+        const resolved = resolvePackageEntry(lock, resolutionPath, dependencyName);
         const mayBeAbsent = kind === 'optional' || kind === 'peer-optional';
         if (!resolved) {
           if (!mayBeAbsent) throw new Error(`${lockPath} cannot resolve ${kind} edge ${sourceIdentity} -> ${dependencyName}`);
@@ -127,7 +133,9 @@ async function expectedLockContract() {
       edges.set(sourceIdentity, sourceEdges);
     }
   }
-  return { required, allowed, edges };
+  required.add(localIdentity);
+  allowed.add(localIdentity);
+  return { required, allowed, edges, localModule };
 }
 
 export async function validateMobileSbom(path) {
@@ -192,8 +200,17 @@ export async function validateMobileSbom(path) {
   }
 
   try {
-    const { required, allowed, edges } = await expectedLockContract();
+    const { required, allowed, edges, localModule } = await expectedLockContract();
     const actual = new Set([root?.['bom-ref'], ...componentRefs]);
+    const localIdentity = `${localModule.name}@${localModule.version}`;
+    const localComponents = components.filter((component) => component?.['bom-ref'] === localIdentity);
+    if (localComponents.length !== 1) errors.push('CycloneDX must contain exactly one reviewed local session-fence component');
+    for (const component of localComponents) {
+      const sourceHash = (component.properties ?? []).filter((property) => property?.name === 'neryth:source-tree-sha256');
+      if (component.name !== localModule.name || sourceHash.length !== 1 || sourceHash[0]?.value !== localModule.treeSha256) {
+        errors.push('CycloneDX local session-fence component does not bind the reviewed source tree hash');
+      }
+    }
     const missing = [...required].filter((identity) => !actual.has(identity));
     if (missing.length > 0) errors.push(`CycloneDX omits ${missing.length} mobile/shared lockfile package identity(s); first missing: ${missing.slice(0, 3).join(', ')}`);
     const unexpected = componentRefs.filter((identity) => !allowed.has(identity));

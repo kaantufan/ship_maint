@@ -14,10 +14,9 @@ import { KPICard } from '@/components/shared/KPICard';
 import { Pagination } from '@/components/shared/Pagination';
 import { Card } from '@/components/ui/Card';
 import { Badge, type BadgeProps } from '@/components/ui/Badge';
-import { Button } from '@/components/ui/Button';
 import { SlideOver } from '@/components/ui/SlideOver';
 import { EmptyState } from '@/components/ui/EmptyState';
-import { useFeedbackList, useUpdateFeedback } from '@/hooks';
+import { useFeedbackList } from '@/hooks';
 import { useToastStore } from '@/stores/toastStore';
 import { formatNumber, relativeTime } from '@/utils/formatters';
 import type { Feedback } from '@/types/api';
@@ -59,7 +58,6 @@ const FeedbackCenter: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState('');
   const [companyFilter, setCompanyFilter] = useState('');
   const [selectedFeedback, setSelectedFeedback] = useState<Feedback | null>(null);
-  const [adminNote, setAdminNote] = useState('');
 
   const addToast = useToastStore((s) => s.addToast);
 
@@ -71,7 +69,6 @@ const FeedbackCenter: React.FC = () => {
     companyId: companyFilter || undefined,
   });
 
-  const updateMutation = useUpdateFeedback();
 
   const isLoading = feedbackQuery.isLoading;
 
@@ -98,41 +95,10 @@ const FeedbackCenter: React.FC = () => {
 
   const openSlideOver = (fb: Feedback) => {
     setSelectedFeedback(fb);
-    setAdminNote(fb.adminNote ?? '');
   };
 
   const closeSlideOver = () => {
     setSelectedFeedback(null);
-    setAdminNote('');
-  };
-
-  const handleStatusChange = (id: string, status: string) => {
-    updateMutation.mutate(
-      { id, data: { status } },
-      {
-        onSuccess: () => {
-          addToast('success', `Status updated to ${status}`);
-          if (selectedFeedback?.id === id) {
-            setSelectedFeedback((prev) => (prev ? { ...prev, status: status as Feedback['status'] } : null));
-          }
-        },
-        onError: () => addToast('error', 'Failed to update status'),
-      },
-    );
-  };
-
-  const handleSaveNote = () => {
-    if (!selectedFeedback) return;
-    updateMutation.mutate(
-      { id: selectedFeedback.id, data: { adminNote } },
-      {
-        onSuccess: () => {
-          addToast('success', 'Admin note saved');
-          setSelectedFeedback((prev) => (prev ? { ...prev, adminNote } : null));
-        },
-        onError: () => addToast('error', 'Failed to save note'),
-      },
-    );
   };
 
   /* ---------- loading ---------- */
@@ -356,22 +322,6 @@ const FeedbackCenter: React.FC = () => {
                 </div>
               </div>
 
-              {/* Status change */}
-              <div>
-                <label className="block text-xs font-medium text-n-muted mb-2">
-                  Change Status
-                </label>
-                <select
-                  value={selectedFeedback.status}
-                  onChange={(e) => handleStatusChange(selectedFeedback.id, e.target.value)}
-                  className="w-full rounded-lg bg-n-panel-alt px-3 py-2 text-sm text-n-text outline-none appearance-none focus:ring-2 focus:ring-[var(--n-accent)]/40"
-                >
-                  {FEEDBACK_STATUSES.map((s) => (
-                    <option key={s} value={s}>{s.replace('_', ' ')}</option>
-                  ))}
-                </select>
-              </div>
-
               {/* Description */}
               <div>
                 <label className="block text-xs font-medium text-n-muted mb-2">
@@ -382,73 +332,17 @@ const FeedbackCenter: React.FC = () => {
                 </div>
               </div>
 
-              {/* Admin Note */}
-              <div>
-                <label className="block text-xs font-medium text-n-muted mb-2">
-                  Admin Note
-                </label>
-                <textarea
-                  value={adminNote}
-                  onChange={(e) => setAdminNote(e.target.value)}
-                  rows={4}
-                  placeholder="Add an internal note..."
-                  className="w-full rounded-lg bg-n-panel-alt px-3 py-2 text-sm text-n-text outline-none resize-none focus:ring-2 focus:ring-[var(--n-accent)]/40 placeholder:text-n-muted"
-                />
-                <div className="flex justify-end mt-2">
-                  <Button
-                    size="sm"
-                    onClick={handleSaveNote}
-                    loading={updateMutation.isPending}
-                  >
-                    Save Note
-                  </Button>
+              {/* Admin Note — read-only: there is no admin endpoint for tenant feedback writes */}
+              {selectedFeedback.adminNote && (
+                <div>
+                  <label className="block text-xs font-medium text-n-muted mb-2">
+                    Admin Note
+                  </label>
+                  <div className="rounded-lg bg-n-bg p-3 text-sm text-n-text-sub whitespace-pre-wrap">
+                    {selectedFeedback.adminNote}
+                  </div>
                 </div>
-              </div>
-
-              {/* Quick status action buttons */}
-              <div>
-                <label className="block text-xs font-medium text-n-muted mb-2">
-                  Quick Actions
-                </label>
-                <div className="flex flex-wrap gap-2">
-                  {selectedFeedback.status !== 'REVIEWED' && (
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => handleStatusChange(selectedFeedback.id, 'REVIEWED')}
-                    >
-                      Mark Reviewed
-                    </Button>
-                  )}
-                  {selectedFeedback.status !== 'IN_PROGRESS' && (
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => handleStatusChange(selectedFeedback.id, 'IN_PROGRESS')}
-                    >
-                      Start Progress
-                    </Button>
-                  )}
-                  {selectedFeedback.status !== 'RESOLVED' && (
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => handleStatusChange(selectedFeedback.id, 'RESOLVED')}
-                    >
-                      Resolve
-                    </Button>
-                  )}
-                  {selectedFeedback.status !== 'DISMISSED' && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => handleStatusChange(selectedFeedback.id, 'DISMISSED')}
-                    >
-                      Dismiss
-                    </Button>
-                  )}
-                </div>
-              </div>
+              )}
             </div>
           );
         })()}

@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
     getTenantPrisma: vi.fn(),
     companyFindMany: vi.fn(),
     loggerWarn: vi.fn(),
+    quotaCheck: vi.fn(),
 }));
 
 vi.mock('../config/database', () => ({
@@ -33,6 +34,9 @@ vi.mock('./storageService', () => ({
 }));
 vi.mock('../config/logger', () => ({
     default: { warn: mocks.loggerWarn },
+}));
+vi.mock('./tenantQuotaService', () => ({
+    lockAndCheckTenantStorageQuota: mocks.quotaCheck,
 }));
 
 import {
@@ -88,6 +92,12 @@ describe('storage deletion outbox', () => {
         mocks.deleteObject.mockResolvedValue(undefined);
         mocks.writeObject.mockResolvedValue(undefined);
         mocks.companyFindMany.mockResolvedValue([]);
+        mocks.quotaCheck.mockResolvedValue({
+            allowed: true,
+            currentBytes: 0n,
+            requestedBytes: 0n,
+            maxBytes: 250n * 1024n * 1024n,
+        });
     });
 
     it('enforces database-side writer deadlines strictly below the compensation grace', async () => {
@@ -129,8 +139,8 @@ describe('storage deletion outbox', () => {
             asTenantDb(tenantDb),
             'company-1',
             [
-                { category: 'maintenance-photos', filename: 'one.jpg' },
-                { category: 'maintenance-photos', filename: 'two.jpg' },
+                { category: 'maintenance-photos', filename: 'one.jpg', byteSize: 1024 },
+                { category: 'maintenance-photos', filename: 'two.jpg', byteSize: 2048 },
             ],
         )).resolves.toHaveLength(2);
 
@@ -139,6 +149,40 @@ describe('storage deletion outbox', () => {
             { maxWait: 10_000, timeout: 60_000 },
         );
         expect(tenantDb.storageDeletionOutbox.upsert).toHaveBeenCalledTimes(2);
+        expect(mocks.quotaCheck).toHaveBeenCalledWith(
+            tenantDb,
+            'company-1',
+            3072n,
+        );
+        expect(tenantDb.storageDeletionOutbox.upsert).toHaveBeenNthCalledWith(
+            1,
+            expect.objectContaining({
+                create: expect.objectContaining({ byteSize: 1024n }),
+            }),
+        );
+    });
+
+    it('rejects quota before any external object key is reserved', async () => {
+        const tenantDb = db();
+        mocks.quotaCheck.mockResolvedValueOnce({
+            allowed: false,
+            currentBytes: 249n,
+            requestedBytes: 2n,
+            maxBytes: 250n,
+        });
+
+        await expect(reserveStorageUploadsForWrite(
+            asTenantDb(tenantDb),
+            'company-1',
+            [{ category: 'documents', filename: 'blocked.pdf', byteSize: 2 }],
+        )).rejects.toMatchObject({
+            code: 'SUBSCRIPTION_STORAGE_LIMIT_REACHED',
+            currentBytes: 249n,
+            requestedBytes: 2n,
+            maxBytes: 250n,
+        });
+        expect(tenantDb.storageDeletionOutbox.upsert).not.toHaveBeenCalled();
+        expect(mocks.writeObject).not.toHaveBeenCalled();
     });
 
     it('rejects upload batches above the request-wide hard bound before opening a transaction', async () => {
@@ -151,6 +195,7 @@ describe('storage deletion outbox', () => {
             Array.from({ length: MAX_STORAGE_UPLOADS_PER_REQUEST + 1 }, (_, index) => ({
                 category: 'maintenance-photos',
                 filename: `${index}.jpg`,
+                byteSize: 1,
             })),
         )).rejects.toThrow('STORAGE_UPLOAD_RESERVATION_COUNT_INVALID');
         expect(tenantDb.$transaction).not.toHaveBeenCalled();
@@ -168,6 +213,7 @@ describe('storage deletion outbox', () => {
                 'reports',
                 'report.pdf',
                 retentionMs,
+                4096,
             );
         } finally {
             now.mockRestore();
@@ -186,12 +232,14 @@ describe('storage deletion outbox', () => {
             'company-1',
             'manuals',
             'manual.pdf',
+            6,
         );
 
         expect(reservation).toEqual({
             id: 'deletion-1',
             generation: 7,
             objectKey: 'company-1/manuals/reserved-manual.pdf',
+            byteSize: 6n,
         });
         expect(tenantDb.storageDeletionOutbox.upsert).toHaveBeenCalledWith(
             expect.objectContaining({
@@ -207,6 +255,7 @@ describe('storage deletion outbox', () => {
             id: 'deletion-1',
             generation: 7,
             objectKey: 'company-1/manuals/reserved-manual.pdf',
+            byteSize: 6n,
         };
 
         await writeReservedStorageUpload(
@@ -237,6 +286,7 @@ describe('storage deletion outbox', () => {
                 id: 'deletion-1',
                 generation: 7,
                 objectKey: 'company-1/manuals/reserved-manual.pdf',
+                byteSize: 6n,
             },
             Buffer.from('manual'),
             'application/pdf',
@@ -257,6 +307,7 @@ describe('storage deletion outbox', () => {
             id: 'deletion-1',
             generation: 7,
             objectKey: 'company-1/manuals/reserved-manual.pdf',
+            byteSize: 6n,
         };
 
         await retireStorageUploadReservation(
@@ -271,6 +322,7 @@ describe('storage deletion outbox', () => {
                 companyId: 'company-1',
                 objectKey: reservation.objectKey,
                 generation: 7,
+                byteSize: 6n,
             },
         });
     });
@@ -286,6 +338,7 @@ describe('storage deletion outbox', () => {
                 id: 'deletion-1',
                 generation: 7,
                 objectKey: 'company-1/manuals/reserved-manual.pdf',
+                byteSize: 6n,
             },
         )).rejects.toThrow('STORAGE_UPLOAD_RESERVATION_LOST');
     });

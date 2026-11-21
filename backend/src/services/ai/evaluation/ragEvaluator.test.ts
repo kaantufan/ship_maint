@@ -28,6 +28,8 @@ import {
     MANUAL_EVALUATION_EMBEDDING_ADMISSION_PROFILE,
     MANUAL_EVALUATION_MAX_CONCURRENCY,
     MANUAL_EVALUATION_MAX_DAILY_TOKENS,
+    RAG_EVALUATOR_RULESET_HASH,
+    RAG_EVALUATOR_VERSION,
     RAG_PRODUCT_CHAT_QUESTION_IDS,
     productChatSourcesPersistedExactly,
     productTenantIsolationCanaryReady,
@@ -45,16 +47,27 @@ import {
     type EvaluationObservation,
     type ProductTenantIsolationAttestation,
 } from './ragEvaluator';
-import type {
-    ManualCorpusEntry,
-    ManualEvaluationQuestion,
-} from './manualCorpusManifest';
 import {
     MANUAL_CORPUS,
     MANUAL_EVALUATION_QUESTIONS,
+    secureAtomicWriteFile,
+    secureCreateOwnedDirectory,
+    secureReadFile,
+    type ManualCorpusEntry,
+    type ManualEvaluationQuestion,
 } from './manualCorpusManifest';
 import { workerOwnershipMatches } from './ragEvaluator';
-
+import {
+    AI_QUALITY_EVIDENCE_FILES,
+    AI_QUALITY_MODEL_CONTRACT,
+    AI_QUALITY_SOURCE_FILES,
+} from './qualityGate';
+import {
+    assertCanonicalPathOutsideSourceCheckout,
+    assertExactCleanGitState,
+    resolveExternalAiQualityArtifactRoot,
+    verifyAiQualityReleaseSignatureForTesting,
+} from './releaseTrust';
 const question: ManualEvaluationQuestion = {
     id: 'fixture-answerable',
     prompt: 'What is the interval?',
@@ -632,19 +645,15 @@ describe('ragEvaluator', () => {
         });
         expect(result.status).toBe(1);
         expect(result.stderr).toContain(
-            'EMBEDDING_BATCH_SIZE violates the manual evaluator environment boundary',
+            'EMBEDDING_BATCH_SIZE must be an integer between 1 and 1000',
         );
         expect(result.stderr).not.toContain('NERYTH_RAG_EVAL_OWNERSHIP_PROOF');
         expect(result.stderr).not.toContain('must-not-be-printed');
     });
 
-    it('rejects hostile parent numeric env before directories, ports, or Docker bootstrap', async () => {
+    it('rejects direct host evaluation before directories, ports, or Docker bootstrap', async () => {
         const repositoryRoot = path.resolve(__dirname, '../../../../../');
-        const artifactRoot = path.join(
-            repositoryRoot,
-            'tmp',
-            'rag-eval-artifacts',
-        );
+        const artifactRoot = await resolveExternalAiQualityArtifactRoot(repositoryRoot);
         const runtimePrefix = 'neryth-rag-eval-runtime-';
         const listRuntimeDirectories = async () => (await readdir(os.tmpdir()))
             .filter(name => name.startsWith(runtimePrefix))
@@ -692,7 +701,7 @@ describe('ragEvaluator', () => {
             });
             expect(result.status).toBe(1);
             expect(result.stderr).toContain(
-                'AI_MAX_CONCURRENT violates the manual evaluator environment boundary',
+                'Host evaluation must enter through /opt/neryth/bin/neryth-ai-eval-release-v1',
             );
             expect(result.stderr).not.toContain('must-not-be-printed');
             await expect(readFile(bootstrapSentinel, 'utf8'))
@@ -706,8 +715,7 @@ describe('ragEvaluator', () => {
 
     it('offline rescore rejects artifact child and parent symlinks without external writes', async () => {
         const repositoryRoot = path.resolve(__dirname, '../../../../../');
-        const artifactRoot = path.join(repositoryRoot, 'tmp', 'rag-eval-artifacts');
-        await mkdir(artifactRoot, { recursive: true, mode: 0o700 });
+        const artifactRoot = await resolveExternalAiQualityArtifactRoot(repositoryRoot);
         const childArtifact = await mkdtemp(path.join(artifactRoot, 'r4-child-'));
         const outside = await mkdtemp(path.join(os.tmpdir(), 'neryth-r4-outside-'));
         const outsideReport = path.join(outside, 'outside-report.json');
@@ -754,6 +762,452 @@ describe('ragEvaluator', () => {
             await rm(parentLink, { force: true });
             await rm(childArtifact, { recursive: true, force: true });
             await rm(outside, { recursive: true, force: true });
+        }
+    });
+
+    it('rejects a handwritten provider-free artifact without the evaluator attestation', async () => {
+        const repositoryRoot = path.resolve(__dirname, '../../../../../');
+        const artifactRoot = await resolveExternalAiQualityArtifactRoot(repositoryRoot);
+        const artifactDirectory = await mkdtemp(path.join(artifactRoot, 'quality-gate-'));
+        const generatedAt = '2026-08-20T00:00:00.000Z';
+        const samples = {
+            manuals: 5,
+            questions: 24,
+            answerableQuestions: 21,
+            abstentionQuestions: 2,
+            scopeProbes: 2,
+        };
+        const qualityArtifact = {
+            schemaVersion: 1,
+            artifactType: 'neryth-ai-quality-gate-evidence',
+            evaluatorVersion: RAG_EVALUATOR_VERSION,
+            rulesetSha256: RAG_EVALUATOR_RULESET_HASH,
+            generatedAt,
+            releaseChecks: {
+                structuredFunctionalReady: true,
+                structuredPerformanceReady: true,
+                productAccepted: true,
+            },
+            samples,
+            evidence: {
+                scope: { tenantLeakages: 0, facilityLeakages: 0, probeCount: 2 },
+                unsupportedClaims: { critical: 0, checkCount: 24 },
+                retrieval: {
+                    evidenceVerified: true,
+                    recalledQuestions: 19,
+                    answerableQuestionCount: 21,
+                    recalledFacts: 85,
+                    requiredFactCount: 100,
+                },
+                citations: {
+                    evidenceVerified: true,
+                    valid: 100,
+                    checked: 100,
+                    relevant: 85,
+                    cited: 100,
+                    citedRequiredFacts: 85,
+                    requiredFactCount: 100,
+                },
+                abstention: { correct: 2, checked: 2 },
+            },
+        };
+        const evaluationReport = {
+            provenance: {
+                evaluatorVersion: RAG_EVALUATOR_VERSION,
+                scorerHash: RAG_EVALUATOR_RULESET_HASH,
+            },
+            report: {
+                corpus: { manuals: 5 },
+                questions: Array.from({ length: 24 }, (_, index) => ({
+                    questionId: `fixture-${index}`,
+                })),
+                thresholds: { functionalReady: true, performanceReady: true },
+            },
+            productChatAcceptance: { thresholds: { accepted: true } },
+        };
+        const cleanupReceipt = {
+            databaseOwnedRows: { documents: 0, embeddings: 0 },
+            databaseOwnedRowsByTenant: {
+                primary: { documents: 0 },
+                foreign: { documents: 0 },
+            },
+            redisOwnedKeys: 0,
+            tempDownloads: 0,
+            uploadedFiles: 0,
+            conversationsAndMessages: 0,
+            aiUsageAndCostRows: 0,
+            bullMqOwnedKeys: 0,
+            fixtureCompanies: 0,
+            fixtureFacilities: 0,
+            fixtureUsers: 0,
+            containers: 0,
+            volumes: 0,
+            boundPorts: 0,
+            evaluatorProcesses: 0,
+            temporarySecrets: 0,
+            completedAt: generatedAt,
+        };
+        const script = path.join(
+            repositoryRoot,
+            'backend/scripts/run-manual-rag-eval.ts',
+        );
+        try {
+            await Promise.all([
+                writeFile(
+                    path.join(artifactDirectory, 'ai-quality-gate-evidence.json'),
+                    JSON.stringify(qualityArtifact),
+                    { mode: 0o600 },
+                ),
+                writeFile(
+                    path.join(artifactDirectory, 'evaluation-report.json'),
+                    JSON.stringify(evaluationReport),
+                    { mode: 0o600 },
+                ),
+                writeFile(
+                    path.join(artifactDirectory, 'cleanup-receipt.json'),
+                    JSON.stringify(cleanupReceipt),
+                    { mode: 0o600 },
+                ),
+            ]);
+            const result = spawnSync(process.execPath, [
+                '-r',
+                'ts-node/register/transpile-only',
+                script,
+                '--quality-gate',
+                artifactDirectory,
+            ], {
+                cwd: path.join(repositoryRoot, 'backend'),
+                env: {
+                    PATH: process.env.PATH,
+                    HOME: process.env.HOME,
+                    NODE_ENV: 'test',
+                },
+                encoding: 'utf8',
+            });
+
+            expect(result.status).toBe(1);
+            expect(result.stdout).toBe('');
+            expect(result.stderr).toContain('Manual RAG evaluation failed');
+        } finally {
+            await rm(artifactDirectory, { recursive: true, force: true });
+        }
+    });
+
+    it('accepts only an externally signed coherent bundle and rejects unsigned or wrong-key copies', async () => {
+        const repositoryRoot = path.resolve(__dirname, '../../../../../');
+        const artifactRoot = await resolveExternalAiQualityArtifactRoot(repositoryRoot);
+        const artifactDirectory = await mkdtemp(path.join(artifactRoot, 'signed-quality-'));
+        const signingDirectory = await mkdtemp(path.join(artifactRoot, 'quality-signing-'));
+        const git = process.platform === 'darwin'
+            ? '/Library/Developer/CommandLineTools/usr/bin/git'
+            : '/usr/bin/git';
+        const candidateSha = spawnSync(git, ['-C', repositoryRoot, 'rev-parse', 'HEAD'], {
+            encoding: 'utf8',
+        }).stdout.trim();
+        const runNonce = 'a'.repeat(32);
+        const generatedAt = '2026-08-20T00:00:00.000Z';
+        const script = path.join(
+            repositoryRoot,
+            'backend/scripts/run-manual-rag-eval.ts',
+        );
+        const serialize = (value: unknown) => Buffer.from(
+            `${JSON.stringify(value, null, 2)}\n`,
+        );
+        const sha256 = (value: Buffer) => createHash('sha256')
+            .update(value)
+            .digest('hex');
+        const hashNamed = (prefix: string, values: Record<string, string>) => {
+            const hash = createHash('sha256').update(prefix).update('\u0000');
+            for (const key of Object.keys(values).sort()) {
+                hash.update(key).update('\u0000').update(values[key]).update('\u0000');
+            }
+            return hash.digest('hex');
+        };
+        const questionEvidenceBytes = serialize([]);
+        const productEvidenceBytes = serialize([]);
+        const reportBytes = serialize({
+            provenance: {
+                evaluatorVersion: RAG_EVALUATOR_VERSION,
+                scorerHash: RAG_EVALUATOR_RULESET_HASH,
+                runNonce,
+                provider: AI_QUALITY_MODEL_CONTRACT.provider,
+                chatModel: AI_QUALITY_MODEL_CONTRACT.chatModel,
+                embeddingModel: AI_QUALITY_MODEL_CONTRACT.embeddingModel,
+                embeddingDimensions: AI_QUALITY_MODEL_CONTRACT.embeddingDimensions,
+                chunking: {
+                    targetSize: AI_QUALITY_MODEL_CONTRACT.chunkTargetSize,
+                    overlap: AI_QUALITY_MODEL_CONTRACT.chunkOverlap,
+                    providerContextLength: AI_QUALITY_MODEL_CONTRACT.providerContextLength,
+                },
+                runtime: {
+                    requestTimeoutMs: AI_QUALITY_MODEL_CONTRACT.requestTimeoutMs,
+                    maxAttempts: AI_QUALITY_MODEL_CONTRACT.maxAttempts,
+                },
+            },
+            report: {
+                corpus: { manuals: 5 },
+                questions: Array.from({ length: 24 }, (_, index) => ({
+                    questionId: `fixture-${index}`,
+                })),
+                thresholds: { functionalReady: true, performanceReady: true },
+            },
+            productChatAcceptance: { thresholds: { accepted: true } },
+        });
+        const cleanup = {
+            databaseOwnedRows: { documents: 0, embeddings: 0 },
+            databaseOwnedRowsByTenant: {
+                primary: { documents: 0 },
+                foreign: { documents: 0 },
+            },
+            redisOwnedKeys: 0,
+            tempDownloads: 0,
+            uploadedFiles: 0,
+            conversationsAndMessages: 0,
+            aiUsageAndCostRows: 0,
+            bullMqOwnedKeys: 0,
+            fixtureCompanies: 0,
+            fixtureFacilities: 0,
+            fixtureUsers: 0,
+            containers: 0,
+            volumes: 0,
+            boundPorts: 0,
+            evaluatorProcesses: 0,
+            temporarySecrets: 0,
+            completedAt: generatedAt,
+        };
+        const cleanupBytes = serialize(cleanup);
+        const workerCleanupBytes = serialize(cleanup);
+        const sourceFiles = Object.fromEntries(await Promise.all(
+            AI_QUALITY_SOURCE_FILES.map(async fileName => [
+                fileName,
+                sha256(await readFile(path.join(repositoryRoot, fileName))),
+            ] as const),
+        )) as Record<string, string>;
+        const evidenceFiles = {
+            'evaluation-report.json': sha256(reportBytes),
+            'question-evidence.json': sha256(questionEvidenceBytes),
+            'product-chat-evidence.json': sha256(productEvidenceBytes),
+        } satisfies Record<(typeof AI_QUALITY_EVIDENCE_FILES)[number], string>;
+        const qualityBytes = serialize({
+            schemaVersion: 1,
+            artifactType: 'neryth-ai-quality-gate-evidence',
+            evaluatorVersion: RAG_EVALUATOR_VERSION,
+            rulesetSha256: RAG_EVALUATOR_RULESET_HASH,
+            generatedAt,
+            run: { nonce: runNonce },
+            modelConfig: AI_QUALITY_MODEL_CONTRACT,
+            sourceFiles,
+            evidenceFiles,
+            providerReceipts: {
+                embeddings: {
+                    completedManuals: 5,
+                    totalBatches: 10,
+                    totalAttempts: 10,
+                    totalAdmissions: 10,
+                    successfulAttempts: 10,
+                    conservativeBilledTokens: 1_000,
+                },
+                structuredChat: {
+                    expectedProviderCalls: 21,
+                    observedProviderCalls: 21,
+                },
+                productChat: {
+                    expectedProductCalls: 24,
+                    observedProductCalls: 24,
+                    maximumProviderGenerations: 24,
+                    observedProviderGenerations: 21,
+                },
+            },
+            releaseChecks: {
+                structuredFunctionalReady: true,
+                structuredPerformanceReady: true,
+                productAccepted: true,
+            },
+            samples: {
+                manuals: 5,
+                questions: 24,
+                answerableQuestions: 21,
+                abstentionQuestions: 2,
+                scopeProbes: 2,
+            },
+            evidence: {
+                scope: { tenantLeakages: 0, facilityLeakages: 0, probeCount: 2 },
+                unsupportedClaims: { critical: 0, checkCount: 24 },
+                retrieval: {
+                    evidenceVerified: true,
+                    recalledQuestions: 19,
+                    answerableQuestionCount: 21,
+                    recalledFacts: 85,
+                    requiredFactCount: 100,
+                },
+                citations: {
+                    evidenceVerified: true,
+                    valid: 100,
+                    checked: 100,
+                    relevant: 85,
+                    cited: 100,
+                    citedRequiredFacts: 85,
+                    requiredFactCount: 100,
+                },
+                abstention: { correct: 2, checked: 2 },
+            },
+        });
+        const runnerReceiptBytes = serialize({
+            schemaVersion: 1,
+            scope: 'neryth-ai-evaluation-runner-v1',
+            candidateSha,
+        });
+        const runnerBuildReceiptBytes = serialize({ scope: 'fixture-build-receipt' });
+        const dependencyInventoryBytes = serialize({ scope: 'fixture-dependency-inventory' });
+        const runnerSbomBytes = serialize({ bomFormat: 'CycloneDX', components: [{}] });
+        const apkInstalledBytes = Buffer.from('ca-certificates-20260413-r0\n');
+        const artifacts = {
+            'evaluation-report.json': sha256(reportBytes),
+            'question-evidence.json': sha256(questionEvidenceBytes),
+            'product-chat-evidence.json': sha256(productEvidenceBytes),
+            'ai-quality-gate-evidence.json': sha256(qualityBytes),
+            'worker-cleanup-receipt.json': sha256(workerCleanupBytes),
+            'cleanup-receipt.json': sha256(cleanupBytes),
+            'runner-runtime-receipt.json': sha256(runnerReceiptBytes),
+            'runner-image-build-receipt.json': sha256(runnerBuildReceiptBytes),
+            'runner-dependency-inventory.json': sha256(dependencyInventoryBytes),
+            'runner-sbom.cdx.json': sha256(runnerSbomBytes),
+            'runner-apk-installed.txt': sha256(apkInstalledBytes),
+        };
+        const sourceManifestSha256 = hashNamed(
+            'neryth-ai-quality-source-manifest-v1',
+            sourceFiles,
+        );
+        const attestationBytes = serialize({
+            schemaVersion: 3,
+            artifactType: 'neryth-ai-quality-release-attestation',
+            candidateSha,
+            runNonce,
+            evaluatorVersion: RAG_EVALUATOR_VERSION,
+            rulesetSha256: RAG_EVALUATOR_RULESET_HASH,
+            generatedAt,
+            sourceManifestSha256,
+            runnerReceiptSha256: artifacts['runner-runtime-receipt.json'],
+            artifacts,
+            cleanupZeroOwned: true,
+            bundleSha256: hashNamed(
+                `neryth-ai-quality-release-v3\u0000${candidateSha}\u0000${runNonce}\u0000${sourceManifestSha256}\u0000${artifacts['runner-runtime-receipt.json']}`,
+                artifacts,
+            ),
+        });
+        const signerA = path.join(signingDirectory, 'signer-a');
+        const signerB = path.join(signingDirectory, 'signer-b');
+        const signaturePath = path.join(signingDirectory, 'attestation.sig');
+        const allowedAPath = path.join(signingDirectory, 'allowed-a');
+        const allowedBPath = path.join(signingDirectory, 'allowed-b');
+        const missingSignaturePath = path.join(signingDirectory, 'missing.sig');
+        const runGate = (
+            signature: string,
+            expectedSha = candidateSha,
+        ) => spawnSync(
+            process.execPath,
+            [
+                '-r',
+                'ts-node/register/transpile-only',
+                script,
+                '--quality-gate',
+                artifactDirectory,
+                '--expected-sha',
+                expectedSha,
+                '--signature',
+                signature,
+            ],
+            {
+                cwd: path.join(repositoryRoot, 'backend'),
+                env: { PATH: process.env.PATH, HOME: process.env.HOME, NODE_ENV: 'test' },
+                encoding: 'utf8',
+            },
+        );
+        try {
+            await Promise.all([
+                writeFile(path.join(artifactDirectory, 'evaluation-report.json'), reportBytes, { mode: 0o600 }),
+                writeFile(path.join(artifactDirectory, 'question-evidence.json'), questionEvidenceBytes, { mode: 0o600 }),
+                writeFile(path.join(artifactDirectory, 'product-chat-evidence.json'), productEvidenceBytes, { mode: 0o600 }),
+                writeFile(path.join(artifactDirectory, 'ai-quality-gate-evidence.json'), qualityBytes, { mode: 0o600 }),
+                writeFile(path.join(artifactDirectory, 'worker-cleanup-receipt.json'), workerCleanupBytes, { mode: 0o600 }),
+                writeFile(path.join(artifactDirectory, 'cleanup-receipt.json'), cleanupBytes, { mode: 0o600 }),
+                writeFile(path.join(artifactDirectory, 'runner-runtime-receipt.json'), runnerReceiptBytes, { mode: 0o600 }),
+                writeFile(path.join(artifactDirectory, 'runner-image-build-receipt.json'), runnerBuildReceiptBytes, { mode: 0o600 }),
+                writeFile(path.join(artifactDirectory, 'runner-dependency-inventory.json'), dependencyInventoryBytes, { mode: 0o600 }),
+                writeFile(path.join(artifactDirectory, 'runner-sbom.cdx.json'), runnerSbomBytes, { mode: 0o600 }),
+                writeFile(path.join(artifactDirectory, 'runner-apk-installed.txt'), apkInstalledBytes, { mode: 0o600 }),
+                writeFile(path.join(artifactDirectory, 'ai-quality-release-attestation.json'), attestationBytes, { mode: 0o600 }),
+            ]);
+            for (const signer of [signerA, signerB]) {
+                const generated = spawnSync('/usr/bin/ssh-keygen', [
+                    '-q', '-t', 'ed25519', '-N', '', '-f', signer,
+                ], { encoding: 'utf8' });
+                expect(generated.status).toBe(0);
+            }
+            await Promise.all([
+                writeFile(
+                    allowedAPath,
+                    `neryth-ai-quality-release ${(await readFile(`${signerA}.pub`, 'utf8')).trim()}\n`,
+                    { mode: 0o600 },
+                ),
+                writeFile(
+                    allowedBPath,
+                    `neryth-ai-quality-release ${(await readFile(`${signerB}.pub`, 'utf8')).trim()}\n`,
+                    { mode: 0o600 },
+                ),
+            ]);
+            const signed = spawnSync('/usr/bin/ssh-keygen', [
+                '-Y', 'sign', '-f', signerA, '-n', 'neryth-ai-quality-release-v1',
+            ], { input: attestationBytes });
+            expect(signed.status).toBe(0);
+            await writeFile(signaturePath, signed.stdout, { mode: 0o600 });
+
+            await expect(verifyAiQualityReleaseSignatureForTesting(
+                attestationBytes,
+                missingSignaturePath,
+                allowedAPath,
+            )).rejects.toThrow(/signature/u);
+            await expect(verifyAiQualityReleaseSignatureForTesting(
+                attestationBytes,
+                signaturePath,
+                allowedBPath,
+            )).rejects.toThrow('detached signature did not verify');
+            await expect(verifyAiQualityReleaseSignatureForTesting(
+                attestationBytes,
+                signaturePath,
+                allowedAPath,
+            )).resolves.toBeUndefined();
+
+            const productionCliWithoutPinnedTrustRoot = runGate(signaturePath);
+            expect(productionCliWithoutPinnedTrustRoot.status).toBe(1);
+            expect(productionCliWithoutPinnedTrustRoot.stdout).toBe('');
+            expect(productionCliWithoutPinnedTrustRoot.stderr).toMatch(
+                /independently reattested runner|worktree must be clean|trust-root/u,
+            );
+
+            const overrideAttempt = spawnSync(process.execPath, [
+                '-r',
+                'ts-node/register/transpile-only',
+                script,
+                '--quality-gate',
+                artifactDirectory,
+                '--expected-sha',
+                candidateSha,
+                '--signature',
+                signaturePath,
+                '--allowed-signers',
+                allowedAPath,
+            ], {
+                cwd: path.join(repositoryRoot, 'backend'),
+                env: { PATH: process.env.PATH, HOME: process.env.HOME, NODE_ENV: 'test' },
+                encoding: 'utf8',
+            });
+            expect(overrideAttempt.status).toBe(1);
+            expect(overrideAttempt.stdout).toBe('');
+            expect(overrideAttempt.stderr).toContain('does not permit');
+        } finally {
+            await rm(artifactDirectory, { recursive: true, force: true });
+            await rm(signingDirectory, { recursive: true, force: true });
         }
     });
 
@@ -1480,7 +1934,7 @@ describe('ragEvaluator', () => {
         expect(validationIndex).toBeGreaterThan(0);
         for (const laterBoundary of [
             'assertWorkerRuntime()',
-            'secureProveDirectory(',
+            'proveExternalAiQualityArtifactDirectory(',
             'new RuntimePrismaClient()',
             'secureCreateOwnedDirectory(',
             'ingestCorpus(',
@@ -1499,6 +1953,10 @@ describe('ragEvaluator', () => {
         expect(parentValidationIndex).toBeGreaterThan(
             runParentSource.indexOf('assertParentRuntime()'),
         );
+        const gitStateIndex = runParentSource.indexOf(
+            'assertTrustedExactCleanGitState(repositoryRoot, candidateSha)',
+        );
+        expect(gitStateIndex).toBeGreaterThan(parentValidationIndex);
         for (const laterBoundary of [
             'secureCreateOwnedDirectory(',
             'randomBytes(',
@@ -1508,6 +1966,197 @@ describe('ragEvaluator', () => {
             expect(parentValidationIndex).toBeLessThan(
                 runParentSource.indexOf(laterBoundary),
             );
+            expect(gitStateIndex).toBeLessThan(
+                runParentSource.indexOf(laterBoundary),
+            );
+        }
+    });
+
+    it('rejects a wrong HEAD plus tracked and untracked dirt before evaluator side effects', async () => {
+        const fixtureRoot = await mkdtemp(path.join(os.tmpdir(), 'rag-eval-git-'));
+        const git = process.platform === 'darwin'
+            ? '/Library/Developer/CommandLineTools/usr/bin/git'
+            : '/usr/bin/git';
+        const runGit = (args: string[]) => spawnSync(git, args, {
+            cwd: fixtureRoot,
+            encoding: 'utf8',
+            env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1' },
+        });
+        try {
+            expect(runGit(['init', '-q']).status).toBe(0);
+            expect(runGit(['config', 'user.name', 'Neryth AI Gate']).status).toBe(0);
+            expect(runGit(['config', 'user.email', 'ai-gate@neryth.invalid']).status).toBe(0);
+            await writeFile(path.join(fixtureRoot, 'tracked.txt'), 'committed\n');
+            expect(runGit(['add', 'tracked.txt']).status).toBe(0);
+            expect(runGit(['commit', '-qm', 'fixture']).status).toBe(0);
+            const candidateSha = runGit(['rev-parse', 'HEAD']).stdout.trim();
+            await expect(assertExactCleanGitState(
+                fixtureRoot,
+                'd'.repeat(40),
+            )).rejects.toThrow('exact committed candidate SHA');
+            await expect(assertExactCleanGitState(
+                fixtureRoot,
+                candidateSha,
+            )).resolves.toBeUndefined();
+
+            await writeFile(path.join(fixtureRoot, 'tracked.txt'), 'dirty\n');
+            await expect(assertExactCleanGitState(
+                fixtureRoot,
+                candidateSha,
+            )).rejects.toThrow('worktree must be clean');
+
+            await writeFile(path.join(fixtureRoot, 'tracked.txt'), 'committed\n');
+            await writeFile(path.join(fixtureRoot, 'releaseTrust.js'), 'module.exports = {};\n');
+            await expect(assertExactCleanGitState(
+                fixtureRoot,
+                candidateSha,
+            )).rejects.toThrow('including untracked paths');
+        } finally {
+            await rm(fixtureRoot, { recursive: true, force: true });
+        }
+    });
+
+    it('standalone gate rejects a wrong HEAD before reading a signed bundle', () => {
+        const repositoryRoot = path.resolve(__dirname, '../../../../..');
+        const script = path.resolve(
+            __dirname,
+            '../../../../scripts/run-manual-rag-eval.ts',
+        );
+        const result = spawnSync(process.execPath, [
+            '-r',
+            'ts-node/register/transpile-only',
+            script,
+            '--quality-gate',
+            path.join(os.tmpdir(), 'missing-ai-quality-bundle'),
+            '--expected-sha',
+            'd'.repeat(40),
+            '--signature',
+            path.join(os.tmpdir(), 'missing-ai-quality-signature'),
+        ], {
+            cwd: path.join(repositoryRoot, 'backend'),
+            env: { PATH: process.env.PATH, HOME: process.env.HOME, NODE_ENV: 'test' },
+            encoding: 'utf8',
+        });
+
+        expect(result.status).toBe(1);
+        expect(result.stdout).toBe('');
+        expect(result.stderr).toContain('exact committed candidate SHA');
+        expect(result.stderr).not.toContain('artifact directory');
+    });
+
+    it('round-trips real gate artifacts through the canonical external owner-only root', async () => {
+        const repositoryRoot = path.resolve(__dirname, '../../../../..');
+        const artifactRoot = await resolveExternalAiQualityArtifactRoot(repositoryRoot);
+        const requestedDirectory = path.join(
+            artifactRoot,
+            `round-trip-${process.pid}-${Date.now()}`,
+        );
+        const proof = await secureCreateOwnedDirectory(artifactRoot, requestedDirectory);
+        try {
+            await secureAtomicWriteFile(
+                proof,
+                'build-receipt.json',
+                Buffer.from('{"status":"pass"}\n'),
+            );
+            const canonicalDirectory = await assertCanonicalPathOutsideSourceCheckout(
+                repositoryRoot,
+                proof.directoryPath,
+                'AI quality test artifact directory',
+            );
+
+            expect(canonicalDirectory).toBe(proof.directoryPath);
+            expect(canonicalDirectory.startsWith(`${repositoryRoot}${path.sep}`)).toBe(false);
+            await expect(secureReadFile(
+                proof,
+                'build-receipt.json',
+            )).resolves.toEqual(Buffer.from('{"status":"pass"}\n'));
+        } finally {
+            await rm(proof.directoryPath, { recursive: true, force: true });
+        }
+    });
+
+    it('standalone gate rejects artifact and signature paths inside the source checkout', () => {
+        const repositoryRoot = path.resolve(__dirname, '../../../../..');
+        const script = path.join(repositoryRoot, 'backend', 'scripts', 'run-manual-rag-eval.ts');
+        const git = process.platform === 'darwin'
+            ? '/Library/Developer/CommandLineTools/usr/bin/git'
+            : '/usr/bin/git';
+        const head = spawnSync(git, ['-C', repositoryRoot, 'rev-parse', 'HEAD'], {
+            encoding: 'utf8',
+        }).stdout.trim();
+        const result = spawnSync(process.execPath, [
+            '-r',
+            'ts-node/register/transpile-only',
+            script,
+            '--quality-gate',
+            repositoryRoot,
+            '--expected-sha',
+            head,
+            '--signature',
+            path.join(repositoryRoot, 'backend', 'package.json'),
+        ], {
+            cwd: path.join(repositoryRoot, 'backend'),
+            env: { PATH: process.env.PATH, HOME: process.env.HOME, NODE_ENV: 'test' },
+            encoding: 'utf8',
+        });
+
+        expect(result.status).toBe(1);
+        expect(result.stdout).toBe('');
+        expect(result.stderr).toContain('must be outside the source checkout');
+    });
+
+    it('standalone gate rejects an untracked JS import shadow before bundle access', async () => {
+        const repositoryRoot = path.resolve(__dirname, '../../../../..');
+        const script = path.join(repositoryRoot, 'backend', 'scripts', 'run-manual-rag-eval.ts');
+        const shadowPath = path.join(
+            repositoryRoot,
+            'backend',
+            'src',
+            'services',
+            'ai',
+            'evaluation',
+            'releaseTrust.js',
+        );
+        const markerPath = path.join(os.tmpdir(), `neryth-ai-shadow-${process.pid}.marker`);
+        const git = process.platform === 'darwin'
+            ? '/Library/Developer/CommandLineTools/usr/bin/git'
+            : '/usr/bin/git';
+        const head = spawnSync(git, ['-C', repositoryRoot, 'rev-parse', 'HEAD'], {
+            encoding: 'utf8',
+        }).stdout.trim();
+        const shadowSource = [
+            `require('node:fs').writeFileSync(${JSON.stringify(markerPath)}, 'shadowed');`,
+            'module.exports = {',
+            '  EXACT_COMMIT_SHA_PATTERN: /^[0-9a-f]{40}$/,',
+            '  assertExactCleanGitState: async () => {},',
+            "  verifyAiQualityReleaseSignature: async () => { throw new Error('shadowed'); },",
+            '};',
+        ].join('\n');
+        try {
+            await writeFile(shadowPath, shadowSource, { flag: 'wx', mode: 0o600 });
+            const result = spawnSync(process.execPath, [
+                '-r',
+                'ts-node/register/transpile-only',
+                script,
+                '--quality-gate',
+                path.join(os.tmpdir(), 'missing-ai-quality-bundle'),
+                '--expected-sha',
+                head,
+                '--signature',
+                path.join(os.tmpdir(), 'missing-ai-quality-signature'),
+            ], {
+                cwd: path.join(repositoryRoot, 'backend'),
+                env: { PATH: process.env.PATH, HOME: process.env.HOME, NODE_ENV: 'test' },
+                encoding: 'utf8',
+            });
+
+            expect(result.status).toBe(1);
+            expect(result.stdout).toBe('');
+            expect(result.stderr).toContain('including untracked paths');
+            await expect(readFile(markerPath, 'utf8')).rejects.toThrow();
+        } finally {
+            await rm(shadowPath, { force: true });
+            await rm(markerPath, { force: true });
         }
     });
 

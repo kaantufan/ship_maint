@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import express, { type Response } from 'express';
 import { AdminRole } from '@prisma/client';
 import { createMockNext, createMockReq, createMockRes } from '../__tests__/helpers';
+import type { MockResponse } from '../__tests__/helpers/mockExpress';
+
+function createMiddlewareResponse(): Response & MockResponse {
+    return Object.assign(Object.create(express.response), createMockRes());
+}
 
 const auditMocks = vi.hoisted(() => ({
     write: vi.fn(),
@@ -38,7 +44,7 @@ describe('requireAdminPermission', () => {
     it('returns 401 when the request has no authenticated admin context', () => {
         const middleware = requireAdminPermission('tenant.read');
         const req = createMockReq();
-        const res = createMockRes();
+        const res = createMiddlewareResponse();
         const { next } = createMockNext();
 
         middleware(req, res as any, next);
@@ -64,7 +70,7 @@ describe('requireAdminPermission', () => {
                 role: AdminRole.PLATFORM_SUPPORT,
             },
         });
-        const res = createMockRes();
+        const res = createMiddlewareResponse();
         const { next } = createMockNext();
 
         middleware(req, res as any, next);
@@ -77,7 +83,7 @@ describe('requireAdminPermission', () => {
     it('allows the request when the admin role has the requested permission', () => {
         const middleware = requireAdminPermission('security.manage');
         const req = buildAdminRequest();
-        const res = createMockRes();
+        const res = createMiddlewareResponse();
         const { next } = createMockNext();
 
         middleware(req, res as any, next);
@@ -105,10 +111,10 @@ describe('audited mutation authorization gates', () => {
                 id: 'admin-2', email: 'support@neryth.com', name: 'Support', role: AdminRole.PLATFORM_SUPPORT,
             },
         });
-        const res = createMockRes();
+        const res = createMiddlewareResponse();
         const { next } = createMockNext();
 
-        await middleware(req, res as any, next);
+        await middleware(req, res, next);
 
         expect(res.statusCode).toBe(403);
         expect(res.body.error.code).toBe('ADMIN_PERMISSION_DENIED');
@@ -125,7 +131,7 @@ describe('audited mutation authorization gates', () => {
         auditMocks.write.mockRejectedValueOnce(new Error('database unavailable'));
         const middleware = requireAuditedAdminStepUp('TENANT_MUTATION');
         const req = buildAdminRequest({ adminAuthLevel: 'PASSWORD_TOTP', adminStepUpAt: undefined });
-        const res = createMockRes();
+        const res = createMiddlewareResponse();
         const { next } = createMockNext();
 
         await middleware(req, res as any, next);
@@ -152,6 +158,26 @@ describe('audited mutation authorization gates', () => {
         expect(auditMocks.write).not.toHaveBeenCalled();
         expect(next).not.toHaveBeenCalled();
     });
+
+    it('rejects a password-only session at the audited mutation gate', async () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date('2026-07-15T12:10:00.000Z'));
+        const middleware = requireAuditedAdminStepUp('TENANT_MUTATION');
+        const req = buildAdminRequest({
+            adminAuthLevel: 'PASSWORD',
+            adminStepUpAt: new Date('2026-07-15T12:09:00.000Z'),
+        });
+        const res = createMiddlewareResponse();
+        const { next } = createMockNext();
+
+        await middleware(req, res, next);
+
+        expect(next).not.toHaveBeenCalled();
+        expect(res.statusCode).toBe(403);
+        expect(res.body.error.code).toBe('ADMIN_STEP_UP_REQUIRED');
+        expect(auditMocks.write).toHaveBeenCalledOnce();
+        vi.useRealTimers();
+    });
 });
 
 describe('requireAdminStepUp', () => {
@@ -167,10 +193,10 @@ describe('requireAdminStepUp', () => {
     it('returns 401 when the request has no authenticated admin context', () => {
         const middleware = requireAdminStepUp();
         const req = createMockReq();
-        const res = createMockRes();
+        const res = createMiddlewareResponse();
         const { next } = createMockNext();
 
-        middleware(req, res as any, next);
+        middleware(req, res, next);
 
         expect(next).not.toHaveBeenCalled();
         expect(res.statusCode).toBe(401);
@@ -248,6 +274,22 @@ describe('requireAdminStepUp', () => {
         middleware(req, res as any, next);
 
         expect(next).toHaveBeenCalledOnce();
+    });
+
+    it('rejects a fresh password-only session without a second factor', () => {
+        const middleware = requireAdminStepUp();
+        const req = buildAdminRequest({
+            adminAuthLevel: 'PASSWORD',
+            adminStepUpAt: new Date(Date.now() - DEFAULT_ADMIN_STEP_UP_MAX_AGE_MS + 1),
+        });
+        const res = createMiddlewareResponse();
+        const { next } = createMockNext();
+
+        middleware(req, res, next);
+
+        expect(next).not.toHaveBeenCalled();
+        expect(res.statusCode).toBe(403);
+        expect(res.body.error.code).toBe('ADMIN_STEP_UP_REQUIRED');
     });
 
     it('honors a tighter custom maxAge override', () => {

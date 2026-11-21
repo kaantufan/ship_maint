@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { apiErrorCode, apiErrorMessage } from './apiError';
+import i18next from 'i18next';
+import en from '../i18n/locales/en.json';
+import tr from '../i18n/locales/tr.json';
+import { aiFailureKey, apiErrorCode, apiErrorMessage, apiErrorReason, localizeApiErrorMessage } from './apiError';
 
 describe('apiError helpers', () => {
     it('extracts canonical and legacy error codes in priority order', () => {
@@ -50,5 +53,55 @@ describe('apiError helpers', () => {
         { response: { data: { error: { message: 500 } } } },
     ])('uses the caller fallback for a non-message payload: %j', (error) => {
         expect(apiErrorMessage(error, 'Fallback')).toBe('Fallback');
+    });
+});
+
+describe('apiErrorReason', () => {
+    it('reads details.reason from the response body', () => {
+        expect(apiErrorReason({ response: { data: { details: { reason: 'DOMAIN_NOT_FOUND' } } } })).toBe('DOMAIN_NOT_FOUND');
+    });
+
+    it.each([null, 'boom', {}, { response: { data: {} } }, { response: { data: { details: { reason: 7 } } } }])(
+        'is undefined without a string reason: %j',
+        (error) => expect(apiErrorReason(error)).toBeUndefined(),
+    );
+});
+
+describe('localizeApiErrorMessage', () => {
+    it('translates known codes and hides untranslated English backend text outside English', async () => {
+        await i18next.init({ lng: 'tr', fallbackLng: 'en', resources: { en: { translation: en }, tr: { translation: tr } } });
+
+        expect(localizeApiErrorMessage('TURNSTILE_FAILED', 'Bot verification failed. Refresh the page and try again.'))
+            .toBe(tr.errors.TURNSTILE_FAILED);
+        expect(localizeApiErrorMessage('SOME_UNMAPPED_CODE', 'Quantity exceeds stock')).toBe(tr.errors.generic);
+        expect(localizeApiErrorMessage(undefined, 'Request failed')).toBe(tr.errors.generic);
+
+        await i18next.changeLanguage('en');
+        expect(localizeApiErrorMessage('SOME_UNMAPPED_CODE', 'Quantity exceeds stock')).toBe('Quantity exceeds stock');
+        expect(localizeApiErrorMessage('TURNSTILE_FAILED', 'raw')).toBe(en.errors.TURNSTILE_FAILED);
+    });
+
+    it.each(['FACILITY_LIMIT_REACHED', 'USER_LIMIT_REACHED', 'SUBSCRIPTION_AI_LIMIT_REACHED', 'AI_BURST_LIMIT', 'AI_DAILY_LIMIT'])(
+        'gives plan-limit code %s its own Turkish and English message (no generic fallback, no "upgrade")',
+        async (code) => {
+            await i18next.changeLanguage('tr');
+            const turkish = localizeApiErrorMessage(code, 'English backend text');
+            expect(turkish).toBe((tr.errors as Record<string, string>)[code]);
+            expect(turkish).not.toBe(tr.errors.generic);
+
+            await i18next.changeLanguage('en');
+            expect(localizeApiErrorMessage(code, 'x')).toBe((en.errors as Record<string, string>)[code]);
+            expect((en.errors as Record<string, string>)[code]).not.toMatch(/upgrade/i);
+        },
+    );
+});
+
+describe('aiFailureKey', () => {
+    it('maps the AI quota and rate-limit codes and falls back to the caller key otherwise', () => {
+        expect(aiFailureKey('SUBSCRIPTION_AI_LIMIT_REACHED', 'chat.error')).toBe('errors.SUBSCRIPTION_AI_LIMIT_REACHED');
+        expect(aiFailureKey('AI_BURST_LIMIT', 'chat.error')).toBe('errors.AI_BURST_LIMIT');
+        expect(aiFailureKey('AI_DAILY_LIMIT', 'chat.error')).toBe('errors.AI_DAILY_LIMIT');
+        expect(aiFailureKey('RATE_LIMITED', 'chat.error')).toBe('chat.error');
+        expect(aiFailureKey(undefined, 'chat.error')).toBe('chat.error');
     });
 });

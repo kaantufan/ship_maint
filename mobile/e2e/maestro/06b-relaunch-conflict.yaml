@@ -1,0 +1,175 @@
+appId: com.neryth.cmms
+name: P1 multipart relaunch and conflict recovery
+---
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible:
+      text: Load embedded bundle
+    timeout: 30000
+- tapOn:
+    text: Load embedded bundle
+- extendedWaitUntil:
+    visible:
+      id: secure-unlock-action
+    timeout: 60000
+- openLink:
+    link: "neryth://e2e/transport?state=offline&sentinel=NERYTH_DISPOSABLE_MOBILE_E2E"
+- runFlow:
+    when:
+      platform: iOS
+      visible:
+        text: '(?:“Neryth CMMS” ile Açılsın[ \u00a0]+mı\?|Open in ["“]Neryth CMMS["”]\??)'
+    commands:
+      - tapOn:
+          text: '^(Aç|Open)$'
+          enabled: true
+          below:
+            text: '(?:“Neryth CMMS” ile Açılsın[ \u00a0]+mı\?|Open in ["“]Neryth CMMS["”]\??)'
+      - assertNotVisible:
+          text: '(?:“Neryth CMMS” ile Açılsın[ \u00a0]+mı\?|Open in ["“]Neryth CMMS["”]\??)'
+- back
+- runFlow:
+    when:
+      platform: iOS
+      visible:
+        id: expo-router-unmatched
+    commands:
+      - tapOn:
+          text: '^Go back$'
+          enabled: true
+          below:
+            text: '^Unmatched Route$'
+      - assertNotVisible:
+          id: expo-router-unmatched
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible:
+      text: Load embedded bundle
+    timeout: 30000
+- tapOn:
+    text: Load embedded bundle
+- extendedWaitUntil:
+    visible:
+      id: secure-unlock-action
+    timeout: 60000
+- tapOn:
+    id: secure-unlock-action
+- assertVisible:
+    id: offline-cached-work-label
+- scrollUntilVisible:
+    element:
+      id: receipt-pending-evidence
+    direction: DOWN
+    timeout: 60000
+- extendedWaitUntil:
+    visible:
+      id: receipt-pending-evidence
+    timeout: 60000
+- openLink:
+    link: "neryth://e2e/transport?state=online&sentinel=NERYTH_DISPOSABLE_MOBILE_E2E"
+- runFlow:
+    when:
+      platform: iOS
+      visible:
+        text: '(?:“Neryth CMMS” ile Açılsın[ \u00a0]+mı\?|Open in ["“]Neryth CMMS["”]\??)'
+    commands:
+      - tapOn:
+          text: '^(Aç|Open)$'
+          enabled: true
+          below:
+            text: '(?:“Neryth CMMS” ile Açılsın[ \u00a0]+mı\?|Open in ["“]Neryth CMMS["”]\??)'
+      - assertNotVisible:
+          text: '(?:“Neryth CMMS” ile Açılsın[ \u00a0]+mı\?|Open in ["“]Neryth CMMS["”]\??)'
+- back
+- runFlow:
+    when:
+      platform: iOS
+      visible:
+        id: expo-router-unmatched
+    commands:
+      - tapOn:
+          text: '^Go back$'
+          enabled: true
+          below:
+            text: '^Unmatched Route$'
+      - assertNotVisible:
+          id: expo-router-unmatched
+- extendedWaitUntil:
+    visible:
+      id: secure-unlock-action
+    timeout: 60000
+- tapOn:
+    id: secure-unlock-action
+# The fixture has two deliberate part-two faults. The checkpoint flow may
+# already have consumed either one; only the typed recovery state permits retry.
+- extendedWaitUntil:
+    visible:
+      id: "tab-label-more|secure-unlock-evidence-retry"
+    timeout: 60000
+- repeat:
+    times: 2
+    while:
+      visible:
+        id: secure-unlock-evidence-retry
+    label: "At most two typed evidence retries"
+    commands:
+      - assertVisible:
+          text: "^(Uploading evidence|Kanıt yükleniyor)$"
+          above:
+            id: secure-unlock-evidence-retry
+      - assertVisible:
+          id: secure-unlock-action
+          text: "^(Retry|Yeniden dene)$"
+          enabled: true
+      - tapOn:
+          id: secure-unlock-action
+          label: "Retry typed pending evidence"
+      - extendedWaitUntil:
+          visible:
+            id: "tab-label-more|secure-unlock-evidence-retry"
+          timeout: 60000
+- extendedWaitUntil:
+    visible:
+      id: tab-label-more
+    timeout: 60000
+- tapOn:
+    id: tab-label-more
+- scrollUntilVisible:
+    element:
+      id: "sync-attention-state-.*"
+      text: "^(Conflict|Çakışma)$"
+    direction: DOWN
+    timeout: 240000
+- extendedWaitUntil:
+    visible:
+      id: "sync-attention-state-.*"
+      text: "^(Conflict|Çakışma)$"
+    timeout: 240000
+- assertVisible:
+    id: "sync-attention-state-.*"
+- assertVisible:
+    id: "sync-attention-state-.*"
+    text: "^(Conflict|Çakışma)$"
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn:
+          id: tab-label-more
+      - scrollUntilVisible:
+          element:
+            id: sign-out
+          direction: DOWN
+          timeout: 30000
+          visibilityPercentage: 100
+          centerElement: true
+      - tapOn:
+          id: sign-out
+          enabled: true
+      - extendedWaitUntil:
+          visible:
+            id: sign-in-workspace
+            enabled: true
+          timeout: 30000

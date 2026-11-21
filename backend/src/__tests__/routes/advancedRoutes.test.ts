@@ -195,6 +195,7 @@ vi.mock('../../services/storageDeletionOutboxService', () => ({
         id: 'reservation-1',
         generation: 0,
         objectKey: 'branding/logo.png',
+        byteSize: 3n,
     }]),
     retireStorageUploadReservation: vi.fn().mockResolvedValue(undefined),
     writeReservedStorageUpload: vi.fn().mockResolvedValue(undefined),
@@ -665,10 +666,11 @@ describe('Branding Routes', () => {
             expect(res.body.data.appTitle).toBe('Neryth');
         });
 
-        it('returns company branding for valid subdomain', async () => {
+        it('returns company branding for the host-resolved tenant', async () => {
             const globalPrisma = prisma as any;
-            globalPrisma.company.findUnique.mockResolvedValue({
+            globalPrisma.company.findFirst.mockResolvedValue({
                 name: 'Acme Shipping',
+                subdomain: 'acme',
                 logoUrl: 'branding/logo.png',
                 primaryColor: '#FF0000',
                 secondaryColor: '#00FF00',
@@ -676,26 +678,51 @@ describe('Branding Routes', () => {
                 loginBgImage: null,
                 faviconUrl: null,
                 appTitle: 'AcmeMaint',
-                supportEmail: 'support@acme.com',
                 supportUrl: 'https://support.acme.com',
                 updatedAt: new Date('2026-08-12T10:00:00.000Z')});
 
-            const req = createMockReq({ params: {}, query: { subdomain: 'acme' } });
+            const req = createMockReq({
+                params: {},
+                query: { subdomain: 'acme' },
+                tenantId: 'tenant-acme',
+                tenantSubdomain: 'acme',
+            });
             const res = createMockRes();
             (res as any).set = vi.fn().mockReturnValue(res);
 
             await handler(req, res);
 
+            expect(globalPrisma.company.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+                where: { id: 'tenant-acme', isActive: true, status: { not: 'suspended' } },
+            }));
             expect(res.body.success).toBe(true);
             expect(res.body.data.companyName).toBe('Acme Shipping');
             expect(res.body.data.primaryColor).toBe('#FF0000');
+            expect(res.body.data).not.toHaveProperty('supportEmail');
         });
 
-        it('returns default branding for unknown subdomain', async () => {
+        it('ignores a subdomain query without a host-resolved tenant', async () => {
             const globalPrisma = prisma as any;
-            globalPrisma.company.findUnique.mockResolvedValue(null);
+            globalPrisma.company.findFirst.mockClear();
+            globalPrisma.company.findUnique.mockClear();
 
-            const req = createMockReq({ params: {}, query: { subdomain: 'unknown' } });
+            const req = createMockReq({ params: {}, query: { subdomain: 'acme' } });
+            const res = createMockRes();
+            Object.assign(res, { set: vi.fn().mockReturnValue(res) });
+
+            await handler(req, res);
+
+            expect(globalPrisma.company.findFirst).not.toHaveBeenCalled();
+            expect(globalPrisma.company.findUnique).not.toHaveBeenCalled();
+            expect(res.body.success).toBe(true);
+            expect(res.body.data.primaryColor).toBe('#0f766e');
+            expect(res.body.data).not.toHaveProperty('companyName');
+        });
+
+        it('returns default branding for an inactive or unknown host tenant', async () => {
+            vi.mocked(prisma.company.findFirst).mockResolvedValue(null);
+
+            const req = createMockReq({ params: {}, query: {}, tenantId: 'tenant-gone' });
             const res = createMockRes();
             (res as any).set = vi.fn().mockReturnValue(res);
 
@@ -707,16 +734,17 @@ describe('Branding Routes', () => {
 
         it('returns 500 on database error', async () => {
             const globalPrisma = prisma as any;
-            globalPrisma.company.findUnique.mockRejectedValue(new Error('DB error'));
+            globalPrisma.company.findFirst.mockRejectedValue(new Error('DB error'));
 
-            const req = createMockReq({ params: {}, query: { subdomain: 'acme' } });
+            const req = createMockReq({ params: {}, query: {}, tenantId: 'tenant-acme' });
             const res = createMockRes();
             (res as any).set = vi.fn().mockReturnValue(res);
 
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Could not retrieve branding data');
+            expect(res.body.error).toEqual({ code: 'BRANDING_FETCH_FAILED', message: 'Could not retrieve branding data' });
+            globalPrisma.company.findFirst.mockResolvedValue(null);
         });
     });
 
@@ -862,7 +890,7 @@ describe('Branding Routes', () => {
 
         it('reads and updates logo state through the authenticated tenant company delegate', async () => {
             const tenantCompany = {
-                findUnique: vi.fn().mockResolvedValue({ logoUrl: null }),
+                findUnique: vi.fn().mockResolvedValue({ logoUrl: null, logoFileSize: null }),
                 update: vi.fn().mockResolvedValue({
                     subdomain: 'company', logoUrl: 'branding/logo.png', faviconUrl: null,
                     loginBgImage: null, appTitle: null, updatedAt: new Date('2026-08-12T10:00:00.000Z'),
@@ -889,11 +917,11 @@ describe('Branding Routes', () => {
             expect(getTenantPrisma).toHaveBeenCalledWith('company-1');
             expect(tenantCompany.findUnique).toHaveBeenCalledWith({
                 where: { id: 'company-1' },
-                select: { logoUrl: true },
+                select: { logoUrl: true, logoFileSize: true },
             });
             expect(tenantCompany.update).toHaveBeenCalledWith({
                 where: { id: 'company-1' },
-                data: { logoUrl: 'branding/logo.png' },
+                data: { logoUrl: 'branding/logo.png', logoFileSize: 3n },
                 select: {
                     subdomain: true,
                     logoUrl: true,
@@ -913,7 +941,7 @@ describe('Branding Routes', () => {
 
         it('reads and updates favicon state through the authenticated tenant company delegate', async () => {
             const tenantCompany = {
-                findUnique: vi.fn().mockResolvedValue({ faviconUrl: null }),
+                findUnique: vi.fn().mockResolvedValue({ faviconUrl: null, faviconFileSize: null }),
                 update: vi.fn().mockResolvedValue({
                     subdomain: 'company', logoUrl: null, faviconUrl: 'branding/favicon.ico',
                     loginBgImage: null, appTitle: null, updatedAt: new Date('2026-08-12T10:00:00.000Z'),
@@ -940,11 +968,11 @@ describe('Branding Routes', () => {
             expect(getTenantPrisma).toHaveBeenCalledWith('company-1');
             expect(tenantCompany.findUnique).toHaveBeenCalledWith({
                 where: { id: 'company-1' },
-                select: { faviconUrl: true },
+                select: { faviconUrl: true, faviconFileSize: true },
             });
             expect(tenantCompany.update).toHaveBeenCalledWith({
                 where: { id: 'company-1' },
-                data: { faviconUrl: 'branding/logo.png' },
+                data: { faviconUrl: 'branding/logo.png', faviconFileSize: 3n },
                 select: {
                     subdomain: true,
                     logoUrl: true,
@@ -2152,6 +2180,27 @@ describe('BOM Routes', () => {
 // ═══════════════════════════════════════════════════════════════════════════
 
 describe('Running Hours Routes', () => {
+    describe('POST /:partId/running-hours role floor', () => {
+        it('refuses readings from roles below TECHNICIAN', () => {
+            type Gate = (req: unknown, res: unknown, next: () => void) => void;
+            type Layer = { route?: { path: string; methods: Record<string, boolean>; stack: Array<{ handle: Gate }> } };
+            const layer = (runningHoursRouter as unknown as { stack: Layer[] }).stack
+                .find((entry) => entry.route?.path === '/:partId/running-hours' && entry.route.methods.post);
+            const roleGate = layer!.route!.stack[1].handle;
+            const run = (role: string) => {
+                const res = { status: vi.fn(), json: vi.fn() };
+                res.status.mockReturnValue(res);
+                res.json.mockReturnValue(res);
+                const next = vi.fn();
+                roleGate({ user: { role } }, res, next);
+                return { res, next };
+            };
+            expect(run('VIEWER').res.status).toHaveBeenCalledWith(403);
+            expect(run('REQUESTER').next).not.toHaveBeenCalled();
+            expect(run('TECHNICIAN').next).toHaveBeenCalledOnce();
+        });
+    });
+
     describe('GET /:partId/running-hours', () => {
         const handler = getRouteHandler(runningHoursRouter, 'get', '/:partId/running-hours');
 
@@ -2421,62 +2470,23 @@ describe('Scan Routes', () => {
     describe('GET /:entityType/:entityId', () => {
         const handler = getRouteHandler(scanRouter, 'get', '/:entityType/:entityId');
 
-        it('redirects facility scan to correct frontend URL', async () => {
-            const req = createMockReq({
-                params: { entityType: 'facility', entityId: '11111111-1111-1111-1111-111111111111' },
-                query: {}});
+        it.each([
+            ['facility', '11111111-1111-1111-1111-111111111111'],
+            ['system', '22222222-2222-2222-2222-222222222222'],
+            ['part', '33333333-3333-3333-3333-333333333333'],
+        ])('redirects %s scans to the SPA scan resolver', async (entityType, entityId) => {
+            const req = createMockReq({ params: { entityType, entityId }, query: {} });
             const res = createMockRes();
-            // The redirect in scan.ts uses (statusCode, url) pattern
-            (res as any).redirect = vi.fn((statusOrUrl: any, url?: any) => {
-                if (url) {
-                    (res as any).statusCode = statusOrUrl;
-                    (res as any).redirectUrl = url;
-                } else {
-                    (res as any).statusCode = 302;
-                    (res as any).redirectUrl = statusOrUrl;
-                }
-            });
+            const redirect = vi.fn();
+            Object.assign(res, { redirect });
 
             await handler(req, res);
 
             expect((res as any).redirect).toHaveBeenCalledWith(
                 302,
-                expect.stringContaining('/facilities/11111111-1111-1111-1111-111111111111')
+                expect.stringMatching(new RegExp(`/scan/${entityType}/${entityId}$`))
             );
-            expect((res as any).redirect).toHaveBeenCalledWith(
-                302,
-                expect.stringContaining('scan=facility')
-            );
-        });
-
-        it('redirects system scan to facilities URL', async () => {
-            const req = createMockReq({
-                params: { entityType: 'system', entityId: '22222222-2222-2222-2222-222222222222' },
-                query: {}});
-            const res = createMockRes();
-            (res as any).redirect = vi.fn();
-
-            await handler(req, res);
-
-            expect((res as any).redirect).toHaveBeenCalledWith(
-                302,
-                expect.stringContaining('/facilities/22222222-2222-2222-2222-222222222222')
-            );
-        });
-
-        it('redirects part scan to facilities URL', async () => {
-            const req = createMockReq({
-                params: { entityType: 'part', entityId: '33333333-3333-3333-3333-333333333333' },
-                query: {}});
-            const res = createMockRes();
-            (res as any).redirect = vi.fn();
-
-            await handler(req, res);
-
-            expect((res as any).redirect).toHaveBeenCalledWith(
-                302,
-                expect.stringContaining('/facilities/33333333-3333-3333-3333-333333333333')
-            );
+            expect(redirect.mock.calls[0][1]).not.toContain('/facilities/');
         });
 
         it('returns 400 for invalid entity type', async () => {
@@ -2484,13 +2494,15 @@ describe('Scan Routes', () => {
                 params: { entityType: 'invalid', entityId: 'abc' },
                 query: {}});
             const res = createMockRes();
-            (res as any).send = vi.fn().mockReturnValue(res);
+            const send = vi.fn().mockReturnValue(res);
+            Object.assign(res, { send });
             (res as any).redirect = vi.fn();
 
             await handler(req, res);
 
             expect(res.statusCode).toBe(400);
-            expect((res as any).send).toHaveBeenCalledWith('Invalid QR code');
+            expect(res.body).toEqual({ success: false, error: { code: 'INVALID_QR_CODE', message: 'Invalid QR code' } });
+            expect(send).not.toHaveBeenCalled();
         });
     });
 });

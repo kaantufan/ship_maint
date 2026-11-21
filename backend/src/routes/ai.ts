@@ -1,10 +1,11 @@
 import { Router, Request, Response } from 'express';
 import { authenticate } from '../middleware';
 import { requireRole } from '../middleware/requireRole';
-import { assertFacilityAccess } from '../middleware/facilityAccess';
+import { assertFacilityAccess, getAssignedFacilityIds } from '../middleware/facilityAccess';
 import { chat, streamChat as streamChatSvc, checkChatHealth } from '../services/ai/chatService';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import rateLimit from 'express-rate-limit';
+import { createRateLimitStore } from '../middleware/redisRateLimitStore';
 import logger from '../config/logger';
 import { ForbiddenError } from '../utils/errors';
 import { assertAiQuotaAvailable, type AiQuotaReservation } from '../services/ai/quotaService';
@@ -44,6 +45,7 @@ const aiStatusRateLimit = rateLimit({
   windowMs: 60 * 1000,
   max: 12,
   keyGenerator: aiUserRateLimitKey,
+  store: createRateLimitStore('ai-status'),
   message: { error: { code: 'AI_STATUS_LIMIT', message: 'Too many AI status checks. Please try again shortly.' } },
   standardHeaders: true,
   legacyHeaders: false,
@@ -56,6 +58,10 @@ const VALID_CHATBOT_TYPES = ['HELP', 'MANUAL', 'MAINTENANCE'] as const;
 function isSystemKbLanguage(value: unknown): value is SystemKbLanguage {
   return typeof value === 'string'
     && SYSTEM_KB_LANGUAGES.includes(value as SystemKbLanguage);
+}
+
+function isTenantAdmin(role: string): boolean {
+  return role === 'ADMIN' || role === 'SUPER_ADMIN';
 }
 
 router.post('/chat', authenticate, requireAIRuntimeEnabled, requireRole('VIEWER'), aiRateLimitBurst, aiRateLimitDaily, async (req: Request, res: Response) => {
@@ -437,9 +443,18 @@ router.post('/embed-document', authenticate, requireAIRuntimeEnabled, requireRol
 
 router.get('/conversations', authenticate, async (req: Request, res: Response) => {
   try {
-    const tenantDb = getTenantPrisma(req.user!.companyId);
+    const user = req.user!;
+    const tenantDb = getTenantPrisma(user.companyId);
+    const facilityScope = isTenantAdmin(user.role)
+      ? {}
+      : {
+          OR: [
+            { facilityId: null },
+            { facilityId: { in: await getAssignedFacilityIds(user) } },
+          ],
+        };
     const conversations = await tenantDb.ragConversation.findMany({
-      where: { userId: req.user!.id },
+      where: { userId: user.id, ...facilityScope },
       orderBy: { updatedAt: 'desc' },
       take: 20});
 
@@ -456,11 +471,19 @@ router.get('/conversations', authenticate, async (req: Request, res: Response) =
 
 router.get('/conversations/:id', authenticate, async (req: Request, res: Response) => {
   try {
-    const tenantDb = getTenantPrisma(req.user!.companyId);
+    const user = req.user!;
+    const tenantDb = getTenantPrisma(user.companyId);
     const conversation = await tenantDb.ragConversation.findFirst({
-      where: { id: req.params.id, userId: req.user!.id }});
+      where: { id: req.params.id, userId: user.id }});
 
-    if (!conversation) {
+    if (
+      !conversation
+      || (
+        conversation.facilityId
+        && !isTenantAdmin(user.role)
+        && !(await assertFacilityAccess(user, conversation.facilityId))
+      )
+    ) {
       return res.status(404).json({
         error: { code: 'NOT_FOUND', message: 'Conversation not found' }});
     }
@@ -477,10 +500,18 @@ router.get('/conversations/:id', authenticate, async (req: Request, res: Respons
 // --- DELETE /conversations/:id ---
 router.delete('/conversations/:id', authenticate, async (req: Request, res: Response) => {
   try {
-    const db = getTenantPrisma(req.user!.companyId);
+    const user = req.user!;
+    const db = getTenantPrisma(user.companyId);
     const conversation = await db.ragConversation.findFirst({
-      where: { id: req.params.id, userId: req.user!.id }});
-    if (!conversation) {
+      where: { id: req.params.id, userId: user.id }});
+    if (
+      !conversation
+      || (
+        conversation.facilityId
+        && !isTenantAdmin(user.role)
+        && !(await assertFacilityAccess(user, conversation.facilityId))
+      )
+    ) {
       return res.status(404).json({
         error: { code: 'NOT_FOUND', message: 'Conversation not found' }});
     }

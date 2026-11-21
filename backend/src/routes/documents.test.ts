@@ -1,5 +1,6 @@
 import { UserRole } from '@prisma/client';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { Readable } from 'node:stream';
 import { createMockReq, createMockRes, createMockUser } from '../__tests__/helpers';
 
 const deviceAuthMocks = vi.hoisted(() => ({
@@ -20,6 +21,7 @@ const storageDeletionMocks = vi.hoisted(() => ({
         id: 'reservation-1',
         generation: 0,
         objectKey: 'tenant/documents/abc-123.pdf',
+        byteSize: 1024n,
     }]),
     retire: vi.fn().mockResolvedValue(undefined),
     writeReserved: vi.fn().mockResolvedValue(undefined),
@@ -32,6 +34,9 @@ const routeSecurityMocks = vi.hoisted(() => ({
 const malwareScanMocks = vi.hoisted(() => ({
     queue: vi.fn().mockResolvedValue({ kind: 'queued', state: { malwareScanStatus: 'PENDING' } }),
     readTrusted: vi.fn(),
+}));
+const quotaMocks = vi.hoisted(() => ({
+    lockBoundary: vi.fn().mockResolvedValue(undefined),
 }));
 
 // ─── Module mocks (must be before imports of modules under test) ────────────
@@ -128,6 +133,9 @@ vi.mock('../services/storageDeletionOutboxService', () => ({
     retireStorageUploadReservation: storageDeletionMocks.retire,
     writeReservedStorageUpload: storageDeletionMocks.writeReserved,
 }));
+vi.mock('../services/tenantQuotaService', () => ({
+    lockTenantQuotaBoundary: quotaMocks.lockBoundary,
+}));
 vi.mock('../services/documentMalwareScanService', () => ({
     initialDocumentMalwareScanData: (_bytes: Buffer, scanFacilityId: string | null) => ({
         contentSha256: 'a'.repeat(64), scanFacilityId, malwareScanStatus: 'NOT_SCANNED',
@@ -173,6 +181,9 @@ vi.mock('multer', () => {
         }});
     multerMock.memoryStorage = vi.fn().mockReturnValue({});
     multerMock.diskStorage = vi.fn().mockReturnValue({});
+    multerMock.MulterError = class MulterError extends Error {
+        constructor(readonly code: string) { super(code); }
+    };
     return { default: multerMock };
 });
 
@@ -325,6 +336,24 @@ describe('Documents Routes', () => {
         })).toBe('actor-1');
     });
 
+    it.each([
+        ['/upload/:maintenanceRecordId'],
+        ['/upload/wo/:workOrderId'],
+    ])('maps multipart failures on POST %s to 4xx instead of 500', async (path) => {
+        const multer = (await import('multer')).default;
+        const stack = getRouteStack(documentsRouter, 'post', path);
+        const errorMiddleware = stack[stack.findIndex((middleware: { multipartUpload?: unknown }) => middleware.multipartUpload) + 1];
+        const run = (error: unknown) => {
+            const res = createMockRes();
+            errorMiddleware(error, {}, res, vi.fn());
+            return { status: res.statusCode, code: res.body?.error?.code };
+        };
+
+        expect(errorMiddleware.length).toBe(4);
+        expect(run(new multer.MulterError('LIMIT_FILE_SIZE'))).toEqual({ status: 413, code: 'DOCUMENT_FILE_TOO_LARGE' });
+        expect(run(new multer.MulterError('LIMIT_UNEXPECTED_FILE'))).toEqual({ status: 400, code: 'DOCUMENT_UPLOAD_INVALID' });
+    });
+
     it('applies the TECHNICIAN role floor to document deletion', () => {
         const stack = getRouteStack(documentsRouter, 'delete', '/:id');
         expect(stack.some((middleware: any) => middleware.minimumRole === 'TECHNICIAN')).toBe(true);
@@ -429,6 +458,11 @@ describe('Documents Routes', () => {
             expect(res.body.data).not.toHaveProperty('malwareScanAttemptToken');
             expect(res.body.data.malwareScanStatus).toBe('PENDING');
             expect(mockDb.document.create).toHaveBeenCalled();
+            expect(storageDeletionMocks.reserveBatch).toHaveBeenCalledWith(
+                mockDb,
+                'company-1',
+                [{ category: 'documents', filename: 'report.pdf', byteSize: 1024 }],
+            );
             expect(mockDb.document.create).toHaveBeenCalledWith(expect.objectContaining({
                 data: expect.objectContaining({
                     contentSha256: 'a'.repeat(64),
@@ -439,6 +473,45 @@ describe('Documents Routes', () => {
             expect(malwareScanMocks.queue).toHaveBeenCalledWith({
                 db: mockDb, companyId: 'company-1', documentId: 'doc-1',
             });
+        });
+
+        it('keeps cleanup armed and rejects a document that exceeds subscription storage', async () => {
+            mockDb.maintenanceRecord.findFirst.mockResolvedValue({
+                id: 'mr-1',
+                companyId: 'company-1',
+                status: 'PENDING',
+                performedById: 'user-1',
+                part: { system: { facilityId: 'facility-1' } },
+            });
+            storageDeletionMocks.reserveBatch.mockRejectedValueOnce(Object.assign(
+                new Error('The subscription storage allowance would be exceeded.'),
+                { code: 'SUBSCRIPTION_STORAGE_LIMIT_REACHED' },
+            ));
+            const req = createMockReq({
+                user: createMockUser(),
+            });
+            req.params = { maintenanceRecordId: 'mr-1' };
+            const buffer = Buffer.from('%PDF-1.4');
+            req.file = {
+                fieldname: 'file',
+                originalname: 'report.pdf',
+                mimetype: 'application/pdf',
+                size: 1024,
+                encoding: '7bit',
+                destination: '',
+                filename: 'report.pdf',
+                path: '',
+                stream: Readable.from(buffer),
+                buffer,
+            };
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(413);
+            expect(res.body.error.code).toBe('SUBSCRIPTION_STORAGE_LIMIT_REACHED');
+            expect(mockDb.document.create).not.toHaveBeenCalled();
+            expect(storageDeletionMocks.retire).not.toHaveBeenCalled();
         });
 
         it('accepts an Office Open XML declaration only with ZIP magic bytes', async () => {
@@ -1123,6 +1196,7 @@ describe('Documents Routes', () => {
                 mockDb,
                 'company-1',
                 'tenant/documents/abc.pdf',
+                { byteSize: null },
             );
             expect(storageDeletionMocks.process).toHaveBeenCalledWith(
                 mockDb,
@@ -1385,6 +1459,7 @@ describe('Documents Routes', () => {
                 mockDb,
                 'company-1',
                 'tenant/documents/abc.pdf',
+                { byteSize: null },
             );
             expect(storageDeletionMocks.process).toHaveBeenCalledWith(
                 mockDb,

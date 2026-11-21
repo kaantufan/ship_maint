@@ -5,6 +5,8 @@ import { getTenantPrisma } from '../config/tenantPrisma';
 import { successResponse, errorResponse, ErrorCode } from '../utils/errors';
 import logger from '../config/logger';
 import * as timeEntryService from '../services/timeEntryService';
+import { isRoleAtLeast } from '../config/rbac';
+import { UserRole } from '@prisma/client';
 
 const router = Router();
 
@@ -41,7 +43,7 @@ router.post(
                 companyId});
 
             return successResponse(res, {
-                timeEntry,
+                timeEntry: timeEntryService.redactTimeEntryRates(timeEntry, req.user!.role),
                 message: 'Timer started successfully'});
         } catch (error) {
             logger.error('Failed to start timer', { error, workOrderId: req.params.id });
@@ -105,7 +107,7 @@ router.post(
                 companyId}, req.user!);
 
             return successResponse(res, {
-                timeEntry,
+                timeEntry: timeEntryService.redactTimeEntryRates(timeEntry, req.user!.role),
                 message: 'Timer stopped successfully'});
         } catch (error) {
             logger.error('Failed to stop timer', { error, workOrderId: req.params.id });
@@ -161,9 +163,10 @@ router.get(
                 req.user!,
             );
 
+            const canSeeRates = isRoleAtLeast(req.user!.role, UserRole.MANAGER);
             return successResponse(res, {
-                timeEntries,
-                summary: costSummary});
+                timeEntries: timeEntries.map((entry) => timeEntryService.redactTimeEntryRates(entry, req.user!.role)),
+                summary: canSeeRates ? costSummary : { ...costSummary, totalCost: undefined }});
         } catch (error) {
             logger.error('Failed to get time entries', { error, workOrderId: req.params.id });
             if (error instanceof timeEntryService.TimeEntryAccessError) {
@@ -202,7 +205,7 @@ router.get(
 
             return successResponse(res, {
                 hasActiveTimer: true,
-                timeEntry: activeTimer,
+                timeEntry: timeEntryService.redactTimeEntryRates(activeTimer, req.user!.role),
                 elapsedMinutes,
                 elapsedFormatted: `${Math.floor(elapsedMinutes / 60)}h ${elapsedMinutes % 60}m`});
         } catch (error) {
@@ -281,7 +284,7 @@ router.put(
             );
 
             return successResponse(res, {
-                timeEntry: updatedEntry,
+                timeEntry: timeEntryService.redactTimeEntryRates(updatedEntry, req.user!.role),
                 message: 'Time entry updated successfully'});
         } catch (error) {
             logger.error('Failed to update time entry', { error, timeEntryId: req.params.id });
@@ -554,10 +557,10 @@ router.get(
                 summary: {
                     totalMinutes,
                     totalHours: parseFloat((totalMinutes / 60).toFixed(2)),
-                    totalCost: parseFloat(totalCost.toFixed(2)),
+                    ...(isRoleAtLeast(req.user!.role, UserRole.MANAGER) && { totalCost: parseFloat(totalCost.toFixed(2)) }),
                     entryCount: entries.length,
                     workOrderCount: workOrderIds.size},
-                entries});
+                entries: entries.map((entry) => timeEntryService.redactTimeEntryRates(entry, req.user!.role))});
         } catch (error) {
             logger.error('Failed to get user time summary', { error });
             return errorResponse(res, 500, 'Failed to get time summary', ErrorCode.INTERNAL_ERROR);

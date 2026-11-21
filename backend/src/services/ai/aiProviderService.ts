@@ -15,6 +15,90 @@ import type { Embeddings } from '@langchain/core/embeddings';
 import { getAIConfig, AIProvider, ChatbotType, CHATBOT_SYSTEM_PROMPTS } from '../../config/aiConfig';
 import { ErrorCode } from '../../utils/errors';
 import logger from '../../config/logger';
+import { AI_PROMPT_MAX_INPUT_TOKENS } from './promptBudget';
+
+export const AI_PROVIDER_RUNTIME_LIMITS = Object.freeze({
+    requestTimeoutMs: 30_000,
+    maxAttempts: 3,
+    maxInputTokens: AI_PROMPT_MAX_INPUT_TOKENS,
+    maxOutputTokens: 1_000,
+    streamChunkTimeoutMs: 30_000,
+    streamTotalTimeoutMs: 90_000,
+});
+
+const RETRYABLE_HTTP_STATUS = new Set([408, 409, 425, 429]);
+
+function providerErrorRecord(error: unknown): Record<string, unknown> {
+    return typeof error === 'object' && error !== null
+        ? error as Record<string, unknown>
+        : {};
+}
+
+function providerHttpStatus(error: unknown): number | null {
+    const record = providerErrorRecord(error);
+    const response = providerErrorRecord(record.response);
+    const cause = providerErrorRecord(record.cause);
+    const causeResponse = providerErrorRecord(cause.response);
+    for (const candidate of [
+        record.status,
+        record.statusCode,
+        response.status,
+        cause.status,
+        cause.statusCode,
+        causeResponse.status,
+    ]) {
+        const numeric = typeof candidate === 'string' ? Number(candidate) : candidate;
+        if (typeof numeric === 'number' && Number.isInteger(numeric)) return numeric;
+    }
+    return null;
+}
+
+/**
+ * Retry only transient provider failures. Permanent 4xx responses fail on the
+ * first attempt; 408/409/425/429 and 5xx/network failures use LangChain's
+ * bounded exponential backoff.
+ */
+export function isRetryableProviderError(error: unknown): boolean {
+    const record = providerErrorRecord(error);
+    const cause = providerErrorRecord(record.cause);
+    const name = String(record.name ?? cause.name ?? '');
+    const message = String(record.message ?? cause.message ?? '');
+    if (
+        name === 'AbortError'
+        || message.startsWith('AbortError')
+        || message.startsWith('Cancel')
+    ) {
+        return false;
+    }
+
+    const status = providerHttpStatus(error);
+    if (status === null) return true;
+    if (status >= 500) return true;
+    if (status >= 400 && status < 500) return RETRYABLE_HTTP_STATUS.has(status);
+    return false;
+}
+
+function assertRetryableProviderError(error: unknown): void {
+    if (!isRetryableProviderError(error)) throw error;
+}
+
+function boundedProviderFetch(
+    input: string | URL | Request,
+    init: RequestInit = {},
+): Promise<Response> {
+    const timeoutSignal = AbortSignal.timeout(
+        AI_PROVIDER_RUNTIME_LIMITS.requestTimeoutMs,
+    );
+    const signal = init.signal
+        ? AbortSignal.any([init.signal, timeoutSignal])
+        : timeoutSignal;
+    return fetch(input, { ...init, signal });
+}
+
+const PROVIDER_RETRY_OPTIONS = Object.freeze({
+    maxRetries: AI_PROVIDER_RUNTIME_LIMITS.maxAttempts - 1,
+    onFailedAttempt: assertRetryableProviderError,
+});
 
 /** Custom error class for AI provider failures */
 export class AIProviderError extends Error {
@@ -128,10 +212,31 @@ function reserveDailyTokenBudget(
 ): DailyTokenReservation | null {
     resetRateLimitsIfNeeded();
     if (tokenEstimate <= 0) return null;
+    if (!Number.isFinite(tokenEstimate) || tokenEstimate > Number.MAX_SAFE_INTEGER) {
+        throw new AIProviderError(
+            'AI provider token estimate is invalid',
+            config.provider,
+            ErrorCode.RATE_LIMITED,
+        );
+    }
+    const perAttemptTokens = Math.ceil(tokenEstimate);
+    if (perAttemptTokens > Math.floor(
+        Number.MAX_SAFE_INTEGER / AI_PROVIDER_RUNTIME_LIMITS.maxAttempts,
+    )) {
+        throw new AIProviderError(
+            'AI provider retry token reservation is unsafe',
+            config.provider,
+            ErrorCode.RATE_LIMITED,
+        );
+    }
+    // The SDK can make three total attempts. Reserve and commit the complete
+    // worst-case exposure so retries can never bypass the prepaid daily cap.
+    const retryAdjustedTokens = perAttemptTokens
+        * AI_PROVIDER_RUNTIME_LIMITS.maxAttempts;
 
     const projectedUsage = rateLimitState.tokensToday +
         rateLimitState.reservedTokensToday +
-        tokenEstimate;
+        retryAdjustedTokens;
     if (projectedUsage > config.rateLimit.tokenBudgetPerDay) {
         throw new AIProviderError(
             'Daily token budget exceeded',
@@ -140,10 +245,10 @@ function reserveDailyTokenBudget(
         );
     }
 
-    rateLimitState.reservedTokensToday += tokenEstimate;
+    rateLimitState.reservedTokensToday += retryAdjustedTokens;
     return {
         windowId: rateLimitState.dayWindowId,
-        tokens: tokenEstimate,
+        tokens: retryAdjustedTokens,
         state: 'reserved',
     };
 }
@@ -348,7 +453,7 @@ async function acquireRateLimitLease(
     signal?: AbortSignal
 ): Promise<RateLimitLease> {
     const config = getAIConfig();
-    const tokenEstimate = estimatedTokens && estimatedTokens > 0 ? estimatedTokens : 0;
+    const tokenEstimate = estimatedTokens ?? 0;
     const tokenReservation = reserveDailyTokenBudget(tokenEstimate, config);
     let slotAcquired = false;
 
@@ -383,15 +488,21 @@ async function acquireRateLimitLease(
 /**
  * Execute a function with rate limiting.
  */
-export async function withRateLimit<T>(fn: () => Promise<T>, estimatedTokens?: number): Promise<T> {
-    const lease = await acquireRateLimitLease(estimatedTokens);
+export async function withRateLimit<T>(
+    fn: () => Promise<T>,
+    estimatedTokens?: number,
+    options: { signal?: AbortSignal } = {},
+): Promise<T> {
+    // The signal only bounds queue admission; fn must honour it once dispatched.
+    const lease = await acquireRateLimitLease(estimatedTokens, options.signal);
 
     try {
-        const result = await fn();
-        lease.commit();
-        return result;
+        // Invocation is the last boundary we can prove before an SDK may send
+        // a billable request. A rejection carries no per-attempt receipt, so
+        // keep the complete retry reservation instead of assuming zero usage.
+        return await fn();
     } finally {
-        lease.release();
+        lease.commit();
     }
 }
 
@@ -556,34 +667,63 @@ function closeLateProviderIterable<T>(
  * network iteration begins, so this wrapper owns the complete iteration.
  */
 export async function* withRateLimitAsyncIterable<T>(
-    createIterable: () => AsyncIterable<T> | Promise<AsyncIterable<T>>,
+    createIterable: (signal: AbortSignal) => AsyncIterable<T> | Promise<AsyncIterable<T>>,
     estimatedTokens?: number,
     options: { signal?: AbortSignal } = {},
 ): AsyncGenerator<T> {
-    const signal = options.signal;
-    const lease = await acquireRateLimitLease(estimatedTokens, signal);
+    const callerSignal = options.signal;
+    const lease = await acquireRateLimitLease(estimatedTokens, callerSignal);
     const provider = getAIConfig().provider;
+    const providerController = new AbortController();
+    const providerSignal = providerController.signal;
+    const abortProvider = () => {
+        if (!providerSignal.aborted) providerController.abort();
+    };
+    const totalTimer = setTimeout(
+        abortProvider,
+        AI_PROVIDER_RUNTIME_LIMITS.streamTotalTimeoutMs,
+    );
+    totalTimer.unref();
+    callerSignal?.addEventListener('abort', abortProvider, { once: true });
+    if (callerSignal?.aborted) abortProvider();
     let completed = false;
+    let providerExposureStarted = false;
     let iterator: AsyncIterator<T> | undefined;
 
     try {
-        if (signal?.aborted) {
+        if (providerSignal.aborted) {
             throw createAdmissionAbortError(provider);
         }
-        const iterable = signal
-            ? await raceProviderSetupWithAbort(
-                createIterable,
-                signal,
-                provider,
-                lateIterable => closeLateProviderIterable(lateIterable, signal),
-            )
-            : await createIterable();
+        const iterable = await raceProviderSetupWithAbort(
+            () => {
+                // Once the provider factory is entered, an SDK may have sent
+                // bytes even if setup/iteration later aborts without a usage
+                // receipt. Conservatively commit the prepaid retry exposure.
+                providerExposureStarted = true;
+                return createIterable(providerSignal);
+            },
+            providerSignal,
+            provider,
+            lateIterable => closeLateProviderIterable(lateIterable, providerSignal),
+        );
         iterator = iterable[Symbol.asyncIterator]();
 
         while (true) {
-            const result = signal
-                ? await nextIteratorWithAbort(iterator, signal, provider)
-                : await iterator.next();
+            const chunkTimer = setTimeout(
+                abortProvider,
+                AI_PROVIDER_RUNTIME_LIMITS.streamChunkTimeoutMs,
+            );
+            chunkTimer.unref();
+            let result: IteratorResult<T>;
+            try {
+                result = await nextIteratorWithAbort(
+                    iterator,
+                    providerSignal,
+                    provider,
+                );
+            } finally {
+                clearTimeout(chunkTimer);
+            }
 
             if (result.done) break;
             yield result.value;
@@ -592,11 +732,18 @@ export async function* withRateLimitAsyncIterable<T>(
     } finally {
         try {
             if (!completed && iterator) {
-                await closeProviderIterator(iterator, signal);
+                abortProvider();
+                await closeProviderIterator(iterator, providerSignal);
             }
         } finally {
-            if (completed) lease.commit();
-            else lease.release();
+            clearTimeout(totalTimer);
+            callerSignal?.removeEventListener('abort', abortProvider);
+            try {
+                if (completed || providerExposureStarted) lease.commit();
+                else lease.release();
+            } finally {
+                if (!completed) abortProvider();
+            }
         }
     }
 }
@@ -633,13 +780,30 @@ export function resetRateLimitStateForTesting(): void {
  *
  * @param streaming - Whether to enable streaming responses
  * @param temperature - Sampling temperature (0-2, default 0.3)
+ * @param maxOutputTokens - Output cap; may only tighten the runtime limit
+ * @param maxAttempts - Total SDK attempts; may only tighten the runtime limit
  * @returns Configured chat model instance
  */
 export function createChatModel(
     streaming: boolean = true,
-    temperature: number = 0.3
+    temperature: number = 0.3,
+    maxOutputTokens: number = AI_PROVIDER_RUNTIME_LIMITS.maxOutputTokens,
+    maxAttempts: number = AI_PROVIDER_RUNTIME_LIMITS.maxAttempts,
 ): BaseChatModel {
     const config = getAIConfig();
+    // A caller may only tighten the output cap, never raise it.
+    const outputTokenLimit = Math.min(
+        AI_PROVIDER_RUNTIME_LIMITS.maxOutputTokens,
+        Math.max(1, Math.floor(maxOutputTokens)),
+    );
+    // Likewise attempts can only shrink; 1 means a single dispatch with no SDK retry.
+    const retryOptions = {
+        ...PROVIDER_RETRY_OPTIONS,
+        maxRetries: Math.min(
+            AI_PROVIDER_RUNTIME_LIMITS.maxAttempts,
+            Math.max(1, Math.floor(maxAttempts)),
+        ) - 1,
+    };
 
     try {
         switch (config.provider) {
@@ -649,6 +813,9 @@ export function createChatModel(
                     temperature,
                     streaming,
                     apiKey: config.openai.apiKey,
+                    timeout: AI_PROVIDER_RUNTIME_LIMITS.requestTimeoutMs,
+                    maxTokens: outputTokenLimit,
+                    ...retryOptions,
                     ...(config.openai.baseUrl && {
                         configuration: { baseURL: config.openai.baseUrl },
                     }),
@@ -661,6 +828,11 @@ export function createChatModel(
                     temperature,
                     streaming,
                     apiKey: config.anthropic.apiKey,
+                    maxTokens: outputTokenLimit,
+                    clientOptions: {
+                        timeout: AI_PROVIDER_RUNTIME_LIMITS.requestTimeoutMs,
+                    },
+                    ...retryOptions,
                     ...(config.anthropic.baseUrl && {
                         anthropicApiUrl: config.anthropic.baseUrl,
                     }),
@@ -672,6 +844,9 @@ export function createChatModel(
                     model: config.ollama.chatModel,
                     temperature,
                     baseUrl: config.ollama.baseUrl,
+                    numPredict: outputTokenLimit,
+                    fetch: boundedProviderFetch,
+                    ...retryOptions,
                 }) as unknown as BaseChatModel;
             }
 
@@ -711,6 +886,8 @@ export function createEmbeddingModel(): Embeddings {
                     modelName: config.openai.embeddingModel,
                     apiKey: config.openai.apiKey,
                     dimensions: config.embeddings.dimensions,
+                    timeout: AI_PROVIDER_RUNTIME_LIMITS.requestTimeoutMs,
+                    ...PROVIDER_RETRY_OPTIONS,
                     ...(config.openai.baseUrl && {
                         configuration: { baseURL: config.openai.baseUrl },
                     }),
@@ -726,6 +903,8 @@ export function createEmbeddingModel(): Embeddings {
                         modelName: config.openai.embeddingModel,
                         apiKey: config.openai.apiKey,
                         dimensions: config.embeddings.dimensions,
+                        timeout: AI_PROVIDER_RUNTIME_LIMITS.requestTimeoutMs,
+                        ...PROVIDER_RETRY_OPTIONS,
                         ...(config.openai.baseUrl && {
                             configuration: { baseURL: config.openai.baseUrl },
                         }),
@@ -735,6 +914,8 @@ export function createEmbeddingModel(): Embeddings {
                 return new Ollama({
                     model: config.ollama.embeddingModel,
                     baseUrl: config.ollama.baseUrl,
+                    fetch: boundedProviderFetch,
+                    ...PROVIDER_RETRY_OPTIONS,
                 }) as unknown as Embeddings;
             }
 
@@ -742,6 +923,8 @@ export function createEmbeddingModel(): Embeddings {
                 return new Ollama({
                     model: config.ollama.embeddingModel,
                     baseUrl: config.ollama.baseUrl,
+                    fetch: boundedProviderFetch,
+                    ...PROVIDER_RETRY_OPTIONS,
                 }) as unknown as Embeddings;
             }
 
@@ -858,10 +1041,19 @@ async function probeProviderHealth(
 
     try {
         const embeddingModel = createEmbeddingModel();
-        await withRateLimit(
+        const probeEmbedding = await withRateLimit(
             () => embeddingModel.embedQuery('health check'),
             PROVIDER_HEALTH_TOKEN_ESTIMATE
         );
+        if (
+            !Array.isArray(probeEmbedding)
+            || probeEmbedding.length !== 1536
+            || !probeEmbedding.every(value => (
+                typeof value === 'number' && Number.isFinite(value)
+            ))
+        ) {
+            throw new Error('AI provider health embedding contract failed');
+        }
 
         return {
             healthy: true,

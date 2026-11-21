@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { Prisma, WorkOrderStatus, WorkOrderType, WorkOrderPriority, UserRole } from '@prisma/client';
 import { TenantPrismaClient } from '../config/tenantPrisma';
 import { createNotification } from '../utils/notifications';
+import { notifyMobileRecordChanged } from './mobileDeliveryNotifier';
 import logger from '../config/logger';
 import { resetDocumentMalwareScanData } from './documentMalwareScanService';
 import { DOCUMENT_RAG_ERROR_CODES, DOCUMENT_RAG_STATUS } from './ai/documentRagIndexState';
@@ -111,53 +112,32 @@ async function lockAuthorizedWorkOrderExecution(
     id: string,
     user: WorkOrderExecutionActor,
 ) {
-    await tx.$queryRaw`
-        SELECT pg_advisory_xact_lock(
-            hashtextextended(${user.companyId} || ':work-execution:' || ${id}, 0)
-        )::text AS "lock"
-    `;
-    await tx.$queryRaw`
-        SELECT "id"
-        FROM "work_orders"
-        WHERE "id" = ${id}
-          AND "companyId" = ${user.companyId}
-        FOR UPDATE
-    `;
-    const liveWorkOrder = await tx.workOrder.findFirst({
-        where: { id, companyId: user.companyId, deletedAt: null },
-        include: { part: true, checklist: true },
+    // This first read is an untrusted routing hint only. It lets every work-
+    // execution command acquire authority locks in the same order as mobile
+    // review before either path takes the shared execution advisory or the
+    // work-order row lock. The locked row is revalidated below.
+    const scopeHint = await tx.workOrder.findFirst({
+        where: { id, companyId: user.companyId },
+        select: { id: true, facilityId: true },
     });
-    if (!liveWorkOrder) throw new BusinessRuleError('Work order not found');
+    if (!scopeHint) throw new BusinessRuleError('Work order not found');
 
-    if (liveWorkOrder.facilityId) {
-        await tx.$queryRaw`
-            SELECT "id"
-            FROM "facilities"
-            WHERE "id" = ${liveWorkOrder.facilityId}
-              AND "companyId" = ${user.companyId}
-            FOR UPDATE
-        `;
-        const liveFacility = await tx.facility.findFirst({
-            where: {
-                id: liveWorkOrder.facilityId,
-                isActive: true,
-                deletedAt: null,
-            },
-            select: { id: true },
-        });
-        if (!liveFacility) throw new WorkOrderAuthorizationError();
-    }
-
-    await tx.$queryRaw`
+    const lockedUsers = await tx.$queryRaw<Array<{ id: string }>>`
         SELECT "id"
         FROM "users"
         WHERE "id" = ${user.id}
           AND "companyId" = ${user.companyId}
         FOR UPDATE
     `;
+    if (!Array.isArray(lockedUsers)
+        || lockedUsers.length !== 1
+        || lockedUsers[0]?.id !== user.id) {
+        throw new WorkOrderAuthorizationError();
+    }
     const liveActor = await tx.user.findFirst({
         where: {
             id: user.id,
+            companyId: user.companyId,
             status: 'APPROVED',
             isActive: true,
             deletedAt: null,
@@ -168,25 +148,105 @@ async function lockAuthorizedWorkOrderExecution(
         throw new WorkOrderAuthorizationError();
     }
 
+    if (scopeHint.facilityId) {
+        const lockedFacilities = await tx.$queryRaw<Array<{ id: string }>>`
+            SELECT "id"
+            FROM "facilities"
+            WHERE "id" = ${scopeHint.facilityId}
+              AND "companyId" = ${user.companyId}
+            FOR UPDATE
+        `;
+        if (!Array.isArray(lockedFacilities)
+            || lockedFacilities.length !== 1
+            || lockedFacilities[0]?.id !== scopeHint.facilityId) {
+            throw new WorkOrderAuthorizationError();
+        }
+        const liveFacility = await tx.facility.findFirst({
+            where: {
+                id: scopeHint.facilityId,
+                companyId: user.companyId,
+                isActive: true,
+                deletedAt: null,
+            },
+            select: { id: true },
+        });
+        if (!liveFacility) throw new WorkOrderAuthorizationError();
+    }
+
     if (!isAdminRole(liveActor.role)) {
-        if (!liveWorkOrder.facilityId) throw new WorkOrderAuthorizationError();
-        await tx.$queryRaw`
+        if (!scopeHint.facilityId) throw new WorkOrderAuthorizationError();
+        const lockedAssignments = await tx.$queryRaw<Array<{ id: string }>>`
             SELECT "id"
             FROM "facility_assignments"
             WHERE "companyId" = ${user.companyId}
-              AND "facilityId" = ${liveWorkOrder.facilityId}
+              AND "facilityId" = ${scopeHint.facilityId}
               AND "userId" = ${user.id}
             FOR UPDATE
         `;
+        if (!Array.isArray(lockedAssignments)
+            || lockedAssignments.length !== 1
+            || typeof lockedAssignments[0]?.id !== 'string') {
+            throw new WorkOrderAuthorizationError();
+        }
         const liveAssignment = await tx.facilityAssignment.findFirst({
             where: {
                 companyId: user.companyId,
-                facilityId: liveWorkOrder.facilityId,
+                facilityId: scopeHint.facilityId,
                 userId: user.id,
             },
             select: { id: true },
         });
         if (!liveAssignment) throw new WorkOrderAuthorizationError();
+    }
+
+    await tx.$queryRaw`
+        SELECT pg_advisory_xact_lock(
+            hashtextextended(${user.companyId} || ':work-execution:' || ${id}, 0)
+        )::text AS "lock"
+    `;
+    const lockedRows = await tx.$queryRaw<Array<{
+        id: string;
+        companyId: string;
+        facilityId: string | null;
+        deletedAt: Date | null;
+        version: number;
+        status: WorkOrderStatus;
+        assignedToId: string | null;
+    }>>`
+        SELECT "id", "companyId", "facilityId", "deletedAt", "version", "status", "assignedToId"
+        FROM "work_orders"
+        WHERE "id" = ${id}
+          AND "companyId" = ${user.companyId}
+        FOR UPDATE
+    `;
+    const locked = Array.isArray(lockedRows) && lockedRows.length === 1 ? lockedRows[0] : null;
+    if (!locked || locked.id !== id || locked.companyId !== user.companyId || locked.deletedAt !== null) {
+        throw new BusinessRuleError('Work order not found');
+    }
+    if (locked.facilityId !== scopeHint.facilityId) throw new WorkOrderAuthorizationError();
+    if (!Number.isInteger(locked.version)
+        || !(Object.values(WorkOrderStatus) as unknown[]).includes(locked.status)
+        || (locked.assignedToId !== null && typeof locked.assignedToId !== 'string')) {
+        throw new OptimisticLockError();
+    }
+
+    const liveWorkOrder = await tx.workOrder.findFirst({
+        where: {
+            id,
+            companyId: user.companyId,
+            facilityId: scopeHint.facilityId,
+            deletedAt: null,
+        },
+        include: { part: true, checklist: true },
+    });
+    if (!liveWorkOrder) throw new BusinessRuleError('Work order not found');
+    if (liveWorkOrder.companyId !== locked.companyId
+        || liveWorkOrder.facilityId !== locked.facilityId
+        || liveWorkOrder.deletedAt !== null
+        || liveWorkOrder.version !== locked.version
+        || liveWorkOrder.status !== locked.status
+        || liveWorkOrder.assignedToId !== locked.assignedToId) {
+        throw new OptimisticLockError();
     }
 
     return { liveWorkOrder, liveActor };
@@ -325,6 +385,66 @@ export async function generateWorkOrderNumber(
     return `WO-${year}-${random}`;
 }
 
+/** True for a P2002 on the (workOrderNumber, companyId) unique, i.e. a random-number collision. */
+export function isWorkOrderNumberCollision(error: unknown): boolean {
+    const candidate = error as { code?: unknown; meta?: { target?: unknown } } | null;
+    if (candidate?.code !== 'P2002') return false;
+    const target = candidate.meta?.target;
+    return (Array.isArray(target) ? target.map(String).join(',') : String(target ?? '')).includes('workOrderNumber');
+}
+
+/**
+ * Run `attempt` with a fresh random work-order number, retrying on a number collision
+ * (the "caller catches P2002 and retries" contract documented on generateWorkOrderNumber).
+ * `attempt` must be safe to re-run, i.e. a failed attempt left no committed state.
+ */
+export async function retryOnWorkOrderNumberCollision<T>(
+    attempt: (workOrderNumber: string) => Promise<T>,
+    maxAttempts = 3,
+): Promise<T> {
+    for (let n = 1; ; n++) {
+        try {
+            return await attempt(await generateWorkOrderNumber(null));
+        } catch (error) {
+            if (n >= maxAttempts || !isWorkOrderNumberCollision(error)) throw error;
+        }
+    }
+}
+
+/**
+ * Append a WorkOrderAudit row. Call it with the transaction client of the change it
+ * records, after the change has been claimed, so history cannot diverge from state.
+ */
+async function recordWorkOrderAudit(
+    tx: WorkOrderTransactionClient,
+    entry: {
+        workOrderId: string;
+        companyId: string;
+        action: 'STATUS_CHANGE' | 'ASSIGNMENT';
+        oldValue: string | null;
+        newValue: string | null;
+        actorId: string;
+        actorName?: string | null;
+        metadata?: Prisma.InputJsonValue;
+    },
+): Promise<void> {
+    const actorName = entry.actorName
+        ?? (await tx.user.findFirst({ where: { id: entry.actorId }, select: { name: true } }))?.name
+        ?? null;
+    await tx.workOrderAudit.create({
+        data: {
+            workOrderId: entry.workOrderId,
+            companyId: entry.companyId,
+            action: entry.action,
+            oldValue: entry.oldValue,
+            newValue: entry.newValue,
+            changedById: entry.actorId,
+            changedByNameSnapshot: actorName,
+            ...(entry.metadata ? { metadata: entry.metadata } : {}),
+        },
+    });
+}
+
 /**
  * Create a new work order.
  */
@@ -334,8 +454,6 @@ export async function createWorkOrder(
     user: WorkOrderActor
 ) {
     await validateWorkOrderRelations(db, input, user);
-
-    const workOrderNumber = await generateWorkOrderNumber(db, user.companyId);
 
     // Snapshot lookups (fire before create)
     const [creatorUser, assignedUser, facilityRecord, partRecord] = await Promise.all([
@@ -353,7 +471,7 @@ export async function createWorkOrder(
         createdByNameSnapshot: creatorUser?.name ?? null,
     };
 
-    const workOrder = await db.workOrder.create({
+    const workOrder = await retryOnWorkOrderNumberCollision((workOrderNumber) => db.workOrder.create({
         data: {
             ...(input.id ? { id: input.id } : {}),
             workOrderNumber,
@@ -382,7 +500,7 @@ export async function createWorkOrder(
             ...v72Snapshots
         },
         include: WO_INCLUDE
-    });
+    }));
 
     // Notify assignee (fire-and-forget)
     if (input.assignedToId && input.assignedToId !== user.id) {
@@ -391,7 +509,7 @@ export async function createWorkOrder(
             'WORK_ORDER_ASSIGNED',
             'Work Order Assigned to You',
             `${workOrder.workOrderNumber} - ${input.title}`,
-            { workOrderId: workOrder.id, workOrderNumber: workOrder.workOrderNumber },
+            { ...workOrderNotificationAction(workOrder), workOrderNumber: workOrder.workOrderNumber },
             user.companyId
         );
     }
@@ -500,6 +618,18 @@ export async function updateWorkOrder(
             throw new OptimisticLockError();
         }
 
+        if (updateData.assignedToId !== undefined) {
+            await recordWorkOrderAudit(tx, {
+                workOrderId: id,
+                companyId: user.companyId,
+                action: 'ASSIGNMENT',
+                oldValue: existing.assignedToId,
+                newValue: updateData.assignedToId,
+                actorId: user.id,
+                metadata: { fromName: existing.assignedToNameSnapshot ?? null, toName: updateData.assignedToNameSnapshot ?? null },
+            });
+        }
+
         if (facilityChanged) {
             const linkedDocuments = await tx.document.findMany({
                 where: { workOrderId: id },
@@ -578,13 +708,15 @@ export async function updateWorkOrder(
         return workOrder;
     });
 
+    notifyPreviousAssignee(existing, input.assignedToId, user);
+
     if (assignmentNotification) {
         sendNotificationSafe(
             assignmentNotification.recipientId,
             'WORK_ORDER_ASSIGNED',
             'Work Order Assigned to You',
             assignmentNotification.message,
-            { workOrderId: existing.id, workOrderNumber: existing.workOrderNumber },
+            { ...workOrderNotificationAction(existing), workOrderNumber: existing.workOrderNumber },
             user.companyId
         );
     }
@@ -646,6 +778,15 @@ export async function changeWorkOrderStatus(
             throw new OptimisticLockError();
         }
 
+        await recordWorkOrderAudit(tx, {
+            workOrderId: id,
+            companyId: user.companyId,
+            action: 'STATUS_CHANGE',
+            oldValue: existing.status,
+            newValue: newStatus,
+            actorId: user.id,
+        });
+
         const workOrder = await tx.workOrder.findFirst({
             where: { id },
             include: WO_INCLUDE,
@@ -656,7 +797,14 @@ export async function changeWorkOrderStatus(
         return workOrder;
     });
 
-    // Notify creator when completed by someone else
+    notifyMobileRecordChanged({
+        companyId: user.companyId,
+        facilityId: updated.facilityId,
+        workOrderId: updated.id,
+        userIds: [updated.assignedToId, updated.createdById],
+        actorId: user.id,
+    });
+
     return updated;
 }
 
@@ -759,6 +907,17 @@ export async function completeWorkOrder(
             throw new OptimisticLockError();
         }
 
+        await recordWorkOrderAudit(tx, {
+            workOrderId: id,
+            companyId: user.companyId,
+            action: 'STATUS_CHANGE',
+            oldValue: 'IN_PROGRESS',
+            newValue: 'COMPLETED',
+            actorId: user.id,
+            actorName: liveActor.name,
+            metadata: { maintenanceRecordId },
+        });
+
         const updated = await tx.workOrder.findFirst({
             where: { id },
             include: WO_INCLUDE
@@ -777,10 +936,19 @@ export async function completeWorkOrder(
             'WORK_ORDER_COMPLETED',
             'Work Order Completed',
             `${existing.workOrderNumber} - ${existing.title}`,
-            { workOrderId: existing.id },
+            { ...workOrderNotificationAction(existing) },
             user.companyId
         );
     }
+
+    // The creator is covered above; the assignee also needs their inbox refreshed.
+    notifyMobileRecordChanged({
+        companyId: user.companyId,
+        facilityId: existing.facilityId,
+        workOrderId: existing.id,
+        userIds: [existing.assignedToId],
+        actorId: user.id,
+    });
 
     return result;
 }
@@ -923,6 +1091,26 @@ export async function assignWorkOrder(
             throw new OptimisticLockError();
         }
 
+        await recordWorkOrderAudit(tx, {
+            workOrderId: id,
+            companyId: user.companyId,
+            action: 'ASSIGNMENT',
+            oldValue: existing.assignedToId,
+            newValue: assignedToId || null,
+            actorId: user.id,
+            metadata: { fromName: existing.assignedToNameSnapshot ?? null, toName: assignedToNameSnapshot },
+        });
+        if (assignedToId && existing.status === 'DRAFT') {
+            await recordWorkOrderAudit(tx, {
+                workOrderId: id,
+                companyId: user.companyId,
+                action: 'STATUS_CHANGE',
+                oldValue: 'DRAFT',
+                newValue: 'OPEN',
+                actorId: user.id,
+            });
+        }
+
         const workOrder = await tx.workOrder.findFirst({
             where: { id },
             include: WO_INCLUDE
@@ -933,13 +1121,15 @@ export async function assignWorkOrder(
         return workOrder;
     });
 
+    notifyPreviousAssignee(existing, assignedToId, user);
+
     if (assignedToId && assignedToId !== user.id) {
         sendNotificationSafe(
             assignedToId,
             'WORK_ORDER_ASSIGNED',
             'Work Order Assigned to You',
             `${existing.workOrderNumber} - ${existing.title}`,
-            { workOrderId: existing.id, workOrderNumber: existing.workOrderNumber },
+            { ...workOrderNotificationAction(existing), workOrderNumber: existing.workOrderNumber },
             user.companyId
         );
     }
@@ -960,7 +1150,8 @@ export async function getWorkOrderStats(db: TenantPrismaClient, facilityId?: str
         : {};
     const [draft, open, inProgress, completed, overdue] = await Promise.all([
         db.workOrder.count({ where: { status: 'DRAFT', deletedAt: null, ...facilityScope } }),
-        db.workOrder.count({ where: { status: 'OPEN', deletedAt: null, ...facilityScope } }),
+        // ON_HOLD is still open work; it is paused, so it never counts as overdue below.
+        db.workOrder.count({ where: { status: { in: ['OPEN', 'ON_HOLD'] }, deletedAt: null, ...facilityScope } }),
         db.workOrder.count({ where: { status: 'IN_PROGRESS', deletedAt: null, ...facilityScope } }),
         db.workOrder.count({
             where: {
@@ -1200,6 +1391,33 @@ export async function getTechnicianSuggestions(
 
 // ─── Helpers ───────────────────────────────────────────────────────────
 
+/** Deep link the notification bell opens; facilityId lets the authorizer detect scope changes. */
+function workOrderNotificationAction(workOrder: { id: string; facilityId: string | null }) {
+    return {
+        workOrderId: workOrder.id,
+        actionUrl: `/work-orders/${workOrder.id}`,
+        ...(workOrder.facilityId ? { facilityId: workOrder.facilityId } : {}),
+    };
+}
+
+/**
+ * The previous assignee can no longer see the work order, so a hint would be denied on tap.
+ * Send a hint-less refresh instead so their inbox drops it. Post-commit, best effort.
+ */
+function notifyPreviousAssignee(
+    existing: { facilityId: string | null; assignedToId: string | null },
+    newAssigneeId: string | null | undefined,
+    user: { id: string; companyId: string }
+): void {
+    if (newAssigneeId === undefined || !existing.assignedToId || existing.assignedToId === newAssigneeId) return;
+    notifyMobileRecordChanged({
+        companyId: user.companyId,
+        facilityId: existing.facilityId,
+        userIds: [existing.assignedToId],
+        actorId: user.id,
+    });
+}
+
 /** Fire-and-forget notification — never throws */
 function sendNotificationSafe(
     userId: string,
@@ -1211,4 +1429,11 @@ function sendNotificationSafe(
 ): void {
     createNotification(userId, type as any, title, message, metadata, companyId)
         .catch(e => logger.error('Failed to send notification', { error: e, type, userId }));
+    // Every caller passes workOrderNotificationAction(), so the mobile event can be derived here.
+    notifyMobileRecordChanged({
+        companyId,
+        facilityId: typeof metadata.facilityId === 'string' ? metadata.facilityId : null,
+        workOrderId: typeof metadata.workOrderId === 'string' ? metadata.workOrderId : undefined,
+        userIds: [userId],
+    });
 }

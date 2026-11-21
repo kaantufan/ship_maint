@@ -168,3 +168,34 @@ Owner'lar ayrışırsa çoğunluk uydurulmaz. Karar kaydı şu seçeneklerden bi
 - `REJECT`.
 
 Aynı varsayım üzerinde en fazla iki review cycle yürütülür. İkinci turdan sonra aynı blocker sürüyorsa yeni kanıt veya açık insan kararı olmadan üçüncü tur başlatılmaz.
+
+## 11. 2026-08-23 bounded evaluation ve fiyat testi kararı
+
+**Kayıt durumu:** `OWNER_1_IMPLEMENTATION_APPROVED / OWNER_2_FINANCE_RATIFICATION_PENDING`
+**Ödeme durumu:** `FINANCE_INPUT_INCOMPLETE / PAID_CHECKOUT_DISABLED`
+
+Kaan Tufan'ın 2026-08-23 tarihli açık uygulama talimatıyla aşağıdaki geri alınabilir
+ürün ve pazar testi yetkilendirildi:
+
+- kalıcı ücretsiz plan yerine kart istemeyen, otomatik yenilenmeyen 30 günlük değerlendirme;
+- değerlendirmede 1 aktif vessel/facility, 2 operasyonel kullanıcı, 250 MiB korunan
+  depolama ve rolling ayda 25 AI yardımı üst sınırı;
+- aktif vessel metrikli Core ve Complete fiyat hipotezlerinin contact-only olarak
+  yayımlanması;
+- Core için yıllık taahhütte aylık EUR 149 veya aylık EUR 179;
+- Complete için yıllık taahhütte aylık EUR 249 veya aylık EUR 299;
+- Fleet için fiyat ve limitlerin yazılı kapsamla belirlenmesi;
+- ilk 25 nitelikli değerlendirme kaydı veya 2026-10-31 tarihinde, hangisi önceyse,
+  kullanım, maliyet ve dönüşüm incelemesi.
+
+Bu kayıt 2/2 gerçek owner `HUMAN_RATIFIED` sonucu değildir. Yayımlanan ücretler
+bağlayıcı paid checkout teklifi veya WTP kanıtı sayılmaz; yalnız açıkça etiketlenmiş
+ve ödeme bağlantısı üretmeyen fiyat testidir. İkinci gerçek owner'ın finans
+ratifikasyonu, mali müşavir onaylı Türkiye vergi/belge rotası, gerçek giderler ve
+Paddle sandbox kanıtı tamamlanmadan paid checkout, otomatik ücretli dönüşüm veya
+ücretli abonelik aktivasyonu açılamaz.
+
+Bu karar §7'deki free/lifetime, sınırsız support/AI ve süresiz pilot yasağını
+değiştirmez. Machine-readable teklif sözleşmesi `shared/commercial/catalog.ts`,
+finans ve kanıt defteri ise
+`docs/business/2026-08-23-maritime-pricing-paddle-tax-model.md` dosyasıdır.

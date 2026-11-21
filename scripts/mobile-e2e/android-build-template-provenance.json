@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
   "expo": {
-    "version": "57.0.11",
-    "resolved": "https://registry.npmjs.org/expo/-/expo-57.0.11.tgz",
-    "integrity": "sha512-R97257N39Dw0kQFuI4/RvYx95GQ+dmePdo8hxcMOjDxAT4VcCckjILJeAWCE19Jxjb92hZ5NDXAfDPkkV1RB9w==",
+    "version": "57.0.31",
+    "resolved": "https://registry.npmjs.org/expo/-/expo-57.0.31.tgz",
+    "integrity": "sha512-+9AJvHZMLIY/Tv6r5Tpu84vWfI75FBTnineYqjjlHAU138IPg2gYQKn9FQFetCB9YScwyc7STk7WGHSCHAdTiQ==",
     "templateTarball": {
       "relativePath": "mobile/node_modules/expo/template.tgz",
-      "sha256": "44e48dafabc8a4c251197530b8f9043f5dbe1b97e4e49c6f5d110c1fc84a9289",
+      "sha256": "1b1767b3462ac49eed1f3cfc91642220815b47ac637693cf58d3d0a711a055df",
       "entry": "package/android/app/build.gradle",
       "entryBytes": 8188,
       "entrySha256": "c5056fedcc8225aae86d3432ca48aa1711130987bac10427e68f4e0d6938bd40"
@@ -28,15 +28,15 @@
     "inputs": [
       {
         "relativePath": "mobile/app.json",
-        "sha256": "a92e58a055a4566a6f9d92ba84e4690ead797d7b97227f32174edfaf162f884c"
+        "sha256": "e8545041e418b93d39ef928ea8039bf48cc4a524a75fad41840c1011d111da00"
       },
       {
         "relativePath": "mobile/package.json",
-        "sha256": "e1dccceb192306385852b956b7fc0fab1b5c068a61e311cbdf73d13546315df6"
+        "sha256": "7419bf8895159aa8aa308ed404c850cedbf0d095353ca122cc6734dfb7c1f2f5"
       },
       {
         "relativePath": "mobile/package-lock.json",
-        "sha256": "94422f55b5553fbf2c8c3c97de81aad2a17c8820ca08a43fea3c01e4ad26daeb"
+        "sha256": "07ed4e1c4a3bf8760e5f42110297327557a44bddb971c0dbef2b9ce951809974"
       },
       {
         "relativePath": "mobile/plugins/withNerythAndroidNetworkSecurity.cjs",
@@ -49,6 +49,18 @@
       {
         "relativePath": "mobile/plugins/withNerythVaultBackupExclusion.cjs",
         "sha256": "b564fc8cbc8d32d5573bcc2c8f2805b604d6174c880067be80029c18614e37e3"
+      },
+      {
+        "relativePath": "mobile/app.config.js",
+        "sha256": "56a184be80fd32acccb0ff21db1f21e38f5ef643cc8ce81c698b06f13e25799e"
+      },
+      {
+        "relativePath": "mobile/scripts/verify-release-config.cjs",
+        "sha256": "0f837b67b535249094a489b7b3136602a73c979ace255e043ee948cc62ab475e"
+      },
+      {
+        "relativePath": "mobile/eas.json",
+        "sha256": "4cc50b19535392908e42d5727b599dfbe9cf83f9ccda42a0b43ff3c6e10afe97"
       }
     ],
     "transformations": [
@@ -66,11 +78,16 @@
         "from": "versionName \"1.0\"",
         "to": "versionName \"1.0.0\"",
         "occurrences": 1
+      },
+      {
+        "from": "versionCode 1",
+        "to": "versionCode 2",
+        "occurrences": 1
       }
     ],
     "output": {
       "bytes": 8192,
-      "sha256": "a110a28b5fde94f5a971c5cf7bb8d10dabe80f0b909b1e6888e955f8e29ddbe4",
+      "sha256": "ff3038cdac6701a301e06ec59b83eca0dbc91b835b674c89334bc4de331fe768",
       "reactOffset": 379,
       "openingBraceOffset": 385
     }
@@ -82,6 +99,6 @@
     "marker": "debuggableVariants = [] // NERYTH_DISPOSABLE_ANDROID_EMBEDDED_BUNDLE",
     "markerOffset": 391,
     "outputBytes": 8265,
-    "outputSha256": "507b02cfe39324d99194ec4f1b2bff767419300d220857c6928c2b3e7688e136"
+    "outputSha256": "93a1b378cc151ca85ee5a79ae404256eab37bff58026dee86f482073a7ea13ee"
   }
 }

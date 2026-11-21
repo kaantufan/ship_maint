@@ -57,7 +57,12 @@ vi.mock('../../config/logger', () => ({
     default: { debug: vi.fn(), error: vi.fn(), info: vi.fn(), warn: vi.fn() },
 }));
 
-import { createChatModel, createEmbeddingModel } from './aiProviderService';
+import {
+    AI_PROVIDER_RUNTIME_LIMITS,
+    createChatModel,
+    createEmbeddingModel,
+    isRetryableProviderError,
+} from './aiProviderService';
 
 interface OpenAIEmbeddingInternals {
     clientConfig: { baseURL?: string };
@@ -65,6 +70,17 @@ interface OpenAIEmbeddingInternals {
 
 interface OpenAIChatInternals {
     clientConfig: { baseURL?: string };
+    maxTokens?: number;
+    timeout?: number;
+    caller: {
+        maxRetries: number;
+        onFailedAttempt: (error: unknown) => void;
+    };
+}
+
+interface OpenAIEmbeddingRuntimeInternals extends OpenAIEmbeddingInternals {
+    timeout?: number;
+    caller: { maxRetries: number };
 }
 
 interface AnthropicChatInternals {
@@ -114,4 +130,55 @@ describe('AI provider constructor integration contracts', () => {
 
         expect(model.apiUrl).toBe('https://configured-anthropic-chat.example');
     });
+
+    it('lets a caller reduce but never raise the SDK attempt count', () => {
+        const attempts = (value: number) => (
+            (createChatModel(false, 0, 256, value) as unknown as OpenAIChatInternals).caller.maxRetries
+        );
+        expect(attempts(1)).toBe(0);
+        expect(attempts(2)).toBe(1);
+        expect(attempts(10)).toBe(2);
+    });
+
+    it('lets a caller tighten but never raise the chat output cap', () => {
+        expect((createChatModel(false, 0, 256) as unknown as OpenAIChatInternals).maxTokens).toBe(256);
+        expect((createChatModel(false, 0, 50_000) as unknown as OpenAIChatInternals).maxTokens).toBe(1_000);
+    });
+
+    it('pins the OpenAI request timeout, total attempts, output cap, and embedding timeout', () => {
+        const chat = createChatModel() as unknown as OpenAIChatInternals;
+        const embeddings = createEmbeddingModel() as unknown as OpenAIEmbeddingRuntimeInternals;
+
+        expect(AI_PROVIDER_RUNTIME_LIMITS).toEqual({
+            requestTimeoutMs: 30_000,
+            maxAttempts: 3,
+            maxInputTokens: 16_000,
+            maxOutputTokens: 1_000,
+            streamChunkTimeoutMs: 30_000,
+            streamTotalTimeoutMs: 90_000,
+        });
+        expect(chat.timeout).toBe(30_000);
+        expect(chat.maxTokens).toBe(1_000);
+        expect(chat.caller.maxRetries).toBe(2);
+        expect(() => chat.caller.onFailedAttempt({ status: 422 }))
+            .toThrow();
+        expect(() => chat.caller.onFailedAttempt({ status: 503 }))
+            .not.toThrow();
+        expect(embeddings.timeout).toBe(30_000);
+        expect(embeddings.caller.maxRetries).toBe(2);
+    });
+
+    it.each([400, 401, 403, 404, 422])(
+        'does not retry permanent provider HTTP %s responses',
+        status => {
+            expect(isRetryableProviderError({ status })).toBe(false);
+        },
+    );
+
+    it.each([408, 409, 425, 429, 500, 503])(
+        'retries only bounded transient provider HTTP %s responses',
+        status => {
+            expect(isRetryableProviderError({ status })).toBe(true);
+        },
+    );
 });

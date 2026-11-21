@@ -17,6 +17,17 @@ type DirectPushRegistrationState = {
 
 const directPushRegistrations = new WeakMap<ProductionMobileRuntime, DirectPushRegistrationState>();
 const BOUNDED_ERROR_CODE = /^[A-Z][A-Z0-9_]{2,95}$/;
+export const MAX_PUSH_ENVELOPE_BYTES = 4_096;
+
+function utf8ByteLength(value: string): number {
+  let bytes = 0;
+  for (const character of value) {
+    const codePoint = character.codePointAt(0)!;
+    bytes += codePoint <= 0x7f ? 1 : codePoint <= 0x7ff ? 2 : codePoint <= 0xffff ? 3 : 4;
+    if (bytes > MAX_PUSH_ENVELOPE_BYTES) return bytes;
+  }
+  return bytes;
+}
 
 export class MobileNotificationError extends Error {
   constructor(readonly code: string, options?: ErrorOptions) {
@@ -39,7 +50,8 @@ function normalizeNativeToken(value: unknown, platform: MobilePushPlatform): str
     ? value.replace(/[<>\s]/g, '')
     : value.trim();
   const valid = platform === MobilePushPlatform.APNS
-    ? /^[a-fA-F0-9]{64}$/.test(token)
+    // APNs tokens are variable-length hex (Apple: do not hard-code the size); simulators issue 80-byte tokens.
+    ? /^(?:[a-fA-F0-9]{2}){32,100}$/.test(token)
     : token.length >= 32 && token.length <= 4_096 && /^[A-Za-z0-9_:.-]+$/.test(token);
   if (!valid) throw new MobileNotificationError('MOBILE_PUSH_TOKEN_INVALID');
   return token;
@@ -120,6 +132,11 @@ export async function registerDirectPushIfAlreadyGranted(
   if (!canRegisterDirectPush(runtime)) return;
   try {
     const permission = await Notifications.getPermissionsAsync();
+    useDeliveryStore.getState().markPushChecked();
+    // Denied and not askable again: the only way back is system settings, so surface it as an explicit state.
+    if (!permission.granted && permission.canAskAgain === false) {
+      useDeliveryStore.getState().setPush('needsAction', 'MOBILE_PUSH_PERMISSION_DENIED');
+    }
     if (!permission.granted || !canRegisterDirectPush(runtime)) return;
     const native = await Notifications.getDevicePushTokenAsync();
     await registerNativeToken(runtime, native);
@@ -176,15 +193,55 @@ export async function enableDirectPush(runtime: ProductionMobileRuntime, channel
 }
 
 export function parseNotificationPayload(value: unknown): MobilePushPayload {
-  const parsed = MobilePushPayloadSchema.safeParse(value);
+  let normalized = value;
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const entries = Object.entries(value);
+    if (entries.length === 1 && entries[0]?.[0] === 'neryth') {
+      const envelope = entries[0][1];
+      if (typeof envelope === 'string') {
+        if (utf8ByteLength(envelope) > MAX_PUSH_ENVELOPE_BYTES) {
+          throw new MobileNotificationError('MOBILE_PUSH_PAYLOAD_INVALID');
+        }
+        try { normalized = JSON.parse(envelope); } catch {
+          throw new MobileNotificationError('MOBILE_PUSH_PAYLOAD_INVALID');
+        }
+      } else {
+        normalized = envelope;
+      }
+    }
+  }
+  let encoded: string;
+  try {
+    const serialized = JSON.stringify(normalized);
+    if (typeof serialized !== 'string') throw new TypeError('invalid push envelope');
+    encoded = serialized;
+  } catch {
+    throw new MobileNotificationError('MOBILE_PUSH_PAYLOAD_INVALID');
+  }
+  if (utf8ByteLength(encoded) > MAX_PUSH_ENVELOPE_BYTES) {
+    throw new MobileNotificationError('MOBILE_PUSH_PAYLOAD_INVALID');
+  }
+  const parsed = MobilePushPayloadSchema.safeParse(normalized);
   if (!parsed.success) throw new MobileNotificationError('MOBILE_PUSH_PAYLOAD_INVALID');
   return parsed.data;
+}
+
+// A push from anything but Neryth (a plain test push, another sender) has no `neryth` envelope and none of the
+// payload's own fields. It is not ours to validate, so it must not flag the Account tab. A `neryth` envelope or a
+// payload carrying our fields that fails validation is still a contract problem.
+const NERYTH_PAYLOAD_FIELDS = ['neryth', 'protocolVersion', 'eventId', 'eventType'] as const;
+
+function isForeignPush(value: unknown): boolean {
+  if (value === null || value === undefined) return true;
+  if (typeof value !== 'object' || Array.isArray(value)) return false;
+  return !NERYTH_PAYLOAD_FIELDS.some((field) => field in value);
 }
 
 export function dispatchDirectPushPayload(
   value: unknown,
   onPayload: (payload: MobilePushPayload) => void | Promise<void>,
 ): Promise<void> {
+  if (isForeignPush(value)) return Promise.resolve();
   let payload: MobilePushPayload;
   try {
     payload = parseNotificationPayload(value);
@@ -199,12 +256,16 @@ export function dispatchDirectPushPayload(
     });
 }
 
-export function addDirectPushListeners(onPayload: (payload: MobilePushPayload) => void | Promise<void>): () => void {
+// `tapped` is false for a notification that merely arrived while the app was in the foreground and true for one
+// the user tapped: only a tap may navigate.
+export function addDirectPushListeners(
+  onPayload: (payload: MobilePushPayload, tapped: boolean) => void | Promise<void>,
+): () => void {
   const received = Notifications.addNotificationReceivedListener((notification) => (
-    dispatchDirectPushPayload(notification.request.content.data, onPayload)
+    dispatchDirectPushPayload(notification.request.content.data, (payload) => onPayload(payload, false))
   ));
   const responded = Notifications.addNotificationResponseReceivedListener((response) => (
-    dispatchDirectPushPayload(response.notification.request.content.data, onPayload)
+    dispatchDirectPushPayload(response.notification.request.content.data, (payload) => onPayload(payload, true))
   ));
   return () => {
     received.remove();

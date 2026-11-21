@@ -6,6 +6,7 @@ import {
     NotificationOutboxStatus,
     Prisma,
 } from '@prisma/client';
+import logger from '../config/logger';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { buildEmailTransportMessageId } from '../config/email';
 import { verifyEmailDeliveryCorrelation } from './emailDeliveryCorrelation';
@@ -15,6 +16,7 @@ import {
 } from './tenantAccessInvitationDelivery';
 import { isProcurementNotificationEvent } from './procurementNotificationPolicy';
 import { isSecurityEventType } from './securityEventOutboxService';
+import { recordEmailHardBounce } from '../utils/emailDeliverability';
 import { BadRequestError, ConflictError, HttpError, NotFoundError } from '../utils/errors';
 
 const PROVIDER_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/;
@@ -79,6 +81,7 @@ export interface EmailDeliveryWebhookDependencies {
     resolveCorrelation(deliveryToken: string): Promise<{ companyId: string; outboxId: string } | null>
         | { companyId: string; outboxId: string } | null;
     getTenantDb(companyId: string): any;
+    recordHardBounce?(address: string, reason: string): Promise<void>;
     now?(): Date;
 }
 
@@ -106,6 +109,7 @@ export interface EmailDeliveryIngestionResult {
 const defaultDependencies: EmailDeliveryWebhookDependencies = {
     resolveCorrelation: (deliveryToken) => verifyEmailDeliveryCorrelation(deliveryToken),
     getTenantDb: (companyId) => getTenantPrisma(companyId),
+    recordHardBounce: recordEmailHardBounce,
 };
 
 function invalidPayload(): BadRequestError {
@@ -266,6 +270,8 @@ async function ingestEmailDeliveryEventInternal(
     if (!correlation) throw new NotFoundError('Email delivery not found', 'EMAIL_DELIVERY_NOT_FOUND');
     const event = scopeEvent(parsed, correlation);
     const db = dependencies.getTenantDb(correlation.companyId);
+    // Set only once the event is durably applied; read after the transaction commits.
+    let hardBounceAddress = undefined as string | undefined;
     try {
         const transactionResult = await db.$transaction(async (tx: any) => {
             // Every invitation lifecycle path locks recipient -> outbox in this
@@ -370,6 +376,7 @@ async function ingestEmailDeliveryEventInternal(
                     submissionAttemptId: true,
                     transportMessageId: true,
                     recipientId: true,
+                    recipientEmailSnapshot: true,
                 },
             });
             if (
@@ -574,8 +581,24 @@ async function ingestEmailDeliveryEventInternal(
             if (updated.count !== 1) {
                 throw new ConflictError('Invalid email delivery transition', 'EMAIL_DELIVERY_TRANSITION_INVALID');
             }
+            if (
+                event.normalizedStatus === NotificationDeliveryStatus.BOUNCED
+                || event.normalizedStatus === NotificationDeliveryStatus.DROPPED
+            ) {
+                const recipient = await tx.user?.findFirst?.({
+                    where: { id: current.recipientId, companyId: correlation.companyId },
+                    select: { email: true },
+                });
+                hardBounceAddress = current.recipientEmailSnapshot ?? recipient?.email;
+            }
             return { duplicate: false };
         });
+        if (hardBounceAddress && dependencies.recordHardBounce) {
+            // Best effort: the delivery event is already durable, so a failure here only delays suppression.
+            await dependencies.recordHardBounce(hardBounceAddress, event.normalizedStatus).catch((error: unknown) => {
+                logger.warn('Hard bounce suppression write failed', { errorType: error instanceof Error ? error.name : typeof error });
+            });
+        }
         if ('transitionRejected' in transactionResult) {
             throw new ConflictError('Invalid email delivery transition', 'EMAIL_DELIVERY_TRANSITION_INVALID');
         }

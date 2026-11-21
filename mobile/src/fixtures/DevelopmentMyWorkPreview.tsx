@@ -17,6 +17,7 @@ export function DevelopmentMyWorkPreview() {
   const { palette } = useAppTheme();
   const previewWork: CachedAssignedWork = {
     ...IDS,
+    authzVersion: 1,
     checklistItems: IDS.checklist.map((id, index) => ({
       id,
       description: t(`workExecution.checklist.item${index + 1}`),
@@ -36,7 +37,8 @@ export function DevelopmentMyWorkPreview() {
       onDiscardEvidence={async () => undefined}
       onDraftChange={() => undefined}
       onProtectPhoto={async (): Promise<EvidenceRecord> => ({
-        ...IDS, clientEvidenceId: IDS.localId, idempotencyKey: IDS.localId, opaqueFileName: `${IDS.localId}.bin`,
+        ...IDS, authzVersion: 1, clientEvidenceId: IDS.localId, idempotencyKey: IDS.localId,
+        opaqueFileName: `${IDS.localId}.bin`,
         mimeType: 'image/jpeg', plaintextSha256: 'a'.repeat(64), plaintextByteSize: 1024, ciphertextByteSize: 1052,
         state: 'READY', createdAt: new Date().toISOString(),
       })}

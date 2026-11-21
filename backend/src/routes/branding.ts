@@ -2,7 +2,7 @@
  * Branding Routes — White-Label Branding API
  * 
  * Public:
- *   GET  /api/branding/public?subdomain=xxx  — Branding data for login page (no auth required)
+ *   GET  /api/branding/public  — Host-resolved branding for login page (no auth required)
  * 
  * Authenticated (ADMIN):
  *   GET  /api/branding           — Get branding settings for own company
@@ -15,6 +15,7 @@
 import { Router, Request, Response } from 'express';
 import multer from 'multer';
 import rateLimit from 'express-rate-limit';
+import { createRateLimitStore } from '../middleware/redisRateLimitStore';
 import crypto from 'crypto';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../config/database';
@@ -48,6 +49,7 @@ const getTenantCompany = (companyId: string) => getTenantPrisma(companyId).compa
 const brandingUploadLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
     max: 10,
+    store: createRateLimitStore('branding-upload'),
     standardHeaders: true,
     legacyHeaders: false,
     message: { error: { code: 'RATE_LIMIT_EXCEEDED', message: 'Too many branding upload requests. Please try again later.' } }});
@@ -87,9 +89,13 @@ type BrandingRecord = {
     name?: string;
     subdomain: string | null;
     logoUrl: string | null;
+    logoFileSize?: bigint | null;
     faviconUrl: string | null;
+    faviconFileSize?: bigint | null;
     loginBgImage: string | null;
+    loginBgImageFileSize?: bigint | null;
     emailLogoUrl?: string | null;
+    emailLogoFileSize?: bigint | null;
     appTitle: string | null;
     primaryColor?: string | null;
     secondaryColor?: string | null;
@@ -124,6 +130,19 @@ function sendValidationError(res: Response, error: BrandingAssetValidationError)
     res.status(400).json({ success: false, error: { code: error.code, message: error.message } });
 }
 
+function sendStorageQuotaError(res: Response, error: unknown): boolean {
+    if (!error || typeof error !== 'object' || !('code' in error)
+        || error.code !== 'SUBSCRIPTION_STORAGE_LIMIT_REACHED') return false;
+    res.status(413).json({
+        success: false,
+        error: {
+            code: String(error.code),
+            message: 'The subscription storage allowance would be exceeded.',
+        },
+    });
+    return true;
+}
+
 async function replaceBrandingAsset(
     companyId: string,
     field: 'logoUrl' | 'faviconUrl' | 'loginBgImage',
@@ -136,6 +155,11 @@ async function replaceBrandingAsset(
     brandingVersion: string;
     deletionPending: boolean;
 }> {
+    const sizeField = {
+        logoUrl: 'logoFileSize',
+        faviconUrl: 'faviconFileSize',
+        loginBgImage: 'loginBgImageFileSize',
+    }[field] as 'logoFileSize' | 'faviconFileSize' | 'loginBgImageFileSize';
     const validated = await validateBrandingAsset({
         kind,
         declaredMimeType: file.mimetype,
@@ -145,7 +169,11 @@ async function replaceBrandingAsset(
     const [uploadReservation] = await reserveStorageUploadsForWrite(
         db,
         companyId,
-        [{ category: 'branding', filename: `${kind}${validated.extension}` }],
+        [{
+            category: 'branding',
+            filename: `${kind}${validated.extension}`,
+            byteSize: validated.buffer.byteLength,
+        }],
     );
     await writeReservedStorageUpload(
         uploadReservation,
@@ -164,11 +192,14 @@ async function replaceBrandingAsset(
             `);
             const existing = await tx.company.findUnique({
                 where: { id: companyId },
-                select: { [field]: true },
-            }) as Pick<BrandingRecord, typeof field> | null;
+                select: { [field]: true, [sizeField]: true },
+            }) as (Pick<BrandingRecord, typeof field> & Pick<BrandingRecord, typeof sizeField>) | null;
             const updated = await tx.company.update({
                 where: { id: companyId },
-                data: { [field]: key },
+                data: {
+                    [field]: key,
+                    [sizeField]: BigInt(validated.buffer.byteLength),
+                },
                 select: {
                     subdomain: true,
                     logoUrl: true,
@@ -180,7 +211,9 @@ async function replaceBrandingAsset(
             }) as BrandingRecord;
             const previousKey = existing?.[field];
             const deletion = previousKey && previousKey !== key
-                ? await queueStorageDeletion(tx, companyId, previousKey)
+                ? await queueStorageDeletion(tx, companyId, previousKey, {
+                    byteSize: existing?.[sizeField] ?? null,
+                })
                 : null;
             await retireStorageUploadReservation(tx, companyId, uploadReservation);
             return { updated, deletionId: deletion?.id ?? null };
@@ -213,13 +246,46 @@ async function processBrandingDeletions(
 }
 
 /**
- * GET /branding/public?subdomain=xxx
+ * Public branding payload for a host without a resolved tenant. Support
+ * contact details are deliberately absent from every public response.
+ */
+const PUBLIC_DEFAULT_BRANDING = {
+    primaryColor: DEFAULT_BRANDING.primaryColor,
+    secondaryColor: DEFAULT_BRANDING.secondaryColor,
+    accentColor: DEFAULT_BRANDING.accentColor,
+    appTitle: DEFAULT_BRANDING.appTitle,
+    logoUrl: null,
+    faviconUrl: null,
+    loginBgImage: null,
+    supportUrl: null,
+};
+
+function sendDefaultPublicBranding(res: Response): void {
+    publicCacheHeaders(res, 'default-v1').json({
+        success: true,
+        data: { ...PUBLIC_DEFAULT_BRANDING, brandingVersion: 'default-v1' }});
+}
+
+/**
+ * GET /branding/public[?subdomain=xxx]
  * Public endpoint — no auth required.
  * Returns branding data for login page rendering.
+ *
+ * Tenant identity is resolved ONLY from the request Host (req.tenantId set by
+ * tenantResolver). The optional `subdomain` query label is a consistency
+ * check for tenant hosts and is never used as a lookup key: on the shared
+ * app host (no host-resolved tenant) default branding is returned, so the
+ * endpoint cannot be used to enumerate tenants. Inactive or suspended
+ * tenants fall back to default branding, and supportEmail is never exposed
+ * unauthenticated (it is available from the authenticated GET /branding).
  * Cache-Control: must revalidate (responses contain time-bounded signed URLs).
  */
 router.get('/public', async (req: Request, res: Response) => {
     try {
+        if (!req.tenantId) {
+            return sendDefaultPublicBranding(res);
+        }
+
         const rawSubdomain = typeof req.query.subdomain === 'string'
             ? req.query.subdomain
             : undefined;
@@ -228,8 +294,7 @@ router.get('/public', async (req: Request, res: Response) => {
             : parseOrganizationCode(rawSubdomain) || undefined;
 
         if (
-            req.tenantId
-            && requestedSubdomain
+            requestedSubdomain
             && requestedSubdomain !== req.tenantSubdomain?.toLowerCase()
         ) {
             // Never let a tenant host render another tenant's identity. This
@@ -237,15 +302,8 @@ router.get('/public', async (req: Request, res: Response) => {
             return res.status(404).json({ success: false, error: { code: 'BRANDING_NOT_FOUND', message: 'Branding not found' } });
         }
 
-        if (!requestedSubdomain && !req.tenantId) {
-            // Return default branding
-            return publicCacheHeaders(res, 'default-v1').json({
-                success: true,
-                data: { ...DEFAULT_BRANDING, brandingVersion: 'default-v1' }});
-        }
-
-        const company = await prisma.company.findUnique({
-            where: req.tenantId ? { id: req.tenantId } : { subdomain: requestedSubdomain },
+        const company = await prisma.company.findFirst({
+            where: { id: req.tenantId, isActive: true, status: { not: 'suspended' } },
             select: {
                 name: true,
                 subdomain: true,
@@ -256,14 +314,11 @@ router.get('/public', async (req: Request, res: Response) => {
                 loginBgImage: true,
                 faviconUrl: true,
                 appTitle: true,
-                supportEmail: true,
                 supportUrl: true,
                 updatedAt: true}}) as BrandingRecord | null;
 
         if (!company) {
-            return publicCacheHeaders(res, 'default-v1').json({
-                success: true,
-                data: { ...DEFAULT_BRANDING, brandingVersion: 'default-v1' }});
+            return sendDefaultPublicBranding(res);
         }
 
         const version = brandingVersion(company);
@@ -299,12 +354,11 @@ router.get('/public', async (req: Request, res: Response) => {
                 logoUrl: logoSignedUrl,
                 faviconUrl: faviconSignedUrl,
                 loginBgImage: loginBgSignedUrl,
-                supportEmail: company.supportEmail,
                 supportUrl: company.supportUrl,
                 brandingVersion: version}});
     } catch (error) {
         logger.error('Error fetching public branding:', error);
-        res.status(500).json({ success: false, error: 'Could not retrieve branding data' });
+        res.status(500).json({ success: false, error: { code: 'BRANDING_FETCH_FAILED', message: 'Could not retrieve branding data' } });
     }
 });
 
@@ -464,6 +518,7 @@ router.post('/logo', brandingUploadLimiter, authenticate, requireRole('ADMIN'), 
         logger.info(`Logo uploaded for company ${user.companyId}: ${asset.key}`);
         res.json({ success: true, data: asset });
     } catch (error) {
+        if (sendStorageQuotaError(res, error)) return;
         if (error instanceof BrandingAssetValidationError) return sendValidationError(res, error);
         logger.error('Error uploading logo:', error);
         res.status(500).json({ success: false, error: 'Could not upload logo' });
@@ -484,6 +539,7 @@ router.post('/favicon', brandingUploadLimiter, authenticate, requireRole('ADMIN'
         const asset = await replaceBrandingAsset(user.companyId, 'faviconUrl', 'favicon', file);
         res.json({ success: true, data: asset });
     } catch (error) {
+        if (sendStorageQuotaError(res, error)) return;
         if (error instanceof BrandingAssetValidationError) return sendValidationError(res, error);
         logger.error('Error uploading favicon:', error);
         res.status(500).json({ success: false, error: 'Could not upload favicon' });
@@ -504,6 +560,7 @@ router.post('/login-bg', brandingUploadLimiter, authenticate, requireRole('ADMIN
         const asset = await replaceBrandingAsset(user.companyId, 'loginBgImage', 'login-background', file);
         res.json({ success: true, data: asset });
     } catch (error) {
+        if (sendStorageQuotaError(res, error)) return;
         if (error instanceof BrandingAssetValidationError) return sendValidationError(res, error);
         logger.error('Error uploading login background:', error);
         res.status(500).json({ success: false, error: 'Could not upload background image' });
@@ -527,14 +584,16 @@ router.delete('/logo', authenticate, requireRole('ADMIN'), async (req: Request, 
             `);
             const existing = await tx.company.findUnique({
                 where: { id: user.companyId },
-                select: { logoUrl: true },
+                select: { logoUrl: true, logoFileSize: true },
             });
             const deletion = existing?.logoUrl
-                ? await queueStorageDeletion(tx, user.companyId, existing.logoUrl)
+                ? await queueStorageDeletion(tx, user.companyId, existing.logoUrl, {
+                    byteSize: existing.logoFileSize,
+                })
                 : null;
             await tx.company.update({
                 where: { id: user.companyId },
-                data: { logoUrl: null },
+                data: { logoUrl: null, logoFileSize: null },
             });
             return deletion?.id ?? null;
         });
@@ -571,20 +630,28 @@ router.put('/reset', authenticate, requireRole('ADMIN'), async (req: Request, re
                 where: { id: user.companyId },
                 select: {
                     logoUrl: true,
+                    logoFileSize: true,
                     faviconUrl: true,
+                    faviconFileSize: true,
                     loginBgImage: true,
+                    loginBgImageFileSize: true,
                     emailLogoUrl: true,
+                    emailLogoFileSize: true,
                 },
             });
-            const keys = [...new Set([
-                existing?.logoUrl,
-                existing?.faviconUrl,
-                existing?.loginBgImage,
-                existing?.emailLogoUrl,
-            ].filter((key): key is string => Boolean(key)))];
+            const objects: Array<{ key: string; byteSize: bigint | null | undefined }> = [];
+            if (existing?.logoUrl) objects.push({ key: existing.logoUrl, byteSize: existing.logoFileSize });
+            if (existing?.faviconUrl) objects.push({ key: existing.faviconUrl, byteSize: existing.faviconFileSize });
+            if (existing?.loginBgImage) objects.push({ key: existing.loginBgImage, byteSize: existing.loginBgImageFileSize });
+            if (existing?.emailLogoUrl) objects.push({ key: existing.emailLogoUrl, byteSize: existing.emailLogoFileSize });
+            const uniqueObjects = [...new Map(objects.map(({ key, byteSize }) => (
+                [key, { key, byteSize }]
+            ))).values()];
             const queued = [];
-            for (const key of keys) {
-                queued.push(await queueStorageDeletion(tx, user.companyId, key));
+            for (const object of uniqueObjects) {
+                queued.push(await queueStorageDeletion(tx, user.companyId, object.key, {
+                    byteSize: object.byteSize ?? null,
+                }));
             }
             await tx.company.update({
                 where: { id: user.companyId },
@@ -594,9 +661,13 @@ router.put('/reset', authenticate, requireRole('ADMIN'), async (req: Request, re
                     accentColor: DEFAULT_BRANDING.accentColor,
                     appTitle: DEFAULT_BRANDING.appTitle,
                     logoUrl: null,
+                    logoFileSize: null,
                     faviconUrl: null,
+                    faviconFileSize: null,
                     loginBgImage: null,
+                    loginBgImageFileSize: null,
                     emailLogoUrl: null,
+                    emailLogoFileSize: null,
                     supportEmail: null,
                     supportUrl: null,
                 },

@@ -1,10 +1,10 @@
 {
   "ios": {
-    "NSCameraUsageDescription": "Neryth CMMS가 비공개 유지보수 증거를 촬영하도록 허용합니다.",
+    "NSCameraUsageDescription": "Neryth CMMS가 비공개 유지보수 증거를 촬영하고 자산 QR 코드를 스캔하도록 허용합니다.",
     "NSFaceIDUsageDescription": "Neryth CMMS가 Face ID로 암호화된 오프라인 작업의 잠금을 해제하도록 허용합니다."
   },
   "android": {
-    "neryth_camera_permission_reason": "Neryth CMMS가 비공개 유지보수 증거를 촬영하도록 허용합니다.",
+    "neryth_camera_permission_reason": "Neryth CMMS가 비공개 유지보수 증거를 촬영하고 자산 QR 코드를 스캔하도록 허용합니다.",
     "neryth_biometric_permission_reason": "Neryth CMMS가 생체 인증으로 암호화된 오프라인 작업의 잠금을 해제하도록 허용합니다."
   }
 }

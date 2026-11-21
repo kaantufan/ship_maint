@@ -15,10 +15,21 @@
       }
     },
     "production": {
+      "environment": "production",
+      "developmentClient": false,
       "distribution": "store",
       "autoIncrement": true,
       "android": {
         "buildType": "app-bundle"
+      }
+    },
+    "production-apk": {
+      "extends": "production",
+      "environment": "production",
+      "developmentClient": false,
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk"
       }
     }
   }

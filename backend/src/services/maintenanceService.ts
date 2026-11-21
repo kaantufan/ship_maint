@@ -1,7 +1,9 @@
 import { LogAction, MaintenanceStatus, NotificationType, UserRole } from '@prisma/client';
 import { TenantPrismaClient } from '../config/tenantPrisma';
+import { getRoleCapabilities } from '../config/rbac';
 import { BusinessRuleError, OptimisticLockError } from './workOrderService';
 import { getAccessibleFacilityIds, isTenantAdmin } from './facilityScopeService';
+import { notifyMobileRecordChanged } from './mobileDeliveryNotifier';
 
 // ─── Types ─────────────────────────────────────────────────────────────
 
@@ -33,6 +35,13 @@ export interface ReviewWorkOrderPrecondition {
     expectedVersion: number;
     expectedAssignedToId: string | null;
     expectedStatus: string;
+}
+
+export type ReviewMaintenanceAuthorizationPolicy = 'MAINTENANCE_RANK' | 'WORK_ORDER_RBAC';
+
+export interface ReviewMaintenanceTransactionOptions {
+    authorizationPolicy: ReviewMaintenanceAuthorizationPolicy;
+    workOrderPrecondition?: ReviewWorkOrderPrecondition;
 }
 
 interface UserContext {
@@ -345,22 +354,32 @@ export async function updateMaintenanceRecord(
  * Both writes are wrapped in a SINGLE TRANSACTION to prevent inconsistency.
  * Part.version is checked for optimistic locking.
  */
-export async function reviewMaintenanceRecord(
-    db: TenantPrismaClient,
+function hasMaintenanceReviewRights(
+    role: UserRole,
+    rank: { canApprove?: boolean } | null | undefined,
+    policy: ReviewMaintenanceAuthorizationPolicy,
+): boolean {
+    // Web rule: tenant admin or a rank with canApprove. The mobile (work-order RBAC) policy
+    // keeps its role floor on top, so mobile never approves what web would refuse.
+    const webRule = isTenantAdmin(role) || rank?.canApprove === true;
+    return policy === 'WORK_ORDER_RBAC'
+        ? getRoleCapabilities(role).canApproveWorkOrders && webRule
+        : webRule;
+}
+
+export async function reviewMaintenanceRecordInTransaction(
+    tx: TenantPrismaClient,
     id: string,
     input: ReviewMaintenanceInput,
     user: UserContext,
-    workOrderPrecondition?: ReviewWorkOrderPrecondition,
+    options: ReviewMaintenanceTransactionOptions,
 ) {
-    const hasApprovalRights =
-        isTenantAdmin(user.role) ||
-        (user.rank && user.rank.canApprove === true);
-    if (!hasApprovalRights) {
+    if (!hasMaintenanceReviewRights(user.role, user.rank, options.authorizationPolicy)) {
         throw new BusinessRuleError('No approval rights');
     }
 
-    const accessibleFacilityIds = await getAccessibleFacilityIds(db, user);
-    const existing = await db.maintenanceRecord.findFirst({
+    const accessibleFacilityIds = await getAccessibleFacilityIds(tx, user);
+    const existing = await tx.maintenanceRecord.findFirst({
         where: scopedMaintenanceRecordWhere(id, user.companyId, accessibleFacilityIds),
         include: { part: true, workOrder: { select: { id: true } } }
     });
@@ -371,7 +390,7 @@ export async function reviewMaintenanceRecord(
         throw new BusinessRuleError('Record has already been reviewed');
     }
 
-    return db.$transaction(async (tx: any) => {
+    const workOrderPrecondition = options.workOrderPrecondition;
         const facility = await tx.facility.findFirst({
             where: {
                 companyId: user.companyId,
@@ -409,7 +428,8 @@ export async function reviewMaintenanceRecord(
             select: { id: true, name: true, role: true, rank: { select: { canApprove: true } } },
         });
         if (!approver) throw new BusinessRuleError('No approval rights');
-        if (approver.role !== user.role || (!isTenantAdmin(user.role) && approver.rank?.canApprove !== true)) {
+        if (approver.role !== user.role
+            || !hasMaintenanceReviewRights(approver.role, approver.rank, options.authorizationPolicy)) {
             throw new BusinessRuleError('No approval rights');
         }
 
@@ -457,6 +477,23 @@ export async function reviewMaintenanceRecord(
         });
         if (reviewUpdate.count !== 1) {
             throw new OptimisticLockError('Maintenance record was already reviewed; refresh and retry.');
+        }
+
+        // Same transaction as the review, so the work-order history cannot diverge from it.
+        if (existing.workOrder) {
+            await tx.workOrderAudit.create({
+                data: {
+                    workOrderId: existing.workOrder.id,
+                    companyId: user.companyId,
+                    action: 'APPROVAL',
+                    oldValue: MaintenanceStatus.PENDING,
+                    newValue: input.status,
+                    reason: input.reviewComment ?? null,
+                    changedById: approver.id,
+                    changedByNameSnapshot: approver.name,
+                    metadata: { maintenanceRecordId: id },
+                },
+            });
         }
 
         if (input.status === 'APPROVED') {
@@ -561,13 +598,46 @@ export async function reviewMaintenanceRecord(
         });
         if (!reviewed) throw new OptimisticLockError('Maintenance record changed during review; refresh and retry.');
         return reviewed;
+}
+
+export async function reviewMaintenanceRecord(
+    db: TenantPrismaClient,
+    id: string,
+    input: ReviewMaintenanceInput,
+    user: UserContext,
+    workOrderPrecondition?: ReviewWorkOrderPrecondition,
+) {
+    const reviewed = await db.$transaction((transaction) => reviewMaintenanceRecordInTransaction(
+        transaction as unknown as TenantPrismaClient,
+        id,
+        input,
+        user,
+        {
+            authorizationPolicy: 'MAINTENANCE_RANK',
+            ...(workOrderPrecondition ? { workOrderPrecondition } : {}),
+        },
+    ));
+    notifyMobileMaintenanceReviewed(reviewed, user);
+    return reviewed;
+}
+
+/** Post-commit, best effort: tell the performer's phone their record was reviewed. */
+export function notifyMobileMaintenanceReviewed(
+    reviewed: { performedById: string | null; part?: { system?: { facilityId?: string | null } | null } | null },
+    reviewer: { id: string; companyId: string },
+): void {
+    notifyMobileRecordChanged({
+        companyId: reviewer.companyId,
+        facilityId: reviewed.part?.system?.facilityId,
+        userIds: [reviewed.performedById],
+        actorId: reviewer.id,
     });
 }
 
 /**
  * Delete a maintenance record.
  * - Owner-only (or ADMIN)
- * - Cannot delete APPROVED records unless ADMIN
+ * - Cannot delete APPROVED records unless SUPER_ADMIN
  */
 export async function deleteMaintenanceRecord(
     db: TenantPrismaClient,
@@ -610,7 +680,8 @@ export async function deleteMaintenanceRecord(
         if (liveRecord.performedById !== user.id && !isTenantAdmin(user.role)) {
             throw new BusinessRuleError('Cannot delete this record');
         }
-        if (liveRecord.status === MaintenanceStatus.APPROVED && !isTenantAdmin(user.role)) {
+        // Approved maintenance history is the evidentiary record; only SUPER_ADMIN may remove it.
+        if (liveRecord.status === MaintenanceStatus.APPROVED && user.role !== UserRole.SUPER_ADMIN) {
             throw new BusinessRuleError('Cannot delete approved record');
         }
 

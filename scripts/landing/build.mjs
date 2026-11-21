@@ -4,13 +4,21 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
+import { COMMERCIAL_OFFERS, PAID_CHECKOUT_ENABLED } from '../../shared/commercial/catalog.mjs';
 import { assertPublicSourceAssetPath } from './artifact-policy.mjs';
+import { approvedLegalRoutes, legalReleaseGate } from './claims-check.mjs';
+import { LEGAL_DOCUMENTS, PUBLIC_CLAIMS } from './content/claims.mjs';
 import { checkRelease } from './release-check.mjs';
-import { APPROVED_V61_IMAGES, GATEWAY_ROUTES, LEGACY_REDIRECTS, ROUTES, SALES_EMAIL, SITE_ORIGIN, V61_PAGES } from './config.mjs';
+import { renderAppLegalPage } from './templates/app-legal.mjs';
+import { APP_LEGAL_ROUTES, APPROVED_V61_IMAGES, FOUNDING_TEAM, GATEWAY_ROUTES, LEGACY_REDIRECTS, PAGE_LASTMOD, ROUTES, SALES_EMAIL, SITE_ORIGIN, V61_PAGES } from './config.mjs';
 import { validateLandingContract } from './contract.mjs';
+import { applyMobileApp, assertMobilePage } from './mobile-app.mjs';
+import { escapeHtml } from './escape-html.mjs';
 import { renderCompatibilityRedirect, renderLocaleGateway } from './templates/gateway.mjs';
+import { renderLegalPage } from './templates/legal.mjs';
 import { renderV61Layout } from './templates/v61-layout.mjs';
 import { checkLandingSources } from './source-check.mjs';
+import { checkPaddleDomainReadiness } from './paddle-readiness.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const defaultOut = path.join(repoRoot, 'landing_page');
@@ -23,10 +31,6 @@ const privateSourceFiles = new Set();
 const publicAssetNames = Object.freeze({
   'css/v6.css': 'site.css',
   'js/v6.js': 'interface.js',
-});
-const legalReleaseGate = Object.freeze({
-  status: 'HOLD',
-  missingDocuments: Object.freeze(['privacy', 'terms', 'cookies', 'security', 'dpa']),
 });
 const securityTxt = [
   `Contact: mailto:${SALES_EMAIL}`,
@@ -125,12 +129,29 @@ function xmlEscape(value) {
   return String(value).replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[character]));
 }
 
-function renderSitemap(routes) {
-  const urls = routes.flatMap((route) => [route.tr, route.en]).map((href) => `    <url><loc>${xmlEscape(`${SITE_ORIGIN}${href}`)}</loc></url>`).join('\n');
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`;
+// Commercial pages take their date from PAGE_LASTMOD; legal pages from the effectiveDate of their approved document.
+function lastmodFor(route, locale, documents) {
+  const date = PAGE_LASTMOD[route.id] ?? documents.find((document) => document.id === route.id && document.locale === locale)?.effectiveDate;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date ?? '')) throw new Error(`Sitemap lastmod is missing for ${route.id}:${locale}`);
+  return date;
 }
 
-async function writeGeneratedMetaFiles(outDir, fsOps, routes, assetMap) {
+function renderSitemap(routes, documents) {
+  const urls = routes.flatMap((route) => ['tr', 'en'].map((locale) => {
+    const alternates = [['tr', route.tr], ['en', route.en], ['x-default', route.en]]
+      .map(([hreflang, href]) => `      <xhtml:link rel="alternate" hreflang="${hreflang}" href="${xmlEscape(`${SITE_ORIGIN}${href}`)}"/>`);
+    return [
+      '    <url>',
+      `      <loc>${xmlEscape(`${SITE_ORIGIN}${route[locale]}`)}</loc>`,
+      `      <lastmod>${lastmodFor(route, locale, documents)}</lastmod>`,
+      ...alternates,
+      '    </url>',
+    ].join('\n');
+  })).join('\n');
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">\n${urls}\n</urlset>\n`;
+}
+
+async function writeGeneratedMetaFiles(outDir, fsOps, routes, documents, assetMap) {
   const generatedIcons = [
     ['generated/favicon.ico', createIco()],
     ['generated/favicon-192.png', createPng(192)],
@@ -145,21 +166,21 @@ async function writeGeneratedMetaFiles(outDir, fsOps, routes, assetMap) {
   const manifest = {
     name: 'Neryth',
     short_name: 'Neryth',
-    description: 'Bakım operasyonları için kayıt zinciri.',
-    start_url: '/tr/',
+    start_url: '/en/',
     scope: '/',
-    display: 'standalone',
-    theme_color: '#0b3b45',
-    background_color: '#f3ede3',
+    display: 'browser',
+    theme_color: '#FBF8F1',
+    background_color: '#FBF8F1',
     icons: [
-      { src: `/${assetMap['generated/favicon-192.png']}`, sizes: '192x192', type: 'image/png' },
-      { src: `/${assetMap['generated/favicon-512.png']}`, sizes: '512x512', type: 'image/png', purpose: 'any maskable' },
+      { src: `/${assetMap['generated/favicon-192.png']}`, sizes: '192x192', type: 'image/png', purpose: 'any' },
+      { src: `/${assetMap['generated/favicon-512.png']}`, sizes: '512x512', type: 'image/png', purpose: 'any' },
     ],
   };
   const files = [
     ['site.webmanifest', `${JSON.stringify(manifest, null, 2)}\n`],
     ['robots.txt', `User-agent: *\nAllow: /\nSitemap: ${SITE_ORIGIN}/sitemap.xml\n`],
-    ['sitemap.xml', renderSitemap(routes)],
+    ['sitemap.xml', renderSitemap(routes, documents)],
+    ['favicon.ico', createIco()],
     ['.well-known/security.txt', securityTxt],
   ];
   for (const [file, body] of files) {
@@ -299,6 +320,7 @@ const legacyPageRoutes = Object.freeze({
   'kaynaklar.html': 'resources',
   'hakkimizda.html': 'about',
   'iletisim.html': 'contact',
+  'mobil.html': 'mobile',
 });
 
 function routePath(routeId, locale) {
@@ -307,7 +329,66 @@ function routePath(routeId, locale) {
   return locale === 'tr' ? route.tr : route.en;
 }
 
-function adaptV61Body(source, { assetMap, locale }) {
+function commercialOffer(id) {
+  const offer = COMMERCIAL_OFFERS.find((candidate) => candidate.id === id);
+  if (!offer) throw new Error(`Missing commercial offer: ${id}`);
+  return offer;
+}
+
+function applyCommercialCatalog(body) {
+  if (PAID_CHECKOUT_ENABLED) throw new Error('Landing paid checkout must remain disabled in this release');
+  const free = commercialOffer('free');
+  if (free.durationDays !== null || free.cardRequired !== false) throw new Error('Landing Free plan must be cardless and without a time limit');
+  const starter = commercialOffer('starter');
+  const team = commercialOffer('team');
+  const pro = commercialOffer('pro');
+  const enterprise = commercialOffer('enterprise');
+  const replacements = Object.freeze({
+    '{{FREE_TOTAL_USERS}}': free.entitlements.operationalUsersPerActiveFacility,
+    '{{FREE_FACILITIES}}': free.entitlements.activeFacilities,
+    '{{FREE_STORAGE_MIB}}': free.entitlements.protectedStorageMiB,
+    '{{FREE_AI_ASSISTS}}': free.entitlements.aiAssistsPerUserPerMonth,
+    '{{STARTER_TOTAL_USERS}}': starter.entitlements.operationalUsersPerActiveFacility,
+    '{{STARTER_FACILITIES}}': starter.entitlements.activeFacilities,
+    '{{STARTER_STORAGE_MIB}}': starter.entitlements.protectedStorageMiB,
+    '{{STARTER_AI_ASSISTS}}': starter.entitlements.aiAssistsPerUserPerMonth,
+    '{{STARTER_EXTRA_USERS}}': starter.extraUsers.maximum,
+    '{{TEAM_TOTAL_USERS}}': team.entitlements.operationalUsersPerActiveFacility,
+    '{{TEAM_FACILITIES}}': team.entitlements.activeFacilities,
+    '{{TEAM_STORAGE_MIB}}': team.entitlements.protectedStorageMiB,
+    '{{TEAM_AI_ASSISTS}}': team.entitlements.aiAssistsPerUserPerMonth,
+    '{{TEAM_EXTRA_USERS}}': team.extraUsers.maximum,
+    '{{PRO_TOTAL_USERS}}': pro.entitlements.operationalUsersPerActiveFacility,
+    '{{PRO_FACILITIES}}': pro.entitlements.activeFacilities,
+    '{{PRO_STORAGE_MIB}}': pro.entitlements.protectedStorageMiB,
+    '{{PRO_AI_ASSISTS}}': pro.entitlements.aiAssistsPerUserPerMonth,
+    '{{PRO_EXTRA_USERS}}': pro.extraUsers.maximum,
+    '{{ENTERPRISE_AI_ASSISTS}}': enterprise.entitlements.aiAssistsPerUserPerMonth,
+  });
+  let rendered = body;
+  for (const [token, value] of Object.entries(replacements)) rendered = rendered.replaceAll(token, String(value));
+  if (/\{\{[A-Z0-9_]+\}\}/.test(rendered)) throw new Error('Landing pricing contains an unresolved commercial token');
+  return rendered;
+}
+
+function applyFoundingTeam(body) {
+  if ((body.match(/\{\{FOUNDING_TEAM\}\}/g) ?? []).length !== 1) {
+    throw new Error('About page must contain one founding-team token');
+  }
+  const cards = FOUNDING_TEAM.map(({ name, role }) => {
+    const roleLabel = role === 'product-engineering' ? 'Product & Engineering' : 'Marketing & Growth';
+    const bioTr = role === 'product-engineering'
+      ? 'Ürün, yazılım mimarisi ve güvenli ürün tesliminden sorumlu.'
+      : 'Pazar, konumlandırma, iletişim ve büyüme çalışmalarından sorumlu.';
+    const bioEn = role === 'product-engineering'
+      ? 'Responsible for product, software architecture, and secure delivery.'
+      : 'Responsible for market, positioning, communications, and growth.';
+    return `<article class="f-card f-card-text"><div class="body"><span class="role">Co-founder · ${escapeHtml(roleLabel)}</span><h3>${escapeHtml(name)}</h3><p class="bio"><span class="L-tr">${escapeHtml(bioTr)}</span><span class="L-en">${escapeHtml(bioEn)}</span></p></div></article>`;
+  }).join('\n      ');
+  return body.replace('{{FOUNDING_TEAM}}', cards);
+}
+
+function adaptV61Body(source, { assetMap, locale, routeId }) {
   let body = source.replace('<main>', '<main id="main-content" tabindex="-1">');
   body = body.replace(/\.\/assets\/([^"')\s]+)/g, (match, sourceAsset) => {
     const emitted = assetMap[sourceAsset];
@@ -319,8 +400,14 @@ function adaptV61Body(source, { assetMap, locale }) {
     if (!routeId) throw new Error(`V6.1 page references an unknown route: ${legacyFile}`);
     return `${routePath(routeId, locale)}${fragment}`;
   });
+  // Attribute text that must differ per language is authored as "Turkish||English".
+  body = body.replace(/\b(alt|aria-label)="([^"|]*)\|\|([^"|]*)"/g, (match, attribute, turkish, english) => `${attribute}="${locale === 'tr' ? turkish : english}"`);
+  if (/(?:alt|aria-label)="[^"]*\|\|/.test(body)) throw new Error('Malformed bilingual attribute in V6.1 page source');
   if (!body.includes('id="main-content"')) throw new Error('V6.1 page source must contain one main element');
   if (/\.\/assets\//.test(body) || /\.\/[a-z-]+\.html/.test(body)) throw new Error('Unresolved V6.1 page reference');
+  if (routeId === 'pricing') body = applyCommercialCatalog(body);
+  if (routeId === 'about') body = applyFoundingTeam(body);
+  if (routeId === 'mobile') body = applyMobileApp(body, locale);
   return body;
 }
 
@@ -328,21 +415,42 @@ async function renderRoute({ locale, routeId, assetMap }) {
   const page = V61_PAGES[routeId];
   if (!page) throw new Error(`Missing V6.1 page definition: ${routeId}`);
   const source = await readFile(path.join(v61SourceDir, page.source), 'utf8');
-  return renderV61Layout({
+  const html = renderV61Layout({
     locale,
     routeId,
     metadata: page.metadata[locale],
-    body: adaptV61Body(source, { assetMap, locale }),
+    body: adaptV61Body(source, { assetMap, locale, routeId }),
     assetMap,
     styles: page.styles,
     scripts: page.scripts,
+  });
+  if (routeId === 'mobile') assertMobilePage(html, locale);
+  return html;
+}
+
+async function renderLegalRoute({ locale, route, document, claims, assetMap }) {
+  return renderV61Layout({
+    locale,
+    routeId: route.id,
+    metadata: {
+      title: `${document.title} | Neryth`,
+      description: document.description,
+    },
+    body: `<main id="main-content" tabindex="-1">${renderLegalPage({ document, claims, locale })}</main>`,
+    assetMap,
+    styles: ['css/v6.css', 'css/pages.css', 'css/motion.css'],
+    scripts: [],
   });
 }
 
 async function renderFiles(outDir, fsOps) {
   const contract = validateLandingContract();
-  const releaseGate = legalReleaseGate;
-  const routes = ROUTES;
+  const releaseGate = legalReleaseGate({ claims: PUBLIC_CLAIMS, documents: LEGAL_DOCUMENTS });
+  if (releaseGate.status !== 'GO') {
+    throw new Error(`Landing legal release gate is HOLD: ${releaseGate.missingDocuments.join(', ')}`);
+  }
+  const legalRoutes = approvedLegalRoutes(releaseGate.approvedDocuments);
+  const routes = Object.freeze([...ROUTES, ...legalRoutes]);
   await checkLandingSources();
   for (const [relative, expected] of Object.entries(APPROVED_V61_IMAGES)) {
     const absolute = path.join(publicSourceDir, 'img', relative);
@@ -387,14 +495,44 @@ async function renderFiles(outDir, fsOps) {
     if (!Object.hasOwn(assetMap, baseName)) assetMap[baseName] = emitted;
     assets.push(emitted);
   }
-  const generatedMetaFiles = await writeGeneratedMetaFiles(outDir, fsOps, routes, assetMap);
+  const generatedMetaFiles = await writeGeneratedMetaFiles(outDir, fsOps, routes, releaseGate.approvedDocuments, assetMap);
   const htmlFiles = [];
   for (const locale of ['tr', 'en']) {
-    for (const route of routes) {
+    for (const route of ROUTES) {
       const outputPath = outputPathForRoute(route, locale);
       const absoluteOutputPath = path.join(outDir, outputPath);
       await fsOps.mkdir(path.dirname(absoluteOutputPath), { recursive: true });
       await fsOps.writeFile(absoluteOutputPath, await renderRoute({ locale, routeId: route.id, assetMap }));
+      htmlFiles.push(outputPath);
+    }
+    for (const route of legalRoutes) {
+      const document = releaseGate.approvedDocuments.find((candidate) => candidate.id === route.id && candidate.locale === locale);
+      if (!document) throw new Error(`Missing approved legal document: ${route.id}:${locale}`);
+      const outputPath = outputPathForRoute(route, locale);
+      const absoluteOutputPath = path.join(outDir, outputPath);
+      await fsOps.mkdir(path.dirname(absoluteOutputPath), { recursive: true });
+      await fsOps.writeFile(absoluteOutputPath, await renderLegalRoute({
+        locale,
+        route,
+        document,
+        claims: releaseGate.approvedClaims,
+        assetMap,
+      }));
+      htmlFiles.push(outputPath);
+    }
+    for (const route of APP_LEGAL_ROUTES) {
+      const document = releaseGate.approvedDocuments.find((candidate) => candidate.id === route.id && candidate.locale === locale);
+      if (!document) throw new Error(`Missing approved legal document for the app copy: ${route.id}:${locale}`);
+      const outputPath = outputPathForRoute(route, locale);
+      const absoluteOutputPath = path.join(outDir, outputPath);
+      await fsOps.mkdir(path.dirname(absoluteOutputPath), { recursive: true });
+      await fsOps.writeFile(absoluteOutputPath, renderAppLegalPage({
+        locale,
+        route,
+        document,
+        claims: releaseGate.approvedClaims,
+        assetMap,
+      }));
       htmlFiles.push(outputPath);
     }
   }
@@ -436,6 +574,7 @@ export async function buildLanding(options = {}) {
 
   try {
     const { files, assetMap, releaseGate } = await renderFiles(staging, fsOps);
+    await checkPaddleDomainReadiness(staging);
     await checkRelease(staging, files);
     await setPublicModes(staging, files, fsOps);
     if (!publish) {
@@ -553,16 +692,10 @@ export async function verifyPublishedLanding() {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (process.argv.includes('--verify')) {
-    const result = await verifyPublishedLanding();
-    if (result.releaseGate.status === 'HOLD') {
-      console.log(`LANDING RELEASE: structural verification passed; legal routes remain omitted (${result.releaseGate.missingDocuments.join(', ')})`);
-    } else {
-      console.log('LANDING RELEASE: GO');
-    }
+    await verifyPublishedLanding();
+    console.log('LANDING RELEASE: GO');
   } else {
-    const result = await buildLanding();
-    if (result.releaseGate.status === 'HOLD') {
-      console.log(`LANDING PREVIEW: legal routes omitted until approved documents are supplied (${result.releaseGate.missingDocuments.join(', ')})`);
-    }
+    await buildLanding();
+    console.log('LANDING BUILD: GO');
   }
 }

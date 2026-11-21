@@ -1,5 +1,6 @@
 import { PgBoss } from 'pg-boss';
 import { config } from '../config';
+import { prisma } from '../config/database';
 import logger from '../config/logger';
 import { checkMaintenanceNotifications } from '../utils/notifications';
 import { generatePlannedWorkOrders } from '../utils/workOrderScheduler';
@@ -11,6 +12,9 @@ import {
     setSendGridMonitorReady,
 } from './sendgridDeliverabilityMonitor';
 import { drainStorageDeletionOutbox } from './storageDeletionOutboxService';
+import { runSubscriptionLifecycleReconciliation } from '../workers/subscriptionLifecycleWorker';
+import { drainSelfServiceVerificationCommands } from './selfServiceVerificationCommandService';
+import { purgeExpiredErrorTrackingLogs } from './errorTrackingRetentionService';
 
 let boss: PgBoss | null = null;
 
@@ -22,6 +26,9 @@ const JOBS = {
     SENDGRID_DELIVERABILITY_MONITOR: 'sendgrid-deliverability-monitor',
     SENDGRID_DAILY_ESCALATION: 'sendgrid-daily-escalation',
     STORAGE_DELETION_RECONCILE: 'storage-deletion-reconcile',
+    SUBSCRIPTION_LIFECYCLE_RECONCILE: 'subscription-lifecycle-reconcile',
+    SELF_SERVICE_VERIFICATION_COMMANDS: 'self-service-verification-commands',
+    ERROR_TRACKING_RETENTION: 'error-tracking-retention',
 } as const;
 
 /**
@@ -37,9 +44,16 @@ export async function initJobQueue(): Promise<void> {
     try {
         // Close an already-enabled sender before any partial queue startup.
         await setSendGridMonitorReady(false);
+        // Deploys create the pgboss schema as the database owner and grant the
+        // least-privilege app role CREATE only inside it. pg-boss's own
+        // CREATE SCHEMA IF NOT EXISTS also needs database-level CREATE, which
+        // that role deliberately lacks, so only let pg-boss create a missing one.
+        const [pgBossSchema] = await prisma.$queryRaw<Array<{ exists: boolean }>>`
+            SELECT to_regnamespace('pgboss') IS NOT NULL AS "exists"`;
         boss = new PgBoss({
             connectionString: config.databaseUrl,
             schema: 'pgboss',
+            createSchema: !pgBossSchema?.exists,
         });
 
         // Error handling
@@ -183,6 +197,26 @@ async function registerJobHandlers(): Promise<void> {
         await drainStorageDeletionOutbox();
     });
 
+    await boss.work(JOBS.SUBSCRIPTION_LIFECYCLE_RECONCILE, { localConcurrency: 1 }, async () => {
+        const result = await runSubscriptionLifecycleReconciliation();
+        logger.info('Job completed: subscription lifecycle reconciliation', { result });
+    });
+
+    await boss.work(JOBS.SELF_SERVICE_VERIFICATION_COMMANDS, { localConcurrency: 1 }, async () => {
+        const result = await drainSelfServiceVerificationCommands();
+        logger.info('Job completed: self-service verification commands', { result });
+    });
+
+    await boss.work(JOBS.ERROR_TRACKING_RETENTION, { localConcurrency: 1 }, async () => {
+        try {
+            const result = await purgeExpiredErrorTrackingLogs();
+            logger.info('Job completed: error tracking retention', { result });
+        } catch (error) {
+            logger.error('Job failed: error tracking retention', { error });
+            throw error;
+        }
+    });
+
     logger.info('Job handlers registered', { jobs: Object.values(JOBS) });
 }
 
@@ -216,6 +250,19 @@ async function scheduleRecurringJobs(): Promise<void> {
     });
 
     await boss.schedule(JOBS.STORAGE_DELETION_RECONCILE, '* * * * *', {}, {
+        tz: 'UTC',
+    });
+
+    await boss.schedule(JOBS.SUBSCRIPTION_LIFECYCLE_RECONCILE, '15 * * * *', {}, {
+        tz: 'UTC',
+    });
+
+    await boss.schedule(JOBS.SELF_SERVICE_VERIFICATION_COMMANDS, '* * * * *', {}, {
+        tz: 'UTC',
+    });
+
+    // Expire ErrorTrackingLog rows older than the retention window daily.
+    await boss.schedule(JOBS.ERROR_TRACKING_RETENTION, '30 3 * * *', {}, {
         tz: 'UTC',
     });
 

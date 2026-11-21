@@ -23,6 +23,7 @@ import {
 import { format } from 'date-fns';
 import toast from 'react-hot-toast';
 import { satisfiesPasswordPolicy } from '../lib/passwordPolicy';
+import { lowerCase } from '../lib/format';
 
 interface ChangePasswordForm {
     currentPassword: string;
@@ -121,7 +122,7 @@ export default function MyAccount() {
         <div className="max-w-4xl mx-auto space-y-6">
             <div className="flex items-center gap-2">
                 <h1 className="page-title">{i18n('account.title')}</h1>
-                <HintButton hint={i18n("account.hint", { facility: t.facility.toLowerCase() })} />
+                <HintButton hint={i18n("account.hint", { facility: lowerCase(t.facility) })} />
             </div>
 
             {/* Profile Card */}

@@ -6,6 +6,7 @@ import { authenticate, validateMaintenanceCreate, validateMaintenanceReview, val
 import { requireRole } from '../middleware/requireRole';
 import { Prisma, UserRole, MaintenanceStatus } from '@prisma/client';
 import logger from '../config/logger';
+import { parsePositiveInteger } from '../utils/queryParams';
 import {
     createMaintenanceRecord,
     updateMaintenanceRecord,
@@ -35,6 +36,10 @@ import {
     writeReservedStorageUpload,
 } from '../services/storageDeletionOutboxService';
 import { getStorageService } from '../services/storageService';
+import {
+    LEGACY_MAINTENANCE_PHOTO_RESERVATION_BYTES,
+    lockTenantQuotaBoundary,
+} from '../services/tenantQuotaService';
 
 const router = Router();
 
@@ -108,8 +113,8 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
             q,
             fromDate,
             toDate,
-            page = 1,
-            limit = 20
+            page: rawPage,
+            limit: rawLimit
         } = req.query;
         const isRequester = user.role === UserRole.REQUESTER;
         const accessibleFacilityIds = await getAccessibleFacilityIds(db, user);
@@ -191,7 +196,9 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
             ];
         }
 
-        const skip = (Number(page) - 1) * Number(limit);
+        const page = parsePositiveInteger(rawPage, 1, 1_000_000);
+        const limit = parsePositiveInteger(rawLimit, 20, 100);
+        const skip = (page - 1) * limit;
 
         const [records, total] = await Promise.all([
             db.maintenanceRecord.findMany({
@@ -588,6 +595,7 @@ const toPhotoResponse = (
 ) => {
     const safePhoto = { ...photo };
     delete safePhoto.filePath;
+    delete safePhoto.fileSize;
     return {
         ...safePhoto,
         url: photoDownloadUrl(maintenanceRecordId, photo.id),
@@ -755,6 +763,7 @@ router.post('/:id/photos',
                 preparedPhotos.map((prepared) => ({
                     category: 'maintenance-photos',
                     filename: prepared.fileName,
+                    byteSize: prepared.buffer.byteLength,
                 })),
             );
             const processedPhotos: Array<
@@ -781,6 +790,7 @@ router.post('/:id/photos',
             // commit together, so concurrent requests cannot exceed the limit.
             const createdPhotos = await db.$transaction(async (tx: any) => {
                 await enforceStorageReferenceWriteDeadline(tx);
+                await lockTenantQuotaBoundary(tx, user.companyId);
                 const lockedRows = await tx.$queryRaw(Prisma.sql`
                     SELECT "id"
                     FROM "maintenance_records"
@@ -818,6 +828,7 @@ router.post('/:id/photos',
                         data: {
                             fileName: processed.fileName,
                             filePath: processed.filePath,
+                            fileSize: BigInt(processed.buffer.byteLength),
                             maintenanceRecordId: id,
                             companyId: user.companyId
                         }
@@ -852,6 +863,16 @@ router.post('/:id/photos',
             });
         } catch (error: unknown) {
             if (sendFacilityScopeError(res, error)) return;
+            if (error && typeof error === 'object' && 'code' in error
+                && error.code === 'SUBSCRIPTION_STORAGE_LIMIT_REACHED') {
+                sendPhotoError(
+                    res,
+                    413,
+                    String(error.code),
+                    'Subscription storage allowance would be exceeded',
+                );
+                return;
+            }
             if (error instanceof PhotoRouteError) {
                 sendPhotoError(res, error.status, error.code, error.message);
                 return;
@@ -874,6 +895,7 @@ router.delete(
             const { id, photoId } = req.params;
 
             const deletion = await db.$transaction(async (tx) => {
+                await lockTenantQuotaBoundary(tx, user.companyId);
                 const lockedRows = await tx.$queryRaw(Prisma.sql`
                     SELECT "id"
                     FROM "maintenance_records"
@@ -897,7 +919,16 @@ router.delete(
                 });
                 if (!photo) return null;
 
-                const queued = await queueStorageDeletion(tx, user.companyId, photo.filePath);
+                const queued = await queueStorageDeletion(
+                    tx,
+                    user.companyId,
+                    photo.filePath,
+                    {
+                        byteSize: photo.fileSize > 0n
+                            ? photo.fileSize
+                            : LEGACY_MAINTENANCE_PHOTO_RESERVATION_BYTES,
+                    },
+                );
                 await tx.photo.delete({ where: { id: photoId } });
                 return queued;
             });

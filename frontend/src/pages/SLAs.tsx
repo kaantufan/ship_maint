@@ -11,6 +11,7 @@ import { useAuthStore, isManager, isTenantAdmin } from '../store/authStore';
 import { useFacilityStore } from '../store/facilityStore';
 import { useFacilityFeatures } from '../hooks/useFacilityFeatures';
 import { queryKeys } from '../services/queryKeys';
+import AccessDenied from '../components/AccessDenied';
 
 const DEFAULT_FORM: CreateSLAInput = {
   name: '',
@@ -149,6 +150,8 @@ export default function SLAs() {
       </div>
     );
   }
+  // VIEWER/TECHNICIAN may open the route but can read neither configs (ADMIN) nor breaches (MANAGER+).
+  if (!canEdit && !canReadBreaches) return <AccessDenied />;
 
   return (
     /* v7.4 A7: standard page template — full-width, left-aligned header like every other list page */
@@ -156,7 +159,7 @@ export default function SLAs() {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
         <div>
-          <h1 className="text-3xl font-bold tracking-tight flex items-center gap-2">
+          <h1 className="page-title flex items-center gap-2">
             <Clock className="text-n-accent" size={28} />
             {t('sla.title')}
           </h1>

@@ -15,6 +15,7 @@ import {
 import { embedChunks } from '../services/ai/embeddingService';
 import { assertAiQuotaAvailable, type AiQuotaReservation } from '../services/ai/quotaService';
 import { estimateCost, logAiCost } from '../services/ai/costTracker';
+import { estimateProviderTextTokenUpperBound } from '../services/ai/promptBudget';
 import { getModelInfo, isAIRuntimeEnabled } from '../config/aiConfig';
 import {
     assertTenantOwnedStorageKey,
@@ -522,7 +523,7 @@ async function processDocumentJob(job: Job<DocumentJobData>): Promise<DocumentPr
         // retries, and jobs created outside the HTTP route cannot bypass the
         // same hard-stop policy as chat and streaming requests.
         const embeddingTokens = chunks.reduce(
-            (total, chunk) => total + Math.max(1, Math.ceil(chunk.content.length / 4)),
+            (total, chunk) => total + estimateProviderTextTokenUpperBound(chunk.content),
             0,
         );
         const modelInfo = getModelInfo();

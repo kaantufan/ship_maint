@@ -1,8 +1,13 @@
 import { Sector, UserRole } from '@prisma/client';
 
 import type { TenantPrismaClient } from '../config/tenantPrisma';
-import { CAPABILITY_KEYS, getFacilityCapabilities, type CapabilityMap } from './capabilityService';
-import { getAccessibleFacilityIds } from './facilityScopeService';
+import {
+    CAPABILITY_KEYS,
+    getFacilityCapabilities,
+    type CapabilityActor,
+    type CapabilityMap,
+} from './capabilityService';
+import { getAccessibleFacilityIds, type FacilityScopeUser } from './facilityScopeService';
 import { MobileApiError, type MobileAuthContext } from './mobileAuthService';
 
 export type MobileAuthorizedFacility = {
@@ -26,7 +31,7 @@ function featureRecord(value: unknown): Record<string, unknown> {
  */
 export async function resolveMobileFieldFacility(
     db: TenantPrismaClient,
-    auth: MobileAuthContext,
+    auth: { user: FacilityScopeUser & CapabilityActor },
     facilityId: string,
 ): Promise<MobileAuthorizedFacility> {
     const company = await db.company.findFirst({
@@ -72,6 +77,18 @@ export function assertMobileMutationRole(auth: MobileAuthContext): void {
     }
 }
 
+const MOBILE_WORK_REVIEW_ROLES = new Set<UserRole>([
+    UserRole.MANAGER,
+    UserRole.ADMIN,
+    UserRole.SUPER_ADMIN,
+]);
+
+export function assertMobileWorkReviewRole(auth: MobileAuthContext): void {
+    if (!MOBILE_WORK_REVIEW_ROLES.has(auth.user.role)) {
+        throw new MobileApiError(403, 'MOBILE_APPROVAL_FORBIDDEN', 'Current role cannot review work orders');
+    }
+}
+
 export function assertMobileWorkReadRole(auth: MobileAuthContext): void {
     if (auth.user.role === UserRole.REQUESTER) {
         throw new MobileApiError(403, 'MOBILE_WORK_FORBIDDEN', 'Requester access is limited to owned requests');
@@ -84,7 +101,7 @@ export function assertMobileAssetReadRole(auth: MobileAuthContext): void {
     }
 }
 
-export function mobileWorkOrderScope(auth: MobileAuthContext, facilityId: string, id?: string) {
+export function mobileWorkOrderScope(auth: { user: { id: string; role: UserRole } }, facilityId: string, id?: string) {
     return {
         ...(id ? { id } : {}),
         facilityId,

@@ -35,7 +35,9 @@ export interface SocketJwtPayload {
 /** Signature/claim-only handshake phase; performs no Redis or database I/O. */
 export const preverifySocketToken = (token: string): SocketJwtPayload | null => {
     try {
-        const decoded = jwt.verify(token, config.jwtSecret) as SocketJwtPayload;
+        const decoded = jwt.verify(token, config.jwtSecret, {
+            algorithms: ['HS256'],
+        }) as SocketJwtPayload;
         if (
             decoded.type !== 'user'
             || typeof decoded.userId !== 'string'

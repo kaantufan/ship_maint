@@ -17,7 +17,9 @@ import {
   exportToJSON,
   exportToPDF,
 } from '../services/reporting/reportExporter';
+import { PdfCapacityError } from '../services/reporting/pdfGenerator';
 import logger from '../config/logger';
+import { parsePositiveInteger } from '../utils/queryParams';
 
 const router = Router();
 
@@ -82,13 +84,6 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
   const prototype = Object.getPrototypeOf(value);
   return prototype === Object.prototype || prototype === null;
-}
-
-function parsePositiveInteger(value: unknown, fallback: number, maximum: number): number {
-  if (typeof value !== 'string' || !/^\d+$/.test(value)) return fallback;
-  const parsed = Number(value);
-  if (!Number.isSafeInteger(parsed) || parsed < 1) return fallback;
-  return Math.min(parsed, maximum);
 }
 
 function parseOptionalString(
@@ -563,6 +558,10 @@ router.get('/:id/export/:format', authenticate, requireRole('VIEWER'), async (re
     res.setHeader('Content-Disposition', `attachment; filename="${filenameBase}.json"`);
     return res.send(json);
   } catch (error) {
+    if (error instanceof PdfCapacityError) {
+      res.setHeader('Retry-After', '5');
+      return sendError(res, 503, error.code, error.message);
+    }
     if (error instanceof ReportExportLimitError) {
       return sendError(
         res,

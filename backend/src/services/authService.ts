@@ -1,7 +1,8 @@
 import { prisma } from '../config/database';
 import { config } from '../config';
-import jwt from 'jsonwebtoken';
+import jwt, { SignOptions } from 'jsonwebtoken';
 import crypto from 'crypto';
+import net from 'net';
 import bcrypt from 'bcryptjs';
 import { Prisma, UserRole } from '@prisma/client';
 import {
@@ -86,6 +87,126 @@ function samePasswordHashDigest(left: string, passwordHash: string): boolean {
 // Longer than the browser refresh client's 30s request timeout. A second tab
 // may observe the committed DB rotation before the winner's Set-Cookie reaches
 // the browser; it must remain retryable throughout that delivery window.
+export interface AccountLockResult {
+    locked: boolean;
+    retryAfterMs?: number;
+    /** Which counter tripped: one source network, or the account as a whole. */
+    scope?: 'source' | 'account';
+}
+
+interface LockoutRule {
+    windowMs: number;
+    maxFailures: number;
+}
+
+const MINUTE_MS = 60 * 1000;
+const HOUR_MS = 60 * MINUTE_MS;
+
+/**
+ * Failed-login lockout thresholds.
+ *
+ * `source` keeps the original progressive limits (5 / 15 min, 10 / 1 h) but
+ * scopes them to one (account, client network) pair and adds a daily cap so a
+ * single network cannot grind through the account-wide budget on its own.
+ *
+ * `account` is the global ceiling across all networks. It caps distributed
+ * guessing at 100 attempts per account per day (the previous account-wide
+ * policy allowed up to ~240/day), while a real user signing in from a fresh
+ * network keeps working until a distributed attacker crosses it from at least
+ * three (hourly) or five (daily) distinct networks.
+ */
+export const LOGIN_LOCKOUT_POLICY: { source: LockoutRule[]; account: LockoutRule[] } = {
+    source: [
+        { windowMs: 15 * MINUTE_MS, maxFailures: 5 },
+        { windowMs: HOUR_MS, maxFailures: 10 },
+        { windowMs: 24 * HOUR_MS, maxFailures: 20 },
+    ],
+    account: [
+        { windowMs: HOUR_MS, maxFailures: 30 },
+        { windowMs: 24 * HOUR_MS, maxFailures: 100 },
+    ],
+};
+
+const LOGIN_LOCKOUT_RULES = [...LOGIN_LOCKOUT_POLICY.source, ...LOGIN_LOCKOUT_POLICY.account];
+const LOGIN_LOCKOUT_MAX_WINDOW_MS = Math.max(...LOGIN_LOCKOUT_RULES.map((rule) => rule.windowMs));
+const LOGIN_LOCKOUT_SCAN_LIMIT = Math.max(...LOGIN_LOCKOUT_RULES.map((rule) => rule.maxFailures));
+
+/**
+ * Returns how long the lock lasts (ms) for the strictest tripped rule, or null.
+ * `failures` must be sorted newest first. A rule with threshold N stays tripped
+ * until the N-th newest failure leaves its window.
+ */
+function evaluateLockoutRules(
+    failures: ReadonlyArray<{ createdAt: Date }>,
+    rules: ReadonlyArray<LockoutRule>,
+    nowMs: number,
+): number | null {
+    let retryAfterMs: number | null = null;
+    for (const rule of rules) {
+        const pivot = failures[rule.maxFailures - 1];
+        if (!pivot) continue;
+        const remainingMs = pivot.createdAt.getTime() + rule.windowMs - nowMs;
+        if (remainingMs <= 0) continue;
+        retryAfterMs = Math.max(retryAfterMs ?? 0, remainingMs);
+    }
+    return retryAfterMs;
+}
+
+function expandIpv6(address: string): string[] | null {
+    let value = address;
+    // Embedded IPv4 tail (e.g. 64:ff9b::1.2.3.4) becomes two hextets.
+    const v4Tail = value.match(/^(.*:)(\d{1,3}(?:\.\d{1,3}){3})$/);
+    if (v4Tail) {
+        const octets = v4Tail[2].split('.').map(Number);
+        value = `${v4Tail[1]}${((octets[0] << 8) | octets[1]).toString(16)}:${((octets[2] << 8) | octets[3]).toString(16)}`;
+    }
+    const halves = value.split('::');
+    if (halves.length > 2) return null;
+    const head = halves[0] ? halves[0].split(':') : [];
+    const tail = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+    const missing = 8 - head.length - tail.length;
+    if (halves.length === 2 ? missing < 1 : missing !== 0) return null;
+    const groups = [...head, ...Array(halves.length === 2 ? missing : 0).fill('0'), ...tail];
+    if (groups.some((group) => !/^[0-9a-f]{1,4}$/.test(group))) return null;
+    return groups.map((group) => group.padStart(4, '0'));
+}
+
+/**
+ * Coarse client-network key for lockout bucketing: IPv4 /24, IPv6 /64.
+ * Grouping by network (not exact address) stops an attacker from rotating
+ * through addresses of one allocation to multiply their per-source budget.
+ * Returns null when the address is unknown, so callers fall back to strict
+ * account-wide counting.
+ */
+export function loginSourceNetworkKey(ipAddress: string | null | undefined): string | null {
+    if (typeof ipAddress !== 'string') return null;
+    let address = ipAddress.trim().toLowerCase();
+    if (!address || address === 'unknown') return null;
+    if (address.startsWith('[') && address.includes(']')) address = address.slice(1, address.indexOf(']'));
+    const zoneIndex = address.indexOf('%');
+    if (zoneIndex !== -1) address = address.slice(0, zoneIndex);
+
+    const mapped = address.match(/^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/);
+    if (mapped) address = mapped[1];
+
+    if (net.isIPv4(address)) {
+        return `v4:${address.split('.').slice(0, 3).join('.')}`;
+    }
+    if (net.isIPv6(address)) {
+        const groups = expandIpv6(address);
+        if (groups) {
+            // ::ffff:0:0/96 written in hex form is still an IPv4 client.
+            if (groups.slice(0, 6).join(':') === '0000:0000:0000:0000:0000:ffff') {
+                const hi = parseInt(groups[6], 16);
+                const lo = parseInt(groups[7], 16);
+                return `v4:${hi >> 8}.${hi & 0xff}.${lo >> 8}`;
+            }
+            return `v6:${groups.slice(0, 4).join(':')}`;
+        }
+    }
+    return `raw:${address}`;
+}
+
 export const REFRESH_ROTATION_RETRY_GRACE_MS = 45_000;
 
 export class RefreshAlreadyRotatedError extends Error {
@@ -137,20 +258,23 @@ export class AuthService {
      * Mark a specific access token as revoked until it naturally expires.
      * Safe to call on already-expired tokens (no-op).
      */
-    revokeAccessToken(token: string): void {
+    async revokeAccessToken(token: string): Promise<void> {
+        let decoded: { exp?: number } | null;
         try {
-            const decoded = jwt.decode(token) as { exp?: number } | null;
-            if (!decoded?.exp) return;
-            const expiresAtMs = decoded.exp * 1000;
-            if (expiresAtMs <= Date.now()) return; // already expired, no need
-            const key = this.hashToken(token);
-            this.revokedAccessTokens.set(key, expiresAtMs);
-            // #13 — propagate the revocation to all instances via Redis (best-effort;
-            // TTL = remaining token lifetime so the key self-expires).
-            void redisSetRevokedToken(key, expiresAtMs - Date.now());
+            decoded = jwt.decode(token) as { exp?: number } | null;
         } catch {
             // ignore malformed tokens — they will fail jwt.verify anyway
+            return;
         }
+        if (!decoded?.exp) return;
+        const expiresAtMs = decoded.exp * 1000;
+        if (expiresAtMs <= Date.now()) return; // already expired, no need
+        const key = this.hashToken(token);
+        this.revokedAccessTokens.set(key, expiresAtMs);
+        // Logout is not acknowledged until the cross-instance decision is
+        // durably stored. The local entry remains fail-closed if Redis rejects
+        // the write, while the route returns a retryable 503 to the caller.
+        await redisSetRevokedToken(key, expiresAtMs - Date.now());
     }
 
     /**
@@ -228,7 +352,7 @@ export class AuthService {
                 securityVersion: authorizationState.securityVersion,
             } as AccessTokenPayload,
             config.jwtSecret,
-            { expiresIn: config.jwtAccessExpiresIn as any },
+            { algorithm: 'HS256', expiresIn: config.jwtAccessExpiresIn as SignOptions['expiresIn'] },
         );
         const refreshTokenValue = crypto.randomBytes(64).toString('hex');
         const refreshExpiresMs = this.parseDuration(config.jwtRefreshExpiresIn);
@@ -658,6 +782,7 @@ export class AuthService {
                 authzVersion,
                 securityVersion: authorizationState.securityVersion,
             } as AccessTokenPayload, config.jwtSecret, {
+                algorithm: 'HS256',
                 expiresIn: config.jwtAccessExpiresIn as any,
             });
             const replacement = await tx.refreshToken.create({
@@ -1077,7 +1202,7 @@ export class AuthService {
         identifier: string,
         ipAddress: string,
         success: boolean,
-        companyId: string,
+        companyId: string | null,
         userAgent?: string
     ): Promise<void> {
         const normalizedIdentifier = identifier.trim().toLowerCase();
@@ -1087,51 +1212,58 @@ export class AuthService {
     }
 
     /**
-     * Check if an account is locked due to too many failed attempts.
-     * Returns { locked: boolean, retryAfterMs?: number }
+     * Check whether a login for `identifier` from `ipAddress` must be refused
+     * because of earlier failed attempts.
+     *
+     * Failures are counted on two levels (see LOGIN_LOCKOUT_POLICY):
+     * - per (account, source network): the strict, progressive brute-force
+     *   limit. An attacker exhausting it only locks out their own network,
+     *   so a handful of bad passwords can no longer lock the real user out.
+     * - per account across all sources: a much higher ceiling that still
+     *   bounds distributed guessing and, once exceeded, locks every source.
+     *
+     * Callers that cannot supply the client address get the per-source
+     * limits applied to every failure (the previous, stricter behaviour).
      */
     async checkAccountLock(
         identifier: string,
-        companyId: string,
-    ): Promise<{ locked: boolean; retryAfterMs?: number }> {
+        companyId: string | null,
+        ipAddress?: string,
+    ): Promise<AccountLockResult> {
         const normalizedIdentifier = identifier.trim().toLowerCase();
-        const fifteenMinAgo = new Date(Date.now() - 15 * 60 * 1000);
-        const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000);
+        const nowMs = Date.now();
 
         // The legacy `email` column stores either normalized login identifier.
         // Count only inside the selected tenant to prevent cross-tenant locks.
-        const recentFailures = await prisma.loginAttempt.count({
+        // `companyId === null` selects the pre-tenant `shared:<email>` namespace.
+        // Bounded, newest-first read on the (email, createdAt) index; the
+        // newest LOGIN_LOCKOUT_SCAN_LIMIT rows are enough to evaluate every
+        // rule because the largest threshold equals that limit.
+        const failures: Array<{ ipAddress: string; createdAt: Date }> = await prisma.loginAttempt.findMany({
             where: {
                 email: normalizedIdentifier,
                 companyId,
                 success: false,
-                createdAt: { gte: fifteenMinAgo },
+                createdAt: { gte: new Date(nowMs - LOGIN_LOCKOUT_MAX_WINDOW_MS) },
             },
+            select: { ipAddress: true, createdAt: true },
+            orderBy: { createdAt: 'desc' },
+            take: LOGIN_LOCKOUT_SCAN_LIMIT,
         });
 
-        // Progressive lockout:
-        // 5+ failures in 15 min → 15 min lockout
-        // 10+ failures in 1 hour → 1 hour lockout
-        if (recentFailures >= 10) {
-            const hourFailures = await prisma.loginAttempt.count({
-                where: {
-                    email: normalizedIdentifier,
-                    companyId,
-                    success: false,
-                    createdAt: { gte: oneHourAgo },
-                },
-            });
+        const accountRetryMs = evaluateLockoutRules(failures, LOGIN_LOCKOUT_POLICY.account, nowMs);
 
-            if (hourFailures >= 10) {
-                return { locked: true, retryAfterMs: 60 * 60 * 1000 };
-            }
+        const sourceKey = loginSourceNetworkKey(ipAddress);
+        const sourceFailures = sourceKey === null
+            ? failures
+            : failures.filter((failure) => loginSourceNetworkKey(failure.ipAddress) === sourceKey);
+        const sourceRetryMs = evaluateLockoutRules(sourceFailures, LOGIN_LOCKOUT_POLICY.source, nowMs);
+
+        if (accountRetryMs === null && sourceRetryMs === null) return { locked: false };
+        if (accountRetryMs !== null && (sourceRetryMs === null || accountRetryMs >= sourceRetryMs)) {
+            return { locked: true, retryAfterMs: accountRetryMs, scope: 'account' };
         }
-
-        if (recentFailures >= 5) {
-            return { locked: true, retryAfterMs: 15 * 60 * 1000 };
-        }
-
-        return { locked: false };
+        return { locked: true, retryAfterMs: sourceRetryMs!, scope: 'source' };
     }
 
     /**

@@ -25,7 +25,14 @@ function ownedSecretBundle(sentinel = 'a'.repeat(64)) {
     return { sentinelPath, identitiesPath };
 }
 
-function validConfiguration() {
+function validConfiguration(options: {
+    authorizationVersion?: (digest: string) => string;
+    manifestSecurityVersion?: (index: number) => unknown;
+    tokenSecurityVersion?: (index: number, manifestVersion: unknown) => unknown;
+} = {}) {
+    const authorizationVersion = options.authorizationVersion ?? ((digest: string) => `v2:${digest}`);
+    const manifestSecurityVersion = options.manifestSecurityVersion ?? (() => 1);
+    const tokenSecurityVersion = options.tokenSecurityVersion ?? ((_index, version) => version);
     const sentinel = 'a'.repeat(64);
     const { sentinelPath, identitiesPath } = ownedSecretBundle(sentinel);
     const sentinelHash = crypto.createHash('sha256').update(sentinel).digest('hex');
@@ -40,17 +47,22 @@ function validConfiguration() {
         const suffix = String(index).padStart(3, '0');
         const userId = `load-user-${suffix}`;
         const facilityId = `facility-${index % 11}`;
+        const securityVersion = manifestSecurityVersion(index);
         return {
             index,
             userId,
             facilityId,
+            securityVersion,
             accessToken: jwt.sign({
                 userId,
                 email: `release.load.${suffix}.release-load-profile@neryth.test`,
                 role: 'VIEWER',
                 companyId,
                 type: 'user',
-                authzVersion: crypto.createHash('sha256').update(`authz-${index}`).digest('hex'),
+                authzVersion: authorizationVersion(
+                    crypto.createHash('sha256').update(`authz-${index}`).digest('hex'),
+                ),
+                securityVersion: tokenSecurityVersion(index, securityVersion),
                 releaseLoadFacilityId: facilityId,
             }, jwtSecret, { algorithm: 'HS256', expiresIn: '30m' }),
         };
@@ -141,6 +153,39 @@ describe('release load profile', () => {
         }
     });
 
+    it('rejects legacy and malformed authorization fingerprints from release identities', () => {
+        for (const format of [
+            (digest: string) => digest,
+            (digest: string) => `v2::${digest}`,
+        ]) {
+            const invalid = validConfiguration({ authorizationVersion: format });
+            expect(() => createReleaseLoadProfile(invalid.environment, invalid.attestation))
+                .toThrow(/identity access token claims are invalid/i);
+        }
+    });
+
+    it.each([undefined, 0, -1, 1.5, 2])(
+        'rejects a missing, unsafe, or mismatched token securityVersion claim: %s',
+        (tokenSecurityVersion) => {
+            const invalid = validConfiguration({
+                tokenSecurityVersion: () => tokenSecurityVersion,
+            });
+            expect(() => createReleaseLoadProfile(invalid.environment, invalid.attestation))
+                .toThrow(/identity access token claims are invalid/i);
+        },
+    );
+
+    it.each([undefined, 0, -1, 1.5])(
+        'rejects an invalid manifest securityVersion: %s',
+        (securityVersion) => {
+            const invalid = validConfiguration({
+                manifestSecurityVersion: () => securityVersion,
+            });
+            expect(() => createReleaseLoadProfile(invalid.environment, invalid.attestation))
+                .toThrow(/identity security version is invalid/i);
+        },
+    );
+
     it('activates only after exact database and dataset attestation', async () => {
         const valid = validConfiguration();
         const db = {
@@ -198,27 +243,32 @@ describe('release load profile', () => {
         }
         const otherValid = jwt.sign({
             userId: 'other-valid-user', email: 'other@neryth.test', role: 'VIEWER',
-            companyId: valid.attestation.companyId, type: 'user', authzVersion: 'f'.repeat(64),
+            companyId: valid.attestation.companyId, type: 'user', authzVersion: `v2:${'f'.repeat(64)}`,
+            securityVersion: 1,
             releaseLoadFacilityId: 'facility-0',
         }, valid.jwtSecret, { algorithm: 'HS256', expiresIn: '30m' });
         const foreignCompany = jwt.sign({
             userId: valid.identities[0].userId, email: 'release.load.000.release-load-profile@neryth.test', role: 'VIEWER',
-            companyId: 'codex-audit-foreign-company', type: 'user', authzVersion: 'f'.repeat(64),
+            companyId: 'codex-audit-foreign-company', type: 'user', authzVersion: `v2:${'f'.repeat(64)}`,
+            securityVersion: 1,
             releaseLoadFacilityId: valid.identities[0].facilityId,
         }, valid.jwtSecret, { algorithm: 'HS256', expiresIn: '30m' });
         const revokedAuthorization = jwt.sign({
             userId: valid.identities[0].userId, email: 'release.load.000.release-load-profile@neryth.test', role: 'VIEWER',
-            companyId: valid.attestation.companyId, type: 'user', authzVersion: '0'.repeat(64),
+            companyId: valid.attestation.companyId, type: 'user', authzVersion: `v2:${'0'.repeat(64)}`,
+            securityVersion: 1,
             releaseLoadFacilityId: valid.identities[0].facilityId,
         }, valid.jwtSecret, { algorithm: 'HS256', expiresIn: '30m' });
         const wrongRole = jwt.sign({
             userId: valid.identities[0].userId, email: 'release.load.000.release-load-profile@neryth.test', role: 'TECHNICIAN',
-            companyId: valid.attestation.companyId, type: 'user', authzVersion: 'f'.repeat(64),
+            companyId: valid.attestation.companyId, type: 'user', authzVersion: `v2:${'f'.repeat(64)}`,
+            securityVersion: 1,
             releaseLoadFacilityId: valid.identities[0].facilityId,
         }, valid.jwtSecret, { algorithm: 'HS256', expiresIn: '30m' });
         const wrongFacility = jwt.sign({
             userId: valid.identities[0].userId, email: 'release.load.000.release-load-profile@neryth.test', role: 'VIEWER',
-            companyId: valid.attestation.companyId, type: 'user', authzVersion: 'f'.repeat(64),
+            companyId: valid.attestation.companyId, type: 'user', authzVersion: `v2:${'f'.repeat(64)}`,
+            securityVersion: 1,
             releaseLoadFacilityId: 'facility-foreign',
         }, valid.jwtSecret, { algorithm: 'HS256', expiresIn: '30m' });
         for (const request of [

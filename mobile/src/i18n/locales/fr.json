@@ -5,22 +5,37 @@
   "direction": {
     "restartRequired": "Redémarrez l’application pour appliquer le sens de lecture sélectionné."
   },
+  "screenProtection": {
+    "armingTitle": "Protection de cet écran",
+    "armingDescription": "Neryth active la protection de l’appareil avant d’ouvrir les données du compte ou de maintenance.",
+    "failureTitle": "Protection d’écran indisponible",
+    "failureDescription": "Neryth a gardé l’espace de travail fermé, car la protection de l’appareil n’a pas pu être confirmée. Fermez complètement Neryth puis rouvrez l’application avant de continuer.",
+    "timeoutTitle": "La protection d’écran prend plus de temps que prévu",
+    "timeoutDescription": "L’espace de travail reste fermé pendant que la même demande de protection se termine. Réessayez cette demande sans ouvrir de données du compte.",
+    "retry": "Réessayer la protection d’écran"
+  },
   "navigation": {
-    "myWork": "Mon travail",
     "work": "Travail",
+    "approvals": "Approbations",
     "assets": "Équipements",
-    "inbox": "Boîte de réception",
-    "more": "Plus"
+    "notifications": "Notifications",
+    "account": "Compte"
   },
   "accessibility": {
-    "myWorkTab": "Ouvrir l’onglet Mon travail",
     "workTab": "Ouvrir l’onglet Travail",
+    "approvalsTab": "Ouvrir l’onglet Approbations",
     "assetsTab": "Ouvrir l’onglet Équipements",
-    "inboxTab": "Ouvrir l’onglet Boîte de réception",
-    "moreTab": "Ouvrir l’onglet Plus",
+    "notificationsTab": "Ouvrir l’onglet Notifications",
+    "accountTab": "Ouvrir l’onglet Compte",
     "themeButton": "Changer le thème de couleur",
     "openQr": "Ouvrir le lecteur QR contextuel",
-    "stateGallery": "Galerie des états de base"
+    "stateGallery": "Galerie des états de base",
+    "dismissKeyboard": "Masquer le clavier",
+    "badgeCount": "À traiter : {{count}}"
+  },
+  "validation": {
+    "title": "Vérifiez le champ signalé",
+    "firstErrorMessage": "{{field}} doit être corrigé. Corrigez-le avant de continuer."
   },
   "context": {
     "facility": "Site",
@@ -36,11 +51,27 @@
     "neverSynced": "Jamais synchronisé",
     "noActiveRecord": "Aucun enregistrement actif",
     "saveState": "État de l’enregistrement",
-    "heading": "Contexte opérationnel"
+    "heading": "Contexte opérationnel",
+    "showDetails": "Détails du compte et de la synchronisation",
+    "hideDetails": "Masquer les détails",
+    "details": "Détails",
+    "syncedAt": "Dernière mise à jour {{time}}",
+    "offlineWaiting": "Hors ligne · en attente d’envoi",
+    "openSyncCenter": "Ouvrir l’état de synchronisation",
+    "changeFacility": "Changer de site",
+    "identityValue": "{{name}} · {{role}}"
+  },
+  "facilitySelection": {
+    "title": "Sélectionner un site",
+    "description": "Choisissez le site sur lequel vous travaillez. Neryth vérifiera votre accès actuel avant d’ouvrir ses données opérationnelles.",
+    "confirm": "Utiliser le site sélectionné",
+    "confirming": "Vérification du site…",
+    "failed": "Aucune donnée de site n’a été ouverte. Réessayez en toute sécurité.",
+    "unavailable": "Aucun site actif n’est encore attribué à ce compte. Demandez à l’administrateur de votre organisation de configurer un site et de vous y affecter, puis rouvrez l’application."
   },
   "screens": {
     "myWorkTitle": "Mon travail",
-    "myWorkSubtitle": "Travail attribué, prêt pour le terrain",
+    "myWorkSubtitle": "Choisissez une tâche et suivez les étapes.",
     "workTitle": "Travail",
     "workSubtitle": "Vue du travail limité au site",
     "assetsTitle": "Équipements",
@@ -48,21 +79,33 @@
     "inboxTitle": "Boîte de réception",
     "inboxSubtitle": "Mises à jour opérationnelles à traiter",
     "moreTitle": "Plus",
-    "moreSubtitle": "Préférences et états de base"
+    "moreSubtitle": "Préférences et états de base",
+    "devicesTitle": "Appareils",
+    "devicesSubtitle": "Vérifier l’accès et récupérer en sécurité",
+    "workOrderTitle": "Ordre de travail",
+    "requestTitle": "Demande",
+    "newRequestTitle": "Nouvelle demande",
+    "assetTitle": "Équipement",
+    "reviewTitle": "Vérification",
+    "notificationTitle": "Notification",
+    "securityTitle": "Sécurité et appareils",
+    "privacyTitle": "Confidentialité et compte",
+    "assistantTitle": "Assistant IA"
   },
   "actions": {
     "open": "Ouvrir",
     "openQr": "Scanner le QR de l’équipement",
     "retry": "Réessayer",
+    "refresh": "Actualiser",
     "review": "Examiner",
     "continue": "Continuer",
     "switchTheme": "Changer de thème",
     "qrPreviewUnavailable": "Aperçu QR indisponible",
-    "qrUnavailableExplanation": "La caméra et l’autorisation des équipements arrivent dans la Tâche 6.",
     "previewRetry": "Prévisualiser la nouvelle tentative",
     "previewReview": "Prévisualiser l’examen",
     "cancel": "Annuler",
-    "back": "Retour"
+    "back": "Retour",
+    "openSettings": "Ouvrir les Réglages"
   },
   "workspace": {
     "heading": "Aperçu de l’espace",
@@ -103,6 +146,30 @@
       "title": "La copie locale peut être ancienne",
       "description": "Vous pouvez la consulter en attendant la reconnexion."
     },
+    "unavailable": {
+      "title": "Données temporairement indisponibles",
+      "description": "Cette vue n’a pas pu être vérifiée. Réessayez avant de vous y fier."
+    },
+    "serverError": {
+      "title": "Serveur temporairement indisponible",
+      "description": "Les données les plus récentes n’ont pas pu être vérifiées. Réessayez avant de vous fier à cette vue."
+    },
+    "rateLimited": {
+      "title": "Trop de requêtes",
+      "description": "Le serveur demande à l’application d’attendre avant de réessayer.",
+      "retryAfter": "Réessayez dans {{time}} secondes.",
+      "retryAfter_zero": "Réessayez dans {{time}} secondes.",
+      "retryAfter_one": "Réessayez dans {{time}} seconde.",
+      "retryAfter_two": "Réessayez dans {{time}} secondes.",
+      "retryAfter_few": "Réessayez dans {{time}} secondes.",
+      "retryAfter_many": "Réessayez dans {{time}} secondes.",
+      "retryAfter_other": "Réessayez dans {{time}} secondes.",
+      "retryAvailable": "Vous pouvez réessayer maintenant."
+    },
+    "signInRequired": {
+      "title": "Connexion requise",
+      "description": "Votre session ne peut plus vérifier cette vue. Reconnectez-vous avant d’utiliser les données locales."
+    },
     "permissionDenied": {
       "title": "Accès indisponible",
       "description": "Votre rôle ou affectation de site n’autorise pas cette vue."
@@ -132,6 +199,37 @@
       "description": "L’enregistrement local est sain et prêt à continuer."
     }
   },
+  "assignedWorkList": {
+    "title": "Tâches attribuées",
+    "loading": "Chargement des travaux assignés…",
+    "empty": "Aucun travail n’est assigné à ce site.",
+    "stale": "Les travaux assignés n’ont pas pu être actualisés. Reconnectez-vous avant de vous fier à cette liste.",
+    "choose": "Choisissez un travail pour l’afficher ou le poursuivre.",
+    "open": "Ouvrir",
+    "selected": "Sélectionné",
+    "openHint": "Sélectionne ce travail précis sans le démarrer",
+    "selectionError": "Ce travail n’a pas pu être sélectionné. Actualisez la liste et réessayez.",
+    "itemLabel": "{{title}}, {{asset}}",
+    "otherWork": "Autres tâches",
+    "backToList": "Afficher les tâches attribuées",
+    "due": "Échéance {{date}}",
+    "overdue": "En retard depuis {{date}}",
+    "overdueDays": "En retard de {{count}} jours",
+    "overdueDays_zero": "En retard de {{count}} jours",
+    "overdueDays_one": "En retard de {{count}} jour",
+    "overdueDays_two": "En retard de {{count}} jours",
+    "overdueDays_few": "En retard de {{count}} jours",
+    "overdueDays_many": "En retard de {{count}} jours",
+    "overdueDays_other": "En retard de {{count}} jours",
+    "progress": "{{done}} / {{total}}",
+    "summary": {
+      "today": "Aujourd’hui",
+      "overdue": "En retard",
+      "tileLabel": "{{label}}: {{count}}",
+      "filterHint": "Affiche uniquement ces tâches. Touchez à nouveau pour tout afficher.",
+      "clearHint": "Le filtre est actif. Touchez pour afficher toutes les tâches."
+    }
+  },
   "workExecution": {
     "unlock": {
       "title": "Déverrouiller le travail hors ligne",
@@ -140,8 +238,21 @@
       "unlocking": "Déverrouillage",
       "revokedTitle": "Accès de l’appareil révoqué",
       "revokedBody": "Reconnectez-vous. Les données locales ne seront pas supprimées silencieusement.",
-      "keyUnavailableTitle": "Clé de preuve indisponible",
-      "keyUnavailableBody": "La preuve protégée nécessite récupération ou quarantaine."
+      "keyUnavailableTitle": "Impossible d’ouvrir les travaux enregistrés",
+      "keyUnavailableBody": "La preuve protégée nécessite récupération ou quarantaine.",
+      "onlineRequiredTitle": "Vérification en ligne requise",
+      "onlineRequiredBody": "Vos travaux enregistrés sont en sécurité sur cet appareil. Pour les ouvrir, une vérification auprès du serveur est nécessaire. Vérifiez votre connexion et réessayez.",
+      "biometricInvalidatedTitle": "Le déverrouillage biométrique nécessite votre attention",
+      "biometricInvalidatedBody": "Votre travail hors ligne reste protégé. Reconnectez-vous avec votre mot de passe pour rétablir l’accès ou reconfigurer la biométrie.",
+      "biometricRetryTitle": "Le déverrouillage biométrique n’a pas abouti",
+      "biometricRetryBody": "Votre travail hors ligne reste verrouillé. Réessayez la biométrie ou connectez-vous avec votre mot de passe lorsque vous êtes en ligne.",
+      "retry": "Réessayer la biométrie",
+      "passwordFallback": "Se connecter avec le mot de passe"
+    },
+    "biometric": {
+      "promptMessage": "Déverrouiller le travail hors ligne Neryth",
+      "promptDescription": "Confirmez votre identité pour protéger le travail hors ligne sur cet appareil.",
+      "promptSubtitle": "Neryth CMMS"
     },
     "card": {
       "open": "Ouvrir le travail",
@@ -159,7 +270,42 @@
       "capture": "Capturer",
       "replace": "Remplacer la photo",
       "add": "Ajouter une preuve photo",
-      "protected": "La photo est chiffrée et enregistrée sur cet appareil."
+      "protected": "La photo est chiffrée et enregistrée sur cet appareil.",
+      "failedTitle": "Impossible d’ajouter la photo",
+      "failedBody": "Prenez une autre photo et réessayez."
+    },
+    "evidence": {
+      "title": "Preuves",
+      "count": "{{count}} preuves sur {{maximum}}",
+      "count_zero": "{{count}} preuves sur {{maximum}}",
+      "count_one": "{{count}} preuve sur {{maximum}}",
+      "count_two": "{{count}} preuves sur {{maximum}}",
+      "count_few": "{{count}} preuves sur {{maximum}}",
+      "count_many": "{{count}} preuves sur {{maximum}}",
+      "count_other": "{{count}} preuves sur {{maximum}}",
+      "size": "Taille : {{size}}",
+      "addDocument": "Ajouter un document PDF",
+      "addSignature": "Ajouter une signature",
+      "protected": "La preuve est chiffrée et enregistrée sur cet appareil.",
+      "remove": "Retirer",
+      "removeNamed": "Retirer {{name}}",
+      "removeConfirmTitle": "Supprimer cette preuve ?",
+      "removeConfirm": "Supprimer",
+      "limitReached": "La limite de preuves est atteinte. L’élément supplémentaire a été supprimé en toute sécurité.",
+      "updateFailed": "La liste des preuves n’a pas pu être mise à jour. Réessayez.",
+      "signatureTitle": "Recueillir la signature",
+      "signatureDescription": "Signez dans le cadre. La signature reste chiffrée avec ce brouillon de travail.",
+      "signatureAccessibilityGuidance": "Le dessin nécessite un toucher direct. Les personnes utilisant un lecteur d’écran peuvent annuler et ajouter une photo ou un document PDF.",
+      "signaturePadLabel": "Zone de dessin de la signature",
+      "signaturePadHint": "Dessinez dans le cadre par toucher direct.",
+      "useSignature": "Utiliser la signature",
+      "clearSignature": "Effacer la signature",
+      "signatureFailed": "La signature n’a pas pu être protégée. Réessayez.",
+      "kind": {
+        "PHOTO": "Photo",
+        "FILE": "Document PDF",
+        "SIGNATURE": "Signature"
+      }
     },
     "denied": {
       "VIEWER": "Le rôle lecteur est en lecture seule. Aucun changement hors ligne créé.",
@@ -170,11 +316,16 @@
       "pause": "Pause",
       "resume": "Reprendre",
       "review": "Vérifier la fin",
-      "submit": "Enregistrer sur cet appareil"
+      "submit": "Terminer et envoyer",
+      "submitOffline": "Enregistrer sur cet appareil",
+      "backToWork": "Retour à mon travail"
     },
     "review": {
       "title": "Vérifier et envoyer",
-      "summary": "{{completed}} points terminés · compteur {{meter}}"
+      "summary": "{{completed}} points terminés · compteur {{meter}}",
+      "checklistSummary": "{{completed}} éléments de la liste terminés",
+      "elapsedSummary": "Temps écoulé : {{hours}} h {{minutes}} min",
+      "evidenceSummary": "Preuves protégées : {{count}}"
     },
     "checklist": {
       "item1": "Isolation de sécurité confirmée",
@@ -186,10 +337,17 @@
     },
     "meter": {
       "label": "Relevé du compteur",
-      "placeholder": "Saisir une valeur numérique"
+      "labelRequired": "Relevé du compteur (obligatoire)",
+      "placeholder": "Saisir une valeur numérique",
+      "previous": "Dernière valeur enregistrée : {{value}}",
+      "hours": "{{value}} h",
+      "delta": "Écart depuis la dernière valeur : {{value}}",
+      "groupedInput": "N’utilisez pas de séparateur de milliers, p. ex. 1262,5",
+      "invalid": "Saisissez un nombre, p. ex. 1262,5"
     },
     "time": {
-      "capture": "Enregistrer l’heure actuelle"
+      "capture": "Enregistrer l’heure actuelle",
+      "captureHelp": "Le temps travaillé activement (hors pauses) est ajouté comme saisie de temps à ce travail."
     },
     "comment": {
       "label": "Commentaire sur le travail",
@@ -203,32 +361,49 @@
       "quantityPlaceholder": "0"
     },
     "sync": {
-      "title": "Centre de synchronisation"
+      "filterEmpty": "Aucun enregistrement de synchronisation ne correspond à ce filtre.",
+      "title": "Centre de synchronisation",
+      "filters": {
+        "ALL": "Tout",
+        "RETRYABLE": "Nouvel essai",
+        "CONFLICT": "Conflit",
+        "REJECTED": "Rejeté",
+        "QUARANTINED": "En quarantaine",
+        "RECOVERED": "Récupéré"
+      },
+      "retryAt": "Réessayer après {{time}}",
+      "receiptAt": "Enregistré le {{time}}",
+      "outcomes": {
+        "REQUEUED": "Remis en file",
+        "DEFERRED": "Reporté",
+        "CORRECTION_REQUIRED": "Correction prête à modifier",
+        "OMITTED": "Omis"
+      }
     },
     "receipts": {
       "LOCAL_DRAFT": {
-        "label": "Brouillon local",
+        "label": "Enregistré sur cet appareil",
         "description": "Enregistré uniquement dans le coffre chiffré de l’appareil."
       },
       "PENDING_EVIDENCE": {
-        "label": "Preuve en attente",
+        "label": "Envoi de la preuve en attente",
         "description": "Enregistré sur l’appareil; la preuve doit être transférée avant l’envoi au serveur."
       },
       "QUEUED": {
-        "label": "En file",
+        "label": "En attente d’envoi",
         "description": "Enregistré localement ; pas encore reçu par le serveur."
       },
       "SYNCING": {
-        "label": "Synchronisation",
+        "label": "Envoi en cours",
         "description": "Le transfert ne signifie pas que le changement est appliqué."
       },
       "ACCEPTED": {
-        "label": "Reçu par le serveur",
+        "label": "Le serveur traite la demande",
         "description": "Le serveur a durablement accepté l’opération."
       },
       "APPLIED": {
-        "label": "Appliqué",
-        "description": "Le serveur a appliqué l’opération et convergé."
+        "label": "Enregistré sur le serveur",
+        "description": "Le serveur a enregistré la modification. L’approbation opérationnelle et la sécurité de l’équipement doivent être vérifiées séparément."
       },
       "RETRYABLE": {
         "label": "Nouvelle tentative prévue",
@@ -253,6 +428,28 @@
       "assetName": "Pompe de cale BP-04",
       "facility": "Cale sèche 2",
       "identity": "Mara Chen · Technicienne"
+    },
+    "guided": {
+      "title": "Étape suivante",
+      "progress": "Étape {{current}} sur {{total}}",
+      "questionProgress": "Question {{current}} sur {{total}}",
+      "checks": "Contrôles",
+      "details": "Détails de la tâche",
+      "evidence": "Justificatifs",
+      "review": "Vérifier",
+      "continue": "Étape suivante",
+      "previous": "Étape précédente",
+      "editAnswers": "Modifier les réponses",
+      "saveFailed": "Vos modifications n’ont pas pu être enregistrées. Réessayez.",
+      "savedLocally": "Les modifications sont enregistrées sur cet appareil.",
+      "checksAnswered": "{{completed}} contrôles renseignés sur {{total}}",
+      "detailsIncomplete": "Renseignez les champs obligatoires avec des valeurs valides.",
+      "evidenceRequired": "Ajoutez au moins un justificatif pour continuer."
+    },
+    "task": {
+      "close": "Fermer",
+      "closeHint": "Votre brouillon reste enregistré sur cet appareil",
+      "stepsCount": "{{count}} étapes"
     }
   },
   "fixtures": {
@@ -264,11 +461,27 @@
       "title": "Se connecter à Neryth",
       "description": "Utilisez votre espace de travail et vos identifiants. L’accès de l’appareil est vérifié avant le travail hors ligne.",
       "workspace": "Espace de travail",
+      "workspaceHelp": "Votre administrateur vous donne le code de l’espace de travail",
       "identifier": "E-mail ou nom d’utilisateur",
       "password": "Mot de passe",
-      "error": "Échec de connexion ({{code}}).",
       "working": "Connexion en cours",
-      "action": "Se connecter"
+      "action": "Se connecter",
+      "validation": {
+        "workspace": "Saisissez un espace de travail d’au moins 2 caractères.",
+        "identifier": "Saisissez une adresse e-mail ou un identifiant d’au moins 2 caractères.",
+        "password": "Saisissez votre mot de passe.",
+        "workspaceFormat": "Le nom de l’espace de travail ne contient pas d’espaces.",
+        "identifierFormat": "Saisissez une adresse e-mail complète ou un nom d’utilisateur sans @."
+      },
+      "showPassword": "Afficher le mot de passe",
+      "hidePassword": "Masquer le mot de passe",
+      "connectionFailed": "Connexion impossible. Vérifiez votre connexion internet et réessayez.",
+      "rateLimited": "Trop de tentatives. Patientez quelques minutes, puis réessayez.",
+      "tagline": "Vos travaux de maintenance à portée de main, même hors ligne.",
+      "forgotPassword": "Mot de passe oublié ?",
+      "organisationAccount": "Votre organisation fournit votre compte.",
+      "privacy": "Confidentialité",
+      "remembered": "Mémorisé"
     },
     "assignedWorkUnavailable": {
       "title": "Travail assigné indisponible",
@@ -278,7 +491,36 @@
       "title": "Autorisation à renouveler",
       "description": "Le travail est verrouillé après une modification d’accès à l’appareil, au site ou aux autorisations. Reconnectez-vous."
     },
-    "offlineCachedWork": "Hors ligne — affichage du travail autorisé conservé dans le coffre de cet appareil."
+    "offlineCachedWork": "Hors ligne — affichage du travail autorisé conservé dans le coffre de cet appareil.",
+    "checkConnection": "Vérifier la connexion"
+  },
+  "logoutRecovery": {
+    "shellTitle": "Déconnexion sécurisée",
+    "shellDescription": "Neryth verrouille les données opérationnelles jusqu’à la fin de toutes les étapes de déconnexion.",
+    "signingOutTitle": "Déconnexion en cours",
+    "signingOutDescription": "L’accès sécurisé de l’appareil est en cours de fermeture. Gardez Neryth ouvert un instant.",
+    "localTitle": "La déconnexion requiert votre attention",
+    "localDescription": "Certaines données sécurisées sont encore en cours de fermeture sur cet appareil. L’accès opérationnel reste verrouillé jusqu’à votre nouvelle tentative.",
+    "serverTitle": "Déconnexion du serveur non confirmée",
+    "serverDescription": "Cet appareil est déconnecté, mais le serveur n’a pas pu confirmer la révocation. L’accès opérationnel reste verrouillé pendant la nouvelle tentative.",
+    "serverRejectedTitle": "Le serveur a refusé la confirmation de déconnexion",
+    "serverRejectedDescription": "Cet appareil est déconnecté. Reconnectez-vous et réessayez la révocation sur le serveur. Contactez l’assistance en cas de nouveau refus.",
+    "serverRejectedAction": "Réessayer la révocation serveur",
+    "serverTimedOutTitle": "Délai de déconnexion du serveur dépassé",
+    "serverTimedOutDescription": "Cet appareil est déconnecté. Vérifiez votre connexion, puis réessayez la confirmation du serveur.",
+    "serverTimedOutAction": "Réessayer après vérification",
+    "retry": "Réessayer la déconnexion sécurisée",
+    "retrying": "Nouvelle tentative de déconnexion",
+    "retryFailed": "La déconnexion sécurisée n’est pas encore terminée. Vérifiez la connexion et réessayez.",
+    "steps": {
+      "pendingOperations": "Protéger les opérations en attente",
+      "evidence": "Protéger les preuves enregistrées",
+      "session": "Supprimer la session de l’appareil",
+      "signing": "Fermer l’accès de signature",
+      "localCache": "Effacer le cache local du compte",
+      "vault": "Verrouiller le stockage sécurisé",
+      "server": "Confirmer la déconnexion du serveur"
+    }
   },
   "field": {
     "sectors": {
@@ -327,11 +569,15 @@
       "titlePlaceholder": "Que faut-il prendre en charge ?",
       "descriptionLabel": "Description",
       "descriptionPlaceholder": "Décrivez le problème et son emplacement",
+      "titleRequired": "Titre requis",
+      "descriptionRequired": "Description requise",
       "priorityLabel": "Priorité",
       "create": "Créer la demande",
       "creating": "Création de la demande",
       "createFailed": "La demande n’a pas été créée. Vérifiez la connexion et réessayez.",
-      "created": "Demande créée et reçue par le serveur."
+      "created": "Demande créée et reçue par le serveur.",
+      "emptyTitle": "Aucune demande pour le moment",
+      "forAsset": "Pour l’équipement : {{asset}}"
     },
     "work": {
       "priorityValue": "Priorité : {{priority}}",
@@ -344,10 +590,46 @@
       "reviewCommentPlaceholder": "Obligatoire pour demander une correction",
       "approve": "Approuver la réalisation sur le terrain",
       "requestCorrection": "Demander une correction",
+      "approved": "Approuvée",
+      "correctionRequested": "Correction demandée",
       "approvalUnavailable": "Les commandes d’approbation et de correction ne sont pas disponibles dans cette version mobile. Utilisez l’espace de travail web ; aucune modification n’a été envoyée.",
       "commandFailed": "La commande de l’ordre de travail n’a pas été appliquée. Actualisez avant de réessayer.",
       "operationsTitle": "Opérations terrain",
-      "operationalSummary": "{{approvals}} approbations · {{sync}} éléments de synchronisation à traiter · {{stock}} en rupture de stock"
+      "operationalSummary": "{{approvals}} · {{sync}} · {{stock}} en rupture de stock",
+      "approvalsCount": "{{count}} approbations",
+      "approvalsCount_zero": "{{count}} approbations",
+      "approvalsCount_one": "{{count}} approbation",
+      "approvalsCount_two": "{{count}} approbations",
+      "approvalsCount_few": "{{count}} approbations",
+      "approvalsCount_many": "{{count}} approbations",
+      "approvalsCount_other": "{{count}} approbations",
+      "syncAttentionCount": "{{count}} éléments de synchronisation à traiter",
+      "syncAttentionCount_zero": "{{count}} éléments de synchronisation à traiter",
+      "syncAttentionCount_one": "{{count}} élément de synchronisation à traiter",
+      "syncAttentionCount_two": "{{count}} éléments de synchronisation à traiter",
+      "syncAttentionCount_few": "{{count}} éléments de synchronisation à traiter",
+      "syncAttentionCount_many": "{{count}} éléments de synchronisation à traiter",
+      "syncAttentionCount_other": "{{count}} éléments de synchronisation à traiter",
+      "segments": {
+        "assigned": "Attribués",
+        "facility": "Site",
+        "requests": "Mes demandes"
+      },
+      "newRequest": "Nouvelle demande",
+      "correctionNoteRequired": "Rédigez une note pour demander une correction",
+      "reviewOnlineRequired": "Une connexion est requise pour vérifier",
+      "checklistSummary": "Contrôles : {{done}}/{{total}}",
+      "checkDone": "Fait",
+      "checkOpen": "Non fait",
+      "commentsValue": "Commentaires : {{count}}",
+      "facilityEmptyTitle": "Aucun ordre de travail",
+      "reviewReceived": "Votre décision a été reçue par le serveur."
+    },
+    "approvals": {
+      "pending": "En attente de vérification",
+      "emptyTitle": "Rien en attente d’approbation",
+      "offline": "Les demandes d’approbation et de correction nécessitent une connexion.",
+      "completed": "Terminé"
     },
     "assets": {
       "searchLabel": "Rechercher des équipements",
@@ -358,10 +640,14 @@
       "qrInstructions": "Placez un code QR Neryth autorisé dans le cadre.",
       "authorizingQr": "Autorisation du QR pour le site actif",
       "qrRejected": "Ce code QR est invalide ou non autorisé pour le site actif.",
+      "qrNotAsset": "Cette étiquette correspond à un site ou à un système. Scannez ici une étiquette d'équipement.",
       "systemValue": "Système : {{system}}",
       "partNumberValue": "Référence : {{number}}",
       "meterValue": "Compteur : {{value}}",
-      "notAvailable": "Indisponible"
+      "notAvailable": "Indisponible",
+      "emptyTitle": "Aucun équipement trouvé",
+      "criticalityValue": "Criticité : {{value}}",
+      "createRequest": "Créer une demande pour cet équipement"
     },
     "inbox": {
       "updatedAt": "Mis à jour {{time}}",
@@ -373,23 +659,33 @@
         "CORRECT": "Corriger la modification locale",
         "OMIT": "Omettre la modification locale"
       },
-      "allowedActions": "Actions de récupération disponibles : {{actions}}"
+      "allowedActions": "Actions de récupération disponibles : {{actions}}",
+      "actionNeeded": "Action requise",
+      "recent": "Mis à jour récemment",
+      "emptyTitle": "Aucune notification pour le moment",
+      "pushOff": "Les notifications sont désactivées. Ne manquez aucun nouveau travail.",
+      "pushTurnOn": "Activer",
+      "pushOpenSettings": "Ouvrir les Réglages"
     },
     "more": {
-      "noPendingDescription": "Aucune opération active de l’appareil ne nécessite d’intervention.",
+      "noPendingDescription": "Rien ne nécessite d’intervention",
       "syncNow": "Synchroniser maintenant",
       "facilityTitle": "Site actif",
       "facilityDescription": "Changer de site recharge les capacités, le travail et le périmètre d’autorisation.",
+      "facilitySwitched": "Passage à {{facility}} effectué.",
       "languageTitle": "Langue et sens de lecture",
       "languageDescription": "L’arabe bascule l’interface native en RTL après le redémarrage.",
       "accessibilityTitle": "Accessibilité",
       "accessibilityDescription": "La mise à l’échelle du texte système, les lecteurs d’écran, le contrôle par contacteur, la réduction des animations et le contraste élevé sont respectés.",
       "deviceRecoveryTitle": "Limites de récupération hors ligne",
-      "deviceRecoveryDescription": "Les travaux enregistrés après la dernière synchronisation réussie existent uniquement sur cet appareil. Si l’appareil est perdu ou devient inutilisable alors qu’il est totalement hors ligne, ces travaux non synchronisés ne peuvent pas être récupérés.",
+      "deviceRecoveryDescription": "Le travail non synchronisé reste uniquement sur cet appareil",
+      "manageDevices": "Gérer les appareils de confiance",
       "lowStorageTitle": "Espace de stockage faible",
       "lowStorageDescription": "Libérez de l’espace avant de capturer ou synchroniser d’autres preuves. Le travail local existant reste sur cet appareil ; ne supprimez pas les données de l’application.",
       "actionFailed": "L’action n’a pas pu être effectuée. Aucune donnée locale n’a été supprimée silencieusement.",
       "deliveryTitle": "Notifications et temps réel",
+      "securityRowSubtitle": "Biométrie, notifications et mises à jour en direct",
+      "securityRowTitle": "Sécurité et notifications",
       "deliveryDescription": "Push : {{push}} · Temps réel : {{realtime}}",
       "enablePush": "Activer les notifications opérationnelles",
       "pushEnabled": "Notifications opérationnelles activées",
@@ -397,11 +693,33 @@
       "privacyTitle": "Confidentialité et compte",
       "privacyDescription": "Consultez la politique de confidentialité ou envoyez une demande de suppression authentifiée.",
       "openPrivacy": "Ouvrir la politique de confidentialité",
+      "openAccountDeletion": "Comment fonctionne la suppression du compte",
       "requestDeletion": "Demander la suppression du compte",
       "deletionWarning": "Cette action révoque l’accès du compte et de l’appareil. Les journaux d’audit de maintenance requis par contrat peuvent être pseudonymisés et conservés.",
+      "currentPassword": "Mot de passe actuel",
+      "deletionReason": "Motif (facultatif)",
       "confirmDeletion": "Confirmer la demande de suppression",
+      "deletionAccepted": "Votre demande de suppression a été acceptée en toute sécurité. Consultez le parcours limité d’état de confidentialité pour suivre les mises à jour.",
       "deletionFailed": "La demande de suppression n’a pas été acceptée. Aucune donnée locale n’a été supprimée silencieusement.",
-      "signOut": "Se déconnecter"
+      "signOut": "Se déconnecter",
+      "biometric": {
+        "title": "Déverrouillage biométrique hors ligne",
+        "offDescription": "Désactivé par défaut. Activez-le uniquement après une nouvelle connexion en ligne par mot de passe.",
+        "enabledDescription": "La biométrie protège le déverrouillage du coffre hors ligne. La connexion par mot de passe reste disponible en ligne.",
+        "invalidatedDescription": "Reconnectez-vous avec votre mot de passe. Le coffre hors ligne et le travail en attente n’ont pas été supprimés.",
+        "enable": "Activer le déverrouillage biométrique",
+        "disable": "Désactiver le déverrouillage biométrique",
+        "reEnable": "Reconfigurer la biométrie",
+        "actionFailed": "Les réglages biométriques n’ont pas pu être modifiés. Vos données locales restent protégées.",
+        "unavailableReason": "Ni Face ID ni Touch ID ne sont configurés sur cet appareil"
+      },
+      "sections": {
+        "sync": "Synchronisation",
+        "facility": "Site",
+        "appearance": "Apparence et langue",
+        "security": "Sécurité et appareils",
+        "privacy": "Confidentialité et suppression du compte"
+      }
     },
     "delivery": {
       "disabled": "Désactivé",
@@ -421,6 +739,206 @@
       "ru": "Russe",
       "zh": "Chinois",
       "ar": "Arabe"
+    },
+    "listDetail": {
+      "placeholder": "Sélectionnez un élément de la liste pour voir ses détails"
+    }
+  },
+  "devices": {
+    "recoveryTitle": "Récupération de l’appareil et hors ligne",
+    "leaseExpiresAt": "L’accès hors ligne expire le {{time}}",
+    "leaseUnavailable": "Aucune échéance vérifiée d’accès hors ligne n’est disponible.",
+    "leaseState": "État de l’accès hors ligne : {{state}}",
+    "leaseStates": {
+      "NO_LEASE": "Aucune autorisation hors ligne",
+      "VERIFYING": "Vérification en cours",
+      "VALID": "Valide",
+      "EXPIRED": "Expiré",
+      "AMBIGUOUS": "Impossible à vérifier",
+      "REVOKED": "Révoqué"
+    },
+    "lostWarning": "Le travail non synchronisé existe uniquement dans le coffre chiffré de cet appareil. Si l’appareil est perdu ou inutilisable hors ligne, ce travail ne peut pas être récupéré.",
+    "loading": "Chargement de vos appareils",
+    "offline": "Connectez-vous pour vérifier et gérer les appareils. La révocation est impossible hors ligne et le travail non synchronisé d’un appareil perdu ne peut pas être récupéré.",
+    "error": "Les appareils n’ont pas pu être vérifiés. Aucun accès n’a été modifié.",
+    "empty": "Aucun appareil actif n’a été renvoyé. Reconnectez-vous avant de vous fier à cette liste.",
+    "retry": "Réessayer la vérification des appareils",
+    "registeredAt": "Enregistré : {{time}}",
+    "current": "Cet appareil",
+    "other": "Autre appareil",
+    "lastVerifiedAt": "Dernière vérification : {{time}}",
+    "neverVerified": "Aucune date de dernière vérification n’est disponible. Cela ne signifie pas que l’appareil est en ligne.",
+    "platform": "Plateforme : {{platform}}",
+    "confirmCurrent": "La révocation de cet appareil vous déconnectera, verrouillera son coffre local et arrêtera les synchronisations en attente. Le travail non synchronisé devra peut-être être récupéré.",
+    "confirmOther": "Cet appareil perdra l’accès à Neryth après acceptation de la révocation par le serveur. Sa dernière vérification ne prouve pas qu’il est actuellement en ligne.",
+    "revoking": "Révocation de l’appareil",
+    "confirmRevoke": "Confirmer la révocation de l’appareil",
+    "revokeCurrent": "Révoquer cet appareil",
+    "revokeOther": "Révoquer l’appareil",
+    "actionFailed": "L’action sur l’appareil n’a pas été confirmée. Aucune donnée locale n’a été supprimée silencieusement."
+  },
+  "deliveryNotice": {
+    "invalid": "Ce lien Neryth est invalide et n’a pas été ouvert.",
+    "offline": "Connectez-vous avant d’ouvrir ce lien afin que Neryth vérifie votre accès actuel.",
+    "denied": "Ce lien n’a pas été ouvert, car l’accès actuel n’a pas pu être vérifié.",
+    "unavailable": "La livraison n’a pas pu être vérifiée. Aucun écran n’a été ouvert.",
+    "dismiss": "Fermer"
+  },
+  "errors": {
+    "signInFailed": "La connexion n’a pas pu aboutir. Vérifiez vos informations et réessayez.",
+    "accountActionFailed": "L’action sur le compte n’a pas pu aboutir. Réessayez en toute sécurité."
+  },
+  "assistant": {
+    "title": "Assistant IA",
+    "rowSubtitle": "Posez une question sur l’application ou les manuels de vos équipements",
+    "inputLabel": "Votre question",
+    "placeholder": "Posez une question",
+    "send": "Envoyer",
+    "sending": "Envoi en cours",
+    "modeHelp": "Aide de l’application",
+    "modeManual": "Manuels",
+    "sources": "Sources citées",
+    "youSaid": "Votre question",
+    "assistantSaid": "Réponse de l'assistant",
+    "consent": {
+      "title": "Avant d’utiliser l’assistant",
+      "body": "Votre question et les extraits correspondants des manuels de votre entreprise ou du guide d’aide de Neryth sont envoyés à OpenAI, notre fournisseur d’IA, pour générer la réponse. N’indiquez pas d’informations personnelles ou confidentielles que vous ne souhaitez pas partager.",
+      "accept": "Accepter et continuer",
+      "decline": "Pas maintenant",
+      "declined": "L’assistant reste désactivé tant que vous n’acceptez pas de partager vos questions avec OpenAI.",
+      "review": "Afficher à nouveau l’avis",
+      "privacy": "Politique de confidentialité"
+    },
+    "providerNotice": "Les réponses sont générées par OpenAI à partir de votre question.",
+    "errors": {
+      "offline": "L’assistant a besoin d’une connexion internet. Reconnectez-vous et réessayez.",
+      "disabled": "L’assistant n’est pas disponible pour le moment.",
+      "quota": "La limite d’utilisation de l’IA est atteinte. Réessayez plus tard ou contactez votre administrateur.",
+      "failed": "L’assistant n’a pas pu répondre. Réessayez."
+    }
+  },
+  "accountDetails": {
+    "lastVerified": "Dernière vérification",
+    "lastVerifiedValue": "Dernière vérification : {{date}}",
+    "cachedStatus": "Instantané du compte en cache",
+    "roles": {
+      "superAdmin": "Superadministrateur",
+      "admin": "Administration",
+      "manager": "Responsable",
+      "technician": "Technicien",
+      "viewer": "Utilisateur en lecture",
+      "requester": "Demandeur"
+    },
+    "profile": {
+      "title": "Profil",
+      "verifiedDescription": "Données d’identité provenant de l’instantané du compte vérifié à la date indiquée ci-dessous.",
+      "cachedDescription": "Données d’identité mises en cache hors ligne. Elles n’accordent aucun nouvel accès.",
+      "name": "Nom complet",
+      "email": "Adresse e-mail",
+      "role": "Rôle",
+      "facility": "Installation active"
+    },
+    "subscription": {
+      "activeTitle": "Instantané avec accès complet",
+      "activeDescription": "Cet instantané du compte indiquait un accès opérationnel complet à la date de vérification affichée ci-dessous.",
+      "trialTitle": "Instantané de l’accès d’essai",
+      "trialDescription": "Ces dates d’essai ont été enregistrées dans l’instantané du compte vérifié à la date indiquée ci-dessous.",
+      "trialStarted": "Début de l’essai : {{date}}",
+      "trialEnds": "Fin de l’essai : {{date}}",
+      "readOnlyTitle": "Instantané en lecture seule",
+      "readOnlyDescription": "Cet instantané du compte indiquait un accès en lecture seule à la date de vérification affichée ci-dessous.",
+      "readOnlyEnds": "Fin de l’accès en lecture seule : {{date}}"
+    },
+    "settings": {
+      "title": "Réglages de l’interface",
+      "description": "Ces choix sont enregistrés sur cet appareil et réappliqués après le redémarrage.",
+      "language": "Langue",
+      "theme": "Thème de couleurs",
+      "motion": "Animations",
+      "themeOptions": {
+        "system": "Utiliser le réglage de l’appareil",
+        "light": "Clair",
+        "dark": "Sombre"
+      },
+      "motionOptions": {
+        "system": "Utiliser le réglage de l’appareil",
+        "reduce": "Réduire les animations"
+      }
+    }
+  },
+  "accountAccess": {
+    "shell": {
+      "title": "Accès au compte",
+      "description": "Votre compte nécessite une action avant de poursuivre l’accès opérationnel."
+    },
+    "privacy": {
+      "title": "Accès au statut de confidentialité",
+      "description": "Cette session limitée est isolée des données opérationnelles et du stockage sécurisé de l’appareil.",
+      "guidance": "Les écrans opérationnels sont indisponibles dans cette session. Utilisez uniquement le parcours dédié à la confidentialité lorsqu’il sera disponible.",
+      "expiresAt": "L’accès limité expire le {{expiresAt}}.",
+      "lastVerified": "Dernière vérification : {{date}}",
+      "requestedAt": "Suppression demandée : {{date}}",
+      "retry": "Réessayer",
+      "status": {
+        "loadingTitle": "Vérification du statut de la demande de suppression",
+        "loadingBody": "Nous vérifions la demande actuelle de manière sécurisée. Les données opérationnelles restent indisponibles.",
+        "noneTitle": "Aucune demande de suppression active",
+        "noneBody": "Aucune demande de suppression actuelle n’a été trouvée pour cette session limitée.",
+        "receivedTitle": "Demande de suppression reçue",
+        "receivedBody": "Votre demande de suppression a été reçue. La suppression des données n’est pas encore terminée. Vous pouvez consulter son état actuel ici.",
+        "processingTitle": "Demande de suppression en cours",
+        "processingBody": "La pseudonymisation est en cours. Les références d’audit légal requises restent conservées.",
+        "completedTitle": "Pseudonymisation terminée",
+        "completedBody": "Les données d’identification de votre compte ont été pseudonymisées. Les références d’audit légal requises restent conservées.",
+        "rejectedTitle": "La demande de suppression nécessite votre attention",
+        "rejectedBody": "La demande n’a pas abouti. Quittez cette session limitée pour utiliser le parcours de récupération disponible.",
+        "unavailableTitle": "Statut temporairement indisponible",
+        "unavailableBody": "Le statut de la demande n’a pas pu être chargé. Réessayez ; les données opérationnelles restent indisponibles.",
+        "recoveryTitle": "Récupération de l’état requise",
+        "recoveryBody": "Il s’agit du dernier reçu vérifié enregistré sur cet appareil. Authentifiez-vous de nouveau ou réessayez avant de le considérer comme à jour."
+      },
+      "exit": "Quitter la session limitée"
+    },
+    "actions": {
+      "contactSupport": "Contacter l’assistance",
+      "useAnotherAccount": "Utiliser un autre compte"
+    },
+    "readOnly": {
+      "accessibilityLabel": "Avis d’accès au compte",
+      "accessibilityValue": "Accès en lecture seule",
+      "title": "Accès en lecture seule",
+      "description": "Vos informations enregistrées restent disponibles. Les modifications de travail, demandes, actions de récupération et la configuration des notifications sont suspendues.",
+      "guidance": "Vous pouvez consulter les données en cache, gérer vos choix de confidentialité, demander la suppression du compte ou vous déconnecter.",
+      "workMutationPaused": "Ce travail reste consultable, mais les modifications sont suspendues tant que le compte est en lecture seule.",
+      "requestMutationPaused": "Les demandes existantes restent consultables, mais les nouvelles demandes sont suspendues tant que le compte est en lecture seule.",
+      "actionsPausedTitle": "Modifications suspendues"
+    },
+    "restrictedGuidance": "Aucune donnée opérationnelle ni stockage sécurisé de l’appareil n’a été ouvert. Contactez l’assistance ou utilisez un autre compte.",
+    "states": {
+      "emailVerificationRequired": {
+        "title": "Vérifiez votre adresse e-mail",
+        "description": "Ouvrez le message de vérification, terminez la vérification, puis reconnectez-vous."
+      },
+      "approvalPending": {
+        "title": "Approbation en attente",
+        "description": "Un administrateur doit approuver ce compte avant l’ouverture de l’accès opérationnel."
+      },
+      "trialAccessEnded": {
+        "title": "L’accès d’essai est terminé",
+        "description": "Ce compte n’a plus d’accès opérationnel. Contactez votre administrateur ou l’assistance pour connaître la prochaine étape approuvée."
+      },
+      "accountSuspended": {
+        "title": "Accès au compte suspendu",
+        "description": "L’accès opérationnel de ce compte est suspendu. Contactez votre administrateur ou l’assistance pour examen."
+      },
+      "userAccessInactive": {
+        "title": "Accès utilisateur inactif",
+        "description": "Cet utilisateur est inactif et ne peut pas ouvrir les données opérationnelles. Contactez un administrateur."
+      },
+      "accessUnavailable": {
+        "title": "Accès au compte indisponible",
+        "description": "Neryth n’a pas pu confirmer l’état du compte en toute sécurité. L’accès opérationnel reste verrouillé."
+      }
     }
   }
 }

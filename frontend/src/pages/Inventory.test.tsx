@@ -32,6 +32,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('../services/api', () => ({
+    dashboardAPI: { getStats: vi.fn().mockResolvedValue({ data: { quarantinedInventoryItems: 2 } }) },
     inventoryAPI: mocks.inventoryAPI,
     suppliersAPI: mocks.suppliersAPI,
     facilitiesAPI: mocks.facilitiesAPI,
@@ -550,16 +551,16 @@ describe('Inventory facility-safe operations', () => {
         mocks.facilitiesAPI.getAll.mockReturnValueOnce(new Promise((_, reject) => { rejectFacilities = reject; }));
         renderPage();
         expect(await screen.findByText('inventory.facilitiesLoading')).toBeInTheDocument();
-        expect(await screen.findByRole('button', { name: 'common.newItem' })).toBeDisabled();
+        expect((await screen.findAllByRole('button', { name: 'common.newItem' })).every((button) => (button as HTMLButtonElement).disabled)).toBe(true);
 
         rejectFacilities(new Error('facility endpoint offline'));
         expect(await screen.findByText('inventory.facilitiesLoadFailed')).toBeInTheDocument();
-        expect(screen.getByRole('button', { name: 'common.newItem' })).toBeDisabled();
+        expect(screen.getAllByRole('button', { name: 'common.newItem' }).every((button) => (button as HTMLButtonElement).disabled)).toBe(true);
 
         mocks.facilitiesAPI.getAll.mockResolvedValueOnce({ data: [] });
         await userEvent.setup().click(screen.getByRole('button', { name: 'inventory.retryFacilities' }));
         expect(await screen.findByText('inventory.noAccessibleFacilities')).toBeInTheDocument();
-        expect(screen.getByRole('button', { name: 'common.newItem' })).toBeDisabled();
+        expect(screen.getAllByRole('button', { name: 'common.newItem' }).every((button) => (button as HTMLButtonElement).disabled)).toBe(true);
     });
 
     it('shows an explicit legacy mapping blocker when facilities are unusable', async () => {

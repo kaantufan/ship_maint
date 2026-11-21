@@ -8,6 +8,7 @@ import { useFacilityStore, isSelectableFacility, type FacilityInfo, type Sector 
 import { useAuthStore } from '../store/authStore';
 import { facilitiesAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
+import { foldForSearch } from '../lib/format';
 
 function SectorBadge({ sector }: { sector: Sector }) {
   const { t } = useTranslation();
@@ -80,6 +81,18 @@ export default function FacilitySwitcher() {
     return () => document.removeEventListener('mousedown', handler);
   }, []);
 
+  // A11Y-08: Escape closes the list and returns focus to the trigger.
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      setOpen(false);
+      ref.current?.querySelector<HTMLButtonElement>('[data-testid="facility-switcher-trigger"]')?.focus();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [open]);
+
   // Restore the persisted ID only after the server's current assignment list is
   // available. This prevents a revoked/deleted/inactive facility from flashing
   // into the store and being sent as X-Facility-ID during bootstrap.
@@ -122,7 +135,7 @@ export default function FacilitySwitcher() {
 
   // v7.4 A23: client-side filter (list already in memory)
   const visibleFacilities = query.trim()
-    ? selectableFacilities.filter((f) => f.name.toLowerCase().includes(query.trim().toLowerCase()))
+    ? selectableFacilities.filter((f) => foldForSearch(f.name).includes(foldForSearch(query.trim())))
     : selectableFacilities;
 
   return (

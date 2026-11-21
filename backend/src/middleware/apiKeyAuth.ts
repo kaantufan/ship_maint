@@ -5,18 +5,19 @@
  * Flow:
  * 1. Extract key from Authorization: Bearer gemi_xxxx header
  * 2. Lookup by prefix in ApiKey table
- * 3. Verify full key against stored bcrypt hash
+ * 3. Verify full key against the stored hash (sha256 hex; legacy rows are bcrypt)
  * 4. Check isActive, expiresAt, plan feature flag
  * 5. In-memory sliding window rate limit
  * 6. Update lastUsedAt
  * 7. Set req.user (synthetic) + req.apiKeyId + req.apiKeyPermissions
  */
 import { Request, Response, NextFunction } from 'express';
-import bcrypt from 'bcryptjs';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { planService } from '../services/planService';
 import { companyIdFromApiKey, normalizeApiKeyScope, prefixFromApiKey } from '../services/apiKeyScope';
+import { verifyApiKeyHash } from '../utils/apiKeyHash';
 import logger from '../config/logger';
+import { COMPANY_AUTHENTICATION_STATE_SELECT, isCompanyAuthenticationEligible } from '../utils/userAuthorizationVersion';
 
 // Extend Express Request for API key auth
 declare global {
@@ -124,9 +125,9 @@ export const authenticateApiKey = async (
             include: {
                 company: {
                     select: {
+                        ...COMPANY_AUTHENTICATION_STATE_SELECT,
                         id: true,
                         name: true,
-                        isActive: true,
                         plan: true,
                         features: true,
                     },
@@ -139,8 +140,9 @@ export const authenticateApiKey = async (
             return;
         }
 
-        // Check company is active
-        if (!apiKey.company.isActive) {
+        // Same tenant lifecycle gate as interactive login: suspended, expired
+        // subscription and expired trial companies cannot use their keys.
+        if (!isCompanyAuthenticationEligible(apiKey.company)) {
             reject(403, 'TENANT_SUSPENDED', 'Company account is suspended');
             return;
         }
@@ -159,7 +161,7 @@ export const authenticateApiKey = async (
         }
 
         // Verify full key against hash
-        const isValid = await bcrypt.compare(rawKey, apiKey.keyHash);
+        const isValid = await verifyApiKeyHash(rawKey, apiKey.keyHash);
         if (!isValid) {
             reject(401, 'API_KEY_INVALID', 'Invalid API key');
             return;

@@ -1,10 +1,10 @@
 {
   "ios": {
-    "NSCameraUsageDescription": "允许 Neryth CMMS 拍摄私密维护证据。",
+    "NSCameraUsageDescription": "允许 Neryth CMMS 拍摄私密维护证据并扫描资产二维码。",
     "NSFaceIDUsageDescription": "允许 Neryth CMMS 使用面容 ID 解锁加密的离线工作。"
   },
   "android": {
-    "neryth_camera_permission_reason": "允许 Neryth CMMS 拍摄私密维护证据。",
+    "neryth_camera_permission_reason": "允许 Neryth CMMS 拍摄私密维护证据并扫描资产二维码。",
     "neryth_biometric_permission_reason": "允许 Neryth CMMS 使用生物识别身份验证解锁加密的离线工作。"
   }
 }

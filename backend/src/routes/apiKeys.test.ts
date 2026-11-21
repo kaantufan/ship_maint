@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import crypto from 'crypto';
 import type { Request } from 'express';
 
 const mocks = vi.hoisted(() => ({
@@ -12,7 +13,6 @@ const mocks = vi.hoisted(() => ({
     },
     facility: { findMany: vi.fn() },
   },
-  hash: vi.fn(),
 }));
 
 vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma: () => mocks.db }));
@@ -20,7 +20,6 @@ vi.mock('../middleware/auth', () => ({ authenticate: (_req: unknown, _res: unkno
 vi.mock('../middleware/requireRole', () => ({ requireRole: () => (_req: unknown, _res: unknown, next: () => void) => next() }));
 vi.mock('../services/planService', () => ({ planService: { canUseFeature: vi.fn().mockResolvedValue(true) } }));
 vi.mock('../config/logger', () => ({ default: { info: vi.fn(), error: vi.fn(), warn: vi.fn() } }));
-vi.mock('bcryptjs', () => ({ default: { hash: mocks.hash } }));
 
 import apiKeysRouter from './apiKeys';
 
@@ -73,10 +72,15 @@ const facilityId = '22222222-2222-4222-8222-222222222222';
 
 describe('API key lifecycle', () => {
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-08-12T10:00:00Z'));
     vi.clearAllMocks();
-    mocks.hash.mockResolvedValue('bcrypt-hash-only');
     mocks.db.apiKey.count.mockResolvedValue(0);
     mocks.db.facility.findMany.mockResolvedValue([{ id: facilityId }]);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it('creates a one-time-reveal key with a versioned least-privilege facility scope', async () => {
@@ -95,9 +99,11 @@ describe('API key lifecycle', () => {
     expect(res.statusCode).toBe(201);
     expect(res.body?.data?.key).toMatch(/^gemi_[A-Za-z0-9_-]+_[a-f0-9]{64}$/);
     expect(res.body?.data).not.toHaveProperty('keyHash');
+    const storedHash = mocks.db.apiKey.create.mock.calls[0][0].data.keyHash;
+    expect(storedHash).toBe(crypto.createHash('sha256').update(res.body!.data!.key!).digest('hex'));
     expect(mocks.db.apiKey.create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({
-        keyHash: 'bcrypt-hash-only',
+        keyHash: expect.stringMatching(/^[0-9a-f]{64}$/),
         permissions: { version: 1, permissions: ['read:facilities'], facilityIds: [facilityId] },
       }),
     }));
@@ -139,9 +145,11 @@ describe('API key lifecycle', () => {
     await routeHandler('post', '/:id/rotate')({ user: { companyId }, params: { id: 'key-1' }, body: {} }, rotateRes);
     expect(rotateRes.statusCode).toBe(200);
     expect(rotateRes.body?.data?.key).toMatch(/^gemi_/);
+    const rotatedHash = mocks.db.apiKey.update.mock.calls[0][0].data.keyHash;
+    expect(rotatedHash).toBe(crypto.createHash('sha256').update(rotateRes.body!.data!.key!).digest('hex'));
     expect(mocks.db.apiKey.update).toHaveBeenCalledWith(expect.objectContaining({
       where: { id: 'key-1' },
-      data: expect.objectContaining({ keyHash: 'bcrypt-hash-only', prefix: expect.any(String), lastUsedAt: null }),
+      data: expect.objectContaining({ keyHash: expect.stringMatching(/^[0-9a-f]{64}$/), prefix: expect.any(String), lastUsedAt: null }),
     }));
 
     const revokeRes = response();

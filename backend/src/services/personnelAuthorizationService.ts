@@ -699,7 +699,11 @@ export async function ensureActiveAdminRemains(
 
     const uniqueTargetIds = [...new Set(targetIds)];
     const currentTargets = await db.user.findMany({
-        where: { id: { in: uniqueTargetIds } },
+        // Lifecycle guards must observe the exact locked target even when the
+        // requested transition is RESTORE. Tenant scoping still comes from the
+        // tenant Prisma boundary; this flag only disables its soft-delete
+        // visibility filter for the already tenant-bound IDs.
+        where: { id: { in: uniqueTargetIds }, _includeDeleted: true },
         select: {
             id: true,
             companyId: true,

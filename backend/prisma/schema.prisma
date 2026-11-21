@@ -28,6 +28,7 @@ enum AdminRole {
 }
 
 enum AdminAuthLevel {
+  PASSWORD
   PASSWORD_TOTP
   PASSWORD_WEBAUTHN
   RECOVERY
@@ -46,6 +47,8 @@ model AdminUser {
   passwordChangedAt DateTime?
   // 2FA — P0-4 (added 7 May 2026 v7.2 hardening sprint)
   totpSecret        String?
+  totpPendingSecret String?
+  totpLastUsedStep  Int?
   totpEnabled       Boolean   @default(false)
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
@@ -55,7 +58,9 @@ model AdminUser {
   webauthnCredentials    AdminWebAuthnCredential[]
   recoveryCodes          AdminRecoveryCode[]
   sessions               AdminSession[]
+  trustedDevices         AdminTrustedDevice[]
   assignedSupportThreads SupportThread[]           @relation("SupportThreadAssignment")
+  reviewedEnrollments    SelfServiceEnrollment[]   @relation("EnrollmentReviewer")
 
   @@map("admin_users")
 }
@@ -115,6 +120,26 @@ model AdminSession {
   @@index([idleExpiresAt])
   @@index([absoluteExpiresAt])
   @@map("admin_sessions")
+}
+
+model AdminTrustedDevice {
+  id                     String    @id @default(uuid())
+  adminUserId            String
+  tokenHash              String    @unique
+  securityVersionAtIssue Int
+  userAgent              String?
+  userAgentHash          String?
+  lastUsedAt             DateTime  @default(now())
+  expiresAt              DateTime
+  revokedAt              DateTime?
+  revokeReason           String?
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
+  adminUser              AdminUser @relation(fields: [adminUserId], references: [id], onDelete: Cascade)
+
+  @@index([adminUserId, revokedAt])
+  @@index([expiresAt])
+  @@map("admin_trusted_devices")
 }
 
 // ============================================
@@ -294,6 +319,67 @@ enum UserStatus {
   REJECTED
 }
 
+enum SubscriptionStatus {
+  PENDING_EMAIL_VERIFICATION
+  PENDING_ADMIN_APPROVAL
+  TRIALING
+  ACTIVE
+  PAST_DUE
+  SUSPENDED
+  CANCELED
+  EXPIRED
+}
+
+enum SubscriptionSource {
+  SELF_SERVICE
+  ADMIN
+  PADDLE
+  MIGRATION
+}
+
+enum SubscriptionProvider {
+  NONE
+  PADDLE
+  MANUAL
+}
+
+enum SubscriptionActorType {
+  SYSTEM
+  USER
+  ADMIN
+  PROVIDER
+}
+
+enum SubscriptionEventType {
+  CREATED
+  ACTIVATED
+  EMAIL_VERIFIED
+  APPROVAL_REQUESTED
+  APPROVED
+  REJECTED
+  TRIAL_END_CHANGED
+  STATUS_CHANGED
+  AI_ASSIST_CONSUMED
+  USAGE_WARNING
+  ENROLLMENT_EXPIRED
+}
+
+enum SelfServiceEnrollmentStatus {
+  PENDING_EMAIL_VERIFICATION
+  PENDING_ADMIN_APPROVAL
+  APPROVED
+  REJECTED
+  EXPIRED
+  CANCELED
+}
+
+enum SelfServiceVerificationCommandStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
 // Departman enum
 enum Department {
   TECHNICAL // Teknik birim
@@ -342,8 +428,9 @@ model Company {
   customDomain  String? @unique // firma1.com (opsiyonel — eski uyumluluk)
   isActive      Boolean @default(true)
   status        String  @default("active") // active, suspended, trial
-  plan          String  @default("basic") // basic, pro, enterprise
+  plan          String  @default("basic") // evaluation, basic, pro, enterprise
   logoUrl       String?
+  logoFileSize  BigInt?
   maxUsers      Int     @default(30)
   maxFacilities Int     @default(10)
 
@@ -356,15 +443,18 @@ model Company {
   suspendedReason       String?
 
   // White-Label Branding
-  primaryColor   String? @default("#0f766e") // Ana renk (hex) — default teal-700
-  secondaryColor String? @default("#09090b") // İkincil renk — sidebar bg
-  accentColor    String? @default("#06B6D4") // Vurgu rengi — cyan-500 (mavi-turkuaz)
-  loginBgImage   String? // Login sayfası arka plan görseli key
-  faviconUrl     String? // Favicon key
-  emailLogoUrl   String? // Email template logo key
-  appTitle       String? @default("Neryth") // Uygulama başlığı
-  supportEmail   String? // Destek email
-  supportUrl     String? // Destek sayfası URL
+  primaryColor         String? @default("#0f766e") // Ana renk (hex) — default teal-700
+  secondaryColor       String? @default("#09090b") // İkincil renk — sidebar bg
+  accentColor          String? @default("#06B6D4") // Vurgu rengi — cyan-500 (mavi-turkuaz)
+  loginBgImage         String? // Login sayfası arka plan görseli key
+  loginBgImageFileSize BigInt?
+  faviconUrl           String? // Favicon key
+  faviconFileSize      BigInt?
+  emailLogoUrl         String? // Email template logo key
+  emailLogoFileSize    BigInt?
+  appTitle             String? @default("Neryth") // Uygulama başlığı
+  supportEmail         String? // Destek email
+  supportUrl           String? // Destek sayfası URL
 
   // Feature flags — JSON objesi: { "customDomain": true, "apiAccess": false }
   features Json @default("{}")
@@ -429,6 +519,8 @@ model Company {
   mobilePushTokens            MobilePushToken[]
   mobileSyncBatches           MobileSyncBatch[]
   mobileSyncOperations        MobileSyncOperation[]
+  mobileSyncRecoveryReceipts  MobileSyncRecoveryReceipt[]
+  mobileWorkOrderReviewReceipts MobileWorkOrderReviewReceipt[]
   mobileChangeEvents          MobileChangeEvent[]
   mobileSyncSnapshots         MobileSyncSnapshot[]
   mobileAttachmentUploads     MobileAttachmentUpload[]
@@ -441,26 +533,185 @@ model Company {
   predictionLogs   PredictionLog[]
 
   // V7.2 Phase 2.5: P1 companyId FK additions
-  ragConversations         RagConversation[]
-  purchaseOrders           PurchaseOrder[]
-  notificationPreferences  NotificationPreference[]
-  workOrderAudits          WorkOrderAudit[]
-  externalIntegrations     ExternalIntegration[]
-  documentEmbeddings       DocumentEmbedding[]
-  timeEntries              TimeEntry[]
-  usageMeteringBuckets     UsageMeteringBucket[]
-  usageThresholds          UsageThreshold[]
-  usageAlerts              UsageAlert[]
-  aiUsageQuotas            AiUsageQuota[]
-  supportThreads           SupportThread[]
-  supportMessages          SupportMessage[]
-  storageDeletionOutbox    StorageDeletionOutbox[]
-  protectedMediaMigrations ProtectedMediaMigration[]
-  shifts                   Shift[]
-  shiftHandovers           ShiftHandover[]
-  shiftHandoverAudits      ShiftHandoverAudit[]
+  ragConversations           RagConversation[]
+  purchaseOrders             PurchaseOrder[]
+  notificationPreferences    NotificationPreference[]
+  workOrderAudits            WorkOrderAudit[]
+  externalIntegrations       ExternalIntegration[]
+  documentEmbeddings         DocumentEmbedding[]
+  timeEntries                TimeEntry[]
+  usageMeteringBuckets       UsageMeteringBucket[]
+  usageThresholds            UsageThreshold[]
+  usageAlerts                UsageAlert[]
+  aiUsageQuotas              AiUsageQuota[]
+  supportThreads             SupportThread[]
+  supportMessages            SupportMessage[]
+  storageDeletionOutbox      StorageDeletionOutbox[]
+  protectedMediaMigrations   ProtectedMediaMigration[]
+  shifts                     Shift[]
+  shiftHandovers             ShiftHandover[]
+  shiftHandoverAudits        ShiftHandoverAudit[]
+  subscription               Subscription?
+  subscriptionEvents         SubscriptionEvent[]
+  subscriptionUsageSnapshots SubscriptionUsageSnapshot[]
+  selfServiceEnrollment      SelfServiceEnrollment?
 
   @@map("companies")
+}
+
+// Canonical commercial lifecycle. Company.plan remains for legacy feature
+// compatibility while this row owns state transitions and provider metadata.
+model Subscription {
+  id                     String               @id @default(uuid())
+  companyId              String               @unique
+  planCode               String
+  status                 SubscriptionStatus
+  source                 SubscriptionSource
+  provider               SubscriptionProvider @default(NONE)
+  providerCustomerId     String?              @unique
+  providerSubscriptionId String?              @unique
+  startedAt              DateTime?
+  trialStartedAt         DateTime?
+  trialEndsAt            DateTime?
+  readOnlyEndsAt         DateTime?
+  currentPeriodStart     DateTime?
+  currentPeriodEnd       DateTime?
+  cancelAtPeriodEnd      Boolean              @default(false)
+  canceledAt             DateTime?
+  endedAt                DateTime?
+  version                Int                  @default(1)
+  createdAt              DateTime             @default(now())
+  updatedAt              DateTime             @updatedAt
+
+  company        Company                     @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  events         SubscriptionEvent[]
+  usageSnapshots SubscriptionUsageSnapshot[]
+  enrollment     SelfServiceEnrollment?
+
+  @@unique([id, companyId])
+  @@index([companyId, status])
+  @@index([status, trialEndsAt])
+  @@index([status, currentPeriodEnd])
+  @@map("subscriptions")
+}
+
+// Append-only lifecycle and warning ledger. Application code never updates or
+// deletes these rows; companyId is repeated in the FK to prevent scope drift.
+model SubscriptionEvent {
+  id             String                @id @default(uuid())
+  companyId      String
+  subscriptionId String
+  type           SubscriptionEventType
+  fromStatus     SubscriptionStatus?
+  toStatus       SubscriptionStatus?
+  actorType      SubscriptionActorType
+  actorId        String?
+  reasonCode     String
+  metadata       Json?
+  dedupeKey      String
+  occurredAt     DateTime
+  createdAt      DateTime              @default(now())
+
+  company      Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  subscription Subscription @relation(fields: [subscriptionId, companyId], references: [id, companyId], onDelete: Cascade, onUpdate: Cascade)
+
+  @@unique([companyId, dedupeKey])
+  @@index([companyId, occurredAt])
+  @@index([companyId, subscriptionId, occurredAt])
+  @@map("subscription_events")
+}
+
+// One idempotent UTC-day sample per tenant. Counts are commercial entitlement
+// inputs, not billing invoices, and are always recomputed from tenant rows.
+model SubscriptionUsageSnapshot {
+  id                              String             @id @default(uuid())
+  companyId                       String
+  subscriptionId                  String
+  day                             DateTime           @db.Date
+  planCode                        String
+  subscriptionStatus              SubscriptionStatus
+  activeUsers                     Int
+  facilities                      Int
+  systems                         Int
+  protectedStorageBytes           BigInt
+  aiAssistsRollingMonth           Int
+  apiRequestsRollingMonth         Int
+  distinctActiveUsersRollingMonth Int
+  lastActivityAt                  DateTime?
+  measuredAt                      DateTime
+  createdAt                       DateTime           @default(now())
+  updatedAt                       DateTime           @updatedAt
+
+  company      Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  subscription Subscription @relation(fields: [subscriptionId, companyId], references: [id, companyId], onDelete: Cascade, onUpdate: Cascade)
+
+  @@unique([companyId, day])
+  @@index([companyId, measuredAt])
+  @@index([companyId, subscriptionId, day])
+  @@map("subscription_usage_snapshots")
+}
+
+// Abuse-control and legal-consent record for the sole self-service evaluation
+// owner. emailHash/request hashes are keyed HMAC digests; no raw IP is stored.
+model SelfServiceEnrollment {
+  id                   String                      @id @default(uuid())
+  companyId            String                      @unique
+  subscriptionId       String                      @unique
+  ownerUserId          String
+  emailHash            String                      @unique @db.Char(64)
+  requestKeyHash       String?                     @unique @db.Char(64)
+  requestFingerprint   String?                     @db.Char(64)
+  status               SelfServiceEnrollmentStatus @default(PENDING_EMAIL_VERIFICATION)
+  termsVersion         String
+  privacyVersion       String
+  consentedAt          DateTime
+  marketingConsent     Boolean                     @default(false)
+  marketingConsentedAt DateTime?
+  expiresAt            DateTime
+  verifiedAt           DateTime?
+  reviewRequestedAt    DateTime?
+  reviewedAt           DateTime?
+  reviewedByAdminId    String?
+  decisionReason       String?
+  approvedTrialDays    Int?
+  completedAt          DateTime?
+  createdAt            DateTime                    @default(now())
+  updatedAt            DateTime                    @updatedAt
+
+  company      Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  subscription Subscription @relation(fields: [subscriptionId, companyId], references: [id, companyId], onDelete: Cascade, onUpdate: Cascade)
+  ownerUser    User         @relation(fields: [ownerUserId, companyId], references: [id, companyId], onDelete: Cascade, onUpdate: Cascade)
+  reviewedByAdmin AdminUser? @relation("EnrollmentReviewer", fields: [reviewedByAdminId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+
+  @@unique([ownerUserId, companyId])
+  @@unique([subscriptionId, companyId])
+  @@index([companyId, status, expiresAt])
+  @@index([status, expiresAt])
+  @@index([status, reviewRequestedAt])
+  @@map("self_service_enrollments")
+}
+
+// Public resend requests contain only keyed digests. Target lookup and all
+// eligibility work happen asynchronously so public latency cannot reveal
+// whether a workspace/email pair exists.
+model SelfServiceVerificationCommand {
+  id            String                               @id @default(uuid())
+  emailHash     String                               @db.Char(64)
+  workspaceHash String                               @db.Char(64)
+  status        SelfServiceVerificationCommandStatus @default(PENDING)
+  attemptCount  Int                                  @default(0)
+  nextAttemptAt DateTime                             @default(now())
+  lockToken     String?                              @db.Char(64)
+  lockExpiresAt DateTime?
+  expiresAt     DateTime
+  completedAt   DateTime?
+  createdAt     DateTime                             @default(now())
+  updatedAt     DateTime                             @updatedAt
+
+  @@index([status, nextAttemptAt, createdAt])
+  @@index([status, lockExpiresAt])
+  @@index([completedAt])
+  @@map("self_service_verification_commands")
 }
 
 // Tenant Domain tablosu — custom domain yönetimi
@@ -547,47 +798,49 @@ model User {
   onboardingCompleted Boolean @default(false)
 
   // Soft delete
-  deletedAt DateTime?
+  deletedAt                 DateTime?
   mobileDeletionRequestedAt DateTime?
 
-  facilityAssignments       FacilityAssignment[]
-  partAssignments           PartAssignment[]
-  maintenanceRecords        MaintenanceRecord[]
-  approvedRecords           MaintenanceRecord[]      @relation("ApprovedBy")
-  stockMovements            StockMovement[]
-  inventoryCommands         InventoryCommand[]       @relation("InventoryCommandActor")
-  requestedMaterialRequests MaterialRequest[]        @relation("MaterialRequestRequester")
-  approvedMaterialRequests  MaterialRequest[]        @relation("MaterialRequestApprover")
-  convertedMaterialRequests MaterialRequest[]        @relation("MaterialRequestConverter")
-  activityLogs              ActivityLog[]
-  notifications             Notification[]
-  uploadedDocuments         Document[]               @relation("UploadedDocuments")
-  ownedSurveyFindings       SurveyFinding[]          @relation("SurveyFindingOwner")
-  closedSurveyFindings      SurveyFinding[]          @relation("SurveyFindingClosedBy")
-  assignedWorkOrders        WorkOrder[]              @relation("AssignedTo")
-  createdWorkOrders         WorkOrder[]              @relation("CreatedBy")
-  completedWorkOrders       WorkOrder[]              @relation("CompletedBy")
-  approvedWorkOrders        WorkOrder[]              @relation("WOApprovedBy")
-  completedChecklists       WorkOrderChecklist[]
-  refreshTokens             RefreshToken[]
-  runningHoursLogs          RunningHoursLog[]
-  deviceSessions            DeviceSession[]
-  feedback                  Feedback[]
-  workOrderComments         WorkOrderComment[]
-  workOrderAudits           WorkOrderAudit[]
-  notificationPreferences   NotificationPreference[]
-  timeEntries               TimeEntry[]
-  createdPurchaseOrders     PurchaseOrder[]          @relation("PurchaseOrderCreatedBy")
-  submittedPurchaseOrders   PurchaseOrder[]          @relation("PurchaseOrderSubmittedBy")
-  approvedPurchaseOrders    PurchaseOrder[]          @relation("PurchaseOrderApprovedBy")
-  procurementCommands       ProcurementCommand[]     @relation("ProcurementCommandActor")
-  procurementAudits         ProcurementAudit[]       @relation("ProcurementAuditActor")
-  purchaseReceipts          PurchaseReceipt[]        @relation("PurchaseReceiptReceivedBy")
-  notificationOutbox        NotificationOutbox[]     @relation("NotificationOutboxRecipient")
-  mobileDevices             MobileDevice[]
-  mobilePushTokens          MobilePushToken[]
+  facilityAssignments        FacilityAssignment[]
+  partAssignments            PartAssignment[]
+  maintenanceRecords         MaintenanceRecord[]
+  approvedRecords            MaintenanceRecord[]      @relation("ApprovedBy")
+  stockMovements             StockMovement[]
+  inventoryCommands          InventoryCommand[]       @relation("InventoryCommandActor")
+  requestedMaterialRequests  MaterialRequest[]        @relation("MaterialRequestRequester")
+  approvedMaterialRequests   MaterialRequest[]        @relation("MaterialRequestApprover")
+  convertedMaterialRequests  MaterialRequest[]        @relation("MaterialRequestConverter")
+  activityLogs               ActivityLog[]
+  notifications              Notification[]
+  uploadedDocuments          Document[]               @relation("UploadedDocuments")
+  ownedSurveyFindings        SurveyFinding[]          @relation("SurveyFindingOwner")
+  closedSurveyFindings       SurveyFinding[]          @relation("SurveyFindingClosedBy")
+  assignedWorkOrders         WorkOrder[]              @relation("AssignedTo")
+  createdWorkOrders          WorkOrder[]              @relation("CreatedBy")
+  completedWorkOrders        WorkOrder[]              @relation("CompletedBy")
+  approvedWorkOrders         WorkOrder[]              @relation("WOApprovedBy")
+  completedChecklists        WorkOrderChecklist[]
+  refreshTokens              RefreshToken[]
+  runningHoursLogs           RunningHoursLog[]
+  deviceSessions             DeviceSession[]
+  feedback                   Feedback[]
+  workOrderComments          WorkOrderComment[]
+  workOrderAudits            WorkOrderAudit[]
+  notificationPreferences    NotificationPreference[]
+  timeEntries                TimeEntry[]
+  createdPurchaseOrders      PurchaseOrder[]          @relation("PurchaseOrderCreatedBy")
+  submittedPurchaseOrders    PurchaseOrder[]          @relation("PurchaseOrderSubmittedBy")
+  approvedPurchaseOrders     PurchaseOrder[]          @relation("PurchaseOrderApprovedBy")
+  procurementCommands        ProcurementCommand[]     @relation("ProcurementCommandActor")
+  procurementAudits          ProcurementAudit[]       @relation("ProcurementAuditActor")
+  purchaseReceipts           PurchaseReceipt[]        @relation("PurchaseReceiptReceivedBy")
+  notificationOutbox         NotificationOutbox[]     @relation("NotificationOutboxRecipient")
+  mobileDevices              MobileDevice[]
+  mobilePushTokens           MobilePushToken[]
   mobileSyncBatches          MobileSyncBatch[]        @relation("MobileSyncBatchUser")
   mobileSyncOperations       MobileSyncOperation[]    @relation("MobileSyncOperationUser")
+  mobileSyncRecoveryReceipts MobileSyncRecoveryReceipt[] @relation("MobileSyncRecoveryReceiptUser")
+  mobileWorkOrderReviewReceipts MobileWorkOrderReviewReceipt[] @relation("MobileWorkOrderReviewReceiptUser")
   mobileAttachmentUploads    MobileAttachmentUpload[] @relation("MobileAttachmentUploadUser")
   mobileDeletionRequests     MobileDeletionRequest[]  @relation("MobileDeletionRequestUser")
   mobileChangeAudienceEvents MobileChangeEvent[]      @relation("MobileChangeAudienceUser")
@@ -597,6 +850,7 @@ model User {
   incomingShiftHandovers     ShiftHandover[]          @relation("ShiftIncomingUser")
   acknowledgedHandovers      ShiftHandover[]          @relation("ShiftAcknowledgedBy")
   shiftHandoverAudits        ShiftHandoverAudit[]     @relation("ShiftAuditActor")
+  selfServiceEnrollments     SelfServiceEnrollment[]
 
   @@unique([email, companyId])
   @@unique([username, companyId])
@@ -689,8 +943,8 @@ model Facility {
 
   systems                     System[]
   assignments                 FacilityAssignment[]
-  documents                   Document[] @relation("DocumentFacility")
-  documentScanAuthorities     Document[] @relation("DocumentScanFacility")
+  documents                   Document[]                   @relation("DocumentFacility")
+  documentScanAuthorities     Document[]                   @relation("DocumentScanFacility")
   workOrders                  WorkOrder[]
   certificates                Certificate[]
   surveys                     Survey[]
@@ -714,6 +968,8 @@ model Facility {
   documentEmbeddings          DocumentEmbedding[]
   mobileSyncBatches           MobileSyncBatch[]
   mobileSyncOperations        MobileSyncOperation[]
+  mobileSyncRecoveryReceipts  MobileSyncRecoveryReceipt[]
+  mobileWorkOrderReviewReceipts MobileWorkOrderReviewReceipt[]
   mobileChangeEvents          MobileChangeEvent[]
   mobileSyncSnapshots         MobileSyncSnapshot[]
   mobileAttachmentUploads     MobileAttachmentUpload[]
@@ -959,6 +1215,7 @@ model WorkOrder {
   documents                Document[]              @relation("WorkOrderDocuments")
   comments                 WorkOrderComment[]
   correctiveSurveyFindings SurveyFinding[]
+  mobileReviewReceipts     MobileWorkOrderReviewReceipt[]
 
   @@unique([workOrderNumber, companyId])
   @@unique([id, companyId])
@@ -1001,24 +1258,24 @@ model Shift {
 // A handover is an immutable revision. Acknowledgement is a separate CAS
 // mutation on the same versioned row; actor and idempotency key are persisted.
 model ShiftHandover {
-  id                            String    @id @default(uuid())
-  companyId                     String
-  facilityId                    String
-  shiftId                       String
-  revision                      Int       @default(1)
-  version                       Int       @default(1)
-  outgoingUserId                String
-  incomingUserId                String?
-  openWorkOrderIds              String[]  @default([])
-  criticalNote                  String?
-  idempotencyKey                String
+  id                                String    @id @default(uuid())
+  companyId                         String
+  facilityId                        String
+  shiftId                           String
+  revision                          Int       @default(1)
+  version                           Int       @default(1)
+  outgoingUserId                    String
+  incomingUserId                    String?
+  openWorkOrderIds                  String[]  @default([])
+  criticalNote                      String?
+  idempotencyKey                    String
   requestFingerprint                String
   acknowledgementIdempotencyKey     String?
   acknowledgementRequestFingerprint String?
-  acknowledgedAt                DateTime?
-  acknowledgedById              String?
-  createdAt                     DateTime  @default(now())
-  updatedAt                     DateTime  @updatedAt
+  acknowledgedAt                    DateTime?
+  acknowledgedById                  String?
+  createdAt                         DateTime  @default(now())
+  updatedAt                         DateTime  @updatedAt
 
   company        Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
   facility       Facility @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Cascade, onUpdate: Cascade, map: "shift_handovers_facility_company_fkey")
@@ -1082,6 +1339,7 @@ model WorkOrderChecklist {
   company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
   @@index([companyId])
+  @@index([workOrderId, sortOrder])
   @@map("work_order_checklists")
 }
 
@@ -1143,7 +1401,9 @@ model MaintenanceRecord {
   photos         Photo[]
   stockMovements StockMovement[]
   workOrder      WorkOrder?
+  mobileReviewReceipts MobileWorkOrderReviewReceipt[]
 
+  @@unique([id, companyId])
   @@index([companyId])
   @@index([companyId, status, createdAt])
   @@index([partId])
@@ -1362,6 +1622,7 @@ model StockMovement {
   @@index([companyId, workOrderMaterialLineId])
   @@index([companyId, reversalOfMovementId])
   @@index([companyId, procurementCommandId])
+  @@index([companyId, workOrderId, createdAt])
   @@map("stock_movements")
 }
 
@@ -1573,8 +1834,8 @@ model Document {
   maintenanceRecordId String?
   maintenanceRecord   MaintenanceRecord? @relation(fields: [maintenanceRecordId], references: [id], onDelete: Cascade)
 
-  facilityId String?
-  facility   Facility? @relation("DocumentFacility", fields: [facilityId], references: [id], onDelete: Cascade)
+  facilityId   String?
+  facility     Facility? @relation("DocumentFacility", fields: [facilityId], references: [id], onDelete: Cascade)
   scanFacility Facility? @relation("DocumentScanFacility", fields: [scanFacilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction, map: "documents_scan_facility_company_fkey")
 
   systemId String?
@@ -1603,6 +1864,7 @@ model Document {
   @@index([companyId])
   @@index([companyId, facilityId, ragStatus])
   @@index([companyId, scanFacilityId, malwareScanStatus])
+  @@index([companyId, workOrderId])
   @@map("documents")
 }
 
@@ -1611,16 +1873,16 @@ model Document {
 // opaque keyset cursors so a poison document or process restart cannot starve
 // later tenants/documents.
 model DocumentMalwareReconciliationState {
-  id               String   @id @default("singleton")
-  companyCursor    String?
-  documentCursor   String?
+  id              String    @id @default("singleton")
+  companyCursor   String?
+  documentCursor  String?
   leaseToken       String?  @db.Uuid
-  leaseExpiresAt   DateTime?
-  cyclesCompleted  Int      @default(0)
-  lastSweepAt      DateTime?
-  lastCompletedAt  DateTime?
-  createdAt        DateTime @default(now())
-  updatedAt        DateTime @updatedAt
+  leaseExpiresAt  DateTime?
+  cyclesCompleted Int       @default(0)
+  lastSweepAt     DateTime?
+  lastCompletedAt DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
 
   @@map("document_malware_reconciliation_state")
 }
@@ -1629,6 +1891,7 @@ model Photo {
   id        String   @id @default(uuid())
   fileName  String
   filePath  String
+  fileSize  BigInt   @default(0)
   caption   String?
   createdAt DateTime @default(now())
 
@@ -1649,6 +1912,9 @@ model StorageDeletionOutbox {
   id            String   @id @default(uuid())
   companyId     String
   objectKey     String
+  // Physical bytes remain quota-reserved until provider deletion is acknowledged.
+  // NULL is legacy/unknown and is charged conservatively by quota measurement.
+  byteSize      BigInt?
   attempts      Int      @default(0)
   generation    Int      @default(0)
   nextAttemptAt DateTime @default(now())
@@ -2511,6 +2777,17 @@ model EmailDeliveryEvent {
   @@map("email_delivery_events")
 }
 
+// Platform-wide hard-bounce suppression. Keyed by the SHA-256 of the canonical address so no
+// plaintext address is stored; fed from the hard bounce/dropped branch of the delivery webhook.
+model EmailSuppression {
+  addressHash String   @id
+  reason      String
+  firstSeenAt DateTime @default(now())
+  lastSeenAt  DateTime @default(now())
+
+  @@map("email_suppressions")
+}
+
 // Platform/provider-wide state. These rows intentionally have no companyId:
 // tenant UsageAlert records cannot represent a shared sender safety boundary.
 model PlatformProviderState {
@@ -2739,7 +3016,7 @@ model DeviceSession {
 // Native mobile trust is intentionally separate from browser DeviceSession so
 // browser refresh credentials cannot be replayed as a device-bound session.
 model MobileDevice {
-  id                       String   @id @default(uuid())
+  id                       String    @id @default(uuid())
   companyId                String
   userId                   String
   installationId           String
@@ -2748,27 +3025,29 @@ model MobileDevice {
   osVersion                String?
   appVersion               String?
   publicKey                String?
-  sessionId                String?  @unique
-  refreshTokenHash         String?  @unique
+  sessionId                String?   @unique
+  refreshTokenHash         String?   @unique
   previousRefreshTokenHash String?
-  refreshGeneration        Int      @default(0)
+  refreshGeneration        Int       @default(0)
   refreshExpiresAt         DateTime?
   authzFingerprint         String?
   integritySignals         Json?
-  integrityVerified        Boolean  @default(false)
-  riskLevel                String   @default("UNVERIFIED")
-  isActive                 Boolean  @default(false)
+  integrityVerified        Boolean   @default(false)
+  riskLevel                String    @default("UNVERIFIED")
+  isActive                 Boolean   @default(false)
   revokedAt                DateTime?
   revokeReason             String?
   lastSeenAt               DateTime?
-  createdAt                DateTime @default(now())
-  updatedAt                DateTime @updatedAt
+  createdAt                DateTime  @default(now())
+  updatedAt                DateTime  @updatedAt
 
-  company    Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  user       User              @relation(fields: [userId, companyId], references: [id, companyId], onDelete: Cascade, onUpdate: Cascade, map: "mobile_devices_user_company_fkey")
-  pushTokens MobilePushToken[]
+  company           Company                  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  user              User                     @relation(fields: [userId, companyId], references: [id, companyId], onDelete: Cascade, onUpdate: Cascade, map: "mobile_devices_user_company_fkey")
+  pushTokens        MobilePushToken[]
   syncBatches       MobileSyncBatch[]
   syncOperations    MobileSyncOperation[]
+  syncRecoveryReceipts MobileSyncRecoveryReceipt[]
+  workOrderReviewReceipts MobileWorkOrderReviewReceipt[]
   attachmentUploads MobileAttachmentUpload[]
   deletionRequests  MobileDeletionRequest[]
 
@@ -2779,18 +3058,18 @@ model MobileDevice {
 }
 
 model MobilePushToken {
-  id              String   @id @default(uuid())
+  id              String    @id @default(uuid())
   companyId       String
   userId          String
   deviceId        String
   platform        String
   tokenCiphertext String
-  tokenHash       String   @unique
+  tokenHash       String    @unique
   registeredAt    DateTime
-  lastSeenAt      DateTime @default(now())
+  lastSeenAt      DateTime  @default(now())
   revokedAt       DateTime?
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
 
   company Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
   user    User         @relation(fields: [userId, companyId], references: [id, companyId], onDelete: Cascade, onUpdate: Cascade, map: "mobile_push_tokens_user_company_fkey")
@@ -2818,6 +3097,25 @@ enum MobileSyncOperationStatus {
   QUARANTINED
 }
 
+enum MobileSyncRecoveryAction {
+  RETRY
+  DEFER
+  CORRECT
+  OMIT
+}
+
+enum MobileWorkOrderReviewCommand {
+  APPROVE
+  REQUEST_CORRECTION
+}
+
+enum MobileSyncRecoveryOutcome {
+  REQUEUED
+  DEFERRED
+  CORRECTION_REQUIRED
+  OMITTED
+}
+
 enum MobileAttachmentUploadState {
   STAGED
   UPLOADING
@@ -2827,6 +3125,12 @@ enum MobileAttachmentUploadState {
   QUARANTINED
   AVAILABLE
   REJECTED
+}
+
+enum MobileEvidenceKind {
+  PHOTO
+  FILE
+  SIGNATURE
 }
 
 enum MobileDeletionRequestStatus {
@@ -2880,6 +3184,7 @@ model MobileSyncOperation {
   operationType     String
   entityType        String
   entityId          String
+  correctionForOperationId String?
   baseVersion       String?
   batchOrder        Int
   dependencyIds     Json
@@ -2904,13 +3209,82 @@ model MobileSyncOperation {
   device       MobileDevice        @relation(fields: [deviceId, companyId, userId], references: [id, companyId, userId], onDelete: Restrict, onUpdate: NoAction)
   batch        MobileSyncBatch     @relation(fields: [batchId, companyId, facilityId, userId, deviceId], references: [id, companyId, facilityId, userId, deviceId], onDelete: Restrict, onUpdate: NoAction)
   changeEvents MobileChangeEvent[]
+  correctionFor             MobileSyncOperation?        @relation("MobileSyncOperationCorrection", fields: [correctionForOperationId, companyId, facilityId, userId, deviceId], references: [opId, companyId, facilityId, userId, deviceId], onDelete: Restrict, onUpdate: NoAction)
+  correctionSuccessor       MobileSyncOperation?        @relation("MobileSyncOperationCorrection")
+  originalRecoveryReceipts  MobileSyncRecoveryReceipt[] @relation("MobileSyncRecoveryOriginalOperation")
+  successorRecoveryReceipts MobileSyncRecoveryReceipt[] @relation("MobileSyncRecoverySuccessorOperation")
 
   @@unique([companyId, idempotencyKey])
   @@unique([id, companyId, facilityId])
+  @@unique([id, companyId, facilityId, userId, deviceId])
+  @@unique([opId, companyId, facilityId, userId, deviceId])
+  @@unique([correctionForOperationId, companyId, facilityId, userId, deviceId])
   @@index([companyId, facilityId, status, availableAt])
   @@index([companyId, batchId, createdAt])
   @@index([companyId, entityType, entityId, createdAt])
   @@map("mobile_sync_operations")
+}
+
+model MobileSyncRecoveryReceipt {
+  id                   String                    @id @default(uuid())
+  companyId            String
+  facilityId           String
+  userId               String
+  deviceId             String
+  idempotencyKey       String
+  requestHash          String
+  action               MobileSyncRecoveryAction
+  outcome              MobileSyncRecoveryOutcome
+  originalOperationId  String
+  successorOperationId String?
+  response             Json
+  responseHash         String
+  createdAt            DateTime                  @default(now())
+  resolvedAt           DateTime
+
+  company            Company              @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  facility           Facility             @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  user               User                 @relation("MobileSyncRecoveryReceiptUser", fields: [userId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  device             MobileDevice         @relation(fields: [deviceId, companyId, userId], references: [id, companyId, userId], onDelete: Restrict, onUpdate: NoAction)
+  originalOperation  MobileSyncOperation  @relation("MobileSyncRecoveryOriginalOperation", fields: [originalOperationId, companyId, facilityId, userId, deviceId], references: [id, companyId, facilityId, userId, deviceId], onDelete: Restrict, onUpdate: NoAction)
+  successorOperation MobileSyncOperation? @relation("MobileSyncRecoverySuccessorOperation", fields: [successorOperationId, companyId, facilityId, userId, deviceId], references: [id, companyId, facilityId, userId, deviceId], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([companyId, userId, deviceId, idempotencyKey])
+  @@index([companyId, facilityId, originalOperationId, createdAt])
+  @@index([companyId, successorOperationId])
+  @@map("mobile_sync_recovery_receipts")
+}
+
+model MobileWorkOrderReviewReceipt {
+  id                  String                       @id @default(uuid())
+  companyId           String
+  facilityId          String
+  workOrderId         String
+  maintenanceRecordId String
+  userId              String
+  deviceId            String
+  idempotencyKey      String
+  requestHash         String
+  command             MobileWorkOrderReviewCommand
+  reviewStatus        MaintenanceStatus
+  expectedVersion     Int
+  response            Json
+  responseHash        String
+  reviewedAt          DateTime
+  createdAt           DateTime                     @default(now())
+
+  company           Company           @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  facility          Facility          @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  workOrder         WorkOrder         @relation(fields: [workOrderId, facilityId, companyId], references: [id, facilityId, companyId], onDelete: Restrict, onUpdate: NoAction)
+  maintenanceRecord MaintenanceRecord @relation(fields: [maintenanceRecordId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  user              User              @relation("MobileWorkOrderReviewReceiptUser", fields: [userId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  device            MobileDevice      @relation(fields: [deviceId, companyId, userId], references: [id, companyId, userId], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([id, companyId])
+  @@unique([companyId, userId, deviceId, idempotencyKey])
+  @@index([companyId, facilityId, workOrderId, createdAt])
+  @@index([companyId, maintenanceRecordId])
+  @@map("mobile_work_order_review_receipts")
 }
 
 model MobileChangeEvent {
@@ -2990,16 +3364,21 @@ model MobileAttachmentUpload {
   entityType                   String
   entityId                     String
   fileName                     String
+  evidenceKind                 MobileEvidenceKind
   declaredMimeType             String
   detectedMimeType             String?
   byteSize                     BigInt
   declaredSha256               String
+  multipartPartSize            Int
+  multipartPartCount           Int
+  multipartManifestHash        String
   observedSha256               String?
   objectKey                    String
   clientAllocationId           String                      @unique
   providerUploadHash           String?
   providerUploadIdCiphertext   String?
   uploadExpiresAt              DateTime
+  multipartIntentExpiresAt     DateTime
   state                        MobileAttachmentUploadState @default(STAGED)
   scannerStatus                String                      @default("UNAVAILABLE")
   quarantineReason             String?
@@ -3061,7 +3440,6 @@ model MobileDeletionRequest {
   @@index([companyId, status, requestedAt])
   @@map("mobile_deletion_requests")
 }
-
 
 // ============================================
 // V6: REPORT STORAGE
@@ -3604,16 +3982,20 @@ model AiCostLog {
 }
 
 model AiUsageQuota {
-  id                  String   @id @default(uuid())
-  companyId           String
-  userId              String?
-  monthlyTokenLimit   Int?
-  monthlyCostLimitUsd Float?
-  hardStop            Boolean  @default(true)
-  enabled             Boolean  @default(true)
-  createdByAdminId    String?
-  createdAt           DateTime @default(now())
-  updatedAt           DateTime @updatedAt
+  id                       String   @id @default(uuid())
+  companyId                String
+  userId                   String?
+  monthlyTokenLimit        Int?
+  monthlyCostLimitUsd      Float?
+  // Company-level row only: per-user monthly AI-assist override (null = plan default)
+  // and a cap on the company total (null = none). Independent of token/USD ceilings.
+  aiAssistsPerUserOverride Int?
+  aiAssistsCompanyCap      Int?
+  hardStop                 Boolean  @default(true)
+  enabled                  Boolean  @default(true)
+  createdByAdminId         String?
+  createdAt                DateTime @default(now())
+  updatedAt                DateTime @updatedAt
 
   company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 

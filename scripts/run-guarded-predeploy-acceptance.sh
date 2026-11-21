@@ -76,6 +76,7 @@ SIDECAR_LAUNCH_PID_MARKER=""
 ACTIVE_TEST_PID=""
 ACTIVE_TEST_PID_MARKER=""
 ACTIVE_TEST_OWNER=""
+PLAYWRIGHT_RUNNER_EXIT=0
 FIXTURE_CREATED=0
 CLEANUP_RUNNING=0
 SHARED_INSTALL_OWNED=0
@@ -642,7 +643,10 @@ OWNER_DIRECT_URL="$OWNER_DATABASE_URL"
 APP_DATABASE_URL="postgresql://${POSTGRES_APP_USER}:${POSTGRES_APP_PASSWORD}@127.0.0.1:${POSTGRES_PORT}/${POSTGRES_DATABASE}?schema=public"
 
 MIGRATION_DIRECTORY_COUNT="$(find "$ROOT_DIR/backend/prisma/migrations" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"
-[[ "$MIGRATION_DIRECTORY_COUNT" == 67 ]] || { echo "Guarded PostgreSQL gate requires the exact 67-migration candidate." >&2; exit 1; }
+[[ "$MIGRATION_DIRECTORY_COUNT" =~ ^[1-9][0-9]*$ ]] || {
+  echo "Guarded PostgreSQL gate requires a non-empty migration manifest." >&2
+  exit 1
+}
 
 echo "Release rehearsal: owner-stage migrate owned PostgreSQL"
 (
@@ -660,7 +664,7 @@ SECOND_MIGRATION_OUTPUT="$(
   echo "Second owner-stage migration did not attest pending0." >&2
   exit 1
 }
-echo "OWNER_MIGRATION_PENDING0 migration_directories=67"
+echo "OWNER_MIGRATION_PENDING0 migration_directories=${MIGRATION_DIRECTORY_COUNT}"
 env -i PATH="$PATH" HOME="${HOME:-}" TMPDIR="${TMPDIR:-/tmp}" \
   node "$ROOT_DIR/scripts/guarded-runtime-bootstrap.cjs" provision-app-role "$BOOTSTRAP_PATH"
 
@@ -913,11 +917,10 @@ is_process_descendant "$SIDECAR_PID" "$SIDECAR_LAUNCH_PID" || { echo "Sidecar li
 SIDECAR_PID_MARKER="$(pid_marker "$SIDECAR_PID")"
 [[ -n "$SIDECAR_PID_MARKER" ]] || { echo "Sidecar listener PID identity could not be recorded." >&2; exit 1; }
 
-run_playwright_phase() {
+collect_playwright_results() {
   local phase="$1"
   shift
   local raw="$RUN_DIR/${phase}-playwright-raw.json"
-  local envelope="$RUN_DIR/${phase}-playwright-envelope.json"
   local runner_exit=0
   local process_title="neryth-release-supervisor-$(openssl rand -hex 12)"
   local runner_title="neryth-release-playwright-$(openssl rand -hex 12)"
@@ -941,7 +944,7 @@ run_playwright_phase() {
       E2E_BASE_URL="http://localhost:${BACKEND_PORT}" \
       E2E_ORGANIZATION="$AUDIT_COMPANY_ID" \
       E2E_ADMIN_EMAIL="audit.admin.${AUDIT_EMAIL_SUFFIX}@neryth.test" E2E_ADMIN_PASSWORD="$AUDIT_USER_PASSWORD" \
-      E2E_ENABLE_ADMIN_PASSKEY=1 E2E_PLATFORM_ADMIN_EMAIL="$PLATFORM_ADMIN_EMAIL" E2E_PLATFORM_ADMIN_PASSWORD="$AUDIT_USER_PASSWORD" \
+      E2E_ENABLE_ADMIN_TOTP=1 E2E_PLATFORM_ADMIN_EMAIL="$PLATFORM_ADMIN_EMAIL" E2E_PLATFORM_ADMIN_PASSWORD="$AUDIT_USER_PASSWORD" \
       E2E_MANAGER_EMAIL="$CP4_MANAGER_EMAIL" E2E_MANAGER_PASSWORD="$AUDIT_USER_PASSWORD" \
       E2E_TECH_EMAIL="$CP4_TECHNICIAN_EMAIL" E2E_TECH_PASSWORD="$AUDIT_USER_PASSWORD" \
       E2E_REQUESTER_EMAIL="$CP4_REQUESTER_EMAIL" E2E_REQUESTER_PASSWORD="$AUDIT_USER_PASSWORD" \
@@ -993,10 +996,106 @@ run_playwright_phase() {
   [[ ! -e "$ACTIVE_TEST_OWNER" ]] || runner_exit=91
   [[ "$runner_exit" == 91 ]] || ACTIVE_TEST_OWNER=""
   set -e
-  [[ -s "$raw" ]] || { echo "Playwright did not produce machine-readable results for $phase." >&2; return 70; }
-  node "$ROOT_DIR/scripts/verify-playwright-release-results.cjs" --wrap --raw "$raw" --output "$envelope" --expected-sha "$EXPECTED_SHA" --suite "$SUITE" --phase "$phase" --runner playwright
+  PLAYWRIGHT_RUNNER_EXIT="$runner_exit"
+  # A broken ownership cleanup cannot safely proceed to another fixture.
+  [[ "$runner_exit" != 91 ]] || return 91
+  if [[ ! -s "$raw" && "$PLAYWRIGHT_RUNNER_EXIT" == 0 ]]; then
+    PLAYWRIGHT_RUNNER_EXIT=70
+  fi
+}
+
+verify_playwright_phase() {
+  local phase="$1"
+  local raw="$RUN_DIR/${phase}-playwright-raw.json"
+  local envelope="$RUN_DIR/${phase}-playwright-envelope.json"
+  node "$ROOT_DIR/scripts/verify-playwright-release-results.cjs" --wrap --raw "$raw" --output "$envelope" --expected-sha "$EXPECTED_SHA" --suite "$SUITE" --phase "$phase" --runner playwright || return "$?"
   node "$ROOT_DIR/scripts/verify-playwright-release-results.cjs" --manifest "$ROOT_DIR/tests/e2e/release-suite-manifest.json" --result "$envelope" --expected-sha "$EXPECTED_SHA" --suite "$SUITE" --phase "$phase"
+}
+
+run_playwright_phase() {
+  local phase="$1"
+  shift
+  if [[ "$phase" == full ]]; then
+    [[ "$#" == 0 ]] || { echo "Full-suite file selection cannot be supplied by a caller." >&2; return 2; }
+    run_isolated_full_phase
+    return
+  fi
+  collect_playwright_results "$phase" "$@"
+  local runner_exit="$PLAYWRIGHT_RUNNER_EXIT"
+  verify_playwright_phase "$phase"
   [[ "$runner_exit" == 0 ]] || return "$runner_exit"
+}
+
+run_isolated_full_phase() {
+  local helper="$ROOT_DIR/scripts/merge-playwright-release-results.cjs"
+  local plan="$RUN_DIR/full-file-plan.json"
+  local files="$RUN_DIR/full-file-list.txt"
+  local receipts="$RUN_DIR/full-file-receipts.json"
+  local file=""
+  local index=0
+  local stem=""
+  local before=""
+  local after=""
+  local runner_exit=0
+  local merge_exit=0
+  local verify_exit=0
+
+  # --list is a collection receipt, never an executed-test receipt.
+  collect_playwright_results full-collection --list
+  [[ "$PLAYWRIGHT_RUNNER_EXIT" == 0 ]] || return "$PLAYWRIGHT_RUNNER_EXIT"
+  env -i PATH="$PATH" HOME="${HOME:-}" node "$helper" plan \
+    --repo-root "$ROOT_DIR" --expected-sha "$EXPECTED_SHA" \
+    --collection "$RUN_DIR/full-collection-playwright-raw.json" \
+    --manifest "$ROOT_DIR/tests/e2e/release-suite-manifest.json" \
+    --output "$plan" --files-output "$files"
+  printf '[]\n' > "$receipts"
+  chmod 600 "$receipts"
+
+  while IFS= read -r file; do
+    [[ -n "$file" ]] || { echo "Full-suite plan contains an empty file." >&2; return 70; }
+    if [[ "$index" -gt 0 ]]; then
+      echo "Release rehearsal phase: full-file-fixture-reset"
+      reset_fixture
+    fi
+    index=$((index + 1))
+    stem="full-file-${index}"
+    before="$RUN_DIR/${stem}-before.json"
+    after="$RUN_DIR/${stem}-after.json"
+    echo "Release rehearsal full file: $file"
+    env -i PATH="$PATH" HOME="${HOME:-}" node "$helper" record --stage before \
+      --repo-root "$ROOT_DIR" --expected-sha "$EXPECTED_SHA" --plan "$plan" --file "$file" \
+      --audit-launch "$MANIFEST_PATH" --fixture "$FIXTURE_MANIFEST_PATH" \
+      --sidecar-url "http://127.0.0.1:${SIDECAR_PORT}/attest" --output "$before"
+    collect_playwright_results "$stem" "$file"
+    runner_exit="$PLAYWRIGHT_RUNNER_EXIT"
+    env -i PATH="$PATH" HOME="${HOME:-}" node "$helper" record --stage after \
+      --repo-root "$ROOT_DIR" --expected-sha "$EXPECTED_SHA" --plan "$plan" --file "$file" \
+      --audit-launch "$MANIFEST_PATH" --fixture "$FIXTURE_MANIFEST_PATH" \
+      --sidecar-url "http://127.0.0.1:${SIDECAR_PORT}/attest" --before "$before" \
+      --raw "$RUN_DIR/${stem}-playwright-raw.json" --exit-code "$runner_exit" --output "$after"
+    env -i PATH="$PATH" HOME="${HOME:-}" node -e '
+const fs=require("node:fs");
+const index=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));
+index.push(process.argv[2]);
+fs.writeFileSync(process.argv[1],`${JSON.stringify(index)}\n`,{mode:0o600});
+' "$receipts" "$after"
+  done < "$files"
+
+  # Retain every real result, including failures, before applying the complete gate.
+  if env -i PATH="$PATH" HOME="${HOME:-}" node "$helper" merge \
+    --repo-root "$ROOT_DIR" --expected-sha "$EXPECTED_SHA" --plan "$plan" \
+    --receipts "$receipts" --output "$RUN_DIR/full-playwright-raw.json"; then
+    merge_exit=0
+  else
+    merge_exit=$?
+  fi
+  if verify_playwright_phase full; then
+    verify_exit=0
+  else
+    verify_exit=$?
+  fi
+  [[ "$merge_exit" == 0 ]] || return "$merge_exit"
+  [[ "$verify_exit" == 0 ]] || return "$verify_exit"
 }
 
 run_vitest_phase() {
@@ -1182,7 +1281,7 @@ reset_fixture() {
 
 if [[ "$SUITE" == focused || "$SUITE" == all ]]; then
   echo "Release rehearsal phase: focused"
-  run_playwright_phase focused tests/e2e/08-selected-facility-assets.spec.ts tests/e2e/09-personnel-invitation-delivery.spec.ts tests/e2e/admin-passkey-session.spec.ts
+  run_playwright_phase focused tests/e2e/08-selected-facility-assets.spec.ts tests/e2e/09-personnel-invitation-delivery.spec.ts tests/e2e/admin-totp-session.spec.ts
 fi
 if [[ "$SUITE" == all ]]; then
   echo "Release rehearsal phase: fixture-reset"

@@ -5,22 +5,37 @@
   "direction": {
     "restartRequired": "選択した文字方向を適用するにはアプリを再起動してください。"
   },
+  "screenProtection": {
+    "armingTitle": "この画面を保護しています",
+    "armingDescription": "Neryth は、アカウント情報や保守データを開く前に端末レベルの保護を有効にしています。",
+    "failureTitle": "画面保護を利用できません",
+    "failureDescription": "端末の画面保護を確認できなかったため、Neryth はワークスペースを閉じたままにしました。続行する前に Neryth を完全に終了し、もう一度開いてください。",
+    "timeoutTitle": "画面保護に通常より時間がかかっています",
+    "timeoutDescription": "同じ端末保護リクエストが完了するまでワークスペースは閉じたままです。アカウントデータを開かずに、このリクエストを再試行してください。",
+    "retry": "画面保護を再試行"
+  },
   "navigation": {
-    "myWork": "自分の作業",
     "work": "作業",
+    "approvals": "承認",
     "assets": "設備",
-    "inbox": "受信箱",
-    "more": "その他"
+    "notifications": "通知",
+    "account": "アカウント"
   },
   "accessibility": {
-    "myWorkTab": "自分の作業タブを開く",
     "workTab": "作業タブを開く",
+    "approvalsTab": "承認タブを開く",
     "assetsTab": "設備タブを開く",
-    "inboxTab": "受信箱タブを開く",
-    "moreTab": "その他タブを開く",
+    "notificationsTab": "通知タブを開く",
+    "accountTab": "アカウントタブを開く",
     "themeButton": "配色テーマを変更",
     "openQr": "設備用QRスキャナーを開く",
-    "stateGallery": "基本状態ギャラリー"
+    "stateGallery": "基本状態ギャラリー",
+    "dismissKeyboard": "キーボードを閉じる",
+    "badgeCount": "{{count}}件が要対応"
+  },
+  "validation": {
+    "title": "強調表示された項目を確認してください",
+    "firstErrorMessage": "{{field}}を修正する必要があります。続行する前に修正してください。"
   },
   "context": {
     "facility": "施設",
@@ -36,11 +51,27 @@
     "neverSynced": "同期履歴なし",
     "noActiveRecord": "有効な記録なし",
     "saveState": "記録状態",
-    "heading": "運用コンテキスト"
+    "heading": "運用コンテキスト",
+    "showDetails": "アカウントと同期の詳細",
+    "hideDetails": "詳細を隠す",
+    "details": "詳細",
+    "syncedAt": "最終更新 {{time}}",
+    "offlineWaiting": "オフライン · 送信待ち",
+    "openSyncCenter": "同期状況を開く",
+    "changeFacility": "施設を変更",
+    "identityValue": "{{name}} · {{role}}"
+  },
+  "facilitySelection": {
+    "title": "施設を選択",
+    "description": "作業する施設を選択してください。Neryth は運用データを開く前に現在のアクセス権を確認します。",
+    "confirm": "選択した施設を使用",
+    "confirming": "施設を確認中…",
+    "failed": "施設データは開かれていません。安全にもう一度お試しください。",
+    "unavailable": "このアカウントにはまだ有効な施設が割り当てられていません。組織の管理者に施設の設定と割り当てを依頼し、そのあとアプリをもう一度開いてください。"
   },
   "screens": {
     "myWorkTitle": "自分の作業",
-    "myWorkSubtitle": "現場で実行できる割り当て済み作業",
+    "myWorkSubtitle": "作業を選び、手順に沿って進めてください。",
     "workTitle": "作業",
     "workSubtitle": "施設範囲の作業概要",
     "assetsTitle": "設備",
@@ -48,21 +79,33 @@
     "inboxTitle": "受信箱",
     "inboxSubtitle": "対応が必要な運用更新",
     "moreTitle": "その他",
-    "moreSubtitle": "設定と基本状態"
+    "moreSubtitle": "設定と基本状態",
+    "devicesTitle": "デバイス",
+    "devicesSubtitle": "アクセスを確認して安全に復旧",
+    "workOrderTitle": "作業指示",
+    "requestTitle": "依頼",
+    "newRequestTitle": "新しい依頼",
+    "assetTitle": "設備",
+    "reviewTitle": "確認",
+    "notificationTitle": "通知",
+    "securityTitle": "セキュリティとデバイス",
+    "privacyTitle": "プライバシーとアカウント",
+    "assistantTitle": "アシスタント"
   },
   "actions": {
     "open": "開く",
     "openQr": "設備QRをスキャン",
     "retry": "再試行",
+    "refresh": "更新",
     "review": "確認",
     "continue": "続行",
     "switchTheme": "テーマを切り替え",
     "qrPreviewUnavailable": "QRプレビューは利用不可",
-    "qrUnavailableExplanation": "カメラと設備認可はタスク6で追加されます。",
     "previewRetry": "再試行をプレビュー",
     "previewReview": "確認をプレビュー",
     "cancel": "キャンセル",
-    "back": "戻る"
+    "back": "戻る",
+    "openSettings": "設定を開く"
   },
   "workspace": {
     "heading": "ワークスペースのプレビュー",
@@ -103,6 +146,30 @@
       "title": "ローカルコピーが古い可能性",
       "description": "再接続を待つ間も確認できます。"
     },
+    "unavailable": {
+      "title": "データを一時的に利用できません",
+      "description": "この画面を検証できませんでした。信頼する前にもう一度お試しください。"
+    },
+    "serverError": {
+      "title": "サーバーを一時的に利用できません",
+      "description": "最新データを検証できませんでした。この画面を信頼する前にもう一度お試しください。"
+    },
+    "rateLimited": {
+      "title": "リクエストが多すぎます",
+      "description": "サーバーから、再試行する前に待つよう求められました。",
+      "retryAfter": "{{time}}秒後にもう一度お試しください。",
+      "retryAfter_zero": "{{time}}秒後にもう一度お試しください。",
+      "retryAfter_one": "{{time}}秒後にもう一度お試しください。",
+      "retryAfter_two": "{{time}}秒後にもう一度お試しください。",
+      "retryAfter_few": "{{time}}秒後にもう一度お試しください。",
+      "retryAfter_many": "{{time}}秒後にもう一度お試しください。",
+      "retryAfter_other": "{{time}}秒後にもう一度お試しください。",
+      "retryAvailable": "もう一度お試しいただけます。"
+    },
+    "signInRequired": {
+      "title": "ログインが必要です",
+      "description": "この画面を現在のセッションで確認できません。ローカルデータを使用する前に、もう一度ログインしてください。"
+    },
     "permissionDenied": {
       "title": "アクセス不可",
       "description": "役割または施設割り当てでこの表示は許可されていません。"
@@ -132,6 +199,37 @@
       "description": "ローカル記録は正常で続行できます。"
     }
   },
+  "assignedWorkList": {
+    "title": "割り当てられた作業",
+    "loading": "割り当てられた作業を読み込んでいます…",
+    "empty": "この施設に割り当てられた作業はありません。",
+    "stale": "割り当てられた作業を更新できませんでした。この一覧を使用する前に再接続してください。",
+    "choose": "表示または続行する作業を選択してください。",
+    "open": "開く",
+    "selected": "選択済み",
+    "openHint": "開始せずにこの作業だけを選択します",
+    "selectionError": "この作業を選択できませんでした。一覧を更新してもう一度お試しください。",
+    "itemLabel": "{{title}}、{{asset}}",
+    "otherWork": "その他の作業",
+    "backToList": "割り当てられた作業を表示",
+    "due": "期限 {{date}}",
+    "overdue": "{{date}} から期限超過",
+    "overdueDays": "{{count}}日超過",
+    "overdueDays_zero": "{{count}}日超過",
+    "overdueDays_one": "{{count}}日超過",
+    "overdueDays_two": "{{count}}日超過",
+    "overdueDays_few": "{{count}}日超過",
+    "overdueDays_many": "{{count}}日超過",
+    "overdueDays_other": "{{count}}日超過",
+    "progress": "{{done}} / {{total}}",
+    "summary": {
+      "today": "今日",
+      "overdue": "期限超過",
+      "tileLabel": "{{label}}: {{count}}",
+      "filterHint": "これらの作業だけを表示します。もう一度タップするとすべて表示します。",
+      "clearHint": "フィルターが有効です。タップするとすべての作業を表示します。"
+    }
+  },
   "workExecution": {
     "unlock": {
       "title": "オフライン作業を解除",
@@ -140,8 +238,21 @@
       "unlocking": "解除中",
       "revokedTitle": "端末アクセス取消済み",
       "revokedBody": "接続して再ログインしてください。ローカルデータは無断で削除されません。",
-      "keyUnavailableTitle": "証跡キーを利用できません",
-      "keyUnavailableBody": "保護された証跡は復旧または隔離が必要です。"
+      "keyUnavailableTitle": "保存した作業を開けません",
+      "keyUnavailableBody": "保護された証跡は復旧または隔離が必要です。",
+      "onlineRequiredTitle": "オンライン確認が必要です",
+      "onlineRequiredBody": "保存した作業はこの端末で安全に保管されています。開くにはサーバーでの確認が1回必要です。接続を確認して、もう一度お試しください。",
+      "biometricInvalidatedTitle": "生体認証によるロック解除の確認が必要です",
+      "biometricInvalidatedBody": "オフライン作業は引き続き保護されています。パスワードで再度サインインして、アクセスを復元するか生体認証を再設定してください。",
+      "biometricRetryTitle": "生体認証によるロック解除が完了しませんでした",
+      "biometricRetryBody": "オフライン作業はロックされたままです。生体認証を再試行するか、オンライン時にパスワードでサインインしてください。",
+      "retry": "生体認証を再試行",
+      "passwordFallback": "パスワードでサインイン"
+    },
+    "biometric": {
+      "promptMessage": "Neryth のオフライン作業をロック解除",
+      "promptDescription": "この端末のオフライン作業を保護するため、本人確認を行ってください。",
+      "promptSubtitle": "Neryth CMMS"
     },
     "card": {
       "open": "作業を開く",
@@ -159,7 +270,42 @@
       "capture": "撮影",
       "replace": "写真を交換",
       "add": "写真証跡を追加",
-      "protected": "写真は暗号化され、この端末に保存されました。"
+      "protected": "写真は暗号化され、この端末に保存されました。",
+      "failedTitle": "写真を追加できませんでした",
+      "failedBody": "もう一度写真を撮ってお試しください。"
+    },
+    "evidence": {
+      "title": "証拠",
+      "count": "{{maximum}}件中{{count}}件の証拠",
+      "count_zero": "{{maximum}}件中{{count}}件の証拠",
+      "count_one": "{{maximum}}件中{{count}}件の証拠",
+      "count_two": "{{maximum}}件中{{count}}件の証拠",
+      "count_few": "{{maximum}}件中{{count}}件の証拠",
+      "count_many": "{{maximum}}件中{{count}}件の証拠",
+      "count_other": "{{maximum}}件中{{count}}件の証拠",
+      "size": "サイズ：{{size}}",
+      "addDocument": "PDF文書を追加",
+      "addSignature": "署名を追加",
+      "protected": "証拠は暗号化され、この端末に保存されました。",
+      "remove": "削除",
+      "removeNamed": "{{name}}を削除",
+      "removeConfirmTitle": "この証拠を削除しますか？",
+      "removeConfirm": "削除",
+      "limitReached": "証拠の上限に達しました。追加分は安全に破棄されました。",
+      "updateFailed": "証拠一覧を更新できませんでした。もう一度お試しください。",
+      "signatureTitle": "署名を取得",
+      "signatureDescription": "枠内に署名してください。署名はこの作業下書きとともに暗号化されます。",
+      "signatureAccessibilityGuidance": "描画には直接タッチが必要です。スクリーンリーダーを使用する場合はキャンセルし、写真またはPDF文書を追加できます。",
+      "signaturePadLabel": "署名入力エリア",
+      "signaturePadHint": "枠内を直接タッチして描いてください。",
+      "useSignature": "署名を使用",
+      "clearSignature": "署名を消去",
+      "signatureFailed": "署名を保護できませんでした。もう一度お試しください。",
+      "kind": {
+        "PHOTO": "写真",
+        "FILE": "PDF文書",
+        "SIGNATURE": "署名"
+      }
     },
     "denied": {
       "VIEWER": "閲覧者は読み取り専用です。オフライン変更は作成されません。",
@@ -170,11 +316,16 @@
       "pause": "一時停止",
       "resume": "再開",
       "review": "完了内容を確認",
-      "submit": "この端末に保存"
+      "submit": "完了して送信",
+      "submitOffline": "この端末に保存",
+      "backToWork": "自分の作業に戻る"
     },
     "review": {
       "title": "確認して送信",
-      "summary": "チェック{{completed}}件完了・メーター{{meter}}"
+      "summary": "チェック{{completed}}件完了・メーター{{meter}}",
+      "checklistSummary": "チェックリスト{{completed}}項目完了",
+      "elapsedSummary": "経過時間：{{hours}}時間{{minutes}}分",
+      "evidenceSummary": "保護済み証跡：{{count}}件"
     },
     "checklist": {
       "item1": "安全隔離を確認",
@@ -186,10 +337,17 @@
     },
     "meter": {
       "label": "メーター値",
-      "placeholder": "数値を入力"
+      "labelRequired": "メーター値（必須）",
+      "placeholder": "数値を入力",
+      "previous": "前回の記録値：{{value}}",
+      "hours": "{{value}} 時間",
+      "delta": "前回からの差: {{value}}",
+      "groupedInput": "桁区切りは使わないでください（例：1262.5）",
+      "invalid": "数値を入力してください（例：1262.5）"
     },
     "time": {
-      "capture": "現在時刻を記録"
+      "capture": "現在時刻を記録",
+      "captureHelp": "実際に作業した時間（一時停止を除く）が、この作業の時間記録として追加されます。"
     },
     "comment": {
       "label": "作業コメント",
@@ -203,32 +361,49 @@
       "quantityPlaceholder": "0"
     },
     "sync": {
-      "title": "同期センター"
+      "filterEmpty": "このフィルターに一致する同期記録はありません。",
+      "title": "同期センター",
+      "filters": {
+        "ALL": "すべて",
+        "RETRYABLE": "再試行",
+        "CONFLICT": "競合",
+        "REJECTED": "拒否",
+        "QUARANTINED": "隔離",
+        "RECOVERED": "復旧済み"
+      },
+      "retryAt": "{{time}}以降に再試行",
+      "receiptAt": "{{time}}に記録",
+      "outcomes": {
+        "REQUEUED": "再キュー済み",
+        "DEFERRED": "延期済み",
+        "CORRECTION_REQUIRED": "修正を編集できます",
+        "OMITTED": "省略済み"
+      }
     },
     "receipts": {
       "LOCAL_DRAFT": {
-        "label": "ローカル下書き",
+        "label": "この端末に保存済み",
         "description": "この端末の暗号化保管庫だけに保存されています。"
       },
       "PENDING_EVIDENCE": {
-        "label": "証跡待ち",
+        "label": "証跡のアップロード待ち",
         "description": "端末に保存済み。サーバー処理の前に証跡をアップロードします。"
       },
       "QUEUED": {
-        "label": "待機中",
+        "label": "送信待ち",
         "description": "端末に永続保存済みですが、サーバー未受信です。"
       },
       "SYNCING": {
-        "label": "同期中",
+        "label": "送信中",
         "description": "転送中であり、適用済みを意味しません。"
       },
       "ACCEPTED": {
-        "label": "サーバー受信済み",
+        "label": "サーバーで処理中",
         "description": "サーバーが処理を永続的に受理しました。"
       },
       "APPLIED": {
-        "label": "適用済み",
-        "description": "サーバーで適用されローカル表示も収束しました。"
+        "label": "サーバーに保存済み",
+        "description": "サーバーが変更を記録しました。運用上の承認と機器の安全性は別途確認してください。"
       },
       "RETRYABLE": {
         "label": "再試行予定",
@@ -253,6 +428,28 @@
       "assetName": "ビルジポンプ BP-04",
       "facility": "乾ドック2",
       "identity": "Mara Chen・技術者"
+    },
+    "guided": {
+      "title": "次の手順",
+      "progress": "手順 {{current}} / {{total}}",
+      "questionProgress": "質問 {{current}} / {{total}}",
+      "checks": "点検",
+      "details": "作業の詳細",
+      "evidence": "証拠",
+      "review": "確認",
+      "continue": "次のステップ",
+      "previous": "前の手順",
+      "editAnswers": "回答を編集",
+      "saveFailed": "変更を保存できませんでした。再試行してください。",
+      "savedLocally": "変更はこの端末に保存されます。",
+      "checksAnswered": "{{total}} 件中 {{completed}} 件の点検に回答済み",
+      "detailsIncomplete": "必須項目に有効な値を入力してください。",
+      "evidenceRequired": "続行するには証拠を1件以上追加してください。"
+    },
+    "task": {
+      "close": "閉じる",
+      "closeHint": "下書きはこのデバイスに保存されたままです",
+      "stepsCount": "{{count}}ステップ"
     }
   },
   "fixtures": {
@@ -264,11 +461,27 @@
       "title": "Nerythにログイン",
       "description": "ワークスペースとアカウント情報を使用します。オフライン作業の解除前に端末アクセスを確認します。",
       "workspace": "ワークスペース",
+      "workspaceHelp": "ワークスペースコードは管理者から受け取ります",
       "identifier": "メールまたはユーザー名",
       "password": "パスワード",
-      "error": "ログインに失敗しました（{{code}}）。",
       "working": "ログイン中",
-      "action": "ログイン"
+      "action": "ログイン",
+      "validation": {
+        "workspace": "2文字以上のワークスペースを入力してください。",
+        "identifier": "2文字以上のメールアドレスまたはユーザー名を入力してください。",
+        "password": "パスワードを入力してください。",
+        "workspaceFormat": "ワークスペース名にスペースは使えません。",
+        "identifierFormat": "完全なメールアドレス、または @ を含まないユーザー名を入力してください。"
+      },
+      "showPassword": "パスワードを表示",
+      "hidePassword": "パスワードを隠す",
+      "connectionFailed": "接続できません。インターネット接続を確認して再試行してください。",
+      "rateLimited": "試行回数が多すぎます。数分待ってからもう一度お試しください。",
+      "tagline": "整備作業を手元に。オフラインでも。",
+      "forgotPassword": "パスワードをお忘れですか？",
+      "organisationAccount": "アカウントはお使いの組織から提供されます。",
+      "privacy": "プライバシー",
+      "remembered": "記憶済み"
     },
     "assignedWorkUnavailable": {
       "title": "割り当て作業を利用できません",
@@ -278,7 +491,36 @@
       "title": "権限の更新が必要です",
       "description": "端末、施設、または権限の変更により作業がロックされています。再接続してログインしてください。"
     },
-    "offlineCachedWork": "オフライン — この端末保管庫に保存された承認済み作業を表示しています。"
+    "offlineCachedWork": "オフライン — この端末保管庫に保存された承認済み作業を表示しています。",
+    "checkConnection": "接続を確認"
+  },
+  "logoutRecovery": {
+    "shellTitle": "安全にサインアウトしています",
+    "shellDescription": "すべてのサインアウト手順が完了するまで、Neryth は運用データをロックします。",
+    "signingOutTitle": "サインアウト中",
+    "signingOutDescription": "端末の安全なアクセスを終了しています。しばらく Neryth を開いたままにしてください。",
+    "localTitle": "サインアウトの確認が必要です",
+    "localDescription": "この端末上の一部の保護データはまだ終了処理中です。再試行するまで運用アクセスはロックされたままです。",
+    "serverTitle": "サーバーのサインアウトを確認できません",
+    "serverDescription": "この端末ではサインアウト済みですが、サーバーが無効化を確認できませんでした。再試行中も運用アクセスはロックされます。",
+    "serverRejectedTitle": "サーバーがサインアウト確認を拒否しました",
+    "serverRejectedDescription": "この端末ではサインアウト済みです。再接続してサーバーでの取り消しを再試行してください。再度拒否された場合はサポートに連絡してください。",
+    "serverRejectedAction": "サーバーでの取り消しを再試行",
+    "serverTimedOutTitle": "サーバーのサインアウトがタイムアウトしました",
+    "serverTimedOutDescription": "この端末ではサインアウト済みです。接続を確認してから、サーバー確認を再試行してください。",
+    "serverTimedOutAction": "接続確認後に再試行",
+    "retry": "安全なサインアウトを再試行",
+    "retrying": "安全なサインアウトを再試行中",
+    "retryFailed": "安全なサインアウトはまだ完了していません。接続を確認して再試行してください。",
+    "steps": {
+      "pendingOperations": "保留中の操作を保護",
+      "evidence": "保存済み証跡を保護",
+      "session": "端末セッションを削除",
+      "signing": "署名アクセスを終了",
+      "localCache": "ローカルのアカウントキャッシュを消去",
+      "vault": "安全なストレージをロック",
+      "server": "サーバーのサインアウトを確認"
+    }
   },
   "field": {
     "sectors": {
@@ -327,11 +569,15 @@
       "titlePlaceholder": "対応が必要な内容を入力",
       "descriptionLabel": "説明",
       "descriptionPlaceholder": "問題と場所を説明してください",
+      "titleRequired": "タイトルは必須です",
+      "descriptionRequired": "説明は必須です",
       "priorityLabel": "優先度",
       "create": "依頼を作成",
       "creating": "依頼を作成中",
       "createFailed": "依頼を作成できませんでした。接続を確認して再試行してください。",
-      "created": "依頼が作成され、サーバーで受信されました。"
+      "created": "依頼が作成され、サーバーで受信されました。",
+      "emptyTitle": "依頼はまだありません",
+      "forAsset": "対象設備：{{asset}}"
     },
     "work": {
       "priorityValue": "優先度：{{priority}}",
@@ -344,10 +590,46 @@
       "reviewCommentPlaceholder": "修正を依頼する場合は必須です",
       "approve": "現場完了を承認",
       "requestCorrection": "修正を依頼",
+      "approved": "承認済み",
+      "correctionRequested": "修正を依頼済み",
       "approvalUnavailable": "このモバイル版では承認および修正コマンドを利用できません。Webワークスペースを使用してください。変更は送信されていません。",
       "commandFailed": "作業指示の操作を適用できませんでした。更新してから再試行してください。",
       "operationsTitle": "現場作業",
-      "operationalSummary": "承認{{approvals}}件 · 要対応の同期{{sync}}件 · 在庫切れ{{stock}}件"
+      "operationalSummary": "{{approvals}} · {{sync}} · 在庫切れ{{stock}}件",
+      "approvalsCount": "承認{{count}}件",
+      "approvalsCount_zero": "承認{{count}}件",
+      "approvalsCount_one": "承認{{count}}件",
+      "approvalsCount_two": "承認{{count}}件",
+      "approvalsCount_few": "承認{{count}}件",
+      "approvalsCount_many": "承認{{count}}件",
+      "approvalsCount_other": "承認{{count}}件",
+      "syncAttentionCount": "要対応の同期{{count}}件",
+      "syncAttentionCount_zero": "要対応の同期{{count}}件",
+      "syncAttentionCount_one": "要対応の同期{{count}}件",
+      "syncAttentionCount_two": "要対応の同期{{count}}件",
+      "syncAttentionCount_few": "要対応の同期{{count}}件",
+      "syncAttentionCount_many": "要対応の同期{{count}}件",
+      "syncAttentionCount_other": "要対応の同期{{count}}件",
+      "segments": {
+        "assigned": "割り当て済み",
+        "facility": "施設",
+        "requests": "自分の依頼"
+      },
+      "newRequest": "新しい依頼",
+      "correctionNoteRequired": "修正を依頼するにはコメントを入力してください",
+      "reviewOnlineRequired": "確認には接続が必要です",
+      "checklistSummary": "チェック：{{done}}/{{total}}",
+      "checkDone": "完了",
+      "checkOpen": "未完了",
+      "commentsValue": "コメント：{{count}}",
+      "facilityEmptyTitle": "作業指示はありません",
+      "reviewReceived": "決定がサーバーで受信されました。"
+    },
+    "approvals": {
+      "pending": "確認待ち",
+      "emptyTitle": "承認待ちはありません",
+      "offline": "承認と修正の依頼には接続が必要です。",
+      "completed": "完了"
     },
     "assets": {
       "searchLabel": "設備を検索",
@@ -358,10 +640,14 @@
       "qrInstructions": "承認済みのNeryth QRコードを枠内に収めてください。",
       "authorizingQr": "現在の施設に対してQRを認証中",
       "qrRejected": "このQRコードは無効か、現在の施設では許可されていません。",
+      "qrNotAsset": "このラベルは施設またはシステム用です。ここでは設備のラベルをスキャンしてください。",
       "systemValue": "システム：{{system}}",
       "partNumberValue": "部品番号：{{number}}",
       "meterValue": "メーター：{{value}}",
-      "notAvailable": "利用できません"
+      "notAvailable": "利用できません",
+      "emptyTitle": "設備が見つかりません",
+      "criticalityValue": "重要度：{{value}}",
+      "createRequest": "この設備の依頼を作成"
     },
     "inbox": {
       "updatedAt": "{{time}}に更新",
@@ -373,23 +659,33 @@
         "CORRECT": "ローカル変更を修正",
         "OMIT": "ローカル変更を除外"
       },
-      "allowedActions": "利用可能な復旧操作：{{actions}}"
+      "allowedActions": "利用可能な復旧操作：{{actions}}",
+      "actionNeeded": "要対応",
+      "recent": "最近更新",
+      "emptyTitle": "通知はまだありません",
+      "pushOff": "通知がオフです。新しい作業を見逃さないようにしましょう。",
+      "pushTurnOn": "オンにする",
+      "pushOpenSettings": "設定を開く"
     },
     "more": {
-      "noPendingDescription": "対応が必要な端末操作はありません。",
+      "noPendingDescription": "対応が必要なものはありません",
       "syncNow": "今すぐ同期",
       "facilityTitle": "現在の施設",
       "facilityDescription": "施設を変更すると、機能、作業、権限範囲が再読み込みされます。",
+      "facilitySwitched": "{{facility}}に切り替えました。",
       "languageTitle": "言語と文字方向",
       "languageDescription": "アラビア語では再起動後にネイティブ画面がRTLへ切り替わります。",
       "accessibilityTitle": "アクセシビリティ",
       "accessibilityDescription": "システムの文字拡大、スクリーンリーダー、スイッチコントロール、視差効果を減らす設定、高コントラストに対応します。",
       "deviceRecoveryTitle": "オフライン復旧の制限",
-      "deviceRecoveryDescription": "最後に同期が成功した後に保存した作業は、この端末にしかありません。完全にオフラインの間に端末を紛失したり使用できなくなったりした場合、未同期の作業は復旧できません。",
+      "deviceRecoveryDescription": "未同期の作業はこの端末にのみ保存されています",
+      "manageDevices": "信頼済みデバイスを管理",
       "lowStorageTitle": "端末の空き容量が不足しています",
       "lowStorageDescription": "証拠を追加で撮影または同期する前に空き容量を確保してください。既存のローカル作業はこの端末に残るため、アプリのデータを削除しないでください。",
       "actionFailed": "操作を完了できませんでした。ローカルデータが通知なく削除されることはありません。",
       "deliveryTitle": "通知とリアルタイム",
+      "securityRowSubtitle": "生体認証、通知、ライブ更新",
+      "securityRowTitle": "セキュリティと通知",
       "deliveryDescription": "プッシュ：{{push}} · リアルタイム：{{realtime}}",
       "enablePush": "作業通知を有効にする",
       "pushEnabled": "作業通知は有効です",
@@ -397,11 +693,33 @@
       "privacyTitle": "プライバシーとアカウント",
       "privacyDescription": "プライバシーポリシーの確認、または認証済みの削除依頼を送信できます。",
       "openPrivacy": "プライバシーポリシーを開く",
+      "openAccountDeletion": "アカウント削除の仕組み",
       "requestDeletion": "アカウント削除を依頼",
       "deletionWarning": "アカウントと端末のアクセスが取り消されます。契約上必要な保守監査記録は仮名化して保持される場合があります。",
+      "currentPassword": "現在のパスワード",
+      "deletionReason": "理由（任意）",
       "confirmDeletion": "削除依頼を確定",
+      "deletionAccepted": "削除リクエストは安全に受け付けられました。更新内容は制限付きプライバシーステータス画面で確認してください。",
       "deletionFailed": "削除依頼は受理されませんでした。ローカルデータが無断で削除されることはありません。",
-      "signOut": "ログアウト"
+      "signOut": "ログアウト",
+      "biometric": {
+        "title": "オフラインの生体認証ロック解除",
+        "offDescription": "初期設定ではオフです。オンラインでパスワードを再入力した直後にのみ有効化してください。",
+        "enabledDescription": "生体認証がこの端末のオフライン保管庫を保護します。オンラインではパスワードでサインインできます。",
+        "invalidatedDescription": "パスワードで再度サインインしてください。オフライン保管庫と保留中の作業は削除されていません。",
+        "enable": "生体認証ロック解除を有効化",
+        "disable": "生体認証ロック解除を無効化",
+        "reEnable": "生体認証を再設定",
+        "actionFailed": "生体認証設定を変更できませんでした。ローカルデータは引き続き保護されています。",
+        "unavailableReason": "この端末には Face ID / Touch ID が設定されていません"
+      },
+      "sections": {
+        "sync": "同期",
+        "facility": "施設",
+        "appearance": "外観と言語",
+        "security": "セキュリティとデバイス",
+        "privacy": "プライバシーとアカウント削除"
+      }
     },
     "delivery": {
       "disabled": "無効",
@@ -421,6 +739,206 @@
       "ru": "ロシア語",
       "zh": "中国語",
       "ar": "アラビア語"
+    },
+    "listDetail": {
+      "placeholder": "リストから項目を選択すると詳細が表示されます"
+    }
+  },
+  "devices": {
+    "recoveryTitle": "端末とオフライン作業の復旧",
+    "leaseExpiresAt": "オフラインアクセスの期限：{{time}}",
+    "leaseUnavailable": "確認済みのオフラインアクセス期限はありません。",
+    "leaseState": "オフラインアクセス状態：{{state}}",
+    "leaseStates": {
+      "NO_LEASE": "オフライン権限なし",
+      "VERIFYING": "確認中",
+      "VALID": "有効",
+      "EXPIRED": "期限切れ",
+      "AMBIGUOUS": "確認できません",
+      "REVOKED": "無効化済み"
+    },
+    "lostWarning": "未同期の作業は、この端末の暗号化された保管領域にしかありません。オフライン中に端末を紛失したり使用できなくなったりすると、その作業は復旧できません。",
+    "loading": "端末を読み込んでいます",
+    "offline": "端末を確認・管理するには接続してください。オフラインでは端末を無効化できず、紛失した端末の未同期作業は復旧できません。",
+    "error": "端末を確認できませんでした。アクセス権は変更されていません。",
+    "empty": "有効な端末が返されませんでした。この一覧を信頼する前に再接続してください。",
+    "retry": "端末の確認を再試行",
+    "registeredAt": "登録日時：{{time}}",
+    "current": "この端末",
+    "other": "別の端末",
+    "lastVerifiedAt": "最終確認：{{time}}",
+    "neverVerified": "最終確認日時はありません。端末がオンラインであることを示すものではありません。",
+    "platform": "プラットフォーム：{{platform}}",
+    "confirmCurrent": "この端末を無効化すると、サインアウトし、端末の保管領域がロックされ、保留中の同期が停止します。続行前に未同期作業の復旧が必要な場合があります。",
+    "confirmOther": "サーバーが無効化を受理すると、この端末はNerythにアクセスできなくなります。最終確認日時は、現在オンラインであることを証明しません。",
+    "revoking": "端末を無効化しています",
+    "confirmRevoke": "端末の無効化を確認",
+    "revokeCurrent": "この端末を無効化",
+    "revokeOther": "端末を無効化",
+    "actionFailed": "端末の操作を確認できませんでした。ローカルデータは自動的に削除されていません。"
+  },
+  "deliveryNotice": {
+    "invalid": "このNerythリンクは無効なため、開きませんでした。",
+    "offline": "Nerythが現在のアクセス権を確認できるよう、リンクを開く前に接続してください。",
+    "denied": "現在のアクセス権を確認できなかったため、リンクを開きませんでした。",
+    "unavailable": "配信内容を確認できませんでした。画面は開かれていません。",
+    "dismiss": "閉じる"
+  },
+  "errors": {
+    "signInFailed": "サインインを完了できませんでした。入力内容を確認して、もう一度お試しください。",
+    "accountActionFailed": "アカウント操作を完了できませんでした。安全にもう一度お試しください。"
+  },
+  "assistant": {
+    "title": "アシスタント",
+    "rowSubtitle": "アプリや設備マニュアルについて質問できます",
+    "inputLabel": "ご質問",
+    "placeholder": "質問を入力",
+    "send": "送信",
+    "sending": "送信中",
+    "modeHelp": "アプリのヘルプ",
+    "modeManual": "マニュアル",
+    "sources": "出典",
+    "youSaid": "あなたの質問",
+    "assistantSaid": "アシスタントの回答",
+    "consent": {
+      "title": "アシスタントをご利用になる前に",
+      "body": "ご質問と、御社のマニュアルまたは Neryth ヘルプガイドから該当する抜粋が、回答を生成するために AI プロバイダーである OpenAI に送信されます。共有したくない個人情報や機密情報は入力しないでください。",
+      "accept": "同意して続ける",
+      "decline": "今はしない",
+      "declined": "OpenAI への質問の共有に同意するまで、アシスタントはオフのままです。",
+      "review": "通知をもう一度表示",
+      "privacy": "プライバシーポリシー"
+    },
+    "providerNotice": "回答は、ご質問をもとに OpenAI が生成します。",
+    "errors": {
+      "offline": "アシスタントの利用にはインターネット接続が必要です。再接続してもう一度お試しください。",
+      "disabled": "アシスタントは現在ご利用いただけません。",
+      "quota": "AIの利用上限に達しました。しばらくしてからもう一度お試しいただくか、管理者にお問い合わせください。",
+      "failed": "アシスタントが回答できませんでした。もう一度お試しください。"
+    }
+  },
+  "accountDetails": {
+    "lastVerified": "最終確認",
+    "lastVerifiedValue": "最終確認：{{date}}",
+    "cachedStatus": "キャッシュ済みのアカウント情報",
+    "roles": {
+      "superAdmin": "最高管理者",
+      "admin": "管理者",
+      "manager": "責任者",
+      "technician": "技術担当者",
+      "viewer": "閲覧者",
+      "requester": "依頼者"
+    },
+    "profile": {
+      "title": "プロフィール",
+      "verifiedDescription": "下記の時刻に確認されたアカウント情報の本人情報です。",
+      "cachedDescription": "オフライン用にキャッシュされた本人情報です。新たなアクセス権は付与しません。",
+      "name": "氏名",
+      "email": "メールアドレス",
+      "role": "役割",
+      "facility": "利用中の施設"
+    },
+    "subscription": {
+      "activeTitle": "完全アクセスの記録",
+      "activeDescription": "このアカウント情報には、下記の確認時刻に完全な業務アクセスが記録されています。",
+      "trialTitle": "トライアルアクセスの記録",
+      "trialDescription": "これらのトライアル期間は、下記の時刻に確認されたアカウント情報に記録されています。",
+      "trialStarted": "トライアル開始：{{date}}",
+      "trialEnds": "トライアル終了：{{date}}",
+      "readOnlyTitle": "閲覧専用アクセスの記録",
+      "readOnlyDescription": "このアカウント情報には、下記の確認時刻に閲覧専用アクセスが記録されています。",
+      "readOnlyEnds": "閲覧専用アクセス終了：{{date}}"
+    },
+    "settings": {
+      "title": "画面設定",
+      "description": "これらの選択内容はこの端末に保存され、再起動後に再適用されます。",
+      "language": "言語",
+      "theme": "カラーテーマ",
+      "motion": "アニメーション",
+      "themeOptions": {
+        "system": "端末の設定を使用",
+        "light": "ライト表示",
+        "dark": "ダーク表示"
+      },
+      "motionOptions": {
+        "system": "端末の設定を使用",
+        "reduce": "アニメーションを減らす"
+      }
+    }
+  },
+  "accountAccess": {
+    "shell": {
+      "title": "アカウントアクセス",
+      "description": "運用アクセスを続ける前に、アカウントでの対応が必要です。"
+    },
+    "privacy": {
+      "title": "プライバシーステータスへのアクセス",
+      "description": "この制限付きセッションは、運用データと端末の安全なストレージから分離されています。",
+      "guidance": "このセッションでは運用画面を利用できません。専用のプライバシーステータス機能が利用可能になってから、その経路だけを使用してください。",
+      "expiresAt": "制限付きアクセスは{{expiresAt}}に期限切れになります。",
+      "lastVerified": "最終確認：{{date}}",
+      "requestedAt": "削除リクエスト日時：{{date}}",
+      "retry": "再試行",
+      "status": {
+        "loadingTitle": "削除リクエストの状態を確認中",
+        "loadingBody": "現在の削除リクエストを安全に確認しています。運用データは引き続き利用できません。",
+        "noneTitle": "有効な削除リクエストはありません",
+        "noneBody": "この制限付きセッションに対応する現在の削除リクエストは見つかりませんでした。",
+        "receivedTitle": "削除リクエストを受け付けました",
+        "receivedBody": "削除リクエストを受け付けました。データの削除はまだ完了していません。現在の状況はこちらで確認できます。",
+        "processingTitle": "削除リクエストを処理中",
+        "processingBody": "仮名化を実行しています。法令上必要な監査参照情報は保持されます。",
+        "completedTitle": "仮名化が完了しました",
+        "completedBody": "アカウントを識別するデータは仮名化されました。法令上必要な監査参照情報は保持されます。",
+        "rejectedTitle": "削除リクエストの確認が必要です",
+        "rejectedBody": "リクエストは完了しませんでした。利用可能なアカウント復旧手順に進むには、この制限付きセッションを終了してください。",
+        "unavailableTitle": "状態を一時的に確認できません",
+        "unavailableBody": "リクエストの状態を読み込めませんでした。再試行してください。運用データは引き続き利用できません。",
+        "recoveryTitle": "ステータスの復旧が必要です",
+        "recoveryBody": "これはこの端末に保存された最後に確認済みの受付記録です。最新の状態として扱う前に、再認証するか再試行してください。"
+      },
+      "exit": "制限付きセッションを終了"
+    },
+    "actions": {
+      "contactSupport": "サポートに連絡",
+      "useAnotherAccount": "別のアカウントを使用"
+    },
+    "readOnly": {
+      "accessibilityLabel": "アカウントアクセスのお知らせ",
+      "accessibilityValue": "読み取り専用アクセス",
+      "title": "読み取り専用アクセス",
+      "description": "保存済みの情報は引き続き表示できます。作業の変更、依頼、復旧操作、通知設定は一時停止されています。",
+      "guidance": "キャッシュ済み情報の確認、プライバシー設定、アカウント削除の申請、サインアウトは利用できます。",
+      "workMutationPaused": "この作業は確認できますが、アカウントが読み取り専用の間は変更できません。",
+      "requestMutationPaused": "既存の依頼は確認できますが、アカウントが読み取り専用の間は新しい依頼を作成できません。",
+      "actionsPausedTitle": "変更は一時停止中"
+    },
+    "restrictedGuidance": "運用データや端末の安全なストレージは開かれていません。サポートに連絡するか、別のアカウントを使用してください。",
+    "states": {
+      "emailVerificationRequired": {
+        "title": "メールアドレスを確認してください",
+        "description": "届いた確認メールを開いて手続きを完了し、もう一度サインインしてください。"
+      },
+      "approvalPending": {
+        "title": "承認待ちです",
+        "description": "運用アクセスを開始するには、管理者によるアカウントの承認が必要です。"
+      },
+      "trialAccessEnded": {
+        "title": "トライアルアクセスは終了しました",
+        "description": "このアカウントの運用アクセスは終了しています。承認済みの次の手順について管理者またはサポートにお問い合わせください。"
+      },
+      "accountSuspended": {
+        "title": "アカウントアクセスは停止中です",
+        "description": "このアカウントの運用アクセスは一時停止されています。管理者またはサポートに確認を依頼してください。"
+      },
+      "userAccessInactive": {
+        "title": "ユーザーアクセスは無効です",
+        "description": "このユーザーは無効で、運用データを開けません。管理者に確認を依頼してください。"
+      },
+      "accessUnavailable": {
+        "title": "アカウントアクセスを利用できません",
+        "description": "Neryth はアカウント状態を安全に確認できませんでした。運用アクセスはロックされたままです。"
+      }
     }
   }
 }

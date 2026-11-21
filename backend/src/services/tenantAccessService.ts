@@ -32,6 +32,7 @@ import { disconnectPersonnelSockets } from '../socket/socketServer';
 import { generateUsername } from '../utils/usernameGenerator';
 import { lockAndCheckTenantQuota } from './tenantQuotaService';
 import { canonicalizeEmail } from '../utils/emailCanonicalization';
+import { checkEmailDeliverability } from '../utils/emailDeliverability';
 import {
     getInvitationSummary,
     InvitationSummary,
@@ -725,6 +726,12 @@ export async function changeTenantAccessState(
     await assertTargetExistsForTenant(db, targetId);
     let invitationQueued = false;
     await db.$transaction(async (tx: any) => {
+        const mayActivate = input.action === 'ACTIVATE'
+            || input.action === 'APPROVE'
+            || input.action === 'RESTORE';
+        const activationQuota = mayActivate
+            ? await lockAndCheckTenantQuota(tx, actor.companyId, 'user')
+            : null;
         const { actor: currentActor, target } = await lockTarget(tx, actor, targetId, expectedVersion);
         ensureNotSelf(actor, target);
         const changes = resolveStateChange(input);
@@ -748,6 +755,13 @@ export async function changeTenantAccessState(
             throw new ConflictError(
                 'A verified pending account cannot be invited again',
                 'INVITATION_TARGET_INELIGIBLE',
+            );
+        }
+        if (changes.isActive === true && target.isActive === false
+            && activationQuota && !activationQuota.allowed) {
+            throw new ForbiddenError(
+                `User limit reached (${activationQuota.max}). Please upgrade your plan.`,
+                'USER_LIMIT_REACHED',
             );
         }
 
@@ -1280,6 +1294,14 @@ export async function createTenantAccess(
     if (!email) {
         throw new BadRequestError('A valid email is required', 'VALIDATION_ERROR');
     }
+    const deliverability = await checkEmailDeliverability(email);
+    if (!deliverability.ok) {
+        throw new BadRequestError(
+            'This email address cannot receive mail. Check it and try again.',
+            'EMAIL_UNDELIVERABLE',
+            { reason: deliverability.reason },
+        );
+    }
     const accessRole = resolveTenantAccessRole(input.accessRole);
     const facilityIds = input.facilityIds === undefined ? [] : normalizeIds(input.facilityIds, 'facilityIds', 100);
     const partIds = input.partIds === undefined ? [] : normalizeIds(input.partIds, 'partIds', 500);
@@ -1298,6 +1320,13 @@ export async function createTenantAccess(
     let targetId = '';
 
     await db.$transaction(async (tx: any) => {
+        const quota = await lockAndCheckTenantQuota(tx, actor.companyId, 'user');
+        if (!quota.allowed) {
+            throw new ForbiddenError(
+                `User limit reached (${quota.max}). Please upgrade your plan.`,
+                'USER_LIMIT_REACHED',
+            );
+        }
         const lockedContext = await lockAndReloadPersonnelMutationContext(
             tx,
             toPersonnelActor(actor),
@@ -1305,14 +1334,6 @@ export async function createTenantAccess(
         );
         const currentActor = lockedContext.actor;
         assertExactTenantAdmin(currentActor);
-
-        const quota = await lockAndCheckTenantQuota(tx, currentActor.companyId, 'user');
-        if (!quota.allowed) {
-            throw new ForbiddenError(
-                `User limit reached (${quota.max}). Please upgrade your plan.`,
-                'USER_LIMIT_REACHED',
-            );
-        }
 
         if (input.operationalRankId) {
             const rank = await tx.rank.findFirst({ where: { id: input.operationalRankId } });

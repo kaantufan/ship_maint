@@ -11,12 +11,14 @@ import {
     SquaresFour,
     ShieldCheck,
     UsersThree,
+    UserPlus,
     X,
 } from '@phosphor-icons/react';
 import { useAdminStore } from '../../store/adminStore';
 import { adminAuthAPI } from '../../services/adminApi';
 import NerythLogo from '../../components/NerythLogo';
 import { Button } from '../../components/ui/button';
+import { foldForSearch } from '../../lib/format';
 
 type AdminRole = 'SUPER_ADMIN' | 'PLATFORM_ADMIN' | 'PLATFORM_SUPPORT';
 
@@ -76,7 +78,7 @@ export default function AdminLayout() {
                     // A fresh login already has a short-lived access token in
                     // memory. Validate that token directly before attempting a
                     // refresh; this avoids a refresh-cookie race immediately
-                    // after the password/passkey bootstrap redirects here.
+                    // after the password/authenticator bootstrap redirects here.
                     me = await adminAuthAPI.me();
                 } else if (typeof adminAuthAPI.refreshSession === 'function') {
                     const refreshed = await adminAuthAPI.refreshSession();
@@ -92,7 +94,7 @@ export default function AdminLayout() {
                     adminUser: me.user ?? me,
                     adminAuthLevel: me.authLevel ?? null,
                     adminSessionId: me.sessionId ?? null,
-                    isRecoveryRestricted: me.authLevel === 'RECOVERY',
+                    isRecoveryRestricted: me.authLevel === 'RECOVERY' || me.authLevel === 'PASSWORD',
                 });
             } catch {
                 if (!cancelled) {
@@ -166,6 +168,7 @@ export default function AdminLayout() {
             { to: '/admin/users', label: t('admin.nav.godUsers'), icon: UsersThree },
         ];
         const tenants: NavItem[] = [
+            { to: '/admin/registrations', label: t('admin.nav.registrations'), icon: UserPlus },
             { to: '/admin/tenants', label: t('admin.nav.tenants'), icon: List },
         ];
         const groups = isRecoveryRestricted
@@ -179,7 +182,7 @@ export default function AdminLayout() {
     }, [isRecoveryRestricted, t]);
 
     const filteredItems = navGroups.flatMap((group) => group.items)
-        .filter((item) => !search || item.label.toLocaleLowerCase().includes(search.toLocaleLowerCase()));
+        .filter((item) => !search || foldForSearch(item.label).includes(foldForSearch(search)));
 
     const handleLogout = async () => {
         setLogoutPending(true);
@@ -284,7 +287,7 @@ export default function AdminLayout() {
             <aside className="fixed inset-y-0 left-0 z-40 hidden w-[248px] border-r border-n-border bg-n-panel lg:flex lg:flex-col">
                 <div className="flex h-[var(--header-height)] items-center border-b border-n-border px-5">
                     <Link to="/admin" className="flex items-center gap-3" aria-label={t('nav.admin')}>
-                        <span className="flex h-8 w-8 items-center justify-center rounded-btn bg-n-accent text-white">
+                        <span className="flex h-8 w-8 items-center justify-center rounded-btn bg-n-accent text-[rgb(var(--n-on-accent))]">
                             <NerythLogo size={21} aria-hidden="true" />
                         </span>
                         <span className="leading-tight">
@@ -318,7 +321,7 @@ export default function AdminLayout() {
                     <aside ref={mobileMenuRef} id="admin-mobile-menu" className="relative flex h-full w-[min(86vw,320px)] flex-col border-r border-n-border bg-n-panel shadow-elevated">
                         <div className="flex h-[var(--header-height)] items-center justify-between border-b border-n-border px-5">
                             <Link to="/admin" className="flex items-center gap-3" onClick={() => setMobileOpen(false)}>
-                                <span className="flex h-8 w-8 items-center justify-center rounded-btn bg-n-accent text-white"><NerythLogo size={21} aria-hidden="true" /></span>
+                                <span className="flex h-8 w-8 items-center justify-center rounded-btn bg-n-accent text-[rgb(var(--n-on-accent))]"><NerythLogo size={21} aria-hidden="true" /></span>
                                 <span id="admin-mobile-menu-title" className="text-sm font-semibold text-n-text">Neryth</span>
                             </Link>
                             <button ref={mobileCloseRef} type="button" className="icon-button" onClick={() => setMobileOpen(false)} aria-label={t('common.close')}><X size={18} aria-hidden="true" /></button>

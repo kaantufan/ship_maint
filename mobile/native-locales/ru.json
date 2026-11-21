@@ -1,10 +1,10 @@
 {
   "ios": {
-    "NSCameraUsageDescription": "Разрешите Neryth CMMS снимать конфиденциальные материалы по техническому обслуживанию.",
+    "NSCameraUsageDescription": "Разрешите Neryth CMMS снимать конфиденциальные материалы по техническому обслуживанию и сканировать QR-коды активов.",
     "NSFaceIDUsageDescription": "Разрешите Neryth CMMS разблокировать зашифрованную офлайн-работу с помощью Face ID."
   },
   "android": {
-    "neryth_camera_permission_reason": "Разрешите Neryth CMMS снимать конфиденциальные материалы по техническому обслуживанию.",
+    "neryth_camera_permission_reason": "Разрешите Neryth CMMS снимать конфиденциальные материалы по техническому обслуживанию и сканировать QR-коды активов.",
     "neryth_biometric_permission_reason": "Разрешите Neryth CMMS разблокировать зашифрованную офлайн-работу с помощью биометрической аутентификации."
   }
 }

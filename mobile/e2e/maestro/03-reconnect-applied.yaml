@@ -3,15 +3,69 @@ name: P0 reconnect to immutable applied receipt
 ---
 - openLink:
     link: "neryth://e2e/transport?state=online&sentinel=NERYTH_DISPOSABLE_MOBILE_E2E"
+- runFlow:
+    when:
+      platform: iOS
+      visible:
+        text: '(?:“Neryth CMMS” ile Açılsın[ \u00a0]+mı\?|Open in ["“]Neryth CMMS["”]\??)'
+    commands:
+      - tapOn:
+          text: '^(Aç|Open)$'
+          enabled: true
+          below:
+            text: '(?:“Neryth CMMS” ile Açılsın[ \u00a0]+mı\?|Open in ["“]Neryth CMMS["”]\??)'
+      - assertNotVisible:
+          text: '(?:“Neryth CMMS” ile Açılsın[ \u00a0]+mı\?|Open in ["“]Neryth CMMS["”]\??)'
 - back
+- runFlow:
+    when:
+      platform: iOS
+      visible:
+        id: expo-router-unmatched
+    commands:
+      - tapOn:
+          text: '^Go back$'
+          enabled: true
+          below:
+            text: '^Unmatched Route$'
+      - assertNotVisible:
+          id: expo-router-unmatched
 - extendedWaitUntil:
     visible:
       id: secure-unlock-action
     timeout: 60000
 - tapOn:
     id: secure-unlock-action
+- scrollUntilVisible:
+    element:
+      id: receipt-applied-work
+    direction: DOWN
+    timeout: 240000
 - extendedWaitUntil:
     visible:
-      id: receipt-APPLIED
+      id: receipt-applied-work
     timeout: 240000
-- assertVisible: "Applied"
+- assertVisible:
+    id: receipt-applied-work
+    text: "^(Saved to server|Sunucuya kaydedildi)$"
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn:
+          id: tab-label-more
+      - scrollUntilVisible:
+          element:
+            id: sign-out
+          direction: DOWN
+          timeout: 30000
+          visibilityPercentage: 100
+          centerElement: true
+      - tapOn:
+          id: sign-out
+          enabled: true
+      - extendedWaitUntil:
+          visible:
+            id: sign-in-workspace
+            enabled: true
+          timeout: 30000

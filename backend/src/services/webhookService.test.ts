@@ -101,7 +101,7 @@ describe('webhook delivery security and reliability contract', () => {
   it('executes transient retry backoff then dead-letters a permanent delivery without leaking the decrypted secret', async () => {
     let worker: ((jobs: Array<{ data: WebhookDeliveryFixture }>) => Promise<void>) | undefined;
     mocks.work.mockImplementation(async (_name: string, _options: unknown, handler: typeof worker) => { worker = handler; });
-    mocks.db.webhookSubscription.findFirst.mockResolvedValue({ id: 'sub-1', failCount: 0 });
+    mocks.db.webhookSubscription.findFirst.mockResolvedValue({ id: 'sub-1', failCount: 0, isActive: true, url: 'https://hooks.example.test/neryth', secret: 'encrypted-secret' });
     mocks.db.webhookSubscription.update.mockResolvedValue({});
     await registerWebhookWorker();
     expect(worker).toBeTypeOf('function');
@@ -121,7 +121,7 @@ describe('webhook delivery security and reliability contract', () => {
 
     vi.clearAllMocks();
     mocks.enqueueJob.mockResolvedValue('dead-1');
-    mocks.db.webhookSubscription.findFirst.mockResolvedValue({ id: 'sub-1', failCount: 1 });
+    mocks.db.webhookSubscription.findFirst.mockResolvedValue({ id: 'sub-1', failCount: 1, isActive: true, url: 'https://hooks.example.test/neryth', secret: 'encrypted-secret' });
     mocks.db.webhookSubscription.update.mockResolvedValue({});
     mocks.postToPublicUrl.mockResolvedValueOnce({ status: 422 });
     await worker!([{ data: { ...job, attempt: 2 } }]);
@@ -132,6 +132,34 @@ describe('webhook delivery security and reliability contract', () => {
       data: expect.objectContaining({ lastError: 'WEBHOOK_REMOTE_4XX;deadLetterId=dead-1' }),
     }));
     expect(JSON.stringify(Object.values(mocks.logger).flatMap((logger) => logger.mock.calls))).not.toContain('plain:encrypted-secret');
+  });
+
+  it('re-reads the live subscription at delivery: skips deleted/inactive ones and uses the current url and secret', async () => {
+    let worker: ((jobs: Array<{ data: WebhookDeliveryFixture }>) => Promise<void>) | undefined;
+    mocks.work.mockImplementation(async (_name: string, _options: unknown, handler: typeof worker) => { worker = handler; });
+    mocks.db.webhookSubscription.update.mockResolvedValue({});
+    await registerWebhookWorker();
+    const job = {
+      companyId: 'company-1', subscriptionId: 'sub-1', deliveryId: 'delivery-1',
+      url: 'https://old.example.test/neryth', secret: 'old-secret',
+      payload: { event: 'work-order.created', timestamp: '2026-08-12T10:00:00Z', data: { id: 'wo-1' } },
+      attempt: 2, maxAttempts: 3,
+    };
+
+    mocks.db.webhookSubscription.findFirst.mockResolvedValueOnce(null);
+    await worker!([{ data: job }]);
+    expect(mocks.db.webhookSubscription.findFirst).toHaveBeenCalledWith({ where: { id: 'sub-1', isActive: true } });
+    expect(mocks.postToPublicUrl).not.toHaveBeenCalled();
+    expect(mocks.enqueueJob).not.toHaveBeenCalled();
+
+    mocks.db.webhookSubscription.findFirst.mockResolvedValueOnce({ id: 'sub-1', isActive: true, url: 'https://new.example.test/neryth', secret: 'new-secret' });
+    mocks.postToPublicUrl.mockResolvedValueOnce({ status: 200 });
+    await worker!([{ data: job }]);
+    expect(mocks.postToPublicUrl).toHaveBeenCalledTimes(1);
+    expect(mocks.postToPublicUrl.mock.calls[0][0]).toBe('https://new.example.test/neryth');
+    expect(mocks.postToPublicUrl.mock.calls[0][1].headers['X-Webhook-Signature']).toBe(
+      `sha256=${signWebhookDelivery('plain:new-secret', mocks.postToPublicUrl.mock.calls[0][1].headers['X-Webhook-Timestamp'], 'delivery-1', JSON.stringify(job.payload))}`,
+    );
   });
 
   it('manual replay validates dead-letter tenant/subscription ownership and reuses the idempotency id', async () => {

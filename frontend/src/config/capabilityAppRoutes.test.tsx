@@ -35,6 +35,11 @@ const networkState = vi.hoisted(() => ({
     initialize: vi.fn(),
 }));
 
+const sessionState = vi.hoisted(() => ({
+    bootstrapSessionFromCookies: vi.fn(),
+    refreshAndHydrateSession: vi.fn(),
+}));
+
 vi.mock('../components/Layout', async () => {
     const { Outlet } = await vi.importActual<typeof import('react-router-dom')>('react-router-dom');
     return { default: () => React.createElement(Outlet) };
@@ -53,6 +58,11 @@ vi.mock('../store/networkStore', () => ({
         () => networkState,
         { getState: () => networkState },
     ),
+}));
+
+vi.mock('../services/sessionRefresh', () => ({
+    bootstrapSessionFromCookies: sessionState.bootstrapSessionFromCookies,
+    refreshAndHydrateSession: sessionState.refreshAndHydrateSession,
 }));
 
 vi.mock('react-i18next', () => {
@@ -108,6 +118,9 @@ vi.mock('../pages/Compliance', () => ({
 }));
 vi.mock('../pages/ComplianceDetail', () => ({
     default: () => <div data-testid="authorized-feature-page">compliance-detail</div>,
+}));
+vi.mock('../pages/ShiftHandover', () => ({
+    default: () => <div data-testid="authorized-feature-page">shift-handover</div>,
 }));
 vi.mock('../pages/Login', () => ({ default: () => <div data-testid="login-page">login</div> }));
 vi.mock('../pages/Register', () => ({ default: () => <div data-testid="register-page">register</div> }));
@@ -213,6 +226,9 @@ function setDeniedPrincipal() {
 }
 
 beforeEach(() => {
+    sessionState.bootstrapSessionFromCookies.mockReset();
+    sessionState.bootstrapSessionFromCookies.mockRejectedValue(new Error('no server session'));
+    sessionState.refreshAndHydrateSession.mockReset();
     setDeniedPrincipal();
 });
 
@@ -228,6 +244,7 @@ describe('App route-tree capability fidelity', () => {
         render(<App />);
 
         expect(await screen.findByTestId('login-page')).toBeInTheDocument();
+        expect(sessionState.bootstrapSessionFromCookies).toHaveBeenCalledTimes(1);
     });
 
     it('keeps public login/register and unknown routes on their explicit surfaces', async () => {
@@ -389,6 +406,26 @@ describe('App route-tree capability fidelity', () => {
 
         expect(await screen.findByRole('alert')).toBeInTheDocument();
         expect(screen.queryByTestId('authorized-feature-page')).not.toBeInTheDocument();
+    });
+
+    it('denies /shift-handover to REQUESTER even with work-orders.read, matching the VIEWER API floor', async () => {
+        capabilityState.capabilities = { 'work-orders.read': true };
+        capabilityState.hasAuthoritativeSnapshot = true;
+        window.history.pushState({}, '', '/shift-handover');
+        render(<App />);
+
+        expect(await screen.findByRole('alert')).toBeInTheDocument();
+        expect(screen.queryByTestId('authorized-feature-page')).not.toBeInTheDocument();
+    });
+
+    it('opens /shift-handover for VIEWER', async () => {
+        capabilityState.capabilities = { 'work-orders.read': true };
+        capabilityState.hasAuthoritativeSnapshot = true;
+        useAuthStore.setState((state) => ({ user: { ...state.user!, role: 'VIEWER' } }));
+        window.history.pushState({}, '', '/shift-handover');
+        render(<App />);
+
+        expect(await screen.findByTestId('authorized-feature-page')).toHaveTextContent('shift-handover');
     });
 
     it('requires a selected facility before entering the canonical /assets route', async () => {

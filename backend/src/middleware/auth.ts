@@ -2,9 +2,14 @@ import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import { config } from '../config';
 import { prisma } from '../config/database';
+import logger from '../config/logger';
 import { AdminRole, UserRole } from '@prisma/client';
 import { authService } from '../services/authService';
-import { publishUserCacheInvalidation, onRemoteInvalidation } from '../services/cacheInvalidator';
+import {
+    onRemoteInvalidation,
+    publishUserCacheInvalidation,
+    RevocationStoreUnavailableError,
+} from '../services/cacheInvalidator';
 import { requireAdminStepUp as buildRequireAdminStepUp } from './adminAuthorization';
 
 export { requireAdminPermission } from './adminAuthorization';
@@ -17,6 +22,7 @@ import {
     USER_AUTHORIZATION_STATE_SELECT,
 } from '../utils/userAuthorizationVersion';
 import { buildErrorResponse } from '../utils/errors';
+import { hasAdminPermission } from '../config/adminPermissions';
 import { getAccessibleFacilityIds } from '../services/facilityScopeService';
 
 // Short-lived user cache to avoid hitting DB on every single API call
@@ -140,6 +146,7 @@ interface JwtPayload {
     type?: 'user' | 'admin' | 'impersonation';
     godAdminId?: string;
     isGodSession?: boolean;
+    godSecurityVersion?: number;
     authzVersion?: string;
     securityVersion?: number;
     iat?: number;
@@ -151,7 +158,7 @@ interface AdminJwtPayload {
     role: AdminRole;
     type: 'admin';
     sid: string;
-    authLevel: 'PASSWORD_TOTP' | 'PASSWORD_WEBAUTHN' | 'RECOVERY';
+    authLevel: 'PASSWORD' | 'PASSWORD_TOTP' | 'PASSWORD_WEBAUTHN' | 'RECOVERY';
     securityVersion: number;
 }
 
@@ -177,7 +184,9 @@ export const authenticate = async (
             return;
         }
 
-        const decoded = jwt.verify(token, config.jwtSecret) as JwtPayload;
+        const decoded = jwt.verify(token, config.jwtSecret, {
+            algorithms: ['HS256'],
+        }) as JwtPayload;
 
         // Verify cheaply before consulting Redis; otherwise arbitrary garbage
         // handshakes/requests become an unauthenticated Redis workload.
@@ -214,23 +223,21 @@ export const authenticate = async (
         // does not yet mint authzVersion, so this narrowly scoped token type
         // is exempt from the regular-user fingerprint comparison below.
         if (isGodImpersonation) {
-            if (typeof decoded.iat !== 'number') {
-                res.status(401).json(buildErrorResponse('INVALID_TOKEN', 'Invalid impersonation issue time'));
+            if (typeof decoded.godSecurityVersion !== 'number') {
+                res.status(401).json(buildErrorResponse('INVALID_TOKEN', 'Invalid impersonation claims'));
                 return;
             }
             const godAdmin = await prisma.adminUser.findUnique({
                 where: { id: decoded.godAdminId },
-                select: { isActive: true, role: true, updatedAt: true },
+                select: { isActive: true, role: true, securityVersion: true },
             });
-            // JWT iat has only second precision. Treat every authorization
-            // mutation timestamp inside the issue second as newer; allowing a
-            // same-second update creates a deterministic revocation bypass.
-            const tokenIssueSecond = decoded.iat * 1_000;
+            // securityVersion moves only on credential/MFA changes, so routine
+            // admin row writes (e.g. lastLoginAt on every login) keep live sessions.
             if (
                 !godAdmin
                 || !godAdmin.isActive
-                || godAdmin.role !== 'PLATFORM_ADMIN'
-                || godAdmin.updatedAt.getTime() >= tokenIssueSecond
+                || !hasAdminPermission(godAdmin.role, 'tenant.impersonate')
+                || godAdmin.securityVersion !== decoded.godSecurityVersion
             ) {
                 res.status(401).json(buildErrorResponse(
                     'IMPERSONATION_REVOKED',
@@ -338,6 +345,17 @@ export const authenticate = async (
         req.user = user;
         next();
     } catch (error) {
+        if (error instanceof RevocationStoreUnavailableError) {
+            logger.warn('Authentication denied because access-token revocation is unavailable', {
+                requestId: req.requestId,
+                code: error.code,
+            });
+            res.status(503).json(buildErrorResponse(
+                'AUTHORIZATION_UNAVAILABLE',
+                'Authentication is temporarily unavailable',
+            ));
+            return;
+        }
         if (error instanceof jwt.TokenExpiredError) {
             res.status(401).json({ success: false, error: 'Token expired' });
             return;
@@ -385,7 +403,7 @@ export const authenticateAdmin = async (
 
         if (typeof decoded.adminId !== 'string' || typeof decoded.sid !== 'string' ||
             typeof decoded.securityVersion !== 'number' || !decoded.authLevel ||
-            !['PASSWORD_TOTP', 'PASSWORD_WEBAUTHN', 'RECOVERY'].includes(decoded.authLevel)) {
+            !['PASSWORD', 'PASSWORD_TOTP', 'PASSWORD_WEBAUTHN', 'RECOVERY'].includes(decoded.authLevel)) {
             res.status(401).json({ success: false, error: 'Invalid admin session claims' });
             return;
         }
@@ -426,9 +444,9 @@ export const authenticateAdmin = async (
         }
         req.adminSessionId = decoded.sid;
         req.adminAuthLevel = decoded.authLevel;
-        // A normal admin request must never mint fresh step-up trust. Only a
-        // passkey login or the dedicated session step-up endpoint persists
-        // stepUpAt on the server-side session record.
+        // A normal admin request must never mint fresh authentication trust.
+        // Only credential verification persists stepUpAt on the server-side
+        // session record.
         req.adminStepUpAt = activeSession.stepUpAt ?? undefined;
         next();
     } catch (error) {

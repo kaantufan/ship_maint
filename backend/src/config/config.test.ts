@@ -441,8 +441,11 @@ describe('validateConfig', () => {
         process.env.JWT_SECRET = 'a-sufficiently-long-secret-key-32chars';
         process.env.ADMIN_JWT_SECRET = 'a-dedicated-admin-jwt-secret-32chars';
         process.env.ADMIN_SESSION_HMAC_SECRET = 'a-dedicated-admin-hmac-secret-32chars';
+        process.env.SECRET_ENCRYPTION_KEY = 'a-dedicated-secret-encryption-key-32chars';
         process.env.SIGNED_URL_SECRET = 'a-dedicated-signed-url-secret-32chars';
         process.env.SMTP_PASS = 'a-dedicated-production-smtp-password';
+        process.env.SMTP_HOST = 'smtp.example.com';
+        process.env.TENANT_ACCESS_INVITATION_TRANSPORT_PROFILE = 'default';
         process.env.TURNSTILE_SECRET_KEY = 'turnstile-secret';
         process.env.TURNSTILE_EXPECTED_HOSTNAME = 'admin.neryth.com';
         process.env.TURNSTILE_EXPECTED_ACTION = 'admin-login';
@@ -456,6 +459,62 @@ describe('validateConfig', () => {
 
         const { validateConfig } = await import('./index');
         expect(() => validateConfig()).not.toThrow();
+    });
+
+    describe('e-mail boot validation', () => {
+        async function validateWith(env: Record<string, string | undefined>) {
+            const { validateEmailEnvironment } = await import('./index');
+            return () => validateEmailEnvironment(env as NodeJS.ProcessEnv);
+        }
+
+        it.each(['yes', '1', 'TRUE', 'enabled'])('rejects a non-boolean EMAIL_MAILBOX_PROBE_ENABLED (%s)', async (value) => {
+            expect(await validateWith({ NODE_ENV: 'test', EMAIL_MAILBOX_PROBE_ENABLED: value }))
+                .toThrow('EMAIL_MAILBOX_PROBE_ENABLED must be "true" or "false"');
+        });
+
+        it.each([undefined, '', 'true', 'false'])('accepts EMAIL_MAILBOX_PROBE_ENABLED=%j', async (value) => {
+            expect(await validateWith({ NODE_ENV: 'test', EMAIL_MAILBOX_PROBE_ENABLED: value })).not.toThrow();
+        });
+
+        it.each(['development', 'test', undefined])('leaves %s unchanged: no SMTP or SendGrid requirement', async (nodeEnv) => {
+            expect(await validateWith({ NODE_ENV: nodeEnv })).not.toThrow();
+        });
+
+        it('refuses to boot in production without SMTP_HOST (no silent JSON transport)', async () => {
+            expect(await validateWith({ NODE_ENV: 'production', TENANT_ACCESS_INVITATION_TRANSPORT_PROFILE: 'default' }))
+                .toThrow('SMTP_HOST is required in production');
+        });
+
+        it.each([undefined, '', 'sendgrid_invitation'])(
+            'refuses to boot in production when the invitation profile is %j but SendGrid SMTP is disabled',
+            async (profile) => {
+                expect(await validateWith({
+                    NODE_ENV: 'production',
+                    SMTP_HOST: 'smtp.example.com',
+                    TENANT_ACCESS_INVITATION_TRANSPORT_PROFILE: profile,
+                    SENDGRID_INVITATION_SMTP_ENABLED: 'false',
+                })).toThrow('requires SENDGRID_INVITATION_SMTP_ENABLED=true');
+            },
+        );
+
+        it('leaves the disposable release rehearsal (production mode, offline JSON transport) unchanged', async () => {
+            expect(await validateWith({
+                NODE_ENV: 'production',
+                ALLOW_RELEASE_REHEARSAL_FIXTURE: 'NERYTH_DISPOSABLE_RELEASE',
+                SENDGRID_INVITATION_SMTP_ENABLED: 'false',
+            })).not.toThrow();
+            expect(await validateWith({ NODE_ENV: 'production', ALLOW_RELEASE_REHEARSAL_FIXTURE: 'yes' }))
+                .toThrow('SMTP_HOST is required in production');
+        });
+
+        it('boots in production with the default profile, or with an enabled SendGrid profile', async () => {
+            expect(await validateWith({
+                NODE_ENV: 'production', SMTP_HOST: 'smtp.example.com', TENANT_ACCESS_INVITATION_TRANSPORT_PROFILE: 'default',
+            })).not.toThrow();
+            expect(await validateWith({
+                NODE_ENV: 'production', SMTP_HOST: 'smtp.example.com', SENDGRID_INVITATION_SMTP_ENABLED: 'true',
+            })).not.toThrow();
+        });
     });
 
     it('forbids the generic email feedback adapter in production', async () => {

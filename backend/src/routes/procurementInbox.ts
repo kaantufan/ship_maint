@@ -5,6 +5,7 @@ import { getTenantPrisma } from '../config/tenantPrisma';
 import { listProcurementInbox, countProcurementApprovals, type ProcurementInboxView } from '../services/procurementInboxService';
 import { errorResponse } from '../utils/errors';
 import logger from '../config/logger';
+import { isRoleAtLeast } from '../config/rbac';
 
 const router = Router();
 
@@ -55,6 +56,11 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
   try {
     const current = actor(req);
     const view = parseView(req.query.view);
+    // Same VIEWER floor as GET /purchase-orders; REQUESTER keeps its own-request view.
+    if (view === 'purchase-orders' && !isRoleAtLeast(current.role, UserRole.VIEWER)) {
+      errorResponse(res, 403, 'Purchase orders are not available for this role', 'INSUFFICIENT_ROLE');
+      return;
+    }
     const facilityId = typeof req.query.facilityId === 'string' ? req.query.facilityId.trim() : undefined;
     const data = await listProcurementInbox(getTenantPrisma(current.companyId), current, { view, facilityId });
     res.json({ success: true, data: { view, items: data } });

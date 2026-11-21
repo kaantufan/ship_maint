@@ -635,6 +635,80 @@ test('guarded isolation phase runs the Task 5 PostgreSQL lifecycle with its exac
   assert.deepEqual(lifecycle.criticalTags, ['tenant', 'auth', 'provider']);
 });
 
+test('guarded isolation manifest requires the current approval lifecycle and hostile pending rescan contracts', async () => {
+  const manifest = JSON.parse(await readFile(path.join(repoRoot, 'tests/e2e/release-suite-manifest.json'), 'utf8'));
+  const contracts = [
+    {
+      file: 'backend/src/__tests__/integration/auth-email-lifecycle.postgres.test.ts',
+      suite: 'auth/email lifecycle PostgreSQL contract (opt-in)',
+      title: 'consumes a purpose-bound invitation once and starts a 30-day trial only after explicit admin approval',
+    },
+    {
+      file: 'backend/src/__tests__/integration/mobile-attachment-trigger.postgres.test.ts',
+      suite: 'mobile attachment fencing against disposable PostgreSQL',
+      title: 'allows exact pending scanner recovery while rejecting hostile rescan claims',
+    },
+  ];
+  for (const contract of contracts) {
+    const source = await readFile(path.join(repoRoot, contract.file), 'utf8');
+    assert.ok(source.includes(`it('${contract.title}',`), 'the required contract must exist in current integration source');
+    const group = manifest.groups.find((entry) => entry.phase === 'isolation' && entry.repoRelativeFile === contract.file);
+    assert.ok(group, 'the isolation verifier must require the integration contract');
+    assert.equal(group.expectedStatus, 'passed');
+    assert.equal(group.runner, 'vitest');
+    assert.equal(group.project, 'backend');
+    assert.ok(group.criticalTags.includes('tenant'));
+    assert.equal(group.allowedSkipReason ?? null, null);
+    assert.equal(group.fullTitlePaths.filter((title) => title === `${contract.suite} > ${contract.title}`).length, 1);
+  }
+});
+
+test('guarded isolation verifier rejects stale approval titles and missing failed or skipped rescan results', async () => {
+  const manifestPath = path.join(repoRoot, 'tests/e2e/release-suite-manifest.json');
+  const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+  const groups = manifest.groups.filter((group) => group.phase === 'isolation');
+  const expectedCount = groups.reduce((count, group) => count + group.fullTitlePaths.length, 0);
+  const root = await mkdtemp(path.join(os.tmpdir(), 'neryth-release-isolation-manifest-test-'));
+  const envelopePath = path.join(root, 'result.json');
+  const results = groups.map((group) => ({
+    name: path.join(repoRoot, group.repoRelativeFile),
+    assertionResults: group.fullTitlePaths.map((fullTitlePath) => {
+      const parts = fullTitlePath.split(' > ');
+      return { ancestorTitles: parts.slice(0, -1), title: parts.at(-1), status: 'passed' };
+    }),
+  }));
+  const envelope = { schemaVersion: 1, metadata: { sha: SHA, suite: 'all', phase: 'isolation', runner: 'vitest' }, result: { success: true, testResults: results } };
+  const verifyResult = async (value) => {
+    await writeFile(envelopePath, JSON.stringify(value), { mode: 0o600 });
+    return spawnSync(process.execPath, [verifier, '--manifest', manifestPath, '--result', envelopePath, '--expected-sha', SHA, '--suite', 'all', '--phase', 'isolation'], { encoding: 'utf8' });
+  };
+  const findFile = (value, file) => value.result.testResults.find((entry) => entry.name === path.join(repoRoot, file));
+  try {
+    const complete = await verifyResult(envelope);
+    assert.equal(complete.status, 0, complete.stderr);
+    assert.ok(complete.stdout.includes(`expected=${expectedCount} observed=${expectedCount} skipped=0`));
+    const stale = globalThis.structuredClone(envelope);
+    findFile(stale, 'backend/src/__tests__/integration/auth-email-lifecycle.postgres.test.ts').assertionResults[0].title = 'stores only a hashed, purpose-bound invitation and consumes it once';
+    const staleResult = await verifyResult(stale);
+    assert.notEqual(staleResult.status, 0);
+    assert.match(staleResult.stderr, /Missing release tests/);
+    for (const mutation of ['missing', 'failed', 'pending']) {
+      const altered = globalThis.structuredClone(envelope);
+      const file = findFile(altered, 'backend/src/__tests__/integration/mobile-attachment-trigger.postgres.test.ts');
+      const title = 'allows exact pending scanner recovery while rejecting hostile rescan claims';
+      const index = file.assertionResults.findIndex((entry) => entry.title === title);
+      assert.notEqual(index, -1);
+      if (mutation === 'missing') file.assertionResults.splice(index, 1);
+      else file.assertionResults[index].status = mutation;
+      const result = await verifyResult(altered);
+      assert.notEqual(result.status, 0, `${mutation} rescan must block release verification`);
+      assert.match(result.stderr, mutation === 'missing' ? /Missing release tests/ : mutation === 'pending' ? /Security-critical release test skipped/ : /Release test status mismatch/);
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('guarded PostgreSQL release phases expose only the attested non-owner app URL and execute every real integration guard sequentially', async () => {
   const source = await readFile(guardedSource, 'utf8');
   const manifest = JSON.parse(await readFile(path.join(repoRoot, 'tests/e2e/release-suite-manifest.json'), 'utf8'));
@@ -642,7 +716,17 @@ test('guarded PostgreSQL release phases expose only the attested non-owner app U
   assert.match(source, /APP_DATABASE_URL=.*POSTGRES_APP_USER.*POSTGRES_APP_PASSWORD/);
   assert.match(source, /guarded-runtime-bootstrap\.cjs" provision-app-role "\$BOOTSTRAP_PATH"/);
   assert.match(source, /No pending migrations to apply/);
-  assert.match(source, /OWNER_MIGRATION_PENDING0 migration_directories=67/);
+  assert.match(
+    source,
+    /\[\[ "\$MIGRATION_DIRECTORY_COUNT" =~ \^\[1-9\]\[0-9\]\*\$ \]\]/,
+    'the guarded release must require a positive migration-directory count',
+  );
+  assert.match(source, /OWNER_MIGRATION_PENDING0 migration_directories=\$\{MIGRATION_DIRECTORY_COUNT\}/);
+  assert.doesNotMatch(
+    source,
+    /OWNER_MIGRATION_PENDING0 migration_directories=\d+/,
+    'the release gate must bind the exact checked-out migration manifest instead of a stale literal count',
+  );
   assert.match(source, /unset POSTGRES_USER POSTGRES_PASSWORD OWNER_DATABASE_URL OWNER_DIRECT_URL/);
   assert.match(source, /CURRENT_USER.*rolsuper.*rolbypassrls.*rolcreatedb.*rolcreaterole.*table_owner/s);
   assert.match(

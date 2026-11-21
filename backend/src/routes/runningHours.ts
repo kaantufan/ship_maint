@@ -1,9 +1,11 @@
 import { Router, Request, Response } from 'express';
+import { requireRole } from '../middleware/requireRole';
 import { validationResult } from 'express-validator';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { authenticate, validateRunningHoursLog } from '../middleware';
 import { NotificationType } from '@prisma/client';
 import logger from '../config/logger';
+import { parsePositiveInteger } from '../utils/queryParams';
 import { createBulkNotifications } from '../utils/notifications';
 import { getAccessibleFacilityIds } from '../services/facilityScopeService';
 
@@ -39,6 +41,8 @@ function sendRunningHoursError(
  */
 router.post('/:partId/running-hours',
     authenticate,
+    // Readings drive PM due-state, so recording them is a technician action as for maintenance records.
+    requireRole('TECHNICIAN'),
     validateRunningHoursLog,
     async (req: Request, res: Response) => {
         try {
@@ -231,7 +235,8 @@ router.get('/:partId/running-hours', authenticate, async (req: Request, res: Res
         const user = req.user!;
         const db = getTenantPrisma(user.companyId);
         const { partId } = req.params;
-        const { limit = 50, page = 1 } = req.query;
+        const page = parsePositiveInteger(req.query.page, 1, 1_000_000);
+        const limit = parsePositiveInteger(req.query.limit, 50, 100);
         const accessibleFacilityIds = await getAccessibleFacilityIds(db, user);
 
         // A history read is subject to the same active-facility boundary as a
@@ -256,7 +261,7 @@ router.get('/:partId/running-hours', authenticate, async (req: Request, res: Res
             return;
         }
 
-        const skip = (Number(page) - 1) * Number(limit);
+        const skip = (page - 1) * limit;
 
         const [logs, total] = await Promise.all([
             db.runningHoursLog.findMany({

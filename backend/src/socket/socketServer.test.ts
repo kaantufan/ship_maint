@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { UserRole } from '@prisma/client';
+import type { IncomingMessage, Server as HttpServer } from 'http';
+import { Server as SocketIOServerMock } from 'socket.io';
 import type { SocketAuthData } from './middleware/socketAuth';
 import type { CommentWithUser } from '../services/workOrderCommentService';
 
@@ -23,6 +25,7 @@ const socketMocks = vi.hoisted(() => ({
     legacyCreateComment: vi.fn(),
     publish: vi.fn().mockResolvedValue(true),
     registerRemoteRevocation: vi.fn(),
+    closeSSEForUser: vi.fn(),
 }));
 
 vi.mock('socket.io', () => ({
@@ -52,6 +55,10 @@ vi.mock('../services/workOrderCommentService', () => ({
 vi.mock('../services/cacheInvalidator', () => ({
     publishUserSocketRevocation: socketMocks.publish,
     onRemoteSocketRevocation: socketMocks.registerRemoteRevocation,
+}));
+
+vi.mock('../routes/notificationStream', () => ({
+    closeSSEForUser: socketMocks.closeSSEForUser,
 }));
 
 vi.mock('./mobileRealtime', () => ({
@@ -105,10 +112,11 @@ function authData(
 
 function createSocket(id: string) {
     const handlers = new Map<string, (...args: any[]) => any>();
+    const handshake: { auth: { token?: string }; query: Record<string, string> } = { auth: { token: 'token' }, query: {} };
     const socket = {
         id,
         connected: true,
-        handshake: { auth: { token: 'token' }, query: {} },
+        handshake,
         data: {} as Record<string, unknown>,
         rooms: new Set<string>([id]),
         emit: vi.fn(),
@@ -155,6 +163,10 @@ async function authenticateAndConnect(socket: ReturnType<typeof createSocket>, u
     await connectionHandler(socket);
 }
 
+const originPolicy = vi.fn((origin: string | undefined, callback: (err: Error | null, allow?: boolean) => void) => {
+    callback(null, !origin || origin === 'https://app.neryth.com');
+});
+
 describe('disconnectPersonnelSockets', () => {
     beforeEach(() => {
         vi.clearAllMocks();
@@ -184,7 +196,37 @@ describe('disconnectPersonnelSockets', () => {
             type: 'user',
             exp: Math.ceil((Date.now() + 60_000) / 1_000),
         });
-        initSocketServer({} as any);
+        initSocketServer({} as HttpServer, originPolicy);
+    });
+
+    it('restricts the engine CORS origin to the shared HTTP policy instead of a wildcard', () => {
+        const options = vi.mocked(SocketIOServerMock).mock.calls.at(-1)![1];
+        expect(options?.cors).toMatchObject({ origin: originPolicy, credentials: true });
+        expect(options?.cors).not.toMatchObject({ origin: '*' });
+    });
+
+    it.each([
+        ['an allowed browser origin', 'https://app.neryth.com', true],
+        ['a foreign browser origin', 'https://evil.example', false],
+        ['a non-browser client without an Origin header', undefined, true],
+    ])('enforces the origin policy on every transport for %s', (_label, origin, expected) => {
+        const options = vi.mocked(SocketIOServerMock).mock.calls.at(-1)![1];
+        const callback = vi.fn();
+        options?.allowRequest?.({ headers: origin ? { origin } : {} } as IncomingMessage, callback);
+        expect(callback).toHaveBeenCalledWith(null, expected);
+    });
+
+    it('does not accept the access token from the URL query string', async () => {
+        const socket = createSocket('socket-query-token');
+        socket.handshake = { auth: {}, query: { token: 'leaked-in-url-logs' } };
+        const next = vi.fn();
+
+        await socketMocks.io.use.mock.calls[0][0](socket, next);
+
+        expect(next).toHaveBeenCalledWith(expect.objectContaining({
+            message: 'Authentication error: No token provided',
+        }));
+        expect(socketMocks.preverifySocketToken).not.toHaveBeenCalled();
     });
 
     it('makes comment realtime discriminants mutually exclusive at compile time', () => {
@@ -196,6 +238,17 @@ describe('disconnectPersonnelSockets', () => {
         // @ts-expect-error A comment cannot be both an update and a deletion.
         const dual: WorkOrderCommentRealtimeEvent = { id: 'comment-dual', isDeleted: true, isUpdate: true };
         expect([bare, dual]).toHaveLength(2);
+    });
+
+    it('ends the user\'s SSE notification streams on local and remote revocation', () => {
+        // Revocation tombstones outlive the test; own user ids keep them from disconnecting later tests.
+        disconnectPersonnelSockets('company-1', ['user-sse-1', 'user-sse-2'], 'session-logged-out');
+        expect(socketMocks.closeSSEForUser).toHaveBeenCalledWith('user-sse-1');
+        expect(socketMocks.closeSSEForUser).toHaveBeenCalledWith('user-sse-2');
+
+        socketMocks.closeSSEForUser.mockClear();
+        remoteRevocationHandler({ companyId: 'company-1', userId: 'user-sse-3', reason: 'session-logged-out' });
+        expect(socketMocks.closeSSEForUser).toHaveBeenCalledWith('user-sse-3');
     });
 
     it('disconnects only the tenant/user-scoped sockets and publishes the revocation', async () => {

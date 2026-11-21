@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { buildLanding } from './build.mjs';
 import { APPROVED_V61_IMAGES, ROUTES, V61_PAGES } from './config.mjs';
+import { LEGAL_ROUTE_DEFINITIONS } from './content/claims.mjs';
 import { en } from './content/en.mjs';
 import { tr } from './content/tr.mjs';
 import { renderPricingPage } from './templates/pricing.mjs';
@@ -65,10 +66,10 @@ test('public V6.1 photographs are byte-identical hashed copies of the approved o
   }
 });
 
-test('V6.1 page manifest publishes exactly seven bilingual commercial pairs', () => {
+test('V6.1 page manifest publishes exactly eight bilingual commercial pairs', () => {
   assert.deepEqual(Object.keys(V61_PAGES), ROUTES.map((route) => route.id));
-  assert.equal(ROUTES.length, 7);
-  assert.equal(new Set(ROUTES.flatMap((route) => [route.tr, route.en])).size, 14);
+  assert.equal(ROUTES.length, 8);
+  assert.equal(new Set(ROUTES.flatMap((route) => [route.tr, route.en])).size, 16);
 });
 
 test('V6.1 build is deterministic and contains only hashed runtime assets', async () => {
@@ -109,7 +110,7 @@ test('all canonical pages render approved V6.1 chrome, locale, metadata, and cou
   assert.match(result.assetMap['fonts/neryth-display-latin-ext.woff2'], /^assets\/neryth-display-latin-ext\.[a-f0-9]{10}\.woff2$/);
 });
 
-test('home hero voyage uses an approved vessel photograph and bilingual static fallback', async () => {
+test('home hero voyage uses an approved vessel photograph and a static caption in the page language', async () => {
   const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-v61-voyage-'));
   await buildLanding({ outDir, publish: false });
   const homeRoute = ROUTES.find(({ id }) => id === 'home');
@@ -118,7 +119,7 @@ test('home hero voyage uses an approved vessel photograph and bilingual static f
     assert.match(html, /data-vessel-hero/);
     assert.match(html, /data-vessel-frame/);
     assert.match(html, /assets\/denizcilik\.[a-f0-9]{10}\.jpg/);
-    assert.match(html, /bakım kaydı ona bağlı kalır|maintenance record stays attached/i);
+    assert.match(html, locale === 'tr' ? /kendi dosyasında durur/ : /keeps its own maintenance record/);
   }
 });
 
@@ -166,6 +167,10 @@ test('about founder cards are deliberately photo-free', async () => {
     const html = await readFile(path.join(outDir, outputPath(route, locale)), 'utf8');
     assert.equal((html.match(/class="f-card f-card-text"/g) ?? []).length, 2);
     assert.doesNotMatch(html, /assets\/product-(?:engineering|strategy)\.[a-f0-9]{10}\.jpg/);
+    assert.match(html, /Kaan Tufan/);
+    assert.match(html, /Berk Akçakaya/);
+    assert.match(html, /Co-founder · Product &amp; Engineering/);
+    assert.match(html, /Co-founder · Marketing &amp; Growth/);
   }
 });
 
@@ -185,7 +190,7 @@ test('contact is static mailto-only and controllers mutate only authored DOM', a
   }
 });
 
-test('tracked landing source and generated output contain no fixed-duration, preview, external-font, local-path, or legal-draft leak', async () => {
+test('tracked source and generated pricing and legal output contain no private or authoring leak', async () => {
   const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-v61-leaks-'));
   await buildLanding({ outDir, publish: false });
   const internalReleaseMarker = /(?:NERYTH\s*[,·-]?\s*v\d+(?:\.\d+)?|data-v\d+-)/i;
@@ -200,7 +205,12 @@ test('tracked landing source and generated output contain no fixed-duration, pre
     }
   }
   const publicFiles = (await walk(outDir)).join('\n');
-  assert.doesNotMatch(publicFiles, /(?:^|\/)(?:privacy|terms|cookies|security|dpa|kvkk|kullanim-kosullari|cerez-politikasi|guvenlik)(?:\/index\.html|\.html)$/im);
+  for (const route of LEGAL_ROUTE_DEFINITIONS) {
+    for (const locale of ['tr', 'en']) {
+      assert.match(publicFiles, new RegExp(`^${route[locale].slice(1).replaceAll('/', '\\/')}index\\.html$`, 'm'));
+    }
+  }
+  assert.doesNotMatch(publicFiles, /(?:^|\/)(?:private[._-]?(?:legal|media)|masters?|kvkk)(?:\/|$)/im);
   assert.match(publicFiles, /^\.well-known\/security\.txt$/m);
   assert.doesNotMatch(publicFiles, /(?:^|\/)v6\.[a-f0-9]{10}\.(?:css|js)$/im);
 });

@@ -18,6 +18,8 @@ interface NetworkStatus {
     lastChanged: number;
 }
 
+const RECONNECTED_VISIBLE_MS = 4000;
+
 export function useNetworkStatus(): NetworkStatus {
     const [status, setStatus] = useState<NetworkStatus>({
         isOnline: navigator.onLine,
@@ -28,10 +30,19 @@ export function useNetworkStatus(): NetworkStatus {
     });
 
     const wasOfflineRef = useRef(false);
+    const clearTimerRef = useRef<ReturnType<typeof setTimeout>>();
 
     const updateStatus = useCallback(() => {
         const isOnline = navigator.onLine;
+        clearTimeout(clearTimerRef.current);
         if (!isOnline) wasOfflineRef.current = true;
+        else if (wasOfflineRef.current) {
+            // The "reconnected" banner is transient: drop the flag after a few seconds.
+            clearTimerRef.current = setTimeout(() => {
+                wasOfflineRef.current = false;
+                setStatus((s) => ({ ...s, wasOffline: false }));
+            }, RECONNECTED_VISIBLE_MS);
+        }
 
         setStatus({
             isOnline,
@@ -41,6 +52,8 @@ export function useNetworkStatus(): NetworkStatus {
             lastChanged: Date.now(),
         });
     }, []);
+
+    useEffect(() => () => clearTimeout(clearTimerRef.current), []);
 
     useEffect(() => {
         // Standard events

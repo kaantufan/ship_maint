@@ -28,8 +28,13 @@ import {
   isSendGridInvitationSenderDisabled,
   isSendGridInvitationSenderDisabledForSubmission,
 } from './sendgridDeliverabilityMonitor';
+import { activateFreeSelfRegistration, markEvaluationEmailVerified } from './subscriptionLifecycleService';
 
 export const TENANT_ACCESS_INVITATION_EVENT = 'TENANT_ACCESS_INVITATION';
+export const EVALUATION_REVIEW_REQUEST_EVENT = 'EVALUATION_REVIEW_REQUEST';
+export const EVALUATION_REVIEW_RECIPIENT = 'support.neryth@gmail.com';
+// Operator notice for a mobile account-deletion request; same fixed operator recipient.
+export const MOBILE_DELETION_NOTICE_EVENT = 'MOBILE_DELETION_REQUEST_NOTICE';
 export const INVITATION_TOKEN_PURPOSE = 'tenant-access-invitation';
 export const INVITATION_TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
 export const INVITATION_RESEND_COOLDOWN_MS = 5 * 60 * 1000;
@@ -64,6 +69,24 @@ export interface InvitationRoutingClaims {
   userId: string;
   invitationId: string;
   purpose: typeof INVITATION_TOKEN_PURPOSE;
+}
+
+export function isSelfRegistrationLifecycleUser(user: Pick<
+  InvitationLifecycleUser,
+  'role' | 'invitedById' | 'passwordHash'
+>): boolean {
+  return user.role === 'ADMIN'
+    && user.invitedById === null
+    && typeof user.passwordHash === 'string'
+    && user.passwordHash.length > 0;
+}
+
+function evaluationAdminReviewUrl(): string {
+  const origin = new URL(config.adminWebAuthnOrigin);
+  if (origin.protocol !== 'https:' && origin.protocol !== 'http:') {
+    throw new Error('EVALUATION_ADMIN_ORIGIN_INVALID');
+  }
+  return new URL('/admin/registrations', origin).toString().replace(/\/$/, '');
 }
 
 export interface InvitationSummary {
@@ -234,9 +257,11 @@ export async function queueInvitationIntent(tx: any, input: QueueInvitationInput
     ? input.mutation.deletedAt
     : input.user.deletedAt;
   const effectiveStatus = input.mutation.status ?? input.user.status;
+  const isSelfRegistration = (input.reason === 'CREATE' || input.reason === 'RESEND')
+    && isSelfRegistrationLifecycleUser(input.user);
   if (
     effectiveDeletedAt !== null
-    || !effectiveIsActive
+    || (!effectiveIsActive && !isSelfRegistration)
     || effectiveStatus !== UserStatus.PENDING
     // Never permit a mutation to roll a verified snapshot back to unverified.
     || input.user.emailVerified
@@ -667,9 +692,17 @@ export async function processInvitationOutboxRow(
       emailVerificationExpires: true,
       emailVerificationInvitationId: true,
       emailDeliveryComplaintAt: true,
+      role: true,
+      invitedById: true,
+      passwordHash: true,
     },
   });
-  if (!current || current.companyId !== row.companyId || current.deletedAt || !current.isActive) {
+  if (
+    !current
+    || current.companyId !== row.companyId
+    || current.deletedAt
+    || (!current.isActive && !isSelfRegistrationLifecycleUser(current))
+  ) {
     return terminalizeInvalidRecipient(db, row, NotificationDeliveryStatus.DROPPED, 'INVITATION_RECIPIENT_UNAVAILABLE', now);
   }
   if (current.emailDeliveryComplaintAt) {
@@ -793,13 +826,16 @@ export async function processInvitationOutboxRow(
         emailVerificationExpires: true,
         emailVerificationInvitationId: true,
         emailDeliveryComplaintAt: true,
+        role: true,
+        invitedById: true,
+        passwordHash: true,
       },
     });
     if (
       !lockedCurrent
       || lockedCurrent.companyId !== row.companyId
       || lockedCurrent.deletedAt
-      || !lockedCurrent.isActive
+      || (!lockedCurrent.isActive && !isSelfRegistrationLifecycleUser(lockedCurrent))
     ) {
       return terminalizeInvalidRecipient(
         lockedDb,
@@ -1007,9 +1043,11 @@ export async function confirmInvitationInTransaction(
   token: string,
   now = new Date(),
 ): Promise<boolean> {
+  const isSelfRegistration = isSelfRegistrationLifecycleUser(current);
+  let selfRegistrationCompany: { id: string; name: string; subdomain: string; status: string; isActive: boolean; plan?: string } | null = null;
   if (
     current.deletedAt
-    || !current.isActive
+    || (!current.isActive && !isSelfRegistration)
     || current.status !== UserStatus.PENDING
     || current.emailVerified
     || !invitationTokenMatches(current.emailVerificationToken, token)
@@ -1017,10 +1055,6 @@ export async function confirmInvitationInTransaction(
     || current.emailVerificationExpires <= now
   ) return false;
   const invitationId = current.emailVerificationInvitationId;
-  const isSelfRegistration = current.role === 'ADMIN'
-    && current.invitedById === null
-    && typeof current.passwordHash === 'string'
-    && current.passwordHash.length > 0;
   if (isSelfRegistration) {
     if (
       typeof tx.$queryRaw !== 'function'
@@ -1035,9 +1069,10 @@ export async function confirmInvitationInTransaction(
     `);
     const company = await tx.company.findFirst({
       where: { id: current.companyId },
-      select: { id: true, status: true, isActive: true },
+      select: { id: true, name: true, subdomain: true, status: true, isActive: true, plan: true },
     });
-    if (!company || company.status !== 'pending' || company.isActive !== true) return false;
+    if (!company || company.status !== 'pending' || company.isActive !== false) return false;
+    selfRegistrationCompany = company;
   }
   if (invitationId && typeof tx.notificationOutbox.findFirst === 'function') {
     const terminal = await tx.notificationOutbox.findFirst({
@@ -1069,20 +1104,53 @@ export async function confirmInvitationInTransaction(
       emailVerificationExpires: null,
       emailVerificationInvitationId: null,
       emailVerificationResendAvailableAt: null,
-      ...(isSelfRegistration
-        ? { status: UserStatus.APPROVED }
-        : {}),
     },
   });
   if (consumed.count !== 1) return false;
-  if (
+  if (isSelfRegistration && selfRegistrationCompany?.plan === 'free') {
+    // Open sign-up: verification activates the Free plan; no operator review mail.
+    await activateFreeSelfRegistration(tx, {
+      companyId: current.companyId,
+      ownerUserId: current.id,
+      now,
+      eventDedupeKey: `email-verified:${current.emailVerificationInvitationId || current.id}`,
+    });
+  } else if (
     isSelfRegistration
   ) {
-    const activated = await tx.company.updateMany({
-      where: { id: current.companyId, status: 'pending', isActive: true },
-      data: { status: 'active' },
+    const verification = await markEvaluationEmailVerified(tx, {
+      companyId: current.companyId,
+      ownerUserId: current.id,
+      now,
+      eventDedupeKey: `email-verified:${current.emailVerificationInvitationId || current.id}`,
     });
-    if (activated.count !== 1) throw new Error('SELF_REGISTRATION_COMPANY_STATE_CHANGED');
+    if (!verification.transitioned) throw new Error('SELF_REGISTRATION_COMPANY_STATE_CHANGED');
+    const adminReviewUrl = evaluationAdminReviewUrl();
+    await tx.notificationOutbox.create({
+      data: {
+        companyId: current.companyId,
+        facilityId: null,
+        domainEventId: `evaluation-review-request:${verification.enrollment.id}`,
+        eventType: EVALUATION_REVIEW_REQUEST_EVENT,
+        recipientId: null,
+        recipientNameSnapshot: 'Neryth Platform Review',
+        recipientEmailSnapshot: EVALUATION_REVIEW_RECIPIENT,
+        channel: NotificationOutboxChannel.EMAIL,
+        actionUrl: new URL(adminReviewUrl).pathname,
+        title: '30-day evaluation review request',
+        message: 'A verified evaluation request is awaiting platform-admin review.',
+        payload: {
+          companyName: selfRegistrationCompany!.name,
+          workspaceCode: selfRegistrationCompany!.subdomain,
+          ownerName: current.name,
+          ownerEmail: current.email,
+          verifiedAt: now.toISOString(),
+        },
+        status: NotificationOutboxStatus.PENDING,
+        deliveryStatus: NotificationDeliveryStatus.QUEUED,
+        availableAt: now,
+      },
+    });
   }
   if (invitationId) {
     if (typeof tx.$executeRaw === 'function') {

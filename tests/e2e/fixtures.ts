@@ -35,7 +35,6 @@ type CachedSession = {
     cookies: Awaited<ReturnType<BrowserContext['cookies']>>;
     persistedAuth: string;
     principal: AuthenticatedPrincipal;
-    accessToken: string;
 };
 
 type AuthenticatedSession = {
@@ -53,6 +52,54 @@ type AuthenticatedSession = {
 // user, so invalid credentials and expired sessions still fail at the boundary.
 const cachedSessions = new Map<string, CachedSession>();
 const guardedPageAccessTokens = new WeakMap<Page, string>();
+const pageSessions = new WeakMap<Page, { user: TestUser; session: AuthenticatedSession }>();
+const pagePrincipalEmails = new WeakMap<Page, string>();
+const authenticationActivity = new WeakMap<Page, {
+    pending: Set<import('@playwright/test').Request>;
+    lastActivity: number;
+    abortedRefreshes: number;
+}>();
+
+function trackAuthenticationActivity(page: Page): void {
+    if (authenticationActivity.has(page)) return;
+    const activity = {
+        pending: new Set<import('@playwright/test').Request>(),
+        lastActivity: Date.now(),
+        abortedRefreshes: 0,
+    };
+    authenticationActivity.set(page, activity);
+    const isHydrationRequest = (request: import('@playwright/test').Request) => (
+        (request.url().includes('/api/auth/refresh') && request.method() === 'POST')
+        || (request.url().includes('/api/auth/me') && request.method() === 'GET')
+    );
+    page.on('request', (request) => {
+        if (!isHydrationRequest(request)) return;
+        activity.pending.add(request);
+        activity.lastActivity = Date.now();
+    });
+    const finished = (request: import('@playwright/test').Request) => {
+        if (activity.pending.delete(request)) activity.lastActivity = Date.now();
+    };
+    page.on('requestfinished', finished);
+    page.on('requestfailed', (request) => {
+        if (request.url().includes('/api/auth/refresh') && request.method() === 'POST') {
+            activity.abortedRefreshes += 1;
+        }
+        finished(request);
+    });
+}
+
+async function waitForAuthenticationQuiescence(page: Page): Promise<void> {
+    const activity = authenticationActivity.get(page);
+    if (!activity) return;
+    // A route can render before a background refresh's Set-Cookie is received.
+    // Closing that context or snapshotting its old cookie would make the next
+    // context replay a consumed token. Wait only for auth traffic, not sockets
+    // or unrelated page requests, before retaining the real session snapshot.
+    await expect.poll(() => (
+        activity.pending.size === 0 && Date.now() - activity.lastActivity >= 250
+    ), { timeout: 10_000, intervals: [100], message: 'Session hydration must settle before caching its cookies.' }).toBe(true);
+}
 
 type GuardedReleaseTurnstile = {
     siteKey: string;
@@ -242,7 +289,7 @@ async function readPersistedAuthenticatedPrincipal(
         const parsed = JSON.parse(persistedAuth) as {
             state?: {
                 isAuthenticated?: unknown;
-                user?: { id?: unknown; companyId?: unknown } | null;
+                user?: { id?: unknown; companyId?: unknown; role?: unknown } | null;
                 token?: unknown;
                 refreshToken?: unknown;
             };
@@ -252,6 +299,7 @@ async function readPersistedAuthenticatedPrincipal(
             state?.isAuthenticated !== true
             || state.user?.id !== principal.id
             || state.user?.companyId !== principal.companyId
+            || state.user?.role !== principal.role
             || Object.prototype.hasOwnProperty.call(state, 'token')
             || Object.prototype.hasOwnProperty.call(state, 'refreshToken')
         ) {
@@ -262,6 +310,39 @@ async function readPersistedAuthenticatedPrincipal(
     }
 
     return persistedAuth;
+}
+
+async function refreshCachedSessionSnapshot(
+    page: Page,
+    user: TestUser,
+    session: AuthenticatedSession,
+): Promise<void> {
+    try {
+        // DOMContentLoaded can precede the SPA's first hydration request. An
+        // idle request set alone therefore cannot attest a newly loaded page.
+        await readPersistedAuthenticatedPrincipal(page, session.principal);
+        await expect(page.getByTestId('facility-switcher-trigger')).toBeVisible({ timeout: 10_000 });
+        await waitForAuthenticationQuiescence(page);
+        const abortedRefreshes = authenticationActivity.get(page)?.abortedRefreshes ?? 0;
+        if (abortedRefreshes > 0) {
+            // The server may have committed a rotation whose Set-Cookie was
+            // lost during navigation. That cookie is no longer safe to carry
+            // into a fresh context; its next use must be a real login.
+            cachedSessions.delete(user.email);
+            console.error(`RELEASE_AUTH_CACHE_DISCARDED ${JSON.stringify({ reason: 'aborted-refresh', abortedRefreshes })}`);
+            return;
+        }
+        const persistedAuth = await readPersistedAuthenticatedPrincipal(page, session.principal);
+        cachedSessions.set(user.email, {
+            cookies: await page.context().cookies(),
+            persistedAuth,
+            principal: session.principal,
+        });
+    } catch {
+        // A test may intentionally terminate or invalidate the session. Never
+        // carry its pre-test cookie snapshot into the next browser context.
+        cachedSessions.delete(user.email);
+    }
 }
 
 export async function prepareLoginPage(page: Page): Promise<void> {
@@ -310,24 +391,101 @@ export async function login(page: Page, user: TestUser): Promise<AuthenticatedSe
             'E2E credentials are not configured. Set the required E2E_*_EMAIL and E2E_*_PASSWORD variables; no fallback account is permitted.',
         );
     }
+    trackAuthenticationActivity(page);
+    const priorEmail = pagePrincipalEmails.get(page);
+    if (priorEmail && priorEmail !== user.email) {
+        cachedSessions.delete(priorEmail);
+        pageSessions.delete(page);
+        guardedPageAccessTokens.delete(page);
+        throw new Error('E2E principal replacement requires a fresh owned browser page and context.');
+    }
+    pagePrincipalEmails.set(page, user.email);
     const cached = cachedSessions.get(user.email);
     if (cached) {
         await page.context().addCookies(cached.cookies);
         await page.addInitScript(({ authKey, authValue, greetingKey }) => {
+            // Bootstrap this fresh context once. Reloads must retain the SPA's
+            // current snapshot rather than replaying the original cache entry.
+            const bootstrapKey = 'neryth:e2e:session-bootstrap:v1';
+            if (window.sessionStorage.getItem(bootstrapKey)) return;
             window.localStorage.setItem(authKey, authValue);
             window.sessionStorage.setItem(greetingKey, JSON.stringify(true));
+            window.sessionStorage.setItem(bootstrapKey, 'true');
         }, {
             authKey: 'auth-storage',
             authValue: cached.persistedAuth,
             greetingKey: postLoginGreetingStorageKey(cached.principal),
         });
         // Cached sessions already have an authenticated principal snapshot.
-        // Do not spend the whole test budget waiting for unrelated late asset
-        // load events; route-level helpers assert their own durable UI state.
-        await page.goto('/dashboard', { waitUntil: 'domcontentloaded', timeout: 10_000 });
-        await expect(page).not.toHaveURL(/\/login(?:\?|$)/);
-        await suppressPostLoginGreeting(page, cached.principal);
-        return { principal: cached.principal, accessToken: cached.accessToken };
+        // The persisted snapshot deliberately excludes the access token, so a
+        // full navigation must finish its cookie rotation and /auth/me
+        // hydration before a caller starts another navigation. Otherwise the
+        // second navigation can abort the winning refresh response after the
+        // server rotated the cookie and strand the next route on its loader.
+        const refreshStatuses: number[] = [];
+        const recordRefresh = (response: import('@playwright/test').Response) => {
+            if (response.url().includes('/api/auth/refresh')
+                && response.request().method() === 'POST'
+                && refreshStatuses.length < 64) {
+                refreshStatuses.push(response.status());
+            }
+        };
+        page.on('response', recordRefresh);
+        try {
+            const hydrationResponse = page.waitForResponse((response) => (
+                (response.url().includes('/api/auth/me')
+                    && response.request().method() === 'GET')
+                || (response.url().includes('/api/auth/refresh')
+                    && response.request().method() === 'POST'
+                    && response.status() >= 400
+                    && response.status() !== 409)
+            ));
+            const [, hydrated] = await Promise.all([
+                page.goto('/dashboard', { waitUntil: 'domcontentloaded', timeout: 10_000 }),
+                hydrationResponse,
+            ]);
+            expect(
+                hydrated.ok() && new URL(hydrated.url()).pathname.endsWith('/auth/me'),
+                `Cached session hydration failed at ${new URL(hydrated.url()).pathname}: HTTP ${hydrated.status()}`,
+            ).toBe(true);
+            const body = await hydrated.json() as {
+                data?: Partial<AuthenticatedPrincipal> & { company?: { name?: string } };
+            };
+            const principal = {
+                id: body.data?.id,
+                companyId: body.data?.companyId,
+                email: body.data?.email,
+                role: body.data?.role,
+                companyName: body.data?.company?.name,
+            };
+            expect(principal).toEqual(expect.objectContaining({
+                id: cached.principal.id,
+                companyId: cached.principal.companyId,
+                email: user.email,
+                role: user.role,
+                companyName: cached.principal.companyName,
+            }));
+            const authorization = hydrated.request().headers().authorization ?? '';
+            const accessToken = authorization.startsWith('Bearer ') ? authorization.slice(7) : undefined;
+            expect(isBoundedJwt(accessToken)).toBe(true);
+            await expect(page).not.toHaveURL(/\/login(?:\?|$)/);
+            await expect(page.getByTestId('facility-switcher-trigger')).toBeVisible({ timeout: 10_000 });
+            await suppressPostLoginGreeting(page, principal as AuthenticatedPrincipal);
+            await waitForAuthenticationQuiescence(page);
+            await readPersistedAuthenticatedPrincipal(page, principal as AuthenticatedPrincipal);
+            const session = {
+                principal: principal as AuthenticatedPrincipal,
+                accessToken: accessToken as string,
+            };
+            pageSessions.set(page, { user, session });
+            return session;
+        } catch (error) {
+            cachedSessions.delete(user.email);
+            console.error(`RELEASE_AUTH_HYDRATION ${JSON.stringify({ refreshStatuses })}`);
+            throw error;
+        } finally {
+            page.off('response', recordRefresh);
+        }
     }
 
     await prepareLoginPage(page);
@@ -361,6 +519,8 @@ export async function login(page: Page, user: TestUser): Promise<AuthenticatedSe
     expect(isBoundedJwt(accessToken)).toBe(true);
     await suppressPostLoginGreeting(page, principal as AuthenticatedPrincipal);
     await expect(page).toHaveURL(/\/(dashboard|facilities|facility-setup)?$/, { timeout: 10_000 });
+    await expect(page.getByTestId('facility-switcher-trigger')).toBeVisible({ timeout: 10_000 });
+    await waitForAuthenticationQuiescence(page);
     const persistedAuth = await readPersistedAuthenticatedPrincipal(
         page,
         principal as AuthenticatedPrincipal,
@@ -369,9 +529,10 @@ export async function login(page: Page, user: TestUser): Promise<AuthenticatedSe
         cookies: await page.context().cookies(),
         persistedAuth,
         principal: principal as AuthenticatedPrincipal,
-        accessToken: accessToken as string,
     });
-    return { principal: principal as AuthenticatedPrincipal, accessToken: accessToken as string };
+    const session = { principal: principal as AuthenticatedPrincipal, accessToken: accessToken as string };
+    pageSessions.set(page, { user, session });
+    return session;
 }
 
 export async function selectAuditFacility(page: Page, sector: string): Promise<string> {
@@ -410,7 +571,22 @@ export async function selectAuditFacility(page: Page, sector: string): Promise<s
     return facilityId!;
 }
 
-export const test = base.extend<{ loggedInAdmin: Page; guardedLoggedInAdmin: Page }>({
+export const test = base.extend<{
+    loggedInAdmin: Page;
+    guardedLoggedInAdmin: Page;
+    sessionCacheFinalizer: void;
+}>({
+    sessionCacheFinalizer: [async ({ page }, use) => {
+        try {
+            await use();
+        } finally {
+            const active = pageSessions.get(page);
+            if (active) {
+                await refreshCachedSessionSnapshot(page, active.user, active.session);
+                pageSessions.delete(page);
+            }
+        }
+    }, { auto: true }],
     loggedInAdmin: async ({ page }, use) => {
         await login(page, TEST_USERS.admin);
         await use(page);

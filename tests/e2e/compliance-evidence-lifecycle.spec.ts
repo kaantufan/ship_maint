@@ -50,6 +50,9 @@ test.describe('Compliance evidence lifecycle (guarded disposable fixture)', () =
       requireComplianceEvidenceFixture();
       await attestGuardedAuditRuntime(page);
       await login(page, TEST_USERS.admin);
+      // The first-run dashboard tour owns its backdrop. Bind this unrelated
+      // compliance setup to a durable non-dashboard route before switching.
+      await page.goto('/work-orders');
       const selectedFacilityId = await selectAuditFacility(page, 'MARITIME');
       expect(selectedFacilityId).toBe(fixture.facilityId);
     });

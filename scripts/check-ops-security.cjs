@@ -23,6 +23,7 @@ for (const entry of [
 }
 
 const deploy = read('scripts/deploy.sh');
+const localPitrRotate = read('scripts/pitr-local-rotate.sh');
 const landingCaddy = read('Caddyfile');
 const landingMonitor = read('scripts/monitor.sh');
 const productionCompose = read('docker-compose.prod.yml');
@@ -34,6 +35,13 @@ requireMatch(
     !productionCompose.includes('--maxmemory-policy allkeys-lru'),
   'Production Redis must use noeviction so BullMQ job keys cannot be silently evicted',
 );
+for (const service of ['backend', 'worker']) {
+  const block = productionCompose.slice(productionCompose.indexOf(`  ${service}:`)).split(/\n  \S/)[0];
+  requireMatch(
+    /deploy:\n\s+resources:\n\s+limits:\n\s+memory: 2G\b/.test(block),
+    `Production ${service} must keep an explicit 2G memory limit so a leak cannot starve ClamAV, Postgres or the host`,
+  );
+}
 requireMatch(
   (productionCompose.match(/CUTOVER_WRITE_MODE: \$\{CUTOVER_WRITE_MODE:-blocked\}/g) || []).length === 2,
   'Backend and worker must both receive the fail-closed cutover write mode',
@@ -44,6 +52,10 @@ requireMatch(
     deploy.includes('provision_app_database_roles') &&
     deploy.includes('verify_new_runtime_images'),
   'Deploy must expose only the guarded fresh-host bootstrap path',
+);
+requireMatch(
+  deploy.includes('docker compose -f "$COMPOSE_FILE" ps -aq "$service"'),
+  'Fail-forward image attestation must include exact created/stopped Compose replacements',
 );
 const releaseManifestCommit = deploy.lastIndexOf('write_release_image_manifest \\\n    "$NEW_SHA"');
 const releaseShaCommit = deploy.lastIndexOf('write_deployed_marker "$NEW_SHA"');
@@ -125,17 +137,146 @@ requireMatch(
     (landingCaddy.match(/^\s*route\s*\{/gm) || []).length === 1,
   'The fixed-host origin-gate route must be the only authored route and execute before content handlers',
 );
+const backendProxyBlocks = [...landingCaddy.matchAll(/^[ \t]*reverse_proxy[ \t]+backend:3001[ \t]*\{([\s\S]*?)^[ \t]*\}/gm)];
+const normalizedProxyImports = (source) => (source.match(/^[ \t]*import backend_proxy_headers[ \t]*$/gm) || []).length;
 requireMatch(
   landingCaddy.includes('(backend_proxy_headers)') &&
-    (landingCaddy.match(/import backend_proxy_headers/g) || []).length === 9,
+    backendProxyBlocks.length === 12 &&
+    normalizedProxyImports(landingCaddy) === 12 &&
+    backendProxyBlocks.every((block) => normalizedProxyImports(block[1]) === 1),
   'Every API, upload, and socket proxy must import the normalized client-IP contract',
 );
+for (const [scope, startMarker, endMarker] of [
+  ['app', 'app.{$APP_DOMAIN:localhost} {', '*.{$APP_DOMAIN:localhost} {'],
+  ['wildcard', '*.{$APP_DOMAIN:localhost} {', ':443 {'],
+  ['custom-domain', ':443 {', null],
+]) {
+  const start = landingCaddy.indexOf(startMarker);
+  const end = endMarker === null ? landingCaddy.length : landingCaddy.indexOf(endMarker, start + startMarker.length);
+  const handlers = start >= 0 && end > start
+    ? [...landingCaddy.slice(start, end).matchAll(/^([ \t]*)handle[ \t]+(\/(?:api|mobile-private|uploads|ws)\/\*)[ \t]*\{([\s\S]*?)^\1\}/gm)]
+    : [];
+  const scopeSource = start >= 0 && end > start ? landingCaddy.slice(start, end) : '';
+  const internalDenyImports = [...scopeSource.matchAll(/^[ \t]*import block_internal_api[ \t]*$/gm)];
+  const apiHandlerIndex = scopeSource.search(/^[ \t]*handle[ \t]+\/api\/\*[ \t]*\{/m);
+  requireMatch(
+    internalDenyImports.length === 1 && apiHandlerIndex > internalDenyImports[0].index,
+    `The ${scope} scope must import the /api/internal 404 block before its /api/* backend proxy`,
+  );
+  for (const route of ['/api/*', '/mobile-private/*', '/uploads/*', '/ws/*']) {
+    const matches = handlers.filter((handler) => handler[2] === route);
+    requireMatch(
+      matches.length === 1 &&
+        (matches[0][3].match(/^[ \t]*reverse_proxy[ \t]+backend:3001[ \t]*\{/gm) || []).length === 1,
+      `The ${scope} scope must retain exactly one ${route} backend proxy`,
+    );
+  }
+}
+const internalDenySnippet = landingCaddy.match(/^\(block_internal_api\) \{([\s\S]*?)^\}/m)?.[1] || '';
+requireMatch(
+  /^[ \t]*@internal_api path \/api\/internal \/api\/internal\/\*[ \t]*$/m.test(internalDenySnippet) &&
+    /^[ \t]*handle @internal_api \{\s*respond 404\s*\}/m.test(internalDenySnippet),
+  'Public Caddy sites must answer /api/internal and /api/internal/* with 404 (on-demand TLS ask reaches the backend directly)',
+);
+// Socket.IO only answers on its configured engine path. The proxy above, the
+// server and both clients must agree on /ws or real-time silently degrades.
+requireMatch(
+  /path:\s*'\/ws',/.test(read('backend/src/socket/socketServer.ts')) &&
+    /const SOCKET_PATH = '\/ws';/.test(read('frontend/src/hooks/useSocket.ts')) &&
+    /path:\s*'\/ws',/.test(read('mobile/src/delivery/realtime.ts')) &&
+    !/handle[ \t]+\/socket\.io\//.test(landingCaddy),
+  'Socket.IO server, web client, mobile client and Caddy proxy must share the /ws engine path',
+);
+const spaAssetSnippetStart = landingCaddy.indexOf('(spa_static_assets) {');
+const spaAssetSnippetEnd = spaAssetSnippetStart >= 0 ? landingCaddy.indexOf('\n}\n', spaAssetSnippetStart) : -1;
+const spaAssetSnippet = spaAssetSnippetStart >= 0 && spaAssetSnippetEnd > spaAssetSnippetStart
+  ? landingCaddy.slice(spaAssetSnippetStart, spaAssetSnippetEnd)
+  : '';
+const spaHandleBody = (matcher) => {
+  const match = spaAssetSnippet.match(new RegExp(`^([ \\t]*)handle @${matcher} \\{([\\s\\S]*?)^\\1\\}`, 'm'));
+  return match ? match[2] : null;
+};
+const spaMatcherLines = (matcher) => {
+  const match = spaAssetSnippet.match(new RegExp(`^[ \\t]*@${matcher} \\{([^}]*)\\}`, 'm'));
+  return match ? match[1].split('\n').map((line) => line.trim()).filter(Boolean).sort() : [];
+};
+const sameLines = (actual, expected) => JSON.stringify(actual) === JSON.stringify([...expected].sort());
+const spaAssetFile = spaHandleBody('spa_asset_file');
+const spaAssetMissing = spaHandleBody('spa_asset_missing');
+const spaSourceMaps = spaHandleBody('source_maps');
+const uncacheable404 = (body) => body !== null &&
+  body.includes('header Cache-Control "no-store"') &&
+  body.includes('header CDN-Cache-Control "no-store"') &&
+  /^[ \t]*respond 404[ \t]*$/m.test(body) &&
+  !/file_server|try_files|index\.html/.test(body);
+requireMatch(
+  /@source_maps path \*\.map\b/.test(spaAssetSnippet) && uncacheable404(spaSourceMaps),
+  'SPA source maps must always return an uncacheable 404, never the index.html fallback',
+);
+requireMatch(
+  sameLines(spaMatcherLines('spa_asset_file'), ['path /assets/*', 'not path *.map', 'file']) &&
+    spaAssetFile !== null &&
+    spaAssetFile.includes('header Cache-Control "public, max-age=31536000, immutable"') &&
+    spaAssetFile.includes('header CDN-Cache-Control "public, max-age=31536000, immutable"') &&
+    /^[ \t]*file_server[ \t]*$/m.test(spaAssetFile) &&
+    !/try_files|index\.html/.test(spaAssetFile),
+  'Existing SPA /assets/* files must be served directly with a one-year immutable cache',
+);
+requireMatch(
+  sameLines(spaMatcherLines('spa_asset_missing'), ['path /assets/*', 'not path *.map', 'not file']) &&
+    uncacheable404(spaAssetMissing),
+  'Missing SPA /assets/* files must return an uncacheable 404 instead of the SPA fallback',
+);
+const spaAssetImports = (source) => (source.match(/^[ \t]*import spa_static_assets[ \t]*$/gm) || []).length;
+requireMatch(
+  spaAssetImports(landingCaddy) === 3 && spaAssetImports(landingBlockForAssets()) === 0,
+  'Only the app, wildcard, and custom-domain SPA blocks may import the SPA static-asset contract',
+);
+for (const [scope, startMarker, endMarker] of [
+  ['app', 'app.{$APP_DOMAIN:localhost} {', '*.{$APP_DOMAIN:localhost} {'],
+  ['wildcard', '*.{$APP_DOMAIN:localhost} {', ':443 {'],
+  ['custom-domain', ':443 {', null],
+]) {
+  const start = landingCaddy.indexOf(startMarker);
+  const end = endMarker === null ? landingCaddy.length : landingCaddy.indexOf(endMarker, start + startMarker.length);
+  const block = start >= 0 && end > start ? landingCaddy.slice(start, end) : '';
+  const imports = block.match(/^[ \t]*import spa_static_assets[ \t]*$/gm) || [];
+  const importIndex = block.search(/^[ \t]*import spa_static_assets[ \t]*$/m);
+  const fallbackIndex = block.indexOf('try_files {path} /index.html');
+  requireMatch(
+    imports.length === 1 && importIndex >= 0 && fallbackIndex > importIndex,
+    `The ${scope} scope must import the SPA static-asset contract once, ahead of its index.html fallback`,
+  );
+}
+{
+  const landing = landingBlockForAssets();
+  const landingMatcher = (name) => {
+    const match = landing.match(new RegExp(`@${name} \\{([^}]*)\\}`));
+    return match ? match[1].split('\n').map((line) => line.trim()).filter(Boolean).sort() : [];
+  };
+  const landingMissing = landing.match(/handle @landing_assets_missing \{([^}]*)\}/)?.[1] || '';
+  requireMatch(
+    sameLines(landingMatcher('landing_assets'), ['path /assets/*', 'file']) &&
+      sameLines(landingMatcher('landing_assets_missing'), ['path /assets/*', 'not file']) &&
+      uncacheable404(landingMissing),
+    'Missing landing /assets/* files must return an uncacheable 404, never the immutable asset header',
+  );
+}
+function landingBlockForAssets() {
+  const start = landingCaddy.indexOf('{$APP_DOMAIN:localhost} {');
+  const end = landingCaddy.indexOf('\n# ═══════════════════════════════════════════════════════════════════\n# 1b)', start);
+  return start >= 0 && end > start ? landingCaddy.slice(start, end) : '';
+}
 for (const header of ['CF-Connecting-IP', 'X-Real-IP', 'X-Forwarded-For']) {
   requireMatch(
     landingCaddy.includes(`header_up ${header} {client_ip}`),
     `Backend proxy contract must overwrite ${header} with the trusted client IP`,
   );
 }
+requireMatch(
+  landingCaddy.includes('header_up X-Forwarded-Host {host}'),
+  'Backend proxy contract must overwrite X-Forwarded-Host with the routed Host',
+);
 requireMatch(
   !landingCaddy.includes('{http.request.header.CF-Connecting-IP}'),
   'Raw client-supplied CF-Connecting-IP must never reach a backend proxy',
@@ -148,12 +289,22 @@ const customDomainBlock = landingCaddy.slice(customDomainStart);
 requireMatch(
   originGateStart >= 0 &&
     /route\s*\{[\s\S]*?@direct_origin not remote_ip[\s\S]*?abort @direct_origin[\s\S]*?\}/.test(originGate) &&
-    (landingCaddy.match(/import cloudflare_origin_only/g) || []).length === 4,
-  'Apex, www, app, and wildcard Neryth hosts must route direct-origin aborts before content handlers',
+    (landingCaddy.match(/import cloudflare_origin_only/g) || []).length === 5,
+  'Apex, www, app, wildcard, and on-demand catch-all hosts must route direct-origin aborts before content handlers',
 );
 requireMatch(
-  !customDomainBlock.includes('import cloudflare_origin_only'),
-  'The on-demand custom-domain listener must remain reachable without Cloudflare',
+  /^:443 \{\s*(?:#[^\n]*\n\s*)*import cloudflare_origin_only\b/m.test(customDomainBlock) &&
+    /# shortcut: custom domains are off[^\n]*must be replaced by/.test(customDomainBlock),
+  'The on-demand catch-all must refuse non-Cloudflare peers while custom domains are off, and say what replaces the gate when they are enabled',
+);
+requireMatch(
+  /servers\s*\{[\s\S]*?timeouts\s*\{\s*read_header 10s\s*\}[\s\S]*?\}/.test(landingCaddy) &&
+    !/\b(?:read_body|write|idle)\s+\d/.test(landingCaddy.slice(0, landingCaddy.indexOf('(bot_scan_deny)'))),
+  'Caddy must bound only the header read (10s); read_body, write and idle timeouts would cut uploads, sockets, SSE and the APK download',
+);
+requireMatch(
+  [...landingCaddy.matchAll(/^[ \t]*handle[ \t]+\/api\/\*[ \t]*\{[^{}]*?request_body \{\s*max_size 64MB\s*\}\s*reverse_proxy backend:3001/gm)].length === 3,
+  'Every API proxy (app, wildcard, on-demand) must cap the request body at 64MB, above the 5 x 10 MiB maintenance photo upload',
 );
 const landingBlockStart = landingCaddy.indexOf('{$APP_DOMAIN:localhost} {');
 const landingBlockEnd = landingCaddy.indexOf('\n# ═══════════════════════════════════════════════════════════════════\n# 1b)', landingBlockStart);
@@ -261,7 +412,7 @@ requireMatch(
     deploy.includes('MIGRATION_STARTED=true'),
   'Deploy must persist an owner-only recovery manifest and expose explicit forward recovery',
 );
-const maintenanceStart = deploy.indexOf('if [ "$EMAIL_MIGRATION_ONE_STATE" = pending ] || [ "$EMAIL_MIGRATION_TWO_STATE" = pending ]');
+const maintenanceStart = deploy.indexOf('if [ "$EMAIL_MIGRATION_ONE_STATE" = pending ] || [ "$EMAIL_MIGRATION_TWO_STATE" = pending ] ||');
 const maintenanceBlock = deploy.slice(maintenanceStart, deploy.indexOf('\nelse\n    # Both exact migrations', maintenanceStart));
 const replacementAttemptIndex = maintenanceBlock.indexOf('APP_REPLACEMENT_ATTEMPTED=true');
 const exactStopIndex = maintenanceBlock.indexOf('docker stop "$OLD_BACKEND_CONTAINER_ID" "$OLD_WORKER_CONTAINER_ID"');
@@ -272,6 +423,12 @@ const prismaIndex = maintenanceBlock.indexOf('backend npx prisma migrate deploy'
 requireMatch(
   maintenanceStart >= 0 && replacementAttemptIndex >= 0 && replacementAttemptIndex < exactStopIndex,
   'Maintenance deploy must mark replacement attempted before stopping exact old writers',
+);
+requireMatch(
+  deploy.includes('MANUAL_APPROVAL_MIGRATION="20260824160000_manual_evaluation_approval"') &&
+    deploy.includes('classify_manual_approval_migration') &&
+    maintenanceBlock.includes('[ "$MANUAL_APPROVAL_MIGRATION_STATE" = pending ]'),
+  'Manual-approval migration must use the same fail-closed writer-quiescence boundary',
 );
 requireMatch(
   sessionGateIndexes.length === 2 && manifestIndex < sessionGateIndexes[1] && sessionGateIndexes[1] < boundaryIndex && boundaryIndex < prismaIndex,
@@ -346,9 +503,18 @@ for (const landingPath of [
 }
 
 const backup = read('scripts/backup.sh');
-const lockIndex = backup.indexOf('flock -n 8');
+const ownerMacRecoveryContract = read('scripts/lib/owner-mac-recovery-contract.cjs');
+const lockIndex = backup.indexOf('run-with-backup-lock backup');
+const inheritedLockIndex = backup.indexOf('verify-inherited-backup-lock');
 const trapIndex = backup.indexOf('trap cleanup_partial_backups EXIT');
-requireMatch(lockIndex >= 0 && trapIndex > lockIndex, 'Backup cleanup trap must be installed only after acquiring the lock');
+requireMatch(
+  lockIndex >= 0 && inheritedLockIndex > lockIndex && trapIndex > inheritedLockIndex &&
+    !/exec\s+[0-9]+[<>]+[^\n]*backup\.lock/.test(backup) &&
+    ownerMacRecoveryContract.includes(
+      "BACKUP_LOCK_PATH = '/etc/neryth/owner-mac-recovery-backup.lock'",
+    ) && ownerMacRecoveryContract.includes('O_RDONLY | fs.constants.O_NOFOLLOW'),
+  'Backup cleanup trap must follow the fixed inode-bound shared backup lock authority',
+);
 requireMatch(backup.includes('source "${SCRIPT_DIR}/lib/backup-retention.sh"'), 'Backup workflow must source the bounded retention library');
 requireMatch(backup.includes('source "${SCRIPT_DIR}/lib/b2-lifecycle.sh"'), 'Backup workflow must source immutable B2 policy verification');
 requireMatch(backup.includes('source "${SCRIPT_DIR}/lib/backup-manifest.sh"'), 'Backup workflow must source signed provenance support');
@@ -596,12 +762,23 @@ requireMatch(
   (compose.match(/image:\s*pgvector\/pgvector:0\.8\.1-pg16@sha256:33198da2828a14c30348d2ccb4750833d5ed9a44c88d840a0e523d7417120337/g) || []).length === 2 &&
     compose.includes('archive_mode=on') &&
     compose.includes('archive_command=test ! -f /var/lib/postgresql/wal-archive/%f && cp %p /var/lib/postgresql/wal-archive/%f') &&
-    compose.includes('archive_timeout=300s') &&
+    compose.includes('archive_timeout=3600s') &&
     compose.includes('install -d -m 0700 -o postgres -g postgres /var/lib/postgresql/wal-archive') &&
     (compose.match(/postgres_wal_archive:\/var\/lib\/postgresql\/wal-archive/g) || []).length === 2 &&
     deploy.includes('validate_postgres_wal_archive_compose_contract') &&
     deploy.includes('validate_postgres_wal_archive_runtime'),
   'Production must pin PG16 plus pgvector by immutable digest and fail closed on an owner-only shared WAL archive spool contract',
+);
+requireMatch(
+  localPitrRotate.includes('--wal-method=fetch') &&
+    localPitrRotate.includes('--manifest-checksums=SHA256') &&
+    localPitrRotate.includes('pg_verifybackup') &&
+    localPitrRotate.includes("pg_walfile_name(('${end_lsn}'::pg_lsn - 1))") &&
+    localPitrRotate.includes('PITR_LOCAL_MAX_SETS:-2') &&
+    localPitrRotate.includes('PITR_LOCAL_WAL_LIMIT_BYTES:-10737418240') &&
+    localPitrRotate.indexOf('publish_no_replace "$manifest_temp" "$manifest_final"') <
+      localPitrRotate.indexOf('prune_paths=()'),
+  'Local PITR rotation must verify and commit a standalone base before bounded exact-name WAL pruning',
 );
 const directUrls = [...compose.matchAll(/^\s+DIRECT_URL:\s*(.+)$/gm)].map((match) => match[1]);
 requireMatch(directUrls.length === 2, 'Backend and worker must each declare a runtime DIRECT_URL');
@@ -684,11 +861,23 @@ const seed = read('backend/prisma/seed.ts');
 const ownerSeed = seed.slice(seed.indexOf('// GOD USER'), seed.indexOf('Demo Users:'));
 requireMatch(ownerSeed.includes('SEED_PLATFORM_OWNER_PASSWORD'), 'Platform-owner seed password must come from an explicit environment variable');
 requireMatch(!/bcrypt\.hash\(\s*['"]/.test(ownerSeed), 'Platform-owner seed must not contain a hardcoded password');
+// The seed creates accounts with well-known literal passwords: it must refuse
+// to run in production before it touches the database.
+const seedPreamble = seed.slice(0, seed.indexOf('async function main'));
+requireMatch(
+  /process\.env\.NODE_ENV\s*===\s*['"]production['"]/.test(seedPreamble) &&
+    /process\.exit\(\s*1\s*\)/.test(seedPreamble) &&
+    !/new PrismaClient\(\)/.test(seedPreamble.split(/process\.exit\(\s*1\s*\)/)[0]),
+  'Development seed must refuse to run when NODE_ENV=production, before any database client is created',
+);
 
 const monitor = read('scripts/monitor.sh');
 requireMatch(/"status".*"ok"/.test(monitor), 'Health monitor must validate the API JSON body, not only HTTP 200');
 requireMatch(monitor.includes('SERVICE_WORKER_PATH="${SERVICE_WORKER_PATH:-/sw-network-only-v4.js}"'), 'Health monitor must probe the configured current service worker');
-requireMatch(monitor.includes('check_service_worker || errors='), 'Service-worker cache policy must be a health gate');
+requireMatch(
+  monitor.includes('check_service_worker || monitor_record_availability_failure'),
+  'Service-worker cache policy must be an availability health gate',
+);
 requireMatch(monitor.includes('HIT|STALE|UPDATING'), 'Health monitor must reject Cloudflare states that prove a service worker was served from cache');
 requireMatch(deploy.includes('wait_for_health "Rollback" 12 false'), 'Rollback health must not require an artifact that the previous release does not contain');
 requireMatch(monitor.includes('LANDING_URL="${LANDING_URL:-https://${APP_DOMAIN}}"'), 'Health monitor must probe the apex landing host');
@@ -700,6 +889,11 @@ requireMatch(
   'Health monitor must reject Cloudflare HTML runtime injection and require no-transform',
 );
 requireMatch(monitor.includes('/__neryth_monitor_unknown__/'), 'Health monitor must validate a real unknown-path 404');
+requireMatch(
+  monitor.includes('/tr/iade-politikasi/') && monitor.includes('/en/refunds/') &&
+    monitor.includes('legal_status" != "200"') && !monitor.includes('Landing HOLD/unknown path'),
+  'Health monitor must require every published legal route instead of the retired legal HOLD state',
+);
 requireMatch(monitor.includes('max-age=31536000') && monitor.includes('immutable'), 'Health monitor must validate immutable landing asset caching');
 requireMatch(monitor.includes('image/') && monitor.includes('font/'), 'Health monitor must accept immutable landing image and font assets');
 requireMatch(deploy.includes('wait_for_health "Rollback" 12 false false'), 'Rollback health must disable both landing and service-worker checks');
@@ -715,6 +909,66 @@ requireMatch(landingMetaMatcher.includes('/.well-known/security.txt'), 'Landing 
 const workerHandlerBlocks = [...caddy.matchAll(/@sw path \/sw\.js \/sw-network-only-v\*\.js \/workbox-\*\.js \/registerSW\.js[\s\S]*?handle @sw \{([\s\S]*?)\n\s*\}/g)].map((match) => match[1]);
 requireMatch(workerHandlerBlocks.length === 3, 'Every app, wildcard, and custom-domain block must match versioned service workers');
 requireMatch(workerHandlerBlocks.every((block) => block.includes('header Cache-Control "no-store, no-cache, must-revalidate, max-age=0"') && block.includes('header CDN-Cache-Control "no-store"')), 'Every service-worker handler must disable browser and CDN storage');
+
+// Pilot Android download (owner-approved 2026-11-14): a single APK-only route fed by a read-only
+// bind mount, served as an attachment, with no listing and no cacheable error.
+{
+  const landing = landingBlockForAssets();
+  const blockBody = (source, header) => source.match(new RegExp(`^([ \\t]*)${header} \\{([\\s\\S]*?)^\\1\\}`, 'm'))?.[2] ?? null;
+  const apkMatcher = (landing.match(/^[ \t]*@android_apk \{([^}]*)\}/m)?.[1] ?? '').split('\n').map((line) => line.trim()).filter(Boolean);
+  const apkHandle = blockBody(landing, 'handle @android_apk');
+  const presentHandle = apkHandle === null ? null : blockBody(apkHandle, 'handle @android_apk_present');
+  const missingHandle = apkHandle === null ? null : blockBody(apkHandle, 'handle');
+  const otherHandle = blockBody(landing, 'handle @downloads_other');
+  requireMatch(
+    sameLines(apkMatcher, ['method GET HEAD', 'path /downloads/android/*.apk']) &&
+      (landing.match(/^[ \t]*@android_apk \{/gm) || []).length === 1,
+    'The download route must match only GET/HEAD of /downloads/android/*.apk',
+  );
+  requireMatch(
+    apkHandle !== null && /^[ \t]*uri strip_prefix \/downloads[ \t]*$/m.test(apkHandle) &&
+      /^[ \t]*root \* \/srv\/downloads[ \t]*$/m.test(apkHandle) &&
+      /^[ \t]*@android_apk_present file[ \t]*$/m.test(apkHandle) &&
+      !/Content-Security-Policy/i.test(apkHandle),
+    'The download route must serve from the dedicated /srv/downloads root, only for files that exist, without touching the CSP',
+  );
+  requireMatch(
+    presentHandle !== null &&
+      presentHandle.includes('header Content-Type "application/vnd.android.package-archive"') &&
+      presentHandle.includes('header Content-Disposition "attachment"') &&
+      presentHandle.includes('header X-Content-Type-Options "nosniff"') &&
+      presentHandle.includes('header Cache-Control "public, max-age=86400"') &&
+      /^[ \t]*file_server[ \t]*$/m.test(presentHandle) &&
+      !/browse|try_files|index\.html/.test(presentHandle),
+    'The APK must be an attachment with its Android MIME type, nosniff and a one-day cache, and never a directory listing',
+  );
+  requireMatch(
+    uncacheable404(missingHandle) && uncacheable404(otherHandle) &&
+      /^[ \t]*@downloads_other path \/downloads \/downloads\/\*[ \t]*$/m.test(landing),
+    'A missing APK and every other /downloads path must be an uncacheable 404',
+  );
+  requireMatch(
+    !/\bbrowse\b/.test(landing) &&
+      landing.indexOf('handle @android_apk {') > landing.indexOf('handle @landing_assets_missing {') &&
+      landing.indexOf('handle @downloads_other {') > landing.indexOf('handle @android_apk {') &&
+      landing.indexOf('handle @downloads_other {') < landing.indexOf('handle @landing_html {'),
+    'The download handlers must follow the landing asset handlers, precede the HTML handler, and never enable browse',
+  );
+  const frontendBlock = productionCompose.slice(productionCompose.indexOf('  frontend:')).split(/\n\S/)[0];
+  requireMatch(
+    (frontendBlock.match(/^\s+- \.\/downloads:\/srv\/downloads:ro\s*$/gm) || []).length === 1 &&
+      (productionCompose.match(/\/srv\/downloads/g) || []).length === 1,
+    'The frontend service must mount ./downloads read-only at /srv/downloads, and nothing else may mount it',
+  );
+  const gitignoreLines = read('.gitignore').split(/\r?\n/);
+  requireMatch(
+    gitignoreLines.includes('/downloads/*') && gitignoreLines.includes('!/downloads/.gitkeep') &&
+      typeof read('downloads/.gitkeep') === 'string' &&
+      read('.dockerignore').split(/\r?\n/).includes('downloads') &&
+      !/downloads/.test(read('Dockerfile.frontend')),
+    'downloads/ must exist in the checkout, ignore everything but .gitkeep, and stay out of the Docker context and image',
+  );
+}
 
 if (failures.length) {
   console.error('Operational security contract failed:');

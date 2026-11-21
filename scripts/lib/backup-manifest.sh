@@ -169,8 +169,9 @@ _backup_manifest_write_canonical() {
     local database_ciphertext="$2"
     local uploads_ciphertext="$3"
     local output_path="$4"
+    local release_sha="${5:-}"
     local kind timestamp database_hash uploads_hash database_bytes uploads_bytes
-    local temporary_output output_directory
+    local temporary_output output_directory manifest_json
     if [ -z "$output_path" ] || [ -e "$output_path" ] || [ -L "$output_path" ]; then
         echo "Refusing to overwrite an existing backup manifest." >&2
         return 1
@@ -200,9 +201,19 @@ _backup_manifest_write_canonical() {
     temporary_output=$(mktemp "${output_path}.tmp.XXXXXX") || return
     chmod 600 "$temporary_output"
 
-    if ! printf '%s\n' \
-        "{\"version\":1,\"set_id\":\"${set_id}\",\"kind\":\"${kind}\",\"timestamp\":\"${timestamp}\",\"artifacts\":{\"database\":{\"path\":\"db/db_${set_id}.dump.gpg\",\"sha256\":\"${database_hash}\",\"bytes\":${database_bytes}},\"uploads\":{\"path\":\"uploads/uploads_${set_id}.tar.gz.gpg\",\"sha256\":\"${uploads_hash}\",\"bytes\":${uploads_bytes}}}}" \
-        > "$temporary_output"; then
+    if [ -n "$release_sha" ]; then
+        [[ "$release_sha" =~ ^[0-9a-f]{40}$ ]] || {
+            rm -f -- "$temporary_output"
+            echo "Logical backup manifest release SHA is invalid." >&2
+            return 1
+        }
+        manifest_json="{\"artifacts\":{\"database\":{\"bytes\":${database_bytes},\"path\":\"db/db_${set_id}.dump.gpg\",\"sha256\":\"${database_hash}\"},\"uploads\":{\"bytes\":${uploads_bytes},\"path\":\"uploads/uploads_${set_id}.tar.gz.gpg\",\"sha256\":\"${uploads_hash}\"}},\"kind\":\"${kind}\",\"release_sha\":\"${release_sha}\",\"set_id\":\"${set_id}\",\"timestamp\":\"${timestamp}\",\"version\":2}"
+    else
+        # Four-argument compatibility remains read/verify-only for pre-v2 sets.
+        # New production writers always supply the release SHA and emit v2.
+        manifest_json="{\"version\":1,\"set_id\":\"${set_id}\",\"kind\":\"${kind}\",\"timestamp\":\"${timestamp}\",\"artifacts\":{\"database\":{\"path\":\"db/db_${set_id}.dump.gpg\",\"sha256\":\"${database_hash}\",\"bytes\":${database_bytes}},\"uploads\":{\"path\":\"uploads/uploads_${set_id}.tar.gz.gpg\",\"sha256\":\"${uploads_hash}\",\"bytes\":${uploads_bytes}}}}"
+    fi
+    if ! printf '%s\n' "$manifest_json" > "$temporary_output"; then
         rm -f -- "$temporary_output"
         return 1
     fi
@@ -221,14 +232,14 @@ create_backup_manifest() {
     local uploads_ciphertext="${3:-}"
     local output_path="${4:-}"
 
-    if [ "$#" -ne 4 ] || ! backup_manifest_validate_set_id "$set_id"; then
-        echo "create_backup_manifest requires a safe SET_ID and three file paths." >&2
+    if { [ "$#" -ne 4 ] && [ "$#" -ne 5 ]; } || ! backup_manifest_validate_set_id "$set_id"; then
+        echo "create_backup_manifest requires a safe SET_ID, three file paths, and optional release SHA." >&2
         return 2
     fi
     _backup_manifest_require_ciphertext "$database_ciphertext" || return
     _backup_manifest_require_ciphertext "$uploads_ciphertext" || return
     _backup_manifest_write_canonical \
-        "$set_id" "$database_ciphertext" "$uploads_ciphertext" "$output_path"
+        "$set_id" "$database_ciphertext" "$uploads_ciphertext" "$output_path" "${5:-}"
 }
 
 _backup_manifest_has_exact_secret_key() {
@@ -305,7 +316,7 @@ verify_backup_manifest() {
     local set_id="${4:-}"
     local database_ciphertext="${5:-}"
     local uploads_ciphertext="${6:-}"
-    local normalized_fingerprint status_file expected_manifest valid_signature_count
+    local normalized_fingerprint status_file status_directory expected_manifest valid_signature_count manifest_version manifest_release_sha
 
     if [ "$#" -ne 6 ] || ! backup_manifest_validate_set_id "$set_id"; then
         echo "verify_backup_manifest requires signed provenance and an exact safe backup set." >&2
@@ -324,7 +335,15 @@ verify_backup_manifest() {
         return 1
     }
 
-    status_file=$(mktemp "${TMPDIR:-/tmp}/neryth-manifest-status.XXXXXX") || return
+    status_directory=$(cd -P -- "${TMPDIR:-/tmp}" 2>/dev/null && pwd -P) || {
+        echo "Backup manifest temporary directory is unavailable." >&2
+        return 1
+    }
+    if [ -L "$status_directory" ] || [ ! -d "$status_directory" ]; then
+        echo "Backup manifest temporary directory must resolve to a real directory." >&2
+        return 1
+    fi
+    status_file=$(mktemp "${status_directory}/neryth-manifest-status.XXXXXX") || return
     expected_manifest="${status_file}.expected.json"
     if ! gpg --batch --status-fd 1 --verify "$signature_path" "$manifest_path" \
         > "$status_file" 2>/dev/null; then
@@ -348,8 +367,21 @@ verify_backup_manifest() {
         return 1
     fi
 
+    manifest_version=$(jq -er '.version | select(. == 1 or . == 2)' "$manifest_path") || {
+        rm -f -- "$status_file" "$expected_manifest"
+        echo "Backup manifest logical version is invalid." >&2
+        return 1
+    }
+    manifest_release_sha=""
+    if [ "$manifest_version" = 2 ]; then
+        manifest_release_sha=$(jq -er '.release_sha | select(type == "string")' "$manifest_path") || {
+            rm -f -- "$status_file" "$expected_manifest"
+            echo "Backup manifest release SHA is missing." >&2
+            return 1
+        }
+    fi
     if ! _backup_manifest_write_canonical \
-        "$set_id" "$database_ciphertext" "$uploads_ciphertext" "$expected_manifest"; then
+        "$set_id" "$database_ciphertext" "$uploads_ciphertext" "$expected_manifest" "$manifest_release_sha"; then
         rm -f -- "$status_file" "$expected_manifest"
         return 1
     fi
@@ -361,4 +393,28 @@ verify_backup_manifest() {
 
     rm -f -- "$status_file" "$expected_manifest"
     echo "✅ Signed backup manifest verified."
+}
+
+# Re-verify the immutable owner-Mac Ed25519 acknowledgement before any
+# readiness, deployment, cutover, or upgrade consumer trusts a committed v2
+# marker. Selection is intentionally limited to the two fixed state markers;
+# no caller-supplied identity, namespace, hash, set, provider, or trust root is
+# accepted by the verifier.
+verify_owner_mac_recovery_evidence() {
+    local marker_kind="${1:-}" node_bin=/usr/bin/node command
+    [ "$#" -eq 1 ] || return 2
+    case "$marker_kind" in
+        latest) command=verify-latest-committed ;;
+        durable) command=verify-durable-committed ;;
+        *) echo "Owner-Mac recovery evidence selection is invalid." >&2; return 2 ;;
+    esac
+    [ -f "$node_bin" ] && [ ! -L "$node_bin" ] && [ -x "$node_bin" ] || {
+        echo "A trusted absolute Node.js runtime is required for owner-Mac recovery verification." >&2
+        return 1
+    }
+    /usr/bin/env -i \
+        HOME="${HOME}" \
+        NERYTH_STATE_DIR="${NERYTH_STATE_DIR:-${HOME}/.local/state/neryth}" \
+        PATH=/usr/bin:/bin \
+        "$node_bin" "${SCRIPT_DIR}/lib/owner-mac-recovery-contract.cjs" "$command"
 }

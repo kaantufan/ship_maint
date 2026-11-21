@@ -1,6 +1,8 @@
 import * as React from 'react';
+import { useTranslation } from 'react-i18next';
 import { cn } from '../../lib/utils';
 import { CaretDown as ChevronDown, X, MagnifyingGlass as Search } from '@phosphor-icons/react';
+import { foldForSearch } from '../../lib/format';
 
 /**
  * Neryth 4.0 Combobox Component
@@ -38,6 +40,7 @@ export function Combobox({
     className,
     label,
 }: ComboboxProps) {
+    const { t } = useTranslation();
     const [isOpen, setIsOpen] = React.useState(false);
     const [search, setSearch] = React.useState('');
     const containerRef = React.useRef<HTMLDivElement>(null);
@@ -53,7 +56,7 @@ export function Combobox({
 
     const filteredOptions = options.filter(
         (opt) =>
-            opt.label.toLowerCase().includes(search.toLowerCase()) &&
+            foldForSearch(opt.label).includes(foldForSearch(search)) &&
             !selectedValues.includes(opt.value)
     );
 
@@ -143,11 +146,13 @@ export function Combobox({
                             {opt.label}
                             {multiple && (
                                 <button
+                                    type="button"
                                     onClick={(e) => {
                                         e.stopPropagation();
                                         handleRemove(opt.value);
                                     }}
-                                    className="hover:text-[rgb(var(--n-crit))] transition-colors"
+                                    aria-label={`${t('common.remove')}: ${opt.label}`}
+                                    className="p-2 -m-2 hover:text-[rgb(var(--n-crit))] transition-colors"
                                 >
                                     <X size={14} />
                                 </button>
@@ -160,11 +165,13 @@ export function Combobox({
 
                 {clearable && selectedOptions.length > 0 && (
                     <button
+                        type="button"
                         onClick={(e) => {
                             e.stopPropagation();
                             handleClear();
                         }}
-                        className="p-1 text-[rgb(var(--n-muted))] hover:text-[rgb(var(--n-crit))] transition-colors"
+                        aria-label={t('common.clear')}
+                        className="p-3 -m-2 text-[rgb(var(--n-muted))] hover:text-[rgb(var(--n-crit))] transition-colors"
                     >
                         <X size={16} />
                     </button>
@@ -268,6 +275,7 @@ export function TagInput({
     className,
     ...props
 }: TagInputProps) {
+    const { t } = useTranslation();
     const [inputValue, setInputValue] = React.useState('');
     const [showSuggestions, setShowSuggestions] = React.useState(false);
     const inputRef = React.useRef<HTMLInputElement>(null);
@@ -296,7 +304,7 @@ export function TagInput({
     };
 
     const filteredSuggestions = suggestions.filter(
-        (s) => s.toLowerCase().includes(inputValue.toLowerCase()) && !value.includes(s)
+        (s) => foldForSearch(s).includes(foldForSearch(inputValue)) && !value.includes(s)
     );
 
     return (
@@ -328,8 +336,10 @@ export function TagInput({
                     >
                         {tag}
                         <button
+                            type="button"
                             onClick={() => removeTag(tag)}
-                            className="hover:text-[rgb(var(--n-crit))] transition-colors"
+                            aria-label={`${t('common.remove')}: ${tag}`}
+                            className="p-2 -m-2 hover:text-[rgb(var(--n-crit))] transition-colors"
                         >
                             <X size={14} />
                         </button>

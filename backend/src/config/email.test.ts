@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({
     createTransport: vi.fn(),
     transportSendMail: vi.fn(),
     logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
+    checkEmailDeliverability: vi.fn(),
 }));
 
 vi.mock('nodemailer', () => ({
@@ -11,6 +12,9 @@ vi.mock('nodemailer', () => ({
 }));
 
 vi.mock('./logger', () => ({ default: mocks.logger }));
+vi.mock('../utils/emailDeliverability', () => ({
+    checkEmailDeliverability: mocks.checkEmailDeliverability,
+}));
 
 describe('email transport submission contract', () => {
     const originalEnv = process.env;
@@ -19,6 +23,7 @@ describe('email transport submission contract', () => {
         vi.resetModules();
         vi.clearAllMocks();
         mocks.transportSendMail.mockReset();
+        mocks.checkEmailDeliverability.mockReset().mockResolvedValue({ ok: true });
         process.env = {
             ...originalEnv,
             SMTP_HOST: 'smtp.example.test',
@@ -68,6 +73,7 @@ describe('email transport submission contract', () => {
             replyTo: { name: '', address: 'support@example.test' },
             envelope: { from: 'bounces@example.test', to: ['recipient@example.test'] },
         }));
+        expect(mocks.transportSendMail.mock.calls[0]?.[0]).not.toHaveProperty('headers.X-SMTPAPI');
         expect(JSON.stringify(result)).not.toContain('recipient@example.test');
         expect(JSON.stringify(mocks.logger.info.mock.calls)).not.toContain('recipient@example.test');
         expect(JSON.stringify(mocks.logger.info.mock.calls)).not.toContain('provider-id@example.test');
@@ -115,9 +121,84 @@ describe('email transport submission contract', () => {
             from: { name: 'Neryth Invitations', address: 'invites@invitation.example' },
             envelope: { from: 'invites@invitation.example', to: ['recipient@example.test'] },
             messageId: `<${token}@invitation.example>`,
+            headers: {
+                'X-SMTPAPI': JSON.stringify({
+                    filters: {
+                        clicktrack: { settings: { enable: 0, enable_text: false } },
+                    },
+                }),
+            },
         }));
         expect(JSON.stringify(mocks.transportSendMail.mock.calls)).not.toContain('sender@example.test');
         expect(JSON.stringify(mocks.transportSendMail.mock.calls)).not.toContain('bounces@example.test');
+    });
+
+    describe('deliverability gate', () => {
+        it('rejects a single undeliverable recipient with a non-retryable EMAIL_RECIPIENT_INVALID and never submits', async () => {
+            mocks.checkEmailDeliverability.mockResolvedValue({ ok: false, reason: 'MAILBOX_NOT_FOUND' });
+            const { EmailSubmissionError, sendMail } = await import('./email');
+
+            const error = await sendMail({ to: 'gone@example.test', subject: 'Subject', html: 'Body' })
+                .catch((caught) => caught);
+
+            expect(error).toBeInstanceOf(EmailSubmissionError);
+            expect(error).toMatchObject({
+                code: 'EMAIL_RECIPIENT_INVALID',
+                state: 'rejected',
+                retryable: false,
+                attemptCount: 0,
+                acceptedRecipientCount: 0,
+                rejectedRecipientCount: 1,
+            });
+            expect(mocks.transportSendMail).not.toHaveBeenCalled();
+        });
+
+        it('drops only the rejected recipient and still sends to the good ones', async () => {
+            mocks.checkEmailDeliverability.mockImplementation(async (address: string) => (
+                address.startsWith('gone') ? { ok: false, reason: 'DOMAIN_NOT_FOUND' } : { ok: true }
+            ));
+            mocks.transportSendMail.mockResolvedValue({ accepted: ['good@example.test'], rejected: [], messageId: 'provider-id' });
+            const { sendMail } = await import('./email');
+
+            const result = await sendMail({ to: ['gone@example.test', 'good@example.test'], subject: 'S', html: 'B' });
+
+            expect(mocks.transportSendMail).toHaveBeenCalledWith(expect.objectContaining({
+                to: ['good@example.test'],
+                envelope: { from: 'bounces@example.test', to: ['good@example.test'] },
+            }));
+            expect(result).toMatchObject({
+                state: 'partially_accepted',
+                acceptedRecipientCount: 1,
+                rejectedRecipientCount: 1,
+            });
+        });
+
+        it('gates the SendGrid invitation profile too', async () => {
+            process.env.SENDGRID_INVITATION_SMTP_ENABLED = 'true';
+            process.env.SENDGRID_INVITATION_SMTP_API_KEY = 'SG.test-only';
+            process.env.SENDGRID_INVITATION_FROM_EMAIL = 'invites@invitation.example';
+            mocks.checkEmailDeliverability.mockResolvedValue({ ok: false, reason: 'DOMAIN_NO_MAIL' });
+            const { sendMail } = await import('./email');
+
+            await expect(sendMail(
+                { to: 'recipient@example.test', subject: 'Invite', html: 'Body' },
+                { transportProfile: 'sendgrid_invitation' },
+            )).rejects.toMatchObject({ code: 'EMAIL_RECIPIENT_INVALID', retryable: false });
+            expect(mocks.transportSendMail).not.toHaveBeenCalled();
+        });
+
+        it('skips the network checks on the JSON transport (no SMTP_HOST), which delivers nothing', async () => {
+            delete process.env.SMTP_HOST;
+            delete process.env.EMAIL_FROM;
+            mocks.checkEmailDeliverability.mockResolvedValue({ ok: false, reason: 'DOMAIN_NOT_FOUND' });
+            mocks.transportSendMail.mockResolvedValue({ message: '{}' });
+            const { sendMail } = await import('./email');
+
+            await expect(sendMail({ to: 'anyone@example.test', subject: 'S', html: 'B' })).resolves.toMatchObject({
+                state: 'accepted',
+            });
+            expect(mocks.checkEmailDeliverability).not.toHaveBeenCalled();
+        });
     });
 
     it('selects the global SMTP profile only when the zero-cost invitation mode is explicit', async () => {

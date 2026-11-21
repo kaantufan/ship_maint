@@ -1,7 +1,14 @@
 import fs from 'fs';
 import path from 'path';
 import { describe, expect, it, vi } from 'vitest';
-import { createMobileBatchRecoveryWhere, createMobileSyncRecoveryRuntime, createRotatingCompanyDiscovery } from './mobileSyncWorker';
+import {
+    createMobileAttachmentCleanupDependency,
+    createMobileBatchPolicyPreflightWhere,
+    createMobileBatchRecoveryWhere,
+    createMobileCompanyDiscoveryWhere,
+    createMobileSyncRecoveryRuntime,
+    createRotatingCompanyDiscovery,
+} from './mobileSyncWorker';
 
 describe('mobile sync PostgreSQL recovery runtime', () => {
     it('starts immediately, is singleflight, unrefs its timer, and drains before stop', async () => {
@@ -80,6 +87,22 @@ describe('mobile sync PostgreSQL recovery runtime', () => {
         expect(cleanupAttachments).toHaveBeenNthCalledWith(2, 'company-2', 500);
     });
 
+    it('does not schedule multipart cleanup when the commissioned provider is unavailable', async () => {
+        const cleanupExpired = vi.fn().mockResolvedValue(undefined);
+        const unavailable = createMobileAttachmentCleanupDependency({
+            isProviderAvailable: () => false,
+            cleanupExpired,
+        });
+        expect(unavailable).toBeUndefined();
+
+        const available = createMobileAttachmentCleanupDependency({
+            isProviderAvailable: () => true,
+            cleanupExpired,
+        });
+        await expect(available?.('company-1', 25)).resolves.toEqual(undefined);
+        expect(cleanupExpired).toHaveBeenCalledWith('company-1', 25);
+    });
+
     it('rotates the company keyset instead of starving tenants beyond one sweep limit', async () => {
         const all = ['company-1', 'company-2', 'company-3'];
         const query = vi.fn(async (cursor: string | null, limit: number) => all
@@ -119,6 +142,37 @@ describe('mobile sync PostgreSQL recovery runtime', () => {
                         none: { status: { in: ['ACCEPTED', 'PROCESSING', 'RETRYABLE'] } },
                     },
                 },
+            ],
+        });
+    });
+
+    it('keeps future retry policy preflight disjoint from due recovery', () => {
+        const now = new Date('2026-08-05T03:00:00.000Z');
+        expect(createMobileBatchPolicyPreflightWhere(now)).toEqual({
+            status: 'PROCESSING',
+            AND: [
+                {
+                    operations: {
+                        some: { status: 'RETRYABLE', availableAt: { gt: now } },
+                    },
+                },
+                {
+                    operations: {
+                        none: {
+                            status: { in: ['ACCEPTED', 'RETRYABLE'] },
+                            availableAt: { lte: now },
+                        },
+                    },
+                },
+            ],
+        });
+    });
+
+    it('keeps tenants with unfinished mobile work discoverable after account access is restricted', () => {
+        expect(createMobileCompanyDiscoveryWhere()).toEqual({
+            OR: [
+                { isActive: true },
+                { mobileSyncBatches: { some: { status: { in: ['ACCEPTED', 'PROCESSING'] } } } },
             ],
         });
     });

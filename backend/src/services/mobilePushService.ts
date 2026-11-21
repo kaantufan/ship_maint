@@ -69,7 +69,7 @@ export function createMobilePushService(dependencies: {
         const features = company?.features && typeof company.features === 'object' && !Array.isArray(company.features)
             ? company.features as Record<string, unknown>
             : {};
-        if (!company || features.mobilePushDeliveryDisabled === true) {
+        if (!company || features.mobilePushDeliveryDisabled === true || features.mobileAccessDisabled === true) {
             throw new MobileApiError(503, 'MOBILE_PUSH_DELIVERY_DISABLED', 'Mobile push delivery is temporarily disabled');
         }
         const registrations = await db.mobilePushToken.findMany({

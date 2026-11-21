@@ -1,0 +1,376 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Neryth Mobil Öneri</title>
+<!-- Static design proposal (2026-11). Not part of the app bundle; all data is synthetic. -->
+<style>
+:root{
+  --bg:#F3F6F9;--surface:#FFFFFF;--surface2:#EEF2F6;--text:#142438;--muted:#475569;--border:#D8E0E8;
+  --action:#0A5A70;--action-press:#084A5D;--on-action:#FFFFFF;
+  --ok:#15803D;--ok-bg:#E7F5EC;--warn:#B45309;--warn-bg:#FDF0E1;--crit:#B91C1C;--crit-bg:#FCE8E8;
+  --info:#0A5A70;--info-bg:#E3F0F4;--neutral-bg:#EEF2F6;--disabled-bg:#E2E8F0;--disabled-text:#64748B;
+}
+.dark{
+  --bg:#0B1220;--surface:#111C2E;--surface2:#16233A;--text:#F8FAFC;--muted:#CBD5E1;--border:#2B3A52;
+  --action:#22D3EE;--action-press:#67E8F9;--on-action:#071A21;
+  --ok:#86EFAC;--ok-bg:#12301F;--warn:#FCD34D;--warn-bg:#3A2A0C;--crit:#FCA5A5;--crit-bg:#3B1515;
+  --info:#67E8F9;--info-bg:#0E2C36;--neutral-bg:#1E2A40;--disabled-bg:#1E293B;--disabled-text:#94A3B8;
+}
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,sans-serif;background:#DDE3EA;color:#142438}
+body.darkpage{background:#05080F;color:#E2E8F0}
+header.page{max-width:1500px;margin:0 auto;padding:24px 16px 8px;display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}
+header.page h1{font-size:22px;margin:0}
+header.page p{margin:4px 0 0;font-size:14px;opacity:.8;max-width:760px}
+.toggle{border:1px solid currentColor;background:transparent;color:inherit;border-radius:10px;padding:10px 14px;font-weight:700;cursor:pointer;min-height:44px}
+.grid{max-width:1500px;margin:0 auto;padding:8px 16px 48px;display:flex;flex-wrap:wrap;gap:28px;justify-content:center}
+figure{margin:0;display:flex;flex-direction:column;gap:8px;align-items:center}
+figcaption{font-size:13px;font-weight:700;max-width:390px;text-align:center}
+figcaption span{display:block;font-weight:400;opacity:.75;margin-top:2px}
+.phone{width:390px;height:844px;border-radius:44px;background:var(--bg);color:var(--text);position:relative;overflow:hidden;box-shadow:0 0 0 10px #111,0 20px 40px rgba(0,0,0,.25);display:flex;flex-direction:column}
+.tablet{width:1180px;height:820px;border-radius:28px;background:var(--bg);color:var(--text);overflow:hidden;box-shadow:0 0 0 12px #111,0 20px 40px rgba(0,0,0,.25);display:flex}
+.status{height:47px;flex:none;display:flex;align-items:flex-end;justify-content:space-between;padding:0 28px 6px;font-size:15px;font-weight:600}
+.status i{width:120px;height:34px;background:#000;border-radius:20px;position:absolute;left:135px;top:10px}
+.appbar{flex:none;padding:6px 16px 10px;display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--border);background:var(--bg)}
+.ship{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px;border-radius:10px;padding:4px 6px;margin-left:-6px}
+.ship b{font-size:17px;display:flex;align-items:center;gap:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ship small{font-size:13px;color:var(--muted)}
+.sync{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 12px;border-radius:999px;font-size:13px;font-weight:700;border:1px solid var(--border);background:var(--surface);white-space:nowrap}
+.sync.ok{color:var(--ok)}.sync.warn{color:var(--warn);background:var(--warn-bg);border-color:transparent}
+.dot{width:8px;height:8px;border-radius:50%;background:currentColor}
+.navbar{flex:none;display:flex;align-items:center;gap:6px;padding:4px 8px 8px;border-bottom:1px solid var(--border)}
+.navbar .back{display:flex;align-items:center;gap:2px;color:var(--action);font-size:17px;min-height:44px;padding:0 8px}
+.navbar .ttl{flex:1;text-align:center;font-weight:700;font-size:17px;margin-right:56px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.content{flex:1;overflow:hidden;padding:12px 16px;display:flex;flex-direction:column;gap:12px}
+h2{font-size:28px;line-height:34px;margin:2px 0 0;font-weight:800}
+h3{font-size:13px;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);margin:8px 4px 0;font-weight:700}
+.seg{display:flex;background:var(--surface2);border-radius:12px;padding:3px;gap:3px}
+.seg div{flex:1;text-align:center;font-size:14px;font-weight:700;padding:10px 4px;border-radius:9px;color:var(--muted);min-height:44px;display:flex;align-items:center;justify-content:center;gap:4px}
+.seg .on{background:var(--surface);color:var(--text);box-shadow:0 1px 2px rgba(0,0,0,.12)}
+.count{font-size:12px;background:var(--neutral-bg);border-radius:999px;padding:1px 7px}
+.seg .on .count{background:var(--action);color:var(--on-action)}
+.strip{display:flex;gap:8px}
+.tile{flex:1;border-radius:14px;padding:10px 12px;background:var(--surface);border:1px solid var(--border)}
+.tile b{display:block;font-size:22px}.tile span{font-size:13px;color:var(--muted);font-weight:600}
+.tile.crit b{color:var(--crit)}.tile.warn b{color:var(--warn)}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:14px;display:flex;gap:12px;align-items:flex-start;min-height:56px}
+.card.sel{border:2px solid var(--action);padding:13px}
+.card .body{flex:1;min-width:0;display:flex;flex-direction:column;gap:6px}
+.card .t{font-size:17px;font-weight:700;line-height:22px}
+.card .a{font-size:14px;color:var(--muted);display:flex;align-items:center;gap:6px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{display:inline-flex;align-items:center;gap:5px;font-size:13px;font-weight:700;border-radius:999px;padding:4px 10px;min-height:26px}
+.chip.ok{color:var(--ok);background:var(--ok-bg)}.chip.warn{color:var(--warn);background:var(--warn-bg)}
+.chip.crit{color:var(--crit);background:var(--crit-bg)}.chip.info{color:var(--info);background:var(--info-bg)}
+.chip.neutral{color:var(--muted);background:var(--neutral-bg)}
+.chev{color:var(--muted);font-size:22px;align-self:center}
+.prog{height:6px;border-radius:3px;background:var(--neutral-bg);overflow:hidden}.prog i{display:block;height:100%;background:var(--action)}
+.meta{font-size:13px;color:var(--muted);display:flex;justify-content:space-between}
+.tabbar{flex:none;display:flex;border-top:1px solid var(--border);background:var(--surface);padding:6px 4px 28px}
+.tabbar div{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;font-size:11.5px;font-weight:700;color:var(--muted);position:relative;min-height:48px;justify-content:center}
+.tabbar .on{color:var(--action)}
+.tabbar svg{width:25px;height:25px}
+.badge{position:absolute;top:0;left:calc(50% + 6px);background:var(--crit);color:#fff;font-size:11px;border-radius:999px;padding:0 6px;line-height:17px}
+.btn{display:flex;align-items:center;justify-content:center;gap:8px;min-height:56px;border-radius:14px;font-size:17px;font-weight:700;padding:0 18px;border:0;width:100%}
+.btn.p{background:var(--action);color:var(--on-action)}
+.btn.s{background:var(--surface);color:var(--text);border:1.5px solid var(--border)}
+.btn.d{background:var(--surface);color:var(--crit);border:1.5px solid var(--crit)}
+.btn.x{background:var(--disabled-bg);color:var(--disabled-text)}
+.dock{flex:none;padding:12px 16px 30px;border-top:1px solid var(--border);background:var(--surface);display:flex;flex-direction:column;gap:8px}
+.dock .row{display:flex;gap:10px}
+.hint{font-size:13px;color:var(--muted);text-align:center}
+.sec{background:var(--surface);border:1px solid var(--border);border-radius:14px;overflow:hidden}
+.row-i{display:flex;align-items:center;gap:12px;padding:0 14px;min-height:56px;border-top:1px solid var(--border);font-size:16px}
+.row-i:first-child{border-top:0}
+.row-i .ic{width:30px;height:30px;border-radius:8px;display:flex;align-items:center;justify-content:center;background:var(--info-bg);color:var(--info);flex:none}
+.row-i .lbl{flex:1;min-width:0}.row-i .lbl small{display:block;font-size:13px;color:var(--muted)}
+.row-i .val{color:var(--muted);font-size:15px}
+.row-i.done .ic{background:var(--ok-bg);color:var(--ok)}
+.row-i.cur{background:var(--info-bg)}
+.steps{display:flex;gap:4px}.steps i{flex:1;height:6px;border-radius:3px;background:var(--neutral-bg)}.steps i.d{background:var(--ok)}.steps i.c{background:var(--action)}
+.q{font-size:26px;line-height:32px;font-weight:800;margin:6px 0}
+.ans{display:flex;align-items:center;gap:14px;min-height:72px;border-radius:16px;border:1.5px solid var(--border);background:var(--surface);padding:0 18px;font-size:20px;font-weight:800}
+.ans.on{border:3px solid var(--ok);background:var(--ok-bg);color:var(--ok)}
+.ans .r{width:28px;height:28px;border-radius:50%;border:2.5px solid var(--muted)}
+.ans.on .r{border-color:var(--ok);background:var(--ok);box-shadow:inset 0 0 0 5px var(--ok-bg)}
+.field{display:flex;flex-direction:column;gap:6px}
+.field label{font-size:15px;font-weight:700}
+.input{min-height:56px;border:1.5px solid var(--action);border-radius:12px;background:var(--surface);display:flex;align-items:center;padding:0 14px;font-size:22px;font-weight:700;gap:8px}
+.input span{margin-left:auto;font-size:15px;color:var(--muted);font-weight:600}
+.ev{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.ev div{aspect-ratio:1;border-radius:12px;background:var(--surface);border:1.5px dashed var(--border);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:13px;font-weight:700;color:var(--action);text-align:center}
+.ev .ph{border:0;background:linear-gradient(135deg,#5b7083,#2c3e50);color:#fff;justify-content:flex-end;align-items:flex-start;padding:6px}
+.ev .ph em{font-style:normal;font-size:11px;background:rgba(0,0,0,.45);border-radius:6px;padding:2px 5px}
+.toast{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ok);font-weight:700}
+.rail{width:96px;flex:none;background:var(--surface);border-right:1px solid var(--border);display:flex;flex-direction:column;align-items:center;gap:6px;padding:28px 0}
+.rail div{width:80px;display:flex;flex-direction:column;align-items:center;gap:4px;font-size:12px;font-weight:700;color:var(--muted);padding:8px 0;border-radius:14px;position:relative}
+.rail .on{color:var(--action);background:var(--info-bg)}
+.rail svg{width:26px;height:26px}
+.pane{display:flex;flex-direction:column;min-width:0}
+.pane.list{width:380px;flex:none;border-right:1px solid var(--border)}
+.pane.detail{flex:1}
+.tablet .appbar{padding-top:18px}
+@media (max-width:440px){.phone{transform:scale(.86);transform-origin:top center;margin-bottom:-110px}}
+</style>
+</head>
+<body>
+<header class="page">
+  <div>
+    <h1>Neryth mobil: önerilen tasarım (Kasım 2026)</h1>
+    <p>Statik öneri maketi, veriler sentetik. Renkler mevcut <code>tokens.json</code> paletini korur. Yalnızca durum zemin tonları ve devre dışı (disabled) tonları eklenir.</p>
+  </div>
+  <button class="toggle" id="t" type="button">Koyu temayı göster</button>
+</header>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-work" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M9 4h6M8 4H6a1 1 0 0 0-1 1v15a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1h-2M9 12l2 2 4-4"/></symbol>
+  <symbol id="i-appr" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 3l7 3v5c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6zM9 12l2 2 4-4"/></symbol>
+  <symbol id="i-asset" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M6 16V11a6 6 0 1 1 12 0v5l2 2H4zM10 21h4"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0"/></symbol>
+</svg>
+
+<div class="grid">
+
+<figure id="m1"><div class="phone">
+  <div class="status">09:41<i></i><span>●●● ▮</span></div>
+  <div class="appbar">
+    <div class="ship"><b>MV Atlas Pioneer ▾</b><small>A. Yılmaz · Teknisyen</small></div>
+    <div class="sync ok"><span class="dot"></span>Eşitlendi 09:38</div>
+  </div>
+  <div class="content">
+    <h2>İşler</h2>
+    <div class="seg"><div class="on">Atanan <span class="count">3</span></div><div>Tesis</div><div>Taleplerim</div></div>
+    <div class="strip"><div class="tile crit"><b>1</b><span>Gecikmiş</span></div><div class="tile warn"><b>2</b><span>Bugün</span></div><div class="tile"><b>1</b><span>Taslak</span></div></div>
+    <div class="card"><div class="body">
+      <div class="chips"><span class="chip crit">⚠ Gecikmiş · 6 Kas</span><span class="chip warn">▲ Yüksek</span></div>
+      <div class="t">Ana makine yağlama kontrolü</div>
+      <div class="a">⚙ Ana Makine · Çalışma saati 4.812</div>
+      <div class="prog"><i style="width:40%"></i></div><div class="meta"><span>2 / 5 adım</span><span>● Bu cihazda kayıtlı</span></div>
+    </div><span class="chev">›</span></div>
+    <div class="card"><div class="body">
+      <div class="chips"><span class="chip warn">Bugün 14:00</span><span class="chip neutral">● Orta</span></div>
+      <div class="t">Soğutma devresi turu</div>
+      <div class="a">⚙ Yardımcı Makine 2</div>
+    </div><span class="chev">›</span></div>
+    <div class="card"><div class="body">
+      <div class="chips"><span class="chip info">Açık</span><span class="chip neutral">● Düşük</span><span class="chip neutral">12 Kas</span></div>
+      <div class="t">Yangın pompası haftalık test</div>
+      <div class="a">⚙ Acil Yangın Pompası</div>
+    </div><span class="chev">›</span></div>
+  </div>
+  <div class="tabbar">
+    <div class="on"><svg><use href="#i-work"/></svg>İşler</div>
+    <div><svg><use href="#i-asset"/></svg>Varlıklar</div>
+    <div><svg><use href="#i-bell"/></svg><span class="badge">1</span>Bildirimler</div>
+    <div><svg><use href="#i-user"/></svg>Hesap</div>
+  </div>
+</div><figcaption>1 · İşler (ana ekran)<span>Gemi adı ve senkron durumu tek satırlık üst çubukta. "İşlerim" ile "İşler" tek sekmede birleşti. Kartlarda durum, öncelik, tarih ve ilerleme var.</span></figcaption></figure>
+
+<figure id="m2"><div class="phone">
+  <div class="status">09:41<i></i><span>●●● ▮</span></div>
+  <div class="navbar"><div class="back">‹ İşler</div><div class="ttl">İş emri</div></div>
+  <div class="content">
+    <div class="chips"><span class="chip crit">⚠ Gecikmiş · 6 Kas</span><span class="chip warn">▲ Yüksek</span><span class="chip info">Devam ediyor</span></div>
+    <h2 style="font-size:24px;line-height:30px">Ana makine yağlama kontrolü</h2>
+    <div class="sec">
+      <div class="row-i"><span class="ic">⚙</span><span class="lbl">Ana Makine<small>Son sayaç: 4.812 saat · 1 Kas</small></span><span class="chev">›</span></div>
+      <div class="row-i"><span class="ic">≡</span><span class="lbl">Talimat<small>Yağ seviyesini ve sızıntıyı kontrol et, sayacı kaydet.</small></span></div>
+    </div>
+    <h3>Adımlar · 2 / 5</h3>
+    <div class="sec">
+      <div class="row-i done"><span class="ic">✓</span><span class="lbl">Yağlamayı doğrula</span><span class="val">Evet</span></div>
+      <div class="row-i done"><span class="ic">✓</span><span class="lbl">Soğutma devresini incele</span><span class="val">Evet</span></div>
+      <div class="row-i cur"><span class="ic">3</span><span class="lbl">Emniyet muhafazasını onayla</span><span class="val">Sıradaki</span></div>
+      <div class="row-i"><span class="ic">4</span><span class="lbl">Sayaç ve not</span></div>
+      <div class="row-i"><span class="ic">5</span><span class="lbl">Kanıt ve imza</span></div>
+    </div>
+  </div>
+  <div class="dock"><button class="btn p">Kaldığın yerden devam et</button><div class="hint">● Taslak bu cihazda kayıtlı · henüz gönderilmedi</div></div>
+</div><figcaption>2 · İş detayı (yığın ekranı)<span>Doğal başlık ve geri hareketi var, büyük "Geri" butonu yok. Önce özet, sonra adım listesi gelir. Tek ana buton altta sabit.</span></figcaption></figure>
+
+<figure id="m3"><div class="phone">
+  <div class="status">09:42<i></i><span>●●● ▮</span></div>
+  <div class="navbar"><div class="back">✕ Kapat</div><div class="ttl">Adım 3 / 5 · Kontrol</div></div>
+  <div class="content">
+    <div class="steps"><i class="d"></i><i class="d"></i><i class="c"></i><i></i><i></i></div>
+    <div class="a" style="color:var(--muted);font-size:14px">Ana makine yağlama kontrolü · Ana Makine</div>
+    <div class="q">Emniyet muhafazası yerinde ve sağlam mı?</div>
+    <div class="ans on"><span class="r"></span>Evet</div>
+    <div class="ans"><span class="r"></span>Hayır</div>
+    <div class="toast">✓ Bu cihaza kaydedildi</div>
+  </div>
+  <div class="dock"><div class="row"><button class="btn s" style="flex:1">‹ Önceki</button><button class="btn p" style="flex:2">Sonraki adım ›</button></div></div>
+</div><figcaption>3 · Görev modu: kontrol adımı<span>Sekme çubuğu gizli, odak tek işte. İlerleme çubuğu en üstte. Butonlar her zaman görünür, kaydırma gerekmez. Cevaplar 72 pt yüksekliğinde (eldivenle kullanılabilir).</span></figcaption></figure>
+
+<figure id="m4"><div class="phone">
+  <div class="status">09:44<i></i><span>●●● ▮</span></div>
+  <div class="navbar"><div class="back">✕ Kapat</div><div class="ttl">Adım 5 / 5 · Kanıt</div></div>
+  <div class="content">
+    <div class="steps"><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="c"></i></div>
+    <div class="field"><label>Sayaç değeri</label><div class="input">4.826<span>saat</span></div><div class="meta"><span>Son: 4.812 saat · 1 Kas</span><span style="color:var(--ok)">+14 ✓</span></div></div>
+    <div class="field"><label>Kanıtlar · 2 / 10</label>
+      <div class="ev"><div class="ph"><em>Foto · 1,2 MB</em></div><div class="ph" style="background:linear-gradient(135deg,#6b5b4b,#3b2f25)"><em>Foto · 0,9 MB</em></div><div>＋<br>Fotoğraf</div><div>📄<br>PDF belge</div><div>✍<br>İmza</div></div>
+    </div>
+    <div class="toast">✓ Bu cihaza kaydedildi</div>
+  </div>
+  <div class="dock"><div class="row"><button class="btn s" style="flex:1">‹ Önceki</button><button class="btn p" style="flex:2">Gözden geçir ›</button></div></div>
+</div><figcaption>4 · Görev modu: ölçüm ve kanıt<span>Önceki sayaç değeri ve birim görünür, fark anında kontrol edilir. Kanıtlar küçük resim olarak listelenir. Ekleme seçenekleri ikonlu kutucuklar.</span></figcaption></figure>
+
+<figure id="m5"><div class="phone">
+  <div class="status">09:41<i></i><span>●●● ▮</span></div>
+  <div class="appbar">
+    <div class="ship"><b>MV Atlas Pioneer ▾</b><small>M. Demir · Müdür</small></div>
+    <div class="sync warn"><span class="dot"></span>Çevrimdışı · 2 bekliyor</div>
+  </div>
+  <div class="content">
+    <h2>Onaylar</h2>
+    <div class="card sel"><div class="body">
+      <div class="chips"><span class="chip warn">İnceleme bekliyor</span><span class="chip neutral">2 sa önce</span></div>
+      <div class="t">Yardımcı makine servisi</div>
+      <div class="a">A. Yılmaz · 5/5 adım · 3 kanıt · imzalı</div>
+    </div><span class="chev">›</span></div>
+    <div class="card"><div class="body">
+      <div class="chips"><span class="chip warn">İnceleme bekliyor</span><span class="chip neutral">Dün</span></div>
+      <div class="t">Balast pompası bakımı</div>
+      <div class="a">K. Şahin · 4/4 adım · 1 kanıt</div>
+    </div><span class="chev">›</span></div>
+    <div class="sec" style="padding:14px;display:flex;flex-direction:column;gap:10px">
+      <div style="font-weight:700">Çevrimdışısın</div>
+      <div style="font-size:14px;color:var(--muted)">Onay ve düzeltme isteği bağlantı gerektirir. Bağlantı gelince listeyi yenileriz.</div>
+    </div>
+  </div>
+  <div class="tabbar">
+    <div><svg><use href="#i-work"/></svg>İşler</div>
+    <div class="on"><svg><use href="#i-appr"/></svg><span class="badge">2</span>Onaylar</div>
+    <div><svg><use href="#i-asset"/></svg>Varlıklar</div>
+    <div><svg><use href="#i-bell"/></svg>Bildirimler</div>
+    <div><svg><use href="#i-user"/></svg>Hesap</div>
+  </div>
+</div><figcaption>5 · Onaylar (yalnızca onay yetkisi olan roller)<span>Onay bekleyen işler rozetli ayrı bir sekmede. Teknisyen 4 sekme, müdür 5 sekme görür. Çevrimdışıyken neyin yapılamayacağı açıkça yazar.</span></figcaption></figure>
+
+<figure id="m6"><div class="phone">
+  <div class="status">09:41<i></i><span>●●● ▮</span></div>
+  <div class="navbar"><div class="back">‹ Onaylar</div><div class="ttl">İnceleme</div><div class="back" style="margin-left:-56px">⋯</div></div>
+  <div class="content">
+    <div class="chips"><span class="chip warn">İnceleme bekliyor</span><span class="chip neutral">● Orta</span></div>
+    <h2 style="font-size:24px;line-height:30px">Yardımcı makine servisi</h2>
+    <div class="sec">
+      <div class="row-i done"><span class="ic">✓</span><span class="lbl">5 kontrol<small>Tümü "Evet"</small></span></div>
+      <div class="row-i"><span class="ic">⏱</span><span class="lbl">Sayaç 2.140 saat<small>Önceki 2.122 · +18</small></span></div>
+      <div class="row-i"><span class="ic">📷</span><span class="lbl">3 kanıt · 1 imza</span><span class="chev">›</span></div>
+    </div>
+    <div class="field"><label>İnceleme notu</label><div class="input" style="font-size:16px;font-weight:400;color:var(--muted);border-color:var(--border);min-height:80px;align-items:flex-start;padding-top:14px">Düzeltme isterken zorunlu</div></div>
+  </div>
+  <div class="dock"><button class="btn p">✓ Onayla</button><button class="btn s">Düzeltme iste</button><div class="hint">"İşi beklet" ⋯ menüsüne taşındı</div></div>
+</div><figcaption>6 · Onay detayı<span>Ana eylem "Onayla". İkincil eylem "Düzeltme iste". Nadir kullanılan "beklet" taşma menüsünde.</span></figcaption></figure>
+
+<figure id="m7"><div class="phone">
+  <div class="status">09:41<i></i><span>●●● ▮</span></div>
+  <div class="content" style="padding-top:8px">
+    <h2>Hesap</h2>
+    <div class="sec"><div class="row-i"><span class="ic" style="border-radius:50%;width:44px;height:44px;font-weight:800">AY</span><span class="lbl"><b>Ahmet Yılmaz</b><small>Teknisyen · ahmet@firma.com</small></span><span class="chev">›</span></div></div>
+    <div class="sec">
+      <div class="row-i"><span class="ic">⚓</span><span class="lbl">Gemi / tesis</span><span class="val">MV Atlas Pioneer</span><span class="chev">›</span></div>
+      <div class="row-i"><span class="ic">⟳</span><span class="lbl">Eşitleme merkezi</span><span class="val">Güncel</span><span class="chev">›</span></div>
+      <div class="row-i"><span class="ic">🔔</span><span class="lbl">Bildirimler</span><span class="val">Kapalı</span><span class="chev">›</span></div>
+    </div>
+    <div class="sec">
+      <div class="row-i"><span class="ic">🔒</span><span class="lbl">Güvenlik ve cihazlar<small>Biyometrik kilit, güvenilir cihazlar</small></span><span class="chev">›</span></div>
+      <div class="row-i"><span class="ic">Aa</span><span class="lbl">Görünüm ve dil</span><span class="val">Türkçe</span><span class="chev">›</span></div>
+      <div class="row-i"><span class="ic">§</span><span class="lbl">Gizlilik ve hesap silme</span><span class="chev">›</span></div>
+    </div>
+    <button class="btn d">Çıkış yap</button>
+  </div>
+  <div class="tabbar">
+    <div><svg><use href="#i-work"/></svg>İşler</div>
+    <div><svg><use href="#i-asset"/></svg>Varlıklar</div>
+    <div><svg><use href="#i-bell"/></svg>Bildirimler</div>
+    <div class="on"><svg><use href="#i-user"/></svg>Hesap</div>
+  </div>
+</div><figcaption>7 · Hesap ("Diğer" yerine)<span>5 ekranlık kart yığını yerine gruplanmış satırlar. Dil seçimi 11 çip yerine ayrı bir liste ekranında. Hesap silme kendi alt sayfasında.</span></figcaption></figure>
+
+<figure id="m8"><div class="phone">
+  <div class="status">09:41<i></i><span>●●● ▮</span></div>
+  <div class="appbar">
+    <div class="ship"><b>MV Atlas Pioneer ▾</b><small>A. Yılmaz · Teknisyen</small></div>
+    <div class="sync ok"><span class="dot"></span>Eşitlendi 09:38</div>
+  </div>
+  <div class="content">
+    <h2>Varlıklar</h2>
+    <div style="display:flex;gap:8px"><div class="input" style="flex:1;font-size:16px;font-weight:400;color:var(--muted);border-color:var(--border)">⌕ Ad veya parça no</div><button class="btn s" style="width:56px;padding:0" aria-label="QR tara">▣</button></div>
+    <div class="card"><div class="body"><div class="t">Ana Makine</div><div class="a">Sevk sistemi · E2E-ME-001</div><div class="chips"><span class="chip crit">Kritiklik: Yüksek</span><span class="chip neutral">4.812 saat</span><span class="chip info">2 açık iş</span></div></div><span class="chev">›</span></div>
+    <div class="card"><div class="body"><div class="t">Yardımcı Makine 2</div><div class="a">Elektrik üretimi · AE-002</div><div class="chips"><span class="chip warn">Kritiklik: Orta</span><span class="chip neutral">2.122 saat</span></div></div><span class="chev">›</span></div>
+    <div class="card"><div class="body"><div class="t">Acil Yangın Pompası</div><div class="a">Yangın sistemi · FP-010</div><div class="chips"><span class="chip crit">Kritiklik: Yüksek</span><span class="chip info">1 açık iş</span></div></div><span class="chev">›</span></div>
+  </div>
+  <div class="tabbar">
+    <div><svg><use href="#i-work"/></svg>İşler</div>
+    <div class="on"><svg><use href="#i-asset"/></svg>Varlıklar</div>
+    <div><svg><use href="#i-bell"/></svg>Bildirimler</div>
+    <div><svg><use href="#i-user"/></svg>Hesap</div>
+  </div>
+</div><figcaption>8 · Varlıklar<span>Arama ve QR aynı satırda, QR ikon butonu. Kritiklik etiketli, açık iş sayısı görünür. Detayda o varlığın işleri listelenir.</span></figcaption></figure>
+
+</div>
+
+<div class="grid">
+<figure id="m9"><div class="tablet">
+  <div class="rail">
+    <div class="on"><svg><use href="#i-work"/></svg>İşler</div>
+    <div><svg><use href="#i-appr"/></svg><span class="badge" style="left:48px">2</span>Onaylar</div>
+    <div><svg><use href="#i-asset"/></svg>Varlıklar</div>
+    <div><svg><use href="#i-bell"/></svg>Bildirimler</div>
+    <div><svg><use href="#i-user"/></svg>Hesap</div>
+  </div>
+  <div class="pane list">
+    <div class="appbar"><div class="ship"><b>MV Atlas Pioneer ▾</b><small>M. Demir · Müdür</small></div><div class="sync ok"><span class="dot"></span>09:38</div></div>
+    <div class="content">
+      <div class="seg"><div class="on">Atanan <span class="count">3</span></div><div>Tesis</div></div>
+      <div class="card sel"><div class="body"><div class="chips"><span class="chip crit">⚠ Gecikmiş</span><span class="chip warn">▲ Yüksek</span></div><div class="t">Ana makine yağlama kontrolü</div><div class="a">⚙ Ana Makine</div><div class="prog"><i style="width:40%"></i></div></div></div>
+      <div class="card"><div class="body"><div class="chips"><span class="chip warn">Bugün 14:00</span></div><div class="t">Soğutma devresi turu</div><div class="a">⚙ Yardımcı Makine 2</div></div></div>
+      <div class="card"><div class="body"><div class="chips"><span class="chip info">Açık</span></div><div class="t">Yangın pompası haftalık test</div><div class="a">⚙ Acil Yangın Pompası</div></div></div>
+    </div>
+  </div>
+  <div class="pane detail">
+    <div class="appbar" style="justify-content:space-between"><b style="font-size:17px">İş emri</b><span class="chip info">Devam ediyor</span></div>
+    <div class="content" style="padding:20px 28px;flex-direction:row;gap:24px">
+      <div style="flex:1;display:flex;flex-direction:column;gap:12px">
+        <div class="chips"><span class="chip crit">⚠ Gecikmiş · 6 Kas</span><span class="chip warn">▲ Yüksek</span></div>
+        <h2 style="font-size:26px">Ana makine yağlama kontrolü</h2>
+        <div class="sec"><div class="row-i"><span class="ic">⚙</span><span class="lbl">Ana Makine<small>Son sayaç: 4.812 saat · 1 Kas</small></span></div><div class="row-i"><span class="ic">≡</span><span class="lbl">Talimat<small>Yağ seviyesini ve sızıntıyı kontrol et, sayacı kaydet.</small></span></div></div>
+        <button class="btn p" style="margin-top:auto">Kaldığın yerden devam et</button>
+      </div>
+      <div style="width:360px;display:flex;flex-direction:column;gap:12px">
+        <h3>Adımlar · 2 / 5</h3>
+        <div class="sec">
+          <div class="row-i done"><span class="ic">✓</span><span class="lbl">Yağlamayı doğrula</span><span class="val">Evet</span></div>
+          <div class="row-i done"><span class="ic">✓</span><span class="lbl">Soğutma devresini incele</span><span class="val">Evet</span></div>
+          <div class="row-i cur"><span class="ic">3</span><span class="lbl">Emniyet muhafazası</span><span class="val">Sıradaki</span></div>
+          <div class="row-i"><span class="ic">4</span><span class="lbl">Sayaç ve not</span></div>
+          <div class="row-i"><span class="ic">5</span><span class="lbl">Kanıt ve imza</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div><figcaption>9 · Tablet: yan ray ve liste-detay<span>768 pt ve üzeri genişlikte sekmeler sola dikey raya geçer. Liste ve detay yan yana açılır, böylece telefon düzeni ekrana yayılmaz.</span></figcaption></figure>
+</div>
+
+<script>
+document.getElementById('t').addEventListener('click', function () {
+  var on = document.body.classList.toggle('darkpage');
+  document.querySelectorAll('.phone,.tablet').forEach(function (d) { d.classList.toggle('dark', on); });
+  this.textContent = on ? 'Açık temayı göster' : 'Koyu temayı göster';
+});
+var q = new URLSearchParams(location.search);
+if (q.get('theme') === 'dark') document.getElementById('t').click();
+// ?only=m3 renders a single frame (used to export report images).
+if (q.get('only')) {
+  document.querySelector('header.page').style.display = 'none';
+  document.querySelectorAll('figure').forEach(function (f) { if (f.id !== q.get('only')) f.style.display = 'none'; });
+  document.querySelectorAll('.grid').forEach(function (g) { g.style.padding = '14px'; });
+}
+</script>
+</body>
+</html>

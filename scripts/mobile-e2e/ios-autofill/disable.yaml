@@ -1,0 +1,21 @@
+appId: com.apple.Preferences
+---
+- assertVisible:
+    id: AutoFillToggle
+    checked: true
+- repeat:
+    times: 3
+    while:
+      visible:
+        id: AutoFillToggle
+        checked: true
+    commands:
+      - tapOn:
+          id: AutoFillToggle
+          checked: true
+          point: "90%,50%"
+      - waitForAnimationToEnd:
+          timeout: 2000
+- assertVisible:
+    id: AutoFillToggle
+    checked: false

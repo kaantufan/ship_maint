@@ -1,11 +1,13 @@
 import { Router, Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
-import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
 import rateLimit from 'express-rate-limit';
-import { body, param, validationResult } from 'express-validator';
+import { createRateLimitStore } from '../middleware/redisRateLimitStore';
+import { Prisma, SelfServiceEnrollmentStatus, SubscriptionStatus } from '@prisma/client';
+import { body, param, query, validationResult } from 'express-validator';
 import dns from 'dns';
 import { promisify } from 'util';
+import { getDefaultCompanyLimits, PLAN_DEFINITIONS } from '../services/planDefinitions';
 import { prisma } from '../config/database';
 import { config } from '../config';
 import logger from '../config/logger';
@@ -26,17 +28,39 @@ import {
 } from '../utils/organizationCode';
 import { isBcryptCompatiblePassword } from '../utils/passwordPolicy';
 import {
+    IMPERSONATION_TOKEN_TTL,
+    ImpersonationHandoffUnavailableError,
+    impersonationHandoffUrl,
+    issueImpersonationHandoff,
+} from '../services/impersonationHandoffService';
+import {
     createOwnershipChallenge,
     CustomDomainError,
     normalizeCustomDomain,
     digestOwnershipChallenge,
 } from '../services/customDomainService';
+import { invalidateUserCache } from '../middleware/auth';
+import {
+    applyAdminPlanChange,
+    approveEvaluationRequest,
+    rejectEvaluationRequest,
+    setEvaluationRemainingDays,
+    SubscriptionLifecycleError,
+} from '../services/subscriptionLifecycleService';
+import {
+    AdminTenantUserError,
+    changeAdminTenantUserAccess,
+    listAdminTenantUsers,
+} from '../services/adminTenantUserService';
 
 const resolveCname = promisify(dns.resolveCname);
 const resolveTxt = typeof dns.resolveTxt === 'function'
     ? promisify(dns.resolveTxt)
     : async (_hostname: string): Promise<string[][]> => [];
 const router = Router();
+// Every plan code with a limits row (free, evaluation, basic, team, pro, enterprise).
+const ADMIN_PLAN_CODES = Object.keys(PLAN_DEFINITIONS);
+const OPEN_DELETION_REQUESTS: Prisma.MobileDeletionRequestWhereInput = { status: { in: ['PSEUDONYMIZATION_PENDING', 'PROCESSING'] } };
 
 // Note: authenticateAdmin is applied at the mount point in routes/index.ts
 // Do NOT add it here again to avoid double-execution
@@ -63,6 +87,7 @@ router.get('/dashboard', requireAdminPermission('tenant.read'), async (req: Requ
             prisma.user.count(),
             prisma.user.count({ where: { isActive: true } }),
             prisma.company.groupBy({ by: ['plan'], _count: true }),
+            prisma.mobileDeletionRequest.count({ where: OPEN_DELETION_REQUESTS }),
         ]);
 
         const [
@@ -73,7 +98,17 @@ router.get('/dashboard', requireAdminPermission('tenant.read'), async (req: Requ
             totalUsers,
             activeUsers,
             planDistribution,
+            openDeletionRequestCount,
         ] = baseQueries;
+
+        // Same exposure rule as recentTenants: internal tenant/user ids only for privileged admins.
+        const openDeletionRequests = isPrivileged
+            ? await prisma.mobileDeletionRequest.findMany({
+                  where: OPEN_DELETION_REQUESTS,
+                  take: 25,
+                  orderBy: { requestedAt: 'asc' },
+                  select: { id: true, companyId: true, userId: true, status: true, requestedAt: true }})
+            : [];
 
         const recentTenants = isPrivileged
             ? await prisma.company.findMany({
@@ -98,7 +133,9 @@ router.get('/dashboard', requireAdminPermission('tenant.read'), async (req: Requ
                 totalUsers,
                 activeUsers,
                 planDistribution: planDistribution.map(p => ({ plan: p.plan, count: p._count })),
-                recentTenants}});
+                recentTenants,
+                openDeletionRequestCount,
+                openDeletionRequests}});
     } catch (error) {
         logger.error('Admin dashboard error', { error });
         res.status(500).json({ success: false, error: 'Failed to load dashboard' });
@@ -120,7 +157,7 @@ router.get('/tenants', requireAdminPermission('tenant.read'), async (req: Reques
 
         const validStatuses = ['active', 'suspended', 'trial', 'cancelled'];
         // Keep the filter contract aligned with Company.plan and tenant provisioning.
-        const validPlans = ['basic', 'pro', 'enterprise'];
+        const validPlans = ADMIN_PLAN_CODES;
 
         const where: any = {};
         if (search) {
@@ -168,6 +205,471 @@ router.get('/tenants', requireAdminPermission('tenant.read'), async (req: Reques
     }
 });
 
+const SELF_SERVICE_ENROLLMENT_STATUSES = Object.values(SelfServiceEnrollmentStatus);
+const SUBSCRIPTION_STATUSES = Object.values(SubscriptionStatus);
+
+// Self-service registrations are deliberately separate from /admin/users,
+// which manages platform administrators. This projection contains the
+// customer owner and commercial lifecycle needed for support, while keeping
+// email HMACs, request fingerprints, consent evidence, and verification
+// secrets outside the admin response.
+router.get('/registrations',
+    requireAdminPermission('tenant.read'),
+    query('page').optional().isInt({ min: 1, max: 10000 }),
+    query('pageSize').optional().isInt({ min: 1, max: 100 }),
+    query('search').optional().isString().isLength({ max: 200 }),
+    query('status').optional().isIn(SELF_SERVICE_ENROLLMENT_STATUSES),
+    query('subscriptionStatus').optional().isIn(SUBSCRIPTION_STATUSES),
+    query('emailVerified').optional().isIn(['true', 'false']),
+    async (req: Request, res: Response) => {
+        try {
+            const errors = validationResult(req);
+            if (!errors.isEmpty()) {
+                res.status(400).json({
+                    success: false,
+                    error: { code: 'INVALID_REGISTRATION_FILTERS', message: 'Registration filters are invalid.' },
+                });
+                return;
+            }
+
+            const page = Number.parseInt(String(req.query.page ?? '1'), 10);
+            const pageSize = Number.parseInt(String(req.query.pageSize ?? '25'), 10);
+            const search = String(req.query.search ?? '').trim();
+            const status = req.query.status as SelfServiceEnrollmentStatus | undefined;
+            const subscriptionStatus = req.query.subscriptionStatus as SubscriptionStatus | undefined;
+            const emailVerified = req.query.emailVerified === undefined
+                ? undefined
+                : req.query.emailVerified === 'true';
+
+            const filters: Prisma.SelfServiceEnrollmentWhereInput[] = [];
+            if (emailVerified !== undefined) {
+                filters.push({ ownerUser: { is: { emailVerified } } });
+            }
+            if (search) {
+                filters.push({
+                    OR: [
+                        { company: { is: { name: { contains: search, mode: 'insensitive' } } } },
+                        { company: { is: { subdomain: { contains: search, mode: 'insensitive' } } } },
+                        { ownerUser: { is: { name: { contains: search, mode: 'insensitive' } } } },
+                        { ownerUser: { is: { email: { contains: search, mode: 'insensitive' } } } },
+                    ],
+                });
+            }
+            const where: Prisma.SelfServiceEnrollmentWhereInput = {
+                ...(status ? { status } : {}),
+                ...(subscriptionStatus ? { subscription: { is: { status: subscriptionStatus } } } : {}),
+                ...(filters.length ? { AND: filters } : {}),
+            };
+
+            const [registrations, total] = await Promise.all([
+                prisma.selfServiceEnrollment.findMany({
+                    where,
+                    skip: (page - 1) * pageSize,
+                    take: pageSize,
+                    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+                    select: {
+                        id: true,
+                        status: true,
+                        expiresAt: true,
+                        verifiedAt: true,
+                        reviewRequestedAt: true,
+                        reviewedAt: true,
+                        decisionReason: true,
+                        approvedTrialDays: true,
+                        createdAt: true,
+                        company: {
+                            select: {
+                                id: true,
+                                name: true,
+                                subdomain: true,
+                                status: true,
+                                isActive: true,
+                                createdAt: true,
+                                suspendedAt: true,
+                            },
+                        },
+                        ownerUser: {
+                            select: {
+                                id: true,
+                                name: true,
+                                email: true,
+                                role: true,
+                                status: true,
+                                isActive: true,
+                                emailVerified: true,
+                                onboardingCompleted: true,
+                                createdAt: true,
+                                updatedAt: true,
+                                activityLogs: {
+                                    select: { createdAt: true },
+                                    orderBy: { createdAt: 'desc' },
+                                    take: 1,
+                                },
+                            },
+                        },
+                        subscription: {
+                            select: {
+                                id: true,
+                                planCode: true,
+                                status: true,
+                                trialEndsAt: true,
+                                updatedAt: true,
+                            },
+                        },
+                    },
+                }),
+                prisma.selfServiceEnrollment.count({ where }),
+            ]);
+
+            const iso = (value: Date | null | undefined) => value?.toISOString() ?? null;
+            res.json({
+                success: true,
+                data: registrations.map((registration) => ({
+                    id: registration.id,
+                    status: registration.status,
+                    expiresAt: iso(registration.expiresAt),
+                    verifiedAt: iso(registration.verifiedAt),
+                    reviewRequestedAt: iso(registration.reviewRequestedAt),
+                    reviewedAt: iso(registration.reviewedAt),
+                    decisionReason: registration.decisionReason,
+                    approvedTrialDays: registration.approvedTrialDays,
+                    createdAt: iso(registration.createdAt),
+                    owner: {
+                        id: registration.ownerUser.id,
+                        name: registration.ownerUser.name,
+                        email: registration.ownerUser.email,
+                        role: registration.ownerUser.role,
+                        status: registration.ownerUser.status,
+                        isActive: registration.ownerUser.isActive,
+                        emailVerified: registration.ownerUser.emailVerified,
+                        onboardingCompleted: registration.ownerUser.onboardingCompleted,
+                        createdAt: iso(registration.ownerUser.createdAt),
+                        updatedAt: iso(registration.ownerUser.updatedAt),
+                        lastActivityAt: iso(registration.ownerUser.activityLogs[0]?.createdAt),
+                    },
+                    company: {
+                        ...registration.company,
+                        createdAt: iso(registration.company.createdAt),
+                        suspendedAt: iso(registration.company.suspendedAt),
+                    },
+                    subscription: {
+                        ...registration.subscription,
+                        trialEndsAt: iso(registration.subscription.trialEndsAt),
+                        updatedAt: iso(registration.subscription.updatedAt),
+                    },
+                })),
+                total,
+                page,
+                pageSize,
+                totalPages: Math.max(1, Math.ceil(total / pageSize)),
+            });
+        } catch (error) {
+            logger.error('Admin registration list error', { error });
+            res.status(500).json({
+                success: false,
+                error: { code: 'REGISTRATION_LIST_FAILED', message: 'Registrations could not be loaded.' },
+            });
+        }
+    },
+);
+
+function hasExactBodyKeys(value: unknown, keys: string[]): value is Record<string, unknown> {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+    const actual = Object.keys(value as Record<string, unknown>).sort();
+    return actual.length === keys.length && actual.every((key, index) => key === [...keys].sort()[index]);
+}
+
+function evaluationErrorStatus(code: string): number {
+    if (code === 'EVALUATION_NOT_FOUND') return 404;
+    if (code.startsWith('INVALID_')) return 400;
+    if (
+        code === 'EVALUATION_NOT_READY'
+        || code === 'EVALUATION_NOT_ACTIVE'
+        || code === 'EVALUATION_STATE_CONFLICT'
+        || code === 'EVALUATION_TENANT_MISMATCH'
+    ) return 409;
+    return 500;
+}
+
+function evaluationErrorMessage(code: string): string {
+    const messages: Record<string, string> = {
+        EVALUATION_NOT_FOUND: 'The evaluation request was not found.',
+        EVALUATION_NOT_READY: 'The evaluation request is not ready for this action.',
+        EVALUATION_NOT_ACTIVE: 'The evaluation is not active.',
+        EVALUATION_STATE_CONFLICT: 'The evaluation state changed. Reload and try again.',
+        EVALUATION_TENANT_MISMATCH: 'The evaluation records are inconsistent.',
+        INVALID_EVALUATION_DURATION: 'The evaluation duration is invalid.',
+        INVALID_EVALUATION_INPUT: 'The evaluation request is invalid.',
+    };
+    return messages[code] ?? 'The evaluation operation failed.';
+}
+
+type EvaluationLifecycleResult = {
+    enrollment: {
+        id: string;
+        status: string;
+        reviewedAt: Date | null;
+        reviewedByAdminId: string | null;
+        decisionReason: string | null;
+        approvedTrialDays: number | null;
+    };
+    subscription: {
+        id: string;
+        status: SubscriptionStatus;
+        trialStartedAt: Date | null;
+        trialEndsAt: Date | null;
+    };
+    replayed?: boolean;
+};
+
+function evaluationDto(result: EvaluationLifecycleResult) {
+    const iso = (value: Date | null | undefined) => value?.toISOString?.() ?? value ?? null;
+    return {
+        registration: {
+            id: result.enrollment.id,
+            status: result.enrollment.status,
+            reviewedAt: iso(result.enrollment.reviewedAt),
+            reviewedByAdminId: result.enrollment.reviewedByAdminId ?? null,
+            decisionReason: result.enrollment.decisionReason ?? null,
+            approvedTrialDays: result.enrollment.approvedTrialDays ?? null,
+        },
+        subscription: {
+            id: result.subscription.id,
+            status: result.subscription.status,
+            trialStartedAt: iso(result.subscription.trialStartedAt),
+            trialEndsAt: iso(result.subscription.trialEndsAt),
+        },
+        replayed: result.replayed === true,
+    };
+}
+
+async function handleEvaluationFailure(
+    req: Request,
+    res: Response,
+    action: string,
+    error: unknown,
+): Promise<void> {
+    if (error instanceof AdminAuditPersistenceError) {
+        respondAdminAuditUnavailable(res);
+        return;
+    }
+    const code = error instanceof SubscriptionLifecycleError
+        ? error.code
+        : (error && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
+            ? error.code
+            : 'EVALUATION_OPERATION_FAILED');
+    if (!await auditCoreAdminFailure(req, { action, targetId: req.params.id }, code)) {
+        respondAdminAuditUnavailable(res);
+        return;
+    }
+    res.status(evaluationErrorStatus(code)).json({
+        success: false,
+        error: { code, message: evaluationErrorMessage(code) },
+    });
+}
+
+router.post('/registrations/:id/approve',
+    requireAuditedAdminPermission('tenant.manage', 'EVALUATION_APPROVE'),
+    requireAuditedAdminStepUp('EVALUATION_APPROVE'),
+    param('id').isUUID(),
+    async (req: Request, res: Response) => {
+        if (!validationResult(req).isEmpty() || !hasExactBodyKeys(req.body, ['trialDays']) || req.body.trialDays !== 30) {
+            res.status(400).json({ success: false, error: { code: 'INVALID_EVALUATION_REQUEST', message: 'Approval requires exactly 30 trial days.' } });
+            return;
+        }
+        try {
+            const result = await prisma.$transaction(async (tx) => {
+                const changed = await approveEvaluationRequest(tx, {
+                    enrollmentId: req.params.id,
+                    adminId: req.adminUser!.id,
+                    now: new Date(),
+                    trialDays: 30,
+                });
+                await auditCoreAdminMutation(req, {
+                    action: 'EVALUATION_APPROVE',
+                    companyId: changed.enrollment.companyId,
+                    targetId: changed.enrollment.id,
+                    before: { status: 'PENDING_ADMIN_APPROVAL' },
+                    after: { status: changed.enrollment.status, trialEndsAt: changed.subscription.trialEndsAt },
+                    result: { outcome: 'success', replayed: changed.replayed === true },
+                }, tx);
+                return changed;
+            });
+            res.json({ success: true, data: evaluationDto(result) });
+        } catch (error) {
+            await handleEvaluationFailure(req, res, 'EVALUATION_APPROVE', error);
+        }
+    },
+);
+
+router.post('/registrations/:id/reject',
+    requireAuditedAdminPermission('tenant.manage', 'EVALUATION_REJECT'),
+    requireAuditedAdminStepUp('EVALUATION_REJECT'),
+    param('id').isUUID(),
+    async (req: Request, res: Response) => {
+        const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+        if (
+            !validationResult(req).isEmpty()
+            || !hasExactBodyKeys(req.body, ['reason'])
+            || reason.length < 3
+            || reason.length > 500
+        ) {
+            res.status(400).json({ success: false, error: { code: 'INVALID_EVALUATION_REQUEST', message: 'A rejection reason between 3 and 500 characters is required.' } });
+            return;
+        }
+        try {
+            const result = await prisma.$transaction(async (tx) => {
+                const changed = await rejectEvaluationRequest(tx, {
+                    enrollmentId: req.params.id,
+                    adminId: req.adminUser!.id,
+                    now: new Date(),
+                    reason,
+                });
+                await auditCoreAdminMutation(req, {
+                    action: 'EVALUATION_REJECT',
+                    companyId: changed.enrollment.companyId,
+                    targetId: changed.enrollment.id,
+                    before: { status: 'PENDING_ADMIN_APPROVAL' },
+                    after: { status: changed.enrollment.status },
+                    metadata: { reason },
+                    result: { outcome: 'success' },
+                }, tx);
+                return changed;
+            });
+            res.json({ success: true, data: evaluationDto(result) });
+        } catch (error) {
+            await handleEvaluationFailure(req, res, 'EVALUATION_REJECT', error);
+        }
+    },
+);
+
+router.patch('/registrations/:id/remaining-days',
+    requireAuditedAdminPermission('tenant.manage', 'EVALUATION_REMAINING_DAYS'),
+    requireAuditedAdminStepUp('EVALUATION_REMAINING_DAYS'),
+    param('id').isUUID(),
+    async (req: Request, res: Response) => {
+        const daysRemaining = req.body?.daysRemaining;
+        if (
+            !validationResult(req).isEmpty()
+            || !hasExactBodyKeys(req.body, ['daysRemaining'])
+            || !Number.isInteger(daysRemaining)
+            || daysRemaining < 1
+            || daysRemaining > 365
+        ) {
+            res.status(400).json({ success: false, error: { code: 'INVALID_EVALUATION_REQUEST', message: 'Remaining days must be an integer between 1 and 365.' } });
+            return;
+        }
+        try {
+            const result = await prisma.$transaction(async (tx) => {
+                const changed = await setEvaluationRemainingDays(tx, {
+                    enrollmentId: req.params.id,
+                    adminId: req.adminUser!.id,
+                    now: new Date(),
+                    daysRemaining,
+                });
+                await auditCoreAdminMutation(req, {
+                    action: 'EVALUATION_REMAINING_DAYS',
+                    companyId: changed.enrollment.companyId,
+                    targetId: changed.enrollment.id,
+                    after: { daysRemaining, trialEndsAt: changed.subscription.trialEndsAt },
+                    result: { outcome: 'success' },
+                }, tx);
+                return changed;
+            });
+            res.json({ success: true, data: evaluationDto(result) });
+        } catch (error) {
+            await handleEvaluationFailure(req, res, 'EVALUATION_REMAINING_DAYS', error);
+        }
+    },
+);
+
+router.get('/tenants/:id/users',
+    requireAdminPermission('tenant.read'),
+    param('id').isUUID(),
+    query('page').optional().isInt({ min: 1, max: 10000 }),
+    query('pageSize').optional().isInt({ min: 1, max: 100 }),
+    query('search').optional().isString().isLength({ max: 200 }),
+    async (req: Request, res: Response) => {
+        if (!validationResult(req).isEmpty()) {
+            res.status(400).json({ success: false, error: { code: 'INVALID_TENANT_USER_FILTERS', message: 'Tenant user filters are invalid.' } });
+            return;
+        }
+        try {
+            const result = await listAdminTenantUsers(prisma, {
+                companyId: req.params.id,
+                page: Number.parseInt(String(req.query.page ?? '1'), 10),
+                pageSize: Number.parseInt(String(req.query.pageSize ?? '25'), 10),
+                search: String(req.query.search ?? '').trim(),
+            });
+            res.json({ success: true, ...result });
+        } catch (error) {
+            const code = error instanceof AdminTenantUserError ? error.code : 'TENANT_USER_LIST_FAILED';
+            res.status(code === 'TENANT_NOT_FOUND' ? 404 : 500).json({ success: false, error: { code, message: code === 'TENANT_NOT_FOUND' ? 'Tenant not found.' : 'Tenant users could not be loaded.' } });
+        }
+    },
+);
+
+router.patch('/tenants/:id/users/:userId/access',
+    requireAuditedAdminPermission('tenant.manage', 'TENANT_USER_ACCESS'),
+    requireAuditedAdminStepUp('TENANT_USER_ACCESS'),
+    param('id').isUUID(),
+    param('userId').isUUID(),
+    async (req: Request, res: Response) => {
+        const action = req.body?.action;
+        const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+        if (
+            !validationResult(req).isEmpty()
+            || !hasExactBodyKeys(req.body, ['action', 'reason'])
+            || (action !== 'SUSPEND' && action !== 'REACTIVATE')
+            || reason.length < 3
+            || reason.length > 500
+        ) {
+            res.status(400).json({ success: false, error: { code: 'INVALID_TENANT_USER_ACCESS_REQUEST', message: 'A valid action and reason between 3 and 500 characters are required.' } });
+            return;
+        }
+        try {
+            const result = await changeAdminTenantUserAccess(prisma, {
+                companyId: req.params.id,
+                userId: req.params.userId,
+                action,
+                reason,
+                now: new Date(),
+            }, async (tx, changed) => {
+                await auditCoreAdminMutation(req, {
+                    action: 'TENANT_USER_ACCESS',
+                    companyId: changed.companyId,
+                    userId: changed.userId,
+                    targetId: changed.userId,
+                    before: changed.before,
+                    after: changed.after,
+                    metadata: { accessAction: changed.action, reason: changed.reason },
+                    result: { outcome: 'success' },
+                }, tx);
+            });
+            res.json({ success: true, data: result.user });
+        } catch (error) {
+            if (error instanceof AdminAuditPersistenceError) {
+                respondAdminAuditUnavailable(res);
+                return;
+            }
+            const code = error instanceof AdminTenantUserError
+                ? error.code
+                : (error && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
+                    ? error.code
+                    : 'TENANT_USER_ACCESS_FAILED');
+            if (!await auditCoreAdminFailure(req, {
+                action: 'TENANT_USER_ACCESS', companyId: req.params.id, userId: req.params.userId, targetId: req.params.userId,
+            }, code)) {
+                respondAdminAuditUnavailable(res);
+                return;
+            }
+            const status = code === 'TENANT_USER_NOT_FOUND' || code === 'TENANT_NOT_FOUND' ? 404
+                : code.startsWith('INVALID_') ? 400 : 409;
+            res.status(status).json({ success: false, error: { code, message: 'The tenant user access change could not be completed.' } });
+        }
+    },
+);
+
 // Get tenant detail
 router.get('/tenants/:id', requireAdminPermission('tenant.read'), async (req: Request, res: Response) => {
     try {
@@ -212,7 +714,7 @@ router.post('/tenants', requireAuditedAdminPermission('tenant.manage', 'TENANT_C
         .isString()
         .customSanitizer(normalizeOrganizationCode)
         .custom(isValidOrganizationCode),
-    body('plan').optional().isIn(['basic', 'pro', 'enterprise']),
+    body('plan').optional().isIn(ADMIN_PLAN_CODES),
     body('adminEmail').optional().isEmail(),
     body('adminName').optional().isString(),
     body('adminPassword').custom((value, { req }) => {
@@ -301,6 +803,9 @@ router.post('/tenants', requireAuditedAdminPermission('tenant.manage', 'TENANT_C
                 }
             }
 
+            const selectedPlan = plan || 'basic';
+            const defaultCompanyLimits = getDefaultCompanyLimits(selectedPlan);
+
             // Provision tenant in a transaction
             const result = await prisma.$transaction(async (tx) => {
                 // 1. Create company
@@ -308,14 +813,14 @@ router.post('/tenants', requireAuditedAdminPermission('tenant.manage', 'TENANT_C
                     data: {
                         name,
                         subdomain,
-                        plan: plan || 'basic',
+                        plan: selectedPlan,
                         status: trialEndsAt ? 'trial' : 'active',
                         isActive: true,
                         billingEmail: billingEmail || null,
                         subscriptionStartDate: new Date(),
                         trialEndsAt,
-                        maxUsers: maxUsers || (plan === 'enterprise' ? 999 : plan === 'pro' ? 50 : 10),
-                        maxFacilities: maxFacilities || (plan === 'enterprise' ? 999 : plan === 'pro' ? 20 : 5)
+                        maxUsers: maxUsers ?? defaultCompanyLimits.maxUsers,
+                        maxFacilities: maxFacilities ?? defaultCompanyLimits.maxFacilities,
                     }
                 });
 
@@ -414,7 +919,7 @@ router.post('/tenants', requireAuditedAdminPermission('tenant.manage', 'TENANT_C
 // Update tenant
 router.patch('/tenants/:id', requireAuditedAdminPermission('tenant.manage', 'TENANT_UPDATE'), requireAuditedAdminStepUp('TENANT_UPDATE'),
     body('name').optional().isString(),
-    body('plan').optional().isIn(['basic', 'pro', 'enterprise']),
+    body('plan').optional().isIn(ADMIN_PLAN_CODES),
     body('maxUsers').optional().isInt({ min: 1 }),
     body('maxFacilities').optional().isInt({ min: 1 }),
     body('status').optional().isIn(['active', 'suspended', 'trial']),
@@ -426,7 +931,33 @@ router.patch('/tenants/:id', requireAuditedAdminPermission('tenant.manage', 'TEN
                 if (req.body[key] !== undefined) data[key] = req.body[key];
             }
 
+            let previousPlan: string | null = null;
+            let tenantUserIds: string[] = [];
             const tenant = await prisma.$transaction(async (tx) => {
+                if (data.plan !== undefined) {
+                    const existing = await tx.company.findUnique({
+                        where: { id: req.params.id },
+                        select: { plan: true },
+                    });
+                    if (existing && existing.plan !== data.plan) {
+                        previousPlan = existing.plan;
+                        // Plan move: limits follow the plan table unless the request sets them explicitly.
+                        const defaults = getDefaultCompanyLimits(data.plan);
+                        data.maxUsers ??= defaults.maxUsers;
+                        data.maxFacilities ??= defaults.maxFacilities;
+                        await applyAdminPlanChange(tx, {
+                            companyId: req.params.id,
+                            adminId: req.adminUser!.id,
+                            fromPlan: existing.plan,
+                            toPlan: data.plan,
+                            now: new Date(),
+                        });
+                        tenantUserIds = (await tx.user.findMany({
+                            where: { companyId: req.params.id },
+                            select: { id: true },
+                        })).map((user) => user.id);
+                    }
+                }
                 const updated = await tx.company.update({
                     where: { id: req.params.id },
                     data,
@@ -436,6 +967,7 @@ router.patch('/tenants/:id', requireAuditedAdminPermission('tenant.manage', 'TEN
                     companyId: updated.id,
                     targetId: updated.id,
                     metadata: { changedFields: Object.keys(data).sort() },
+                    ...(previousPlan !== null ? { before: { plan: previousPlan } } : {}),
                     after: {
                         plan: updated.plan,
                         status: updated.status,
@@ -447,6 +979,8 @@ router.patch('/tenants/:id', requireAuditedAdminPermission('tenant.manage', 'TEN
                 }, tx);
                 return updated;
             });
+            // Cached auth state carries company status/dates; refresh it on every instance.
+            tenantUserIds.forEach(invalidateUserCache);
 
             res.json({ success: true, data: tenant });
         } catch (error) {
@@ -561,7 +1095,8 @@ router.post('/tenants/:id/activate', requireAuditedAdminPermission('tenant.manag
 const impersonateLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
     max: 5,
-    message: { success: false, error: 'Too many impersonation attempts, slow down' },
+    store: createRateLimitStore('admin-impersonate'),
+    message: { success: false, error: { code: 'IMPERSONATE_RATE_LIMITED', message: 'Too many impersonation attempts, slow down' } },
     standardHeaders: true,
     legacyHeaders: false,
     validate: false});
@@ -570,31 +1105,20 @@ const impersonateLimiter = rateLimit({
 // Requires PLATFORM_ADMIN role and password re-verification
 router.post('/tenants/:id/impersonate', requireAuditedAdminPermission('tenant.impersonate', 'IMPERSONATE'), requireAuditedAdminStepUp('IMPERSONATE'), impersonateLimiter, async (req: Request, res: Response) => {
     try {
-        // Only PLATFORM_ADMIN can impersonate
-        if (!req.adminUser || req.adminUser.role !== 'PLATFORM_ADMIN') {
-            if (req.adminUser && !await auditCoreAdminFailure(req, {
-                action: 'IMPERSONATE', companyId: req.params.id, targetId: req.params.id,
-            }, 'IMPERSONATE_ROLE_REQUIRED')) {
-                respondAdminAuditUnavailable(res);
-                return;
-            }
-            res.status(403).json({ success: false, error: 'Impersonation requires PLATFORM_ADMIN role' });
-            return;
-        }
-
+        // Role authority is the tenant.impersonate permission enforced at the route.
         // Re-authentication: admin must provide their password to confirm identity
         const { confirmPassword } = req.body;
         if (!isBcryptCompatiblePassword(confirmPassword)) {
-            res.status(400).json({ success: false, error: 'Password confirmation required for impersonation' });
+            res.status(400).json({ success: false, error: { code: 'IMPERSONATE_PASSWORD_REQUIRED', message: 'Password confirmation required for impersonation' } });
             return;
         }
 
         const adminRecord = await prisma.adminUser.findUnique({
-            where: { id: req.adminUser.id },
-            select: { passwordHash: true }
+            where: { id: req.adminUser!.id },
+            select: { passwordHash: true, securityVersion: true }
         });
         if (!adminRecord) {
-            res.status(401).json({ success: false, error: 'Admin user not found' });
+            res.status(401).json({ success: false, error: { code: 'ADMIN_AUTH_REQUIRED', message: 'Admin user not found' } });
             return;
         }
 
@@ -603,14 +1127,14 @@ router.post('/tenants/:id/impersonate', requireAuditedAdminPermission('tenant.im
             // Log failed re-auth attempt
             await prisma.godAuditLog.create({
                 data: {
-                    adminUserId: req.adminUser.id,
+                    adminUserId: req.adminUser!.id,
                     action: 'IMPERSONATE_FAILED',
                     targetCompanyId: req.params.id,
                     description: `Failed impersonation re-authentication attempt`,
                     ipAddress: req.ip || 'unknown',
                     userAgent: req.headers['user-agent'] || undefined}
             });
-            res.status(403).json({ success: false, error: 'Password verification failed' });
+            res.status(403).json({ success: false, error: { code: 'IMPERSONATE_PASSWORD_INVALID', message: 'Password verification failed' } });
             return;
         }
 
@@ -625,7 +1149,7 @@ router.post('/tenants/:id/impersonate', requireAuditedAdminPermission('tenant.im
                 respondAdminAuditUnavailable(res);
                 return;
             }
-            res.status(404).json({ success: false, error: 'Tenant not found' });
+            res.status(404).json({ success: false, error: { code: 'TENANT_NOT_FOUND', message: 'Tenant not found' } });
             return;
         }
 
@@ -651,7 +1175,7 @@ router.post('/tenants/:id/impersonate', requireAuditedAdminPermission('tenant.im
                     respondAdminAuditUnavailable(res);
                     return;
                 }
-                res.status(404).json({ success: false, error: 'Target user not found or inactive' });
+                res.status(404).json({ success: false, error: { code: 'TARGET_USER_NOT_FOUND', message: 'Target user not found or inactive' } });
                 return;
             }
         } else {
@@ -673,24 +1197,26 @@ router.post('/tenants/:id/impersonate', requireAuditedAdminPermission('tenant.im
                     respondAdminAuditUnavailable(res);
                     return;
                 }
-                res.status(404).json({ success: false, error: 'No active admin found for this tenant' });
+                res.status(404).json({ success: false, error: { code: 'TENANT_ADMIN_NOT_FOUND', message: 'No active admin found for this tenant' } });
                 return;
             }
         }
 
-        const token = jwt.sign(
-            {
-                userId: targetUser.id,
-                email: targetUser.email,
-                role: targetUser.role,
-                companyId: targetUser.companyId,
-                type: 'impersonation',
-                godAdminId: req.adminUser!.id,
-                isGodSession: true
-            },
-            config.jwtSecret,
-            { expiresIn: '15m' }
-        );
+        const impersonatedUser = {
+            id: targetUser.id,
+            email: targetUser.email,
+            name: targetUser.name,
+            role: targetUser.role,
+            companyId: targetUser.companyId,
+        };
+        // The admin host only ever sees a one-time code; the tenant app exchanges it for the token.
+        const handoff = await issueImpersonationHandoff({
+            godAdminId: req.adminUser!.id,
+            godSecurityVersion: adminRecord.securityVersion,
+            companyId: company.id,
+            companyName: company.name,
+            user: impersonatedUser,
+        });
 
         // Log to GodAuditLog (NOT AdminAuditLog — invisible to tenants)
         await prisma.godAuditLog.create({
@@ -713,20 +1239,18 @@ router.post('/tenants/:id/impersonate', requireAuditedAdminPermission('tenant.im
         res.json({
             success: true,
             data: {
-                token,
-                user: {
-                    id: targetUser.id,
-                    email: targetUser.email,
-                    name: targetUser.name,
-                    role: targetUser.role,
-                    companyId: targetUser.companyId,
-                    companyName: company.name
-                },
+                url: impersonationHandoffUrl(handoff.code),
+                handoffExpiresAt: handoff.expiresAt.toISOString(),
+                user: { ...impersonatedUser, companyName: company.name },
                 subdomain: company.subdomain,
-                expiresIn: '15m'
+                expiresIn: IMPERSONATION_TOKEN_TTL
             }
         });
     } catch (error) {
+        if (error instanceof ImpersonationHandoffUnavailableError) {
+            res.status(503).json({ success: false, error: { code: 'IMPERSONATE_HANDOFF_UNAVAILABLE', message: 'Impersonation is temporarily unavailable.' } });
+            return;
+        }
         logger.error('Impersonate error', { error });
         if (!await auditCoreAdminFailure(req, {
             action: 'IMPERSONATE', companyId: req.params.id, targetId: req.params.id,
@@ -734,7 +1258,7 @@ router.post('/tenants/:id/impersonate', requireAuditedAdminPermission('tenant.im
             respondAdminAuditUnavailable(res);
             return;
         }
-        res.status(500).json({ success: false, error: 'Impersonation failed' });
+        res.status(500).json({ success: false, error: { code: 'IMPERSONATE_FAILED', message: 'Impersonation failed' } });
     }
 });
 
@@ -1091,10 +1615,12 @@ router.delete('/tenants/:id/domains/:domainId', requireAuditedAdminPermission('t
 // AUDIT LOG
 // ============================================
 
-router.get('/audit-logs', requireAdminPermission('activity.read'), async (req: Request, res: Response) => {
+// The admin audit log carries admin emails, IPs and action metadata, so it is a
+// security record rather than general activity that support staff may read.
+router.get('/audit-logs', requireAdminPermission('security.read'), async (req: Request, res: Response) => {
     try {
-        const page = parseInt(req.query.page as string) || 1;
-        const pageSize = parseInt(req.query.pageSize as string) || 50;
+        const page = Math.max(1, parseInt(req.query.page as string) || 1);
+        const pageSize = Math.min(100, Math.max(1, parseInt(req.query.pageSize as string) || 50));
         const companyId = req.query.companyId as string;
         const action = req.query.action as string;
 

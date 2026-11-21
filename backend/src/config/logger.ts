@@ -30,7 +30,9 @@ const SENSITIVE_KEY_PATTERN =
     /(password|passwd|pwd|secret|token|jwt|apikey|api[-_]?key|authorization|cookie|csrf|otp|mfa|totp|refresh|access[-_]?token|session[-_]?id|credit[-_]?card|cvv|ssn)/i;
 const PII_KEY_PATTERN = /(email|phone|mobile|tel|address|ipaddress|ip[-_]?address)/i;
 // Catches plain emails inside any string field (including templated messages)
-const EMAIL_REGEX = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
+// Quantifiers carry the RFC 5321 length caps (64 / 253): unbounded they are quadratic
+// on attacker-controlled strings such as a 16 KiB "a.a.a..." 404 URL.
+const EMAIL_REGEX = /\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,}\b/g;
 
 function maskEmail(email: string): string {
     const [local, domain] = email.split('@');

@@ -10,8 +10,31 @@ test('SEO checker accepts a freshly generated bilingual public site', async () =
   const root = await mkdtemp(path.join(tmpdir(), 'neryth-landing-seo-'));
   await buildLanding({ outDir: root, publish: false });
   const result = await checkSeo(root);
-  assert.equal(result.pages, 14);
-  assert.equal(result.sitemapUrls, 14);
+  assert.equal(result.pages, 30);
+  assert.equal(result.sitemapUrls, 30);
+  assert.equal(result.appLegalPages, 6);
+});
+
+test('SEO checker rejects an in-app legal copy that is indexable, links to the site, or is listed in the sitemap', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'neryth-landing-seo-app-'));
+  await buildLanding({ outDir: root, publish: false });
+  const pagePath = path.join(root, 'en', 'legal', 'app', 'privacy', 'index.html');
+  const html = await readFile(pagePath, 'utf8');
+
+  await writeFile(pagePath, html.replace('noindex,follow', 'index,follow'));
+  await assert.rejects(() => checkSeo(root), /app copy must be noindex/);
+  await writeFile(pagePath, html.replace('href="https://neryth.com/en/privacy/"', 'href="https://neryth.com/en/legal/app/privacy/"'));
+  await assert.rejects(() => checkSeo(root), /canonical must point at the normal page/);
+  await writeFile(pagePath, html.replace('</main>', '<a href="/en/pricing/">Pricing</a></main>'));
+  await assert.rejects(() => checkSeo(root), /links outside the in-app legal set: \/en\/pricing\//);
+  await writeFile(pagePath, html.replace('</main>', '</main><footer class="foot"></footer>'));
+  await assert.rejects(() => checkSeo(root), /must not carry site chrome or scripts/);
+  await writeFile(pagePath, html);
+
+  const sitemapPath = path.join(root, 'sitemap.xml');
+  const sitemap = await readFile(sitemapPath, 'utf8');
+  await writeFile(sitemapPath, sitemap.replace('</urlset>', '<!-- /en/legal/app/privacy/ --></urlset>'));
+  await assert.rejects(() => checkSeo(root), /sitemap must not list in-app legal copies/);
 });
 
 test('SEO checker rejects duplicate titles and missing sitemap routes', async () => {

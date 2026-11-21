@@ -20,6 +20,7 @@ import ConfirmDialog from '../components/ConfirmDialog';
 import { useForm } from 'react-hook-form';
 import HintButton from '../components/HintButton';
 import { useTerminology } from '../hooks/useTerminology';
+import { lowerCase } from '../lib/format';
 
 interface SupplierForm {
     name: string;
@@ -126,7 +127,7 @@ export default function Suppliers() {
                 <div>
                     <div className="flex items-center gap-2">
                         <h1 className="page-title">{i18n('suppliers.title')}</h1>
-                        <HintButton hint={i18n("suppliers.hint", { part: t.part.toLowerCase() })} />
+                        <HintButton hint={i18n("suppliers.hint", { part: lowerCase(t.part) })} />
                     </div>
                     <p className="page-subtitle">{i18n('suppliers.registered', { count: suppliers.length })}</p>
                 </div>
@@ -175,10 +176,10 @@ export default function Suppliers() {
                                 </div>
                                 {canManage && (
                                     <div className="flex gap-1">
-                                        <button onClick={() => openModal(s)} className="p-1.5 text-n-muted hover:text-n-text-sub rounded-lg transition-all duration-200 ease-maritime">
+                                        <button type="button" onClick={() => openModal(s)} aria-label={`${i18n('common.edit')}: ${s.name}`} className="inline-flex min-h-11 min-w-11 items-center justify-center text-n-muted hover:text-n-text-sub rounded-lg transition-all duration-200 ease-maritime">
                                             <Edit className="w-3.5 h-3.5" />
                                         </button>
-                                        <button onClick={() => setDeleteId(s.id)} className="p-1.5 text-n-muted hover:text-n-crit rounded-lg transition-all duration-200 ease-maritime">
+                                        <button type="button" onClick={() => setDeleteId(s.id)} aria-label={`${i18n('common.delete')}: ${s.name}`} className="inline-flex min-h-11 min-w-11 items-center justify-center text-n-muted hover:text-n-crit rounded-lg transition-all duration-200 ease-maritime">
                                             <Trash2 className="w-3.5 h-3.5" />
                                         </button>
                                     </div>

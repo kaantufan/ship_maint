@@ -24,6 +24,10 @@ const discoveredPython = spawnSync('sh', ['-c', 'command -v python3'], { encodin
 const realPython = process.platform === 'darwin' && fs.existsSync('/usr/bin/python3')
   ? '/usr/bin/python3'
   : discoveredPython;
+const commandLineToolsDirectory = process.platform === 'darwin'
+  && fs.existsSync('/Library/Developer/CommandLineTools')
+  ? '/Library/Developer/CommandLineTools'
+  : null;
 const realNode = process.execPath;
 
 const policyRelevantB2RcloneContractOverrides = [
@@ -524,6 +528,7 @@ exit 2
 
   const environment = {
     ...process.env,
+    ...(commandLineToolsDirectory ? { DEVELOPER_DIR: commandLineToolsDirectory } : {}),
     B2_BUCKET: 'fixture-bucket',
     B2_AUTHORIZATION_FILE: authorizationFile,
     B2_BUCKET_RESPONSE_FILE: bucketResponseFile,

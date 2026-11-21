@@ -174,4 +174,38 @@ describe('time-entry route scope propagation', () => {
     expect(res.statusCode).toBe(403);
     expect(res.body.error.code).toBe('FORBIDDEN');
   });
+
+  it.each([UserRole.TECHNICIAN, UserRole.VIEWER])('hides hourlyRate and totalCost from %s in every time-entry response', async (role) => {
+    const entry = { id: 'entry-1', userId: 'user-1', workOrderId: 'wo-1', duration: 60, hourlyRate: 35, totalCost: 35, startTime: new Date() };
+    vi.mocked(service.startTimer).mockResolvedValue(entry as never);
+    vi.mocked(service.stopTimer).mockResolvedValue(entry as never);
+    vi.mocked(service.getActiveTimer).mockResolvedValue(entry as never);
+    vi.mocked(service.getTimeEntriesByWorkOrder).mockResolvedValue([entry] as never);
+    vi.mocked(service.getTimeEntryById).mockResolvedValue(entry as never);
+    vi.mocked(service.updateTimeEntry).mockResolvedValue(entry as never);
+    vi.mocked(service.getTimeEntriesByDateRange).mockResolvedValue([entry] as never);
+    vi.mocked(service.calculateWorkOrderCosts).mockResolvedValue({ totalCost: 35, entryCount: 1 } as never);
+    const user = createMockUser({ role });
+    const calls: Array<[string, string, Record<string, unknown>]> = [
+      ['post', '/work-orders/:id/timer/start', { params: { id: 'wo-1' } }],
+      ['post', '/work-orders/:id/timer/stop', { params: { id: 'wo-1' } }],
+      ['get', '/work-orders/:id/time-entries', { params: { id: 'wo-1' } }],
+      ['get', '/time-entries/active', {}],
+      ['put', '/time-entries/:id', { params: { id: 'entry-1' }, body: { hourlyRate: 20 } }],
+      ['get', '/time-entries/user/summary', {}],
+    ];
+    for (const [method, path, extra] of calls) {
+      const res = createMockRes();
+      await handler(method, path)(createMockReq({ user, ...extra }), res);
+      expect(res.body.success, path).toBe(true);
+      expect(JSON.stringify(res.body), path).not.toMatch(/hourlyRate|totalCost/);
+    }
+  });
+
+  it('keeps hourlyRate and totalCost for MANAGER', async () => {
+    vi.mocked(service.getTimeEntriesByWorkOrder).mockResolvedValue([{ id: 'entry-1', hourlyRate: 35, totalCost: 35 }] as never);
+    const res = createMockRes();
+    await handler('get', '/work-orders/:id/time-entries')(request({ params: { id: 'wo-1' } }), res);
+    expect(res.body.data.timeEntries[0]).toMatchObject({ hourlyRate: 35, totalCost: 35 });
+  });
 });

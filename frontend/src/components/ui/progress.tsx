@@ -216,7 +216,7 @@ export function Stepper({
                                 'w-8 h-8 text-sm font-semibold',
                                 'transition-colors duration-200',
                                 isCompleted && 'bg-[rgb(var(--n-ok))] text-white',
-                                isCurrent && 'bg-[rgb(var(--n-accent))] text-white ring-4 ring-[rgb(var(--n-accent))]/20',
+                                isCurrent && 'bg-[rgb(var(--n-accent))] text-[rgb(var(--n-on-accent))] ring-4 ring-[rgb(var(--n-accent))]/20',
                                 isPending && 'bg-[rgb(var(--n-panel-alt))] text-[rgb(var(--n-muted))]'
                             )}
                         >

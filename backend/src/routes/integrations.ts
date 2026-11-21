@@ -5,19 +5,23 @@
  * GET    /facilities/:facilityId/integrations    — List integrations for facility
  * PUT    /integrations/:id                       — Update integration (ADMIN only)
  * DELETE /integrations/:id                       — Delete integration (ADMIN only)
- * POST   /integrations/webhook/receive           — Receive incoming webhook (public, HMAC-verified)
+ * POST   /integrations/webhook/receive           — Receive incoming webhook (public, HMAC-verified;
+ *                                                  mounted at /api/integrations and /api/v1/integrations,
+ *                                                  both exempt from CSRF in middleware/csrf.ts)
  */
 import { Router, Request, Response } from 'express';
 import crypto from 'crypto';
 import rateLimit from 'express-rate-limit';
+import { createRateLimitStore } from '../middleware/redisRateLimitStore';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { authenticate } from '../middleware/auth';
 import { requireRole } from '../middleware/requireRole';
-import { generateWorkOrderNumber } from '../services/workOrderService';
+import { retryOnWorkOrderNumberCollision } from '../services/workOrderService';
 import { prisma } from '../config/database';
 import { getRedisConnection } from '../queues';
 import { encryptSecret, decryptSecret } from '../utils/encryption';
 import logger from '../config/logger';
+import { COMPANY_AUTHENTICATION_STATE_SELECT, isCompanyAuthenticationEligible } from '../utils/userAuthorizationVersion';
 
 const router = Router();
 
@@ -31,6 +35,7 @@ const webhookReceiveLimiter = rateLimit({
     standardHeaders: true,
     legacyHeaders: false,
     validate: false,
+    store: createRateLimitStore('integration-webhook'),
     message: { success: false, error: 'Too many webhook requests. Please slow down.' }
 });
 
@@ -57,6 +62,26 @@ async function isWebhookReplay(key: string): Promise<boolean> {
     if (exp && exp > now) return true;
     memReplay.set(key, now + REPLAY_TTL_MS);
     return false;
+}
+
+// Give the key back when processing failed after it was consumed, so the sender's retry is
+// processed (idempotently, via the external-id mapping) instead of bounced as a replay.
+async function releaseWebhookReplay(key: string): Promise<void> {
+    memReplay.delete(key);
+    try {
+        await getRedisConnection()?.del(key);
+    } catch (err) {
+        logger.warn('Webhook replay key release via Redis failed', { error: (err as Error)?.message });
+    }
+}
+
+const WORK_ORDER_PRIORITIES = new Set(['LOW', 'MEDIUM', 'HIGH', 'CRITICAL']);
+
+function isUniqueViolation(error: unknown, target: string): boolean {
+    const candidate = error as { code?: unknown; meta?: { target?: unknown } } | null;
+    if (candidate?.code !== 'P2002') return false;
+    const t = candidate.meta?.target;
+    return (Array.isArray(t) ? t.map(String).join(',') : String(t ?? '')).includes(target);
 }
 
 // ─── Authenticated + ADMIN routes ──────────────────────────────────
@@ -279,6 +304,7 @@ router.delete(
  * Supported actions: CREATE_WORK_ORDER
  */
 router.post('/webhook/receive', webhookReceiveLimiter, async (req: Request, res: Response) => {
+    let replayKey: string | null = null;
     try {
         const signature = req.headers['x-neryth-signature'] as string;
         if (!signature) {
@@ -321,7 +347,8 @@ router.post('/webhook/receive', webhookReceiveLimiter, async (req: Request, res:
                 id: true,
                 secretHash: true,
                 companyId: true,
-                facilityId: true}});
+                facilityId: true,
+                company: { select: COMPANY_AUTHENTICATION_STATE_SELECT }}});
 
         if (!integration) {
             res.status(404).json({ success: false, error: 'Integration not found or disabled' });
@@ -331,7 +358,9 @@ router.post('/webhook/receive', webhookReceiveLimiter, async (req: Request, res:
         // Verify HMAC-SHA256 signature
         const expectedSignature = crypto
             .createHmac('sha256', decryptSecret(integration.secretHash))
-            .update(JSON.stringify(req.body))
+            // Raw request bytes (captured in index.ts for this route). The
+            // re-serialised fallback only applies when no body was parsed.
+            .update((req as Request & { rawBody?: Buffer }).rawBody ?? JSON.stringify(req.body))
             .digest('hex');
 
         const isValid = crypto.timingSafeEqual(
@@ -344,6 +373,13 @@ router.post('/webhook/receive', webhookReceiveLimiter, async (req: Request, res:
                 integrationId: integration.id,
                 facilityId});
             res.status(401).json({ success: false, error: 'Invalid signature' });
+            return;
+        }
+
+        // Same tenant lifecycle gate as interactive login and API keys (checked only after the
+        // signature so tenant state is not an oracle for unsigned callers).
+        if (!isCompanyAuthenticationEligible(integration.company)) {
+            res.status(403).json({ success: false, error: 'Company account is suspended' });
             return;
         }
 
@@ -360,10 +396,14 @@ router.post('/webhook/receive', webhookReceiveLimiter, async (req: Request, res:
 
         // H5 — replay protection: a verified signature is accepted at most once within
         // the freshness window, so a captured-and-replayed request is rejected.
-        if (await isWebhookReplay(`webhook:replay:${integration.id}:${signature}`)) {
+        // Hex is case-insensitive: key on the lower-cased digest so a re-cased copy of a
+        // captured signature cannot mint a fresh replay key.
+        const key = `webhook:replay:${integration.id}:${signature.toLowerCase()}`;
+        if (await isWebhookReplay(key)) {
             res.status(409).json({ success: false, error: 'Duplicate webhook delivery (replay detected)' });
             return;
         }
+        replayKey = key;
 
         // Dispatch based on action
         const companyId = integration.companyId;
@@ -378,6 +418,13 @@ router.post('/webhook/receive', webhookReceiveLimiter, async (req: Request, res:
                     return;
                 }
 
+                // data.priority flows into a Prisma enum column: reject anything else with a 400
+                // instead of a 500 after the replay key has been consumed.
+                if (data.priority !== undefined && !WORK_ORDER_PRIORITIES.has(data.priority)) {
+                    res.status(400).json({ success: false, error: 'data.priority must be one of LOW, MEDIUM, HIGH, CRITICAL' });
+                    return;
+                }
+
                 // Verify facility exists in company
                 const facility = await db.facility.findFirst({
                     where: { id: facilityId },
@@ -386,6 +433,36 @@ router.post('/webhook/receive', webhookReceiveLimiter, async (req: Request, res:
                     res.status(404).json({ success: false, error: 'Facility not found' });
                     return;
                 }
+
+                // Idempotency key: the sender's work-order id. Without one, fall back to the
+                // (signed) signature so a byte-identical redelivery still maps to the same order.
+                const rawExternalId = data.externalWOId;
+                const externalWOId = (typeof rawExternalId === 'string' || typeof rawExternalId === 'number') && String(rawExternalId).trim()
+                    ? String(rawExternalId).trim().slice(0, 255)
+                    : `EXT-${signature.toLowerCase()}`;
+
+                const sendProcessed = async (): Promise<boolean> => {
+                    const mapping = await db.externalWorkOrderMapping.findFirst({
+                        where: { integrationId: integration.id, externalWOId },
+                        select: { nerythWOId: true }});
+                    if (!mapping) return false;
+                    const existing = await db.workOrder.findFirst({
+                        where: { id: mapping.nerythWOId },
+                        select: { id: true, workOrderNumber: true }});
+                    if (!existing) {
+                        res.status(409).json({ success: false, error: 'External work order id is already mapped to a removed work order' });
+                        return true;
+                    }
+                    logger.info('Duplicate external work order delivery; returning existing work order', {
+                        workOrderId: existing.id, integrationId: integration.id, externalSystemId });
+                    res.status(201).json({
+                        success: true,
+                        data: { workOrderId: existing.id, workOrderNumber: existing.workOrderNumber }});
+                    return true;
+                };
+
+                // Re-delivery of an already-processed event (new signature/timestamp, same external id).
+                if (await sendProcessed()) return;
 
                 // Find a system user (ADMIN) to attribute the WO creation to
                 const systemUser = await db.user.findFirst({
@@ -399,34 +476,43 @@ router.post('/webhook/receive', webhookReceiveLimiter, async (req: Request, res:
                     return;
                 }
 
-                const workOrderNumber = await generateWorkOrderNumber(db, companyId);
+                let workOrder: { id: string; workOrderNumber: string };
+                try {
+                    // Work order and external mapping commit together or not at all.
+                    workOrder = await retryOnWorkOrderNumberCollision((workOrderNumber) => db.$transaction(async (tx) => {
+                        const created = await tx.workOrder.create({
+                            data: {
+                                workOrderNumber,
+                                title: String(data.title).slice(0, 500),
+                                description: data.description
+                                    ? String(data.description).slice(0, 5000)
+                                    : null,
+                                type: 'CORRECTIVE',
+                                priority: data.priority || 'MEDIUM',
+                                status: 'OPEN',
+                                facilityId,
+                                createdById: systemUser.id,
+                                companyId},
+                            select: {
+                                id: true,
+                                workOrderNumber: true}});
 
-                const workOrder = await db.workOrder.create({
-                    data: {
-                        workOrderNumber,
-                        title: String(data.title).slice(0, 500),
-                        description: data.description
-                            ? String(data.description).slice(0, 5000)
-                            : null,
-                        type: 'CORRECTIVE',
-                        priority: data.priority || 'MEDIUM',
-                        status: 'OPEN',
-                        facilityId,
-                        createdById: systemUser.id,
-                        companyId},
-                    select: {
-                        id: true,
-                        workOrderNumber: true}});
-
-                // Create external mapping
-                await db.externalWorkOrderMapping.create({
-                    data: {
-                        nerythWOId: workOrder.id,
-                        externalSystemId,
-                        externalWOId: data.externalWOId || `EXT-${Date.now()}`,
-                        integrationId: integration.id,
-                        facilityId,
-                        companyId}});
+                        await tx.externalWorkOrderMapping.create({
+                            data: {
+                                nerythWOId: created.id,
+                                externalSystemId,
+                                externalWOId,
+                                integrationId: integration.id,
+                                facilityId,
+                                companyId}});
+                        return created;
+                    }));
+                } catch (error) {
+                    // A concurrent delivery of the same event won the unique
+                    // (integrationId, externalWOId): our transaction rolled back, answer with its order.
+                    if (isUniqueViolation(error, 'externalWOId') && await sendProcessed()) return;
+                    throw error;
+                }
 
                 logger.info('Work order created via external webhook', {
                     workOrderId: workOrder.id,
@@ -450,6 +536,7 @@ router.post('/webhook/receive', webhookReceiveLimiter, async (req: Request, res:
                 return;
         }
     } catch (error) {
+        if (replayKey) await releaseWebhookReplay(replayKey);
         logger.error('Failed to process incoming webhook', { error });
         res.status(500).json({ success: false, error: 'Failed to process webhook' });
     }

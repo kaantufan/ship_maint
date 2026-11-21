@@ -7,10 +7,11 @@
  * Includes progress tracking for large document processing.
  */
 
-import { RecursiveCharacterTextSplitter } from 'langchain/text_splitter';
+import { RecursiveCharacterTextSplitter } from '@langchain/textsplitters';
 import type { Embeddings } from '@langchain/core/embeddings';
 import type { Document as DocumentInterface } from '@langchain/core/documents';
 import { createEmbeddingModel, withRateLimit, AIProviderError } from './aiProviderService';
+import { estimateProviderTextTokenUpperBound } from './promptBudget';
 import { getAIConfig } from '../../config/aiConfig';
 import {
     prepareProviderData,
@@ -61,6 +62,20 @@ export class EmbeddingError extends Error {
     ) {
         super(message);
         this.name = 'EmbeddingError';
+    }
+}
+
+function assertEmbeddingVector(
+    value: unknown,
+    expectedDimensions: number,
+): asserts value is number[] {
+    if (!Array.isArray(value) || value.length !== expectedDimensions) {
+        throw new EmbeddingError(
+            `Provider embedding must be exactly ${expectedDimensions}-dimensional`,
+        );
+    }
+    if (!value.every(component => typeof component === 'number' && Number.isFinite(component))) {
+        throw new EmbeddingError('Provider embedding must contain only finite numeric values');
     }
 }
 
@@ -248,8 +263,18 @@ export async function generateEmbeddingsBatch(
 
         const embeddings = await withRateLimit(
             () => model.embedDocuments(providerTexts),
-            validTexts.length * 500 // Rough token estimate
+            providerTexts.reduce(
+                (sum, value) => sum + estimateProviderTextTokenUpperBound(value),
+                0,
+            ),
         ) as number[][];
+        if (embeddings.length !== validTexts.length) {
+            throw new EmbeddingError('Provider embedding batch size does not match the request');
+        }
+        const dimensions = getAIConfig().embeddings.dimensions;
+        for (const embedding of embeddings) {
+            assertEmbeddingVector(embedding, dimensions);
+        }
 
         // Map back to original order including empty strings
         let validIndex = 0;
@@ -295,10 +320,12 @@ export async function generateEmbedding(
 
     try {
         const providerText = prepareProviderData(text, selectedPolicy);
-        return await withRateLimit(
+        const embedding = await withRateLimit(
             () => model.embedQuery(providerText),
-            text.length / 4 // Rough token estimate
+            estimateProviderTextTokenUpperBound(providerText),
         );
+        assertEmbeddingVector(embedding, getAIConfig().embeddings.dimensions);
+        return embedding;
     } catch (error) {
         if (error instanceof AIProviderError && error.code === ErrorCode.RATE_LIMITED) {
             throw new AIProviderError('AI request rate limited', error.provider, error.code);

@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { MemoryRouter } from 'react-router-dom';
 
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
@@ -13,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   facilitiesAPI: { getAll: vi.fn() },
   toast: { success: vi.fn(), error: vi.fn() },
   currentFacility: { id: 'facility-current', name: 'Current Facility' } as null | { id: string; name: string },
+  user: { id: 'manager-1', role: 'MANAGER', primaryFacilityId: 'facility-primary' } as Record<string, unknown>,
 }));
 
 vi.mock('react-router-dom', async (importOriginal) => ({
@@ -26,8 +28,9 @@ vi.mock('../services/api', () => ({
   facilitiesAPI: mocks.facilitiesAPI,
 }));
 
-vi.mock('../store/authStore', () => ({
-  useAuthStore: () => ({ user: { id: 'manager-1', role: 'MANAGER', primaryFacilityId: 'facility-primary' } }),
+vi.mock('../store/authStore', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../store/authStore')>()),
+  useAuthStore: () => ({ user: mocks.user }),
 }));
 
 vi.mock('../store/facilityStore', () => ({
@@ -83,6 +86,7 @@ describe('CertificateCreate workflow', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.currentFacility = { id: 'facility-current', name: 'Current Facility' };
+    mocks.user = { id: 'manager-1', role: 'MANAGER', primaryFacilityId: 'facility-primary', rank: { permissions: ['CERTIFICATE_CREATE'] } };
     mocks.facilitiesAPI.getAll.mockResolvedValue({
       data: [
         { id: 'facility-first', name: 'First Facility' },
@@ -90,6 +94,20 @@ describe('CertificateCreate workflow', () => {
       ],
     });
     mocks.certificatesAPI.create.mockResolvedValue({ data: { id: 'certificate-1' } });
+  });
+
+  it('denies the create form to a VIEWER even when the rank carries CERTIFICATE_CREATE', () => {
+    mocks.user = { id: 'viewer-1', role: 'VIEWER', rank: { permissions: ['CERTIFICATE_CREATE'] } };
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={new QueryClient()}>
+          <CertificateCreate />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByRole('heading', { name: 'errors.unauthorized' })).toBeInTheDocument();
+    expect(mocks.certificatesAPI.create).not.toHaveBeenCalled();
   });
 
   it('defaults the form to the selected shared facility', async () => {

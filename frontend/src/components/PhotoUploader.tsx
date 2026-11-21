@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback, useMemo } from 'react';
+import { useState, useRef, useCallback, useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -44,6 +44,16 @@ export default function PhotoUploader({
     const [isCameraOpen, setIsCameraOpen] = useState(false);
     const fileInputRef = useRef<HTMLInputElement>(null);
     const cameraInputRef = useRef<HTMLInputElement>(null);
+
+    // Full-screen preview closes with Escape (keyboard users cannot click the backdrop).
+    useEffect(() => {
+        if (!previewUrl) return undefined;
+        const onKeyDown = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') setPreviewUrl(null);
+        };
+        document.addEventListener('keydown', onKeyDown);
+        return () => document.removeEventListener('keydown', onKeyDown);
+    }, [previewUrl]);
 
     const queryKey = useMemo(
         () => ['maintenance', recordId, 'photos'] as const,
@@ -174,11 +184,12 @@ export default function PhotoUploader({
                                     onClick={() => setPreviewUrl(photo.url)}
                                 />
                                 {/* Overlay */}
-                                <div className="absolute inset-0 bg-black/0 group-hover:bg-black/40 transition-colors duration-200 flex items-center justify-center gap-2 opacity-0 group-hover:opacity-100">
+                                <div className="absolute inset-0 bg-black/0 group-hover:bg-black/40 transition-colors duration-200 flex items-center justify-center gap-2 opacity-0 group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100">
                                     <button
                                         type="button"
                                         onClick={(e) => { e.stopPropagation(); setPreviewUrl(photo.url); }}
-                                        className="p-1.5 bg-white/90 rounded-full"
+                                        aria-label={`${t('common.preview')}: ${photo.fileName}`}
+                                        className="p-3 bg-white/90 rounded-full"
                                     >
                                         <ZoomIn className="w-4 h-4 text-n-text" />
                                     </button>
@@ -186,10 +197,11 @@ export default function PhotoUploader({
                                         <button
                                             type="button"
                                             onClick={(e) => { e.stopPropagation(); deleteMutation.mutate(photo.id); }}
-                                            className="p-1.5 bg-n-crit/90 rounded-full"
+                                            aria-label={`${t('common.delete')}: ${photo.fileName}`}
+                                            className="p-3 bg-n-crit/90 rounded-full"
                                             disabled={deleteMutation.isPending}
                                         >
-                                            <Trash2 className="w-4 h-4 text-white" />
+                                            <Trash2 className="w-4 h-4 text-[rgb(var(--n-on-crit))]" />
                                         </button>
                                     )}
                                 </div>
@@ -244,6 +256,9 @@ export default function PhotoUploader({
                 {previewUrl && (
                     <motion.div
                         className="fixed inset-0 z-[100] bg-black/90 flex items-center justify-center p-4"
+                        role="dialog"
+                        aria-modal="true"
+                        aria-label={t('common.preview')}
                         initial={{ opacity: 0 }}
                         animate={{ opacity: 1 }}
                         exit={{ opacity: 0 }}
@@ -251,14 +266,16 @@ export default function PhotoUploader({
                     >
                         <motion.img
                             src={previewUrl}
-                            alt="Preview"
+                            alt={t('common.preview')}
                             className="max-w-full max-h-full object-contain rounded-lg"
                             initial={{ scale: 0.8, opacity: 0 }}
                             animate={{ scale: 1, opacity: 1 }}
                             exit={{ scale: 0.8, opacity: 0 }}
                         />
                         <button
-                            className="absolute top-4 right-4 p-2 bg-white/20 rounded-full text-white hover:bg-white/30 transition-colors duration-200"
+                            type="button"
+                            aria-label={t('common.close')}
+                            className="absolute top-4 right-4 p-3 bg-white/20 rounded-full text-white hover:bg-white/30 transition-colors duration-200"
                             onClick={() => setPreviewUrl(null)}
                         >
                             <X className="w-6 h-6" />

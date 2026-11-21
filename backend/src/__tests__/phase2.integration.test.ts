@@ -119,7 +119,7 @@ vi.mock('../config/logger', () => ({
 }));
 
 vi.mock('bullmq', () => ({
-    Queue: vi.fn().mockImplementation(() => mockQueue),
+    Queue: vi.fn().mockImplementation(function () { return mockQueue; }),
     Worker: vi.fn(),
 }));
 
@@ -225,7 +225,7 @@ describe('Phase 2 Integration Tests', () => {
         // (e.g. Queue → mockQueue). Re-establish the BullMQ Queue impl here so
         // every test sees a working `new Queue(...)` returning our mockQueue.
         const bullmq = await import('bullmq');
-        (bullmq.Queue as any).mockImplementation(() => mockQueue);
+        (bullmq.Queue as any).mockImplementation(function () { return mockQueue; });
     });
 
     afterEach(() => {

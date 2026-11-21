@@ -296,6 +296,20 @@ describe('fleet selected-facility isolation', () => {
         expect(mocks.getTenantPrisma).toHaveBeenCalledWith(COMPANY_ID);
     });
 
+    it('rejects REQUESTER in the mounted chain before facility resolution or cache', async () => {
+        mocks.authenticate.mockImplementationOnce((req: { user?: unknown }, _res: unknown, next: () => void) => {
+            req.user = { id: 'requester-a', companyId: COMPANY_ID, role: 'REQUESTER' };
+            next();
+        });
+
+        const mountedResponse = await fetchMountedFleetOverview(FACILITY_A);
+
+        expect(mountedResponse.status).toBe(403);
+        expect(mocks.facilityResolver).not.toHaveBeenCalled();
+        expect(mocks.cacheGet).not.toHaveBeenCalled();
+        expect(mocks.getTenantPrisma).not.toHaveBeenCalled();
+    });
+
     it('scopes every overview, health, alerts and comparison read to resolved X-Facility-ID=A', async () => {
         for (const path of ['/overview', '/health-scores', '/alerts', '/comparison']) {
             const res = response();
@@ -361,6 +375,26 @@ describe('fleet selected-facility isolation', () => {
             COMPANY_ID, 'fleet', 'v1', 'overview', second.facilityId,
         );
         expect(mocks.globalFacilityAssignments).not.toHaveBeenCalled();
+    });
+
+    it('ranks critical alerts ahead of older high-severity alerts', async () => {
+        const day = 24 * 60 * 60 * 1000;
+        mocks.db.part.findMany.mockResolvedValue([{
+            id: 'part-a', name: 'Pump', criticality: 'MEDIUM',
+            nextMaintenanceDate: new Date(Date.now() - 20 * day),
+            system: { name: 'Cooling', facility: { id: FACILITY_A, name: 'Facility A' } },
+        }]);
+        mocks.db.certificate.findMany.mockResolvedValue([{
+            id: 'cert-a', name: 'Class certificate', category: 'CLASS',
+            expiryDate: new Date(Date.now() - 1 * day),
+            facility: { id: FACILITY_A, name: 'Facility A' },
+        }]);
+        const res = response();
+
+        await getHandler('/alerts')(request(FACILITY_A), res);
+
+        expect(res.statusCode).toBe(200);
+        expect(res.body.data.map((alert: { severity: string }) => alert.severity)).toEqual(['critical', 'high']);
     });
 
     it.each(['/overview', '/health-scores', '/alerts', '/comparison'])(

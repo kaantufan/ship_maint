@@ -4,6 +4,7 @@ import type { Request } from 'express';
 const mocks = vi.hoisted(() => ({
   db: {
     facility: { findMany: vi.fn(), findFirst: vi.fn() },
+    part: { findFirst: vi.fn() },
     workOrder: { findMany: vi.fn(), findFirst: vi.fn(), count: vi.fn(), create: vi.fn() },
     user: { findFirst: vi.fn() },
     activityLog: { create: vi.fn() },
@@ -104,6 +105,24 @@ describe('external API facility boundary', () => {
     await handler('post', '/work-orders')({ headers: { 'idempotency-key': 'foreign-1' }, body: { facilityId: 'facility-b', title: 'Foreign write' } }, res);
     expect(res.statusCode).toBe(403);
     expect(res.body?.error?.code).toBe('FACILITY_SCOPE_DENIED');
+    expect(mocks.db.workOrder.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects equipment that is not in the key-scoped facility before any write', async () => {
+    mocks.db.facility.findFirst.mockResolvedValue({ id: 'facility-a' });
+    mocks.db.part.findFirst.mockResolvedValue(null);
+    const res = response();
+
+    await handler('post', '/work-orders')({
+      headers: { 'idempotency-key': 'foreign-part-1' },
+      body: { facilityId: 'facility-a', title: 'Inspect pump', equipmentId: 'part-other-tenant' },
+    }, res);
+
+    expect(res.statusCode).toBe(404);
+    expect(res.body?.error?.code).toBe('EQUIPMENT_NOT_FOUND');
+    expect(mocks.db.part.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'part-other-tenant', system: { facilityId: 'facility-a', deletedAt: null } },
+    }));
     expect(mocks.db.workOrder.create).not.toHaveBeenCalled();
   });
 

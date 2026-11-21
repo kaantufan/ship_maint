@@ -3,6 +3,7 @@ import { Prisma, NotificationDeliveryStatus, NotificationOutboxChannel, Notifica
 import type { TenantPrismaClient } from '../config/tenantPrisma';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { prisma } from '../config/database';
+import { config } from '../config';
 import { sendMail } from '../config/email';
 import { renderEmailTemplate } from '../templates/emailTemplates';
 import { sendSSEToUser } from '../routes/notificationStream';
@@ -13,6 +14,9 @@ import {
   getProcurementNotificationPolicy,
 } from './procurementNotificationPolicy';
 import {
+  EVALUATION_REVIEW_RECIPIENT,
+  EVALUATION_REVIEW_REQUEST_EVENT,
+  MOBILE_DELETION_NOTICE_EVENT,
   processInvitationOutboxRow,
   TENANT_ACCESS_INVITATION_EVENT,
 } from './tenantAccessInvitationDelivery';
@@ -83,8 +87,8 @@ async function resolveRecipientScope(
   lockRows = false,
 ): Promise<RecipientScopeResult> {
   if (!row.recipientId) return { allowed: false, reason: 'NOTIFICATION_RECIPIENT_MISSING' };
-  if (lockRows && typeof (db as any).$queryRaw === 'function') {
-    await (db as any).$queryRaw(Prisma.sql`
+  if (lockRows && '$queryRaw' in db && typeof db.$queryRaw === 'function') {
+    await db.$queryRaw(Prisma.sql`
       SELECT "id"
         FROM "users"
        WHERE "id" = ${row.recipientId}
@@ -431,6 +435,162 @@ async function deliverEmail(row: ClaimedOutboxRow, policyType: string, correlati
   );
 }
 
+// Fixed-recipient operator notices: exact payload keys (no extras), ISO timestamps.
+const OPERATOR_NOTICES = {
+  [EVALUATION_REVIEW_REQUEST_EVENT]: {
+    template: 'EVALUATION_REVIEW_REQUEST',
+    keys: ['companyName', 'workspaceCode', 'ownerName', 'ownerEmail', 'verifiedAt'],
+    isoKeys: ['verifiedAt'],
+    invalidCode: 'INVALID_EVALUATION_REVIEW_REQUEST',
+  },
+  [MOBILE_DELETION_NOTICE_EVENT]: {
+    template: 'MOBILE_DELETION_REQUEST_NOTICE',
+    keys: ['companyName', 'companyId', 'deletionRequestId', 'userId', 'userRole', 'requestedAt', 'dueAt'],
+    isoKeys: ['requestedAt', 'dueAt'],
+    invalidCode: 'INVALID_MOBILE_DELETION_NOTICE',
+  },
+} as const;
+
+function operatorNoticePayload(
+  payload: unknown,
+  spec: { keys: readonly string[]; isoKeys: readonly string[] },
+): Record<string, string> | null {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
+  const record = payload as Record<string, unknown>;
+  if (Object.keys(record).some((key) => !spec.keys.includes(key))) return null;
+  for (const key of spec.keys) {
+    if (typeof record[key] !== 'string' || !(record[key] as string).trim()) return null;
+  }
+  for (const key of spec.isoKeys) {
+    const at = new Date(record[key] as string);
+    if (!Number.isFinite(at.getTime()) || at.toISOString() !== record[key]) return null;
+  }
+  return record as Record<string, string>;
+}
+
+function expectedEvaluationReviewUrl(): string | null {
+  try {
+    const origin = new URL(config.adminWebAuthnOrigin);
+    if (origin.protocol !== 'https:' && origin.protocol !== 'http:') return null;
+    return new URL('/admin/registrations', origin).toString().replace(/\/$/, '');
+  } catch {
+    return null;
+  }
+}
+
+async function processOperatorNotice(
+  db: TenantPrismaClient,
+  row: ClaimedOutboxRow,
+  spec: (typeof OPERATOR_NOTICES)[keyof typeof OPERATOR_NOTICES],
+): Promise<'sent' | 'dead' | 'retry' | 'unknown'> {
+  const payload = operatorNoticePayload(row.payload, spec);
+  // Only the evaluation review mail links to the admin console; the deletion notice carries no link.
+  const isReview = row.eventType === EVALUATION_REVIEW_REQUEST_EVENT;
+  const expectedUrl = isReview ? expectedEvaluationReviewUrl() : null;
+  if (
+    row.channel !== NotificationOutboxChannel.EMAIL
+    || row.recipientId !== null
+    || row.recipientEmailSnapshot !== EVALUATION_REVIEW_RECIPIENT
+    || (isReview ? !expectedUrl || row.actionUrl !== new URL(expectedUrl).pathname : row.actionUrl !== '/')
+    || !payload
+  ) {
+    return (await markDead(db, row, spec.invalidCode)) ? 'dead' : 'retry';
+  }
+  if (!(await renewNotificationOutboxLease(db, row))) return 'retry';
+  const armed = await armEmailSubmission(
+    db,
+    row,
+    new Date(),
+    buildConfiguredEmailDeliveryCorrelation(row.companyId, row.id),
+  );
+  if (!armed) return 'retry';
+  const exactAttempt = await db.notificationOutbox.updateMany({
+    where: {
+      id: row.id,
+      companyId: row.companyId,
+      eventType: row.eventType,
+      recipientId: null,
+      recipientEmailSnapshot: EVALUATION_REVIEW_RECIPIENT,
+      status: NotificationOutboxStatus.PROCESSING,
+      lockToken: row.lockToken,
+      deliveryStatus: NotificationDeliveryStatus.SUBMITTING,
+      submissionAttemptId: armed.attemptId,
+      transportMessageId: armed.transportMessageId,
+    },
+    data: { lockExpiresAt: armed.deadlineAt },
+  });
+  if (exactAttempt.count !== 1) return 'retry';
+
+  const rendered = renderEmailTemplate(spec.template, {
+    ...payload,
+    ...(expectedUrl ? { adminReviewUrl: expectedUrl } : {}),
+  });
+  let result;
+  try {
+    result = await sendMail({
+      to: EVALUATION_REVIEW_RECIPIENT,
+      subject: rendered.subject,
+      html: rendered.html,
+      text: rendered.text,
+      correlationId: armed.transportCorrelationId,
+    }, { maxAttempts: 1 });
+  } catch (error) {
+    const failure = emailSubmissionFailure(error);
+    const ambiguous = !failure
+      || failure.state === 'unknown'
+      || failure.code === 'EMAIL_SUBMISSION_UNKNOWN'
+      || failure.code === 'EMAIL_PROVIDER_RESPONSE_INVALID';
+    if (ambiguous) {
+      await quarantineEmailSubmission(
+        db,
+        row,
+        armed.attemptId,
+        failure?.code ?? 'EMAIL_SUBMISSION_RESULT_UNKNOWN',
+      );
+      return 'unknown';
+    }
+    return finalizeEmailFailure(db, row, armed.attemptId, failure);
+  }
+  const completedAt = new Date();
+  try {
+    const finalized = await db.notificationOutbox.updateMany({
+      where: {
+        id: row.id,
+        companyId: row.companyId,
+        eventType: row.eventType,
+        recipientId: null,
+        recipientEmailSnapshot: EVALUATION_REVIEW_RECIPIENT,
+        status: NotificationOutboxStatus.PROCESSING,
+        lockToken: row.lockToken,
+        deliveryStatus: NotificationDeliveryStatus.SUBMITTING,
+        submissionAttemptId: armed.attemptId,
+      },
+      data: {
+        status: NotificationOutboxStatus.SENT,
+        deliveryStatus: NotificationDeliveryStatus.SMTP_ACCEPTED,
+        deliveryStatusAt: completedAt,
+        submittedAt: completedAt,
+        acceptedRecipientCount: result.acceptedRecipientCount,
+        rejectedRecipientCount: result.rejectedRecipientCount,
+        providerMessageId: result.messageId ?? null,
+        processedAt: completedAt,
+        lockExpiresAt: null,
+        lockToken: null,
+        submissionDeadlineAt: null,
+        lastError: null,
+      },
+    });
+    return finalized.count === 1 ? 'sent' : 'unknown';
+  } catch (error) {
+    logger.error('Accepted operator notice email could not be durably finalized', {
+      companyId: row.companyId,
+      outboxId: row.id,
+      errorType: error instanceof Error ? error.name : typeof error,
+    });
+    return 'unknown';
+  }
+}
+
 async function finalizeEmailFailure(
   db: TenantPrismaClient,
   row: ClaimedOutboxRow,
@@ -517,6 +677,9 @@ export async function processNotificationOutboxRow(
     if (!(await renewNotificationOutboxLease(db, row))) return 'retry';
     const invitationOutcome = await processInvitationOutboxRow(db, row as any);
     return invitationOutcome === 'lost_lease' ? 'retry' : invitationOutcome;
+  }
+  if (row.eventType === EVALUATION_REVIEW_REQUEST_EVENT || row.eventType === MOBILE_DELETION_NOTICE_EVENT) {
+    return processOperatorNotice(db, row, OPERATOR_NOTICES[row.eventType]);
   }
   const policy = getProcurementNotificationPolicy(row.eventType);
   if (!policy) {
@@ -802,8 +965,8 @@ export async function replayNotificationOutbox(
   outboxId: string,
 ): Promise<boolean> {
   const run = async (tx: TenantPrismaClient): Promise<boolean> => {
-    if (typeof (tx as any).$queryRaw === 'function') {
-      await (tx as any).$queryRaw(Prisma.sql`
+    if ('$queryRaw' in tx && typeof tx.$queryRaw === 'function') {
+      await tx.$queryRaw(Prisma.sql`
         SELECT "id"
           FROM "notification_outbox"
          WHERE "id" = ${outboxId}
@@ -811,8 +974,8 @@ export async function replayNotificationOutbox(
          FOR UPDATE
       `);
     }
-    if (typeof (tx as any).notificationOutbox?.findFirst !== 'function') return false;
-    const candidate = await (tx as any).notificationOutbox.findFirst({
+    if (!tx.notificationOutbox || typeof tx.notificationOutbox.findFirst !== 'function') return false;
+    const candidate = await tx.notificationOutbox.findFirst({
       where: {
         id: outboxId,
         companyId,
@@ -827,11 +990,19 @@ export async function replayNotificationOutbox(
         id: true,
         companyId: true,
         facilityId: true,
+        eventType: true,
         recipientId: true,
+        recipientEmailSnapshot: true,
       },
     });
     if (!candidate) return false;
-    const scope = await resolveRecipientScope(tx, candidate, true);
+    const isEvaluationReviewRequest = (candidate.eventType === EVALUATION_REVIEW_REQUEST_EVENT
+      || candidate.eventType === MOBILE_DELETION_NOTICE_EVENT)
+      && candidate.recipientId === null
+      && candidate.recipientEmailSnapshot === EVALUATION_REVIEW_RECIPIENT;
+    const scope = isEvaluationReviewRequest
+      ? { allowed: true as const, recipient: null }
+      : await resolveRecipientScope(tx, candidate, true);
     if (!scope.allowed) {
       await tx.notificationOutbox.updateMany({
         where: {

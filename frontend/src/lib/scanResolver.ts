@@ -23,11 +23,10 @@ export function parseScanCode(raw: string): ParsedScanCode | null {
 }
 
 /**
- * Resolve a parsed scan code into a client-side route. The backend's
- * scan.ts routeMap incorrectly points system/part scans at
- * /facilities/{entityId} (using the system/part id as if it were the
- * facility id). This resolver corrects that by looking up the parent
- * facility via the systems/parts APIs before building the path.
+ * Resolve a parsed scan code into a client-side route. The public backend
+ * scan endpoint redirects every type to /scan/{type}/{id} without a database
+ * lookup, so system/part scans resolve their parent facility here through the
+ * authenticated, tenant-scoped systems/parts APIs before building the path.
  */
 export async function resolveScanPath(entityType: ScanEntityType, entityId: string): Promise<string> {
     switch (entityType) {

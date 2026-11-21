@@ -25,6 +25,10 @@ function isValidStepUpDate(value: unknown): value is Date {
     return value instanceof Date && !Number.isNaN(value.getTime());
 }
 
+function isPasswordAuthenticatedLevel(value: unknown): boolean {
+    return value === 'PASSWORD_TOTP' || value === 'PASSWORD_WEBAUTHN';
+}
+
 async function writeAuthorizationDenial(
     req: Request,
     action: string,
@@ -100,11 +104,11 @@ export function requireAuditedAdminStepUp(action: string, options: { maxAgeMs?: 
         if (!req.adminSessionId) {
             denial = { status: 401, code: 'ADMIN_SESSION_REQUIRED', message: 'Admin session is required.' };
         } else if (req.adminAuthLevel === 'RECOVERY') {
-            denial = { status: 403, code: 'ADMIN_RECOVERY_RESTRICTED', message: 'A passkey step-up is required for this admin operation.' };
-        } else if (req.adminAuthLevel !== 'PASSWORD_WEBAUTHN' || !isValidStepUpDate(req.adminStepUpAt)) {
-            denial = { status: 403, code: 'ADMIN_STEP_UP_REQUIRED', message: 'A fresh passkey step-up is required for this admin operation.' };
+            denial = { status: 403, code: 'ADMIN_RECOVERY_RESTRICTED', message: 'Sign in again with your password before this admin operation.' };
+        } else if (!isPasswordAuthenticatedLevel(req.adminAuthLevel) || !isValidStepUpDate(req.adminStepUpAt)) {
+            denial = { status: 403, code: 'ADMIN_STEP_UP_REQUIRED', message: 'Sign in again before this admin operation.' };
         } else if (Date.now() - req.adminStepUpAt.getTime() > maxAgeMs) {
-            denial = { status: 403, code: 'ADMIN_STEP_UP_REQUIRED', message: 'A fresh passkey step-up is required for this admin operation.' };
+            denial = { status: 403, code: 'ADMIN_STEP_UP_REQUIRED', message: 'Sign in again before this admin operation.' };
         }
 
         if (denial) {
@@ -148,17 +152,17 @@ export function requireAdminStepUp(options: { maxAgeMs?: number } = {}) {
         }
 
         if (req.adminAuthLevel === 'RECOVERY') {
-            respondAdminAuthError(res, 403, 'ADMIN_RECOVERY_RESTRICTED', 'A passkey step-up is required for this admin operation.');
+            respondAdminAuthError(res, 403, 'ADMIN_RECOVERY_RESTRICTED', 'Sign in again with your password before this admin operation.');
             return;
         }
 
-        if (req.adminAuthLevel !== 'PASSWORD_WEBAUTHN' || !isValidStepUpDate(req.adminStepUpAt)) {
-            respondAdminAuthError(res, 403, 'ADMIN_STEP_UP_REQUIRED', 'A fresh passkey step-up is required for this admin operation.');
+        if (!isPasswordAuthenticatedLevel(req.adminAuthLevel) || !isValidStepUpDate(req.adminStepUpAt)) {
+            respondAdminAuthError(res, 403, 'ADMIN_STEP_UP_REQUIRED', 'Sign in again before this admin operation.');
             return;
         }
 
         if (Date.now() - req.adminStepUpAt.getTime() > maxAgeMs) {
-            respondAdminAuthError(res, 403, 'ADMIN_STEP_UP_REQUIRED', 'A fresh passkey step-up is required for this admin operation.');
+            respondAdminAuthError(res, 403, 'ADMIN_STEP_UP_REQUIRED', 'Sign in again before this admin operation.');
             return;
         }
 
@@ -166,13 +170,12 @@ export function requireAdminStepUp(options: { maxAgeMs?: number } = {}) {
     };
 }
 
-/** Recovery-code sessions may use only the explicitly safe security surface. */
+/** Recovery-code sessions may use only the explicitly safe identity surface. */
 export function requireNonRecoveryAdminSession(req: Request, res: Response, next: NextFunction): void {
-    // The security bootstrap needs a read-only identity check before it can
-    // render the passkey enrollment surface. Keep every other admin route
-    // closed until the recovery session is upgraded with a passkey.
+    // Keep emergency recovery sessions away from the control plane. They may
+    // read only their own identity before completing a normal password login.
     if (req.adminAuthLevel === 'RECOVERY' && req.path !== '/me') {
-        respondAdminAuthError(res, 403, 'ADMIN_RECOVERY_RESTRICTED', 'Complete passkey setup before using this admin area.');
+        respondAdminAuthError(res, 403, 'ADMIN_RECOVERY_RESTRICTED', 'Sign in normally before using this admin area.');
         return;
     }
     next();

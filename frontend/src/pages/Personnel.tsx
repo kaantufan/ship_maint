@@ -20,6 +20,9 @@ import InlineEdit from '../components/InlineEdit';
 import { useForm } from 'react-hook-form';
 import { cn } from '../lib/utils';
 import { useCreateQueryModal } from '../hooks/useCreateQueryModal';
+import { useSubscription } from '../hooks/useSubscription';
+import { createSupportMailto } from '../config/contact';
+import { foldForSearch, lowerCase } from '../lib/format';
 import { canManagePersonnel, isTenantAdmin, useAuthStore } from '../store/authStore';
 import { Link } from 'react-router-dom';
 import { resolveIdentityLabel } from '../config/routeLabelRegistry';
@@ -48,6 +51,7 @@ export default function Personnel() {
     const user = useAuthStore((state) => state.user);
     const canManageOperationalPersonnel = canManagePersonnel(user);
     const canManageTenantAccounts = isTenantAdmin(user);
+    const subscription = useSubscription({ enabled: canManageTenantAccounts });
     const queryClient = useQueryClient();
     const [editing, setEditing] = useState<any>(null);
     const [search, setSearch] = useState('');
@@ -211,8 +215,8 @@ export default function Personnel() {
 
     const personnel = (personnelData?.data || []).filter((p: any) => {
         if (!search) return true;
-        const q = search.toLowerCase();
-        return p.name?.toLowerCase().includes(q);
+        const q = foldForSearch(search.trim());
+        return foldForSearch(p.name ?? '').includes(q) || foldForSearch(p.email ?? '').includes(q);
     });
 
     const ranks = ((ranksData?.data || []) as any[]).sort((a: any, b: any) => a.level - b.level);
@@ -222,9 +226,17 @@ export default function Personnel() {
         if (person.rank?.name) return person.rank.name;
         if (person.rankId) {
             const r = ranks.find((r: any) => r.id === person.rankId);
-            return r?.name || '-';
+            if (r?.name) return r.name;
         }
-        return '-';
+        // No operational rank (e.g. tenant admins): show the account role instead of "-".
+        return person.role ? i18t(`roles.${person.role}`) : '-';
+    };
+
+    const isTenantWide = (person: any) => person.role === 'ADMIN' || person.role === 'SUPER_ADMIN';
+    const statusLabel = (person: any) => {
+        if (person.status === 'PENDING') return i18t('personnel.statusPending');
+        if (person.status === 'REJECTED') return i18t('personnel.statusRejected');
+        return person.isActive === false ? i18t('personnel.statusInactive') : null;
     };
 
     const unavailableResponsibilitiesBlocker = responsibilityDataResolved
@@ -245,13 +257,24 @@ export default function Personnel() {
             </div>
         ) : null;
 
+    const activeUserCount = subscription.usage?.usage.activeUsers;
+    const activeUserLimit = subscription.usage?.limits.maxUsers;
+    const availableUserCount = typeof activeUserCount === 'number' && typeof activeUserLimit === 'number'
+        ? Math.max(0, activeUserLimit - activeUserCount)
+        : null;
+    const capacityPercentage = typeof activeUserCount === 'number'
+        && typeof activeUserLimit === 'number'
+        && activeUserLimit > 0
+        ? Math.min(100, Math.max(0, (activeUserCount / activeUserLimit) * 100))
+        : 0;
+
     return (
         <div className="space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                 <div>
                     <div className="flex items-center gap-2">
                         <h1 className="page-title">{pageHeading}</h1>
-                        <HintButton hint={i18t("personnel.hint", { facility: t.facility.toLowerCase(), role: i18t("roles.SUPER_ADMIN") })} />
+                        <HintButton hint={i18t("personnel.hint", { facility: lowerCase(t.facility), role: i18t("roles.SUPER_ADMIN") })} />
                     </div>
                     <p className="page-subtitle">{i18t('personnel.subtitle')}</p>
                 </div>
@@ -263,6 +286,83 @@ export default function Personnel() {
                     )}
                 </div>
             </div>
+
+            {canManageTenantAccounts && (
+                <section
+                    className="card overflow-hidden p-0"
+                    aria-label={i18t('personnel.capacity.title')}
+                    aria-busy={subscription.isLoading || undefined}
+                    role="region"
+                >
+                    <div className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
+                        <div className="flex min-w-0 items-start gap-3">
+                            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-n-accent/10 text-n-accent-light">
+                                <Users size={22} aria-hidden="true" />
+                            </div>
+                            <div className="min-w-0">
+                                <h2 className="font-semibold text-n-text">{i18t('personnel.capacity.title')}</h2>
+                                {subscription.isLoading ? (
+                                    <p className="mt-1 text-sm text-n-muted" role="status">{i18t('common.loading')}</p>
+                                ) : subscription.isError || activeUserCount === undefined || activeUserLimit === undefined ? (
+                                    <div className="mt-1 flex flex-wrap items-center gap-3">
+                                        <p className="text-sm text-n-muted">{i18t('personnel.capacity.loadFailed')}</p>
+                                        <button
+                                            type="button"
+                                            className="btn-ghost min-h-11 text-sm"
+                                            onClick={() => { void subscription.refetch(); }}
+                                        >
+                                            {i18t('common.retry')}
+                                        </button>
+                                    </div>
+                                ) : (
+                                    <>
+                                        <p className="mt-1 text-sm text-n-text-sub">
+                                            {i18t('personnel.capacity.used', {
+                                                used: activeUserCount,
+                                                limit: activeUserLimit,
+                                            })}
+                                        </p>
+                                        <p className="mt-1 text-xs text-n-muted">{i18t('personnel.capacity.description')}</p>
+                                    </>
+                                )}
+                            </div>
+                        </div>
+                        {!subscription.isLoading
+                            && !subscription.isError
+                            && availableUserCount !== null
+                            && activeUserLimit !== undefined && (
+                            <div className="flex shrink-0 flex-wrap items-center gap-3 sm:justify-end">
+                                <span className={`badge ${availableUserCount > 0 ? 'badge-success' : 'badge-warning'}`}>
+                                    {availableUserCount > 0
+                                        ? i18t('personnel.capacity.available', { count: availableUserCount })
+                                        : i18t('personnel.capacity.full')}
+                                </span>
+                                <a href={createSupportMailto(i18t('subscription.moreCapacitySubject'))} className="btn-secondary min-h-11 text-sm">
+                                    {i18t('subscription.contactSupport')}
+                                </a>
+                            </div>
+                        )}
+                    </div>
+                    {!subscription.isLoading
+                        && !subscription.isError
+                        && activeUserCount !== undefined
+                        && activeUserLimit !== undefined && (
+                        <div
+                            className="h-2 bg-n-panel-alt"
+                            role="progressbar"
+                            aria-label={i18t('personnel.capacity.title')}
+                            aria-valuemin={0}
+                            aria-valuemax={100}
+                            aria-valuenow={Math.round(capacityPercentage)}
+                        >
+                            <div
+                                className={`h-full ${availableUserCount === 0 ? 'bg-n-warn' : 'bg-n-accent'}`}
+                                style={{ width: `${capacityPercentage}%` }}
+                            />
+                        </div>
+                    )}
+                </section>
+            )}
 
             {/* Search */}
             <SearchInput value={search} onChange={setSearch} placeholder={i18t('personnel.searchPlaceholder')} />
@@ -309,6 +409,7 @@ export default function Personnel() {
                                             className="font-medium"
                                             disabled={!canManageOperationalPersonnel}
                                         />
+                                        {canManageTenantAccounts && person.email && <p className="truncate text-xs text-n-muted">{person.email}</p>}
                                     </div>
                                 </div>
                                 <div className="flex flex-wrap items-center justify-end gap-1">
@@ -325,6 +426,9 @@ export default function Personnel() {
                                 <div className="flex items-center gap-2">
                                     <Shield className="w-3.5 h-3.5 text-n-muted" />
                                     <span className="text-sm text-n-text-sub">{getRankName(person)}</span>
+                                    {canManageTenantAccounts && statusLabel(person) && (
+                                        <span className="badge badge-warning text-xs">{statusLabel(person)}</span>
+                                    )}
                                     {(person.rank?.canApprove) && (
                                         <span className="badge badge-success text-xs">{i18t('personnel.approvalAuthorized')}</span>
                                     )}
@@ -332,7 +436,9 @@ export default function Personnel() {
                                 <div className="flex items-center gap-2">
                                     <Building2 className="w-3.5 h-3.5 text-n-muted" />
                                     <div className="flex flex-wrap gap-1">
-                                        {(person.facilityAssignments || []).length > 0 ?
+                                        {isTenantWide(person) ? (
+                                            <span className="text-xs text-n-muted">{i18t('personnel.allFacilities')}</span>
+                                        ) : (person.facilityAssignments || []).length > 0 ?
                                             (person.facilityAssignments || []).slice(0, 3).map((fa: any) => (
                                                 <span key={fa.facilityId || fa.facility?.id} className="badge badge-info text-xs">
                                                     {fa.facility?.name || t.facility}

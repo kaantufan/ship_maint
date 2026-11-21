@@ -279,6 +279,19 @@ describe('Layout — network subscription lifecycle', () => {
     });
 });
 
+describe('Layout — logout confirmation boundary', () => {
+    it('keeps the local session when the server cannot confirm durable logout', async () => {
+        vi.mocked(authAPI.logout).mockRejectedValueOnce(new Error('authorization unavailable'));
+        renderLayout('ADMIN');
+
+        fireEvent.click(screen.getByRole('button', { name: 'nav.logOut' }));
+
+        await waitFor(() => expect(authAPI.logout).toHaveBeenCalledOnce());
+        expect(useAuthStore.getState().isAuthenticated).toBe(true);
+        expect(useAuthStore.getState().user?.id).toBe('u-1');
+    });
+});
+
 describe('Layout — repeated navigation bypass', () => {
     it('provides a keyboard skip link to the main route content', () => {
         renderLayout('ADMIN');
@@ -452,6 +465,18 @@ describe('Layout — settings nav link visibility (admin-only)', () => {
     });
 });
 
+describe('Layout — subscription navigation visibility', () => {
+    it.each(['SUPER_ADMIN', 'ADMIN'])('shows tenant subscription status to %s', (role) => {
+        renderLayout(role);
+        expect(document.querySelector('[href="/settings/subscription"]')).not.toBeNull();
+    });
+
+    it.each(['MANAGER', 'TECHNICIAN', 'VIEWER', 'REQUESTER'])('hides tenant subscription status from %s', (role) => {
+        renderLayout(role);
+        expect(document.querySelector('[href="/settings/subscription"]')).toBeNull();
+    });
+});
+
 describe('Layout — route-aligned sidebar visibility', () => {
     it('does not offer denied modules to REQUESTER', () => {
         renderLayout('REQUESTER');
@@ -469,5 +494,38 @@ describe('Layout — route-aligned sidebar visibility', () => {
         expect(document.querySelector('[href="/purchase-orders"]')).not.toBeNull();
         expect(document.querySelector('[href="/slas"]')).toBeNull();
         expect(document.querySelector('[href="/checklists"]')).toBeNull();
+    });
+});
+
+describe('Layout — profile menu keyboard dismissal (A11Y-08)', () => {
+    it('opens as a popup and closes on Escape with focus returned to its trigger', async () => {
+        mockViewport(true);
+        renderLayout('ADMIN');
+
+        const trigger = screen.getByRole('button', { name: 'nav.myAccount: Test User' });
+        expect(trigger).toHaveAttribute('aria-haspopup', 'true');
+        expect(trigger).toHaveAttribute('aria-expanded', 'false');
+
+        const logOutBefore = screen.queryAllByRole('button', { name: 'nav.logOut' }).length;
+        fireEvent.click(trigger);
+        expect(trigger).toHaveAttribute('aria-expanded', 'true');
+        expect(screen.getAllByRole('button', { name: 'nav.logOut' })).toHaveLength(logOutBefore + 1);
+
+        fireEvent.keyDown(document, { key: 'Escape' });
+
+        await waitFor(() => expect(trigger).toHaveAttribute('aria-expanded', 'false'));
+        await waitFor(() => expect(screen.queryAllByRole('button', { name: 'nav.logOut' })).toHaveLength(logOutBefore));
+        expect(document.activeElement).toBe(trigger);
+    });
+
+    it('ignores other keys while the profile menu is open', () => {
+        mockViewport(true);
+        renderLayout('ADMIN');
+
+        const trigger = screen.getByRole('button', { name: 'nav.myAccount: Test User' });
+        fireEvent.click(trigger);
+        fireEvent.keyDown(document, { key: 'Tab' });
+
+        expect(trigger).toHaveAttribute('aria-expanded', 'true');
     });
 });

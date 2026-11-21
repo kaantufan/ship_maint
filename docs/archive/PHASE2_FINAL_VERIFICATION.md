@@ -361,9 +361,9 @@ Phase 3 (Predictive Maintenance UI & Integration) is **cleared for development**
 
 - [Phase 2 README](./PHASE2_README.md) — Implementation guide
 - [Phase 2 Testing Summary](./PHASE2_TESTING_SUMMARY.md) — Test details
-- [V6 Multi-Sector Plan](../MULTI_SECTOR_PLAN_V6.html) — Full roadmap
-- [API Documentation](./specs/) — Endpoint specifications
-- [Architecture Blueprints](./blueprints/) — System diagrams
+- [V6 Multi-Sector Plan](../plans/MULTI_SECTOR_PLAN_V6.html) — Full roadmap
+- [API Documentation](../specs/) — Endpoint specifications
+- [Architecture Blueprints](../blueprints/) — System diagrams
 
 ---
 

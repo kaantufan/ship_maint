@@ -189,7 +189,6 @@ describe('API Success Response Schema Contracts', () => {
                     role: expect.any(String),
                 }),
                 accessToken: expect.any(String),
-                refreshToken: expect.any(String),
             },
         };
 
@@ -198,7 +197,6 @@ describe('API Success Response Schema Contracts', () => {
             data: {
                 user: { id: '1', email: 'test@test.com', name: 'Test', role: 'ADMIN' },
                 accessToken: 'jwt.token.here',
-                refreshToken: 'refresh.token.here',
             },
         };
         expect(sample).toEqual(loginResponse);

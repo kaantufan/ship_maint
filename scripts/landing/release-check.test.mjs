@@ -107,6 +107,19 @@ test('release check rejects legal/security draft markers before publication', as
   await assert.rejects(() => checkRelease(root, ['security.html']), /forbidden content/);
 });
 
+test('release check rejects permanent-free, limitless, and Paddle-checkout public copy', async () => {
+  for (const payload of [
+    '<main>Free forever</main>',
+    '<main>Sınırsız kullanıcı</main>',
+    '<main>Lifetime plan</main>',
+    '<a href="https://checkout.paddle.com/pay/test">Buy</a>',
+  ]) {
+    const root = await mkdtemp(path.join(tmpdir(), 'landing-release-'));
+    await writeFile(path.join(root, 'pricing.html'), payload);
+    await assert.rejects(() => checkRelease(root, ['pricing.html']), /forbidden content|undeclared external origin/);
+  }
+});
+
 test('release check rejects executable injection and unsafe URL contexts', async () => {
   const payloads = [
     '<script>alert(1)</script>',
@@ -199,6 +212,19 @@ test('release check permits only the standard security contact inside .well-know
     await writeFile(path.join(root, file), 'safe');
     await assert.rejects(() => checkRelease(root, [file]), /forbidden landing dotfile/i);
   }
+});
+
+test('release scanner permits required storage and processor disclosures only on their legal routes', () => {
+  assert.doesNotThrow(() => auditReleaseText(
+    '<main>localStorage, sessionStorage and indexedDB are listed for transparency.</main>',
+    'en/cookies/index.html',
+  ));
+  assert.doesNotThrow(() => auditReleaseText(
+    '<main>API scope and subprocessors are explained in this notice.</main>',
+    'en/privacy/index.html',
+  ));
+  assert.throws(() => auditReleaseText('<main>localStorage disclosure</main>', 'index.html'), /forbidden content/);
+  assert.throws(() => auditReleaseText('<main>subprocessors and API</main>', 'index.html'), /forbidden content/);
 });
 
 test('release check rejects arbitrary binary paths despite an allowed extension', async () => {

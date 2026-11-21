@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 const {
   sendMailMock, renderMock, profileReadyMock, buildCorrelationMock, verifyCorrelationMock,
   senderDisabledMock, senderDisabledForSubmissionMock, transportProfileMock,
+  markEvaluationEmailVerifiedMock, activateFreeSelfRegistrationMock,
 } = vi.hoisted(() => ({
   sendMailMock: vi.fn(),
   profileReadyMock: vi.fn(() => true),
@@ -15,6 +16,8 @@ const {
   senderDisabledMock: vi.fn().mockResolvedValue(false),
   senderDisabledForSubmissionMock: vi.fn().mockResolvedValue(false),
   transportProfileMock: vi.fn(() => 'sendgrid_invitation'),
+  markEvaluationEmailVerifiedMock: vi.fn(),
+  activateFreeSelfRegistrationMock: vi.fn(),
 }));
 
 vi.mock('../config/email', () => ({
@@ -31,6 +34,10 @@ vi.mock('./emailDeliveryCorrelation', () => ({
 vi.mock('./sendgridDeliverabilityMonitor', () => ({
   isSendGridInvitationSenderDisabled: senderDisabledMock,
   isSendGridInvitationSenderDisabledForSubmission: senderDisabledForSubmissionMock,
+}));
+vi.mock('./subscriptionLifecycleService', () => ({
+  markEvaluationEmailVerified: markEvaluationEmailVerifiedMock,
+  activateFreeSelfRegistration: activateFreeSelfRegistrationMock,
 }));
 
 import {
@@ -114,6 +121,11 @@ describe('tenant access invitation lifecycle', () => {
     verifyCorrelationMock.mockReturnValue({ companyId: 'company-1', outboxId: 'outbox-1' });
     senderDisabledMock.mockResolvedValue(false);
     senderDisabledForSubmissionMock.mockResolvedValue(false);
+    markEvaluationEmailVerifiedMock.mockResolvedValue({
+      transitioned: true,
+      subscription: { status: 'PENDING_ADMIN_APPROVAL' },
+      enrollment: { id: 'enrollment-1', status: 'PENDING_ADMIN_APPROVAL' },
+    });
   });
 
   it('issues a purpose-bound routing token and rejects altered purpose', () => {
@@ -154,6 +166,25 @@ describe('tenant access invitation lifecycle', () => {
     expect(JSON.stringify(data)).not.toContain(persistedToken);
     expect(JSON.stringify(data)).not.toContain('?token=');
     expect(result.resendAvailableAt.getTime()).toBe(NOW.getTime() + INVITATION_RESEND_COOLDOWN_MS);
+  });
+
+  it.each(['CREATE', 'RESEND'] as const)(
+  'queues %s verification for an inactive self-registration owner only', async (reason) => {
+    const db = tx();
+    await expect(queueInvitationIntent(db, {
+      companyId: 'company-1',
+      user: user({
+        role: 'ADMIN',
+        invitedById: null,
+        passwordHash: 'owner-selected-password-hash',
+        isActive: false,
+      }),
+      now: NOW,
+      mutation: {},
+      enforceCooldown: false,
+      reason,
+    })).resolves.toMatchObject({ outboxId: expect.any(String) });
+    expect(db.user.updateMany).toHaveBeenCalledOnce();
   });
 
   it.each([
@@ -479,6 +510,21 @@ describe('tenant access invitation lifecycle', () => {
       to: 'invitee@example.test',
       transportMessageId: '<outbox-1@example.test>',
     }), { maxAttempts: 1, transportProfile: 'default' });
+  });
+
+  it('delivers verification to an inactive self-registration owner without opening inactive invitations generally', async () => {
+    const db = tx({ user: { findFirst: vi.fn().mockResolvedValue(user({
+      role: 'ADMIN',
+      invitedById: null,
+      passwordHash: 'owner-selected-password-hash',
+      isActive: false,
+      emailVerificationToken: 'signed-token',
+      emailVerificationExpires: new Date(NOW.getTime() + 60_000),
+      emailVerificationInvitationId: 'invitation-1',
+    })) }, notificationOutbox: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) } });
+
+    await expect(processInvitationOutboxRow(db, claimedRow(), NOW, () => NOW)).resolves.toBe('sent');
+    expect(sendMailMock).toHaveBeenCalledOnce();
   });
 
   it('dead-letters a missing live recipient before rendering, arming, or SMTP', async () => {
@@ -845,6 +891,7 @@ describe('tenant access invitation lifecycle', () => {
       role: 'ADMIN',
       invitedById: null,
       passwordHash: 'already-chosen-password-hash',
+      isActive: false,
       emailVerificationToken: digestInvitationToken(token),
       emailVerificationExpires: new Date(NOW.getTime() + 60_000),
       emailVerificationInvitationId: 'self-registration-invitation',
@@ -862,12 +909,13 @@ describe('tenant access invitation lifecycle', () => {
     expect(db.company.updateMany).not.toHaveBeenCalled();
   });
 
-  it('activates only the locked active pending company for self-registration', async () => {
+  it('moves only the locked inactive pending self-registration into administrator review', async () => {
     const token = 'self-registration-token';
     const current = user({
       role: 'ADMIN',
       invitedById: null,
       passwordHash: 'already-chosen-password-hash',
+      isActive: false,
       emailVerificationToken: digestInvitationToken(token),
       emailVerificationExpires: new Date(NOW.getTime() + 60_000),
       emailVerificationInvitationId: 'self-registration-invitation',
@@ -875,19 +923,125 @@ describe('tenant access invitation lifecycle', () => {
     const db = tx({
       $queryRaw: vi.fn().mockResolvedValue([{ id: 'company-1' }]),
       company: {
-        findFirst: vi.fn().mockResolvedValue({ id: 'company-1', status: 'pending', isActive: true }),
+        findFirst: vi.fn().mockResolvedValue({
+          id: 'company-1', name: 'Acme Operations', subdomain: 'acme', status: 'pending', isActive: false,
+        }),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+      },
+    });
+
+    db.notificationOutbox.create.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => {
+      if (typeof data.actionUrl !== 'string' || !data.actionUrl.startsWith('/') || data.actionUrl.startsWith('//')) {
+        throw new Error('notification_outbox_action_url_check');
+      }
+      return { id: 'outbox-1', ...data };
+    });
+
+    await expect(confirmInvitationInTransaction(db, current, token, NOW)).resolves.toBe(true);
+    expect(markEvaluationEmailVerifiedMock).toHaveBeenCalledWith(db, {
+      companyId: 'company-1',
+      ownerUserId: 'user-1',
+      now: NOW,
+      eventDedupeKey: 'email-verified:self-registration-invitation',
+    });
+    expect(db.user.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ emailVerified: true }),
+    }));
+    expect(db.user.updateMany.mock.calls[0][0].data.status).toBeUndefined();
+    expect(db.company.updateMany).not.toHaveBeenCalled();
+    expect(db.notificationOutbox.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        companyId: 'company-1',
+        domainEventId: 'evaluation-review-request:enrollment-1',
+        eventType: 'EVALUATION_REVIEW_REQUEST',
+        recipientId: null,
+        recipientEmailSnapshot: 'support.neryth@gmail.com',
+        channel: 'EMAIL',
+        actionUrl: '/admin/registrations',
+        payload: {
+          companyName: 'Acme Operations',
+          workspaceCode: 'acme',
+          ownerName: 'Invitee',
+          ownerEmail: 'invitee@example.test',
+          verifiedAt: NOW.toISOString(),
+        },
+      }),
+    });
+    expect(JSON.stringify(db.notificationOutbox.create.mock.calls[0][0])).not.toMatch(
+      /password|bearer|emailHash|ipAddress|requestFingerprint|consentSecret/i,
+    );
+  });
+
+  it('activates an open sign-up Free tenant on verification without any operator review e-mail', async () => {
+    activateFreeSelfRegistrationMock.mockResolvedValueOnce({ transitioned: true });
+    const token = 'self-registration-token';
+    const current = user({
+      role: 'ADMIN', invitedById: null, passwordHash: 'already-chosen-password-hash', isActive: false,
+      emailVerificationToken: digestInvitationToken(token),
+      emailVerificationExpires: new Date(NOW.getTime() + 60_000),
+      emailVerificationInvitationId: 'self-registration-invitation',
+    });
+    const db = tx({
+      $queryRaw: vi.fn().mockResolvedValue([{ id: 'company-1' }]),
+      company: {
+        findFirst: vi.fn().mockResolvedValue({
+          id: 'company-1', name: 'Acme Operations', subdomain: 'acme', status: 'pending', isActive: false, plan: 'free',
+        }),
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
     });
 
     await expect(confirmInvitationInTransaction(db, current, token, NOW)).resolves.toBe(true);
-    expect(db.company.updateMany).toHaveBeenCalledWith({
-      where: { id: 'company-1', status: 'pending', isActive: true },
-      data: { status: 'active' },
+    expect(activateFreeSelfRegistrationMock).toHaveBeenCalledWith(db, {
+      companyId: 'company-1',
+      ownerUserId: 'user-1',
+      now: NOW,
+      eventDedupeKey: 'email-verified:self-registration-invitation',
     });
-    expect(db.user.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({ status: 'APPROVED' }),
-    }));
+    expect(markEvaluationEmailVerifiedMock).not.toHaveBeenCalled();
+    expect(db.notificationOutbox.create).not.toHaveBeenCalled();
+  });
+
+  it('does not enqueue a duplicate evaluation review request when verification did not transition', async () => {
+    markEvaluationEmailVerifiedMock.mockResolvedValueOnce({
+      transitioned: false,
+      subscription: { status: 'PENDING_ADMIN_APPROVAL' },
+      enrollment: { id: 'enrollment-1', status: 'PENDING_ADMIN_APPROVAL' },
+    });
+    const token = 'self-registration-token';
+    const current = user({
+      role: 'ADMIN', invitedById: null, passwordHash: 'already-chosen-password-hash', isActive: false,
+      emailVerificationToken: digestInvitationToken(token),
+      emailVerificationExpires: new Date(NOW.getTime() + 60_000),
+      emailVerificationInvitationId: 'self-registration-invitation',
+    });
+    const db = tx({
+      $queryRaw: vi.fn().mockResolvedValue([{ id: 'company-1' }]),
+      company: { findFirst: vi.fn().mockResolvedValue({
+        id: 'company-1', name: 'Acme Operations', subdomain: 'acme', status: 'pending', isActive: false,
+      }), updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
+    });
+
+    await expect(confirmInvitationInTransaction(db, current, token, NOW))
+      .rejects.toThrow('SELF_REGISTRATION_COMPANY_STATE_CHANGED');
+    expect(db.notificationOutbox.create).not.toHaveBeenCalled();
+  });
+
+  it('keeps an ordinary inactive invitation ineligible for confirmation', async () => {
+    const current = user({
+      role: 'TECHNICIAN',
+      invitedById: 'admin-1',
+      passwordHash: 'invited-user-password-hash',
+      isActive: false,
+      emailVerificationToken: digestInvitationToken('token'),
+      emailVerificationExpires: new Date(NOW.getTime() + 60_000),
+      emailVerificationInvitationId: 'invitation-1',
+    });
+    const db = tx();
+
+    await expect(confirmInvitationInTransaction(db, current, 'token', NOW)).resolves.toBe(false);
+    expect(db.user.updateMany).not.toHaveBeenCalled();
+    expect(markEvaluationEmailVerifiedMock).not.toHaveBeenCalled();
   });
 
   it('reconciles ambiguous quarantine to CONFIRMED without opening a resend', async () => {

@@ -11,7 +11,31 @@ export function cleanupGeneratedAndroid(repository, marker) {
     throw new Error('Repository and ownership marker must be absolute paths');
   }
   const realRepository = fs.realpathSync(repository);
-  if (!fs.existsSync(marker)) return { status: 'ABSENT' };
+  if (!fs.existsSync(marker)) {
+    const match = /^\/private\/tmp\/neryth-mobile-e2e\.([0-9a-f]{32,64})\/native\/generated-android\.json$/.exec(marker);
+    if (!match) throw new Error('Absent Generated Android marker path is not run-owned');
+    const runRoot = `/private/tmp/neryth-mobile-e2e.${match[1]}`;
+    const nativeDirectory = path.join(runRoot, 'native');
+    for (const [directory, label] of [[runRoot, 'run root'], [nativeDirectory, 'native directory']]) {
+      const stat = fs.lstatSync(directory);
+      if (!stat.isDirectory() || stat.isSymbolicLink() || (stat.mode & 0o777) !== 0o700
+          || fs.realpathSync(directory) !== directory
+          || (typeof process.getuid === 'function' && stat.uid !== process.getuid())) {
+        throw new Error(`Absent Generated Android ${label} is unsafe`);
+      }
+    }
+    const target = path.join(realRepository, 'mobile/android');
+    try {
+      fs.lstatSync(target);
+      throw new Error('Generated Android target exists without an ownership marker');
+    } catch (error) {
+      if (!(error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT')) throw error;
+    }
+    if (fs.lstatSync(path.dirname(target)).isSymbolicLink()) {
+      throw new Error('Generated Android target parent is unsafe');
+    }
+    return { status: 'ABSENT', runNonce: match[1], relativePath: 'mobile/android' };
+  }
   const markerStat = fs.lstatSync(marker);
   if (!markerStat.isFile() || markerStat.isSymbolicLink() || markerStat.size > 4096) {
     throw new Error('Generated Android ownership marker is unsafe');

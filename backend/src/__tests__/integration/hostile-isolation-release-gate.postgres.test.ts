@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { PrismaClient, UserRole, type User } from '@prisma/client';
+import { PrismaClient, SubscriptionSource, SubscriptionStatus, UserRole, type User } from '@prisma/client';
 import type { NextFunction, Request, Response } from 'express';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { MobileSyncBatchRequest } from '@neryth/shared/mobile';
@@ -11,6 +11,7 @@ import { requireRole } from '../../middleware/requireRole';
 import workOrdersRouter from '../../routes/workOrders';
 import { searchVectors } from '../../services/ai/ragPipeline';
 import type { MobileAuthContext } from '../../services/mobileAuthService';
+import { readMobileAccountAuthority } from '../../services/mobileAccountAuthorityService';
 import { createMobileSyncService } from '../../services/mobileSyncService';
 import {
     computeCanonicalPayloadHash,
@@ -21,6 +22,7 @@ import {
     toMobileWireAuthzVersion,
 } from '../../services/mobileTokenService';
 import { updateWorkOrder } from '../../services/workOrderService';
+import { buildUserAuthorizationVersion } from '../../utils/userAuthorizationVersion';
 
 const runPostgresIntegration = process.env.RUN_POSTGRES_INTEGRATION;
 const integrationUrl = process.env.NERYTH_HOSTILE_ISOLATION_RELEASE_GATE_DATABASE_URL;
@@ -129,8 +131,6 @@ if (!integrationConfigured) {
         ] as const;
         const users = new Map<string, Pick<User, 'id' | 'companyId' | 'email' | 'name' | 'role'>>();
         const client = new PrismaClient({ datasources: { db: { url: integrationUrl } } });
-        const now = new Date('2026-08-13T00:00:00.000Z');
-        const fingerprint = 'a'.repeat(64);
         const deviceId = crypto.randomUUID();
         const sessionId = crypto.randomUUID();
         let mobileKeys: ReturnType<typeof crypto.generateKeyPairSync>;
@@ -173,6 +173,23 @@ if (!integrationConfigured) {
                     id,
                     name: `Task 36 hostile company ${index + 1}`,
                     subdomain: `task-36-hostile-${index + 1}-${suffix}`,
+                    isActive: true,
+                    status: 'active',
+                })),
+            });
+            await client.subscription.createMany({
+                data: companyIds.map((companyId) => ({
+                    companyId,
+                    planCode: 'basic',
+                    status: SubscriptionStatus.ACTIVE,
+                    source: SubscriptionSource.ADMIN,
+                    trialStartedAt: null,
+                    trialEndsAt: null,
+                    readOnlyEndsAt: null,
+                    currentPeriodEnd: null,
+                    canceledAt: null,
+                    endedAt: null,
+                    version: 1,
                 })),
             });
             await client.facility.createMany({
@@ -196,7 +213,7 @@ if (!integrationConfigured) {
                     };
                     users.set(`${companyIndex}:${role}`, record);
                     await client.user.create({
-                        data: { ...record, passwordHash: 'fixture-only', status: 'APPROVED', isActive: true },
+                        data: { ...record, passwordHash: 'fixture-only', status: 'APPROVED', isActive: true, emailVerified: true },
                     });
                     if (nonAdminRoles.has(role)) {
                         await client.facilityAssignment.create({
@@ -226,21 +243,6 @@ if (!integrationConfigured) {
                 }
             }
             mobileKeys = crypto.generateKeyPairSync('ed25519');
-            await client.mobileDevice.create({
-                data: {
-                    id: deviceId,
-                    companyId: companyIds[0],
-                    userId: user(0, UserRole.TECHNICIAN).id,
-                    installationId: `task36-${suffix}`,
-                    deviceName: 'Task 36 hostile device',
-                    platform: 'IOS',
-                    publicKey: mobileKeys.publicKey.export({ format: 'der', type: 'spki' }).toString('base64url'),
-                    sessionId,
-                    authzFingerprint: fingerprint,
-                    refreshExpiresAt: new Date(now.getTime() + 3_600_000),
-                    isActive: true,
-                },
-            });
             const documentIds = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()] as const;
             await client.document.createMany({
                 data: [
@@ -354,10 +356,56 @@ if (!integrationConfigured) {
         it('rejects forged mobile principal and signature data and returns one durable replay receipt through the real sync service', async () => {
             const technician = user(0, UserRole.TECHNICIAN);
             const tokenService = createMobileTokenService('task-36-mobile-token-secret-that-is-long-enough');
+            const accountAuthority = await readMobileAccountAuthority(
+                getTenantPrisma(companyIds[0]),
+                { companyId: companyIds[0], principalId: technician.id },
+            );
+            if (accountAuthority.graphStatus !== 'SCOPED'
+                || accountAuthority.accountAccess.mode !== 'FULL'
+                || !accountAuthority.principal
+                || !/^[a-f0-9]{64}$/.test(accountAuthority.accountAccessRevision)) {
+                throw new Error('Hostile release-gate mobile account authority is not scoped');
+            }
+            expect(accountAuthority.accountAccess).toMatchObject({ state: 'ACTIVE', mode: 'FULL' });
+            await expect(readMobileAccountAuthority(
+                getTenantPrisma(companyIds[1]),
+                { companyId: companyIds[1], principalId: user(1, UserRole.TECHNICIAN).id },
+            )).resolves.toMatchObject({
+                graphStatus: 'SCOPED',
+                accountAccess: { state: 'ACTIVE', mode: 'FULL' },
+            });
+            await expect(readMobileAccountAuthority(
+                getTenantPrisma(companyIds[0]),
+                { companyId: companyIds[0], principalId: user(1, UserRole.TECHNICIAN).id },
+            )).resolves.toMatchObject({
+                graphStatus: 'MISSING',
+                principal: null,
+                accountAccess: { mode: 'BLOCKED' },
+            });
+            const now = accountAuthority.databaseNow;
+            const fingerprint = buildUserAuthorizationVersion(accountAuthority.principal);
+            await client.mobileDevice.create({
+                data: {
+                    id: deviceId,
+                    companyId: companyIds[0],
+                    userId: technician.id,
+                    installationId: `task36-${suffix}`,
+                    deviceName: 'Task 36 hostile device',
+                    platform: 'IOS',
+                    publicKey: mobileKeys.publicKey.export({ format: 'der', type: 'spki' }).toString('base64url'),
+                    sessionId,
+                    authzFingerprint: fingerprint,
+                    refreshExpiresAt: new Date(now.getTime() + 3_600_000),
+                    isActive: true,
+                },
+            });
             const auth: MobileAuthContext = {
                 claims: {} as never,
                 accessToken: 'bounded-test-access-token',
                 authzFingerprint: fingerprint,
+                contractVersion: 2,
+                accountAccess: accountAuthority.accountAccess,
+                accountAccessRevision: accountAuthority.accountAccessRevision,
                 device: { id: deviceId, sessionId, userId: technician.id, companyId: companyIds[0], platform: 'IOS' },
                 user: { ...technician, rank: null },
             };
@@ -420,6 +468,7 @@ if (!integrationConfigured) {
                         deviceSessionId: sessionId,
                         leaseId: crypto.randomUUID(),
                         authzVersion: fingerprint,
+                        accountAccessRevision: accountAuthority.accountAccessRevision,
                         protocolVersion: 2,
                         expiresAtSeconds: Math.floor(now.getTime() / 1_000) + 3_600,
                     }, Math.floor(now.getTime() / 1_000)),

@@ -53,7 +53,7 @@ export default function MaterialRequests() {
     const { can } = useCapabilities(null);
     const queryClient = useQueryClient();
     const [searchParams, setSearchParams] = useSearchParams();
-    const [view, setView] = useState<RequestView>(searchParams.get('view') === 'pending-approvals' ? 'pending-approvals' : 'my-requests');
+    const [requestedView, setView] = useState<RequestView>(searchParams.get('view') === 'pending-approvals' ? 'pending-approvals' : 'my-requests');
     const [facilityFilter, setFacilityFilter] = useState(currentFacility?.id ?? '');
     const [showCreate, setShowCreate] = useState(false);
     const [reason, setReason] = useState('');
@@ -69,6 +69,8 @@ export default function MaterialRequests() {
     const facilities = useMemo(() => facilitiesFromResponse(facilitiesQuery.data), [facilitiesQuery.data]);
     const selectedFacilityId = facilityFilter || currentFacility?.id;
     const canApprove = can('procurement.approve') && user?.role !== 'REQUESTER' && user?.role !== 'VIEWER';
+    // A pending-approvals deep link must not strand non-approvers on a hidden, always-empty tab.
+    const view: RequestView = canApprove ? requestedView : 'my-requests';
     const canCreate = can('material-requests.create');
     const changeView = (next: RequestView) => {
         setView(next);
@@ -150,7 +152,7 @@ export default function MaterialRequests() {
         <div className="space-y-6">
             <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
                 <div>
-                    <h1 className="text-2xl font-bold text-n-text">{pageHeading}</h1>
+                    <h1 className="page-title">{pageHeading}</h1>
                     <p className="text-sm text-n-muted">{t('procurement.materialRequestsSubtitle', 'Technicians request parts here; eligible managers approve them.')}</p>
                 </div>
                 {canCreate && (
@@ -162,11 +164,11 @@ export default function MaterialRequests() {
 
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
                 <div className="inline-flex rounded-btn border border-n-border p-1" role="tablist" aria-label={t('procurement.requestViews', 'Material request views')}>
-                    <button type="button" role="tab" aria-selected={view === 'my-requests'} className={`min-h-11 rounded-btn px-4 text-sm ${view === 'my-requests' ? 'bg-n-accent text-white' : 'text-n-muted hover:bg-n-panel-alt'}`} onClick={() => changeView('my-requests')}>
+                    <button type="button" role="tab" aria-selected={view === 'my-requests'} className={`min-h-11 rounded-btn px-4 text-sm ${view === 'my-requests' ? 'bg-n-accent text-[rgb(var(--n-on-accent))]' : 'text-n-muted hover:bg-n-panel-alt'}`} onClick={() => changeView('my-requests')}>
                         {t('procurement.myRequests', 'My requests')}
                     </button>
                     {canApprove && (
-                        <button type="button" role="tab" aria-selected={view === 'pending-approvals'} className={`min-h-11 rounded-btn px-4 text-sm ${view === 'pending-approvals' ? 'bg-n-accent text-white' : 'text-n-muted hover:bg-n-panel-alt'}`} onClick={() => changeView('pending-approvals')}>
+                        <button type="button" role="tab" aria-selected={view === 'pending-approvals'} className={`min-h-11 rounded-btn px-4 text-sm ${view === 'pending-approvals' ? 'bg-n-accent text-[rgb(var(--n-on-accent))]' : 'text-n-muted hover:bg-n-panel-alt'}`} onClick={() => changeView('pending-approvals')}>
                             {t('procurement.pendingApprovals', 'Pending approvals')}
                         </button>
                     )}

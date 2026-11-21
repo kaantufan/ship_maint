@@ -175,7 +175,7 @@ const Settings: React.FC = () => {
               <label className="flex items-center gap-3 cursor-pointer group">
                 <input type="checkbox" checked={signalWeekly} onChange={(e) => setSignalWeekly(e.target.checked)} className="w-4 h-4" />
                 <span className="text-xs font-body text-primary group-hover:text-primary/80">
-                  Weekly Fleet Summary
+                  Weekly Platform Summary
                 </span>
               </label>
               <label className="flex items-center gap-3 cursor-pointer group">

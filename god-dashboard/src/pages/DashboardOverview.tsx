@@ -168,10 +168,10 @@ const DashboardOverview: React.FC = () => {
       <div className="flex items-start justify-between gap-6">
         <div>
           <h1 className="text-3xl font-extrabold font-headline tracking-tight mb-2" style={{ color: C.primary }}>
-            Fleet Dashboard
+            Platform Dashboard
           </h1>
           <p className="text-base" style={{ color: C.onSurfaceVariant }}>
-            Real-time maritime operational monitoring
+            Real-time operational monitoring across all tenants
           </p>
         </div>
         <div className="flex gap-3">
@@ -226,11 +226,11 @@ const DashboardOverview: React.FC = () => {
       {/* Charts Section - 2/3 + 1/3 grid */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Fleet Operation Trends */}
-        <div className="lg:col-span-2 rounded-xl p-6"
+        <div className="lg:col-span-3 rounded-xl p-6"
           style={{ background: C.glass, backdropFilter: 'blur(12px)', border: `1px solid ${C.outlineVariant}` }}>
           <div className="flex items-center justify-between mb-6">
             <h2 className="text-lg font-semibold font-headline" style={{ color: C.onSurface }}>
-              Fleet Operation Trends
+              Operation Trends
             </h2>
             <div className="flex gap-2">
               {(['7d', '30d', '90d'] as Period[]).map((p) => (
@@ -273,44 +273,6 @@ const DashboardOverview: React.FC = () => {
           </div>
         </div>
 
-        {/* Asset Allocation */}
-        <div className="rounded-xl p-6"
-          style={{ background: C.glass, backdropFilter: 'blur(12px)', border: `1px solid ${C.outlineVariant}` }}>
-          <h2 className="text-lg font-semibold font-headline mb-6" style={{ color: C.onSurface }}>
-            Asset Allocation
-          </h2>
-
-          {/* Donut Chart */}
-          <div className="flex items-center justify-center relative my-6">
-            <div className="w-48 h-48 rounded-full relative flex items-center justify-center"
-              style={{ background: `conic-gradient(${C.primary} 0% 64%, ${C.secondary} 64% 86%, #c0c9bf 86% 100%)` }}>
-              <div className="w-32 h-32 rounded-full flex items-center justify-center"
-                style={{ backgroundColor: 'var(--cm-surface-container-lowest)' }}>
-                <div className="text-center">
-                  <p className="text-3xl font-black font-headline">64%</p>
-                  <p className="text-[10px] font-bold" style={{ color: C.onSurfaceVariant }}>CARGO</p>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Legend */}
-          <div className="mt-8 space-y-3">
-            {[
-              { color: C.primary, label: 'Cargo Vessels', value: '1,240' },
-              { color: C.secondary, label: 'Support Craft', value: '428' },
-              { color: C.tertiary, label: 'Research Units', value: '184' },
-            ].map((item) => (
-              <div key={item.label} className="flex justify-between items-center">
-                <span className="flex items-center gap-2 text-sm">
-                  <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: item.color }} />
-                  {item.label}
-                </span>
-                <span className="font-bold">{item.value}</span>
-              </div>
-            ))}
-          </div>
-        </div>
       </div>
 
       {/* Bottom Section - 2 column grid */}

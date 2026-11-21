@@ -95,8 +95,9 @@ vi.mock('../middleware/facilityAccess', () => ({
   assertFacilityAccess: mocks.assertFacilityAccess,
   getAssignedFacilityIds: mocks.getAssignedFacilityIds,
 }));
-vi.mock('../config/rbac', () => ({
+vi.mock('../config/rbac', async () => ({
   isAdminRole: (role: string) => role === UserRole.ADMIN || role === UserRole.SUPER_ADMIN,
+  isRoleAtLeast: (await vi.importActual<typeof import('../config/rbac')>('../config/rbac')).isRoleAtLeast,
 }));
 vi.mock('../services/materialRequestService', () => ({
   MaterialRequestError: mocks.MaterialRequestError,
@@ -448,6 +449,17 @@ describe('procurement inbox and reconciliation routes', () => {
     expect(invalid.body.error.code).toBe('INVALID_INBOX_VIEW');
   });
 
+  it('keeps REQUESTER out of the purchase-order view but in its own requests', async () => {
+    const requester = { user: { ...request().user, role: UserRole.REQUESTER } };
+    const orders = response();
+    await run(routeStack(procurementInboxRouter, 'get', '/'), request({ ...requester, query: { view: 'purchase-orders' } }), orders);
+    expect(orders.statusCode).toBe(403);
+    expect(mocks.listProcurementInbox).not.toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ view: 'purchase-orders' }));
+    const own = response();
+    await run(routeStack(procurementInboxRouter, 'get', '/'), request({ ...requester, query: { view: 'my-requests' } }), own);
+    expect(own.body.data.view).toBe('my-requests');
+  });
+
   it('enforces approval role and normalizes inbox failures', async () => {
     const forbidden = response();
     await run(routeStack(procurementInboxRouter, 'get', '/approvals'), request({ user: { ...request().user, role: UserRole.VIEWER } }), forbidden);
@@ -469,6 +481,21 @@ describe('procurement inbox and reconciliation routes', () => {
     const approvals = response();
     await run(routeStack(procurementInboxRouter, 'get', '/approvals'), request({ user: { ...request().user, role: UserRole.MANAGER } }), approvals);
     expect(approvals.body.data.view).toBe('pending-approvals');
+  });
+
+  it('limits a manager to assigned facilities and refuses an unassigned one', async () => {
+    const manager = { user: { ...request().user, role: UserRole.MANAGER } };
+    mocks.getAssignedFacilityIds.mockResolvedValueOnce(['facility-1']);
+    const scoped = response();
+    await run(routeStack(procurementReconciliationRouter, 'get', '/'), request(manager), scoped);
+    expect(mocks.reconcileProcurement).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ facilityIds: ['facility-1'] }));
+
+    mocks.assertFacilityAccess.mockResolvedValueOnce(false);
+    mocks.reconcileProcurement.mockClear();
+    const denied = response();
+    await run(routeStack(procurementReconciliationRouter, 'get', '/'), request({ ...manager, query: { facilityId: 'facility-9' } }), denied);
+    expect(denied.statusCode).toBe(403);
+    expect(mocks.reconcileProcurement).not.toHaveBeenCalled();
   });
 
   it('returns reconciliation reports and both typed and unknown failures', async () => {

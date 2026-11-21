@@ -15,6 +15,21 @@ Local source and test convergence cannot prove physical-device behavior,
 hardware-backed storage, signing identity, final binary policy or store
 readiness. Those are external evidence gates.
 
+The repository's disposable simulator/emulator evidence has a different
+authority boundary. See [Native development E2E evidence](native-development-e2e.md).
+
+## Evidence classes
+
+| Evidence class | What it can establish | What it cannot establish |
+|---|---|---|
+| Repository/static gates | Source, contract, localization, asset and export checks for the tested tree | Native runtime or hardware behavior |
+| `DEVELOPMENT_BUILD_PASS` | Exact-source development build, fixture schema v2 scenarios, source ownership and cleanup for one simulator/emulator profile | Physical devices, real provider delivery, signed store artifacts or store readiness |
+| External receipt `PASS` | Complete exact-SHA external evidence matching the schema below | Release approval; `releaseAllowed` remains `false` |
+
+A successful development receipt cannot be copied into the external receipt.
+The normal external verifier result remains `BLOCKED_EXTERNAL_INPUT` until an
+authorized owner supplies all required evidence.
+
 ## File security
 
 The verifier accepts one absolute receipt path whose final directory is owned

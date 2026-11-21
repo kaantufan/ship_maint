@@ -10,7 +10,7 @@ const mobileRoot = path.resolve(__dirname, '../..');
 const read = (relativePath) => fs.readFileSync(path.join(mobileRoot, relativePath), 'utf8');
 
 test('production My Work never eagerly imports or substitutes development fixture data', () => {
-  const route = read('src/app/(tabs)/index.tsx');
+  const route = read('src/app/(tabs)/(home)/index.tsx');
   const production = read('src/components/ProductionMyWork.tsx');
   const preview = read('src/fixtures/DevelopmentMyWorkPreview.tsx');
   assert.doesNotMatch(route, /import\s+\{\s*DevelopmentMyWorkPreview\s*\}/);
@@ -28,6 +28,37 @@ test('the encrypted vault boundary wraps the complete authenticated tab shell', 
   assert.match(layout, /runtime\.lockVault/);
   assert.match(layout, /runtime\.unlock/);
   assert.doesNotMatch(production, /<SecureUnlockGate/);
+});
+
+test('facility authority is explicit, durable, CAS-bound, and query cleanup is ordered', () => {
+  const layout = read('src/app/(tabs)/_layout.tsx');
+  const runtime = read('src/runtime/composition.ts');
+  const selection = read('src/runtime/facilitySelection.ts');
+  const migrations = read('src/db/migrations.ts');
+  const delivery = read('src/delivery/DeliveryBridge.tsx');
+  const gate = read('src/components/FacilitySelectionGate.tsx');
+  assert.match(layout, /<FacilitySelectionGate>[\s\S]*<Tabs[\s\S]*<\/FacilitySelectionGate>/);
+  assert.match(runtime, /switchFacility\(facilityId: string\): Promise<FacilitySwitchReceipt>/);
+  assert.match(runtime, /MOBILE_FACILITY_SWITCH_BUSY/);
+  assert.match(runtime, /FACILITY_SELECTION_REQUIRED/);
+  assert.doesNotMatch(runtime, /bootstrap\.facilities\[0\]/);
+  assert.doesNotMatch(runtime, /setActiveFacility/);
+  assert.match(selection, /withExclusiveTransactionAsync/);
+  assert.match(selection, /WHERE company_id=\? AND principal_id=\? AND revision=\?/);
+  assert.doesNotMatch(selection, /DELETE\s+FROM/i);
+  assert.match(migrations, /id: 9[\s\S]*CREATE TABLE IF NOT EXISTS facility_selection/);
+  assert.match(delivery, /await queryClient\.cancelQueries\([\s\S]*queryClient\.removeQueries/);
+  assert.match(runtime, /requireAuthorityRefresh\(eventType: MobileAuthoritySecurityEvent\)[\s\S]*fenceWriteRuntime\(false\)[\s\S]*writeAuthority: 'VERIFYING'/);
+  assert.match(runtime, /authorityRefreshEpoch = 0/);
+  assert.match(runtime, /authorityRefreshRequired: Readonly<\{[\s\S]*epoch: number;[\s\S]*eventType: MobileAuthoritySecurityEvent/);
+  assert.doesNotMatch(runtime, /authorityRefreshRequired: Readonly<\{[\s\S]{0,120}generation: number/);
+  assert.match(runtime, /if \(this\.authorityRefreshRequired\) \{[\s\S]*writeAuthority: 'VERIFYING'[\s\S]*return true/);
+  assert.match(delivery, /payload\.eventType !== 'RECORD_CHANGED'[\s\S]*await runtime\.handleAuthorityEvent\(payload\.eventType\)[\s\S]*return;/);
+  // Only a user tap opens a record; a payload that merely arrives (realtime, foreground push) never navigates.
+  assert.match(delivery, /tapped && target/);
+  assert.doesNotMatch(delivery, /if \(target\) await authorizeAndNavigate\(target\)/);
+  assert.match(gate, /<SafeAreaView[\s\S]*<KeyboardAvoidingView[\s\S]*<ScrollView/);
+  assert.match(gate, /<\/ScrollView>[\s\S]*testID="facility-selection-confirm"/);
 });
 
 test('development preview requires both a development build and an explicit environment opt-in', () => {

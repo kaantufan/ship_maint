@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["NerythSessionFenceModule"]
+  },
+  "android": {
+    "modules": ["com.neryth.sessionfence.NerythSessionFenceModule"]
+  }
+}

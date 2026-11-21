@@ -4,6 +4,9 @@ import cors from 'cors';
 import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
 import rateLimit from 'express-rate-limit';
+import { registrationEmailLimiter, registrationIpLimiter } from './middleware/registrationRateLimit';
+import { createRateLimitStore } from './middleware/redisRateLimitStore';
+import { clientIpKey, forgotPasswordEmailLimiter, generalKeyGenerator, tenantKeyGenerator } from './middleware/rateLimitHelpers';
 import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
@@ -14,14 +17,16 @@ import { initSentry, flushSentry } from './config/sentry';
 import { initJobQueue, stopJobQueue } from './services/jobQueue';
 import routes from './routes';
 import { cutoverWriteGuard, errorHandler, errorTracker, notFoundHandler, resolveTenant, auditMiddleware, usageMeteringMiddleware, sanitizeInput, enforceJsonContentType, validatePayloadStructure } from './middleware';
+import { JSON_BODY_LIMIT, rejectOversizedJsonBody } from './middleware/sanitize';
 import { normalizeErrorResponse } from './middleware/errorFormat';
 import { csrfTokenSetter, csrfProtection } from './middleware/csrf';
 import { apiRateLimitHandler, mobileMutationLimiter } from './middleware/mobileMutationRateLimit';
+import { mobileJsonBody, mobileResponseBoundary } from './middleware/mobileBoundary';
 import { cspNonce, injectNonceIntoHtml } from './middleware/cspNonce';
 import { checkMaintenanceNotifications } from './utils/notifications';
 import { generatePlannedWorkOrders } from './utils/workOrderScheduler';
 import { getStorageService, LocalStorageService } from './services/storageService';
-import { initSocketServer } from './socket/socketServer';
+import { initSocketServer, type SocketOriginPolicy } from './socket/socketServer';
 import { initializeWorkers, gracefulShutdown as shutdownWorkers } from './workers';
 import { mountBullBoardRoutes } from './utils/bullboard';
 import { checkRedisAvailability, closeQueues, initializeRedisConnection, initializeQueues } from './queues';
@@ -35,6 +40,8 @@ import { releaseLoadProfile } from './config/releaseLoadProfile';
 import { startMobileSyncRecoveryRuntime, stopMobileSyncRecoveryRuntime } from './workers/mobileSyncWorker';
 import { isAttestedReleaseRehearsalAdminLoopback } from './middleware/releaseRehearsalAdmin';
 import { retireMalwareScannedSignedLinks } from './middleware/documentDownloadProtection';
+import { mountMobilePrivateUploads } from './routes/mobilePrivateUploads';
+import { checkDomainHandler } from './routes/admin';
 
 // Validate configuration
 validateConfig();
@@ -151,18 +158,14 @@ app.use((_req, res, next) => {
 // GET/HEAD/OPTIONS and the cutover guard's exact admin authentication and
 // enrollment allowlist remain available for target commissioning.
 app.use(cutoverWriteGuard);
+mountMobilePrivateUploads(app);
 
 // This exact server-to-server endpoint must authenticate raw bytes before CORS
 // can consult tenant-domain storage. Generic security headers above still apply.
 mountEmailDeliveryWebhook(app);
 mountSendGridEventWebhook(app);
 
-// Rate limiting — per-tenant key generator
-const tenantKeyGenerator = (req: express.Request): string => {
-    // Use tenantId + IP for per-tenant isolation
-    const tenantId = (req as any).tenantId || 'global';
-    return `${tenantId}:${req.ip}`;
-};
+// Rate limiting — key generators (tenant + /56-normalised IP, or verified user) live in rateLimitHelpers.
 
 type ReleaseRehearsalProfile = {
     schemaVersion?: unknown;
@@ -181,7 +184,8 @@ const releaseGeneralRateLimitMax = (
 ) ? 10_000 : 500;
 
 const isDedicatedAuthRateLimitPath = (requestUrl: string): boolean =>
-    /^\/api(?:\/v1)?\/auth\/(?:login|select-workspace|admin\/login|forgot-password|reset-password|refresh|admin\/2fa(?:\/|$)|verify-email|set-password)(?:\/|\?|$)/.test(requestUrl);
+    /^\/api(?:\/v1)?\/auth\/(?:login|select-workspace|admin\/login|forgot-password|reset-password|refresh|admin\/totp|admin\/recovery-codes|verify-email|set-password)(?:\/|\?|$)/.test(requestUrl)
+    || /^\/api(?:\/v1)?\/register(?:\/|\?|$)/.test(requestUrl);
 
 const generalLimiter = rateLimit({
     windowMs: 15 * 60 * 1000, // 15 minutes
@@ -193,7 +197,8 @@ const generalLimiter = rateLimit({
     handler: apiRateLimitHandler,
     standardHeaders: true,
     legacyHeaders: false,
-    keyGenerator: tenantKeyGenerator,
+    keyGenerator: generalKeyGenerator,
+    store: createRateLimitStore('general'),
     // Authentication endpoints have dedicated, substantially tighter limiters
     // below. Do not double-count them against the ordinary SPA request budget.
     skip: (req) => isDedicatedAuthRateLimitPath(req.originalUrl)
@@ -205,15 +210,64 @@ const generalLimiter = rateLimit({
     validate: false,
 });
 
-const authLimiter = rateLimit({
+// Platform-admin endpoints are served on the admin host, where every caller
+// resolves to the `global` tenant. Key them by client address in their own
+// namespace. Address rotation is bounded by the Redis-backed per-administrator
+// caps in adminRateLimitService, not by this edge limiter.
+const adminAuthKeyGenerator = (req: express.Request): string =>
+    `admin:${clientIpKey(req)}`;
+
+// Second-factor completion steps. Their failures are also capped per challenge
+// and per administrator (cross-IP) in services/adminRateLimitService.ts.
+const isAdminMfaLoginPath = (requestUrl: string): boolean =>
+    /^\/api(?:\/v1)?\/auth\/admin\/login\/(?:totp|recovery\/verify|passkey\/verify)(?:\/|\?|$)/.test(requestUrl);
+
+// Per-IP edge limiter for one authentication surface. Each surface gets its
+// own instance and named counter store so failures on one surface — e.g.
+// tenant logins from a shared NAT — can never exhaust the budget of another,
+// such as platform-admin login. Counters are Redis-backed (per-process
+// fallback); the per-account and per-challenge limits for platform admins
+// live in adminRateLimitService.
+const createAuthAttemptLimiter = (
+    name: string,
+    keyGenerator: (req: express.Request) => string,
+    skip?: (req: express.Request) => boolean,
+    // Only failed attempts count; per-account brute force stays bounded by the DB-backed lockout.
+    skipSuccessfulRequests = false,
+) => rateLimit({
     windowMs: 15 * 60 * 1000,
     max: 20,
     message: { success: false, error: 'Too many login attempts, please try again later' },
     standardHeaders: true,
     legacyHeaders: false,
-    keyGenerator: tenantKeyGenerator,
+    keyGenerator,
+    store: createRateLimitStore(name),
+    skipSuccessfulRequests,
+    ...(skip ? { skip } : {}),
     validate: false,
 });
+
+const tenantLoginLimiter = createAuthAttemptLimiter('auth-login', tenantKeyGenerator, undefined, true);
+// A successful login still costs bcrypt and a session row, so it gets a (much higher) ceiling too.
+const tenantLoginCeiling = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 120,
+    message: { success: false, error: 'Too many login attempts, please try again later' },
+    standardHeaders: false,
+    legacyHeaders: false,
+    keyGenerator: tenantKeyGenerator,
+    store: createRateLimitStore('auth-login-ceiling'),
+    validate: false,
+});
+const workspaceSelectionLimiter = createAuthAttemptLimiter('auth-select-workspace', tenantKeyGenerator, undefined, true);
+// Mounted on the /admin/login prefix, which also matches the MFA sub-steps;
+// those are counted by adminMfaLimiter instead of the password budget.
+const adminPasswordLoginLimiter = createAuthAttemptLimiter(
+    'admin-login',
+    adminAuthKeyGenerator,
+    (req) => isAdminMfaLoginPath(req.originalUrl),
+);
+const adminMfaLimiter = createAuthAttemptLimiter('admin-mfa', adminAuthKeyGenerator);
 
 // P3-03 hardening (12 May 2026): track origin-less requests for visibility.
 // Server-to-server, mobile apps, and curl legitimately have no Origin header,
@@ -259,7 +313,7 @@ const corsOptions: cors.CorsOptions = {
         const isAllowed = allowedOrigins.some(allowed => {
             if (allowed.startsWith('https://*.')) {
                 const domain = allowed.replace('https://*.', '');
-                return origin.endsWith(`.${domain}`) || origin === `https://${domain}`;
+                return (origin.startsWith('https://') && origin.endsWith(`.${domain}`)) || origin === `https://${domain}`;
             }
             return origin === allowed;
         });
@@ -270,10 +324,14 @@ const corsOptions: cors.CorsOptions = {
 
         // Check verified custom domains from database
         try {
-            const customDomain = new URL(origin).hostname;
-            const tenantDomain = await prisma.tenantDomain.findFirst({
-                where: { domain: customDomain, verified: true },
-            });
+            // https only: custom domains are served over TLS, and a plain-http origin
+            // must neither match nor cost an unauthenticated database lookup.
+            const parsedOrigin = new URL(origin);
+            const tenantDomain = parsedOrigin.protocol === 'https:'
+                ? await prisma.tenantDomain.findFirst({
+                    where: { domain: parsedOrigin.hostname, verified: true },
+                })
+                : null;
             if (tenantDomain) {
                 return callback(null, true);
             }
@@ -317,11 +375,34 @@ app.get('/robots.txt', (_req: Request, res: Response) => {
     res.type('text/plain').send('User-agent: *\nDisallow: /\n');
 });
 
-app.use(express.json({ limit: '10mb' }));
+// Native mobile boundary. Every later rejection of an /api/v1/mobile request
+// (body parsing, payload checks, tenant resolution, limiters, CSRF, the error
+// handler) must carry the contract headers and the canonical mobile error
+// body. The contract-sized mobile parser runs before the generic parser, which
+// then skips the already-parsed body; non-mobile limits are unchanged.
+app.use(mobileResponseBoundary);
+app.use(mobileJsonBody);
+// The inbound integration webhook is authenticated by an HMAC over the exact
+// bytes the sender signed, so keep them; the generic parser below then skips
+// the already-parsed body.
+app.use(
+    ['/api/integrations/webhook/receive', '/api/v1/integrations/webhook/receive'],
+    express.json({
+        limit: JSON_BODY_LIMIT,
+        verify: (req, _res, buf) => {
+            (req as express.Request & { rawBody?: Buffer }).rawBody = buf;
+        },
+    }),
+);
+app.use(express.json({ limit: JSON_BODY_LIMIT }));
+app.use(rejectOversizedJsonBody);
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
 
-// Input sanitization — after body parsers, before any route handling
+// Input sanitization — after body parsers, before any route handling.
+// Mobile bodies are signed and schema-validated: validatePayloadStructure
+// applies contract-aligned structure limits and sanitizeInput never mutates
+// them (see middleware/sanitize.ts).
 app.use(enforceJsonContentType);
 app.use(validatePayloadStructure);
 app.use(sanitizeInput);
@@ -357,6 +438,12 @@ app.use((req, _res, next) => {
     next();
 });
 
+// Caddy's on-demand TLS `ask` calls http://backend:3001 directly, so its Host
+// is the Compose service name. The tenant resolver would treat that as an
+// unknown custom domain and answer 404 before the handler runs, denying every
+// certificate. The handler only reads the queried domain, never req.hostname.
+app.get('/api/internal/check-domain', checkDomainHandler);
+
 // Tenant resolution BEFORE rate limiting so tenantId is available for key generator
 app.use(resolveTenant);
 
@@ -376,13 +463,17 @@ app.use(csrfProtection);
 app.use(auditMiddleware);
 
 // Sensitive auth limiter factory — very tight for one-time credential flows
-const createSensitiveAuthLimiter = () => rateLimit({
+// forgot-password always answers 200 (enumeration-safe), so only the other three
+// answer >=400 on failure and can skip successful requests.
+const createSensitiveAuthLimiter = (name: string, skipSuccessfulRequests: boolean) => rateLimit({
     windowMs: 15 * 60 * 1000,
     max: 5,
     message: { success: false, error: 'Too many requests, please try again later' },
     standardHeaders: true,
     legacyHeaders: false,
     keyGenerator: tenantKeyGenerator,
+    store: createRateLimitStore(name),
+    skipSuccessfulRequests,
     validate: false,
 });
 
@@ -390,10 +481,10 @@ const createSensitiveAuthLimiter = () => rateLimit({
 // consume a password-reset quota (or vice versa). Both public aliases for the
 // same logical endpoint intentionally reuse one instance, preventing callers
 // from alternating /api and /api/v1 to double their allowance.
-const forgotPasswordLimiter = createSensitiveAuthLimiter();
-const resetPasswordLimiter = createSensitiveAuthLimiter();
-const verifyEmailLimiter = createSensitiveAuthLimiter();
-const setPasswordLimiter = createSensitiveAuthLimiter();
+const forgotPasswordLimiter = createSensitiveAuthLimiter('auth-forgot-password', false);
+const resetPasswordLimiter = createSensitiveAuthLimiter('auth-reset-password', true);
+const verifyEmailLimiter = createSensitiveAuthLimiter('auth-verify-email', true);
+const setPasswordLimiter = createSensitiveAuthLimiter('auth-set-password', true);
 
 // Token refresh limiter — moderate
 const refreshLimiter = rateLimit({
@@ -403,6 +494,7 @@ const refreshLimiter = rateLimit({
     standardHeaders: true,
     legacyHeaders: false,
     keyGenerator: tenantKeyGenerator,
+    store: createRateLimitStore('auth-refresh'),
     validate: false,
 });
 
@@ -413,26 +505,43 @@ const refreshLimiter = rateLimit({
 //   to the legacy paths, so the canonical v1 paths bypassed brute-force protection.
 //   We now mount each limiter on both prefixes. When the legacy `/` mount in
 //   routes/index.ts:196 is removed, the corresponding entries below can also drop.
+// API responses carry tenant data; routes that may be cached (QR codes, branding) override this.
+app.use('/api', (_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
 app.use('/api', generalLimiter);
-app.use('/api/auth/login', authLimiter);
-app.use('/api/v1/auth/login', authLimiter);
-app.use('/api/auth/select-workspace', authLimiter);
-app.use('/api/v1/auth/select-workspace', authLimiter);
-app.use('/api/auth/admin/login', authLimiter);
-app.use('/api/v1/auth/admin/login', authLimiter);
-app.use('/api/auth/forgot-password', forgotPasswordLimiter);
-app.use('/api/v1/auth/forgot-password', forgotPasswordLimiter);
+app.use(['/api/auth/login', '/api/v1/auth/login'], tenantLoginCeiling);
+app.use('/api/auth/login', tenantLoginLimiter);
+app.use('/api/v1/auth/login', tenantLoginLimiter);
+app.use('/api/auth/select-workspace', workspaceSelectionLimiter);
+app.use('/api/v1/auth/select-workspace', workspaceSelectionLimiter);
+// Admin password login and password+recovery-code login (/admin/login/recovery).
+app.use('/api/auth/admin/login', adminPasswordLoginLimiter);
+app.use('/api/v1/auth/admin/login', adminPasswordLoginLimiter);
+// Admin MFA completion: TOTP, challenge recovery code, passkey.
+app.use('/api/auth/admin/login/totp', adminMfaLimiter);
+app.use('/api/v1/auth/admin/login/totp', adminMfaLimiter);
+app.use('/api/auth/admin/login/recovery/verify', adminMfaLimiter);
+app.use('/api/v1/auth/admin/login/recovery/verify', adminMfaLimiter);
+app.use('/api/auth/admin/login/passkey/verify', adminMfaLimiter);
+app.use('/api/v1/auth/admin/login/passkey/verify', adminMfaLimiter);
+app.use('/api/auth/forgot-password', forgotPasswordLimiter, forgotPasswordEmailLimiter);
+app.use('/api/v1/auth/forgot-password', forgotPasswordLimiter, forgotPasswordEmailLimiter);
 app.use('/api/auth/reset-password', resetPasswordLimiter);
 app.use('/api/v1/auth/reset-password', resetPasswordLimiter);
 app.use('/api/auth/refresh', refreshLimiter);
 app.use('/api/v1/auth/refresh', refreshLimiter);
-// run-3 #4/#12 — brute-force protection for admin TOTP 2FA and email-verify / set-password
-app.use('/api/auth/admin/2fa', authLimiter);
-app.use('/api/v1/auth/admin/2fa', authLimiter);
+// Brute-force protection for authenticated admin authenticator/recovery-code
+// verification and email-verify / set-password. Both public API aliases share
+// the same limiter.
+app.use('/api/auth/admin/totp', adminMfaLimiter);
+app.use('/api/v1/auth/admin/totp', adminMfaLimiter);
+app.use('/api/auth/admin/recovery-codes', adminMfaLimiter);
+app.use('/api/v1/auth/admin/recovery-codes', adminMfaLimiter);
 app.use('/api/auth/verify-email', verifyEmailLimiter);
 app.use('/api/v1/auth/verify-email', verifyEmailLimiter);
 app.use('/api/auth/set-password', setPasswordLimiter);
 app.use('/api/v1/auth/set-password', setPasswordLimiter);
+app.use('/api/register', registrationIpLimiter, registrationEmailLimiter);
+app.use('/api/v1/register', registrationIpLimiter, registrationEmailLimiter);
 
 // CSRF token endpoint — frontend pings this to get/refresh the cookie.
 // csrfTokenSetter middleware (above) already sets the cookie on every request,
@@ -613,7 +722,8 @@ const startServer = async () => {
             startUsageMeteringFlush();
             // Socket comment writes and recurring schedulers stay completely
             // absent while the cutover gate is blocked.
-            initSocketServer(httpServer);
+            // Same origin policy as the HTTP CORS layer (corsOptions.origin is always set above).
+            initSocketServer(httpServer, corsOptions.origin as SocketOriginPolicy);
             await initJobQueue();
             startMobileSyncRecoveryRuntime();
         } else {
@@ -622,6 +732,10 @@ const startServer = async () => {
 
         // Check Redis availability before initializing BullMQ
         const redisOk = await checkRedisAvailability();
+        // Revocation authority owns its reconnect lifecycle and must be created
+        // even when Redis is unavailable during this one-time startup probe.
+        // Authentication/readiness remain fail-closed until it becomes ready.
+        await initCacheInvalidator();
         if (redisOk) {
             initializeRedisConnection();
             if (writesEnabled) {
@@ -632,13 +746,9 @@ const startServer = async () => {
                     logger.info('BullMQ job consumers delegated to the dedicated worker service');
                 }
             }
-            // R3 hardening (V7.2): initialize Redis pub/sub for cross-instance
-            // user-cache invalidation. Failure is non-fatal — falls back to local
-            // invalidation with 10-second TTL.
-            await initCacheInvalidator();
             logger.info('Redis + BullMQ queues + cache invalidator initialized');
         } else {
-            logger.warn('Redis is not running — async job processing (email, PDF, predictions, documents) is disabled. Core API will still function normally.');
+            logger.warn('Redis is not running — async jobs are disabled and authenticated request readiness is degraded until revocation authority recovers.');
         }
 
         // Defer maintenance checks — run 30 seconds after startup so the server

@@ -208,7 +208,7 @@ export default function Checklists() {
     <div className="p-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
         <div>
-          <h1 className="text-3xl font-bold tracking-tight flex items-center gap-2">
+          <h1 className="page-title flex items-center gap-2">
             <ClipboardCheck className="text-n-accent" size={28} />
             {t('checklists.title')}
           </h1>
@@ -278,7 +278,7 @@ export default function Checklists() {
                   </button>
                   <button
                     onClick={() => handleClone(tpl)}
-                    className="btn btn-sm btn-ghost min-h-[44px] min-w-[44px]"
+                    className="btn btn-sm btn-ghost !min-h-[44px] min-w-[44px]"
                     aria-label={t('checklists.cloneTemplate', { name: tpl.name })}
                   >
                     <Copy size={16} aria-hidden="true" />

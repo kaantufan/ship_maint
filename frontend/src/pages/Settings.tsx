@@ -35,6 +35,7 @@ import BrandingSettings from '../components/BrandingSettings';
 import ApiIntegrationsSettings from '../components/ApiIntegrationsSettings';
 import LanguageSelector from '../components/LanguageSelector';
 import DemoDataSettings from '../components/DemoDataSettings';
+import { formatDate, formatDateTime, lowerCase } from '../lib/format';
 
 type ActiveTab = 'facilityTypes' | 'ranks' | 'maintenanceTypes' | 'terminology' | 'branding' | 'apiIntegrations' | 'language' | 'feedback' | 'demoData';
 
@@ -109,7 +110,7 @@ export default function SettingsPage() {
 
             {/* Desktop tabs */}
             <div
-                className="hidden md:flex gap-1 bg-n-panel-alt rounded-[var(--n-radius-card)] p-1 border border-n-border"
+                className="hidden md:flex gap-1 overflow-x-auto whitespace-nowrap bg-n-panel-alt rounded-[var(--n-radius-card)] p-1 border border-n-border"
                 role="tablist"
                 onKeyDown={(e) => {
                     const idx = tabs.findIndex(t => t.id === activeTab);
@@ -126,7 +127,7 @@ export default function SettingsPage() {
                         aria-controls={`settings-panel-${tab.id}`}
                         aria-selected={activeTab === tab.id}
                         tabIndex={activeTab === tab.id ? 0 : -1}
-                        className={`flex min-h-11 items-center gap-2 px-4 py-2.5 rounded-[var(--n-radius-btn)] text-sm font-medium transition-colors duration-150 flex-1 justify-center ${
+                        className={`flex min-h-11 items-center gap-2 whitespace-nowrap px-4 py-2.5 rounded-[var(--n-radius-btn)] text-sm font-medium transition-colors duration-150 flex-1 justify-center ${
                             activeTab === tab.id
                                 ? 'bg-n-panel text-n-text shadow-panel ring-1 ring-n-border'
                                 : 'text-n-muted hover:text-n-text-sub'
@@ -217,8 +218,8 @@ function FacilityTypesTab() {
         <>
             <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                    <p className="text-sm text-n-muted">{i18t('settings.facilityTypes.count', '{{count}} {{facility}} type(s) defined', { count: items.length, facility: t.facility.toLowerCase() })}</p>
-                    <HintButton hint={i18t('settings.facilityTypes.hint', 'Define {{facility}} categories such as Ship, Workshop, {{facilityUpper}}. These types are offered as options when creating a new {{facility}}.', { facility: t.facility.toLowerCase(), facilityUpper: t.facility })} />
+                    <p className="text-sm text-n-muted">{i18t('settings.facilityTypes.count', '{{count}} {{facility}} type(s) defined', { count: items.length, facility: lowerCase(t.facility) })}</p>
+                    <HintButton hint={i18t('settings.facilityTypes.hint', 'Define {{facility}} categories such as Ship, Workshop, {{facilityUpper}}. These types are offered as options when creating a new {{facility}}.', { facility: lowerCase(t.facility), facilityUpper: t.facility })} />
                 </div>
                 <button className="btn-primary btn-sm" onClick={() => open()}>
                     <Plus className="w-4 h-4 me-1" /> {i18t('settings.facilityTypes.new', 'New Type')}
@@ -232,20 +233,23 @@ function FacilityTypesTab() {
                     <table className="w-full">
                         <thead>
                             <tr className="bg-n-bg-0 border-b border-n-border">
-                                <th className="text-start px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.name')}</th>
-                                <th className="text-start px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.description', 'Description')}</th>
-                                <th className="text-end px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.actions')}</th>
+                                <th scope="col" className="text-start px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.name')}</th>
+                                <th scope="col" className="text-start px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.description', 'Description')}</th>
+                                <th scope="col" className="text-end px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.actions')}</th>
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-n-border">
+                            {items.length === 0 && (
+                                <tr><td colSpan={3} className="px-4 py-8 text-center text-sm text-n-muted">{i18t('settings.facilityTypes.empty')}</td></tr>
+                            )}
                             {items.map((item: any) => (
                                 <tr key={item.id} className="hover:bg-n-accent/[0.09] transition-colors duration-200 ease-maritime">
                                     <td className="px-4 py-3 font-medium text-n-text">{item.name}</td>
                                     <td className="px-4 py-3 text-sm text-n-muted">{item.description || '-'}</td>
                                     <td className="px-4 py-3">
                                         <div className="flex justify-end gap-2">
-                                            <button onClick={() => open(item)} className="p-1.5 text-n-muted hover:text-n-text-sub transition-colors duration-200 ease-maritime"><Edit className="w-4 h-4" /></button>
-                                            <button onClick={() => setDeleteId(item.id)} className="p-1.5 text-n-muted hover:text-n-crit transition-colors duration-200 ease-maritime"><Trash2 className="w-4 h-4" /></button>
+                                            <button type="button" onClick={() => open(item)} aria-label={`${i18t('common.edit')}: ${item.name}`} className="inline-flex min-h-11 min-w-11 items-center justify-center text-n-muted hover:text-n-text-sub transition-colors duration-200 ease-maritime"><Edit className="w-4 h-4" /></button>
+                                            <button type="button" onClick={() => setDeleteId(item.id)} aria-label={`${i18t('common.delete')}: ${item.name}`} className="inline-flex min-h-11 min-w-11 items-center justify-center text-n-muted hover:text-n-crit transition-colors duration-200 ease-maritime"><Trash2 className="w-4 h-4" /></button>
                                         </div>
                                     </td>
                                 </tr>
@@ -394,10 +398,10 @@ function RanksTab() {
                     <table className="w-full">
                         <thead>
                             <tr className="bg-n-bg-0 border-b border-n-border">
-                                <th className="text-start px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.name')}</th>
-                                <th className="text-center px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.level')}</th>
-                                <th className="text-start px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.permissions')}</th>
-                                <th className="text-end px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.actions')}</th>
+                                <th scope="col" className="text-start px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.name')}</th>
+                                <th scope="col" className="text-center px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.level')}</th>
+                                <th scope="col" className="text-start px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.permissions')}</th>
+                                <th scope="col" className="text-end px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.actions')}</th>
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-n-border">
@@ -426,8 +430,8 @@ function RanksTab() {
                                     </td>
                                     <td className="px-4 py-3">
                                         <div className="flex justify-end gap-2">
-                                            <button onClick={() => open(item)} className="p-1.5 text-n-muted hover:text-n-text-sub transition-colors duration-200 ease-maritime"><Edit className="w-4 h-4" /></button>
-                                            <button onClick={() => setDeleteId(item.id)} className="p-1.5 text-n-muted hover:text-n-crit transition-colors duration-200 ease-maritime"><Trash2 className="w-4 h-4" /></button>
+                                            <button type="button" onClick={() => open(item)} aria-label={`${i18t('common.edit')}: ${item.name}`} className="inline-flex min-h-11 min-w-11 items-center justify-center text-n-muted hover:text-n-text-sub transition-colors duration-200 ease-maritime"><Edit className="w-4 h-4" /></button>
+                                            <button type="button" onClick={() => setDeleteId(item.id)} aria-label={`${i18t('common.delete')}: ${item.name}`} className="inline-flex min-h-11 min-w-11 items-center justify-center text-n-muted hover:text-n-crit transition-colors duration-200 ease-maritime"><Trash2 className="w-4 h-4" /></button>
                                         </div>
                                     </td>
                                 </tr>
@@ -453,7 +457,7 @@ function RanksTab() {
                     
                     {/* Permissions Grid */}
                     <div>
-                        <label className="label">{i18t('settings.ranks.permissions', 'Permissions')}</label>
+                        <label className="label">{i18t('settings.ranks.permissionsLabel', 'Permissions')}</label>
                         <p className="text-xs text-n-muted mb-3">{i18t('settings.ranks.permissionsHint', 'Tick checkboxes to grant permissions to this rank')}</p>
                         <div className="grid grid-cols-2 md:grid-cols-3 gap-3 max-h-72 overflow-y-auto p-3 bg-n-panel-alt/50 rounded-card border border-n-border/50">
                             {RANK_PERMISSIONS.map((perm) => {
@@ -574,10 +578,10 @@ function MaintenanceTypesTab() {
                     <table className="w-full">
                         <thead>
                             <tr className="bg-n-bg-0 border-b border-n-border">
-                                <th className="text-start px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.name')}</th>
-                                <th className="text-start px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.description', 'Description')}</th>
-                                <th className="text-center px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.color')}</th>
-                                <th className="text-end px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.actions')}</th>
+                                <th scope="col" className="text-start px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.name')}</th>
+                                <th scope="col" className="text-start px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.description', 'Description')}</th>
+                                <th scope="col" className="text-center px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.color')}</th>
+                                <th scope="col" className="text-end px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.actions')}</th>
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-n-border">
@@ -590,8 +594,8 @@ function MaintenanceTypesTab() {
                                     </td>
                                     <td className="px-4 py-3">
                                         <div className="flex justify-end gap-2">
-                                            <button onClick={() => open(item)} className="p-1.5 text-n-muted hover:text-n-text-sub transition-colors duration-200 ease-maritime"><Edit className="w-4 h-4" /></button>
-                                            <button onClick={() => setDeleteId(item.id)} className="p-1.5 text-n-muted hover:text-n-crit transition-colors duration-200 ease-maritime"><Trash2 className="w-4 h-4" /></button>
+                                            <button type="button" onClick={() => open(item)} aria-label={`${i18t('common.edit')}: ${item.name}`} className="inline-flex min-h-11 min-w-11 items-center justify-center text-n-muted hover:text-n-text-sub transition-colors duration-200 ease-maritime"><Edit className="w-4 h-4" /></button>
+                                            <button type="button" onClick={() => setDeleteId(item.id)} aria-label={`${i18t('common.delete')}: ${item.name}`} className="inline-flex min-h-11 min-w-11 items-center justify-center text-n-muted hover:text-n-crit transition-colors duration-200 ease-maritime"><Trash2 className="w-4 h-4" /></button>
                                         </div>
                                     </td>
                                 </tr>
@@ -790,6 +794,7 @@ function FeedbackTab() {
     const [filterType, setFilterType] = useState<string>('');
     const [selectedFeedback, setSelectedFeedback] = useState<any>(null);
     const [adminNote, setAdminNote] = useState('');
+    const [confirmDeleteFeedback, setConfirmDeleteFeedback] = useState(false);
 
     const { data: feedbackData, isLoading } = useQuery({
         queryKey: ['feedback', filterStatus, filterType],
@@ -922,7 +927,7 @@ function FeedbackTab() {
                                             <span>{fb.user?.name}</span>
                                             <span className="flex items-center gap-1">
                                                 <Clock size={11} />
-                                                {new Date(fb.createdAt).toLocaleDateString()}
+                                                {formatDate(fb.createdAt)}
                                             </span>
                                             <span className="px-1.5 py-0.5 rounded text-[10px] font-medium"
                                                 style={{ background: `rgb(${typeColors[fb.type]} / 0.1)`, color: `rgb(${typeColors[fb.type]})` }}>
@@ -959,7 +964,7 @@ function FeedbackTab() {
                         </div>
                         <div>
                             <p className="text-xs text-n-muted uppercase tracking-wide mb-1">{i18t('common.date')}</p>
-                            <p className="text-sm text-n-text">{new Date(selectedFeedback.createdAt).toLocaleString()}</p>
+                            <p className="text-sm text-n-text">{formatDateTime(selectedFeedback.createdAt)}</p>
                         </div>
 
                         {/* Status update */}
@@ -1006,12 +1011,9 @@ function FeedbackTab() {
                         {/* Delete */}
                         <div className="pt-3 border-t border-n-border">
                             <button
-                                onClick={() => {
-                                    if (confirm(i18t('settings.feedbackDeleteConfirm', 'Delete this feedback?'))) {
-                                        deleteMutation.mutate(selectedFeedback.id);
-                                    }
-                                }}
-                                className="text-xs text-n-crit hover:text-n-crit/80 font-medium"
+                                type="button"
+                                onClick={() => setConfirmDeleteFeedback(true)}
+                                className="min-h-11 text-xs text-n-crit hover:text-n-crit/80 font-medium"
                             >
                                 {i18t('settings.feedbackDelete', 'Delete Feedback')}
                             </button>
@@ -1019,6 +1021,19 @@ function FeedbackTab() {
                     </div>
                 </Modal>
             )}
+
+            <ConfirmDialog
+                isOpen={confirmDeleteFeedback && !!selectedFeedback}
+                onClose={() => setConfirmDeleteFeedback(false)}
+                onConfirm={() => {
+                    setConfirmDeleteFeedback(false);
+                    if (selectedFeedback) deleteMutation.mutate(selectedFeedback.id);
+                }}
+                title={i18t('settings.feedbackDelete', 'Delete Feedback')}
+                message={i18t('settings.feedbackDeleteConfirm', 'Delete this feedback?')}
+                confirmText={i18t('common.delete', 'Delete')}
+                isDestructive
+            />
         </div>
     );
 }

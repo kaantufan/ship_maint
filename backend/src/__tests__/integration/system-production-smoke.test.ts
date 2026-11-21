@@ -95,6 +95,17 @@ describe.skipIf(SKIP)('System Smoke — Production (neryth.com)', () => {
             expect(csp).toContain("object-src 'none'");
         });
 
+        it('SYS-06b: app HTML revalidates and frames are denied', async () => {
+            const r = await smokeFetch(APP);
+            expect(r.headers.get('cache-control')).toBe('no-cache');
+            expect(r.headers.get('content-security-policy')).toContain("frame-ancestors 'none'");
+        });
+
+        it('SYS-06c: API responses are not cacheable', async () => {
+            const r = await smokeFetch(`${APP}/api/health`);
+            expect(r.headers.get('cache-control')).toBe('no-store');
+        });
+
         it('SYS-07: Permissions-Policy disables camera/microphone/geo', async () => {
             const r = await smokeFetch(APP);
             const pp = r.headers.get('permissions-policy');
@@ -176,24 +187,18 @@ describe.skipIf(SKIP)('System Smoke — Production (neryth.com)', () => {
             expect(isBlocked).toBe(true);
         });
 
-        it('SYS-14: Registration is currently locked (beta) — returns 403 REGISTRATION_DISABLED', async () => {
+        it('SYS-14: invalid self-registration is rejected without creating anything', async () => {
+            // Registration is either locked (403 REGISTRATION_DISABLED) or open in
+            // SELF_REGISTRATION_MODE=evaluation, where this deliberately incomplete
+            // body must fail bot verification or validation (400). Never 2xx.
             const r = await smokeFetch(`${APP}/api/register`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    name: 'Test Company',
-                    subdomain: 'testco',
-                    email: 'a@b.com',
-                    password: 'pass1234',
-                    fullName: 'Tester',
-                }),
+                body: JSON.stringify({ email: 'smoke-invalid@example.invalid' }),
             });
-            // Per memory: register kapalı, beta lock 1 Mayıs deploy'undan beri aktif
-            // If this changes (registration reopens), this test will fail and prompt
-            // an intentional update to the smoke contract.
-            expect(r.status).toBe(403);
             const body: any = await r.json();
-            expect(body.error?.code).toBe('REGISTRATION_DISABLED');
+            expect([[403, 'REGISTRATION_DISABLED'], [400, 'TURNSTILE_FAILED'], [400, 'INVALID_REGISTRATION']])
+                .toContainEqual([r.status, body.error?.code]);
         });
     });
 

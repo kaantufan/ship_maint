@@ -20,6 +20,7 @@ import {
     canUseSearchRecord,
     type CapabilityMap,
 } from '../config/capabilityRegistry';
+import { foldForSearch } from '../lib/format';
 
 // v7.4 A24: CommandItem + buildPaletteCommands moved to lib/paletteCommands
 // (own module so test mocks of CommandPalette don't break ShortcutHelpModal).
@@ -120,10 +121,10 @@ export default function CommandPalette({ capabilities }: { capabilities?: Capabi
     const filtered = useMemo(() => {
         if (!search.trim()) return commands;
 
-        const query = search.toLowerCase();
+        const query = foldForSearch(search);
         return commands.filter((cmd) => {
-            const labelMatch = cmd.label.toLowerCase().includes(query);
-            const keywordMatch = cmd.keywords.some((kw) => kw.toLowerCase().includes(query));
+            const labelMatch = foldForSearch(cmd.label).includes(query);
+            const keywordMatch = cmd.keywords.some((kw) => foldForSearch(kw).includes(query));
             return labelMatch || keywordMatch;
         });
     }, [commands, search]);
@@ -246,8 +247,10 @@ export default function CommandPalette({ capabilities }: { capabilities?: Capabi
                                     autoFocus
                                 />
                                 <button
+                                    type="button"
                                     onClick={() => setIsOpen(false)}
-                                    className="p-1.5 rounded-lg hover:bg-n-panel-alt text-n-muted hover:text-n-text transition-colors"
+                                    aria-label={t('common.close')}
+                                    className="p-3 -m-1.5 rounded-lg hover:bg-n-panel-alt text-n-muted hover:text-n-text transition-colors"
                                 >
                                     <X className="w-4 h-4" />
                                 </button>

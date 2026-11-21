@@ -107,6 +107,19 @@ flowchart TB
 
 Stateful volumes production Compose tarafından DB, WAL archive, Redis, ClamAV signature DB, uploads ve Caddy state için ayrılır. Volume varlığı tek başına backup kanıtı değildir.
 
+### 3.1 Network exposure contract
+
+| Host port | Amaç | Kabul sınırı |
+|---|---|---|
+| `22/tcp` | Yönetim SSH | Public-key only; owner IP allowlist/fail2ban; uygulama trafiği yok |
+| `80/tcp` | HTTP redirect/ACME edge | Uygulama içeriği servis etmez; HTTPS'e yönlendirir |
+| `443/tcp` | Caddy TLS edge | Sabit Neryth hostlarında direct-origin istek Caddy tarafından cevapsız kesilir; proxied Cloudflare peer kabul edilir |
+| yayınlanmaz | `3001`, `5432`, `6379`, `3310` | Backend, PostgreSQL, Redis ve ClamAV yalnız internal Compose network'te kalır |
+
+Host firewall ikinci savunma katmanıdır; ancak firewall readback'i Caddy
+origin gate kanıtının yerine geçmez. Cutover receipt hem host listener/UFW
+envanterini hem proxied pozitif ve direct-origin negatif HTTP kanıtını taşır.
+
 ## 4. Logical Architecture
 
 ```mermaid
@@ -514,6 +527,48 @@ Burst, günlük/tenant quota, queue wait, usage meter ve `AiCostLog` birlikte pr
 
 Prediction servisleri heuristic/model sonucunu evidence, confidence ve data-sufficiency sınırıyla sunar. Sonuçlar doğrulanmış arıza veya otomatik bakım kararı değildir. İnsan onayı ve source data görünürlüğü korunur.
 
+### 9.6 Exact-SHA AI quality release runner
+
+Gerçek OpenAI kalite koşusu normal development sürecinden ayrı bir release authority'dir. Root-owned Darwin/arm64 launcher temiz exact commit'i doğrular, yalnız committed Git archive'dan pinned `linux/arm64` runner image üretir ve dedicated `neryth-staging` Colima daemon kimliğini her Docker fazı öncesi/sonrası yeniden bağlar. Worker doğrudan internete çıkmaz; yalnız `api.openai.com:443` allowlist'li proxy'ye erişir. OpenAI credential host env/argv/receipt'e konmaz ve sadece worker'a özel read-only secret mount'unda bulunur.
+
+```mermaid
+flowchart LR
+    Owner["Owner-approved exact SHA"] --> Installer["Root-owned plan / apply / verify"]
+    Installer --> Launcher["Darwin arm64 immutable launcher"]
+    Launcher --> Git["Clean committed Git archive"]
+    Launcher --> Authority["Dedicated neryth-staging Colima authority"]
+    Git --> Image["Pinned linux/arm64 evaluator image"]
+    Authority --> DB["Ephemeral PostgreSQL + Redis"]
+    Authority --> Proxy["Bound OpenAI egress proxy"]
+    Image --> Worker["No-socket, read-only worker"]
+    Worker --> Proxy
+    Worker --> DB
+    Worker --> Evidence["Quality + cleanup + SBOM artifacts"]
+    Evidence --> Signature["External Ed25519 release signature"]
+    Signature --> Gate["Exact-SHA standalone quality gate"]
+```
+
+DB owner credential, worker provider credential ve public config farklı owner-only dizinlerde tutulur. PostgreSQL app-role bootstrap SQL'i secret-bearing argv veya bind-mounted init script olmadan bounded stdin üzerinden exact owned container'a uygulanır. APK lock, dependency inventory ve CycloneDX SBOM bytes image dışına alınır, hashlenir ve imzalı artifact setine bağlanır.
+
+### 9.7 Runner interruption and cleanup
+
+Controller run-owned container/network/runtime kaynaklarını yaratmadan önce durable journal'a kaydeder. SIGINT/SIGTERM aktif child'a bounded `TERM` sonra `KILL` uygular; SIGKILL veya response-lost create sonrasındaki yeni koşu exact nonce/label/daemon identity üzerinden recovery yapar. Provider secret dizini Docker cleanup sonucundan bağımsız inode-revalidated `finally` sınırında kaldırılır. Ambiguous veya foreign kaynakta cleanup yapılmaz; gate fail-closed kalır.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Attested
+    Attested --> Journaled: reserve exact resource identity
+    Journaled --> Running: create / start
+    Running --> Finalizing: worker receipt complete
+    Running --> Interrupted: signal / controller loss
+    Interrupted --> Recovering: next trusted launch
+    Recovering --> CleanupVerified: exact owned resources absent
+    Finalizing --> CleanupVerified: normal cleanup
+    CleanupVerified --> Signed: source + evidence + SBOM bound
+    Signed --> [*]
+    Recovering --> Blocked: identity or daemon drift
+```
+
 ## 10. Queue, Outbox, and Worker Design
 
 ### 10.1 Queue rolleri
@@ -616,7 +671,16 @@ Local ve S3-compatible storage aynı `IStorageService` kontratını uygular. Pro
 
 ### 12.5 Cloudflare ve custom domain
 
-Cloudflare public DNS/proxy katmanıdır. Tenant custom domain kullanımı DB ownership ve internal domain-check endpoint'iyle fail-closed doğrulanır. Provider control-plane credential'ları uygulama kullanıcı credential'ı değildir.
+Cloudflare public DNS/proxy katmanıdır. Pilot zone `Full (strict)`, minimum
+TLS 1.2, TLS 1.3 ve zorunlu HTTP-to-HTTPS yönlendirmesi kullanır. Free-plan
+custom WAF kuralı ortak exploit probe yollarını, tek rate-limit kuralı ise
+kimlik doğrulama POST uçlarını korur. DNS kaydının proxied olması tek başına
+origin izolasyonu kanıtı değildir: release origin yalnız Cloudflare kaynak
+aralıklarından veya kimliği doğrulanmış tunnel'dan erişilebilir olmalı ve
+doğrudan IP negatif testi release receipt'ine girmelidir. Tenant custom domain
+kullanımı DB ownership ve internal domain-check endpoint'iyle fail-closed
+doğrulanır. Provider control-plane credential'ları uygulama kullanıcı
+credential'ı değildir.
 
 ## 13. Security and Privacy Design
 
@@ -681,7 +745,7 @@ Admin analytics ve AI data boundary gereksiz müşteri içeriğini taşımaz. Su
 
 ### 14.1 Health ve monitor
 
-Public `/health` minimal liveness verir; detaylı health admin auth gerektirir. Docker healthcheck'leri backend, worker, DB, Redis ve ClamAV için ayrı uygulanır. `scripts/monitor.sh` public routes, queues, backup ve release marker kanıtını durable receipt'e bağlar.
+Public `/health` ve `/health/ready`, veritabanı ile fail-closed access-token revocation otoritesinin birlikte hazır olduğunu gösterir; ikisinden biri yoksa 503 döner. Process liveness yalnız `/health/live` üzerinden ayrıdır. Detaylı health admin auth gerektirir. Docker healthcheck'leri backend, worker, DB, Redis ve ClamAV için ayrı uygulanır. `scripts/monitor.sh` public routes, queues, backup ve release marker kanıtını durable receipt'e bağlar.
 
 ### 14.2 Logging ve incident
 
@@ -728,7 +792,7 @@ sequenceDiagram
 | Failure | Tasarım cevabı |
 |---|---|
 | PostgreSQL unavailable | Readiness 503; mutasyon fail-closed; worker işi terminal başarı saymaz |
-| Redis unavailable | Queue işleme durur/retry; persisted core record kaybolmaz |
+| Redis unavailable | Queue işleme durur/retry; persisted core record kaybolmaz; revocation kararı belirsizleştiği için authenticated request plane ve readiness 503 ile fail-closed olur, liveness ayakta kalır |
 | ClamAV unavailable/stale | Document karantinada veya failed kalır; download/RAG kapalı |
 | OpenAI unavailable | AI 429/503; core CMMS çalışır |
 | Email unavailable | Delivery iddiası yok; in-app/core iş akışı devam eder |
@@ -807,6 +871,51 @@ stateDiagram-v2
 
 Unit/static/build sonuçları tek başına release değildir. Guarded rehearsal; gerçek disposable PostgreSQL, browser, AI/RAG, fixture cleanup ve exact source stability kanıtını birlikte üretir.
 
+### 15.4 Database cutover fingerprint
+
+`scripts/server-switch-db-transfer.sh` kaynak write-freeze altında PostgreSQL
+engine kimliği ile sıralı extension, enum-label, table, column, sequence, index,
+constraint, routine, trigger, policy, view, relation owner/ACL, public schema
+owner/ACL, default ACL, role attribute ve role-membership tanımlarını
+`pg_catalog` üzerinden salt-okunur toplar. Fingerprint formatı v2'dir. Ham
+katalog ve müşteri verisi receipt'e yazılmaz; yalnız kanonik SHA-256 ve nesne
+sayıları imzalı source checkpoint schema v3'e girer. Capture/restore işlemi
+ayrıca sabit Docker socketi ile Linux/amd64 daemon kimliğini action-time approval
+digestine bağlar ve kritik aşamalarda yeniden doğrular. Preflight sonrası veya
+final backup sırasında fingerprint ya da Docker authority değişirse capture
+durur. Hedef, encrypted restore ve exact release migrations sonrasında aynı
+fingerprint'i üretmeden backend/worker readiness veya DNS cutover aşamasına
+geçemez.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Operator
+    participant Source as DataHost PG16
+    participant Transfer as server-switch-db-transfer
+    participant Receipt as Signed checkpoint v3
+    participant Target as Fresh Hostinger PG16
+
+    Operator->>Transfer: Approve exact-SHA source capture
+    Transfer->>Source: Block writers and read canonical pg_catalog
+    Source-->>Transfer: Engine + ordered schema definitions
+    Transfer->>Source: Create final encrypted backup
+    Transfer->>Source: Re-read canonical pg_catalog
+    alt Fingerprint stable
+        Transfer->>Receipt: Sign hash + object counts + backup identity
+    else Schema changed
+        Transfer-->>Operator: FAIL; source remains write-blocked
+    end
+    Operator->>Transfer: Approve restore to empty target
+    Transfer->>Target: Restore backup and apply exact migrations
+    Transfer->>Target: Read canonical pg_catalog
+    alt Exact fingerprint match
+        Transfer->>Receipt: Sign target restore evidence
+    else Any DDL drift
+        Transfer-->>Operator: FAIL; target writes and DNS remain blocked
+    end
+```
+
 ## 16. Design Decisions and Trade-offs
 
 | Karar | Gerekçe | Trade-off |
@@ -819,6 +928,7 @@ Unit/static/build sonuçları tek başına release değildir. Guarded rehearsal;
 | Software-only telemetry | Donanım operasyon/maliyet riskini dışarıda tutar | Otomatik sensor ingest ürün vaadi verilmez |
 | Email disabled pilot | Owner'ın no-payment kararı ve düşük pilot ölçeği | Invitation/recovery owner destekli yürür |
 | Exact-SHA deploy | Moving branch ve stale evidence riskini azaltır | Release hazırlığı daha ağırdır |
+| Signed schema fingerprint | Restore sonrası gizli DDL drift'ini satır sayılarından bağımsız yakalar | PostgreSQL katalog formatı ve engine minor sürümü exact eşleşmelidir |
 | Non-destructive docs catalog | Tarihsel link ve dirty worktree güvenliği | Fiziksel kaynak ağacı dağınık kalır |
 
 ## 17. SRS Traceability

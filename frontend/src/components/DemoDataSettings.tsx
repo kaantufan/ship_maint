@@ -3,7 +3,7 @@
  * Lets tenants load a realistic demo dataset (MARITIME or MANUFACTURING) to explore
  * the product, and wipe it out again before going live.
  */
-import { useState } from 'react';
+import { type FormEvent, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { demoAPI } from '../services/api/demo';
@@ -15,7 +15,7 @@ import {
     UploadSimple as Upload,
 } from '@phosphor-icons/react';
 import toast from 'react-hot-toast';
-import ConfirmDialog from './ConfirmDialog';
+import Modal from './Modal';
 
 type DemoSector = 'MARITIME' | 'MANUFACTURING';
 
@@ -24,6 +24,8 @@ export default function DemoDataSettings() {
     const queryClient = useQueryClient();
     const [sector, setSector] = useState<DemoSector>('MARITIME');
     const [showClearConfirm, setShowClearConfirm] = useState(false);
+    const [currentPassword, setCurrentPassword] = useState('');
+    const [passwordError, setPasswordError] = useState('');
 
     const seedMutation = useMutation({
         mutationFn: (s: DemoSector) => demoAPI.seedDemoData(s),
@@ -36,18 +38,38 @@ export default function DemoDataSettings() {
         },
     });
 
+    const closeClearConfirm = () => {
+        setShowClearConfirm(false);
+        setCurrentPassword('');
+        setPasswordError('');
+    };
+
     const clearMutation = useMutation({
-        mutationFn: () => demoAPI.clearDemoData(),
+        mutationFn: (password: string) => demoAPI.clearDemoData(password),
         onSuccess: () => {
             useFacilityStore.getState().clearCurrentFacility();
             queryClient.invalidateQueries();
             toast.success(t('settings.demo.clearSuccess'));
-            setShowClearConfirm(false);
+            closeClearConfirm();
         },
         onError: (error: any) => {
+            // Keep the dialog open so a mistyped password can be retried;
+            // never keep the password itself around after a failure.
+            setCurrentPassword('');
             toast.error(error?.response?.data?.error || t('common.couldNotDelete', 'Could not delete'));
         },
     });
+
+    const handleClearSubmit = (event: FormEvent<HTMLFormElement>) => {
+        event.preventDefault();
+        if (clearMutation.isPending) return;
+        if (!currentPassword) {
+            setPasswordError(t('account.currentPasswordRequired'));
+            return;
+        }
+        setPasswordError('');
+        clearMutation.mutate(currentPassword);
+    };
 
     return (
         <div className="space-y-8">
@@ -104,17 +126,69 @@ export default function DemoDataSettings() {
                 </div>
             </div>
 
-            {/* Clear Confirm Dialog */}
-            <ConfirmDialog
+            {/* Clear Confirm Dialog — requires the admin's current password */}
+            <Modal
                 isOpen={showClearConfirm}
-                onClose={() => setShowClearConfirm(false)}
-                onConfirm={() => clearMutation.mutate()}
+                onClose={() => { if (!clearMutation.isPending) closeClearConfirm(); }}
                 title={t('settings.demo.clearConfirmTitle')}
-                message={t('settings.demo.clearConfirmMessage')}
-                confirmText={t('settings.demo.clear')}
-                isDestructive
-                isLoading={clearMutation.isPending}
-            />
+                size="sm"
+                descriptionId="demo-clear-description"
+            >
+                <form onSubmit={handleClearSubmit} noValidate className="space-y-4">
+                    <p id="demo-clear-description" className="text-n-text-sub">
+                        {t('settings.demo.clearConfirmMessage')}
+                    </p>
+                    <div className="text-start">
+                        <label htmlFor="demo-clear-current-password" className="label">
+                            {t('account.currentPassword')}
+                        </label>
+                        <input
+                            id="demo-clear-current-password"
+                            type="password"
+                            value={currentPassword}
+                            onChange={(event) => {
+                                setCurrentPassword(event.target.value);
+                                setPasswordError('');
+                            }}
+                            autoComplete="current-password"
+                            placeholder={t('account.currentPasswordPlaceholder')}
+                            disabled={clearMutation.isPending}
+                            aria-invalid={Boolean(passwordError)}
+                            aria-describedby={passwordError ? 'demo-clear-password-error' : undefined}
+                            className="input"
+                        />
+                        {passwordError && (
+                            <p id="demo-clear-password-error" role="alert" className="text-sm text-n-crit mt-1">
+                                {passwordError}
+                            </p>
+                        )}
+                    </div>
+                    <div className="flex justify-center gap-3">
+                        <button
+                            type="button"
+                            onClick={closeClearConfirm}
+                            disabled={clearMutation.isPending}
+                            className="btn-secondary"
+                        >
+                            {t('common.cancel')}
+                        </button>
+                        <button
+                            type="submit"
+                            disabled={clearMutation.isPending}
+                            className="min-h-11 px-4 py-2 rounded-lg font-medium text-[rgb(var(--n-on-crit))] transition-colors duration-200 bg-n-crit hover:brightness-90"
+                        >
+                            {clearMutation.isPending ? (
+                                <>
+                                    <Loader2 className="w-4 h-4 mr-2 animate-spin inline" />
+                                    {t('common.processing')}
+                                </>
+                            ) : (
+                                t('settings.demo.clear')
+                            )}
+                        </button>
+                    </div>
+                </form>
+            </Modal>
         </div>
     );
 }

@@ -1,14 +1,17 @@
 import {
   APPROVED_V61_IMAGES,
   AVAILABILITY_CONTRACT,
+  FOUNDING_TEAM,
   GATEWAY_ROUTES,
+  LEGAL_OPERATOR,
   LEGACY_REDIRECTS,
   LOCALES,
   ROUTES,
   V61_PAGES,
 } from './config.mjs';
+import { validateMobileApp } from './mobile-app.mjs';
 
-const PAGE_IDS = Object.freeze(['home', 'product', 'solutions', 'pricing', 'resources', 'about', 'contact']);
+const PAGE_IDS = Object.freeze(['home', 'product', 'solutions', 'pricing', 'resources', 'about', 'contact', 'mobile']);
 
 function fail(message) {
   throw new Error(`Landing contract invalid: ${message}`);
@@ -39,15 +42,17 @@ export const LANDING_CONTRACT = Object.freeze({
   gateways: GATEWAY_ROUTES,
   redirects: LEGACY_REDIRECTS,
   availability: AVAILABILITY_CONTRACT,
+  founders: FOUNDING_TEAM,
+  operator: LEGAL_OPERATOR,
   pages: V61_PAGES,
   approvedImages: APPROVED_V61_IMAGES,
 });
 
 export function validateLandingContract(contract = LANDING_CONTRACT) {
-  assertExactKeys(contract, ['locales', 'routes', 'gateways', 'redirects', 'availability', 'pages', 'approvedImages'], 'root');
+  assertExactKeys(contract, ['locales', 'routes', 'gateways', 'redirects', 'availability', 'founders', 'operator', 'pages', 'approvedImages'], 'root');
 
   if (!Array.isArray(contract.locales) || contract.locales.map(({ id }) => id).join(',') !== 'tr,en') fail('locales must be tr,en');
-  if (!Array.isArray(contract.routes) || contract.routes.length !== PAGE_IDS.length) fail('routes must contain seven commercial pairs');
+  if (!Array.isArray(contract.routes) || contract.routes.length !== PAGE_IDS.length) fail('routes must contain eight commercial pairs');
   const routeIds = contract.routes.map(({ id }) => id);
   if (routeIds.some((id, index) => id !== PAGE_IDS[index])) fail('commercial route order is fixed');
   const routePaths = new Set();
@@ -84,8 +89,36 @@ export function validateLandingContract(contract = LANDING_CONTRACT) {
   }
 
   assertExactKeys(contract.availability, ['stage', 'pricing', 'selfServeSignup'], 'availability');
-  if (contract.availability.stage !== 'private-beta' || contract.availability.pricing !== 'case-by-case' || contract.availability.selfServeSignup !== false) {
-    fail('availability must remain private-beta and case-by-case');
+  if (contract.availability.stage !== 'open-free-plan' || contract.availability.pricing !== 'announced-later' || contract.availability.selfServeSignup !== true) {
+    fail('availability must be open-free-plan with prices announced later');
+  }
+
+  assertExactKeys(contract.operator, ['name', 'tradingName', 'country', 'status'], 'operator');
+  if (contract.operator.name !== LEGAL_OPERATOR.name
+    || contract.operator.tradingName !== LEGAL_OPERATOR.tradingName
+    || contract.operator.country !== LEGAL_OPERATOR.country
+    || contract.operator.status !== 'individual-operator') {
+    fail('operator must remain the approved current individual operator');
+  }
+
+  if (!Array.isArray(contract.founders) || contract.founders.length !== 2) fail('founders must contain two ordered records');
+  const approvedFounders = [
+    ['Kaan Tufan', 'product-engineering', true],
+    ['Berk Akçakaya', 'marketing-growth', false],
+  ];
+  const founderNames = new Set();
+  for (const [index, founder] of contract.founders.entries()) {
+    assertExactKeys(founder, ['name', 'role', 'legalOperator'], `founder ${index}`);
+    const [approvedName, approvedRole, approvedOperator] = approvedFounders[index];
+    if (founder.name !== approvedName || founder.role !== approvedRole || founder.legalOperator !== approvedOperator) {
+      fail(`founder ${index} identity or role is not approved`);
+    }
+    if (founderNames.has(founder.name)) fail(`duplicate founder ${founder.name}`);
+    founderNames.add(founder.name);
+  }
+  const legalFounders = contract.founders.filter(({ legalOperator }) => legalOperator === true);
+  if (legalFounders.length !== 1 || legalFounders[0].name !== contract.operator.name) {
+    fail('founder operator identity is ambiguous');
   }
 
   assertExactKeys(contract.pages, PAGE_IDS, 'pages');
@@ -118,5 +151,7 @@ export function validateLandingContract(contract = LANDING_CONTRACT) {
     if (!/^[a-f0-9]{64}$/.test(hash)) fail(`approved image ${file} has an invalid SHA-256`);
   }
 
-  return Object.freeze({ locales: 2, routes: 14, pages: 7, images: 16, availability: contract.availability.stage });
+  validateMobileApp();
+
+  return Object.freeze({ locales: 2, routes: 16, pages: 8, images: 16, founders: 2, availability: contract.availability.stage });
 }

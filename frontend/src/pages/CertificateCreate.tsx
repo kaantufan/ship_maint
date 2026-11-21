@@ -6,12 +6,13 @@ import { FieldErrors, useForm } from 'react-hook-form';
 import { ArrowLeft, FloppyDisk as Save, FileText, UploadSimple as Upload, X } from '@phosphor-icons/react';
 import { certificatesAPI, facilitiesAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
-import { useAuthStore } from '../store/authStore';
+import { useAuthStore, canWriteWithPermission } from '../store/authStore';
 import { useFacilityStore } from '../store/facilityStore';
 import { useTerminology } from '../hooks/useTerminology';
 import toast from 'react-hot-toast';
 import { ClassSocietySelect } from '../components/certificates/ClassSocietySelector';
 import ConfirmDialog from '../components/ConfirmDialog';
+import AccessDenied from '../components/AccessDenied';
 import FormErrorSummary from '../components/FormErrorSummary';
 import { useUnsavedChangesGuard } from '../hooks/useUnsavedChangesGuard';
 import { offlineMutationMessage } from '../db/offlinePolicy';
@@ -197,6 +198,11 @@ export default function CertificateCreate() {
     setUploadedFile(null);
     setValue('documentUrl', '', { shouldDirty: true });
   };
+
+  // Mirrors the backend floor (TECHNICIAN + CERTIFICATE_CREATE/UPDATE) for direct URLs.
+  if (!canWriteWithPermission(user, isEditMode ? 'CERTIFICATE_UPDATE' : 'CERTIFICATE_CREATE')) {
+    return <AccessDenied />;
+  }
 
   if (isEditMode && loadingCertificate) {
     return (
@@ -402,7 +408,8 @@ export default function CertificateCreate() {
                   <button
                     type="button"
                     onClick={clearFile}
-                    className="p-1 rounded hover:bg-n-border/50 text-n-muted"
+                    aria-label={i18t('common.remove')}
+                    className="p-3 -m-2 rounded hover:bg-n-border/50 text-n-muted"
                   >
                     <X size={14} />
                   </button>

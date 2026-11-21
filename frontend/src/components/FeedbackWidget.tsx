@@ -127,8 +127,10 @@ export default function FeedbackWidget({ hideTrigger = false }: { hideTrigger?: 
                                             <p className="text-xs text-n-muted mt-0.5">{t('feedback.subtitle')}</p>
                                         </div>
                                         <button
+                                            type="button"
                                             onClick={handleClose}
-                                            className="p-1.5 rounded-lg text-n-muted hover:text-n-text hover:bg-n-panel-alt/70 transition-colors"
+                                            aria-label={t('common.close')}
+                                            className="p-3 -m-1.5 rounded-lg text-n-muted hover:text-n-text hover:bg-n-panel-alt/70 transition-colors"
                                         >
                                             <X size={18} />
                                         </button>

@@ -5,6 +5,7 @@ import adminBootstrapRoutes, { requireAdminBootstrapEnrollment } from './adminBo
 import adminRoutes, { checkDomainHandler } from './admin';
 import adminAnalyticsRoutes from './adminAnalytics';
 import godDashboardRoutes from './godDashboard';
+import impersonationHandoffRoutes from './impersonationHandoff';
 import facilityRoutes from './facilities';
 import facilityTypeRoutes from './facilityTypes';
 import systemRoutes from './systems';
@@ -28,7 +29,9 @@ import bomRoutes from './bom';
 import fleetRoutes, { requireFleetFacility } from './fleet';
 import qrCodeRoutes from './qrCodes';
 import scanRoutes from './scan';
+import errorReportRoutes from './errorReport';
 import registrationRoutes from './registration';
+import subscriptionRoutes from './subscription';
 import demoRoutes from './demo';
 import brandingRoutes from './branding';
 import apiKeyRoutes from './apiKeys';
@@ -64,9 +67,10 @@ import mobileRoutes from './mobile';
 import adminSupportRoutes from './adminSupport';
 import adminProviderIncidentRoutes from './adminProviderIncidents';
 import { authenticateAdmin, requireNonRecoveryAdminSession, authenticate, facilityResolver, checkFacilityFeature } from '../middleware';
+import { requireRole } from '../middleware/requireRole';
+import { UserRole } from '@prisma/client';
 import { prisma } from '../config/database';
-import rateLimit from 'express-rate-limit';
-import logger from '../config/logger';
+import { isCoreRequestPlaneReady } from '../services/coreReadiness';
 
 const router = Router();
 const startTime = Date.now();
@@ -76,10 +80,9 @@ const startTime = Date.now();
 // Audit: 12 May 2026 P2-01 — previous response leaked version, uptime, memory.used/total,
 // db.latencyMs. Now returns only liveness signal.
 router.get('/health', async (req, res) => {
-    try {
-        await prisma.$queryRaw`SELECT 1`;
+    if (await isCoreRequestPlaneReady()) {
         res.json({ status: 'ok' });
-    } catch {
+    } else {
         res.status(503).json({ status: 'degraded' });
     }
 });
@@ -113,10 +116,9 @@ router.get('/health/detailed', authenticateAdmin, async (req, res) => {
 
 // Readiness probe (for Docker/orchestrator)
 router.get('/health/ready', async (req, res) => {
-    try {
-        await prisma.$queryRaw`SELECT 1`;
+    if (await isCoreRequestPlaneReady()) {
         res.json({ status: 'ready' });
-    } catch {
+    } else {
         res.status(503).json({ status: 'not ready' });
     }
 });
@@ -133,46 +135,23 @@ router.get('/internal/check-domain', checkDomainHandler);
 router.use('/register', registrationRoutes);
 router.use('/scan', scanRoutes);
 
-// Frontend error reporting (no auth — must capture errors during auth failures)
-const errorReportLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000,
-    max: 30,
-    standardHeaders: true,
-    legacyHeaders: false});
-router.post('/error-report', errorReportLimiter, async (req, res) => {
-    try {
-        const { type, severity, message, stackTrace, endpoint, metadata } = req.body;
-        if (!message || typeof message !== 'string') {
-            return res.status(400).json({ success: false, error: 'message is required' });
-        }
-        await prisma.errorTrackingLog.create({
-            data: {
-                type: String(type || 'FRONTEND_ERROR').slice(0, 50),
-                severity: ['info', 'warning', 'error', 'critical'].includes(severity) ? severity : 'error',
-                message: String(message).slice(0, 2000),
-                stackTrace: stackTrace ? String(stackTrace).slice(0, 5000) : null,
-                endpoint: endpoint ? String(endpoint).slice(0, 255) : null,
-                ipAddress: req.ip || null,
-                userAgent: req.headers['user-agent']?.slice(0, 500) || null,
-                metadata: metadata && typeof metadata === 'object' ? metadata : null}});
-        res.json({ success: true });
-    } catch (error) {
-        logger.error('Failed to log frontend error', { error });
-        res.status(500).json({ success: false });
-    }
-});
+// Frontend error reporting (no auth — must capture errors during auth failures).
+// Body size, metadata shape, per-IP and global limits live in ./errorReport.
+router.use('/error-report', errorReportRoutes);
 
 // ============================================
 // API v1 routes (current version)
 // ============================================
 const v1 = Router();
 
-// Keep the public admin login URL stable, but route it through the hardened
-// password -> passkey/recovery flow before the legacy user-auth router.
+// Keep the public admin login URL stable and route it through the dedicated
+// password-session flow before the legacy tenant-user auth router.
+v1.use('/auth/impersonation', impersonationHandoffRoutes);
 v1.use('/auth', adminBootstrapRoutes);
 v1.use('/auth', adminAuthRoutes);
 v1.use('/auth', authRoutes);
 v1.use('/register', registrationRoutes);
+v1.use('/subscription', subscriptionRoutes);
 // Mount specific admin namespaces before the generic /admin router. Express
 // executes mount-level guards on prefix matches, even when the nested router
 // has no matching handler; keeping /admin first would therefore run the
@@ -212,6 +191,7 @@ v1.use('/parts', bomRoutes); // BOM sub-routes under /parts/:partId/bom
 v1.use(
     '/fleet',
     authenticate,
+    requireRole(UserRole.VIEWER),
     facilityResolver,
     requireFleetFacility,
     checkFacilityFeature('FLEET'),
@@ -234,9 +214,10 @@ v1.use('/predictions', predictionRoutes);
 v1.use('/measurements', measurementRoutes);
 v1.use('/reports', reportRoutes);
 v1.use('/demo', demoRoutes);
-v1.use('/certificates', authenticate, facilityResolver, checkFacilityFeature('CERTIFICATES'), certificateRoutes);
-v1.use('/surveys', authenticate, facilityResolver, checkFacilityFeature('SURVEYS'), surveyRoutes);
-v1.use('/compliance', authenticate, facilityResolver, checkFacilityFeature('COMPLIANCE'), complianceRoutes);
+// REQUESTER is below these modules' VIEWER floor (and cannot see costs), as in capabilityService.
+v1.use('/certificates', authenticate, requireRole(UserRole.VIEWER), facilityResolver, checkFacilityFeature('CERTIFICATES'), certificateRoutes);
+v1.use('/surveys', authenticate, requireRole(UserRole.VIEWER), facilityResolver, checkFacilityFeature('SURVEYS'), surveyRoutes);
+v1.use('/compliance', authenticate, requireRole(UserRole.VIEWER), facilityResolver, checkFacilityFeature('COMPLIANCE'), complianceRoutes);
 v1.use('/purchase-orders', purchaseOrderRoutes);
 v1.use('/material-requests', materialRequestRoutes);
 v1.use('/procurement-inbox', procurementInboxRoutes);
