@@ -1833,6 +1833,12 @@
       "expiry": "Vencimento"
     },
     "uploadHint": "PDF, DOC, JPG até 10MB",
+    "fileTypeNotAllowed": "Este tipo de arquivo não é compatível. Use um arquivo PDF, Word, Excel ou de imagem.",
+    "documentUploadFailed": "O certificado foi salvo, mas não foi possível enviar o documento. Adicione-o novamente a partir desta página.",
+    "documentDeleteTitle": "Excluir documento",
+    "documentDeleteConfirm": "Tem certeza de que deseja excluir este documento? Esta ação não pode ser desfeita.",
+    "documentDeleted": "Documento excluído",
+    "documentDeleteFailed": "Falha ao excluir o documento",
     "categoryLabels": {
       "statutory": "Certificado Estatutário",
       "class": "Certificado de Classe",

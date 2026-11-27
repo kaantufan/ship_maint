@@ -1833,6 +1833,12 @@
       "expiry": "الانتهاء"
     },
     "uploadHint": "PDF، DOC، JPG حتى 10 ميجابايت",
+    "fileTypeNotAllowed": "نوع الملف هذا غير مدعوم. استخدم ملف PDF أو Word أو Excel أو صورة.",
+    "documentUploadFailed": "تم حفظ الشهادة، لكن تعذّر رفع المستند. أضفه مرة أخرى من هذه الصفحة.",
+    "documentDeleteTitle": "حذف المستند",
+    "documentDeleteConfirm": "هل أنت متأكد من رغبتك في حذف هذا المستند؟ لا يمكن التراجع عن هذا الإجراء.",
+    "documentDeleted": "تم حذف المستند",
+    "documentDeleteFailed": "فشل حذف المستند",
     "categoryLabels": {
       "statutory": "شهادة قانونية",
       "class": "شهادة تصنيف",

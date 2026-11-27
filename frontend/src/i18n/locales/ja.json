@@ -1833,6 +1833,12 @@
       "expiry": "有効期限"
     },
     "uploadHint": "PDF、DOC、JPG（最大10MB）",
+    "fileTypeNotAllowed": "このファイル形式はサポートされていません。PDF、Word、Excel、または画像ファイルを選択してください。",
+    "documentUploadFailed": "証明書は保存されましたが、ドキュメントをアップロードできませんでした。このページからもう一度追加してください。",
+    "documentDeleteTitle": "ドキュメントを削除",
+    "documentDeleteConfirm": "このドキュメントを削除してもよろしいですか？この操作は元に戻せません。",
+    "documentDeleted": "ドキュメントを削除しました",
+    "documentDeleteFailed": "ドキュメントを削除できませんでした",
     "categoryLabels": {
       "statutory": "法定証明書",
       "class": "船級証明書",

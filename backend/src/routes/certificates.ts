@@ -21,6 +21,8 @@ import {
     checkExpiryStatus,
     getCertificateStats,
     CertificateNotFoundError,
+    CertificateDocumentConflictError,
+    CertificateDocumentsReferencedError,
     BusinessRuleError} from '../services/certificateService';
 
 const router = Router();
@@ -330,6 +332,10 @@ router.put('/:id',
 
             res.json({ success: true, data: certificate });
         } catch (error) {
+            if (error instanceof CertificateDocumentConflictError) {
+                res.status(409).json({ error: { code: 'CERTIFICATE_DOCUMENTS_LINKED', message: error.message } });
+                return;
+            }
             handleServiceError(res, error, 'Failed to update certificate');
         }
     }
@@ -363,6 +369,10 @@ router.delete('/:id',
 
             res.json({ success: true, message: 'Certificate deleted successfully' });
         } catch (error) {
+            if (error instanceof CertificateDocumentsReferencedError) {
+                res.status(409).json({ error: { code: 'CERTIFICATE_DOCUMENTS_REFERENCED', message: error.message } });
+                return;
+            }
             handleServiceError(res, error, 'Failed to delete certificate');
         }
     }

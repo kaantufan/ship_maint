@@ -79,7 +79,7 @@ export async function createDocumentRevision(
         if (!original) {
             throw new DocumentEvidenceError('DOCUMENT_NOT_FOUND', 'Document not found', 404);
         }
-        if (original.maintenanceRecordId || original.workOrderId) {
+        if (original.maintenanceRecordId || original.workOrderId || original.certificateId) {
             throw new DocumentEvidenceError(
                 'DOCUMENT_REVISION_PARENT_UNSUPPORTED',
                 'Work evidence must be appended through its parent workflow',

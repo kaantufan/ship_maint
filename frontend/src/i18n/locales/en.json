@@ -1839,6 +1839,12 @@
       "expiry": "Expiry"
     },
     "uploadHint": "PDF, DOC, JPG up to 10MB",
+    "fileTypeNotAllowed": "This file type is not supported. Use a PDF, Word, Excel or image file.",
+    "documentUploadFailed": "The certificate was saved, but its document could not be uploaded. Add it again from this page.",
+    "documentDeleteTitle": "Delete Document",
+    "documentDeleteConfirm": "Are you sure you want to delete this document? This action cannot be undone.",
+    "documentDeleted": "Document deleted",
+    "documentDeleteFailed": "Failed to delete document",
     "categoryLabels": {
       "statutory": "Statutory Certificate",
       "class": "Class Certificate",

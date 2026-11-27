@@ -1833,6 +1833,12 @@
       "expiry": "到期时间"
     },
     "uploadHint": "PDF、DOC、JPG，最大 10MB",
+    "fileTypeNotAllowed": "不支持此文件类型，请使用 PDF、Word、Excel 或图片文件。",
+    "documentUploadFailed": "证书已保存，但文档上传失败。请在此页面重新添加。",
+    "documentDeleteTitle": "删除文档",
+    "documentDeleteConfirm": "确定要删除此文档吗？此操作无法撤销。",
+    "documentDeleted": "文档已删除",
+    "documentDeleteFailed": "删除文档失败",
     "categoryLabels": {
       "statutory": "法定证书",
       "class": "船级证书",

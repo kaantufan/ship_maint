@@ -715,6 +715,28 @@ describe('document worker facility containment', () => {
         expect(mockAssertAiQuotaAvailable).not.toHaveBeenCalled();
     });
 
+    it('locks the certificate parent row before committing embeddings of a certificate document', async () => {
+        db.document.findFirst.mockResolvedValue(canonicalDocument({
+            systemId: null,
+            system: null,
+            certificateId: 'cert-1',
+            certificate: { id: 'cert-1', facilityId: 'facility-a' },
+        }));
+
+        await processDocumentJob(job());
+
+        const locks = db.$queryRaw.mock.calls.map(([query]: [{ strings: string[]; values: unknown[] }]) => query);
+        const certificateLock = locks.find((query: { strings: string[] }) => query.strings.join('').includes('"certificates"'));
+        expect(certificateLock.values).toEqual(['cert-1', 'company-1']);
+        const documentLockIndex = locks.findIndex((query: { strings: string[] }) => query.strings.join('').includes('"documents"'));
+        expect(documentLockIndex).toBeGreaterThanOrEqual(0);
+        expect(locks.indexOf(certificateLock)).toBeGreaterThan(documentLockIndex);
+        expect(db.document.update).toHaveBeenCalledWith({
+            where: { id: 'document-1' },
+            data: expect.objectContaining({ ragStatus: 'READY' }),
+        });
+    });
+
     it('commits replacement embeddings and READY counters in one transaction', async () => {
         db.document.findFirst.mockResolvedValue(canonicalDocument());
         mockProcessDocument.mockResolvedValueOnce({

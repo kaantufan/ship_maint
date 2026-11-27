@@ -1833,6 +1833,12 @@
       "expiry": "Expiration"
     },
     "uploadHint": "PDF, DOC, JPG jusqu'à 10 Mo",
+    "fileTypeNotAllowed": "Ce type de fichier n'est pas pris en charge. Utilisez un fichier PDF, Word, Excel ou image.",
+    "documentUploadFailed": "Le certificat a été enregistré, mais son document n'a pas pu être téléchargé. Ajoutez-le à nouveau depuis cette page.",
+    "documentDeleteTitle": "Supprimer le document",
+    "documentDeleteConfirm": "Voulez-vous vraiment supprimer ce document ? Cette action est irréversible.",
+    "documentDeleted": "Document supprimé",
+    "documentDeleteFailed": "Échec de la suppression du document",
     "categoryLabels": {
       "statutory": "Certificat réglementaire",
       "class": "Certificat de classe",

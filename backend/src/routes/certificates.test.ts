@@ -45,6 +45,8 @@ vi.mock('../services/certificateService', async (importOriginal) => {
 import router from './certificates';
 import {
     BusinessRuleError,
+    CertificateDocumentConflictError,
+    CertificateDocumentsReferencedError,
     createCertificate,
     deleteCertificate,
     getCertificateById,
@@ -153,6 +155,35 @@ describe('certificate facility isolation', () => {
         expect(res.statusCode).toBe(403);
         expect(res.body.error.code).toBe('CERTIFICATE_FORBIDDEN');
         expect(updateCertificate).not.toHaveBeenCalled();
+    });
+
+    it('answers 409 when a facility move is ambiguous because documents are linked elsewhere', async () => {
+        db.facilityAssignment.findFirst.mockResolvedValue({ id: 'assignment-1' });
+        vi.mocked(getCertificateById).mockResolvedValue({ id: 'cert-1', facilityId: 'facility-a' } as never);
+        vi.mocked(updateCertificate).mockRejectedValue(new CertificateDocumentConflictError());
+        const req = createMockReq({
+            user: technician(),
+            params: { id: 'cert-1' },
+            body: { facilityId: 'facility-b' },
+        });
+        const res = createMockRes();
+
+        await handler('put', '/:id')(req, res);
+
+        expect(res.statusCode).toBe(409);
+        expect(res.body.error.code).toBe('CERTIFICATE_DOCUMENTS_LINKED');
+    });
+
+    it('answers 409 and deletes nothing when attached documents are evidence', async () => {
+        db.facilityAssignment.findFirst.mockResolvedValue({ id: 'assignment-1' });
+        vi.mocked(getCertificateById).mockResolvedValue({ id: 'cert-1', facilityId: 'facility-a' } as never);
+        vi.mocked(deleteCertificate).mockRejectedValue(new CertificateDocumentsReferencedError());
+        const res = createMockRes();
+
+        await handler('delete', '/:id')(createMockReq({ user: technician(), params: { id: 'cert-1' } }), res);
+
+        expect(res.statusCode).toBe(409);
+        expect(res.body.error.code).toBe('CERTIFICATE_DOCUMENTS_REFERENCED');
     });
 
     it('blocks deleting a certificate from an unassigned facility', async () => {

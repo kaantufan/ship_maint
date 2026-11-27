@@ -124,6 +124,14 @@ export const documentsAPI = {
         });
         return data;
     },
+    uploadForCertificate: async (certificateId: string, file: File) => {
+        const formData = new FormData();
+        formData.append('file', file);
+        const { data } = await api.post(`/documents/upload/certificate/${encodeURIComponent(certificateId)}`, formData, {
+            headers: { 'Content-Type': 'multipart/form-data' }
+        });
+        return data;
+    },
     getDownloadUrl: (id: string) => `${API_BASE_URL}/documents/${encodeURIComponent(id)}/download`,
     openDownload: (id: string) => openAuthenticatedDownload(documentsAPI.getDownloadUrl(id))
 };

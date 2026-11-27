@@ -1976,6 +1976,12 @@
       "expiry": "Bitiş"
     },
     "uploadHint": "PDF, DOC, JPG — en fazla 10MB",
+    "fileTypeNotAllowed": "Bu dosya türü desteklenmiyor. PDF, Word, Excel veya görsel dosyası seçin.",
+    "documentUploadFailed": "Sertifika kaydedildi ancak dokümanı yüklenemedi. Dokümanı bu sayfadan yeniden ekleyebilirsiniz.",
+    "documentDeleteTitle": "Dokümanı Sil",
+    "documentDeleteConfirm": "Bu dokümanı silmek istediğinizden emin misiniz? Bu işlem geri alınamaz.",
+    "documentDeleted": "Doküman silindi",
+    "documentDeleteFailed": "Doküman silinemedi",
     "categoryLabels": {
       "statutory": "Zorunlu Sertifika",
       "class": "Klas Sertifikası",

@@ -1833,6 +1833,12 @@
       "expiry": "만료일"
     },
     "uploadHint": "PDF, DOC, JPG 최대 10MB",
+    "fileTypeNotAllowed": "지원하지 않는 파일 형식입니다. PDF, Word, Excel 또는 이미지 파일을 사용해 주세요.",
+    "documentUploadFailed": "증명서는 저장되었지만 문서를 업로드하지 못했습니다. 이 페이지에서 문서를 다시 추가해 주세요.",
+    "documentDeleteTitle": "문서 삭제",
+    "documentDeleteConfirm": "이 문서를 정말 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다.",
+    "documentDeleted": "문서가 삭제되었습니다",
+    "documentDeleteFailed": "문서 삭제에 실패했습니다",
     "categoryLabels": {
       "statutory": "법정 인증서",
       "class": "선급 인증서",

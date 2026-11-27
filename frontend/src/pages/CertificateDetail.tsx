@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -14,8 +14,10 @@ import {
   Warning as AlertTriangle,
   Clock,
   FileMagnifyingGlass as FileCheck,
+  Download,
+  Plus,
 } from '@phosphor-icons/react';
-import { certificatesAPI } from '../services/api';
+import { certificatesAPI, documentsAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import { useAuthStore, canWriteWithPermission } from '../store/authStore';
 import { useTerminology } from '../hooks/useTerminology';
@@ -24,7 +26,21 @@ import { safeExternalUrl } from '../lib/safeNavigation';
 import toast from 'react-hot-toast';
 import ExpiryBadge, { CertificateStatusBadge } from '../components/certificates/ExpiryBadge';
 import { ClassSocietyBadge } from '../components/certificates/ClassSocietySelector';
-import { formatDate } from '../lib/format';
+import { formatDate, formatFileSize } from '../lib/format';
+import { apiErrorMessage } from '../lib/apiError';
+import { DOCUMENT_ACCEPT, documentFileProblem } from '../lib/documentFile';
+import { offlineMutationMessage } from '../db/offlinePolicy';
+
+interface CertificateDocument {
+  id: string;
+  title: string | null;
+  fileName: string;
+  fileType: string;
+  fileSize: number;
+  createdAt: string;
+  malwareScanStatus: string;
+}
+
 
 interface Certificate {
   id: string;
@@ -66,6 +82,7 @@ interface Certificate {
     expiryDate: string;
     status: string;
   } | null;
+  documents?: CertificateDocument[];
 }
 
 const CATEGORY_KEYS: Record<string, string> = {
@@ -85,6 +102,10 @@ export default function CertificateDetail() {
 
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [documentToDelete, setDocumentToDelete] = useState<CertificateDocument | null>(null);
+  const [deletingDocument, setDeletingDocument] = useState(false);
+  const documentInputRef = useRef<HTMLInputElement>(null);
 
   const canEdit = canWriteWithPermission(user, 'CERTIFICATE_UPDATE');
   const canDelete = canWriteWithPermission(user, 'CERTIFICATE_DELETE');
@@ -94,9 +115,61 @@ export default function CertificateDetail() {
     queryKey: queryKeys.certificates.detail(id!),
     queryFn: () => certificatesAPI.getById(id!),
     enabled: !!id,
+    // A fresh upload is PENDING until the malware scan finishes; poll while one is in flight.
+    refetchInterval: (query) => (
+      (query.state.data?.data?.documents as CertificateDocument[] | undefined)
+        ?.some((doc) => doc.malwareScanStatus === 'PENDING') ? 5000 : false
+    ),
   });
 
   const certificate: Certificate | undefined = certificateData?.data;
+  const documents = certificate?.documents ?? [];
+  // Older records may hold a placeholder path that was never uploaded; only a real link is shown.
+  const legacyDocumentUrl = safeExternalUrl(certificate?.documentUrl);
+
+  const refreshCertificate = () => queryClient.invalidateQueries({ queryKey: queryKeys.certificates.detail(id!) });
+
+  const handleDocumentFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !id) return;
+    const problem = documentFileProblem(file);
+    if (problem) {
+      toast.error(i18t(problem === 'tooLarge' ? 'manuals.fileTooLarge' : 'certificates.fileTypeNotAllowed'));
+      return;
+    }
+    try {
+      setUploading(true);
+      await documentsAPI.uploadForCertificate(id, file);
+      toast.success(i18t('workOrders.documents.uploadSuccess'));
+      await refreshCertificate();
+    } catch (error) {
+      toast.error(
+        offlineMutationMessage(error, (key, defaultValue) => i18t(key, defaultValue))
+          || apiErrorMessage(error, i18t('workOrders.documents.uploadError')),
+      );
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleDeleteDocument = async () => {
+    if (!documentToDelete) return;
+    try {
+      setDeletingDocument(true);
+      await documentsAPI.delete(documentToDelete.id);
+      toast.success(i18t('certificates.documentDeleted'));
+      await refreshCertificate();
+    } catch (error) {
+      toast.error(
+        offlineMutationMessage(error, (key, defaultValue) => i18t(key, defaultValue))
+          || apiErrorMessage(error, i18t('certificates.documentDeleteFailed')),
+      );
+    } finally {
+      setDeletingDocument(false);
+      setDocumentToDelete(null);
+    }
+  };
 
 
   const handleDelete = async () => {
@@ -378,8 +451,97 @@ export default function CertificateDetail() {
             </div>
           </motion.div>
 
+          {/* Attached documents */}
+          {(documents.length > 0 || canEdit) && (
+            <motion.div
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: 0.1 }}
+              className="card p-5"
+            >
+              <div className="flex items-center justify-between gap-2 mb-3">
+                <h2 className="text-sm font-semibold text-n-text flex items-center gap-2">
+                  <FileText size={16} className="text-n-accent" />
+                  {i18t('workOrders.documents.title')}
+                  {documents.length > 0 && (
+                    <span className="text-xs font-normal text-n-muted">({documents.length})</span>
+                  )}
+                </h2>
+                {canEdit && (
+                  <>
+                    <input
+                      ref={documentInputRef}
+                      type="file"
+                      accept={DOCUMENT_ACCEPT}
+                      className="hidden"
+                      onChange={handleDocumentFileChange}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => documentInputRef.current?.click()}
+                      disabled={uploading}
+                      className="btn-secondary btn-sm flex items-center gap-1.5"
+                    >
+                      <Plus size={14} />
+                      {uploading ? i18t('workOrders.documents.uploading') : i18t('workOrders.documents.add')}
+                    </button>
+                  </>
+                )}
+              </div>
+              {documents.length > 0 ? (
+                <div className="space-y-2">
+                  {documents.map((doc) => (
+                    <div key={doc.id} className="p-2.5 rounded-lg bg-n-panel-alt text-sm">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-n-text-sub truncate">{doc.fileName}</p>
+                          <p className="text-xs text-n-muted">
+                            {formatFileSize(doc.fileSize)} · {formatDate(doc.createdAt)}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1 flex-shrink-0">
+                          <button
+                            type="button"
+                            aria-label={`${i18t('manuals.download')} ${doc.fileName}`}
+                            // The API refuses unscanned or infected files; do not open a tab with raw JSON.
+                            disabled={doc.malwareScanStatus !== 'CLEAN'}
+                            title={doc.malwareScanStatus !== 'CLEAN' ? i18t('manuals.downloadBlocked') : undefined}
+                            onClick={() => {
+                              void documentsAPI.openDownload(doc.id)
+                                .catch(() => toast.error(i18t('common.downloadFailed')));
+                            }}
+                            className="btn-secondary btn-sm disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            <Download size={14} />
+                          </button>
+                          {canEdit && (
+                            <button
+                              type="button"
+                              aria-label={`${i18t('common.delete')} ${doc.fileName}`}
+                              onClick={() => setDocumentToDelete(doc)}
+                              className="btn-danger btn-sm"
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <span
+                        className={`badge text-xs mt-2 ${doc.malwareScanStatus === 'CLEAN' ? 'badge-success' : doc.malwareScanStatus === 'INFECTED' ? 'badge-danger' : 'badge-warning'}`}
+                      >
+                        {i18t(`manuals.malwareStatus.${doc.malwareScanStatus}`)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-sm text-n-muted text-center py-2">{i18t('workOrders.documents.empty')}</p>
+              )}
+            </motion.div>
+          )}
+
           {/* Document Card */}
-          {certificate.documentUrl && (
+          {legacyDocumentUrl && (
             <motion.div
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
@@ -394,22 +556,18 @@ export default function CertificateDetail() {
                 <div className="flex items-center gap-2 p-2 rounded-lg bg-n-panel-alt">
                   <FileCheck size={16} className="text-n-accent" />
                   <span className="text-sm text-n-text-sub truncate flex-1">
-                    {certificate.documentUrl.split('/').pop()}
+                    {legacyDocumentUrl.split('/').pop()}
                   </span>
                 </div>
-                {safeExternalUrl(certificate.documentUrl) ? (
-                  <a
-                    href={safeExternalUrl(certificate.documentUrl) ?? undefined}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="btn-secondary w-full flex items-center justify-center gap-2 text-sm"
-                  >
-                    <ExternalLink size={14} />
-                    {i18t('certificates.viewDocument')}
-                  </a>
-                ) : (
-                  <p className="text-xs text-n-muted break-all">{certificate.documentUrl}</p>
-                )}
+                <a
+                  href={legacyDocumentUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn-secondary w-full flex items-center justify-center gap-2 text-sm"
+                >
+                  <ExternalLink size={14} />
+                  {i18t('certificates.viewDocument')}
+                </a>
               </div>
             </motion.div>
           )}
@@ -435,6 +593,25 @@ export default function CertificateDetail() {
           </motion.div>
         </div>
       </div>
+
+      <Modal
+        isOpen={documentToDelete !== null}
+        onClose={() => setDocumentToDelete(null)}
+        title={i18t('certificates.documentDeleteTitle')}
+        size="sm"
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-n-text-sub">{i18t('certificates.documentDeleteConfirm')}</p>
+          <div className="flex justify-end gap-3">
+            <button onClick={() => setDocumentToDelete(null)} className="btn-secondary">
+              {i18t('common.cancel')}
+            </button>
+            <button onClick={handleDeleteDocument} disabled={deletingDocument} className="btn-danger">
+              {deletingDocument ? i18t('common.loading') : i18t('common.delete')}
+            </button>
+          </div>
+        </div>
+      </Modal>
 
       {/* Delete Modal */}
       <Modal

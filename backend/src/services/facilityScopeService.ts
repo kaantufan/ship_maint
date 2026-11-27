@@ -1,4 +1,5 @@
 import { MaintenanceStatus, UserRole } from '@prisma/client';
+import type { CertificateStatus } from '@prisma/client';
 import type { TenantPrismaClient } from '../config/tenantPrisma';
 
 export type FacilityScopeUser = {
@@ -29,12 +30,25 @@ export type AuthorizedWorkOrderParent = {
     facilityId: string;
 };
 
+export type AuthorizedCertificateParent = {
+    id: string;
+    facilityId: string;
+    /** Renewed certificates are immutable history, like `updateCertificate` enforces. */
+    immutable: boolean;
+};
+
+export const isCertificateImmutable = (certificate: {
+    status: CertificateStatus;
+    renewedCertificate?: { id: string } | null;
+}): boolean => certificate.status === 'RENEWED' || Boolean(certificate.renewedCertificate);
+
 export type DocumentFacilityLinks = {
     facilityId?: string | null;
     systemId?: string | null;
     partId?: string | null;
     maintenanceRecordId?: string | null;
     workOrderId?: string | null;
+    certificateId?: string | null;
     system?: { facilityId?: string | null } | null;
     part?: { system?: { facilityId?: string | null } | null } | null;
     maintenanceRecord?: {
@@ -45,6 +59,7 @@ export type DocumentFacilityLinks = {
         system?: { facilityId?: string | null } | null;
         part?: { system?: { facilityId?: string | null } | null } | null;
     } | null;
+    certificate?: { facilityId?: string | null } | null;
 };
 
 export type DocumentFacilityScope =
@@ -80,6 +95,14 @@ export const DOCUMENT_FACILITY_INCLUDE = {
             id: true,
             assignedToId: true,
             facilityId: true,
+        },
+    },
+    certificate: {
+        select: {
+            id: true,
+            facilityId: true,
+            status: true,
+            renewedCertificate: { select: { id: true } },
         },
     },
 } as const;
@@ -148,6 +171,16 @@ export function resolveDocumentFacilityScope(
             // cleared, do not infer a facility from optional secondary links.
             facilityId: isPresentId(document.workOrder?.facilityId)
                 ? document.workOrder.facilityId
+                : null,
+        });
+    }
+
+    const certificateLinked = isPresentId(document.certificateId) || Boolean(document.certificate);
+    if (certificateLinked) {
+        resolvedLinks.push({
+            linked: true,
+            facilityId: isPresentId(document.certificate?.facilityId)
+                ? document.certificate.facilityId
                 : null,
         });
     }
@@ -392,4 +425,36 @@ export async function resolveWorkOrderParent(
         assignedToId: parent.assignedToId,
         facilityId: parent.facilityId,
     };
+}
+
+/**
+ * Resolve a certificate inside the actor's tenant. An unknown or cross-tenant id
+ * is a 404; a certificate whose facility the actor cannot access is a 403, like
+ * the certificate routes themselves.
+ */
+export async function resolveCertificateParent(
+    db: TenantPrismaClient,
+    user: FacilityScopeUser,
+    certificateId: string
+): Promise<AuthorizedCertificateParent> {
+    const parent = await db.certificate.findFirst({
+        where: { id: certificateId },
+        select: {
+            id: true,
+            facilityId: true,
+            status: true,
+            renewedCertificate: { select: { id: true } },
+        },
+    });
+
+    if (!parent?.facilityId) {
+        throw new FacilityScopeError(
+            404,
+            'CERTIFICATE_NOT_FOUND',
+            'Certificate not found'
+        );
+    }
+
+    await assertEntityFacilityAccess(db, user, parent.facilityId);
+    return { id: parent.id, facilityId: parent.facilityId, immutable: isCertificateImmutable(parent) };
 }

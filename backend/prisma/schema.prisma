@@ -1853,6 +1853,13 @@ model Document {
   workOrderId String?
   workOrder   WorkOrder? @relation("WorkOrderDocuments", fields: [workOrderId], references: [id], onDelete: SetNull)
 
+  // Cascade (like the other facility-scoped parents): a SetNull would silently
+  // turn a certificate scan into an organization-wide document. The API delete
+  // path queues the storage objects for deletion before the row goes away.
+  // The composite key keeps the document and its certificate in one tenant.
+  certificateId String?
+  certificate   Certificate? @relation("CertificateDocuments", fields: [certificateId, companyId], references: [id, companyId], onDelete: Cascade, onUpdate: NoAction)
+
   embeddings            DocumentEmbedding[]
   surveyFindingClosures SurveyFinding[]     @relation("SurveyFindingClosureEvidence")
   complianceChecks      ComplianceCheck[]   @relation("ComplianceCheckEvidence")
@@ -1865,6 +1872,7 @@ model Document {
   @@index([companyId, facilityId, ragStatus])
   @@index([companyId, scanFacilityId, malwareScanStatus])
   @@index([companyId, workOrderId])
+  @@index([companyId, certificateId])
   @@map("documents")
 }
 
@@ -2053,6 +2061,8 @@ model Certificate {
 
   companyId String
   company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  documents Document[] @relation("CertificateDocuments")
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

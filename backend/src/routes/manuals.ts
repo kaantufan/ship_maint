@@ -144,6 +144,15 @@ function manualEffectiveFacilityWhere(
             workOrderId: { not: null },
             workOrder: { facilityId: inScope },
         },
+        {
+            facilityId: null,
+            systemId: null,
+            partId: null,
+            maintenanceRecordId: null,
+            workOrderId: null,
+            certificateId: { not: null },
+            certificate: { facilityId: inScope },
+        },
     ];
     if (includeOrganizationWide) {
         conditions.push({
@@ -152,6 +161,7 @@ function manualEffectiveFacilityWhere(
             partId: null,
             maintenanceRecordId: null,
             workOrderId: null,
+            certificateId: null,
         });
     }
     return { OR: conditions };
@@ -176,7 +186,7 @@ async function resolveManualWriteFacility(
     db: ReturnType<typeof getTenantPrisma>,
     links: Pick<
         DocumentFacilityLinks,
-        'facilityId' | 'systemId' | 'partId' | 'maintenanceRecordId' | 'workOrderId'
+        'facilityId' | 'systemId' | 'partId' | 'maintenanceRecordId' | 'workOrderId' | 'certificateId'
     >,
 ): Promise<string | null> {
     const facilityIds = new Set<string>();
@@ -279,6 +289,16 @@ async function resolveManualWriteFacility(
         }
         facilityIds.add(workOrder.facilityId);
     }
+    if (links.certificateId) {
+        const certificate = await db.certificate.findFirst({
+            where: { id: links.certificateId, facility: { deletedAt: null, isActive: true } },
+            select: { facilityId: true },
+        });
+        if (!certificate) {
+            throw new ManualRequestError(400, 'INVALID_CERTIFICATE', 'Invalid certificate reference');
+        }
+        facilityIds.add(certificate.facilityId);
+    }
 
     if (facilityIds.size > 1) {
         throw new ManualRequestError(400, 'MANUAL_FACILITY_MISMATCH', 'Manual parent facilities do not match');
@@ -291,7 +311,7 @@ async function assertManualWriteScope(
     user: NonNullable<Request['user']>,
     links: Pick<
         DocumentFacilityLinks,
-        'facilityId' | 'systemId' | 'partId' | 'maintenanceRecordId' | 'workOrderId'
+        'facilityId' | 'systemId' | 'partId' | 'maintenanceRecordId' | 'workOrderId' | 'certificateId'
     >,
 ): Promise<string | null> {
     const facilityId = await resolveManualWriteFacility(db, links);
@@ -312,6 +332,7 @@ const toManualResponse = <T extends object>(document: T): Record<string, unknown
     delete safeDocument.malwareScanAttemptToken;
     delete safeDocument.maintenanceRecord;
     delete safeDocument.workOrder;
+    delete safeDocument.certificate;
     const ragStatus = safeDocument.ragStatus;
     if (
         typeof ragStatus === 'string'
@@ -1034,6 +1055,18 @@ router.put('/:id', authenticate, hasPermission('DOCUMENT_MANAGE'), checkFacility
                 sendManualError(res, 403, 'MANUAL_ACCESS_DENIED', 'No access to this document');
                 return;
             }
+            // A certificate document is scoped through its certificate; a second
+            // facility, system or part link would make every later move ambiguous.
+            if (existing.certificateId && (['facilityId', 'systemId', 'partId'] as const)
+                .some((link) => req.body[link] !== undefined && req.body[link] !== existing[link])) {
+                sendManualError(
+                    res,
+                    400,
+                    'MANUAL_PARENT_LINK_LOCKED',
+                    'Certificate documents cannot be linked to a facility, system or part',
+                );
+                return;
+            }
             const isAdmin = req.user!.role === 'SUPER_ADMIN' || req.user!.role === 'ADMIN';
             const targetLinks = {
                 facilityId: req.body.facilityId !== undefined
@@ -1047,6 +1080,7 @@ router.put('/:id', authenticate, hasPermission('DOCUMENT_MANAGE'), checkFacility
                     : existing.partId,
                 maintenanceRecordId: existing.maintenanceRecordId,
                 workOrderId: existing.workOrderId,
+                certificateId: existing.certificateId,
             };
             const currentScope = resolveDocumentFacilityScope(existing);
             const currentFacilityId = currentScope.kind === 'facility'

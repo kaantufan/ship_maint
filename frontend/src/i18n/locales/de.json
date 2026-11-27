@@ -1479,6 +1479,12 @@
       "expiry": "Ablauf"
     },
     "uploadHint": "PDF, DOC, JPG bis zu 10 MB",
+    "fileTypeNotAllowed": "Dieser Dateityp wird nicht unterstützt. Verwenden Sie eine PDF-, Word-, Excel- oder Bilddatei.",
+    "documentUploadFailed": "Das Zertifikat wurde gespeichert, das Dokument konnte jedoch nicht hochgeladen werden. Fügen Sie es auf dieser Seite erneut hinzu.",
+    "documentDeleteTitle": "Dokument löschen",
+    "documentDeleteConfirm": "Möchten Sie dieses Dokument wirklich löschen? Diese Aktion kann nicht rückgängig gemacht werden.",
+    "documentDeleted": "Dokument gelöscht",
+    "documentDeleteFailed": "Dokument konnte nicht gelöscht werden",
     "categoryLabels": {
       "statutory": "Gesetzliches Zertifikat",
       "class": "Klassenzertifikat",

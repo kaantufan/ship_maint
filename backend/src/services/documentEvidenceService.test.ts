@@ -144,6 +144,7 @@ describe('createDocumentRevision', () => {
     ['missing locked parent', { $queryRaw: vi.fn().mockResolvedValue([]) }, 'DOCUMENT_NOT_FOUND'],
     ['missing fetched parent', { document: { findFirst: vi.fn().mockResolvedValue(null), create: vi.fn() } }, 'DOCUMENT_NOT_FOUND'],
     ['work evidence parent', { document: { findFirst: vi.fn().mockResolvedValue({ ...original, workOrderId: 'wo-1' }), create: vi.fn() } }, 'DOCUMENT_REVISION_PARENT_UNSUPPORTED'],
+    ['certificate evidence parent', { document: { findFirst: vi.fn().mockResolvedValue({ ...original, certificateId: 'cert-1' }), create: vi.fn() } }, 'DOCUMENT_REVISION_PARENT_UNSUPPORTED'],
     ['stale revision parent', { document: { findFirst: vi.fn().mockResolvedValue({ ...original, revisions: [{ id: 'newer' }] }), create: vi.fn() } }, 'DOCUMENT_REVISION_ALREADY_EXISTS'],
     ['unassigned actor', { user: { findFirst: vi.fn().mockResolvedValue({ role: UserRole.TECHNICIAN, facilityAssignments: [] }) } }, 'DOCUMENT_REVISION_FACILITY_FORBIDDEN'],
   ])('rejects %s', async (_label, overrides, code) => {

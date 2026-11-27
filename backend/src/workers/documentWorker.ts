@@ -150,6 +150,7 @@ async function lockDocumentParents(
         partId?: string | null;
         maintenanceRecordId?: string | null;
         workOrderId?: string | null;
+        certificateId?: string | null;
     }
 ): Promise<void> {
     if (document.systemId) {
@@ -177,6 +178,13 @@ async function lockDocumentParents(
         await tx.$queryRaw(Prisma.sql`
             SELECT "id" FROM "work_orders"
             WHERE "id" = ${document.workOrderId} AND "companyId" = ${companyId}
+            FOR UPDATE
+        `);
+    }
+    if (document.certificateId) {
+        await tx.$queryRaw(Prisma.sql`
+            SELECT "id" FROM "certificates"
+            WHERE "id" = ${document.certificateId} AND "companyId" = ${companyId}
             FOR UPDATE
         `);
     }
@@ -591,6 +599,7 @@ async function processDocumentJob(job: Job<DocumentJobData>): Promise<DocumentPr
                     partId: true,
                     maintenanceRecordId: true,
                     workOrderId: true,
+                    certificateId: true,
                 },
             });
             if (!parentIds) {
