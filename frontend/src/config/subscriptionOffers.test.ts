@@ -75,7 +75,7 @@ describe('subscription offer presentation contract', () => {
     it('keeps numeric and contract user limits distinguishable', () => {
         const starter = COMMERCIAL_OFFERS.find((offer) => offer.id === 'starter')!;
         const enterprise = COMMERCIAL_OFFERS.find((offer) => offer.id === 'enterprise')!;
-        expect(totalOperationalUsers(starter)).toBe(2);
+        expect(totalOperationalUsers(starter)).toBe(4);
         expect(totalOperationalUsers(enterprise)).toBe('contract');
     });
 });

@@ -29,7 +29,7 @@ export const PLAN_DEFINITIONS: Record<string, PlanDefinition> = {
         features: { customDomain: false, apiAccess: false, advancedReports: false, twoFactor: false },
     },
     basic: {
-        maxUsers: 2,
+        maxUsers: 4,
         maxFacilities: 1,
         maxStorageMB: 250,
         maxAiAssistsPerUser: 50,

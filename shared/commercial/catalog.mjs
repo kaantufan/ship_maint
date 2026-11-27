@@ -64,7 +64,7 @@ export const COMMERCIAL_OFFERS = Object.freeze([
     salesAssisted: true,
     pricingAvailability: 'list_price',
     price: priceUsd(45, 450),
-    entitlements: { operationalUsersPerActiveFacility: 2, activeFacilities: 1, protectedStorageMiB: 250, aiAssistsPerUserPerMonth: 50 },
+    entitlements: { operationalUsersPerActiveFacility: 4, activeFacilities: 1, protectedStorageMiB: 250, aiAssistsPerUserPerMonth: 50 },
     extraUsers: { maximum: 2, publicPrice: EXTRA_USER_PRICE },
     publicClaims: [
       'All paid tiers include the same product modules and differ by limits, onboarding, and contracted support.',

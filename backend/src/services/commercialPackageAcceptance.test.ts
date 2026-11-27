@@ -124,7 +124,7 @@ describe('commercial package contract', () => {
         'falls back to Starter company defaults for an unrecognized plan code (%s)',
         (planCode) => {
             expect(getDefaultCompanyLimits(planCode)).toEqual({
-                maxUsers: 2,
+                maxUsers: 4,
                 maxFacilities: 1,
             });
         },

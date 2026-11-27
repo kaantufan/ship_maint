@@ -855,7 +855,7 @@ describe('Admin Routes', () => {
             expect(createCompany).toHaveBeenCalledWith({
                 data: expect.objectContaining({
                     plan: 'basic',
-                    maxUsers: 2,
+                    maxUsers: 4,
                     maxFacilities: 1,
                 }),
             });

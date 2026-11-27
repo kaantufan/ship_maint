@@ -79,7 +79,7 @@ test('paid offers disclose fixed limits and published list prices without checko
   expect(enterprise.pricingAvailability).toBe('contract_only');
   expect(enterprise.extraUsers.publicPrice).toBe(null);
   expect(starter.entitlements).toStrictEqual({
-    operationalUsersPerActiveFacility: 2,
+    operationalUsersPerActiveFacility: 4,
     activeFacilities: 1,
     protectedStorageMiB: 250,
     aiAssistsPerUserPerMonth: 50,
