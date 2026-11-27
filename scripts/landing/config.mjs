@@ -61,7 +61,7 @@ export const LEGACY_REDIRECTS = Object.freeze([
 
 export const AVAILABILITY_CONTRACT = Object.freeze({
   stage: 'open-free-plan',
-  pricing: 'announced-later',
+  pricing: 'list-prices-published',
   selfServeSignup: true,
 });
 
@@ -101,8 +101,8 @@ export const V61_PAGES = Object.freeze({
   pricing: page({
     source: 'pages/pricing.html', styles: ['css/v6.css', 'css/pages.css', 'css/motion.css'],
     titleTr: 'Fiyatlandırma ve ücretsiz paket | Neryth', titleEn: 'Pricing and Free plan | Neryth',
-    descriptionTr: 'Gemi veya tesis için kartsız ve süre sınırı olmayan Free paketle başlayın. Ücretli paketler henüz açık değil; planlanan paketlerin limitlerini karşılaştırın.',
-    descriptionEn: 'Start on the Free plan for a vessel or site, with no card and no time limit. Paid plans are not open yet; compare the limits of each planned tier.',
+    descriptionTr: 'Gemi veya tesis için kartsız ve süre sınırı olmayan Free paketle başlayın. Starter, Team ve Pro liste fiyatlarını ve limitlerini karşılaştırın; ücretli paketler görüşmeyle başlar.',
+    descriptionEn: 'Start on the Free plan for a vessel or site, with no card and no time limit. Compare list prices and limits for Starter, Team, and Pro; paid plans start with a conversation.',
   }),
   resources: page({
     source: 'pages/resources.html', styles: ['css/v6.css', 'css/pages.css', 'css/motion.css'],
@@ -138,8 +138,8 @@ export const PAGE_LASTMOD = Object.freeze({
   home: '2026-11-14',
   product: '2026-11-14',
   solutions: '2026-11-14',
-  pricing: '2026-11-14',
-  resources: '2026-11-14',
+  pricing: '2026-11-27',
+  resources: '2026-11-27',
   about: '2026-11-14',
   contact: '2026-11-14',
   mobile: '2026-11-14',

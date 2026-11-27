@@ -10,9 +10,18 @@ export interface CommercialEntitlements {
   readonly aiAssistsPerUserPerMonth: number;
 }
 
+/** Published list price, excluding taxes. Annual is a 12-month commitment billed as ten months. */
+export interface CommercialPrice {
+  readonly currency: 'USD';
+  readonly monthly: number;
+  readonly annual: number;
+}
+
+export type CommercialPricingAvailability = 'free' | 'list_price' | 'contract_only';
+
 export interface CommercialExtraUsers {
   readonly maximum: CommercialLimit;
-  readonly publicPrice: null;
+  readonly publicPrice: CommercialPrice | null;
 }
 
 export interface CommercialOffer {
@@ -24,8 +33,8 @@ export interface CommercialOffer {
   readonly cardRequired: boolean;
   readonly autoRenews: boolean;
   readonly salesAssisted: boolean;
-  readonly pricingAvailability: 'announced_later';
-  readonly price: null;
+  readonly pricingAvailability: CommercialPricingAvailability;
+  readonly price: CommercialPrice | null;
   readonly entitlements: CommercialEntitlements;
   readonly extraUsers: CommercialExtraUsers;
   readonly publicClaims: readonly string[];

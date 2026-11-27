@@ -55,6 +55,23 @@ describe('subscription offer presentation contract', () => {
         expect(freePlanLimits()).toEqual({ users: 3, facilities: 1, storageMiB: 250, aiAssists: 10 });
     });
 
+    it('carries the published list prices, free of checkout, on every upgrade offer', () => {
+        const offers = availableUpgradeOffers('free');
+        expect(offers.map((offer) => [offer.id, offer.pricingAvailability, offer.price])).toEqual([
+            ['starter', 'list_price', { currency: 'USD', monthly: 45, annual: 450 }],
+            ['team', 'list_price', { currency: 'USD', monthly: 100, annual: 1000 }],
+            ['pro', 'list_price', { currency: 'USD', monthly: 180, annual: 1800 }],
+            ['enterprise', 'contract_only', null],
+        ]);
+        expect(offers.map((offer) => offer.extraUsers.publicPrice)).toEqual([
+            { currency: 'USD', monthly: 15, annual: 150 },
+            { currency: 'USD', monthly: 15, annual: 150 },
+            { currency: 'USD', monthly: 15, annual: 150 },
+            null,
+        ]);
+        expect(offers.every((offer) => offer.checkoutUrl === null && offer.paidCheckoutEnabled === false)).toBe(true);
+    });
+
     it('keeps numeric and contract user limits distinguishable', () => {
         const starter = COMMERCIAL_OFFERS.find((offer) => offer.id === 'starter')!;
         const enterprise = COMMERCIAL_OFFERS.find((offer) => offer.id === 'enterprise')!;

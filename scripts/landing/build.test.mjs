@@ -130,7 +130,7 @@ test('every canonical page identifies both founders while preserving one legal o
   assert.doesNotMatch(terms, /Berk Akçakaya is (?:the )?(?:seller|data controller|contracting party)/is);
 });
 
-test('pricing publishes deferred paid offers and keeps proposed prices out of public output', async () => {
+test('pricing publishes the catalog list prices without checkout and keeps the EUR per-vessel proposal out of public output', async () => {
   const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-v61-pricing-'));
   const result = await buildLanding({ outDir, publish: false });
   for (const file of ['tr/fiyatlandirma/index.html', 'en/pricing/index.html']) {
@@ -141,9 +141,22 @@ test('pricing publishes deferred paid offers and keeps proposed prices out of pu
     assert.match(html, /(?:süre sınırı yok|no time limit)/i);
     assert.match(html, /(?:Ücretsiz başlayın|Start free)/);
     assert.doesNotMatch(html, /(?:Evaluation|değerlendirme)[^<]{0,40}(?:yönetici onayı|administrator approval)|30[- ]?(?:day|günlük)[^<]{0,12}(?:Evaluation|evaluation|değerlendirme)/i);
-    assert.match(html, /(?:Daha sonra duyurulacaktır|To be announced)/i);
-    assert.match(html, /(?:Ücretli abonelikler henüz aktif değildir|Paid subscriptions are not active yet)/i);
-    assert.doesNotMatch(html, /\$(?:45|100|180|15)\b|USD\s*(?:45|100|180|15)\b|EUR\s*(?:149|179|249|299)\b/i);
+    assert.doesNotMatch(html, /Daha sonra duyurulacaktır|To be announced|announced later|ödeme kapalı|payment (?:closed|unavailable)/i);
+    const turkish = file.startsWith('tr/');
+    for (const offer of COMMERCIAL_OFFERS.filter(({ pricingAvailability }) => pricingAvailability === 'list_price')) {
+      const { price, extraUsers } = offer;
+      const tr = (amount) => `${new Intl.NumberFormat('tr-TR').format(amount)} ${price.currency}`;
+      const en = (amount) => `${price.currency} ${new Intl.NumberFormat('en-US').format(amount)}`;
+      const expected = turkish
+        ? [`<span class="L-tr">${tr(price.monthly)}</span>`, `aylık · yıllık ${tr(price.annual)} (10 ay bedeli)`, `Aylık ${tr(extraUsers.publicPrice.monthly)}; yıllık ${tr(extraUsers.publicPrice.annual)}`]
+        : [`<span class="L-en">${en(price.monthly)}</span>`, `per month · ${en(price.annual)} per year (ten months’ price)`, `${en(extraUsers.publicPrice.monthly)} per month; ${en(extraUsers.publicPrice.annual)} per year`];
+      for (const text of expected) assert.ok(html.includes(text), `${file} ${offer.id}: ${text}`);
+    }
+    assert.match(html, turkish ? /Fiyatlara vergiler dahil değildir\./ : /Prices exclude taxes\./);
+    assert.match(html, turkish ? /Görüşmeyle başlar/ : /Starts with a conversation/);
+    assert.equal((html.match(turkish ? />Bu paketi isteyin</g : />Request this plan</g) ?? []).length, 3);
+    assert.match(html, turkish ? />Sözleşmeyle</ : />By contract</);
+    assert.doesNotMatch(html, /EUR\s*(?:149|179|249|299)\b|\b(?:149|179|249|299)\s*EUR\b|€/i);
     assert.match(html, /<table class="pricing-table"/);
     assert.match(html, /class="pricing-table__plan pricing-table__plan--pro"/);
     assert.ok((html.match(/class="pricing-table__plan(?: |")/g) ?? []).length === 5);

@@ -89,8 +89,8 @@ export function validateLandingContract(contract = LANDING_CONTRACT) {
   }
 
   assertExactKeys(contract.availability, ['stage', 'pricing', 'selfServeSignup'], 'availability');
-  if (contract.availability.stage !== 'open-free-plan' || contract.availability.pricing !== 'announced-later' || contract.availability.selfServeSignup !== true) {
-    fail('availability must be open-free-plan with prices announced later');
+  if (contract.availability.stage !== 'open-free-plan' || contract.availability.pricing !== 'list-prices-published' || contract.availability.selfServeSignup !== true) {
+    fail('availability must be open-free-plan with list prices published');
   }
 
   assertExactKeys(contract.operator, ['name', 'tradingName', 'country', 'status'], 'operator');

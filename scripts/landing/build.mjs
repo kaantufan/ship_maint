@@ -343,7 +343,8 @@ function applyCommercialCatalog(body) {
   const team = commercialOffer('team');
   const pro = commercialOffer('pro');
   const enterprise = commercialOffer('enterprise');
-  const replacements = Object.freeze({
+  if (enterprise.pricingAvailability !== 'contract_only' || enterprise.price !== null) throw new Error('Landing Enterprise must stay contract-only without a public price');
+  const replacements = {
     '{{FREE_TOTAL_USERS}}': free.entitlements.operationalUsersPerActiveFacility,
     '{{FREE_FACILITIES}}': free.entitlements.activeFacilities,
     '{{FREE_STORAGE_MIB}}': free.entitlements.protectedStorageMiB,
@@ -364,7 +365,23 @@ function applyCommercialCatalog(body) {
     '{{PRO_AI_ASSISTS}}': pro.entitlements.aiAssistsPerUserPerMonth,
     '{{PRO_EXTRA_USERS}}': pro.extraUsers.maximum,
     '{{ENTERPRISE_AI_ASSISTS}}': enterprise.entitlements.aiAssistsPerUserPerMonth,
-  });
+  };
+  // Amounts come only from the catalog; the page source holds tokens, never numbers.
+  for (const [prefix, offer] of [['STARTER', starter], ['TEAM', team], ['PRO', pro]]) {
+    const extra = offer.extraUsers.publicPrice;
+    if (offer.pricingAvailability !== 'list_price' || !offer.price || !extra) throw new Error(`Landing offer needs a published list price: ${offer.id}`);
+    for (const locale of ['tr', 'en']) {
+      const suffix = locale.toUpperCase();
+      const money = (price, key) => {
+        const amount = new Intl.NumberFormat(locale === 'tr' ? 'tr-TR' : 'en-US').format(price[key]);
+        return locale === 'tr' ? `${amount} ${price.currency}` : `${price.currency} ${amount}`;
+      };
+      replacements[`{{${prefix}_MONTHLY_${suffix}}}`] = money(offer.price, 'monthly');
+      replacements[`{{${prefix}_ANNUAL_${suffix}}}`] = money(offer.price, 'annual');
+      replacements[`{{${prefix}_EXTRA_MONTHLY_${suffix}}}`] = money(extra, 'monthly');
+      replacements[`{{${prefix}_EXTRA_ANNUAL_${suffix}}}`] = money(extra, 'annual');
+    }
+  }
   let rendered = body;
   for (const [token, value] of Object.entries(replacements)) rendered = rendered.replaceAll(token, String(value));
   if (/\{\{[A-Z0-9_]+\}\}/.test(rendered)) throw new Error('Landing pricing contains an unresolved commercial token');

@@ -57,14 +57,27 @@ test('evaluation is a bounded 30-day no-card offer rather than a permanent free 
   expect(JSON.stringify(evaluation)).not.toMatch(/free.forever|lifetime|unlimited/i);
 });
 
-test('paid offers disclose fixed limits without public prices or checkout', () => {
-  const [, , starter, team, pro, enterprise] = COMMERCIAL_OFFERS;
+test('paid offers disclose fixed limits and published list prices without checkout', () => {
+  const [free, evaluation, starter, team, pro, enterprise] = COMMERCIAL_OFFERS;
   expect(COMMERCIAL_OFFERS.every((offer) => (
-    offer.price === null
-    && offer.pricingAvailability === 'announced_later'
-    && offer.paidCheckoutEnabled === false
+    offer.paidCheckoutEnabled === false
     && offer.checkoutUrl === null
   ))).toBe(true);
+  expect([free, evaluation].map((offer) => [offer.pricingAvailability, offer.price, offer.extraUsers.publicPrice]))
+    .toStrictEqual([['free', null, null], ['free', null, null]]);
+  expect([starter, team, pro].map((offer) => [offer.pricingAvailability, offer.price]))
+    .toStrictEqual([
+      ['list_price', { currency: 'USD', monthly: 45, annual: 450 }],
+      ['list_price', { currency: 'USD', monthly: 100, annual: 1000 }],
+      ['list_price', { currency: 'USD', monthly: 180, annual: 1800 }],
+    ]);
+  for (const offer of [starter, team, pro]) {
+    expect(offer.extraUsers.publicPrice).toStrictEqual({ currency: 'USD', monthly: 15, annual: 150 });
+    // Annual is a 12-month commitment billed as ten months.
+    expect(offer.price!.annual).toBe(offer.price!.monthly * 10);
+  }
+  expect(enterprise.pricingAvailability).toBe('contract_only');
+  expect(enterprise.extraUsers.publicPrice).toBe(null);
   expect(starter.entitlements).toStrictEqual({
     operationalUsersPerActiveFacility: 2,
     activeFacilities: 1,
@@ -89,6 +102,10 @@ test('paid offers disclose fixed limits without public prices or checkout', () =
   expect(enterprise.salesAssisted).toBe(true);
   expect(enterprise.publicName).toBe('Enterprise');
   expect(enterprise.price).toBe(null);
+});
+
+test('the per-vessel EUR proposal never enters the catalog', () => {
+  expect(JSON.stringify(COMMERCIAL_OFFERS)).not.toMatch(/EUR|€|\b(?:149|179|249|299)\b/);
 });
 
 test('paid checkout is globally fail-closed and no offer contains a checkout URL', () => {

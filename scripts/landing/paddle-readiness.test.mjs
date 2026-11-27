@@ -29,11 +29,13 @@ test('generated site satisfies the Paddle domain-review public checklist without
   });
 });
 
-test('readiness rejects missing legal identity, legal navigation, deferred-pricing notice, feature, or HTTPS canonical', async () => {
+test('readiness rejects missing legal identity, legal navigation, list prices, conversation-start notice, feature, or HTTPS canonical', async () => {
   const cases = [
     ['en/terms/index.html', (value) => value.replaceAll('Kaan Tufan', 'Unknown Operator'), /operator|legal identity|founder/i],
     ['en/index.html', (value) => value.replaceAll('href="/en/privacy/"', 'href="/en/contact/"'), /privacy|footer/i],
-    ['en/pricing/index.html', (value) => value.replaceAll('To be announced', 'Contact'), /price|pricing/i],
+    ['en/pricing/index.html', (value) => value.replaceAll('USD 100', 'Contact'), /price|pricing/i],
+    ['en/pricing/index.html', (value) => value.replaceAll('Starts with a conversation', 'Contact'), /price|pricing/i],
+    ['en/pricing/index.html', (value) => value.replaceAll('Prices exclude taxes', 'Prices vary'), /price|pricing/i],
     ['en/product/index.html', (value) => value.replaceAll(/maintenance/gi, 'operations'), /product|feature/i],
     ['en/terms/index.html', (value) => value.replace('https://neryth.com/en/terms/', 'http://neryth.com/en/terms/'), /HTTPS|canonical/i],
   ];
@@ -44,12 +46,16 @@ test('readiness rejects missing legal identity, legal navigation, deferred-prici
   }
 });
 
-test('readiness rejects every monthly, annual, and add-on proposal amount on every canonical public page', async () => {
+test('readiness rejects the EUR per-vessel amounts everywhere and USD list prices outside the pricing page', async () => {
   for (const [file, amount] of [
-    ['en/pricing/index.html', 'USD 45'],
+    ['en/pricing/index.html', 'EUR 149'],
+    ['tr/fiyatlandirma/index.html', 'EUR 299'],
+    ['tr/fiyatlandirma/index.html', '249 EUR'],
+    ['en/about/index.html', 'EUR 179'],
     ['en/product/index.html', '$100'],
     ['en/about/index.html', 'USD 180'],
     ['en/contact/index.html', '$15'],
+    ['tr/iletisim/index.html', '450 USD'],
     ['en/terms/index.html', 'USD 450'],
     ['en/refunds/index.html', '$1,000'],
     ['tr/gizlilik/index.html', 'USD 1.800'],
