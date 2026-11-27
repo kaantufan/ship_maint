@@ -7,6 +7,7 @@ import {
     assertEntityFacilityAccess,
     facilityScopeFingerprint,
     getAccessibleFacilityIds,
+    resolveCertificateParent,
     resolveDocumentFacilityScope,
     resolveMaintenanceParent,
     resolveWorkOrderParent,
@@ -26,6 +27,7 @@ describe('facilityScopeService', () => {
                 part: expect.any(Object),
                 maintenanceRecord: expect.any(Object),
                 workOrder: expect.any(Object),
+                certificate: expect.any(Object),
             });
         });
 
@@ -38,6 +40,7 @@ describe('facilityScopeService', () => {
                 maintenanceRecord: { part: { system: { facilityId: 'facility-1' } } },
             }, 'facility-1'],
             [{ workOrderId: 'wo-1', workOrder: { facilityId: 'facility-1' } }, 'facility-1'],
+            [{ certificateId: 'cert-1', certificate: { facilityId: 'facility-1' } }, 'facility-1'],
         ])('resolves a linked document to its effective facility', (document, facilityId) => {
             expect(resolveDocumentFacilityScope(document)).toEqual({
                 kind: 'facility',
@@ -58,6 +61,18 @@ describe('facilityScopeService', () => {
                 kind: 'invalid',
                 facilityId: null,
             });
+        });
+
+        it('never treats a certificate document as organization-wide', () => {
+            expect(resolveDocumentFacilityScope({
+                certificateId: 'cert-missing',
+                certificate: null,
+            })).toEqual({ kind: 'invalid', facilityId: null });
+            expect(resolveDocumentFacilityScope({
+                certificateId: 'cert-1',
+                certificate: { facilityId: 'facility-1' },
+                facilityId: 'facility-2',
+            })).toEqual({ kind: 'invalid', facilityId: null });
         });
 
         it('fails closed when linked parents resolve to conflicting facilities', () => {
@@ -298,6 +313,68 @@ describe('facilityScopeService', () => {
             await expect(resolveWorkOrderParent(db, buildUser(), 'wo-orphan')).rejects.toMatchObject({
                 status: 404,
                 code: 'WORK_ORDER_NOT_FOUND',
+            });
+        });
+    });
+
+    describe('resolveCertificateParent', () => {
+        const dbWith = (certificate: unknown, assigned: string[] = []) => ({
+            facilityAssignment: { findMany: vi.fn().mockResolvedValue(assigned.map((facilityId) => ({ facilityId }))) },
+            facility: { findFirst: vi.fn().mockResolvedValue({ id: 'facility-1' }) },
+            certificate: { findFirst: vi.fn().mockResolvedValue(certificate) },
+        }) as unknown as Parameters<typeof resolveCertificateParent>[0];
+
+        it('returns the certificate facility to an assigned user', async () => {
+            const db = dbWith({ id: 'cert-1', facilityId: 'facility-1' }, ['facility-1']);
+
+            await expect(resolveCertificateParent(db, buildUser(), 'cert-1')).resolves.toEqual({
+                id: 'cert-1',
+                facilityId: 'facility-1',
+                immutable: false,
+            });
+            expect(db.certificate.findFirst).toHaveBeenCalledWith({
+                where: { id: 'cert-1' },
+                select: {
+                    id: true,
+                    facilityId: true,
+                    status: true,
+                    renewedCertificate: { select: { id: true } },
+                },
+            });
+        });
+
+        it('lets a tenant admin through when the facility is active', async () => {
+            const db = dbWith({ id: 'cert-1', facilityId: 'facility-1' });
+
+            await expect(resolveCertificateParent(db, buildUser(UserRole.ADMIN), 'cert-1')).resolves.toMatchObject({
+                facilityId: 'facility-1',
+            });
+        });
+
+        it.each([
+            [{ status: 'RENEWED', renewedCertificate: null }],
+            [{ status: 'ACTIVE', renewedCertificate: { id: 'cert-2' } }],
+        ])('flags renewed history as immutable %j', async (state) => {
+            const db = dbWith({ id: 'cert-1', facilityId: 'facility-1', ...state }, ['facility-1']);
+
+            await expect(resolveCertificateParent(db, buildUser(), 'cert-1')).resolves.toMatchObject({
+                immutable: true,
+            });
+        });
+
+        it('answers 404 for an unknown or cross-tenant certificate', async () => {
+            await expect(resolveCertificateParent(dbWith(null), buildUser(), 'cert-x')).rejects.toMatchObject({
+                status: 404,
+                code: 'CERTIFICATE_NOT_FOUND',
+            });
+        });
+
+        it('answers 403 when the actor is not assigned to the certificate facility', async () => {
+            const db = dbWith({ id: 'cert-1', facilityId: 'facility-1' }, ['facility-other']);
+
+            await expect(resolveCertificateParent(db, buildUser(), 'cert-1')).rejects.toMatchObject({
+                status: 403,
+                code: 'FACILITY_ACCESS_DENIED',
             });
         });
     });

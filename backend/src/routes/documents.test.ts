@@ -1,6 +1,7 @@
 import { UserRole } from '@prisma/client';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { Readable } from 'node:stream';
+import type { Request } from 'express';
 import { createMockReq, createMockRes, createMockUser } from '../__tests__/helpers';
 
 const deviceAuthMocks = vi.hoisted(() => ({
@@ -226,6 +227,9 @@ function getRouteStack(router: any, method: string, path: string) {
     throw new Error(`Route ${method.toUpperCase()} ${path} not found`);
 }
 
+const rankWith = (permissions: string[]) =>
+    ({ permissions }) as unknown as NonNullable<Request['user']>['rank'];
+
 // ─── Build a mock tenant prisma with certificate / survey / document models ─
 
 function buildTenantPrisma() {
@@ -246,6 +250,8 @@ function buildTenantPrisma() {
         maintenanceRecord: {
             findFirst: vi.fn().mockResolvedValue(null)},
         workOrder: {
+            findFirst: vi.fn().mockResolvedValue(null)},
+        certificate: {
             findFirst: vi.fn().mockResolvedValue(null)},
         facilityAssignment: {
             findMany: vi.fn().mockResolvedValue([])},
@@ -316,6 +322,7 @@ describe('Documents Routes', () => {
     it.each([
         ['post', '/upload/:maintenanceRecordId', 'authorizeMaintenanceDocumentUpload'],
         ['post', '/upload/wo/:workOrderId', 'authorizeWorkOrderDocumentUpload'],
+        ['post', '/upload/certificate/:certificateId', 'authorizeCertificateDocumentUpload'],
     ])('authenticates and role-checks %s %s before rate limiting and multipart parsing', (method, path, parentGuardName) => {
         const stack = getRouteStack(documentsRouter, method, path);
         const roleGuardIndex = stack.findIndex((middleware: any) => middleware.minimumRole === 'TECHNICIAN');
@@ -339,6 +346,7 @@ describe('Documents Routes', () => {
     it.each([
         ['/upload/:maintenanceRecordId'],
         ['/upload/wo/:workOrderId'],
+        ['/upload/certificate/:certificateId'],
     ])('maps multipart failures on POST %s to 4xx instead of 500', async (path) => {
         const multer = (await import('multer')).default;
         const stack = getRouteStack(documentsRouter, 'post', path);
@@ -1059,6 +1067,440 @@ describe('Documents Routes', () => {
         });
     });
 
+    describe('POST /upload/certificate/:certificateId', () => {
+        const handler = getRouteHandler(documentsRouter, 'post', '/upload/certificate/:certificateId');
+        const guard = getRouteStack(documentsRouter, 'post', '/upload/certificate/:certificateId')
+            .find((middleware: { name?: string }) => middleware.name === 'authorizeCertificateDocumentUpload') as unknown as (
+                req: Request, res: ReturnType<typeof createMockRes>, next: () => void,
+            ) => Promise<void>;
+        const pdfFile = () => ({
+            originalname: 'class-certificate.pdf',
+            mimetype: 'application/pdf',
+            size: 2048,
+            buffer: Buffer.from('%PDF-1.4'),
+        });
+        const request = (userOverrides: Record<string, unknown> = {}, file: unknown = pdfFile()) => {
+            const req = createMockReq({
+                user: createMockUser(userOverrides),
+                params: { certificateId: 'cert-1' },
+            });
+            Object.assign(req, { file });
+            return req;
+        };
+        const technicianWithPermission = {
+            role: UserRole.TECHNICIAN,
+            rank: rankWith(['CERTIFICATE_UPDATE']),
+        };
+
+        it('stores the file, links certificateId and the certificate facility, and never leaks internals', async () => {
+            mockDb.certificate.findFirst.mockResolvedValue({ id: 'cert-1', facilityId: 'facility-1' });
+            mockDb.document.create.mockResolvedValue({
+                id: 'doc-1',
+                certificateId: 'cert-1',
+                fileName: 'class-certificate.pdf',
+                filePath: 'tenant/documents/abc-123.pdf',
+                ragAttemptToken: 'internal-attempt-token',
+                malwareScanAttemptToken: 'internal-malware-token',
+            });
+            const res = createMockRes();
+
+            await handler(request(), res);
+
+            expect(res.statusCode).toBe(201);
+            expect(res.body.data.id).toBe('doc-1');
+            expect(res.body.data.certificateId).toBe('cert-1');
+            expect(res.body.data.malwareScanStatus).toBe('PENDING');
+            expect(res.body.data).not.toHaveProperty('filePath');
+            expect(res.body.data).not.toHaveProperty('ragAttemptToken');
+            expect(res.body.data).not.toHaveProperty('malwareScanAttemptToken');
+            expect(storageDeletionMocks.reserveBatch).toHaveBeenCalledOnce();
+            expect(storageDeletionMocks.writeReserved).toHaveBeenCalledOnce();
+            expect(mockDb.document.create).toHaveBeenCalledWith({
+                data: expect.objectContaining({
+                    certificateId: 'cert-1',
+                    category: 'GENERAL',
+                    companyId: 'company-1',
+                    uploadedById: 'user-1',
+                    filePath: 'tenant/documents/abc-123.pdf',
+                    scanFacilityId: 'facility-1',
+                    malwareScanStatus: 'NOT_SCANNED',
+                }),
+            });
+            expect(mockDb.document.create.mock.calls[0][0].data).not.toHaveProperty('facilityId');
+            expect(storageDeletionMocks.retire).toHaveBeenCalledOnce();
+            expect(malwareScanMocks.queue).toHaveBeenCalledWith(expect.objectContaining({
+                companyId: 'company-1',
+                documentId: 'doc-1',
+            }));
+            expect(mockDb.$queryRaw.mock.calls[0][0].values).toEqual(['cert-1', 'company-1']);
+        });
+
+        it('lets a technician holding CERTIFICATE_UPDATE upload for an assigned facility', async () => {
+            mockDb.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'facility-1' }]);
+            mockDb.certificate.findFirst.mockResolvedValue({ id: 'cert-1', facilityId: 'facility-1' });
+            mockDb.document.create.mockResolvedValue({ id: 'doc-1' });
+            const res = createMockRes();
+
+            await handler(request(technicianWithPermission), res);
+
+            expect(res.statusCode).toBe(201);
+        });
+
+        it('returns 400 when no file is uploaded', async () => {
+            const res = createMockRes();
+
+            await handler(request({}, null), res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error).toBe('No file uploaded');
+            expect(storageDeletionMocks.reserveBatch).not.toHaveBeenCalled();
+        });
+
+        it.each([
+            ['wrong extension', { originalname: 'cert.exe', mimetype: 'application/pdf', buffer: Buffer.from('%PDF-1.4') }],
+            ['mismatched MIME', { originalname: 'cert.pdf', mimetype: 'image/png', buffer: Buffer.from('%PDF-1.4') }],
+            ['spoofed magic bytes', { originalname: 'cert.pdf', mimetype: 'application/pdf', buffer: Buffer.from('MZ-not-a-pdf') }],
+        ])('rejects %s with 400 before touching storage', async (_name, file) => {
+            mockDb.certificate.findFirst.mockResolvedValue({ id: 'cert-1', facilityId: 'facility-1' });
+            const res = createMockRes();
+
+            await handler(request({}, { ...file, size: 1024 }), res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error.code).toBe('INVALID_DOCUMENT_CONTENT');
+            expect(storageDeletionMocks.reserveBatch).not.toHaveBeenCalled();
+            expect(storageDeletionMocks.writeReserved).not.toHaveBeenCalled();
+            expect(mockDb.document.create).not.toHaveBeenCalled();
+        });
+
+        it('returns 413 when the subscription storage allowance would be exceeded', async () => {
+            mockDb.certificate.findFirst.mockResolvedValue({ id: 'cert-1', facilityId: 'facility-1' });
+            storageDeletionMocks.reserveBatch.mockRejectedValueOnce(
+                Object.assign(new Error('quota'), { code: 'SUBSCRIPTION_STORAGE_LIMIT_REACHED' }),
+            );
+            const res = createMockRes();
+
+            await handler(request(), res);
+
+            expect(res.statusCode).toBe(413);
+            expect(res.body.error.code).toBe('SUBSCRIPTION_STORAGE_LIMIT_REACHED');
+            expect(mockDb.document.create).not.toHaveBeenCalled();
+        });
+
+        it('returns 404 for an unknown or cross-tenant certificate (tenant-scoped lookup finds nothing)', async () => {
+            mockDb.certificate.findFirst.mockResolvedValue(null);
+            const res = createMockRes();
+
+            await handler(request(), res);
+
+            expect(res.statusCode).toBe(404);
+            expect(res.body.error).toBe('Certificate not found');
+            expect(storageDeletionMocks.reserveBatch).not.toHaveBeenCalled();
+            expect(mockDb.document.create).not.toHaveBeenCalled();
+        });
+
+        it('compensates storage when the certificate disappears before commit', async () => {
+            mockDb.certificate.findFirst.mockResolvedValue({ id: 'cert-1', facilityId: 'facility-1' });
+            mockDb.$queryRaw.mockResolvedValueOnce([]);
+            const res = createMockRes();
+
+            await handler(request(), res);
+
+            expect(res.statusCode).toBe(404);
+            expect(storageDeletionMocks.writeReserved).toHaveBeenCalledOnce();
+            expect(storageDeletionMocks.retire).not.toHaveBeenCalled();
+            expect(mockDb.document.create).not.toHaveBeenCalled();
+        });
+
+        it('compensates storage when the certificate moves to an inaccessible facility before commit', async () => {
+            mockDb.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'facility-1' }]);
+            mockDb.certificate.findFirst
+                .mockResolvedValueOnce({ id: 'cert-1', facilityId: 'facility-1' })
+                .mockResolvedValueOnce({ id: 'cert-1', facilityId: 'facility-2' });
+            const res = createMockRes();
+
+            await handler(request(technicianWithPermission), res);
+
+            expect(res.statusCode).toBe(403);
+            expect(mockDb.document.create).not.toHaveBeenCalled();
+            expect(storageDeletionMocks.retire).not.toHaveBeenCalled();
+        });
+
+        it.each([
+            ['RENEWED status', { status: 'RENEWED', renewedCertificate: null }],
+            ['a renewal successor', { status: 'ACTIVE', renewedCertificate: { id: 'cert-2' } }],
+        ])('refuses an upload to renewed history (%s) with 409 for every role', async (_label, state) => {
+            mockDb.certificate.findFirst.mockResolvedValue({ id: 'cert-1', facilityId: 'facility-1', ...state });
+            const res = createMockRes();
+
+            await handler(request({ role: UserRole.ADMIN }), res);
+
+            expect(res.statusCode).toBe(409);
+            expect(storageDeletionMocks.reserveBatch).not.toHaveBeenCalled();
+            expect(mockDb.document.create).not.toHaveBeenCalled();
+        });
+
+        it('re-checks immutability under the row lock and compensates storage when a renewal won the race', async () => {
+            mockDb.certificate.findFirst
+                .mockResolvedValueOnce({ id: 'cert-1', facilityId: 'facility-1', status: 'ACTIVE', renewedCertificate: null })
+                .mockResolvedValueOnce({ id: 'cert-1', facilityId: 'facility-1', status: 'RENEWED', renewedCertificate: null });
+            const res = createMockRes();
+
+            await handler(request(), res);
+
+            expect(res.statusCode).toBe(409);
+            expect(storageDeletionMocks.writeReserved).toHaveBeenCalledOnce();
+            expect(storageDeletionMocks.retire).not.toHaveBeenCalled();
+            expect(mockDb.document.create).not.toHaveBeenCalled();
+        });
+
+        it('returns 500 on an internal persistence error without retiring the reservation', async () => {
+            mockDb.certificate.findFirst.mockResolvedValue({ id: 'cert-1', facilityId: 'facility-1' });
+            mockDb.document.create.mockRejectedValue(new Error('DB error'));
+            const res = createMockRes();
+
+            await handler(request(), res);
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body.error).toBe('Failed to upload file');
+            expect(storageDeletionMocks.retire).not.toHaveBeenCalled();
+        });
+
+        describe('pre-upload authorization (before multer buffers any bytes)', () => {
+            const run = async (userOverrides: Record<string, unknown>) => {
+                const res = createMockRes();
+                const next = vi.fn();
+                await guard(request(userOverrides), res, next);
+                return { res, next };
+            };
+
+            it('denies a user without access to the certificate facility with 403', async () => {
+                mockDb.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'facility-other' }]);
+                mockDb.certificate.findFirst.mockResolvedValue({ id: 'cert-1', facilityId: 'facility-1' });
+
+                const { res, next } = await run(technicianWithPermission);
+
+                expect(res.statusCode).toBe(403);
+                expect(next).not.toHaveBeenCalled();
+            });
+
+            it.each(['VIEWER', 'REQUESTER'])('denies %s with 403 even with the permission and facility access', async (role) => {
+                mockDb.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'facility-1' }]);
+                mockDb.certificate.findFirst.mockResolvedValue({ id: 'cert-1', facilityId: 'facility-1' });
+
+                const { res, next } = await run({ role, rank: { permissions: ['CERTIFICATE_UPDATE'] } });
+
+                expect(res.statusCode).toBe(403);
+                expect(next).not.toHaveBeenCalled();
+            });
+
+            it('denies a technician whose rank lacks CERTIFICATE_UPDATE', async () => {
+                mockDb.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'facility-1' }]);
+                mockDb.certificate.findFirst.mockResolvedValue({ id: 'cert-1', facilityId: 'facility-1' });
+
+                const { res, next } = await run({ role: 'TECHNICIAN', rank: { permissions: [] } });
+
+                expect(res.statusCode).toBe(403);
+                expect(next).not.toHaveBeenCalled();
+            });
+
+            it.each(['ADMIN', 'TECHNICIAN'])('blocks %s before any bytes are buffered when the certificate was renewed', async (role) => {
+                mockDb.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'facility-1' }]);
+                mockDb.certificate.findFirst.mockResolvedValue({
+                    id: 'cert-1', facilityId: 'facility-1', status: 'RENEWED', renewedCertificate: null,
+                });
+
+                const { res, next } = await run({ role, rank: rankWith(['CERTIFICATE_UPDATE']) });
+
+                expect(res.statusCode).toBe(409);
+                expect(next).not.toHaveBeenCalled();
+            });
+
+            it('returns 404 for an unknown certificate', async () => {
+                mockDb.certificate.findFirst.mockResolvedValue(null);
+
+                const { res, next } = await run({});
+
+                expect(res.statusCode).toBe(404);
+                expect(next).not.toHaveBeenCalled();
+            });
+
+            it('lets a tenant admin through and scopes the lookup through the tenant client', async () => {
+                mockDb.certificate.findFirst.mockResolvedValue({ id: 'cert-1', facilityId: 'facility-1' });
+
+                const { next } = await run({ role: 'ADMIN' });
+
+                expect(next).toHaveBeenCalledOnce();
+                expect(getTenantPrisma).toHaveBeenCalledWith('company-1');
+            });
+
+            it('answers 500 when authorization itself fails unexpectedly', async () => {
+                mockDb.certificate.findFirst.mockRejectedValue(new Error('db down'));
+
+                const { res, next } = await run({});
+
+                expect(res.statusCode).toBe(500);
+                expect(next).not.toHaveBeenCalled();
+            });
+        });
+    });
+
+    describe('certificate documents: download and delete authorization', () => {
+        const download = getRouteHandler(documentsRouter, 'get', '/:id/download');
+        const remove = getRouteHandler(documentsRouter, 'delete', '/:id');
+        const certificateDocument = (overrides: Record<string, unknown> = {}) => ({
+            id: 'doc-1',
+            fileName: 'class-certificate.pdf',
+            filePath: 'tenant/documents/abc.pdf',
+            fileType: 'application/pdf',
+            malwareScanStatus: 'CLEAN',
+            uploadedById: 'user-1',
+            certificateId: 'cert-1',
+            certificate: { id: 'cert-1', facilityId: 'facility-1' },
+            ...overrides,
+        });
+        const technician = {
+            id: 'user-1',
+            role: UserRole.TECHNICIAN,
+            rank: rankWith(['CERTIFICATE_UPDATE']),
+        };
+
+        it('serves a certificate document to a user assigned to the certificate facility', async () => {
+            mockDb.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'facility-1' }]);
+            mockDb.document.findFirst.mockResolvedValue(certificateDocument());
+            const res = createFileMockRes();
+
+            await download(createMockReq({ user: createMockUser(technician), params: { id: 'doc-1' } }), res);
+
+            expect(res.statusCode).toBe(200);
+            expect(res.attachment).toHaveBeenCalledWith('class-certificate.pdf');
+        });
+
+        it('denies download in an unassigned facility with 403', async () => {
+            mockDb.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'facility-other' }]);
+            mockDb.document.findFirst.mockResolvedValue(certificateDocument());
+            const res = createFileMockRes();
+
+            await download(createMockReq({ user: createMockUser(technician), params: { id: 'doc-1' } }), res);
+
+            expect(res.statusCode).toBe(403);
+            expect(malwareScanMocks.readTrusted).not.toHaveBeenCalled();
+        });
+
+        it('returns 404 for a cross-tenant certificate document', async () => {
+            mockDb.document.findFirst.mockResolvedValue(null);
+            const res = createFileMockRes();
+
+            await download(createMockReq({ user: createMockUser(technician), params: { id: 'doc-x' } }), res);
+
+            expect(res.statusCode).toBe(404);
+        });
+
+        it('fails closed when the certificate link cannot be resolved to a facility', async () => {
+            mockDb.document.findFirst.mockResolvedValue(certificateDocument({ certificate: null }));
+            const res = createFileMockRes();
+
+            await download(createMockReq({ user: createMockUser({ role: UserRole.ADMIN }), params: { id: 'doc-1' } }), res);
+
+            expect(res.statusCode).toBe(403);
+        });
+
+        it('deletes a certificate document for the uploader with CERTIFICATE_UPDATE and facility access', async () => {
+            mockDb.$queryRaw
+                .mockResolvedValueOnce([{
+                    id: 'doc-1', maintenanceRecordId: null, workOrderId: null, certificateId: 'cert-1',
+                }])
+                .mockResolvedValueOnce([{ id: 'cert-1' }]);
+            mockDb.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'facility-1' }]);
+            mockDb.document.findFirst.mockResolvedValue(certificateDocument());
+            const res = createMockRes();
+
+            await remove(createMockReq({ user: createMockUser(technician), params: { id: 'doc-1' } }), res);
+
+            expect(res.statusCode).toBe(200);
+            expect(mockDb.$queryRaw.mock.calls[1][0].values).toEqual(['cert-1', 'company-1']);
+            expect(storageDeletionMocks.queue).toHaveBeenCalledWith(
+                mockDb, 'company-1', 'tenant/documents/abc.pdf', { byteSize: null },
+            );
+            expect(mockDb.document.delete).toHaveBeenCalledWith({ where: { id: 'doc-1' } });
+        });
+
+        it('lets a tenant admin delete a certificate document uploaded by someone else', async () => {
+            mockDb.document.findFirst.mockResolvedValue(certificateDocument({ uploadedById: 'other-user' }));
+            const res = createMockRes();
+
+            await remove(createMockReq({ user: createMockUser({ id: 'admin-1', role: UserRole.ADMIN }), params: { id: 'doc-1' } }), res);
+
+            expect(res.statusCode).toBe(200);
+            expect(mockDb.document.delete).toHaveBeenCalled();
+        });
+
+        it.each([
+            ['RENEWED status', { id: 'cert-1', facilityId: 'facility-1', status: 'RENEWED', renewedCertificate: null }],
+            ['a renewal successor', { id: 'cert-1', facilityId: 'facility-1', status: 'ACTIVE', renewedCertificate: { id: 'cert-2' } }],
+        ])('answers 409 to a non-admin deleting a document of renewed history (%s)', async (_label, certificate) => {
+            mockDb.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'facility-1' }]);
+            mockDb.document.findFirst.mockResolvedValue(certificateDocument({ certificate }));
+            const res = createMockRes();
+
+            await remove(createMockReq({ user: createMockUser(technician), params: { id: 'doc-1' } }), res);
+
+            expect(res.statusCode).toBe(409);
+            expect(mockDb.document.delete).not.toHaveBeenCalled();
+            expect(storageDeletionMocks.queue).not.toHaveBeenCalled();
+        });
+
+        it('lets a tenant admin delete a document of renewed history', async () => {
+            mockDb.document.findFirst.mockResolvedValue(certificateDocument({
+                uploadedById: 'other-user',
+                certificate: { id: 'cert-1', facilityId: 'facility-1', status: 'RENEWED', renewedCertificate: { id: 'cert-2' } },
+            }));
+            const res = createMockRes();
+
+            await remove(createMockReq({ user: createMockUser({ id: 'admin-1', role: UserRole.ADMIN }), params: { id: 'doc-1' } }), res);
+
+            expect(res.statusCode).toBe(200);
+            expect(mockDb.document.delete).toHaveBeenCalledWith({ where: { id: 'doc-1' } });
+        });
+
+        it('refuses deletion by a technician without CERTIFICATE_UPDATE', async () => {
+            mockDb.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'facility-1' }]);
+            mockDb.document.findFirst.mockResolvedValue(certificateDocument());
+            const res = createMockRes();
+
+            await remove(createMockReq({
+                user: createMockUser({ ...technician, rank: rankWith([]) }),
+                params: { id: 'doc-1' },
+            }), res);
+
+            expect(res.statusCode).toBe(403);
+            expect(mockDb.document.delete).not.toHaveBeenCalled();
+            expect(storageDeletionMocks.queue).not.toHaveBeenCalled();
+        });
+
+        it('refuses deletion in an unassigned facility', async () => {
+            mockDb.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'facility-other' }]);
+            mockDb.document.findFirst.mockResolvedValue(certificateDocument());
+            const res = createMockRes();
+
+            await remove(createMockReq({ user: createMockUser(technician), params: { id: 'doc-1' } }), res);
+
+            expect(res.statusCode).toBe(403);
+            expect(mockDb.document.delete).not.toHaveBeenCalled();
+        });
+
+        it('refuses deletion by a non-uploader non-admin before evaluating the parent policy', async () => {
+            mockDb.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'facility-1' }]);
+            mockDb.document.findFirst.mockResolvedValue(certificateDocument({ uploadedById: 'other-user' }));
+            const res = createMockRes();
+
+            await remove(createMockReq({ user: createMockUser(technician), params: { id: 'doc-1' } }), res);
+
+            expect(res.statusCode).toBe(403);
+            expect(mockDb.document.delete).not.toHaveBeenCalled();
+        });
+    });
+
     // ── GET /:id (view/preview) ──────────────────────────────────────
     describe('GET /:id', () => {
         const handler = getRouteHandler(documentsRouter, 'get', '/:id');
@@ -1620,6 +2062,27 @@ describe('Manuals Routes', () => {
             ]));
         });
 
+        it('scopes certificate documents by the certificate facility and keeps them out of the organization-wide set', async () => {
+            mockDb.document.findMany.mockResolvedValue([]);
+            mockDb.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'f1' }]);
+
+            const req = createMockReq({
+                user: createMockUser({ role: UserRole.TECHNICIAN }),
+                params: {},
+                query: {}});
+
+            await handler(req, createMockRes());
+
+            const conditions = mockDb.document.findMany.mock.calls[0][0].where.AND[0].OR;
+            expect(conditions).toEqual(expect.arrayContaining([
+                expect.objectContaining({
+                    certificateId: { not: null },
+                    certificate: { facilityId: { in: ['f1'] } },
+                }),
+                expect.objectContaining({ workOrderId: null, certificateId: null }),
+            ]));
+        });
+
         it('returns 500 on error', async () => {
             mockDb.document.findMany.mockRejectedValue(new Error('DB error'));
 
@@ -1833,6 +2296,74 @@ describe('Manuals Routes', () => {
 
             expect(res.body.success).toBe(true);
             expect(res.body.data.title).toBe('Updated Title');
+        });
+
+        const certificateDocumentRow = {
+            id: 'doc-1',
+            facilityId: null,
+            systemId: null,
+            partId: null,
+            certificateId: 'cert-1',
+            certificate: { id: 'cert-1', facilityId: 'facility-1' },
+        };
+
+        it.each([
+            ['facilityId', 'facility-2'],
+            ['facilityId', 'facility-1'],
+            ['systemId', 'system-1'],
+            ['partId', 'part-1'],
+        ])('refuses to set %s=%s on a certificate document', async (field, value) => {
+            mockDb.document.findFirst.mockResolvedValue(certificateDocumentRow);
+            const res = createMockRes();
+
+            await handler(createMockReq({
+                user: createMockUser(),
+                params: { id: 'doc-1' },
+                body: { [field]: value },
+                query: {}}), res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error.code).toBe('MANUAL_PARENT_LINK_LOCKED');
+            expect(mockDb.document.update).not.toHaveBeenCalled();
+        });
+
+        it('still lets a certificate document be renamed and treats null links as no change', async () => {
+            mockDb.document.findFirst
+                .mockResolvedValueOnce(certificateDocumentRow)
+                .mockResolvedValueOnce({ ...certificateDocumentRow, title: 'Renamed' });
+            mockDb.certificate.findFirst.mockResolvedValue({ facilityId: 'facility-1' });
+            mockDb.document.update.mockResolvedValue({ ...certificateDocumentRow, title: 'Renamed' });
+            const res = createMockRes();
+
+            await handler(createMockReq({
+                user: createMockUser(),
+                params: { id: 'doc-1' },
+                body: { title: 'Renamed', facilityId: null },
+                query: {}}), res);
+
+            expect(res.body.success).toBe(true);
+        });
+
+        it('rejects an update of a certificate document whose certificate is no longer in an active facility', async () => {
+            mockDb.document.findFirst.mockResolvedValue({
+                id: 'doc-1',
+                certificateId: 'cert-gone',
+                certificate: { id: 'cert-gone', facilityId: 'facility-1' },
+            });
+            mockDb.certificate.findFirst.mockResolvedValue(null);
+
+            const req = createMockReq({
+                user: createMockUser(),
+                params: { id: 'doc-1' },
+                body: { title: 'Renamed' },
+                query: {}});
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error.code).toBe('INVALID_CERTIFICATE');
+            expect(mockDb.document.update).not.toHaveBeenCalled();
         });
 
         it('returns 404 when document to update not found', async () => {

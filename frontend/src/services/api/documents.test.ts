@@ -138,6 +138,19 @@ describe('authenticated document downloads', () => {
         expect((workOrderBody as FormData).get('file')).toBe(file);
     });
 
+    it('uploads a certificate document as multipart under the encoded certificate id', async () => {
+        const file = new File(['scan'], 'smc.pdf', { type: 'application/pdf' });
+        mockApi.post.mockResolvedValueOnce({ data: { success: true, data: { id: 'doc-4' } } });
+
+        await expect(documentsAPI.uploadForCertificate('cert/1', file))
+            .resolves.toEqual({ success: true, data: { id: 'doc-4' } });
+
+        const [url, body, config] = mockApi.post.mock.calls[0];
+        expect(url).toBe('/documents/upload/certificate/cert%2F1');
+        expect((body as FormData).get('file')).toBe(file);
+        expect(config).toEqual({ headers: { 'Content-Type': 'multipart/form-data' } });
+    });
+
     it('routes manual list, upload, update and delete operations through the shared client', async () => {
         const body = new FormData();
         mockApi.get.mockResolvedValueOnce({ data: { data: [] } });

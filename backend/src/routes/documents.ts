@@ -12,7 +12,9 @@ import {
     DOCUMENT_FACILITY_INCLUDE,
     FacilityScopeError,
     assertDocumentFacilityAccess,
+    isCertificateImmutable,
     isTenantAdmin,
+    resolveCertificateParent,
     resolveMaintenanceParent,
     resolveWorkOrderParent,
 } from '../services/facilityScopeService';
@@ -226,6 +228,25 @@ function assertWorkOrderDocumentWrite(
     throw new FacilityScopeError(403, 'DOCUMENT_WRITE_FORBIDDEN', 'Document upload is not permitted');
 }
 
+function assertCertificateDocumentWrite(user: AuthenticatedUser): void {
+    if (isTenantAdmin(user.role)) return;
+    if (user.role === UserRole.VIEWER || user.role === UserRole.REQUESTER) {
+        throw new FacilityScopeError(403, 'DOCUMENT_WRITE_FORBIDDEN', 'Document upload is not permitted');
+    }
+    if (hasRankPermission(user, 'CERTIFICATE_UPDATE')) return;
+    throw new FacilityScopeError(403, 'DOCUMENT_WRITE_FORBIDDEN', 'Document upload is not permitted');
+}
+
+function assertCertificateUploadAllowed(
+    user: AuthenticatedUser,
+    parent: Awaited<ReturnType<typeof resolveCertificateParent>>
+): void {
+    assertCertificateDocumentWrite(user);
+    if (parent.immutable) {
+        throw new FacilityScopeError(409, 'CERTIFICATE_IMMUTABLE', 'Renewed certificate history is immutable');
+    }
+}
+
 async function authorizeMaintenanceDocumentUpload(
     req: Request,
     res: Response,
@@ -266,6 +287,27 @@ async function authorizeWorkOrderDocumentUpload(
     } catch (error) {
         if (sendDocumentScopeError(res, error, 'Failed to authorize document upload')) return;
         logger.error('Work-order document pre-upload authorization failed', {
+            error,
+            userId: req.user?.id,
+        });
+        res.status(500).json({ success: false, error: 'Failed to authorize document upload' });
+    }
+}
+
+async function authorizeCertificateDocumentUpload(
+    req: Request,
+    res: Response,
+    next: NextFunction
+): Promise<void> {
+    try {
+        const user = req.user!;
+        const db = getTenantPrisma(user.companyId);
+        const parent = await resolveCertificateParent(db, user, req.params.certificateId);
+        assertCertificateUploadAllowed(user, parent);
+        next();
+    } catch (error) {
+        if (sendDocumentScopeError(res, error, 'Failed to authorize document upload')) return;
+        logger.error('Certificate document pre-upload authorization failed', {
             error,
             userId: req.user?.id,
         });
@@ -437,6 +479,109 @@ router.post(
                 const created = await tx.document.create({
                     data: {
                         workOrderId,
+                        fileName: file.originalname,
+                        filePath: uploadReservation.objectKey,
+                        fileType: file.mimetype,
+                        fileSize: file.size,
+                        category: 'GENERAL',
+                        uploadedById: user.id,
+                        companyId: user.companyId,
+                        ...initialDocumentMalwareScanData(file.buffer, commitParent.facilityId),
+                    }
+                });
+                await retireStorageUploadReservation(
+                    tx,
+                    user.companyId,
+                    uploadReservation,
+                );
+                return created;
+            }, STORAGE_REFERENCE_WRITE_TRANSACTION_OPTIONS);
+            const scanResult = await queueDocumentMalwareScan({
+                db, companyId: user.companyId, documentId: document.id,
+            });
+
+            const responseDocument = 'state' in scanResult
+                ? { ...document, ...scanResult.state }
+                : document;
+            res.status(201).json({ success: true, data: toDocumentUploadResponse(responseDocument) });
+        } catch (error) {
+            if (sendDocumentUploadValidationError(res, error)) return;
+            if (sendDocumentStorageQuotaError(res, error)) return;
+            if (sendDocumentScopeError(res, error, 'Failed to authorize document upload')) return;
+            logger.error('Upload error', { error, userId: req.user?.id, path: req.path, method: req.method });
+            res.status(500).json({ success: false, error: 'Failed to upload file' });
+        }
+    }
+);
+
+// Upload a scan or attachment for a certificate
+router.post(
+    '/upload/certificate/:certificateId',
+    authenticate,
+    requireRole('TECHNICIAN'),
+    hasPermission('CERTIFICATE_UPDATE'),
+    uploadLimiter,
+    authorizeCertificateDocumentUpload,
+    upload.single('file'),
+    documentUploadErrorMiddleware,
+    async (req: Request, res: Response) => {
+        try {
+            const { certificateId } = req.params;
+            const file = req.file;
+            const user = req.user!;
+            const db = getTenantPrisma(user.companyId);
+
+            if (!file) {
+                res.status(400).json({ success: false, error: 'No file uploaded' });
+                return;
+            }
+
+            assertValidDocumentUpload(file);
+
+            const parent = await resolveCertificateParent(db, user, certificateId);
+            assertCertificateUploadAllowed(user, parent);
+            const [uploadReservation] = await reserveStorageUploadsForWrite(
+                db,
+                user.companyId,
+                [{ category: 'documents', filename: file.originalname, byteSize: file.size }],
+            );
+            await writeReservedStorageUpload(
+                uploadReservation,
+                file.buffer,
+                file.mimetype,
+                storageService,
+            );
+
+            const document = await db.$transaction(async (tx) => {
+                await enforceStorageReferenceWriteDeadline(tx);
+                await lockTenantQuotaBoundary(tx, user.companyId);
+                const lockedRows = await tx.$queryRaw(Prisma.sql`
+                    SELECT "id"
+                    FROM "certificates"
+                    WHERE "id" = ${certificateId}
+                      AND "companyId" = ${user.companyId}
+                    FOR UPDATE
+                `) as Array<{ id: string }>;
+                if (lockedRows.length === 0) {
+                    throw new FacilityScopeError(
+                        404,
+                        'CERTIFICATE_NOT_FOUND',
+                        'Certificate not found'
+                    );
+                }
+
+                // Re-authorize under the parent lock, so a facility change that
+                // committed while the object was being written is honoured.
+                const commitParent = await resolveCertificateParent(
+                    tx as unknown as ReturnType<typeof getTenantPrisma>,
+                    user,
+                    certificateId,
+                );
+                assertCertificateUploadAllowed(user, commitParent);
+
+                const created = await tx.document.create({
+                    data: {
+                        certificateId,
                         fileName: file.originalname,
                         filePath: uploadReservation.objectKey,
                         fileType: file.mimetype,
@@ -656,7 +801,7 @@ router.delete('/:id', authenticate, requireRole('TECHNICIAN'), async (req: Reque
         const deletion = await db.$transaction(async (tx) => {
             await lockTenantQuotaBoundary(tx, user.companyId);
             const locked = await tx.$queryRaw(Prisma.sql`
-                SELECT "id", "maintenanceRecordId", "workOrderId"
+                SELECT "id", "maintenanceRecordId", "workOrderId", "certificateId"
                 FROM "documents"
                 WHERE "id" = ${id}
                   AND "companyId" = ${user.companyId}
@@ -665,6 +810,7 @@ router.delete('/:id', authenticate, requireRole('TECHNICIAN'), async (req: Reque
                 id: string;
                 maintenanceRecordId: string | null;
                 workOrderId: string | null;
+                certificateId: string | null;
             }>;
             if (locked.length === 0) {
                 throw new FacilityScopeError(
@@ -691,6 +837,16 @@ router.delete('/:id', authenticate, requireRole('TECHNICIAN'), async (req: Reque
                     SELECT "id"
                     FROM "work_orders"
                     WHERE "id" = ${locked[0].workOrderId}
+                      AND "companyId" = ${user.companyId}
+                    FOR UPDATE
+                `);
+            }
+
+            if (locked[0].certificateId) {
+                await tx.$queryRaw(Prisma.sql`
+                    SELECT "id"
+                    FROM "certificates"
+                    WHERE "id" = ${locked[0].certificateId}
                       AND "companyId" = ${user.companyId}
                     FOR UPDATE
                 `);
@@ -726,6 +882,7 @@ router.delete('/:id', authenticate, requireRole('TECHNICIAN'), async (req: Reque
                 !isTenantAdmin(user.role)
                 && !document.maintenanceRecord
                 && !document.workOrder
+                && !document.certificate
             ) {
                 throw new FacilityScopeError(
                     403,
@@ -747,6 +904,18 @@ router.delete('/:id', authenticate, requireRole('TECHNICIAN'), async (req: Reque
                     assignedToId: document.workOrder.assignedToId,
                     facilityId: document.workOrder.facilityId!,
                 });
+            }
+            if (document.certificate) {
+                assertCertificateDocumentWrite(user);
+                // Renewed certificates are immutable history; only admins may still
+                // remove a mistaken or unlawful upload from them.
+                if (!isTenantAdmin(user.role) && isCertificateImmutable(document.certificate)) {
+                    throw new FacilityScopeError(
+                        409,
+                        'CERTIFICATE_IMMUTABLE',
+                        'Renewed certificate history is immutable',
+                    );
+                }
             }
 
             await tx.documentEmbedding.deleteMany({

@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { FieldErrors, useForm } from 'react-hook-form';
 import { ArrowLeft, FloppyDisk as Save, FileText, UploadSimple as Upload, X } from '@phosphor-icons/react';
-import { certificatesAPI, facilitiesAPI } from '../services/api';
+import { certificatesAPI, documentsAPI, facilitiesAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import { useAuthStore, canWriteWithPermission } from '../store/authStore';
 import { useFacilityStore } from '../store/facilityStore';
@@ -16,6 +16,9 @@ import AccessDenied from '../components/AccessDenied';
 import FormErrorSummary from '../components/FormErrorSummary';
 import { useUnsavedChangesGuard } from '../hooks/useUnsavedChangesGuard';
 import { offlineMutationMessage } from '../db/offlinePolicy';
+import { DOCUMENT_ACCEPT, documentFileProblem } from '../lib/documentFile';
+import { apiErrorMessage } from '../lib/apiError';
+import { safeExternalUrl } from '../lib/safeNavigation';
 
 interface CertificateFormData {
   name: string;
@@ -70,10 +73,12 @@ export default function CertificateCreate() {
       documentUrl: '',
     },
   });
-  const unsavedGuard = useUnsavedChangesGuard(isDirty);
+  // A chosen file is not a form field, but leaving without saving would still lose it.
+  const unsavedGuard = useUnsavedChangesGuard(isDirty || uploadedFile !== null);
 
   const classSociety = watch('classSociety');
   const facilityId = watch('facilityId');
+  const documentUrl = watch('documentUrl');
 
   // Fetch facilities
   const { data: facilitiesData } = useQuery({
@@ -154,17 +159,35 @@ export default function CertificateCreate() {
         nextEndorsement: data.nextEndorsement || undefined,
       };
 
+      let savedId = id;
       if (isEditMode) {
         await certificatesAPI.update(id!, payload);
         toast.success(i18t('certificates.updated'));
       } else {
-        await certificatesAPI.create(payload);
+        const created = await certificatesAPI.create(payload);
+        savedId = created.data.id;
         toast.success(i18t('certificates.created'));
       }
 
+      let uploadFailed = false;
+      if (uploadedFile) {
+        try {
+          await documentsAPI.uploadForCertificate(savedId!, uploadedFile);
+        } catch (uploadError) {
+          uploadFailed = true;
+          const reason = apiErrorMessage(uploadError, '');
+          toast.error(
+            reason ? `${i18t('certificates.documentUploadFailed')} ${reason}` : i18t('certificates.documentUploadFailed'),
+            { duration: 10000 },
+          );
+        }
+      }
+
       queryClient.invalidateQueries({ queryKey: ['certificates'] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.certificates.detail(savedId!) });
       unsavedGuard.markSaved();
-      navigate('/certificates');
+      // The certificate itself is saved; its detail page is where the document can be added again.
+      navigate(uploadFailed ? `/certificates/${savedId}` : '/certificates');
     } catch (error: any) {
       const message = offlineMutationMessage(error, (key, defaultValue) => i18t(key, defaultValue))
         || error.response?.data?.error?.message
@@ -188,16 +211,20 @@ export default function CertificateCreate() {
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      setUploadedFile(file);
-      setValue('documentUrl', `uploads/${file.name}`, { shouldDirty: true });
+    if (!file) return;
+    const problem = documentFileProblem(file);
+    if (problem) {
+      toast.error(i18t(problem === 'tooLarge' ? 'manuals.fileTooLarge' : 'certificates.fileTypeNotAllowed'));
+      e.target.value = '';
+      return;
     }
+    setUploadedFile(file);
   };
 
-  const clearFile = () => {
-    setUploadedFile(null);
-    setValue('documentUrl', '', { shouldDirty: true });
-  };
+  const clearFile = () => setUploadedFile(null);
+
+  // A legacy external link stays untouched unless the user removes it here.
+  const clearDocumentUrl = () => setValue('documentUrl', '', { shouldDirty: true });
 
   // Mirrors the backend floor (TECHNICIAN + CERTIFICATE_CREATE/UPDATE) for direct URLs.
   if (!canWriteWithPermission(user, isEditMode ? 'CERTIFICATE_UPDATE' : 'CERTIFICATE_CREATE')) {
@@ -399,12 +426,27 @@ export default function CertificateCreate() {
                 {i18t('certificates.document')}
               </h2>
 
-              {uploadedFile || watch('documentUrl') ? (
+              {!uploadedFile && safeExternalUrl(documentUrl) && (
                 <div className="flex items-center gap-2 p-3 rounded-lg bg-n-panel-alt">
                   <FileText size={16} className="text-n-accent" />
                   <span className="text-sm text-n-text-sub truncate flex-1">
-                    {uploadedFile?.name || watch('documentUrl')?.split('/').pop()}
+                    {documentUrl.split('/').pop()}
                   </span>
+                  <button
+                    type="button"
+                    onClick={clearDocumentUrl}
+                    aria-label={i18t('common.remove')}
+                    className="p-3 -m-2 rounded hover:bg-n-border/50 text-n-muted"
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+              )}
+
+              {uploadedFile ? (
+                <div className="flex items-center gap-2 p-3 rounded-lg bg-n-panel-alt">
+                  <FileText size={16} className="text-n-accent" />
+                  <span className="text-sm text-n-text-sub truncate flex-1">{uploadedFile.name}</span>
                   <button
                     type="button"
                     onClick={clearFile}
@@ -418,7 +460,7 @@ export default function CertificateCreate() {
                 <div className="relative">
                   <input
                     type="file"
-                    accept=".pdf,.doc,.docx,.jpg,.jpeg,.png"
+                    accept={DOCUMENT_ACCEPT}
                     onChange={handleFileChange}
                     className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
                   />
