@@ -1,4 +1,8 @@
 import { expect, test } from '@playwright/test';
+import { COMMERCIAL_OFFERS } from '../../shared/commercial/catalog.ts';
+
+const trAmount = (amount: number) => `${new Intl.NumberFormat('tr-TR').format(amount)} USD`;
+const enAmount = (amount: number) => `USD ${new Intl.NumberFormat('en-US').format(amount)}`;
 
 const PUBLIC_ROUTES = [
   '/tr/', '/tr/urun/', '/tr/cozumler/', '/tr/fiyatlandirma/', '/tr/kaynaklar/', '/tr/hakkimizda/', '/tr/iletisim/', '/tr/mobil/',
@@ -127,8 +131,9 @@ test('every canonical page identifies both founders while legal pages keep one c
   await expect(page.locator('main')).toContainText('does not make him a seller, contracting party, or data controller');
 });
 
-test('pricing publishes deferred paid offers while solutions remain navigable', async ({ page }) => {
+test('pricing publishes the catalog list prices without checkout while solutions remain navigable', async ({ page }) => {
   for (const route of ['/tr/fiyatlandirma/', '/en/pricing/']) {
+    const isTurkish = route.startsWith('/tr/');
     await page.goto(route);
     await expect(page.locator('main > section')).toHaveCount(4);
     await expect(page.locator('main .hero h1')).toBeVisible();
@@ -138,9 +143,20 @@ test('pricing publishes deferred paid offers while solutions remain navigable', 
     await expect(page.locator('main .pricing-table th.pricing-table__plan').first()).toContainText(/süre sınırı yok|no time limit/);
     await expect(page.locator('main .pricing-table__actions a[href="https://app.neryth.com/register"]')).toContainText(/Ücretsiz başlayın|Start free/);
     await expect(page.locator('main')).not.toContainText(/yönetici onayı bekler|awaits administrator approval|30 günlük değerlendirme|30-day evaluation/i);
-    await expect(page.locator('main')).toContainText(/Daha sonra duyurulacaktır|To be announced/);
-    await expect(page.locator('main')).toContainText(/Ücretli abonelikler henüz aktif değildir|Paid subscriptions are not active yet/);
-    await expect(page.locator('main')).not.toContainText(/\$(?:45|100|180|15)\b|USD\s*(?:45|100|180|15)\b|EUR\s*(?:149|179|249|299)\b/i);
+    await expect(page.locator('main')).not.toContainText(/Daha sonra duyurulacaktır|To be announced|ödeme kapalı|payment unavailable/);
+    for (const offer of COMMERCIAL_OFFERS.filter(({ pricingAvailability }) => pricingAvailability === 'list_price')) {
+      const column = page.locator('main .pricing-table th.pricing-table__plan')
+        .filter({ has: page.locator('strong', { hasText: new RegExp(`^${offer.publicName}$`) }) });
+      await expect(column.locator('.pricing-table__price')).toHaveText(isTurkish ? trAmount(offer.price!.monthly) : enAmount(offer.price!.monthly));
+      await expect(column.locator('.pricing-table__term')).toHaveText(isTurkish
+        ? `aylık · yıllık ${trAmount(offer.price!.annual)} (10 ay bedeli)`
+        : `per month · ${enAmount(offer.price!.annual)} per year (ten months’ price)`);
+    }
+    await expect(page.locator('main')).toContainText(isTurkish ? 'Fiyatlara vergiler dahil değildir.' : 'Prices exclude taxes.');
+    await expect(page.locator('main .pricing-table__actions a[href$="/iletisim/"], main .pricing-table__actions a[href$="/contact/"]')).toHaveCount(4);
+    await expect(page.locator('main')).toContainText(isTurkish ? 'Görüşmeyle başlar' : 'Starts with a conversation');
+    await expect(page.locator('main')).not.toContainText(/EUR\s*(?:149|179|249|299)\b|\b(?:149|179|249|299)\s*EUR\b|€/i);
+    await expect(page.locator('main a[href*="paddle"], main [data-price-id]')).toHaveCount(0);
     await expect(page.locator('main .pricing-comparison')).toHaveCount(0);
     await expect(page.locator('main .outro h2')).toBeVisible();
     await expect(page.locator('.road-grid, .road-card')).toHaveCount(0);

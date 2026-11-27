@@ -6,12 +6,19 @@ const { mockUseSubscription } = vi.hoisted(() => ({ mockUseSubscription: vi.fn()
 vi.mock('../hooks/useSubscription', () => ({ useSubscription: mockUseSubscription }));
 vi.mock('react-i18next', () => ({
     useTranslation: () => ({
-        t: (key: string, options?: Record<string, unknown>) => (options && 'perUser' in options
-            ? `${key}|${options.perUser}|${options.users}|${options.total}${options.cap === undefined ? '' : `|cap${options.cap}`}`
-            : key),
+        t: (key: string, options?: Record<string, unknown>) => {
+            if (options && 'perUser' in options) {
+                return `${key}|${options.perUser}|${options.users}|${options.total}${options.cap === undefined ? '' : `|cap${options.cap}`}`;
+            }
+            if (options && 'price' in options) return `${key}|${options.price}`;
+            if (options && 'monthly' in options) return `${key}|${options.monthly}|${options.annual}`;
+            if (options && 'plan' in options) return `${key}|${options.plan}`;
+            return key;
+        },
     }),
 }));
 vi.mock('../lib/format', () => ({
+    formatCurrency: (value: number, currency: string) => `${currency}:${value}`,
     formatDateTime: (value: string) => `date:${value}`,
     formatFileSize: (value: number) => `bytes:${value}`,
     formatNumber: (value: number) => String(value),
@@ -146,6 +153,40 @@ describe('Subscription page', () => {
 
         expect(screen.getByText('subscription.expiry')).toBeInTheDocument();
         expect(screen.queryByText('subscription.freeContact')).not.toBeInTheDocument();
+    });
+
+    it('lists every higher plan with its catalog list price and a contact-only request link', () => {
+        render(<MemoryRouter><Subscription /></MemoryRouter>);
+
+        expect(screen.getByRole('heading', { name: 'subscription.manage.upgradeTitle' })).toBeInTheDocument();
+        expect(screen.getByText(/subscription\.priceTaxNote/)).toBeInTheDocument();
+        for (const [plan, monthly, annual] of [['starter', 45, 450], ['team', 100, 1000], ['pro', 180, 1800]] as const) {
+            expect(screen.getByRole('heading', { name: `subscription.plan.${plan}` })).toBeInTheDocument();
+            expect(screen.getByText(`subscription.manage.priceMonthly|USD:${monthly}`)).toBeInTheDocument();
+            expect(screen.getByText(`subscription.manage.priceAnnual|USD:${annual}`)).toBeInTheDocument();
+        }
+        expect(screen.getAllByText('subscription.extraUserPrice|USD:15|USD:150')).toHaveLength(3);
+        expect(screen.getByRole('heading', { name: 'subscription.plan.enterprise' })).toBeInTheDocument();
+        expect(screen.getByText('subscription.manage.customQuote')).toBeInTheDocument();
+        const requestLinks = screen.getAllByRole('link', { name: 'subscription.manage.requestUpgrade' });
+        expect(requestLinks).toHaveLength(4);
+        expect(requestLinks[0].getAttribute('href')).toBe('mailto:support.neryth@gmail.com?subject=subscription.requestPlanSubject%7Csubscription.plan.starter');
+        expect(requestLinks.every((link) => (link.getAttribute('href') ?? '').startsWith('mailto:'))).toBe(true);
+        expect(document.body.textContent).not.toMatch(/checkout|paddle|EUR|€/i);
+    });
+
+    it('offers only the next tiers to a Pro tenant and nothing to an Enterprise tenant', () => {
+        mockUseSubscription.mockReturnValue({ summary: { ...summary, planCode: 'pro', status: 'ACTIVE' }, usage, isLoading: false, isError: false, refetch: vi.fn() });
+        const { unmount } = render(<MemoryRouter><Subscription /></MemoryRouter>);
+        expect(screen.getAllByRole('link', { name: 'subscription.manage.requestUpgrade' })).toHaveLength(1);
+        expect(screen.getByText('subscription.manage.customQuote')).toBeInTheDocument();
+        expect(screen.queryByText(/subscription\.manage\.priceMonthly/)).not.toBeInTheDocument();
+        unmount();
+
+        mockUseSubscription.mockReturnValue({ summary: { ...summary, planCode: 'enterprise', status: 'ACTIVE' }, usage, isLoading: false, isError: false, refetch: vi.fn() });
+        render(<MemoryRouter><Subscription /></MemoryRouter>);
+        expect(screen.queryByText('subscription.manage.upgradeTitle')).not.toBeInTheDocument();
+        expect(screen.queryByRole('link', { name: 'subscription.manage.requestUpgrade' })).not.toBeInTheDocument();
     });
 
     it('renders an accessible retry path when either tenant-scoped query fails', () => {

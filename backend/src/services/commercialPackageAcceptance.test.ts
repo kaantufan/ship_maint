@@ -7,11 +7,11 @@ interface Offer {
     id: 'free' | 'evaluation' | 'starter' | 'team' | 'pro' | 'enterprise';
     internalPlanCode: 'free' | 'evaluation' | 'basic' | 'team' | 'pro' | 'enterprise';
     salesAssisted: boolean;
-    price: null;
-    pricingAvailability: 'announced_later';
+    price: { currency: 'USD'; monthly: number; annual: number } | null;
+    pricingAvailability: 'free' | 'list_price' | 'contract_only';
     paidCheckoutEnabled: false;
     checkoutUrl: null;
-    extraUsers: { maximum: number | 'contract'; publicPrice: null };
+    extraUsers: { maximum: number | 'contract'; publicPrice: { currency: 'USD'; monthly: number; annual: number } | null };
     entitlements: {
         operationalUsersPerActiveFacility: number | 'contract';
         activeFacilities: number | 'contract';
@@ -81,7 +81,7 @@ describe('commercial package contract', () => {
         }
     });
 
-    it('keeps every paid offer price-redacted, out of checkout, and Enterprise contract-only', () => {
+    it('publishes list prices for Starter, Team and Pro, keeps every offer out of checkout, and keeps Enterprise contract-only', () => {
         const enterprise = offerById('enterprise');
         const paidOffers = COMMERCIAL_OFFERS.filter(({ id }) => id !== 'evaluation' && id !== 'free');
 
@@ -95,12 +95,22 @@ describe('commercial package contract', () => {
         expect(PLAN_DEFINITIONS.enterprise.maxAiAssistsPerUser).toBe(enterprise.entitlements.aiAssistsPerUserPerMonth);
         expect(PAID_CHECKOUT_ENABLED).toBe(false);
         expect(paidOffers).toHaveLength(4);
-        for (const offer of paidOffers) {
-            expect(offer.price).toBeNull();
-            expect(offer.pricingAvailability).toBe('announced_later');
+        for (const offer of COMMERCIAL_OFFERS) {
             expect(offer.checkoutUrl).toBeNull();
             expect(offer.paidCheckoutEnabled).toBe(false);
-            expect(offer.extraUsers.publicPrice).toBeNull();
+        }
+        expect(['free', 'evaluation'].map((id) => offerById(id as Offer['id']).pricingAvailability)).toEqual(['free', 'free']);
+        expect(enterprise.pricingAvailability).toBe('contract_only');
+        expect(enterprise.price).toBeNull();
+        expect(enterprise.extraUsers.publicPrice).toBeNull();
+        expect(['starter', 'team', 'pro'].map((id) => offerById(id as Offer['id']).price)).toEqual([
+            { currency: 'USD', monthly: 45, annual: 450 },
+            { currency: 'USD', monthly: 100, annual: 1000 },
+            { currency: 'USD', monthly: 180, annual: 1800 },
+        ]);
+        for (const id of ['starter', 'team', 'pro'] as const) {
+            expect(offerById(id).pricingAvailability).toBe('list_price');
+            expect(offerById(id).extraUsers.publicPrice).toEqual({ currency: 'USD', monthly: 15, annual: 150 });
         }
     });
 
@@ -114,7 +124,7 @@ describe('commercial package contract', () => {
         'falls back to Starter company defaults for an unrecognized plan code (%s)',
         (planCode) => {
             expect(getDefaultCompanyLimits(planCode)).toEqual({
-                maxUsers: 2,
+                maxUsers: 4,
                 maxFacilities: 1,
             });
         },

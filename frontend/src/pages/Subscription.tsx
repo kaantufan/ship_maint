@@ -1,9 +1,9 @@
 import { WarningCircle } from '@phosphor-icons/react';
 import { useTranslation } from 'react-i18next';
 import { createSupportMailto } from '../config/contact';
-import { planNameKey } from '../config/subscriptionOffers';
+import { availableUpgradeOffers, planNameKey, planNameKeyForOffer } from '../config/subscriptionOffers';
 import { useSubscription } from '../hooks/useSubscription';
-import { formatDateTime, formatFileSize, formatNumber } from '../lib/format';
+import { formatCurrency, formatDateTime, formatFileSize, formatNumber } from '../lib/format';
 
 type UsageCardProps = {
     label: string;
@@ -57,6 +57,7 @@ export default function Subscription() {
     // The Free plan never expires and has no trial clock, so it gets no expiry wording at all.
     const isFree = summary.planCode === 'free';
     const expiryDate = isFree ? null : summary.trialEndsAt || summary.currentPeriodEnd || summary.readOnlyEndsAt || summary.endedAt;
+    const upgradeOffers = availableUpgradeOffers(summary.planCode);
     const storageUsage = Number(usage.usage.protectedStorageBytes);
     const storageLimit = Number(usage.limits.maxStorageBytes);
     const cards: UsageCardProps[] = [
@@ -122,6 +123,37 @@ export default function Subscription() {
                 </p>
                 <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">{cards.map((card) => <UsageCard key={card.label} {...card} />)}</div>
             </div>
+
+            {upgradeOffers.length > 0 && (
+                <div>
+                    <h2 className="text-lg font-semibold text-n-text">{t('subscription.manage.upgradeTitle')}</h2>
+                    <p className="mt-1 text-sm text-n-muted">{t('subscription.manage.upgradeDescription')} {t('subscription.priceTaxNote')}</p>
+                    <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+                        {upgradeOffers.map((offer) => {
+                            const planName = t(planNameKeyForOffer(offer.id));
+                            const { price } = offer;
+                            const extra = offer.extraUsers.publicPrice;
+                            return (
+                                <article key={offer.id} className="rounded-card border border-n-border bg-n-panel p-4">
+                                    <h3 className="font-semibold text-n-text">{planName}</h3>
+                                    {price ? (
+                                        <>
+                                            <p className="mt-2 text-sm text-n-text">{t('subscription.manage.priceMonthly', { price: formatCurrency(price.monthly, price.currency) })}</p>
+                                            <p className="mt-1 text-sm text-n-text">{t('subscription.manage.priceAnnual', { price: formatCurrency(price.annual, price.currency) })}</p>
+                                            {extra && (
+                                                <p className="mt-1 text-xs text-n-muted">{t('subscription.extraUserPrice', { monthly: formatCurrency(extra.monthly, extra.currency), annual: formatCurrency(extra.annual, extra.currency) })}</p>
+                                            )}
+                                        </>
+                                    ) : (
+                                        <p className="mt-2 text-sm text-n-text">{t('subscription.manage.customQuote')}</p>
+                                    )}
+                                    <a href={createSupportMailto(t('subscription.requestPlanSubject', { plan: planName }))} className="btn-secondary mt-4 inline-flex min-h-11 items-center">{t('subscription.manage.requestUpgrade')}</a>
+                                </article>
+                            );
+                        })}
+                    </div>
+                </div>
+            )}
 
             <div className="card flex flex-col items-start justify-between gap-4 p-5 sm:flex-row sm:items-center sm:p-6">
                 <div>

@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { PAID_CHECKOUT_ENABLED } from '../../shared/commercial/catalog.mjs';
+import { COMMERCIAL_OFFERS, PAID_CHECKOUT_ENABLED } from '../../shared/commercial/catalog.mjs';
 import { FOUNDING_TEAM, LEGAL_OPERATOR, ROUTES, SITE_ORIGIN } from './config.mjs';
 import { LEGAL_ROUTE_DEFINITIONS } from './content/claims.mjs';
 
@@ -15,7 +15,9 @@ const canonicalRoutes = Object.freeze([...ROUTES, ...LEGAL_ROUTE_DEFINITIONS].fl
   ['tr', 'en'].map((locale) => Object.freeze({ id: route.id, locale, pathname: route[locale] }))
 )));
 
-const INTERNAL_PROPOSAL_AMOUNT = /(?:\$|USD\s*)(?:15|45|100|150|180|450|1[.,\s]?000|1[.,\s]?800)\b|EUR\s*(?:149|179|249|299)\b/i;
+// The 23 August per-vessel EUR proposal is never public. The 24 August USD list prices are public on the pricing page only.
+const VESSEL_PROPOSAL_AMOUNT = /EUR\s*(?:149|179|249|299)\b|\b(?:149|179|249|299)\s*EUR\b|€/i;
+const LIST_PRICE_AMOUNT = /(?:\$|USD\s*)(?:15|45|100|150|180|450|1[.,\s]?000|1[.,\s]?800)\b|\b(?:15|45|100|150|180|450|1[.,\s]?000|1[.,\s]?800)\s*USD\b/i;
 
 function outputPath(pathname) {
   return `${pathname.replace(/^\//, '')}index.html`;
@@ -87,15 +89,17 @@ function assertProductAndPricing(pages) {
   requireMatch(product.text, /maintenance/i, 'product description or feature detail missing');
   requireMatch(product.text, /checklist|photo|measurement/i, 'key product feature missing');
   requireMatch(pricing.html, /<table class="pricing-table"/, 'pricing table missing');
-  for (const value of ['Free', 'Starter', 'Team', 'Pro', 'Enterprise', 'To be announced', 'Paid subscriptions are not active yet']) {
+  const listPrices = COMMERCIAL_OFFERS.filter(({ pricingAvailability }) => pricingAvailability === 'list_price')
+    .flatMap(({ price }) => [price.monthly, price.annual].map((amount) => `${price.currency} ${new Intl.NumberFormat('en-US').format(amount)}`));
+  for (const value of ['Free', 'Starter', 'Team', 'Pro', 'Enterprise', ...listPrices, 'Prices exclude taxes', 'Starts with a conversation', 'online checkout is not open yet']) {
     if (!pricing.text.includes(value)) throw new Error(`Paddle domain readiness failed: pricing detail missing: ${value}`);
   }
 }
 
-function assertDeferredPricingDoesNotLeak(pages) {
+function assertProposalAmountsStayOutOfPublicPages(pages) {
   for (const page of pages.values()) {
-    if (INTERNAL_PROPOSAL_AMOUNT.test(page.text)) {
-      throw new Error(`Paddle domain readiness failed: proposed public price published while checkout is disabled in ${page.file}`);
+    if (VESSEL_PROPOSAL_AMOUNT.test(page.text) || (page.id !== 'pricing' && LIST_PRICE_AMOUNT.test(page.text))) {
+      throw new Error(`Paddle domain readiness failed: proposed public price published outside the pricing page in ${page.file}`);
     }
   }
 }
@@ -127,7 +131,7 @@ export async function checkPaddleDomainReadiness(rootDir) {
   for (const page of pages.values()) assertCanonicalAndFooter(page);
   assertOperatorAndFounders(pages);
   assertProductAndPricing(pages);
-  assertDeferredPricingDoesNotLeak(pages);
+  assertProposalAmountsStayOutOfPublicPages(pages);
   assertComplaintsAndCancellation(pages);
   assertCheckoutDisabled(pages);
   return Object.freeze({
