@@ -1634,7 +1634,8 @@
     "SUBSCRIPTION_LIMIT_REACHED": "Paket sınırınıza ulaştınız. Artırmak için Neryth destekle iletişime geçin.",
     "SUBSCRIPTION_STORAGE_LIMIT_REACHED": "Paketinizdeki depolama sınırına ulaştınız. Dosyaları silin veya Neryth destekle iletişime geçin.",
     "SUBSCRIPTION_INACTIVE": "Aboneliğiniz aktif değil. Neryth destekle iletişime geçin.",
-    "FEATURE_NOT_AVAILABLE": "Bu özellik paketinize dahil değil. Neryth destekle iletişime geçin."
+    "FEATURE_NOT_AVAILABLE": "Bu özellik paketinize dahil değil. Neryth destekle iletişime geçin.",
+    "DEMO_CLEAR_NOT_ALLOWED": "Demo verisi yalnızca demo verisinden başka kayıt bulunmayan bir deneme hesabında temizlenebilir. Neryth destekle iletişime geçin."
   },
   "photos": {
     "title": "Fotoğraflar",

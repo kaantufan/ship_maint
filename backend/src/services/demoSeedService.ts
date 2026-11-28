@@ -345,6 +345,13 @@ const DEMO_TEMPLATES: Record<DemoSector, DemoTemplate> = {
     MANUFACTURING: MANUFACTURING_TEMPLATE,
 };
 
+// Demo rows carry no marker column, so a facility counts as demo only while it
+// keeps the exact name and identifier a template seeded (a rename makes it real).
+const demoFacilityKey = (f: { name: string; identifier: string | null }) => `${f.identifier}\n${f.name}`;
+const DEMO_FACILITY_KEYS = new Set(
+    Object.values(DEMO_TEMPLATES).flatMap((template) => template.facilities.map(demoFacilityKey)),
+);
+
 const FACILITY_TYPE_NAME_CANDIDATES: Record<DemoSector, string[]> = {
     MARITIME: ['Vessel', 'Gemi'],
     MANUFACTURING: ['Plant', 'Fabrika', 'Factory'],
@@ -608,6 +615,10 @@ export interface DemoClearActor {
 /**
  * Clears all demo/generated data for a company, keeping the company, admin user, and defaults.
  *
+ * The wipe is company-wide, so unless `allowNonDemoData` is set it refuses
+ * (code DEMO_CLEAR_NOT_ALLOWED) when any facility, soft-deleted ones included,
+ * is not an untouched demo facility.
+ *
  * Activity log rows are never deleted: they are the tenant's audit trail and
  * must survive a demo reset. The clear itself is recorded in the same
  * transaction, so a successful wipe always leaves an attributable entry.
@@ -615,9 +626,23 @@ export interface DemoClearActor {
 export async function clearDemoData(
     companyId: string,
     actor: DemoClearActor,
+    options: { allowNonDemoData?: boolean } = {},
 ): Promise<{ affectedUserIds: string[] }> {
     const db = getTenantPrisma(companyId);
     const affectedUserIds = await db.$transaction(async (tx: any) => {
+        if (!options.allowNonDemoData) {
+            // Facility creation takes this tenant row lock too, so no real
+            // facility can appear between this check and the wipe.
+            await lockTenantQuotaBoundary(tx, companyId);
+            const facilities: Array<{ name: string; identifier: string | null }> = await tx.facility.findMany({
+                where: { companyId, _includeDeleted: true },
+                select: { name: true, identifier: true },
+            });
+            if (facilities.length === 0 || facilities.some((f) => !DEMO_FACILITY_KEYS.has(demoFacilityKey(f)))) {
+                throw Object.assign(new Error('Tenant holds data that is not demo data'), { code: 'DEMO_CLEAR_NOT_ALLOWED' });
+            }
+        }
+
         const affectedUsers = await tx.user.findMany({
             where: {
                 OR: [

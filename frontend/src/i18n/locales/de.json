@@ -1286,7 +1286,8 @@
     "SUBSCRIPTION_LIMIT_REACHED": "Das Limit Ihres Tarifs ist erreicht. Wenden Sie sich an den Neryth-Support, um es zu erhöhen.",
     "SUBSCRIPTION_STORAGE_LIMIT_REACHED": "Das Speicherlimit Ihres Tarifs ist erreicht. Löschen Sie Dateien oder wenden Sie sich an den Neryth-Support.",
     "SUBSCRIPTION_INACTIVE": "Ihr Abonnement ist nicht aktiv. Wenden Sie sich an den Neryth-Support.",
-    "FEATURE_NOT_AVAILABLE": "Diese Funktion ist in Ihrem Tarif nicht enthalten. Wenden Sie sich an den Neryth-Support."
+    "FEATURE_NOT_AVAILABLE": "Diese Funktion ist in Ihrem Tarif nicht enthalten. Wenden Sie sich an den Neryth-Support.",
+    "DEMO_CLEAR_NOT_ALLOWED": "Demodaten können nur in einem Testkonto gelöscht werden, das ausschließlich Demodaten enthält. Wenden Sie sich an den Neryth-Support."
   },
   "chat": {
     "helpAssistant": "Hilfe-Assistent",

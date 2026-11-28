@@ -1286,7 +1286,8 @@
     "SUBSCRIPTION_LIMIT_REACHED": "プランの上限に達しました。引き上げについては Neryth サポートにお問い合わせください。",
     "SUBSCRIPTION_STORAGE_LIMIT_REACHED": "プランのストレージ上限に達しました。ファイルを削除するか、Neryth サポートにお問い合わせください。",
     "SUBSCRIPTION_INACTIVE": "サブスクリプションが有効ではありません。Neryth サポートにお問い合わせください。",
-    "FEATURE_NOT_AVAILABLE": "この機能はご利用のプランに含まれていません。Neryth サポートにお問い合わせください。"
+    "FEATURE_NOT_AVAILABLE": "この機能はご利用のプランに含まれていません。Neryth サポートにお問い合わせください。",
+    "DEMO_CLEAR_NOT_ALLOWED": "デモデータは、デモデータ以外を含まない試用アカウントでのみ削除できます。Neryth サポートにお問い合わせください。"
   },
   "chat": {
     "helpAssistant": "ヘルプアシスタント",

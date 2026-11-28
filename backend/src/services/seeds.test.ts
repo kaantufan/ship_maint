@@ -9,7 +9,7 @@ const { mockPrisma } = vi.hoisted(() => {
         mockPrisma: {
             facilityType: { findMany: vi.fn() },
             maintenanceType: { findMany: vi.fn() },
-            facility: { create: vi.fn(), count: vi.fn(), findFirst: vi.fn(), deleteMany: createDeleteMany() },
+            facility: { create: vi.fn(), count: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(), deleteMany: createDeleteMany() },
             system: { create: vi.fn(), deleteMany: createDeleteMany() },
             part: { create: vi.fn(), deleteMany: createDeleteMany() },
             supplier: { create: vi.fn(), deleteMany: createDeleteMany() },
@@ -603,7 +603,60 @@ describe('clearDemoData', () => {
         mockPrisma.$transaction.mockImplementation((callback: any) => callback(mockPrisma));
         mockPrisma.user.findMany.mockResolvedValue([]);
         mockPrisma.user.updateMany.mockResolvedValue({ count: 1 });
+        mockPrisma.facility.findMany.mockResolvedValue([
+            { name: 'MV Demo Star', identifier: 'IMO-1234567' },
+            { name: 'Main Workshop', identifier: 'WSH-DEMO-001' },
+        ]);
         (getTenantPrisma as any).mockReturnValue(mockPrisma);
+    });
+
+    it('checks every facility, soft-deleted ones included, under the tenant lock before deleting', async () => {
+        await clearDemoData(companyId, actor);
+
+        expect(mockPrisma.facility.findMany).toHaveBeenCalledWith({
+            where: { companyId, _includeDeleted: true },
+            select: { name: true, identifier: true },
+        });
+        expect(mockPrisma.$queryRaw.mock.invocationCallOrder[0])
+            .toBeLessThan(mockPrisma.facility.findMany.mock.invocationCallOrder[0]);
+        expect(mockPrisma.facility.deleteMany).toHaveBeenCalled();
+    });
+
+    it.each([
+        ['a customer facility beside the demo ones', [
+            { name: 'MV Demo Star', identifier: 'IMO-1234567' },
+            { name: 'MV Real Ship', identifier: 'IMO-9876543' },
+        ]],
+        ['a renamed demo facility', [{ name: 'MV Our Ship', identifier: 'IMO-1234567' }]],
+        ['no facilities at all', []],
+    ])('refuses to wipe a tenant with %s and deletes nothing', async (_label, facilities) => {
+        mockPrisma.facility.findMany.mockResolvedValue(facilities);
+
+        await expect(clearDemoData(companyId, actor)).rejects.toMatchObject({ code: 'DEMO_CLEAR_NOT_ALLOWED' });
+
+        expect(mockPrisma.stockMovement.deleteMany).not.toHaveBeenCalled();
+        expect(mockPrisma.facility.deleteMany).not.toHaveBeenCalled();
+        expect(mockPrisma.activityLog.create).not.toHaveBeenCalled();
+    });
+
+    it('accepts the manufacturing template facilities as demo data', async () => {
+        mockPrisma.facility.findMany.mockResolvedValue([
+            { name: 'Demo Plant Alpha', identifier: 'PLANT-DEMO-001' },
+            { name: 'Central Maintenance Workshop', identifier: 'WSH-DEMO-002' },
+        ]);
+
+        await clearDemoData(companyId, actor);
+
+        expect(mockPrisma.facility.deleteMany).toHaveBeenCalledWith({ where: { companyId } });
+    });
+
+    it('skips the demo-only check for the operator override', async () => {
+        mockPrisma.facility.findMany.mockResolvedValue([{ name: 'MV Real Ship', identifier: 'IMO-9876543' }]);
+
+        await clearDemoData(companyId, actor, { allowNonDemoData: true });
+
+        expect(mockPrisma.facility.findMany).not.toHaveBeenCalled();
+        expect(mockPrisma.facility.deleteMany).toHaveBeenCalledWith({ where: { companyId } });
     });
 
     it('deletes stock movements first', async () => {
@@ -723,7 +776,8 @@ describe('clearDemoData', () => {
 
         const result = await clearDemoData(companyId, actor);
 
-        expect(mockPrisma.$queryRaw).toHaveBeenCalledTimes(1);
+        // Tenant row lock for the demo-only check, then the affected-user lock.
+        expect(mockPrisma.$queryRaw).toHaveBeenCalledTimes(2);
         expect(mockPrisma.user.updateMany).toHaveBeenNthCalledWith(1, {
             where: { id: 'user-a', updatedAt: firstUpdatedAt },
             data: { updatedAt: expect.any(Date) },

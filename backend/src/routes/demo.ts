@@ -80,17 +80,20 @@ router.delete('/clear', async (req: Request, res: Response) => {
             return;
         }
 
-        // Guard: only allow wiping ALL company data on trial tenants (or when explicitly
-        // overridden via env for controlled ops use). Prevents accidental catastrophic
-        // data loss on real customer tenants.
+        // Guard: only allow wiping ALL company data on trial tenants that hold
+        // nothing but demo facilities (checked inside clearDemoData), or when
+        // explicitly overridden via env for controlled ops use. Pilot customers
+        // are opened as trial, so the trial status alone is not enough.
+        const allowNonDemoData = process.env.ALLOW_DEMO_CLEAR === 'true';
         const company = await db.company.findFirst({
             where: { id: companyId },
             select: { status: true },
         });
-        if (company?.status !== 'trial' && process.env.ALLOW_DEMO_CLEAR !== 'true') {
-            res.status(403).json({
-                success: false,
-                error: 'Demo clear is only allowed on trial tenants'});
+        if (company?.status !== 'trial' && !allowNonDemoData) {
+            res.status(403).json(buildErrorResponse(
+                'DEMO_CLEAR_NOT_ALLOWED',
+                'Demo clear is only allowed on trial tenants that hold only demo data',
+            ));
             return;
         }
 
@@ -128,7 +131,7 @@ router.delete('/clear', async (req: Request, res: Response) => {
             userNameSnapshot: actor.name,
             ipAddress,
             isGodSession: req.isGodSession === true,
-        });
+        }, { allowNonDemoData });
         for (const userId of affectedUserIds) invalidateUserCache(userId);
         disconnectPersonnelSockets(
             companyId,
@@ -140,6 +143,13 @@ router.delete('/clear', async (req: Request, res: Response) => {
             success: true,
             message: 'All demo data cleared.'});
     } catch (error) {
+        if ((error as { code?: string })?.code === 'DEMO_CLEAR_NOT_ALLOWED') {
+            res.status(403).json(buildErrorResponse(
+                'DEMO_CLEAR_NOT_ALLOWED',
+                'Demo clear is only allowed on trial tenants that hold only demo data',
+            ));
+            return;
+        }
         logger.error('Demo clear error', { error, companyId: req.user?.companyId });
         res.status(500).json({ success: false, error: 'Failed to clear demo data.' });
     }

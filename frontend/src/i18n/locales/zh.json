@@ -1286,7 +1286,8 @@
     "SUBSCRIPTION_LIMIT_REACHED": "已达到当前套餐的上限。如需提高，请联系 Neryth 支持。",
     "SUBSCRIPTION_STORAGE_LIMIT_REACHED": "已达到当前套餐的存储空间上限。请删除文件，或联系 Neryth 支持。",
     "SUBSCRIPTION_INACTIVE": "您的订阅未处于有效状态，请联系 Neryth 支持。",
-    "FEATURE_NOT_AVAILABLE": "您的套餐不包含此功能，请联系 Neryth 支持。"
+    "FEATURE_NOT_AVAILABLE": "您的套餐不包含此功能，请联系 Neryth 支持。",
+    "DEMO_CLEAR_NOT_ALLOWED": "只有在仅包含演示数据的试用账户中才能清除演示数据。请联系 Neryth 支持。"
   },
   "chat": {
     "helpAssistant": "帮助助手",
