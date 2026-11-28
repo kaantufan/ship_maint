@@ -695,6 +695,8 @@
     "nameRequired": "{{facility}} adı gereklidir",
     "namePlaceholder": "Örn: Ocean Voyager",
     "category": "Kategori",
+    "sectorRequired": "Bir sektör seçin",
+    "sectorChangeHint": "Sektörü değiştirmek bu {{facility}} için hangi modüllerin ve terimlerin kullanılacağını değiştirir. Mevcut kayıtlar korunur.",
     "idImo": "ID / IMO No",
     "idPlaceholder": "Örn: 1234567",
     "flagLocation": "Bayrak / Konum",

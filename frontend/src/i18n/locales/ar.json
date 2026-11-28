@@ -644,6 +644,8 @@
     "idPlaceholder": "مثال: 1234567",
     "registeredCount": "{{count}} {{facility}} مسجّلة",
     "category": "الفئة",
+    "sectorRequired": "اختر قطاعًا",
+    "sectorChangeHint": "تغيير القطاع يغيّر الوحدات والمصطلحات التي يستخدمها هذا {{facility}}. تبقى السجلات الحالية محفوظة.",
     "deleteTitle": "حذف {{facility}}",
     "namePlaceholder": "مثال: Ocean Voyager",
     "manage": "إدارة {{facility}}",

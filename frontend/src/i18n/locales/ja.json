@@ -644,6 +644,8 @@
     "idPlaceholder": "例: 1234567",
     "registeredCount": "{{count}}件の{{facility}}が登録済み",
     "category": "カテゴリー",
+    "sectorRequired": "業種を選択してください",
+    "sectorChangeHint": "業種を変更すると、この{{facility}}で使うモジュールと用語が変わります。既存の記録は保持されます。",
     "deleteTitle": "{{facility}}を削除",
     "namePlaceholder": "例: Ocean Voyager",
     "manage": "{{facility}}を管理",

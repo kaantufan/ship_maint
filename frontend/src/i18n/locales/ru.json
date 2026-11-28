@@ -644,6 +644,8 @@
     "idPlaceholder": "Например: 1234567",
     "registeredCount": "Зарегистрировано {{count}} {{facility}}",
     "category": "Категория",
+    "sectorRequired": "Выберите отрасль",
+    "sectorChangeHint": "Смена отрасли меняет модули и термины для этого объекта ({{facility}}). Существующие записи сохраняются.",
     "deleteTitle": "Удалить {{facility}}",
     "namePlaceholder": "Например: Ocean Voyager",
     "manage": "Управление {{facility}}",

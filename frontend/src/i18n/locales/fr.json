@@ -644,6 +644,8 @@
     "idPlaceholder": "Ex. : 1234567",
     "registeredCount": "{{count}} {{facility}} enregistré(s)",
     "category": "Catégorie",
+    "sectorRequired": "Sélectionnez un secteur",
+    "sectorChangeHint": "Changer de secteur modifie les modules et les termes utilisés par ce/cette {{facility}}. Les enregistrements existants sont conservés.",
     "deleteTitle": "Supprimer {{facility}}",
     "namePlaceholder": "Ex. : Ocean Voyager",
     "manage": "Gérer {{facility}}",

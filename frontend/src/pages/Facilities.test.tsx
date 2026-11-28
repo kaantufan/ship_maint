@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
-import Facilities from './Facilities';
+import Facilities, { mostUsedSector } from './Facilities';
+import { useFacilityStore } from '../store/facilityStore';
 import { useAuthStore, type User, type UserRole } from '../store/authStore';
 
 const api = vi.hoisted(() => ({
@@ -10,6 +11,7 @@ const api = vi.hoisted(() => ({
     create: vi.fn(),
     update: vi.fn(),
     delete: vi.fn(),
+    getSectors: vi.fn(),
 }));
 
 vi.mock('../services/api', () => ({ facilitiesAPI: api }));
@@ -76,6 +78,7 @@ describe('Facilities create deep-link and RBAC contract', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         api.getAll.mockResolvedValue({ data: [] });
+        api.getSectors.mockResolvedValue({ data: [{ code: 'DEFAULT' }, { code: 'MARITIME' }, { code: 'ENERGY' }] });
         useAuthStore.setState({ user: null, isAuthenticated: false, token: null, refreshToken: null });
     });
 
@@ -140,5 +143,65 @@ describe('Facilities create deep-link and RBAC contract', () => {
         renderPage(makeUser('ADMIN'));
 
         expect(await screen.findByText('7')).toBeInTheDocument();
+    });
+});
+
+describe('Facilities sector (audit item 1)', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        api.getSectors.mockResolvedValue({ data: [{ code: 'DEFAULT' }, { code: 'MARITIME' }, { code: 'ENERGY' }] });
+        api.create.mockResolvedValue({ data: {} });
+        api.update.mockResolvedValue({ data: {} });
+    });
+
+    it('picks the sector most of the fleet uses and ignores DEFAULT', () => {
+        expect(mostUsedSector([])).toBe('');
+        expect(mostUsedSector([{ sector: 'DEFAULT' }, { sector: 'DEFAULT' }, { sector: 'ENERGY' }])).toBe('ENERGY');
+        expect(mostUsedSector([{ sector: 'MARITIME' }, { sector: 'ENERGY' }, { sector: 'MARITIME' }, { sector: null }])).toBe('MARITIME');
+    });
+
+    it('creates a new facility with the fleet sector instead of dropping it', async () => {
+        api.getAll.mockResolvedValue({ data: [{ id: 'f1', name: 'Ship One', sector: 'MARITIME', _count: { systems: 0 } }] });
+        renderPage(makeUser('ADMIN'));
+
+        fireEvent.click(await screen.findByRole('button', { name: 'New Facility' }));
+        fireEvent.change(screen.getByPlaceholderText('E.g.: Ocean Voyager'), { target: { value: 'Ship Two' } });
+        await screen.findByRole('button', { name: /Maritime/ });
+        fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+
+        await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1));
+        const payload = api.create.mock.calls[0][0];
+        expect(payload).toMatchObject({ name: 'Ship Two', sector: 'MARITIME' });
+        expect(payload).not.toHaveProperty('categoryId');
+    });
+
+    it('requires a sector when the tenant has no facility to copy one from', async () => {
+        api.getAll.mockResolvedValue({ data: [] });
+        renderPage(makeUser('ADMIN'));
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Add First Facility' }));
+        fireEvent.change(screen.getByPlaceholderText('E.g.: Ocean Voyager'), { target: { value: 'First' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+
+        expect(await screen.findByText('Select a sector')).toBeInTheDocument();
+        expect(api.create).not.toHaveBeenCalled();
+        fireEvent.click(await screen.findByRole('button', { name: /Energy/ }));
+        fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+        await waitFor(() => expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ name: 'First', sector: 'ENERGY' })));
+    });
+
+    it('lets an admin correct the sector of an existing facility and refreshes the selected one', async () => {
+        const facility = { id: 'f1', name: 'Ship One', sector: 'DEFAULT', _count: { systems: 0 } };
+        api.getAll.mockResolvedValue({ data: [facility] });
+        useFacilityStore.setState({ currentFacility: { id: 'f1', name: 'Ship One', sector: 'DEFAULT', isActive: true }, currentFacilityId: 'f1' });
+        renderPage(makeUser('ADMIN'));
+
+        fireEvent.click(await screen.findByRole('button', { name: 'common.edit' }));
+        fireEvent.click(await screen.findByRole('button', { name: /Maritime/ }));
+        expect(screen.getByText(/Existing records are kept/)).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: 'Update' }));
+
+        await waitFor(() => expect(api.update).toHaveBeenCalledWith('f1', expect.objectContaining({ sector: 'MARITIME' })));
+        await waitFor(() => expect(useFacilityStore.getState().currentFacility?.sector).toBe('MARITIME'));
     });
 });

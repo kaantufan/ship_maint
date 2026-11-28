@@ -644,6 +644,8 @@
     "idPlaceholder": "例如：1234567",
     "registeredCount": "已登记{{count}}个{{facility}}",
     "category": "类别",
+    "sectorRequired": "请选择行业",
+    "sectorChangeHint": "更改行业会改变此{{facility}}使用的模块和术语。现有记录将保留。",
     "deleteTitle": "删除{{facility}}",
     "namePlaceholder": "例如：Ocean Voyager",
     "manage": "管理{{facility}}",

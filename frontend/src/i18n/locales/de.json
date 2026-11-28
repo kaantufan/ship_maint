@@ -637,6 +637,8 @@
     "facilityType": "Anlagentyp",
     "addFirst": "Erste {{facility}} hinzufügen",
     "category": "Kategorie",
+    "sectorRequired": "Wählen Sie eine Branche",
+    "sectorChangeHint": "Eine andere Branche ändert, welche Module und Begriffe diese(s) {{facility}} verwendet. Vorhandene Daten bleiben erhalten.",
     "deleteMessage": "Möchten Sie diese {{facility}} wirklich löschen? Alle {{systems}} und {{parts}} werden ebenfalls gelöscht.",
     "deleteTitle": "{{facility}} löschen",
     "edit": "{{facility}} bearbeiten",

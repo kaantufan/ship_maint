@@ -534,6 +534,7 @@ router.put('/:id',
                 updateData.sector = sector;
             }
 
+            let previousSector: Sector | undefined;
             const facility = await db.$transaction(async (tx) => {
                 const quota = isActive === true
                     ? await lockAndCheckTenantQuota(tx, req.user!.companyId, 'facility')
@@ -542,6 +543,7 @@ router.put('/:id',
                     where: { id: req.params.id, deletedAt: null },
                 });
                 if (!existing) return null;
+                previousSector = existing.sector;
                 await assertFacilityTypeInTenant(tx, facilityTypeId);
                 if (isActive === true && existing.isActive === false && quota && !quota.allowed) {
                     const limitError = new Error('FACILITY_LIMIT_REACHED') as Error & {
@@ -562,6 +564,17 @@ router.put('/:id',
             if (!facility) {
                 res.status(404).json({ success: false, error: 'Facility not found' });
                 return;
+            }
+
+            // Same company-level, add-only seeding as create; nothing existing is removed.
+            if (updateData.sector && updateData.sector !== previousSector) {
+                try {
+                    await seedFacilityDefaults(req.user!.companyId, updateData.sector);
+                } catch (seedError) {
+                    logger.warn('Facility defaults seeding failed after sector change (non-critical)', {
+                        facilityId: facility.id,
+                        error: seedError});
+                }
             }
 
             res.json({ success: true, data: facility });

@@ -693,6 +693,8 @@
     "nameRequired": "{{facility}} name is required",
     "namePlaceholder": "E.g.: Ocean Voyager",
     "category": "Category",
+    "sectorRequired": "Select a sector",
+    "sectorChangeHint": "Changing the sector changes which modules and terms this {{facility}} uses. Existing records are kept.",
     "idImo": "ID / IMO No",
     "idPlaceholder": "E.g.: 1234567",
     "flagLocation": "Flag / Location",

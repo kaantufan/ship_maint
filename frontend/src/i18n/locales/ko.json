@@ -644,6 +644,8 @@
     "idPlaceholder": "예: 1234567",
     "registeredCount": "{{count}}개 {{facility}} 등록됨",
     "category": "카테고리",
+    "sectorRequired": "업종을 선택하세요",
+    "sectorChangeHint": "업종을 바꾸면 이 {{facility}}에서 사용하는 모듈과 용어가 바뀝니다. 기존 기록은 유지됩니다.",
     "deleteTitle": "{{facility}} 삭제",
     "namePlaceholder": "예: Ocean Voyager",
     "manage": "{{facility}} 관리",
