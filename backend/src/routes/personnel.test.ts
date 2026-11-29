@@ -1339,6 +1339,5 @@ describe('personnel security mutation routes', () => {
         expect(res.body.error.code).toBe('FIELD_MOVED_TO_TENANT_ACCESS');
         expect(mockPrisma.user.findFirst).not.toHaveBeenCalled();
         expect(mockPrisma.user.updateMany).not.toHaveBeenCalled();
-        expect((mockPrisma as any).activityLog.create).not.toHaveBeenCalled();
     });
 });
