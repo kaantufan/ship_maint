@@ -653,6 +653,8 @@ describe('updateWorkOrder', () => {
                 actionUrl: `/work-orders/${existing.id}`,
                 ...(existing.facilityId ? { facilityId: existing.facilityId } : {}),
                 workOrderNumber: existing.workOrderNumber,
+                // The web bell translates the title from this key.
+                i18nKey: 'notifications.events.workOrderAssigned',
             },
             testUser.companyId
         );

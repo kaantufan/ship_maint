@@ -2366,6 +2366,91 @@
         "title": "검사 기한 초과: {{name}}",
         "message": "{{name}}({{facility}}) 검사 기한은 {{date}}이었습니다."
       }
+    },
+    "events": {
+      "maintenanceDue": {
+        "title": "정비 예정: {{part}}",
+        "message": "{{part}} 정비까지 {{days}}일 남았습니다({{facility}} → {{system}})."
+      },
+      "maintenanceOverdue": {
+        "title": "정비 기한 초과: {{part}}",
+        "message": "{{part}} 정비 기한이 {{days}}일 지났습니다({{facility}} → {{system}})."
+      },
+      "runningHoursDue": {
+        "title": "가동 시간 기준 정비 예정: {{part}}",
+        "message": "{{part}} 정비까지 가동 시간 {{hours}}시간 남았습니다({{facility}} → {{system}})."
+      },
+      "runningHoursOverdue": {
+        "title": "가동 시간 초과: {{part}}",
+        "message": "{{part}} 정비가 가동 시간 기준으로 {{hours}}시간 초과되었습니다({{facility}} → {{system}})."
+      },
+      "workOrderAssigned": {
+        "title": "작업 지시서가 배정되었습니다"
+      },
+      "workOrderCompleted": {
+        "title": "작업 지시서가 완료되었습니다"
+      },
+      "workOrderOverdue": {
+        "title": "작업 지시서 기한 초과"
+      },
+      "plannedWorkOrder": {
+        "title": "계획 작업 지시서가 생성되었습니다",
+        "message": "{{number}} – {{part}} 계획 정비"
+      },
+      "plannedWorkOrderDays": {
+        "title": "계획 작업 지시서가 생성되었습니다",
+        "message": "{{number}} – {{part}} 계획 정비({{days}}일 남음)"
+      },
+      "plannedWorkOrderHours": {
+        "title": "계획 작업 지시서가 생성되었습니다",
+        "message": "{{number}} – {{part}} 계획 정비(가동 시간 {{hours}}시간 남음)"
+      },
+      "plannedWorkOrderOverdue": {
+        "title": "계획 작업 지시서가 생성되었습니다",
+        "message": "{{number}} – {{part}} 계획 정비(기한 초과)"
+      },
+      "maintenanceApproved": {
+        "title": "정비 승인됨: {{part}}",
+        "message": "{{reviewer}} 님이 {{part}} 정비 기록을 승인했습니다."
+      },
+      "maintenanceRejected": {
+        "title": "정비 반려됨: {{part}}",
+        "message": "{{reviewer}} 님이 {{part}} 정비 기록을 반려했습니다."
+      },
+      "lowStock": {
+        "title": "재고 부족: {{item}}",
+        "message": "{{item}} 재고가 {{stock}}입니다(최소 {{minimum}})."
+      },
+      "materialRequestSubmitted": {
+        "title": "자재 요청 승인 필요",
+        "message": "{{requester}} 님이 자재를 요청했습니다."
+      },
+      "materialRequestApproved": {
+        "title": "자재 요청 승인됨",
+        "message": "자재 요청이 승인되었습니다."
+      },
+      "materialRequestRejected": {
+        "title": "자재 요청 반려됨"
+      },
+      "purchaseOrderApprovalRequired": {
+        "title": "구매 주문 승인 필요",
+        "message": "구매 주문 {{number}}의 승인 준비가 되었습니다."
+      },
+      "purchaseOrderApproved": {
+        "title": "구매 주문 승인됨",
+        "message": "구매 주문 {{number}}이(가) 승인되었습니다."
+      },
+      "purchaseOrderRejected": {
+        "title": "구매 주문 반려됨"
+      },
+      "purchaseOrderReceived": {
+        "title": "구매 주문 입고 완료",
+        "message": "주문한 자재가 모두 입고되었습니다."
+      },
+      "purchaseOrderPartiallyReceived": {
+        "title": "구매 주문 부분 입고",
+        "message": "부분 입고가 기록되었습니다."
+      }
     }
   },
   "sla": {

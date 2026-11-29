@@ -2031,6 +2031,91 @@
         "title": "Survey overdue: {{name}}",
         "message": "{{name}} ({{facility}}) was due on {{date}}."
       }
+    },
+    "events": {
+      "maintenanceDue": {
+        "title": "Maintenance due: {{part}}",
+        "message": "{{part}} maintenance is due in {{days}} days ({{facility}} → {{system}})."
+      },
+      "maintenanceOverdue": {
+        "title": "Maintenance overdue: {{part}}",
+        "message": "{{part}} maintenance is {{days}} days overdue ({{facility}} → {{system}})."
+      },
+      "runningHoursDue": {
+        "title": "Maintenance due by running hours: {{part}}",
+        "message": "{{part}} maintenance is due in {{hours}} running hours ({{facility}} → {{system}})."
+      },
+      "runningHoursOverdue": {
+        "title": "Running hours overdue: {{part}}",
+        "message": "{{part}} maintenance is {{hours}} running hours overdue ({{facility}} → {{system}})."
+      },
+      "workOrderAssigned": {
+        "title": "Work order assigned to you"
+      },
+      "workOrderCompleted": {
+        "title": "Work order completed"
+      },
+      "workOrderOverdue": {
+        "title": "Work order overdue"
+      },
+      "plannedWorkOrder": {
+        "title": "Planned work order created",
+        "message": "{{number}} – planned maintenance of {{part}}"
+      },
+      "plannedWorkOrderDays": {
+        "title": "Planned work order created",
+        "message": "{{number}} – planned maintenance of {{part}} ({{days}} days left)"
+      },
+      "plannedWorkOrderHours": {
+        "title": "Planned work order created",
+        "message": "{{number}} – planned maintenance of {{part}} ({{hours}} running hours left)"
+      },
+      "plannedWorkOrderOverdue": {
+        "title": "Planned work order created",
+        "message": "{{number}} – planned maintenance of {{part}} (overdue)"
+      },
+      "maintenanceApproved": {
+        "title": "Maintenance approved: {{part}}",
+        "message": "{{reviewer}} approved the {{part}} maintenance record."
+      },
+      "maintenanceRejected": {
+        "title": "Maintenance rejected: {{part}}",
+        "message": "{{reviewer}} rejected the {{part}} maintenance record."
+      },
+      "lowStock": {
+        "title": "Low stock: {{item}}",
+        "message": "{{item}} stock is {{stock}} (minimum {{minimum}})."
+      },
+      "materialRequestSubmitted": {
+        "title": "Material request needs approval",
+        "message": "{{requester}} requested material."
+      },
+      "materialRequestApproved": {
+        "title": "Material request approved",
+        "message": "Your material request was approved."
+      },
+      "materialRequestRejected": {
+        "title": "Material request rejected"
+      },
+      "purchaseOrderApprovalRequired": {
+        "title": "Purchase order needs approval",
+        "message": "Purchase order {{number}} is ready for approval."
+      },
+      "purchaseOrderApproved": {
+        "title": "Purchase order approved",
+        "message": "Purchase order {{number}} was approved."
+      },
+      "purchaseOrderRejected": {
+        "title": "Purchase order rejected"
+      },
+      "purchaseOrderReceived": {
+        "title": "Purchase order received",
+        "message": "All ordered material was received."
+      },
+      "purchaseOrderPartiallyReceived": {
+        "title": "Purchase order partially received",
+        "message": "A partial receipt was recorded."
+      }
     }
   },
   "manuals": {

@@ -1846,6 +1846,91 @@
         "title": "Besichtigung überfällig: {{name}}",
         "message": "{{name}} ({{facility}}) war am {{date}} fällig."
       }
+    },
+    "events": {
+      "maintenanceDue": {
+        "title": "Wartung fällig: {{part}}",
+        "message": "Die Wartung von {{part}} ist in {{days}} Tagen fällig ({{facility}} → {{system}})."
+      },
+      "maintenanceOverdue": {
+        "title": "Wartung überfällig: {{part}}",
+        "message": "Die Wartung von {{part}} ist seit {{days}} Tagen überfällig ({{facility}} → {{system}})."
+      },
+      "runningHoursDue": {
+        "title": "Wartung nach Betriebsstunden fällig: {{part}}",
+        "message": "Die Wartung von {{part}} ist in {{hours}} Betriebsstunden fällig ({{facility}} → {{system}})."
+      },
+      "runningHoursOverdue": {
+        "title": "Betriebsstunden überschritten: {{part}}",
+        "message": "Die Wartung von {{part}} ist um {{hours}} Betriebsstunden überfällig ({{facility}} → {{system}})."
+      },
+      "workOrderAssigned": {
+        "title": "Ihnen wurde ein Arbeitsauftrag zugewiesen"
+      },
+      "workOrderCompleted": {
+        "title": "Arbeitsauftrag abgeschlossen"
+      },
+      "workOrderOverdue": {
+        "title": "Arbeitsauftrag überfällig"
+      },
+      "plannedWorkOrder": {
+        "title": "Geplanter Arbeitsauftrag angelegt",
+        "message": "{{number}} – geplante Wartung von {{part}}"
+      },
+      "plannedWorkOrderDays": {
+        "title": "Geplanter Arbeitsauftrag angelegt",
+        "message": "{{number}} – geplante Wartung von {{part}} (noch {{days}} Tage)"
+      },
+      "plannedWorkOrderHours": {
+        "title": "Geplanter Arbeitsauftrag angelegt",
+        "message": "{{number}} – geplante Wartung von {{part}} (noch {{hours}} Betriebsstunden)"
+      },
+      "plannedWorkOrderOverdue": {
+        "title": "Geplanter Arbeitsauftrag angelegt",
+        "message": "{{number}} – geplante Wartung von {{part}} (überfällig)"
+      },
+      "maintenanceApproved": {
+        "title": "Wartung genehmigt: {{part}}",
+        "message": "{{reviewer}} hat den Wartungsbericht für {{part}} genehmigt."
+      },
+      "maintenanceRejected": {
+        "title": "Wartung abgelehnt: {{part}}",
+        "message": "{{reviewer}} hat den Wartungsbericht für {{part}} abgelehnt."
+      },
+      "lowStock": {
+        "title": "Niedriger Bestand: {{item}}",
+        "message": "Bestand von {{item}}: {{stock}} (Mindestbestand {{minimum}})."
+      },
+      "materialRequestSubmitted": {
+        "title": "Materialanfrage wartet auf Genehmigung",
+        "message": "{{requester}} hat Material angefordert."
+      },
+      "materialRequestApproved": {
+        "title": "Materialanfrage genehmigt",
+        "message": "Ihre Materialanfrage wurde genehmigt."
+      },
+      "materialRequestRejected": {
+        "title": "Materialanfrage abgelehnt"
+      },
+      "purchaseOrderApprovalRequired": {
+        "title": "Bestellung wartet auf Genehmigung",
+        "message": "Bestellung {{number}} ist bereit zur Genehmigung."
+      },
+      "purchaseOrderApproved": {
+        "title": "Bestellung genehmigt",
+        "message": "Bestellung {{number}} wurde genehmigt."
+      },
+      "purchaseOrderRejected": {
+        "title": "Bestellung abgelehnt"
+      },
+      "purchaseOrderReceived": {
+        "title": "Bestellung eingegangen",
+        "message": "Das gesamte bestellte Material ist eingegangen."
+      },
+      "purchaseOrderPartiallyReceived": {
+        "title": "Bestellung teilweise eingegangen",
+        "message": "Ein Teileingang wurde erfasst."
+      }
     }
   },
   "onboarding": {

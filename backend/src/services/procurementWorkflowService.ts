@@ -581,7 +581,7 @@ export async function submitMaterialRequestDurable(db: TenantPrismaClient, actor
     const updated = await tx.materialRequest.updateMany({ where: { id, companyId: actor.companyId, status: MaterialRequestStatus.DRAFT, version }, data: { status: MaterialRequestStatus.PENDING_APPROVAL, submittedAt: new Date(), version: { increment: 1 } } });
     if (updated.count !== 1) throw new ConflictError('Request was modified; refresh and retry', 'PROCUREMENT_VERSION_CONFLICT');
     await writeProcurementAudit(tx, actor, { companyId: actor.companyId, facilityId: request.facilityId, materialRequestId: id, action: ProcurementAuditAction.SUBMIT, fromState: MaterialRequestStatus.DRAFT, toState: MaterialRequestStatus.PENDING_APPROVAL, metadata: { commandId } });
-    await writeProcurementOutbox(tx, actor, actor.companyId, request.facilityId, commandId, liveApprovers.eligibleIds.map((userId) => ({ userId, actionUrl: `/material-requests/${id}`, title: 'Material request needs approval', message: `${request.requestedBy.name} requested material`, eventType: 'MATERIAL_REQUEST_SUBMITTED' })));
+    await writeProcurementOutbox(tx, actor, actor.companyId, request.facilityId, commandId, liveApprovers.eligibleIds.map((userId) => ({ userId, actionUrl: `/material-requests/${id}`, title: 'Material request needs approval', message: `${request.requestedBy.name} requested material`, eventType: 'MATERIAL_REQUEST_SUBMITTED', payload: { i18nKey: 'notifications.events.materialRequestSubmitted', i18nParams: { requester: request.requestedBy.name } } })));
     return tx.materialRequest.findFirst({ where: { id, companyId: actor.companyId }, include: { items: true } });
   });
 }
@@ -595,7 +595,7 @@ export async function approveMaterialRequestDurable(db: TenantPrismaClient, acto
     const updated = await tx.materialRequest.updateMany({ where: { id, companyId: actor.companyId, status: MaterialRequestStatus.PENDING_APPROVAL, version }, data: { status: MaterialRequestStatus.APPROVED, approvedById: actor.id, approvedAt: new Date(), rejectionReason: null, version: { increment: 1 } } });
     if (updated.count !== 1) throw new ConflictError('Request was modified; refresh and retry', 'PROCUREMENT_VERSION_CONFLICT');
     await writeProcurementAudit(tx, actor, { companyId: actor.companyId, facilityId: request.facilityId, materialRequestId: id, action: ProcurementAuditAction.APPROVE, fromState: MaterialRequestStatus.PENDING_APPROVAL, toState: MaterialRequestStatus.APPROVED, metadata: { commandId } });
-    await writeProcurementOutbox(tx, actor, actor.companyId, request.facilityId, commandId, [{ userId: request.requestedById, actionUrl: `/material-requests/${id}`, title: 'Material request approved', message: 'Your material request was approved', eventType: 'MATERIAL_REQUEST_APPROVED' }]);
+    await writeProcurementOutbox(tx, actor, actor.companyId, request.facilityId, commandId, [{ userId: request.requestedById, actionUrl: `/material-requests/${id}`, title: 'Material request approved', message: 'Your material request was approved', eventType: 'MATERIAL_REQUEST_APPROVED', payload: { i18nKey: 'notifications.events.materialRequestApproved' } }]);
     return tx.materialRequest.findFirst({ where: { id, companyId: actor.companyId }, include: { items: true } });
   }, {
     authorizeInTransaction: (tx) => authorizeMaterialRequestApprovalInTransaction(tx as TenantPrismaClient, actor, id),
@@ -612,7 +612,7 @@ export async function rejectMaterialRequestDurable(db: TenantPrismaClient, actor
     const updated = await tx.materialRequest.updateMany({ where: { id, companyId: actor.companyId, status: MaterialRequestStatus.PENDING_APPROVAL, version }, data: { status: MaterialRequestStatus.REJECTED, approvedById: actor.id, approvedAt: new Date(), rejectionReason, version: { increment: 1 } } });
     if (updated.count !== 1) throw new ConflictError('Request was modified; refresh and retry', 'PROCUREMENT_VERSION_CONFLICT');
     await writeProcurementAudit(tx, actor, { companyId: actor.companyId, facilityId: request.facilityId, materialRequestId: id, action: ProcurementAuditAction.REJECT, fromState: MaterialRequestStatus.PENDING_APPROVAL, toState: MaterialRequestStatus.REJECTED, reason: rejectionReason, metadata: { commandId } });
-    await writeProcurementOutbox(tx, actor, actor.companyId, request.facilityId, commandId, [{ userId: request.requestedById, actionUrl: `/material-requests/${id}`, title: 'Material request rejected', message: rejectionReason, eventType: 'MATERIAL_REQUEST_REJECTED', payload: { reason: rejectionReason } }]);
+    await writeProcurementOutbox(tx, actor, actor.companyId, request.facilityId, commandId, [{ userId: request.requestedById, actionUrl: `/material-requests/${id}`, title: 'Material request rejected', message: rejectionReason, eventType: 'MATERIAL_REQUEST_REJECTED', payload: { reason: rejectionReason, i18nKey: 'notifications.events.materialRequestRejected' } }]);
     return tx.materialRequest.findFirst({ where: { id, companyId: actor.companyId }, include: { items: true } });
   }, {
     authorizeInTransaction: (tx) => authorizeMaterialRequestApprovalInTransaction(tx as TenantPrismaClient, actor, id),
@@ -823,7 +823,7 @@ export async function convertMaterialRequestDurable(db: TenantPrismaClient, acto
     if (updated.count !== 1) throw new ConflictError('Request was modified; refresh and retry', 'PROCUREMENT_VERSION_CONFLICT');
     await writeProcurementAudit(tx, actor, { companyId: actor.companyId, facilityId: current.facilityId, materialRequestId: id, action: ProcurementAuditAction.CONVERT, fromState: MaterialRequestStatus.APPROVED, toState: MaterialRequestStatus.CONVERTED, metadata: { commandId, purchaseOrderId: po.id } });
     await writeProcurementAudit(tx, actor, { companyId: actor.companyId, facilityId: current.facilityId, purchaseOrderId: po.id, action: ProcurementAuditAction.CREATE, toState: PurchaseOrderStatus.PENDING_APPROVAL, metadata: { commandId, materialRequestId: id } });
-    await writeProcurementOutbox(tx, actor, actor.companyId, current.facilityId, commandId, commercialApprovers.eligibleIds.map((userId) => ({ userId, actionUrl: `/purchase-orders/${po.id}`, title: 'Purchase order needs approval', message: `Purchase order ${po.poNumber} is ready for approval`, eventType: 'PURCHASE_ORDER_APPROVAL_REQUIRED' })));
+    await writeProcurementOutbox(tx, actor, actor.companyId, current.facilityId, commandId, commercialApprovers.eligibleIds.map((userId) => ({ userId, actionUrl: `/purchase-orders/${po.id}`, title: 'Purchase order needs approval', message: `Purchase order ${po.poNumber} is ready for approval`, eventType: 'PURCHASE_ORDER_APPROVAL_REQUIRED', payload: { i18nKey: 'notifications.events.purchaseOrderApprovalRequired', i18nParams: { number: po.poNumber } } })));
     await writeProcurementOutbox(tx, actor, actor.companyId, current.facilityId, commandId, [{
       userId: current.requestedById,
       actionUrl: `/purchase-orders/${po.id}`,
@@ -952,7 +952,7 @@ export async function submitPurchaseOrderDurable(db: TenantPrismaClient, actor: 
     const updated = await tx.purchaseOrder.updateMany({ where: { id, companyId: actor.companyId, status: PurchaseOrderStatus.DRAFT, version }, data: { status: PurchaseOrderStatus.PENDING_APPROVAL, submittedById: actor.id, submittedByNameSnapshot: actor.name, version: { increment: 1 } } });
     if (updated.count !== 1) throw new ConflictError('Purchase order was modified; refresh and retry', 'PROCUREMENT_VERSION_CONFLICT');
     await writeProcurementAudit(tx, actor, { companyId: actor.companyId, facilityId: order.facilityId, purchaseOrderId: id, action: ProcurementAuditAction.SUBMIT, fromState: PurchaseOrderStatus.DRAFT, toState: PurchaseOrderStatus.PENDING_APPROVAL, metadata: { commandId } });
-    await writeProcurementOutbox(tx, actor, actor.companyId, order.facilityId, commandId, liveApprovers.eligibleIds.map((userId) => ({ userId, actionUrl: `/purchase-orders/${id}`, title: 'Purchase order needs approval', message: `${order.poNumber} needs approval`, eventType: 'PURCHASE_ORDER_APPROVAL_REQUIRED' })));
+    await writeProcurementOutbox(tx, actor, actor.companyId, order.facilityId, commandId, liveApprovers.eligibleIds.map((userId) => ({ userId, actionUrl: `/purchase-orders/${id}`, title: 'Purchase order needs approval', message: `${order.poNumber} needs approval`, eventType: 'PURCHASE_ORDER_APPROVAL_REQUIRED', payload: { i18nKey: 'notifications.events.purchaseOrderApprovalRequired', i18nParams: { number: order.poNumber } } })));
     return tx.purchaseOrder.findFirst({ where: { id, companyId: actor.companyId }, include: { items: true } });
   });
 }
@@ -966,7 +966,7 @@ export async function approvePurchaseOrderDurable(db: TenantPrismaClient, actor:
     const updated = await tx.purchaseOrder.updateMany({ where: { id, companyId: actor.companyId, status: PurchaseOrderStatus.PENDING_APPROVAL, version }, data: { status: PurchaseOrderStatus.APPROVED, approvedById: actor.id, approvedByNameSnapshot: actor.name, approvedBy: actor.id, approvedAt: new Date(), version: { increment: 1 } } });
     if (updated.count !== 1) throw new ConflictError('Purchase order was modified; refresh and retry', 'PROCUREMENT_VERSION_CONFLICT');
     await writeProcurementAudit(tx, actor, { companyId: actor.companyId, facilityId: order.facilityId, purchaseOrderId: id, action: ProcurementAuditAction.APPROVE, fromState: PurchaseOrderStatus.PENDING_APPROVAL, toState: PurchaseOrderStatus.APPROVED, metadata: { commandId } });
-    const recipients = order.materialRequest?.requestedById ? [{ userId: order.materialRequest.requestedById, actionUrl: `/purchase-orders/${id}`, title: 'Purchase order approved', message: `${order.poNumber} was approved`, eventType: 'PURCHASE_ORDER_APPROVED' }] : [];
+    const recipients = order.materialRequest?.requestedById ? [{ userId: order.materialRequest.requestedById, actionUrl: `/purchase-orders/${id}`, title: 'Purchase order approved', message: `${order.poNumber} was approved`, eventType: 'PURCHASE_ORDER_APPROVED', payload: { i18nKey: 'notifications.events.purchaseOrderApproved', i18nParams: { number: order.poNumber } } }] : [];
     await writeProcurementOutbox(tx, actor, actor.companyId, order.facilityId, commandId, recipients);
     return tx.purchaseOrder.findFirst({ where: { id, companyId: actor.companyId }, include: { items: true } });
   }, {
@@ -984,7 +984,7 @@ export async function rejectPurchaseOrderDurable(db: TenantPrismaClient, actor: 
     const updated = await tx.purchaseOrder.updateMany({ where: { id, companyId: actor.companyId, status: PurchaseOrderStatus.PENDING_APPROVAL, version }, data: { status: PurchaseOrderStatus.REJECTED, rejectionReason, version: { increment: 1 } } });
     if (updated.count !== 1) throw new ConflictError('Purchase order was modified; refresh and retry', 'PROCUREMENT_VERSION_CONFLICT');
     await writeProcurementAudit(tx, actor, { companyId: actor.companyId, facilityId: order.facilityId, purchaseOrderId: id, action: ProcurementAuditAction.REJECT, fromState: PurchaseOrderStatus.PENDING_APPROVAL, toState: PurchaseOrderStatus.REJECTED, reason: rejectionReason, metadata: { commandId } });
-    const recipients = order.createdById ? [{ userId: order.createdById, actionUrl: `/purchase-orders/${id}`, title: 'Purchase order rejected', message: rejectionReason, eventType: 'PURCHASE_ORDER_REJECTED' }] : [];
+    const recipients = order.createdById ? [{ userId: order.createdById, actionUrl: `/purchase-orders/${id}`, title: 'Purchase order rejected', message: rejectionReason, eventType: 'PURCHASE_ORDER_REJECTED', payload: { i18nKey: 'notifications.events.purchaseOrderRejected' } }] : [];
     await writeProcurementOutbox(tx, actor, actor.companyId, order.facilityId, commandId, recipients);
     return tx.purchaseOrder.findFirst({ where: { id, companyId: actor.companyId }, include: { items: true } });
   }, {

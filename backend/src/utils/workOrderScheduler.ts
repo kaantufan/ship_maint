@@ -312,6 +312,13 @@ async function generateForPart(part: SchedulerPart, now: Date, companyAdminIds: 
         const remaining = hoursLead
             ? ((due.hoursRemaining ?? 0) <= 0 ? 'OVERDUE' : `${Math.round(due.hoursRemaining ?? 0)} hours remaining`)
             : ((due.daysUntilDue ?? 0) < 0 ? 'OVERDUE' : `${due.daysUntilDue} days remaining`);
+        // Same choice as `remaining`, as a translation key for the web bell.
+        const plannedParams = { number: workOrder.workOrderNumber, part: part.name };
+        const plannedRemainingText = remaining === 'OVERDUE'
+            ? { i18nKey: 'notifications.events.plannedWorkOrderOverdue', i18nParams: plannedParams }
+            : hoursLead
+                ? { i18nKey: 'notifications.events.plannedWorkOrderHours', i18nParams: { ...plannedParams, hours: Math.round(due.hoursRemaining ?? 0) } }
+                : { i18nKey: 'notifications.events.plannedWorkOrderDays', i18nParams: { ...plannedParams, days: due.daysUntilDue ?? 0 } };
 
         // Notify assigned user
         if (assignedUserId) {
@@ -326,7 +333,9 @@ async function generateForPart(part: SchedulerPart, now: Date, companyAdminIds: 
                     facilityName: facility.name,
                     partName: part.name,
                     daysUntilDue: due.daysUntilDue,
-                    hoursRemaining: due.hoursRemaining
+                    hoursRemaining: due.hoursRemaining,
+                    i18nKey: 'notifications.events.plannedWorkOrder',
+                    i18nParams: { number: workOrder.workOrderNumber, part: part.name },
                 },
                 companyId
             );
@@ -340,7 +349,7 @@ async function generateForPart(part: SchedulerPart, now: Date, companyAdminIds: 
                 'WORK_ORDER_ASSIGNED',
                 'Automatic Work Order Created',
                 `${workOrder.workOrderNumber} - ${part.name} planned maintenance (${remaining})`,
-                { workOrderId: workOrder.id, workOrderNumber: workOrder.workOrderNumber },
+                { workOrderId: workOrder.id, workOrderNumber: workOrder.workOrderNumber, ...plannedRemainingText },
                 companyId
             );
         }
@@ -489,7 +498,7 @@ export async function generatePlannedWorkOrders() {
                 type: 'WORK_ORDER_OVERDUE' as const,
                 title: 'Work Order Overdue',
                 message: `${wo.workOrderNumber} - ${wo.title}`,
-                metadata: { workOrderId: wo.id, workOrderNumber: wo.workOrderNumber },
+                metadata: { workOrderId: wo.id, workOrderNumber: wo.workOrderNumber, i18nKey: 'notifications.events.workOrderOverdue' },
                 companyId: wo.companyId
             }));
 

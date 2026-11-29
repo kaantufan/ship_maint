@@ -588,7 +588,7 @@ export async function createWorkOrder(
             'WORK_ORDER_ASSIGNED',
             'Work Order Assigned to You',
             `${workOrder.workOrderNumber} - ${input.title}`,
-            { ...workOrderNotificationAction(workOrder), workOrderNumber: workOrder.workOrderNumber },
+            { ...workOrderNotificationAction(workOrder), workOrderNumber: workOrder.workOrderNumber, i18nKey: WORK_ORDER_ASSIGNED_KEY },
             user.companyId
         );
     }
@@ -818,7 +818,7 @@ export async function updateWorkOrder(
             'WORK_ORDER_ASSIGNED',
             'Work Order Assigned to You',
             assignmentNotification.message,
-            { ...workOrderNotificationAction(existing), workOrderNumber: existing.workOrderNumber },
+            { ...workOrderNotificationAction(existing), workOrderNumber: existing.workOrderNumber, i18nKey: WORK_ORDER_ASSIGNED_KEY },
             user.companyId
         );
     }
@@ -1100,7 +1100,7 @@ export async function completeWorkOrder(
             'WORK_ORDER_COMPLETED',
             'Work Order Completed',
             `${existing.workOrderNumber} - ${existing.title}`,
-            { ...workOrderNotificationAction(existing) },
+            { ...workOrderNotificationAction(existing), i18nKey: 'notifications.events.workOrderCompleted' },
             user.companyId
         );
     }
@@ -1304,7 +1304,7 @@ export async function assignWorkOrder(
             'WORK_ORDER_ASSIGNED',
             'Work Order Assigned to You',
             `${existing.workOrderNumber} - ${existing.title}`,
-            { ...workOrderNotificationAction(existing), workOrderNumber: existing.workOrderNumber },
+            { ...workOrderNotificationAction(existing), workOrderNumber: existing.workOrderNumber, i18nKey: WORK_ORDER_ASSIGNED_KEY },
             user.companyId
         );
     }
@@ -1567,6 +1567,9 @@ export async function getTechnicianSuggestions(
 // ─── Helpers ───────────────────────────────────────────────────────────
 
 /** Deep link the notification bell opens; facilityId lets the authorizer detect scope changes. */
+/** The web bell shows this title in the reader's language; the stored message holds only the number and title. */
+const WORK_ORDER_ASSIGNED_KEY = 'notifications.events.workOrderAssigned';
+
 function workOrderNotificationAction(workOrder: { id: string; facilityId: string | null }) {
     return {
         workOrderId: workOrder.id,

@@ -2366,6 +2366,91 @@
         "title": "サーベイの期日を過ぎています: {{name}}",
         "message": "{{name}}（{{facility}}）の期日は{{date}}でした。"
       }
+    },
+    "events": {
+      "maintenanceDue": {
+        "title": "メンテナンス期限が近づいています: {{part}}",
+        "message": "{{part}}のメンテナンス期限まであと{{days}}日です（{{facility}} → {{system}}）。"
+      },
+      "maintenanceOverdue": {
+        "title": "メンテナンス期限を過ぎています: {{part}}",
+        "message": "{{part}}のメンテナンスが{{days}}日超過しています（{{facility}} → {{system}}）。"
+      },
+      "runningHoursDue": {
+        "title": "稼働時間によるメンテナンス期限が近づいています: {{part}}",
+        "message": "{{part}}のメンテナンスまで、稼働時間であと{{hours}}時間です（{{facility}} → {{system}}）。"
+      },
+      "runningHoursOverdue": {
+        "title": "稼働時間を超過しています: {{part}}",
+        "message": "{{part}}のメンテナンスが稼働時間で{{hours}}時間超過しています（{{facility}} → {{system}}）。"
+      },
+      "workOrderAssigned": {
+        "title": "作業指示書が割り当てられました"
+      },
+      "workOrderCompleted": {
+        "title": "作業指示書が完了しました"
+      },
+      "workOrderOverdue": {
+        "title": "作業指示書の期限を過ぎています"
+      },
+      "plannedWorkOrder": {
+        "title": "計画保全の作業指示書が作成されました",
+        "message": "{{number}} – {{part}}の計画メンテナンス"
+      },
+      "plannedWorkOrderDays": {
+        "title": "計画保全の作業指示書が作成されました",
+        "message": "{{number}} – {{part}}の計画メンテナンス（残り{{days}}日）"
+      },
+      "plannedWorkOrderHours": {
+        "title": "計画保全の作業指示書が作成されました",
+        "message": "{{number}} – {{part}}の計画メンテナンス（残り稼働時間{{hours}}時間）"
+      },
+      "plannedWorkOrderOverdue": {
+        "title": "計画保全の作業指示書が作成されました",
+        "message": "{{number}} – {{part}}の計画メンテナンス（期限超過）"
+      },
+      "maintenanceApproved": {
+        "title": "メンテナンスが承認されました: {{part}}",
+        "message": "{{reviewer}}が{{part}}のメンテナンス記録を承認しました。"
+      },
+      "maintenanceRejected": {
+        "title": "メンテナンスが却下されました: {{part}}",
+        "message": "{{reviewer}}が{{part}}のメンテナンス記録を却下しました。"
+      },
+      "lowStock": {
+        "title": "在庫が少なくなっています: {{item}}",
+        "message": "{{item}}の在庫は{{stock}}です（最小{{minimum}}）。"
+      },
+      "materialRequestSubmitted": {
+        "title": "資材リクエストの承認が必要です",
+        "message": "{{requester}}が資材をリクエストしました。"
+      },
+      "materialRequestApproved": {
+        "title": "資材リクエストが承認されました",
+        "message": "あなたの資材リクエストが承認されました。"
+      },
+      "materialRequestRejected": {
+        "title": "資材リクエストが却下されました"
+      },
+      "purchaseOrderApprovalRequired": {
+        "title": "発注書の承認が必要です",
+        "message": "発注書{{number}}の承認準備ができました。"
+      },
+      "purchaseOrderApproved": {
+        "title": "発注書が承認されました",
+        "message": "発注書{{number}}が承認されました。"
+      },
+      "purchaseOrderRejected": {
+        "title": "発注書が却下されました"
+      },
+      "purchaseOrderReceived": {
+        "title": "発注書の受領が完了しました",
+        "message": "発注したすべての資材を受領しました。"
+      },
+      "purchaseOrderPartiallyReceived": {
+        "title": "発注書が一部受領されました",
+        "message": "一部受領が記録されました。"
+      }
     }
   },
   "sla": {

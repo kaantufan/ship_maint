@@ -2366,6 +2366,91 @@
         "title": "Inspección vencida: {{name}}",
         "message": "{{name}} ({{facility}}) debía realizarse el {{date}}."
       }
+    },
+    "events": {
+      "maintenanceDue": {
+        "title": "Mantenimiento próximo: {{part}}",
+        "message": "El mantenimiento de {{part}} vence en {{days}} días ({{facility}} → {{system}})."
+      },
+      "maintenanceOverdue": {
+        "title": "Mantenimiento vencido: {{part}}",
+        "message": "El mantenimiento de {{part}} lleva {{days}} días vencido ({{facility}} → {{system}})."
+      },
+      "runningHoursDue": {
+        "title": "Mantenimiento próximo por horas de funcionamiento: {{part}}",
+        "message": "El mantenimiento de {{part}} vence dentro de {{hours}} horas de funcionamiento ({{facility}} → {{system}})."
+      },
+      "runningHoursOverdue": {
+        "title": "Horas de funcionamiento superadas: {{part}}",
+        "message": "El mantenimiento de {{part}} lleva {{hours}} horas de funcionamiento de retraso ({{facility}} → {{system}})."
+      },
+      "workOrderAssigned": {
+        "title": "Se le ha asignado una orden de trabajo"
+      },
+      "workOrderCompleted": {
+        "title": "Orden de trabajo completada"
+      },
+      "workOrderOverdue": {
+        "title": "Orden de trabajo vencida"
+      },
+      "plannedWorkOrder": {
+        "title": "Orden de trabajo planificada creada",
+        "message": "{{number}} – mantenimiento planificado de {{part}}"
+      },
+      "plannedWorkOrderDays": {
+        "title": "Orden de trabajo planificada creada",
+        "message": "{{number}} – mantenimiento planificado de {{part}} (quedan {{days}} días)"
+      },
+      "plannedWorkOrderHours": {
+        "title": "Orden de trabajo planificada creada",
+        "message": "{{number}} – mantenimiento planificado de {{part}} (quedan {{hours}} horas de funcionamiento)"
+      },
+      "plannedWorkOrderOverdue": {
+        "title": "Orden de trabajo planificada creada",
+        "message": "{{number}} – mantenimiento planificado de {{part}} (vencido)"
+      },
+      "maintenanceApproved": {
+        "title": "Mantenimiento aprobado: {{part}}",
+        "message": "{{reviewer}} aprobó el registro de mantenimiento de {{part}}."
+      },
+      "maintenanceRejected": {
+        "title": "Mantenimiento rechazado: {{part}}",
+        "message": "{{reviewer}} rechazó el registro de mantenimiento de {{part}}."
+      },
+      "lowStock": {
+        "title": "Stock bajo: {{item}}",
+        "message": "El stock de {{item}} es {{stock}} (mínimo {{minimum}})."
+      },
+      "materialRequestSubmitted": {
+        "title": "Solicitud de material pendiente de aprobación",
+        "message": "{{requester}} solicitó material."
+      },
+      "materialRequestApproved": {
+        "title": "Solicitud de material aprobada",
+        "message": "Su solicitud de material fue aprobada."
+      },
+      "materialRequestRejected": {
+        "title": "Solicitud de material rechazada"
+      },
+      "purchaseOrderApprovalRequired": {
+        "title": "Orden de compra pendiente de aprobación",
+        "message": "La orden de compra {{number}} está lista para su aprobación."
+      },
+      "purchaseOrderApproved": {
+        "title": "Orden de compra aprobada",
+        "message": "La orden de compra {{number}} fue aprobada."
+      },
+      "purchaseOrderRejected": {
+        "title": "Orden de compra rechazada"
+      },
+      "purchaseOrderReceived": {
+        "title": "Orden de compra recibida",
+        "message": "Se recibió todo el material pedido."
+      },
+      "purchaseOrderPartiallyReceived": {
+        "title": "Orden de compra recibida parcialmente",
+        "message": "Se registró una recepción parcial."
+      }
     }
   },
   "sla": {

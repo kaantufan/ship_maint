@@ -2366,6 +2366,91 @@
         "title": "Inspection en retard : {{name}}",
         "message": "{{name}} ({{facility}}) était due le {{date}}."
       }
+    },
+    "events": {
+      "maintenanceDue": {
+        "title": "Maintenance à prévoir : {{part}}",
+        "message": "La maintenance de {{part}} est due dans {{days}} jours ({{facility}} → {{system}})."
+      },
+      "maintenanceOverdue": {
+        "title": "Maintenance en retard : {{part}}",
+        "message": "La maintenance de {{part}} a {{days}} jours de retard ({{facility}} → {{system}})."
+      },
+      "runningHoursDue": {
+        "title": "Maintenance à prévoir selon les heures de fonctionnement : {{part}}",
+        "message": "La maintenance de {{part}} est due dans {{hours}} heures de fonctionnement ({{facility}} → {{system}})."
+      },
+      "runningHoursOverdue": {
+        "title": "Heures de fonctionnement dépassées : {{part}}",
+        "message": "La maintenance de {{part}} a {{hours}} heures de fonctionnement de retard ({{facility}} → {{system}})."
+      },
+      "workOrderAssigned": {
+        "title": "Un ordre de travail vous a été assigné"
+      },
+      "workOrderCompleted": {
+        "title": "Ordre de travail terminé"
+      },
+      "workOrderOverdue": {
+        "title": "Ordre de travail en retard"
+      },
+      "plannedWorkOrder": {
+        "title": "Ordre de travail planifié créé",
+        "message": "{{number}} – maintenance planifiée de {{part}}"
+      },
+      "plannedWorkOrderDays": {
+        "title": "Ordre de travail planifié créé",
+        "message": "{{number}} – maintenance planifiée de {{part}} ({{days}} jours restants)"
+      },
+      "plannedWorkOrderHours": {
+        "title": "Ordre de travail planifié créé",
+        "message": "{{number}} – maintenance planifiée de {{part}} ({{hours}} heures de fonctionnement restantes)"
+      },
+      "plannedWorkOrderOverdue": {
+        "title": "Ordre de travail planifié créé",
+        "message": "{{number}} – maintenance planifiée de {{part}} (en retard)"
+      },
+      "maintenanceApproved": {
+        "title": "Maintenance approuvée : {{part}}",
+        "message": "{{reviewer}} a approuvé l’enregistrement de maintenance de {{part}}."
+      },
+      "maintenanceRejected": {
+        "title": "Maintenance rejetée : {{part}}",
+        "message": "{{reviewer}} a rejeté l’enregistrement de maintenance de {{part}}."
+      },
+      "lowStock": {
+        "title": "Stock faible : {{item}}",
+        "message": "Le stock de {{item}} est de {{stock}} (minimum {{minimum}})."
+      },
+      "materialRequestSubmitted": {
+        "title": "Demande de matériel à approuver",
+        "message": "{{requester}} a demandé du matériel."
+      },
+      "materialRequestApproved": {
+        "title": "Demande de matériel approuvée",
+        "message": "Votre demande de matériel a été approuvée."
+      },
+      "materialRequestRejected": {
+        "title": "Demande de matériel rejetée"
+      },
+      "purchaseOrderApprovalRequired": {
+        "title": "Bon de commande à approuver",
+        "message": "Le bon de commande {{number}} est prêt pour approbation."
+      },
+      "purchaseOrderApproved": {
+        "title": "Bon de commande approuvé",
+        "message": "Le bon de commande {{number}} a été approuvé."
+      },
+      "purchaseOrderRejected": {
+        "title": "Bon de commande rejeté"
+      },
+      "purchaseOrderReceived": {
+        "title": "Bon de commande réceptionné",
+        "message": "Tout le matériel commandé a été réceptionné."
+      },
+      "purchaseOrderPartiallyReceived": {
+        "title": "Bon de commande partiellement réceptionné",
+        "message": "Une réception partielle a été enregistrée."
+      }
     }
   },
   "sla": {

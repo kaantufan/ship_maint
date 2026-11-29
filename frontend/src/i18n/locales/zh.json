@@ -2366,6 +2366,91 @@
         "title": "检验已逾期：{{name}}",
         "message": "{{name}}（{{facility}}）应于 {{date}} 完成。"
       }
+    },
+    "events": {
+      "maintenanceDue": {
+        "title": "维护即将到期：{{part}}",
+        "message": "{{part}} 的维护将在 {{days}} 天后到期（{{facility}} → {{system}}）。"
+      },
+      "maintenanceOverdue": {
+        "title": "维护已逾期：{{part}}",
+        "message": "{{part}} 的维护已逾期 {{days}} 天（{{facility}} → {{system}}）。"
+      },
+      "runningHoursDue": {
+        "title": "按运行小时维护即将到期：{{part}}",
+        "message": "距 {{part}} 的维护还剩 {{hours}} 运行小时（{{facility}} → {{system}}）。"
+      },
+      "runningHoursOverdue": {
+        "title": "运行小时已超限：{{part}}",
+        "message": "{{part}} 的维护已超出 {{hours}} 运行小时（{{facility}} → {{system}}）。"
+      },
+      "workOrderAssigned": {
+        "title": "有工单分配给您"
+      },
+      "workOrderCompleted": {
+        "title": "工单已完成"
+      },
+      "workOrderOverdue": {
+        "title": "工单已逾期"
+      },
+      "plannedWorkOrder": {
+        "title": "已创建计划工单",
+        "message": "{{number}} – {{part}} 的计划维护"
+      },
+      "plannedWorkOrderDays": {
+        "title": "已创建计划工单",
+        "message": "{{number}} – {{part}} 的计划维护（剩余 {{days}} 天）"
+      },
+      "plannedWorkOrderHours": {
+        "title": "已创建计划工单",
+        "message": "{{number}} – {{part}} 的计划维护（剩余 {{hours}} 运行小时）"
+      },
+      "plannedWorkOrderOverdue": {
+        "title": "已创建计划工单",
+        "message": "{{number}} – {{part}} 的计划维护（已逾期）"
+      },
+      "maintenanceApproved": {
+        "title": "维护已批准：{{part}}",
+        "message": "{{reviewer}} 已批准 {{part}} 的维护记录。"
+      },
+      "maintenanceRejected": {
+        "title": "维护已驳回：{{part}}",
+        "message": "{{reviewer}} 已驳回 {{part}} 的维护记录。"
+      },
+      "lowStock": {
+        "title": "库存不足：{{item}}",
+        "message": "{{item}} 的库存为 {{stock}}（最低 {{minimum}}）。"
+      },
+      "materialRequestSubmitted": {
+        "title": "物料申请待审批",
+        "message": "{{requester}} 提交了物料申请。"
+      },
+      "materialRequestApproved": {
+        "title": "物料申请已批准",
+        "message": "您的物料申请已获批准。"
+      },
+      "materialRequestRejected": {
+        "title": "物料申请已驳回"
+      },
+      "purchaseOrderApprovalRequired": {
+        "title": "采购订单待审批",
+        "message": "采购订单 {{number}} 已可以审批。"
+      },
+      "purchaseOrderApproved": {
+        "title": "采购订单已批准",
+        "message": "采购订单 {{number}} 已获批准。"
+      },
+      "purchaseOrderRejected": {
+        "title": "采购订单已驳回"
+      },
+      "purchaseOrderReceived": {
+        "title": "采购订单已收货",
+        "message": "订购的物料已全部收货。"
+      },
+      "purchaseOrderPartiallyReceived": {
+        "title": "采购订单部分收货",
+        "message": "已记录一次部分收货。"
+      }
     }
   },
   "sla": {

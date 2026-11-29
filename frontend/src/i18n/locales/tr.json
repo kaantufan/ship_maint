@@ -1877,6 +1877,91 @@
         "title": "Sörvey gecikti: {{name}}",
         "message": "{{name}} ({{facility}}) {{date}} tarihinde yapılmalıydı."
       }
+    },
+    "events": {
+      "maintenanceDue": {
+        "title": "Bakım yaklaşıyor: {{part}}",
+        "message": "{{part}} bakımına {{days}} gün kaldı ({{facility}} → {{system}})."
+      },
+      "maintenanceOverdue": {
+        "title": "Bakım gecikti: {{part}}",
+        "message": "{{part}} bakımı {{days}} gün gecikti ({{facility}} → {{system}})."
+      },
+      "runningHoursDue": {
+        "title": "Çalışma saatine göre bakım yaklaşıyor: {{part}}",
+        "message": "{{part}} bakımına {{hours}} çalışma saati kaldı ({{facility}} → {{system}})."
+      },
+      "runningHoursOverdue": {
+        "title": "Çalışma saati aşıldı: {{part}}",
+        "message": "{{part}} bakımı {{hours}} çalışma saati gecikti ({{facility}} → {{system}})."
+      },
+      "workOrderAssigned": {
+        "title": "Size iş emri atandı"
+      },
+      "workOrderCompleted": {
+        "title": "İş emri tamamlandı"
+      },
+      "workOrderOverdue": {
+        "title": "İş emri gecikti"
+      },
+      "plannedWorkOrder": {
+        "title": "Planlı iş emri açıldı",
+        "message": "{{number}} – {{part}} planlı bakımı"
+      },
+      "plannedWorkOrderDays": {
+        "title": "Planlı iş emri açıldı",
+        "message": "{{number}} – {{part}} planlı bakımı ({{days}} gün kaldı)"
+      },
+      "plannedWorkOrderHours": {
+        "title": "Planlı iş emri açıldı",
+        "message": "{{number}} – {{part}} planlı bakımı ({{hours}} çalışma saati kaldı)"
+      },
+      "plannedWorkOrderOverdue": {
+        "title": "Planlı iş emri açıldı",
+        "message": "{{number}} – {{part}} planlı bakımı (gecikmiş)"
+      },
+      "maintenanceApproved": {
+        "title": "Bakım onaylandı: {{part}}",
+        "message": "{{reviewer}}, {{part}} bakım kaydını onayladı."
+      },
+      "maintenanceRejected": {
+        "title": "Bakım reddedildi: {{part}}",
+        "message": "{{reviewer}}, {{part}} bakım kaydını reddetti."
+      },
+      "lowStock": {
+        "title": "Stok azaldı: {{item}}",
+        "message": "{{item}} stoğu {{stock}} (en az {{minimum}})."
+      },
+      "materialRequestSubmitted": {
+        "title": "Malzeme talebi onay bekliyor",
+        "message": "{{requester}} malzeme talep etti."
+      },
+      "materialRequestApproved": {
+        "title": "Malzeme talebi onaylandı",
+        "message": "Malzeme talebiniz onaylandı."
+      },
+      "materialRequestRejected": {
+        "title": "Malzeme talebi reddedildi"
+      },
+      "purchaseOrderApprovalRequired": {
+        "title": "Satın alma emri onay bekliyor",
+        "message": "{{number}} numaralı satın alma emri onaya hazır."
+      },
+      "purchaseOrderApproved": {
+        "title": "Satın alma emri onaylandı",
+        "message": "{{number}} numaralı satın alma emri onaylandı."
+      },
+      "purchaseOrderRejected": {
+        "title": "Satın alma emri reddedildi"
+      },
+      "purchaseOrderReceived": {
+        "title": "Satın alma emri teslim alındı",
+        "message": "Sipariş edilen malzemenin tamamı teslim alındı."
+      },
+      "purchaseOrderPartiallyReceived": {
+        "title": "Satın alma emri kısmen teslim alındı",
+        "message": "Kısmi bir teslim alma kaydedildi."
+      }
     }
   },
   "manuals": {

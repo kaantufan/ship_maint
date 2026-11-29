@@ -2366,6 +2366,91 @@
         "title": "Vistoria atrasada: {{name}}",
         "message": "{{name}} ({{facility}}) venceu em {{date}}."
       }
+    },
+    "events": {
+      "maintenanceDue": {
+        "title": "Manutenção próxima: {{part}}",
+        "message": "A manutenção de {{part}} vence em {{days}} dias ({{facility}} → {{system}})."
+      },
+      "maintenanceOverdue": {
+        "title": "Manutenção atrasada: {{part}}",
+        "message": "A manutenção de {{part}} está {{days}} dias atrasada ({{facility}} → {{system}})."
+      },
+      "runningHoursDue": {
+        "title": "Manutenção próxima por horas de operação: {{part}}",
+        "message": "A manutenção de {{part}} vence em {{hours}} horas de operação ({{facility}} → {{system}})."
+      },
+      "runningHoursOverdue": {
+        "title": "Horas de operação excedidas: {{part}}",
+        "message": "A manutenção de {{part}} está {{hours}} horas de operação atrasada ({{facility}} → {{system}})."
+      },
+      "workOrderAssigned": {
+        "title": "Uma ordem de trabalho foi atribuída a você"
+      },
+      "workOrderCompleted": {
+        "title": "Ordem de trabalho concluída"
+      },
+      "workOrderOverdue": {
+        "title": "Ordem de trabalho atrasada"
+      },
+      "plannedWorkOrder": {
+        "title": "Ordem de trabalho planejada criada",
+        "message": "{{number}} – manutenção planejada de {{part}}"
+      },
+      "plannedWorkOrderDays": {
+        "title": "Ordem de trabalho planejada criada",
+        "message": "{{number}} – manutenção planejada de {{part}} (faltam {{days}} dias)"
+      },
+      "plannedWorkOrderHours": {
+        "title": "Ordem de trabalho planejada criada",
+        "message": "{{number}} – manutenção planejada de {{part}} (faltam {{hours}} horas de operação)"
+      },
+      "plannedWorkOrderOverdue": {
+        "title": "Ordem de trabalho planejada criada",
+        "message": "{{number}} – manutenção planejada de {{part}} (atrasada)"
+      },
+      "maintenanceApproved": {
+        "title": "Manutenção aprovada: {{part}}",
+        "message": "{{reviewer}} aprovou o registro de manutenção de {{part}}."
+      },
+      "maintenanceRejected": {
+        "title": "Manutenção rejeitada: {{part}}",
+        "message": "{{reviewer}} rejeitou o registro de manutenção de {{part}}."
+      },
+      "lowStock": {
+        "title": "Estoque baixo: {{item}}",
+        "message": "O estoque de {{item}} é {{stock}} (mínimo {{minimum}})."
+      },
+      "materialRequestSubmitted": {
+        "title": "Solicitação de material aguardando aprovação",
+        "message": "{{requester}} solicitou material."
+      },
+      "materialRequestApproved": {
+        "title": "Solicitação de material aprovada",
+        "message": "Sua solicitação de material foi aprovada."
+      },
+      "materialRequestRejected": {
+        "title": "Solicitação de material rejeitada"
+      },
+      "purchaseOrderApprovalRequired": {
+        "title": "Ordem de compra aguardando aprovação",
+        "message": "A ordem de compra {{number}} está pronta para aprovação."
+      },
+      "purchaseOrderApproved": {
+        "title": "Ordem de compra aprovada",
+        "message": "A ordem de compra {{number}} foi aprovada."
+      },
+      "purchaseOrderRejected": {
+        "title": "Ordem de compra rejeitada"
+      },
+      "purchaseOrderReceived": {
+        "title": "Ordem de compra recebida",
+        "message": "Todo o material pedido foi recebido."
+      },
+      "purchaseOrderPartiallyReceived": {
+        "title": "Ordem de compra recebida parcialmente",
+        "message": "Um recebimento parcial foi registrado."
+      }
     }
   },
   "sla": {

@@ -19,14 +19,21 @@ vi.mock('../hooks/useCapabilities', () => ({ useCapabilities: () => ({ can: () =
 vi.mock('../store/authStore', () => ({
     useAuthStore: (selector: (state: { user: { id: string } }) => unknown) => selector({ user: { id: 'user-1' } }),
 }));
-vi.mock('../lib/format', () => ({ formatDate: (value: string | null) => `fmt(${value})` }));
+vi.mock('../lib/format', () => ({
+    formatDate: (value: string | null) => `fmt(${value})`,
+    formatNumber: (value: number) => `num(${value})`,
+}));
 // Stand-in translator: shows which key and values were used, so the test needs no locale bundle.
 vi.mock('react-i18next', () => ({
     useTranslation: () => ({
         t: (key: string, values?: Record<string, unknown>) => (values
-            ? `${key}[${['name', 'facility', 'days', 'date'].map((name) => values[name]).join('|')}]`
+            ? `${key}[${['name', 'facility', 'days', 'date', 'part', 'hours', 'number'].map((name) => values[name]).filter((value) => value !== undefined).join('|')}]`
             : key),
-        i18n: { exists: (key: string) => key.startsWith('notifications.reminders.') },
+        // Event keys exist, except the message of an event whose stored message holds only names.
+        i18n: {
+            exists: (key: string) => key.startsWith('notifications.reminders.')
+                || (key.startsWith('notifications.events.') && key !== 'notifications.events.workOrderAssigned.message'),
+        },
     }),
 }));
 
@@ -66,9 +73,9 @@ describe('NotificationBell reminder text', () => {
     it('renders a reminder from its translation key and values instead of the stored English', async () => {
         await openBell([reminder()]);
 
-        expect(await screen.findByText('notifications.reminders.certificateExpired.title[IOPP|Vessel One|-9|fmt(2026-11-20T00:00:00.000Z)]'))
+        expect(await screen.findByText('notifications.reminders.certificateExpired.title[IOPP|Vessel One|num(-9)|fmt(2026-11-20T00:00:00.000Z)]'))
             .toBeInTheDocument();
-        expect(screen.getByText('notifications.reminders.certificateExpired.message[IOPP|Vessel One|-9|fmt(2026-11-20T00:00:00.000Z)]'))
+        expect(screen.getByText('notifications.reminders.certificateExpired.message[IOPP|Vessel One|num(-9)|fmt(2026-11-20T00:00:00.000Z)]'))
             .toBeInTheDocument();
         expect(screen.queryByText('Certificate expired: IOPP')).not.toBeInTheDocument();
     });
@@ -95,5 +102,45 @@ describe('NotificationBell reminder text', () => {
         expect(screen.getByText('A part was requested')).toBeInTheDocument();
         expect(screen.getByText('Stored title')).toBeInTheDocument();
         expect(screen.getByText('Stored message')).toBeInTheDocument();
+    });
+});
+
+describe('NotificationBell event text', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        notificationsAPI.getUnreadCount.mockResolvedValue({ data: { count: 0 } });
+        procurementInboxAPI.count.mockResolvedValue({ data: { count: 0 } });
+    });
+
+    it('renders an event from its key, with numbers in the reader format and non-text values dropped', async () => {
+        await openBell([reminder({
+            type: 'RUNNING_HOURS_OVERDUE',
+            title: 'Hours Overdue: Main engine',
+            message: 'Main engine running hours maintenance is 12 hours overdue (Vessel One -> Propulsion)',
+            metadata: {
+                partId: 'p-1',
+                i18nKey: 'notifications.events.runningHoursOverdue',
+                i18nParams: { part: 'Main engine', facility: 'Vessel One', hours: 1200, name: { nested: true } },
+            },
+        })]);
+
+        expect(await screen.findByText('notifications.events.runningHoursOverdue.title[Vessel One|fmt(null)|Main engine|num(1200)]'))
+            .toBeInTheDocument();
+        expect(screen.getByText('notifications.events.runningHoursOverdue.message[Vessel One|fmt(null)|Main engine|num(1200)]'))
+            .toBeInTheDocument();
+        expect(screen.queryByText(/Hours Overdue/)).not.toBeInTheDocument();
+    });
+
+    it('translates only the title when the event has no message key, keeping the stored message', async () => {
+        await openBell([reminder({
+            type: 'WORK_ORDER_ASSIGNED',
+            title: 'Work Order Assigned to You',
+            message: 'WO-0042 - Replace fuel filter',
+            metadata: { workOrderId: 'wo-1', i18nKey: 'notifications.events.workOrderAssigned', i18nParams: {} },
+        })]);
+
+        expect(await screen.findByText('notifications.events.workOrderAssigned.title[fmt(null)]')).toBeInTheDocument();
+        expect(screen.getByText('WO-0042 - Replace fuel filter')).toBeInTheDocument();
+        expect(screen.queryByText('Work Order Assigned to You')).not.toBeInTheDocument();
     });
 });

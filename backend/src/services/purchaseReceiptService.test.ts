@@ -120,7 +120,7 @@ describe('purchase receipt safety boundary', () => {
     expect(client.purchaseReceiptLine.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ itemNameSnapshot: 'Filter', unitSnapshot: 'piece', stockMovementId: 'movement-1' }) }));
     expect(commandMocks.applyLinkedStockDelta).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ procurementCommandId: 'command-1', direction: 'IN' }));
     expect(commandMocks.applyLinkedStockDelta).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ expectedVersion: 4 }));
-    expect(commandMocks.writeProcurementOutbox).toHaveBeenCalledWith(expect.anything(), actor, 'company', 'facility', 'command-1', expect.arrayContaining([expect.objectContaining({ userId: 'requester-1', eventType: 'PURCHASE_ORDER_RECEIVED' })]));
+    expect(commandMocks.writeProcurementOutbox).toHaveBeenCalledWith(expect.anything(), actor, 'company', 'facility', 'command-1', expect.arrayContaining([expect.objectContaining({ userId: 'requester-1', eventType: 'PURCHASE_ORDER_RECEIVED', payload: { i18nKey: 'notifications.events.purchaseOrderReceived' } })]));
   });
 
   it('rejects duplicate, missing, and mismatched receipt mappings before stock mutation', async () => {

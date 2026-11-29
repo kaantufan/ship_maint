@@ -2366,6 +2366,91 @@
         "title": "Освидетельствование просрочено: {{name}}",
         "message": "{{name}} ({{facility}}): срок был {{date}}."
       }
+    },
+    "events": {
+      "maintenanceDue": {
+        "title": "Скоро ТО: {{part}}",
+        "message": "{{part}}: до ТО осталось {{days}} дн. ({{facility}} → {{system}})."
+      },
+      "maintenanceOverdue": {
+        "title": "ТО просрочено: {{part}}",
+        "message": "{{part}}: ТО просрочено на {{days}} дн. ({{facility}} → {{system}})."
+      },
+      "runningHoursDue": {
+        "title": "Скоро ТО по моточасам: {{part}}",
+        "message": "{{part}}: до ТО осталось {{hours}} ч наработки ({{facility}} → {{system}})."
+      },
+      "runningHoursOverdue": {
+        "title": "Моточасы превышены: {{part}}",
+        "message": "{{part}}: ТО просрочено на {{hours}} ч наработки ({{facility}} → {{system}})."
+      },
+      "workOrderAssigned": {
+        "title": "Вам назначен наряд"
+      },
+      "workOrderCompleted": {
+        "title": "Наряд завершён"
+      },
+      "workOrderOverdue": {
+        "title": "Наряд просрочен"
+      },
+      "plannedWorkOrder": {
+        "title": "Создан плановый наряд",
+        "message": "{{number}} – плановое ТО: {{part}}"
+      },
+      "plannedWorkOrderDays": {
+        "title": "Создан плановый наряд",
+        "message": "{{number}} – плановое ТО: {{part}} (осталось {{days}} дн.)"
+      },
+      "plannedWorkOrderHours": {
+        "title": "Создан плановый наряд",
+        "message": "{{number}} – плановое ТО: {{part}} (осталось {{hours}} ч наработки)"
+      },
+      "plannedWorkOrderOverdue": {
+        "title": "Создан плановый наряд",
+        "message": "{{number}} – плановое ТО: {{part}} (просрочено)"
+      },
+      "maintenanceApproved": {
+        "title": "ТО утверждено: {{part}}",
+        "message": "Пользователь {{reviewer}} утвердил запись ТО: {{part}}."
+      },
+      "maintenanceRejected": {
+        "title": "ТО отклонено: {{part}}",
+        "message": "Пользователь {{reviewer}} отклонил запись ТО: {{part}}."
+      },
+      "lowStock": {
+        "title": "Мало на складе: {{item}}",
+        "message": "{{item}}: остаток {{stock}} (минимум {{minimum}})."
+      },
+      "materialRequestSubmitted": {
+        "title": "Заявка на материал ждёт утверждения",
+        "message": "Новая заявка на материал от пользователя {{requester}}."
+      },
+      "materialRequestApproved": {
+        "title": "Заявка на материал утверждена",
+        "message": "Ваша заявка на материал утверждена."
+      },
+      "materialRequestRejected": {
+        "title": "Заявка на материал отклонена"
+      },
+      "purchaseOrderApprovalRequired": {
+        "title": "Заказ на закупку ждёт утверждения",
+        "message": "Заказ на закупку {{number}} готов к утверждению."
+      },
+      "purchaseOrderApproved": {
+        "title": "Заказ на закупку утверждён",
+        "message": "Заказ на закупку {{number}} утверждён."
+      },
+      "purchaseOrderRejected": {
+        "title": "Заказ на закупку отклонён"
+      },
+      "purchaseOrderReceived": {
+        "title": "Заказ на закупку принят",
+        "message": "Весь заказанный материал принят."
+      },
+      "purchaseOrderPartiallyReceived": {
+        "title": "Заказ на закупку принят частично",
+        "message": "Записана частичная приёмка."
+      }
     }
   },
   "sla": {

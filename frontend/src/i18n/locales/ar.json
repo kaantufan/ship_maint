@@ -2366,6 +2366,91 @@
         "title": "معاينة متأخرة: {{name}}",
         "message": "كانت {{name}} ({{facility}}) مستحقة في {{date}}."
       }
+    },
+    "events": {
+      "maintenanceDue": {
+        "title": "صيانة مستحقة: {{part}}",
+        "message": "صيانة {{part}} مستحقة خلال {{days}} يومًا ({{facility}} → {{system}})."
+      },
+      "maintenanceOverdue": {
+        "title": "صيانة متأخرة: {{part}}",
+        "message": "تأخرت صيانة {{part}} {{days}} يومًا ({{facility}} → {{system}})."
+      },
+      "runningHoursDue": {
+        "title": "صيانة مستحقة حسب ساعات التشغيل: {{part}}",
+        "message": "صيانة {{part}} مستحقة بعد {{hours}} ساعة تشغيل ({{facility}} → {{system}})."
+      },
+      "runningHoursOverdue": {
+        "title": "تجاوز ساعات التشغيل: {{part}}",
+        "message": "تأخرت صيانة {{part}} {{hours}} ساعة تشغيل ({{facility}} → {{system}})."
+      },
+      "workOrderAssigned": {
+        "title": "أُسند إليك أمر عمل"
+      },
+      "workOrderCompleted": {
+        "title": "اكتمل أمر العمل"
+      },
+      "workOrderOverdue": {
+        "title": "أمر العمل متأخر"
+      },
+      "plannedWorkOrder": {
+        "title": "تم إنشاء أمر عمل مخطط",
+        "message": "{{number}} – صيانة مخططة لـ {{part}}"
+      },
+      "plannedWorkOrderDays": {
+        "title": "تم إنشاء أمر عمل مخطط",
+        "message": "{{number}} – صيانة مخططة لـ {{part}} (بقي {{days}} يومًا)"
+      },
+      "plannedWorkOrderHours": {
+        "title": "تم إنشاء أمر عمل مخطط",
+        "message": "{{number}} – صيانة مخططة لـ {{part}} (بقيت {{hours}} ساعة تشغيل)"
+      },
+      "plannedWorkOrderOverdue": {
+        "title": "تم إنشاء أمر عمل مخطط",
+        "message": "{{number}} – صيانة مخططة لـ {{part}} (متأخرة)"
+      },
+      "maintenanceApproved": {
+        "title": "اعتُمدت الصيانة: {{part}}",
+        "message": "اعتمد {{reviewer}} سجل صيانة {{part}}."
+      },
+      "maintenanceRejected": {
+        "title": "رُفضت الصيانة: {{part}}",
+        "message": "رفض {{reviewer}} سجل صيانة {{part}}."
+      },
+      "lowStock": {
+        "title": "مخزون منخفض: {{item}}",
+        "message": "مخزون {{item}} هو {{stock}} (الحد الأدنى {{minimum}})."
+      },
+      "materialRequestSubmitted": {
+        "title": "طلب مواد بانتظار الاعتماد",
+        "message": "قدّم {{requester}} طلب مواد."
+      },
+      "materialRequestApproved": {
+        "title": "اعتُمد طلب المواد",
+        "message": "اعتُمد طلب المواد الخاص بك."
+      },
+      "materialRequestRejected": {
+        "title": "رُفض طلب المواد"
+      },
+      "purchaseOrderApprovalRequired": {
+        "title": "أمر شراء بانتظار الاعتماد",
+        "message": "أمر الشراء {{number}} جاهز للاعتماد."
+      },
+      "purchaseOrderApproved": {
+        "title": "اعتُمد أمر الشراء",
+        "message": "اعتُمد أمر الشراء {{number}}."
+      },
+      "purchaseOrderRejected": {
+        "title": "رُفض أمر الشراء"
+      },
+      "purchaseOrderReceived": {
+        "title": "تم استلام أمر الشراء",
+        "message": "تم استلام جميع المواد المطلوبة."
+      },
+      "purchaseOrderPartiallyReceived": {
+        "title": "تم استلام أمر الشراء جزئيًا",
+        "message": "تم تسجيل استلام جزئي."
+      }
     }
   },
   "sla": {
