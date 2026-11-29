@@ -12,7 +12,7 @@ import { EQUIPMENT_CSV_MAX_BYTES, EQUIPMENT_CSV_MAX_ROWS, EquipmentCsvError, par
 import {
     copyFacilityEquipment,
     importEquipmentRows,
-    isPartOverdue,
+    isPartDueNow,
     loadCopyCandidates,
     loadFacilityEquipment,
     planEquipmentRows,
@@ -126,7 +126,7 @@ function previewRows(rows: PlannedRow[]) {
         newSystem: row.existingSystemId === null,
         nextMaintenanceDate: row.part?.nextMaintenanceDate.toISOString() ?? null,
         nextMaintenanceHours: row.part?.nextMaintenanceHours ?? null,
-        overdue: row.part ? isPartOverdue(row.part) : false,
+        dueNow: row.part ? isPartDueNow(row.part) : false,
     }));
 }
 

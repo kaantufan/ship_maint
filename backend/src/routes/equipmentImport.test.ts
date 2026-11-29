@@ -168,7 +168,7 @@ describe('preview', () => {
             summary: { rows: 2, ok: 1, duplicates: 1, errors: 0, newSystems: 1, ifSkip: { parts: 1, systems: 1 }, ifImport: { parts: 2, systems: 2 } },
         });
         expect(body.data.rows[0]).toMatchObject({ rowNumber: 2, status: 'duplicate', duplicateOf: { kind: 'existing' }, newSystem: false });
-        expect(body.data.rows[1]).toMatchObject({ rowNumber: 3, status: 'ok', newSystem: true, overdue: false, nextMaintenanceHours: null });
+        expect(body.data.rows[1]).toMatchObject({ rowNumber: 3, status: 'ok', newSystem: true, dueNow: false, nextMaintenanceHours: null });
         expect(db.system.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { facilityId: FACILITY, deletedAt: null } }));
         expect(db.$transaction).not.toHaveBeenCalled();
         expect(db.part.createMany).not.toHaveBeenCalled();
@@ -209,7 +209,7 @@ describe('import', () => {
         const response = await upload(`/facilities/${FACILITY}/equipment-import`, fields({ locale: 'tr' }));
         expect(response.status).toBe(201);
         expect((await read(response)).data).toEqual({
-            partsCreated: 2, systemsCreated: 2, systemsUsed: 2, duplicatesSkipped: 0, duplicatesImported: 0, errorRows: 0, replayed: false,
+            partsCreated: 2, systemsCreated: 2, systemsUsed: 2, duplicatesSkipped: 0, duplicatesImported: 0, errorRows: 0, trackingOff: 0, replayed: false,
         });
         expect(db.$transaction).toHaveBeenCalledTimes(1);
         expect(db.part.createMany).toHaveBeenCalledTimes(1);

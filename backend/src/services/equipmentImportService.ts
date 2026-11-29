@@ -35,6 +35,8 @@ export type CandidateRow = {
     partNumber: string | null;
     issues: RowIssue[];
     part?: PartCreateValues;
+    /** Copied from a source part that tracks running hours; tracking stays off until set with the real counter. */
+    trackingOff?: boolean;
 };
 
 // The part validators require a systemId and the system validator a facilityId; rows have neither yet.
@@ -104,12 +106,17 @@ export async function validateEquipmentRows(rows: ParsedEquipmentRow[]): Promise
             currentRunningHours: v.currentRunningHours,
             maintenanceIntervalHours: v.maintenanceIntervalHours,
             lastMaintenanceHours: v.lastMaintenanceHours,
-            warningHoursBefore: v.warningHoursBefore,
+            // As the form sends it: an empty or 0 warning window is "not given", so the server default (50 h) applies.
+            warningHoursBefore: v.warningHoursBefore || undefined,
             systemId: PLACEHOLDER_UUID,
         });
         for (const error of part.errors) {
             const column = VALIDATOR_COLUMNS[error.path];
             if (column && !failed(column)) issues.push(issueFromValidatorMessage(column, error.msg));
+        }
+        // The starting counter is the base of every hours due date; a tracked row cannot leave it to a default of 0.
+        if (v.runningHoursEnabled && v.currentRunningHours === undefined && !failed('currentRunningHours')) {
+            issues.push({ column: 'currentRunningHours', code: 'COUNTER_REQUIRED', message: 'currentRunningHours is required when running hours are tracked' });
         }
         if (v.maintenanceIntervalDays === undefined && !failed('maintenanceIntervalDays')) {
             issues.push({ column: 'maintenanceIntervalDays', code: 'REQUIRED', message: 'maintenanceIntervalDays is required' });
@@ -224,7 +231,11 @@ export function summarizePlan(rows: PlannedRow[]) {
     const count = (status: RowStatus) => rows.filter((row) => row.status === status).length;
     const target = (duplicates: DuplicateMode) => {
         const selected = selectRows(rows, duplicates);
-        return { parts: selected.length, systems: new Set(selected.map((row) => row.systemKey)).size };
+        return {
+            parts: selected.length,
+            systems: new Set(selected.map((row) => row.systemKey)).size,
+            trackingOff: selected.filter((row) => row.trackingOff).length,
+        };
     };
     return {
         rows: rows.length,
@@ -237,9 +248,15 @@ export function summarizePlan(rows: PlannedRow[]) {
     };
 }
 
-export function isPartOverdue(part: PartCreateValues, now = new Date()): boolean {
-    return part.nextMaintenanceDate.getTime() < now.getTime()
-        || (part.nextMaintenanceHours !== null && part.nextMaintenanceHours <= part.currentRunningHours);
+/**
+ * Due now as the work-order scheduler sees it (utils/workOrderScheduler.ts): next due within the
+ * calendar warning window; or, for a tracked part, within its hours warning window.
+ */
+export function isPartDueNow(part: PartCreateValues, now = new Date()): boolean {
+    const daysUntilDue = Math.ceil((part.nextMaintenanceDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
+    return daysUntilDue <= part.warningDaysBefore
+        || (part.runningHoursEnabled && part.nextMaintenanceHours !== null
+            && part.nextMaintenanceHours - part.currentRunningHours <= part.warningHoursBefore);
 }
 
 export type EquipmentWriteResult = {
@@ -249,6 +266,7 @@ export type EquipmentWriteResult = {
     duplicatesSkipped: number;
     duplicatesImported: number;
     errorRows: number;
+    trackingOff: number;
 };
 
 export type EquipmentWriteOutcome =
@@ -360,6 +378,7 @@ function runPlannedWrite(
             duplicatesSkipped: input.duplicates === 'skip' ? duplicates : 0,
             duplicatesImported: input.duplicates === 'import' ? duplicates : 0,
             errorRows: planned.filter((row) => row.status === 'error').length,
+            trackingOff: selected.filter((row) => row.trackingOff).length,
         };
         await tx.activityLog.create({
             data: {
@@ -395,7 +414,10 @@ export function importEquipmentRows(
 
 /**
  * Copy rows of a source facility: structure and settings only. Counters start at 0 and the last
- * maintenance is empty, so next-due counts from today as for a newly entered part.
+ * maintenance is empty, so next-due counts from today as for a newly entered part. Running-hours
+ * tracking is copied switched off (interval and warning window kept): a sister machine's counter is
+ * not 0, and its first reading would make every copied part due. Switching tracking on with the real
+ * counter (PUT /parts/:id) logs it as a reading and counts the hours due from there.
  */
 export async function loadCopyCandidates(
     db: Pick<TenantTx, 'facility' | 'system'>,
@@ -426,7 +448,7 @@ export async function loadCopyCandidates(
         for (const part of system.parts) {
             const schedule = buildNewPartSchedule({
                 maintenanceIntervalDays: part.maintenanceIntervalDays,
-                runningHoursEnabled: part.runningHoursEnabled,
+                runningHoursEnabled: false,
                 currentRunningHours: 0,
                 maintenanceIntervalHours: part.maintenanceIntervalHours,
                 warningHoursBefore: part.warningHoursBefore,
@@ -439,6 +461,7 @@ export async function loadCopyCandidates(
                 name: part.name,
                 partNumber: part.partNumber,
                 issues: [],
+                trackingOff: part.runningHoursEnabled,
                 part: {
                     ...schedule.data,
                     name: part.name,

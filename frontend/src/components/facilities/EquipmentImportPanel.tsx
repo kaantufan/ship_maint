@@ -109,6 +109,7 @@ export function WriteResult({ result }: { result: EquipmentWriteResult }) {
         <div role="status" className="space-y-1 rounded-[var(--n-radius-card)] border border-n-ok/30 bg-n-ok/5 p-3 text-sm text-n-text">
             <p className="font-medium">{t('equipmentImport.resultTitle')}</p>
             <p>{t('equipmentImport.result', { parts: result.partsCreated, systems: result.systemsCreated, skipped: result.duplicatesSkipped, errors: result.errorRows })}</p>
+            {!!result.trackingOff && <p className="text-n-warn">{t('equipmentImport.copyTrackingOffResult', { machines: result.trackingOff })}</p>}
             {result.replayed && <p className="text-n-muted">{t('equipmentImport.replayed')}</p>}
         </div>
     );
@@ -197,7 +198,7 @@ export default function EquipmentImportPanel({ facilityId, onImported }: Equipme
         ? [...preview.rows].sort((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || a.rowNumber - b.rowNumber)
         : [];
     const selected = rows.filter((row) => row.status === 'ok' || (row.status === 'duplicate' && duplicates === 'import'));
-    const overdue = selected.filter((row) => row.overdue).length;
+    const dueNow = selected.filter((row) => row.dueNow).length;
     const busy = phase === 'checking' || phase === 'importing';
 
     return (
@@ -240,7 +241,7 @@ export default function EquipmentImportPanel({ facilityId, onImported }: Equipme
                         {preview.ignoredColumns.length > 0 && <> · {t('equipmentImport.ignoredColumns', { columns: preview.ignoredColumns.join(', ') })}</>}
                     </p>
                     <PlanSummary summary={preview.summary} duplicates={duplicates} />
-                    {overdue > 0 && <p className="text-sm text-n-warn">{t('equipmentImport.overdue', { overdue })}</p>}
+                    {dueNow > 0 && <p className="text-sm text-n-warn">{t('equipmentImport.dueNow', { due: dueNow })}</p>}
                     {preview.summary.errors > 0 && <p className="text-sm text-n-muted">{t('equipmentImport.errorRowsNote')}</p>}
                     {preview.summary.duplicates > 0 && <DuplicateChoice value={duplicates} onChange={setDuplicates} />}
 

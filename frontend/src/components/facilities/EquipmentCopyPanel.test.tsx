@@ -20,8 +20,8 @@ import EquipmentCopyPanel from './EquipmentCopyPanel';
 
 const summary = (duplicates = 0) => ({
     rows: 3 + duplicates, ok: 3, duplicates, errors: 0, newSystems: 2,
-    ifSkip: { parts: 3, systems: 2 },
-    ifImport: { parts: 3 + duplicates, systems: 2 },
+    ifSkip: { parts: 3, systems: 2, trackingOff: 2 },
+    ifImport: { parts: 3 + duplicates, systems: 2, trackingOff: 2 },
 });
 
 // Waits for the facility list so the option exists before it is chosen.
@@ -49,7 +49,7 @@ beforeEach(() => {
 
 describe('EquipmentCopyPanel', () => {
     it('offers the other facilities, previews the copy and copies it once confirmed', async () => {
-        mockApi.copy.mockResolvedValue({ partsCreated: 3, systemsCreated: 2, systemsUsed: 2, duplicatesSkipped: 0, duplicatesImported: 0, errorRows: 0, replayed: false });
+        mockApi.copy.mockResolvedValue({ partsCreated: 3, systemsCreated: 2, systemsUsed: 2, duplicatesSkipped: 0, duplicatesImported: 0, errorRows: 0, trackingOff: 2, replayed: false });
         const { onCopied } = renderPanel();
 
         const select = await screen.findByLabelText('equipmentImport.copySource');
@@ -60,9 +60,11 @@ describe('EquipmentCopyPanel', () => {
         expect(await screen.findByText(/equipmentImport\.willCreate/)).toHaveTextContent('"parts":3');
         expect(mockApi.copyPreview).toHaveBeenCalledWith('facility-1', 'facility-2');
         expect(screen.queryByText('equipmentImport.duplicatesLabel')).not.toBeInTheDocument();
+        expect(screen.getByText(/equipmentImport\.copyTrackingOffPreview/)).toHaveTextContent('"machines":2');
 
         fireEvent.click(screen.getByRole('button', { name: 'equipmentImport.confirmCopy {"parts":3}' }));
         expect(await screen.findByRole('status')).toHaveTextContent('equipmentImport.result');
+        expect(screen.getByRole('status')).toHaveTextContent('equipmentImport.copyTrackingOffResult {"machines":2}');
         expect(mockApi.copy).toHaveBeenCalledWith('facility-1', {
             sourceFacilityId: 'facility-2', duplicates: 'skip', operationId: expect.stringMatching(/^[0-9a-f-]{36}$/),
         });

@@ -72,7 +72,8 @@ export default function EquipmentCopyPanel({ facilityId, onCopied }: EquipmentCo
         }
     };
 
-    const parts = summary ? (duplicates === 'skip' ? summary.ifSkip : summary.ifImport).parts : 0;
+    const target = summary ? (duplicates === 'skip' ? summary.ifSkip : summary.ifImport) : null;
+    const parts = target?.parts ?? 0;
 
     return (
         <div className="space-y-4">
@@ -96,6 +97,9 @@ export default function EquipmentCopyPanel({ facilityId, onCopied }: EquipmentCo
                     {summary && (
                         <div className="space-y-4">
                             <PlanSummary summary={summary} duplicates={duplicates} />
+                            {!!target?.trackingOff && (
+                                <p className="text-sm text-n-warn">{t('equipmentImport.copyTrackingOffPreview', { machines: target.trackingOff })}</p>
+                            )}
                             {summary.duplicates > 0 && <DuplicateChoice value={duplicates} onChange={setDuplicates} />}
                             {parts === 0 ? (
                                 <p className="text-sm text-n-muted">{t('equipmentImport.nothingToImport')}</p>

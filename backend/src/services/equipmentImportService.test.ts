@@ -21,7 +21,7 @@ import {
     copyFacilityEquipment,
     foldName,
     importEquipmentRows,
-    isPartOverdue,
+    isPartDueNow,
     issueFromValidatorMessage,
     loadCopyCandidates,
     planEquipmentRows,
@@ -135,6 +135,17 @@ describe('row validation (same rules as the single-part form)', () => {
         expect(ticked).toBe(true);
     });
 
+    it('requires the current counter on a tracked row, and accepts 0', async () => {
+        const [missing, zero] = await candidatesFor('A;B;;;30;;yes;;100;;', 'A;C;;;30;;yes;0;100;;');
+        expect(codes(missing)).toEqual(['currentRunningHours:COUNTER_REQUIRED']);
+        expect(zero.part).toMatchObject({ runningHoursEnabled: true, currentRunningHours: 0, nextMaintenanceHours: 100 });
+    });
+
+    it('treats an empty or 0 warning window as the form does: 50 hours', async () => {
+        const [empty, zero, given] = await candidatesFor('A;B;;;30;;yes;10;100;;', 'A;C;;;30;;yes;10;100;;0', 'A;D;;;30;;yes;10;100;;20');
+        expect([empty, zero, given].map((row) => row.part?.warningHoursBefore)).toEqual([50, 50, 20]);
+    });
+
     it('counts a part without last maintenance from today, as a hand-entered part', async () => {
         const [row] = await candidatesFor('A;B;;;30;;yes;200;100;;');
         expect(row.part).toMatchObject({
@@ -194,18 +205,20 @@ describe('systems and duplicates', () => {
             duplicates: 3,
             errors: 1,
             newSystems: 1,
-            ifSkip: { parts: 2, systems: 1 },
-            ifImport: { parts: 5, systems: 2 },
+            ifSkip: { parts: 2, systems: 1, trackingOff: 0 },
+            ifImport: { parts: 5, systems: 2, trackingOff: 0 },
         });
     });
 
-    it('marks a part overdue by date or by hours', async () => {
-        const [byDate, byHours, fine] = await candidatesFor(
+    it('counts a part as due now the way the scheduler does: within its warning window, by date or hours', async () => {
+        const [overdue, inDateWindow, inHoursWindow, untrackedHours, fine] = await candidatesFor(
             'A;B;;;30;01.01.2026;;;;;',
-            'A;C;;;30;;yes;1000;100;900;',
-            'A;D;;;30;20.11.2026;yes;1000;100;950;',
+            'A;C;;;10;22.11.2026;;;;;',
+            'A;D;;;365;;yes;1000;100;940;',
+            'A;E;;;365;;no;;;;',
+            'A;F;;;30;20.11.2026;yes;1000;100;990;',
         );
-        expect([byDate, byHours, fine].map((row) => isPartOverdue(row.part!))).toEqual([true, true, false]);
+        expect([overdue, inDateWindow, inHoursWindow, untrackedHours, fine].map((row) => isPartDueNow(row.part!))).toEqual([true, true, true, false, false]);
     });
 });
 
@@ -238,7 +251,7 @@ describe('import transaction', () => {
         expect(outcome).toEqual({
             outcome: 'written',
             replayed: false,
-            result: { partsCreated: 2, systemsCreated: 1, systemsUsed: 2, duplicatesSkipped: 1, duplicatesImported: 0, errorRows: 1 },
+            result: { partsCreated: 2, systemsCreated: 1, systemsUsed: 2, duplicatesSkipped: 1, duplicatesImported: 0, errorRows: 1, trackingOff: 0 },
         });
         expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
         const [newSystem] = tx.system.createMany.mock.calls[0][0].data;
@@ -350,7 +363,7 @@ describe('copy from another facility', () => {
         tx.facility.findFirst.mockResolvedValue({ id: 'facility-2' });
     });
 
-    it('copies structure and settings without history: counters at 0, next due from today', async () => {
+    it('copies structure and settings without history: counters at 0, next due from today, tracking off', async () => {
         tx.system.findMany.mockResolvedValue([{ name: 'Main engine', description: 'ME', parts: [sourcePart] }]);
         const candidates = await loadCopyCandidates(tx as unknown as TenantPrismaClient, 'facility-2');
 
@@ -362,13 +375,15 @@ describe('copy from another facility', () => {
             name: 'Injector',
             partNumber: 'FI-1',
             issues: [],
+            trackingOff: true,
             part: {
                 ...sourcePart,
+                runningHoursEnabled: false,
                 lastMaintenanceDate: null,
                 nextMaintenanceDate: new Date('2027-05-28T10:00:00.000Z'),
                 lastMaintenanceHours: null,
                 currentRunningHours: 0,
-                nextMaintenanceHours: 1000,
+                nextMaintenanceHours: null,
             },
         }]);
     });
@@ -386,7 +401,7 @@ describe('copy from another facility', () => {
             .mockResolvedValueOnce([]);
         const outcome = await copyFacilityEquipment(tenantDb(tx), { ...WRITE, duplicates: 'skip', sourceFacilityId: 'facility-2' });
 
-        expect(outcome).toMatchObject({ outcome: 'written', result: { partsCreated: 1, systemsCreated: 1 } });
+        expect(outcome).toMatchObject({ outcome: 'written', result: { partsCreated: 1, systemsCreated: 1, trackingOff: 1 } });
         expect(tx.system.createMany.mock.calls[0][0].data[0]).toMatchObject({ name: 'Main engine', description: 'ME', facilityId: 'facility-1' });
         expect(tx.activityLog.create.mock.calls[0][0].data).toMatchObject({
             entityType: 'EquipmentCopy',

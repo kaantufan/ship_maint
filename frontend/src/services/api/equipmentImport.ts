@@ -20,7 +20,8 @@ export interface EquipmentImportRow {
     newSystem: boolean;
     nextMaintenanceDate: string | null;
     nextMaintenanceHours: number | null;
-    overdue: boolean;
+    /** Due within its warning window (date or hours) as soon as it is imported. */
+    dueNow: boolean;
 }
 
 export interface EquipmentPlanSummary {
@@ -29,8 +30,8 @@ export interface EquipmentPlanSummary {
     duplicates: number;
     errors: number;
     newSystems: number;
-    ifSkip: { parts: number; systems: number };
-    ifImport: { parts: number; systems: number };
+    ifSkip: { parts: number; systems: number; trackingOff: number };
+    ifImport: { parts: number; systems: number; trackingOff: number };
 }
 
 export interface EquipmentImportPreview {
@@ -49,6 +50,8 @@ export interface EquipmentWriteResult {
     duplicatesSkipped: number;
     duplicatesImported: number;
     errorRows: number;
+    /** Copy only: parts copied with running-hours tracking off (absent in older replayed results). */
+    trackingOff?: number;
     replayed: boolean;
 }
 

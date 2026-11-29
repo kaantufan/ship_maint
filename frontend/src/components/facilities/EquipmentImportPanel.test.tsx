@@ -28,7 +28,7 @@ const summary = {
 
 const row = (rowNumber: number, status: 'ok' | 'duplicate' | 'error', extra: Record<string, unknown> = {}) => ({
     rowNumber, status, systemName: 'Ana makine', name: `Part ${rowNumber}`, partNumber: null, issues: [], duplicateOf: null,
-    newSystem: true, nextMaintenanceDate: '2026-12-29T00:00:00.000Z', nextMaintenanceHours: null, overdue: false, ...extra,
+    newSystem: true, nextMaintenanceDate: '2026-12-29T00:00:00.000Z', nextMaintenanceHours: null, dueNow: false, ...extra,
 });
 
 const preview = {
@@ -38,9 +38,9 @@ const preview = {
     ignoredColumns: ['Notes'],
     summary,
     rows: [
-        row(2, 'ok', { overdue: true }),
+        row(2, 'ok', { dueNow: true }),
         row(3, 'error', { issues: [{ column: 'name', code: 'REQUIRED', message: 'name is required' }] }),
-        row(4, 'duplicate', { duplicateOf: { kind: 'file', rowNumber: 2 }, overdue: true }),
+        row(4, 'duplicate', { duplicateOf: { kind: 'file', rowNumber: 2 }, dueNow: true }),
     ],
 };
 
@@ -75,7 +75,7 @@ describe('EquipmentImportPanel', () => {
         expect(screen.getByText(/equipmentImport\.fileInfo/)).toHaveTextContent('Windows-1254');
         expect(screen.getByText(/equipmentImport\.fileInfo/)).toHaveTextContent('"columns":"Notes"');
         expect(screen.getByText(/equipmentImport\.errorRowsNote/)).toBeInTheDocument();
-        expect(screen.getByText(/equipmentImport\.overdue/)).toHaveTextContent('"overdue":1');
+        expect(screen.getByText(/equipmentImport\.dueNow/)).toHaveTextContent('"due":1');
 
         const bodyRows = screen.getAllByRole('row').slice(1);
         expect(bodyRows.map((tr) => within(tr).getAllByRole('cell')[0].textContent)).toEqual(['3', '4', '2']);
@@ -86,7 +86,7 @@ describe('EquipmentImportPanel', () => {
 
         fireEvent.click(screen.getByLabelText('equipmentImport.duplicatesImport'));
         expect(screen.getByText(/equipmentImport\.willCreate/)).toHaveTextContent('"parts":2');
-        expect(screen.getByText(/equipmentImport\.overdue/)).toHaveTextContent('"overdue":2');
+        expect(screen.getByText(/equipmentImport\.dueNow/)).toHaveTextContent('"due":2');
 
         fireEvent.click(screen.getByRole('button', { name: 'equipmentImport.confirmImport {"parts":2}' }));
 
