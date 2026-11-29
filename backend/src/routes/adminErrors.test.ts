@@ -65,12 +65,56 @@ describe('sanitizeErrorText', () => {
         expect(sanitizeErrorText('', 10)).toBeNull();
     });
 
-    it('also redacts camelCase secret parameters, valued fragments and encoded e-mails', () => {
-        expect(sanitizeErrorText('GET /x?accessToken=abc&inviteToken=def&page=2', 500)).toBe('GET /x?accessToken=[REDACTED]&inviteToken=[REDACTED]&page=2');
-        expect(sanitizeErrorText('https://app.neryth.test/impersonate#code=one-time-code', 500)).toBe('https://app.neryth.test/impersonate#[REDACTED]');
-        expect(sanitizeErrorText('/a?x=1&amp;jwt=eyJhbGci', 500)).toBe('/a?x=1&amp;jwt=[REDACTED]');
-        expect(sanitizeErrorText('user owner%40acme.test failed', 500)).toBe('user [email] failed');
-        expect(sanitizeErrorText('Issue #42 at app.js:1:2', 500)).toBe('Issue #42 at app.js:1:2');
+    const JWT_SAMPLE = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyLTEifQ.c2lnbmF0dXJlLXZhbHVl';
+    const OPAQUE = 'a3f9c1d27b8e4f6091ab2c3d4e5f60718293a4b5c6d7e8f9';
+    // [label, input, expected output]
+    const cases: Array<[string, string, string]> = [
+        // Already handled before this change; must keep working.
+        ['query token', 'GET /reset?token=abc123&lang=tr', 'GET /reset?token=[REDACTED]&lang=tr'],
+        ['camelCase query', 'GET /x?accessToken=abc&inviteToken=def&page=2', 'GET /x?accessToken=[REDACTED]&inviteToken=[REDACTED]&page=2'],
+        ['&amp; split', '/a?x=1&amp;jwt=abc', '/a?x=1&amp;jwt=[REDACTED]'],
+        ['valued fragment', 'https://app.neryth.test/impersonate#code=one-time-code', 'https://app.neryth.test/impersonate#[REDACTED]'],
+        ['plain e-mail', 'failed for owner@acme.test', 'failed for [email]'],
+        ['%40 e-mail', 'user owner%40acme.test failed', 'user [email] failed'],
+        ['issue number stays', 'Issue #42 at app.js:1:2', 'Issue #42 at app.js:1:2'],
+        ['asset version stays', 'at https://app.neryth.test/app.js?v=3:1:2', 'at https://app.neryth.test/app.js?v=3:1:2'],
+        ['scoped package stays', 'at node_modules/@sentry/react/index.js', 'at node_modules/@sentry/react/index.js'],
+        ['package version stays', 'react@18.3.1 failed', 'react@18.3.1 failed'],
+        ['uuid path stays', '/api/v1/work-orders/11111111-1111-4111-8111-111111111111', '/api/v1/work-orders/11111111-1111-4111-8111-111111111111'],
+        // New shapes.
+        ['bare JWT', `token was ${JWT_SAMPLE} expired`, 'token was [REDACTED] expired'],
+        ['Authorization header', `Authorization: Bearer ${JWT_SAMPLE}`, 'Authorization: [REDACTED] [REDACTED]'],
+        ['bearer alone', 'sent Bearer abcdefgh12345678 upstream', 'sent Bearer [REDACTED] upstream'],
+        ['JSON token', '{"token":"abc123","page":2}', '{"token":"[REDACTED]","page":2}'],
+        ['JSON password', '{"password": "hunter22"}', '{"password": "[REDACTED]"}'],
+        ['JSON secret', "{'secret':'s3cr3t'}", "{'secret':'[REDACTED]'}"],
+        ['Prisma argument dump', 'Invalid `prisma.user.update()` invocation: data: { passwordHash: "$2b$10$abcdef", name: "Ada" }', 'Invalid `prisma.user.update()` invocation: data: { passwordHash: "[REDACTED]", name: "Ada" }'],
+        ['opaque path segment', `GET /invite/${OPAQUE}/accept`, 'GET /invite/[REDACTED]/accept'],
+        ['fragment without =', 'https://app.neryth.test/verify#abcdef', 'https://app.neryth.test/verify#[REDACTED]'],
+        ['?pass=', '/login?user=a&pass=hunter2', '/login?user=a&pass=[REDACTED]'],
+        ['?pwd=', '/login?pwd=hunter2', '/login?pwd=[REDACTED]'],
+        ['%2540 e-mail', 'invite owner%2540acme.test failed', 'invite [email] failed'],
+        ['fullwidth at', 'mail owner＠acme.test bounced', 'mail [email] bounced'],
+        ['&#64; e-mail', 'mail owner&#64;acme.test bounced', 'mail [email] bounced'],
+        ['IDN domain', 'mail ali@şirket.com.tr bounced', 'mail [email] bounced'],
+        ['localhost', 'mail root@localhost bounced', 'mail [email] bounced'],
+        ['bidi override', 'file ‮txt.exe‬ and ⁦x⁩', 'file txt.exe and x'],
+        ['C0 and C1 controls', 'a\u0000b\u0007c\u001Bd\u0085e\re', 'abcdee'],
+        ['tab and newline stay', 'line 1\n\tline 2', 'line 1\n\tline 2'],
+    ];
+
+    it.each(cases)('%s', (_label, input, expected) => {
+        expect(sanitizeErrorText(input, 5000)).toBe(expected);
+    });
+
+    it('stays fast on long hostile input', () => {
+        const started = Date.now();
+        for (const filler of ['a', '-', 'tokena', 'x@', '/a']) sanitizeErrorText(filler.repeat(20_000), 5000);
+        expect(Date.now() - started).toBeLessThan(2000);
+    });
+
+    it('returns null when only control characters were present', () => {
+        expect(sanitizeErrorText('‮\u0000', 10)).toBeNull();
     });
 });
 

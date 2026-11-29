@@ -27,12 +27,27 @@ const router = Router();
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const RELEASE_SHA = /^[0-9a-f]{40}$/;
+// Read-time redaction of untrusted error text (stored rows are never rewritten).
+// C0/C1 controls except tab and newline, and bidi overrides/isolates that could reorder text on screen.
+const CONTROL_AND_BIDI = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F‎‏‪-‮⁦-⁩]/g;
 const URL_WITH_QUERY = /[^\s"'()<>]+\?[^\s"'()<>]+/g;
-// Broader than the ingest list: any parameter whose name contains a secret-like word (camelCase, &amp; split).
-const SECRET_PARAM = /([?&;][^=&#\s"'()<>]*(?:token|secret|password|passwd|jwt|sig|key|code|session|auth)[^=&#\s"'()<>]*=)[^&#\s"'()<>]*/gi;
-// Fragments with values carry one-time codes here (impersonation handoff uses #code=).
-const VALUED_FRAGMENT = /#[^\s"'()<>]*=[^\s"'()<>]*/g;
-const EMAIL = /[A-Z0-9._%+-]+(?:@|%40)[A-Z0-9.-]+\.[A-Z]{2,}/gi;
+// Broader than the ingest list: any parameter whose name contains a secret-like word (camelCase, &amp; split), or is pass/pwd.
+// Name tested in the replacer (SECRET_PARAM_NAME), for the same backtracking reason as SECRET_PAIR.
+const SECRET_PARAM = /([?&;])([^=&#\s"'()<>?;]{1,64})=([^&#\s"'()<>]*)/g;
+const SECRET_PARAM_NAME = /token|secret|passw|pwd|jwt|sig|key|code|session|auth|^pass$/i;
+// key: value / "key": "value" / key=value pairs (JSON, headers, Prisma's argument dump in err.message).
+// The key test lives in SECRET_KEY: a key alternation inside this pattern backtracks catastrophically on "tokentoken...".
+const SECRET_PAIR = /(?<![A-Za-z0-9_-])(["']?)([A-Za-z0-9_-]{1,64})\1(\s*[:=]\s*)(\[REDACTED\]|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s,;}&)\]]+)/gi;
+const SECRET_KEY = /token|secret|passw|pwd|jwt|apikey|api_key|session|cookie|authorization|credential|hash/i;
+const AUTH_SCHEME =/\b(Bearer|Basic|Token)\s+[A-Za-z0-9._~+/=-]{8,}/gi;
+const JWT = /\beyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*/g;
+// Long opaque path segments (reset or invitation tokens); UUIDs stay, they are ids.
+const OPAQUE_SEGMENT = /\/([A-Za-z0-9_-]{32,})(?=[/?#\s"'()<>]|$)/g;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// Any fragment attached to a URL or path (impersonation handoff uses #code=); "issue #42" after a space stays.
+const URL_FRAGMENT = /([^\s#"'()<>])#[^\s"'()<>]+/g;
+// @, %40, %2540, fullwidth ＠ and &#64;/&#x40; forms; IDN and dotless (localhost) domains; domain needs a letter so "react@18.3.1" stays.
+const EMAIL = /[\p{L}\p{N}._%+-]+(?:@|%40|%2540|＠|&#64;|&#x40;)[\p{L}\p{N}-]*\p{L}[\p{L}\p{N}.-]*/giu;
 const SUMMARY_GROUP_CAP = 1000;
 const SUMMARY_CACHE_MS = 60 * 1000;
 
@@ -47,14 +62,27 @@ const SOURCE_WHERE: Record<Source, Prisma.ErrorTrackingLogWhereInput> = {
 const VIEWABLE_WHERE: Prisma.ErrorTrackingLogWhereInput = { OR: [SERVER_WHERE, BROWSER_WHERE] };
 const RELEASE_SOURCE: Record<Source, 'server' | 'client'> = { server: 'server', browser: 'client' };
 
-/** Redact token-like query values in every URL, mask e-mail addresses, truncate. */
+/** Strip control/bidi characters, redact secrets and e-mail addresses, truncate. */
 export function sanitizeErrorText(value: unknown, max: number): string | null {
     if (value === null || value === undefined || value === '') return null;
-    const text = String(value)
+    // Only what can be shown is scanned (plus a margin so a secret cut at the edge is still caught): bounds regex cost.
+    const text = String(value).slice(0, max + 512)
+        .replace(CONTROL_AND_BIDI, '')
         .replace(URL_WITH_QUERY, (url) => redactSensitiveQueryParams(url))
-        .replace(SECRET_PARAM, '$1[REDACTED]')
-        .replace(VALUED_FRAGMENT, '#[REDACTED]')
-        .replace(EMAIL, '[email]');
+        .replace(SECRET_PARAM, (match, lead: string, name: string) => (SECRET_PARAM_NAME.test(name) ? `${lead}${name}=[REDACTED]` : match))
+        // Before key/value pairs, so "Authorization: Bearer x" loses the credential, not just the word "Bearer".
+        .replace(AUTH_SCHEME, '$1 [REDACTED]')
+        .replace(SECRET_PAIR, (_match, quote: string, key: string, separator: string, secret: string) => {
+            if (secret === '[REDACTED]' || !SECRET_KEY.test(key)) return _match;
+            const wrap = secret.startsWith('"') ? '"' : secret.startsWith("'") ? "'" : '';
+            return `${quote}${key}${quote}${separator}${wrap}[REDACTED]${wrap}`;
+        })
+        .replace(JWT, '[REDACTED]')
+        .replace(OPAQUE_SEGMENT, (segment, value: string) => (UUID.test(value) ? segment : '/[REDACTED]'))
+        // E-mail before fragments, so "&#64;" is read as an address, not as a fragment.
+        .replace(EMAIL, '[email]')
+        .replace(URL_FRAGMENT, '$1#[REDACTED]');
+    if (!text) return null;
     return text.length > max ? `${text.slice(0, max)}…` : text;
 }
 
