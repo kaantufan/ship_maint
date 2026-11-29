@@ -709,7 +709,7 @@ redis_command() {
 check_queue_lag() {
     local queue waiting failed first_id last_id first_ts last_ts oldest_ts now_ms age_seconds
     now_ms=$(($(date -u +%s) * 1000))
-    for queue in document-processing document-malware-scan prediction-calculation pdf-generation; do
+    for queue in document-processing document-malware-scan pdf-generation; do
         waiting=$(redis_command LLEN "bull:${queue}:wait" || true)
         failed=$(redis_command ZCARD "bull:${queue}:failed" || true)
         [[ "$waiting" =~ ^[0-9]+$ && "$failed" =~ ^[0-9]+$ ]] || {

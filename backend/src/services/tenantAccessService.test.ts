@@ -41,10 +41,6 @@ vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma }));
 vi.mock('../utils/emailDeliverability', () => ({ checkEmailDeliverability }));
 vi.mock('./tenantQuotaService', () => ({ lockAndCheckTenantQuota: lockTenantQuota }));
 vi.mock('../utils/usernameGenerator', () => ({ generateUsername: vi.fn().mockResolvedValue('new.user') }));
-vi.mock('./emailService', () => ({
-    sendPasswordResetEmail: vi.fn().mockResolvedValue(undefined),
-    sendVerificationEmail: vi.fn().mockResolvedValue(undefined),
-}));
 vi.mock('../config/logger', () => ({ default: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 
 import {

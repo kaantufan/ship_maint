@@ -11,7 +11,6 @@ import {
 } from '../queues';
 import { createDocumentWorker } from './documentWorker';
 import { createDocumentMalwareScanWorker } from './documentMalwareScanWorker';
-import { createPredictionWorker } from './predictionWorker';
 import { createPDFWorker } from './pdfWorker';
 import logger from '../config/logger';
 import { validateStorageStartup } from '../config/storage';
@@ -59,10 +58,6 @@ const ACTIVE_WORKER_DEFINITIONS: readonly ActiveWorkerDefinition[] = [
         createWorker: createDocumentMalwareScanWorker,
     },
     {
-        queueName: QUEUE_NAMES.PREDICTION_CALCULATION,
-        createWorker: createPredictionWorker,
-    },
-    {
         queueName: QUEUE_NAMES.PDF_GENERATION,
         createWorker: createPDFWorker,
     },
@@ -84,7 +79,7 @@ export function clearWorkerReadiness(
  */
 export async function initializeWorkers(): Promise<void> {
     if (!isRedisAvailable()) {
-        logger.warn('⚠ Redis not available — BullMQ workers will NOT be started. Malware scanning, async PDF, document processing, and predictions are disabled. The API will still serve requests.');
+        logger.warn('⚠ Redis not available — BullMQ workers will NOT be started. Malware scanning, async PDF and document processing are disabled. The API will still serve requests.');
         return;
     }
 
@@ -485,7 +480,6 @@ export async function startWorkerContainerProcess(
 export {
     createDocumentWorker,
     createDocumentMalwareScanWorker,
-    createPredictionWorker,
     createPDFWorker,
 };
 

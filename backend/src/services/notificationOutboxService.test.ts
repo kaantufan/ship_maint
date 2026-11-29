@@ -9,11 +9,10 @@ import {
 } from './tenantAccessInvitationDelivery';
 
 const {
-  sendMailMock, sseMock, companyFindManyMock, getTenantPrismaMock,
+  sendMailMock, companyFindManyMock, getTenantPrismaMock,
   senderDisabledMock, senderDisabledForSubmissionMock, transportProfileMock,
 } = vi.hoisted(() => ({
   sendMailMock: vi.fn().mockResolvedValue({ state: 'accepted', acceptedRecipientCount: 1, rejectedRecipientCount: 0, attemptCount: 1 }),
-  sseMock: vi.fn(),
   companyFindManyMock: vi.fn().mockResolvedValue([]),
   getTenantPrismaMock: vi.fn(),
   senderDisabledMock: vi.fn().mockResolvedValue(false),
@@ -27,7 +26,6 @@ vi.mock('../config/email', () => ({
   getTenantAccessInvitationTransportProfile: transportProfileMock,
   buildEmailTransportMessageId: (value?: string) => value ? `<${value}@example.test>` : undefined,
 }));
-vi.mock('../routes/notificationStream', () => ({ sendSSEToUser: sseMock }));
 vi.mock('../config/logger', () => ({ default: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 vi.mock('../config/database', () => ({ prisma: { company: { findMany: companyFindManyMock } } }));
 vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma: getTenantPrismaMock }));
@@ -80,7 +78,6 @@ function db(overrides: Record<string, any> = {}) {
 describe('notification outbox processor', () => {
   beforeEach(() => {
     sendMailMock.mockReset().mockResolvedValue({ state: 'accepted', acceptedRecipientCount: 1, rejectedRecipientCount: 0, attemptCount: 1 });
-    sseMock.mockReset();
     companyFindManyMock.mockReset().mockResolvedValue([]);
     getTenantPrismaMock.mockReset();
     senderDisabledMock.mockReset().mockResolvedValue(false);
@@ -100,7 +97,6 @@ describe('notification outbox processor', () => {
     expect(second).toBe('sent');
     expect(tenant.notification.upsert).toHaveBeenCalledTimes(2);
     expect(tenant.notification.upsert.mock.calls[0][0].where).toEqual({ companyId_outboxId: { companyId: 'company-1', outboxId: 'outbox-1' } });
-    expect(sseMock).toHaveBeenCalledTimes(2);
   });
 
   it('dead-letters an unknown event without mapping it to SYSTEM_ALERT', async () => {
@@ -335,7 +331,6 @@ describe('notification outbox processor', () => {
     await expect(processNotificationOutboxRow(tenant, row({ channel }))).resolves.toBe('dead');
     expect(tenant.notification.upsert).not.toHaveBeenCalled();
     expect(sendMailMock).not.toHaveBeenCalled();
-    expect(sseMock).not.toHaveBeenCalled();
     expect(tenant.notificationOutbox.updateMany.mock.calls.at(-1)?.[0].data).toMatchObject({
       status: NotificationOutboxStatus.DEAD_LETTER,
       lastError: 'NOTIFICATION_RECIPIENT_FACILITY_ACCESS_REVOKED',
@@ -687,7 +682,7 @@ describe('notification outbox processor', () => {
     expect(queryRaw.mock.calls[0][0].values).toContain(100);
   });
 
-  it('suppresses disabled preferences, delivers email, and tolerates an SSE client failure', async () => {
+  it('suppresses disabled preferences and delivers email and in-app rows', async () => {
     const disabled = db({ notificationPreference: { findFirst: vi.fn().mockResolvedValue({ enabled: false }) } });
     expect(await processNotificationOutboxRow(disabled, row({ channel: NotificationOutboxChannel.EMAIL }))).toBe('sent');
     expect(sendMailMock).not.toHaveBeenCalled();
@@ -699,7 +694,6 @@ describe('notification outbox processor', () => {
       { maxAttempts: 1 },
     );
 
-    sseMock.mockImplementationOnce(() => { throw new Error('client disconnected'); });
     const inApp = db({ notificationPreference: { findFirst: vi.fn().mockResolvedValue({ enabled: true }) } });
     expect(await processNotificationOutboxRow(inApp, row())).toBe('sent');
     expect(inApp.notificationOutbox.updateMany.mock.calls.at(-1)?.[0].data.status).toBe(NotificationOutboxStatus.SENT);
