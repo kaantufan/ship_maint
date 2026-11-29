@@ -89,7 +89,13 @@ export default function WorkOrderEditModal({ isOpen, onClose, workOrder, onSaved
             else if (fresh[key] !== base.form[key] && fresh[key] !== form[key]) both.push({ key, theirs: fresh[key] });
         }
         setForm(merged);
-        setContested(both);
+        // A later refresh must not forget a contest that still applies: merge by field, and drop an
+        // entry only once the user's value matches the record.
+        setContested((previous) => {
+            const byKey = new Map(previous.map((entry) => [entry.key, entry]));
+            for (const entry of both) byKey.set(entry.key, entry);
+            return [...byKey.values()].filter(({ key }) => merged[key] !== fresh[key]);
+        });
         setBase({ version: workOrder.version, form: fresh });
     }, [conflict, workOrder, base, form]);
 
@@ -146,7 +152,6 @@ export default function WorkOrderEditModal({ isOpen, onClose, workOrder, onSaved
             await onSaved();
         } catch (error) {
             if ((error as { response?: { status?: number } }).response?.status === 409) {
-                setContested([]);
                 setConflict(true);
                 await onSaved();
                 return;

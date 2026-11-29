@@ -225,6 +225,39 @@ describe('WorkOrderEditModal', () => {
             await waitFor(() => expect(within(alert).getAllByRole('listitem')).toHaveLength(1));
             expect(within(alert).getByRole('listitem')).toHaveTextContent(/^Part$/);
         });
+
+        it('keeps naming a contested field when a third person changes something else, until the user matches it', async () => {
+            mocks.update.mockRejectedValueOnce({ response: { status: 409 } }).mockResolvedValueOnce({ data: {} });
+            const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+            const view = (wo: typeof workOrder) => (
+                <QueryClientProvider client={client}>
+                    <WorkOrderEditModal isOpen onClose={vi.fn()} workOrder={wo} onSaved={vi.fn().mockResolvedValue(undefined)} />
+                </QueryClientProvider>
+            );
+            const { rerender } = render(view(workOrder));
+            await screen.findByRole('option', { name: 'Pump' });
+
+            // A edits the description; B saved another description first, so A's save gets a 409.
+            fireEvent.change(screen.getByLabelText('common.description'), { target: { value: 'Mine' } });
+            fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+            const alert = await screen.findByRole('alert');
+            const byB = { ...workOrder, version: 4, description: 'Their note' };
+            rerender(view(byB));
+            await waitFor(() => expect(within(alert).getByRole('listitem')).toHaveTextContent('common.description: Their note'));
+
+            // C changes only the priority and the form refetches: the description warning still applies.
+            const byC = { ...byB, version: 5, priority: 'CRITICAL' };
+            rerender(view(byC));
+            await waitFor(() => expect(screen.getByLabelText('workOrders.priority')).toHaveValue('CRITICAL'));
+            expect(within(alert).getByRole('listitem')).toHaveTextContent('common.description: Their note');
+            expect(screen.getByLabelText('common.description')).toHaveValue('Mine');
+
+            // Once A takes B's text, the next refresh drops the entry.
+            fireEvent.change(screen.getByLabelText('common.description'), { target: { value: 'Their note' } });
+            rerender(view({ ...byC, version: 6, title: 'Renamed by D' }));
+            await waitFor(() => expect(screen.getByLabelText(/workOrders.workOrderTitle/)).toHaveValue('Renamed by D'));
+            expect(within(alert).queryByRole('listitem')).not.toBeInTheDocument();
+        });
     });
 
     it('shows the server message when the update is rejected', async () => {
