@@ -40,6 +40,12 @@ export function remainingLabels(row: MaintenancePlanRow, t: Translate): string[]
     return lines;
 }
 
+/** Status words; a part whose work is done and awaits approval says so (nothing needs to be opened). */
+export function statusLabel(row: MaintenancePlanRow, t: Translate): string {
+    const due = t(`maintenancePlan.status.${row.status}`);
+    return row.openWorkOrder?.awaitingApproval ? `${t('maintenancePlan.awaitingApproval')} (${due})` : due;
+}
+
 const hoursText = (t: Translate, hours: number | null) => (hours === null ? null : t('maintenancePlan.hours', { value: formatNumber(Math.round(hours)) }));
 
 function planTable(rows: MaintenancePlanRow[], t: Translate, term: { facility: string; system: string; part: string }): ExportTable {
@@ -50,7 +56,7 @@ function planTable(rows: MaintenancePlanRow[], t: Translate, term: { facility: s
             t('maintenancePlan.nextDueHours'), t('maintenancePlan.remaining'), t('common.status'), t('maintenancePlan.workOrder')],
         rows: rows.map((row) => [row.facility.name, row.system.name, row.name, row.partNumber, row.intervalDays, row.intervalHours,
             isoDate(row.lastMaintenanceDate), row.lastMaintenanceHours, isoDate(row.nextMaintenanceDate), row.nextMaintenanceHours,
-            remainingLabels(row, t).join(' / '), t(`maintenancePlan.status.${row.status}`), row.openWorkOrder?.workOrderNumber ?? null]),
+            remainingLabels(row, t).join(' / '), statusLabel(row, t), row.openWorkOrder?.workOrderNumber ?? null]),
     };
 }
 
@@ -169,21 +175,33 @@ export default function MaintenancePlanView() {
         },
         {
             key: 'remaining', title: t('maintenancePlan.remaining'), sortable: true,
-            render: (row: MaintenancePlanRow) => <Lines lines={remainingLabels(row, t)} strong={row.status === 'OVERDUE'} />,
+            render: (row: MaintenancePlanRow) => <Lines lines={remainingLabels(row, t)} strong={row.status === 'OVERDUE' && !row.openWorkOrder?.awaitingApproval} />,
         },
         {
             key: 'status', title: t('common.status'), sortable: true,
-            render: (row: MaintenancePlanRow) => (
+            render: (row: MaintenancePlanRow) => row.openWorkOrder?.awaitingApproval ? (
+                <StatusBadge status="PENDING" label={t('maintenancePlan.awaitingApproval')} />
+            ) : (
                 <StatusBadge status={row.status === 'PLANNED' ? 'UPCOMING' : row.status} label={t(`maintenancePlan.status.${row.status}`)} />
             ),
         },
         {
             key: 'workOrder', title: t('maintenancePlan.workOrder'),
             render: (row: MaintenancePlanRow) => row.openWorkOrder ? (
-                <Link to={`/work-orders/${row.openWorkOrder.id}`} className="inline-flex min-h-11 items-center gap-2 text-n-accent hover:underline">
-                    {row.openWorkOrder.workOrderNumber}
-                    <StatusBadge status={row.openWorkOrder.status} />
-                </Link>
+                <div className="flex flex-col items-start">
+                    <Link to={`/work-orders/${row.openWorkOrder.id}`} className="inline-flex min-h-11 items-center gap-2 text-n-accent hover:underline">
+                        {row.openWorkOrder.workOrderNumber}
+                        <StatusBadge status={row.openWorkOrder.status} />
+                    </Link>
+                    {row.openWorkOrder.maintenanceRecordId && (
+                        <Link
+                            to={`/maintenance?view=records&record=${encodeURIComponent(row.openWorkOrder.maintenanceRecordId)}`}
+                            className="inline-flex min-h-11 items-center text-sm text-n-accent hover:underline"
+                        >
+                            {t('maintenancePlan.openRecord')}
+                        </Link>
+                    )}
+                </div>
             ) : canCreateWorkOrder ? (
                 <button type="button" className="btn-secondary btn-sm !min-h-11 whitespace-nowrap" onClick={() => setCreateFor(row)}>
                     <Wrench size={14} className="mr-1" /> {t('maintenancePlan.createWorkOrder')}

@@ -695,6 +695,8 @@
     "overdueHours": "{{value}} h de atraso",
     "dueNow": "Vence agora",
     "createWorkOrder": "Criar ordem de serviço",
+    "awaitingApproval": "Feito, aguardando aprovação",
+    "openRecord": "Abrir o registro",
     "history": "Histórico",
     "historyOfListed": "Histórico dos itens listados",
     "exportCsv": "Exportar CSV",

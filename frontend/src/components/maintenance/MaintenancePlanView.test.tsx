@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
-import MaintenancePlanView, { remainingLabels } from './MaintenancePlanView';
+import MaintenancePlanView, { remainingLabels, statusLabel } from './MaintenancePlanView';
 import type { MaintenancePlanResponse, MaintenancePlanRow } from '../../services/api/maintenance';
 import { useAuthStore, type User, type UserRole } from '../../store/authStore';
 import { useFacilityStore, type FacilityInfo } from '../../store/facilityStore';
@@ -108,7 +108,7 @@ beforeEach(() => {
     useFacilityStore.setState({ currentFacilityId: 'facility-1', currentFacility: { id: 'facility-1', name: 'MV One' } as FacilityInfo });
     mocks.getSystems.mockResolvedValue({ data: [{ id: 'system-1', name: 'Propulsion' }, { id: 'system-2', name: 'Power' }] });
     mocks.getPlan.mockResolvedValue(response([
-        row('a', { status: 'OVERDUE', daysOverdue: 3, daysRemaining: -2, hoursTracked: true, hoursRemaining: -40, intervalHours: 500, nextMaintenanceHours: 1500, openWorkOrder: { id: 'wo-1', workOrderNumber: 'WO-1', status: 'OPEN' } }),
+        row('a', { status: 'OVERDUE', daysOverdue: 3, daysRemaining: -2, hoursTracked: true, hoursRemaining: -40, intervalHours: 500, nextMaintenanceHours: 1500, openWorkOrder: { id: 'wo-1', workOrderNumber: 'WO-1', status: 'OPEN', awaitingApproval: false, maintenanceRecordId: null } }),
         row('b'),
     ]));
     mocks.openPrintDocument.mockReturnValue(true);
@@ -200,6 +200,25 @@ describe('MaintenancePlanView', () => {
         expect(invalidate).toHaveBeenCalledWith({ queryKey: ['maintenance', 'plan'] });
         fireEvent.click(screen.getByRole('button', { name: 'close' }));
         expect(screen.queryByTestId('wo-modal')).not.toBeInTheDocument();
+    });
+
+    it('shows work that is done and awaiting approval as such, with links and no create action', async () => {
+        mocks.getPlan.mockResolvedValue(response([
+            row('done', {
+                status: 'OVERDUE', daysOverdue: 2,
+                openWorkOrder: { id: 'wo-7', workOrderNumber: 'WO-7', status: 'COMPLETED', awaitingApproval: true, maintenanceRecordId: 'rec-7' },
+            }),
+        ]));
+        renderView();
+        const line = (await screen.findByText('Item done')).closest('tr')!;
+        expect(within(line).getByText('maintenancePlan.awaitingApproval')).toBeInTheDocument();
+        expect(within(line).queryByText('maintenancePlan.status.OVERDUE')).not.toBeInTheDocument();
+        expect(within(line).queryByRole('button', { name: /maintenancePlan.createWorkOrder/ })).not.toBeInTheDocument();
+        expect(within(line).getByRole('link', { name: /WO-7/ })).toHaveAttribute('href', '/work-orders/wo-7');
+        expect(within(line).getByRole('link', { name: 'maintenancePlan.openRecord' })).toHaveAttribute('href', '/maintenance?view=records&record=rec-7');
+        expect(within(line).getByText('maintenancePlan.overdueDays:2').parentElement).not.toHaveClass('text-n-crit');
+        expect(statusLabel(row('done', { status: 'OVERDUE', openWorkOrder: { id: 'w', workOrderNumber: 'W', status: 'COMPLETED', awaitingApproval: true, maintenanceRecordId: null } }), (key) => key))
+            .toBe('maintenancePlan.awaitingApproval (maintenancePlan.status.OVERDUE)');
     });
 
     it('hides the create action from a viewer', async () => {

@@ -141,7 +141,6 @@ describe('GET /maintenance-plan scope', () => {
         expect(db.part.count.mock.calls[0][0].where.system.facilityId).toEqual({ in: ['facility-1'] });
         expect(db.workOrder.findMany.mock.calls[0][0].where).toMatchObject({
             partId: { in: ['a'] }, facilityId: { in: ['facility-1'] }, deletedAt: null,
-            status: { in: ['DRAFT', 'OPEN', 'IN_PROGRESS', 'ON_HOLD'] },
         });
         // An order in another facility never attaches to the row, even if the mock returns it.
         expect(res.body.data[0].openWorkOrder).toBeNull();
@@ -246,7 +245,25 @@ describe('GET /maintenance-plan filters, pagination and order', () => {
             { id: 'wo-2', workOrderNumber: 'WO-2', status: 'DRAFT', type: 'PLANNED', partId: 'a', facilityId: 'facility-1' },
         ]);
         const res = await plan(admin);
-        expect(res.body.data[0].openWorkOrder).toEqual({ id: 'wo-2', workOrderNumber: 'WO-2', status: 'DRAFT' });
+        expect(res.body.data[0].openWorkOrder).toEqual({ id: 'wo-2', workOrderNumber: 'WO-2', status: 'DRAFT', awaitingApproval: false, maintenanceRecordId: null });
+    });
+
+    it('treats a completed planned order whose record awaits approval as the cycle order, as the scheduler does', async () => {
+        db.part.findMany.mockResolvedValue([byDate('done', -2 * DAY)]);
+        db.workOrder.findMany.mockResolvedValue([
+            { id: 'wo-done', workOrderNumber: 'WO-7', status: 'COMPLETED', type: 'PLANNED', partId: 'done', facilityId: 'facility-1', maintenanceRecordId: 'rec-7' },
+        ]);
+        const res = await plan(admin);
+        expect(db.workOrder.findMany.mock.calls[0][0].where.OR).toEqual([
+            { status: { in: ['DRAFT', 'OPEN', 'IN_PROGRESS', 'ON_HOLD'] } },
+            { type: 'PLANNED', status: 'COMPLETED', maintenanceRecord: { companyId: 'company-1', status: 'PENDING' } },
+        ]);
+        // Still counted and sorted by its due state; the order says nothing needs to be opened.
+        expect(res.body.counts.OVERDUE).toBe(1);
+        expect(res.body.data[0]).toMatchObject({
+            status: 'OVERDUE',
+            openWorkOrder: { id: 'wo-done', workOrderNumber: 'WO-7', status: 'COMPLETED', awaitingApproval: true, maintenanceRecordId: 'rec-7' },
+        });
     });
 });
 

@@ -695,6 +695,8 @@
     "overdueHours": "逾期 {{value}} 小时",
     "dueNow": "现在到期",
     "createWorkOrder": "创建工单",
+    "awaitingApproval": "已完成，待审批",
+    "openRecord": "打开记录",
     "history": "历史",
     "historyOfListed": "所列项目的历史",
     "exportCsv": "导出 CSV",

@@ -695,6 +695,8 @@
     "overdueHours": "{{value}}시간 초과",
     "dueNow": "지금 기한",
     "createWorkOrder": "작업 지시 만들기",
+    "awaitingApproval": "완료, 승인 대기",
+    "openRecord": "기록 열기",
     "history": "이력",
     "historyOfListed": "목록 항목의 이력",
     "exportCsv": "CSV 내보내기",

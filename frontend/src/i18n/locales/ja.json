@@ -695,6 +695,8 @@
     "overdueHours": "{{value}}時間超過",
     "dueNow": "今が期限",
     "createWorkOrder": "作業指示を作成",
+    "awaitingApproval": "完了・承認待ち",
+    "openRecord": "記録を開く",
     "history": "履歴",
     "historyOfListed": "一覧の項目の履歴",
     "exportCsv": "CSVをエクスポート",

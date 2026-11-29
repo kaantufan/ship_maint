@@ -695,6 +695,8 @@
     "overdueHours": "متأخر {{value}} س",
     "dueNow": "مستحق الآن",
     "createWorkOrder": "إنشاء أمر عمل",
+    "awaitingApproval": "مُنجز، بانتظار الموافقة",
+    "openRecord": "فتح السجل",
     "history": "السجل",
     "historyOfListed": "سجل العناصر المعروضة",
     "exportCsv": "تصدير CSV",

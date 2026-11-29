@@ -739,6 +739,8 @@
     "overdueHours": "{{value}} h overdue",
     "dueNow": "Due now",
     "createWorkOrder": "Create work order",
+    "awaitingApproval": "Done, awaiting approval",
+    "openRecord": "Open the record",
     "history": "History",
     "historyOfListed": "History of listed items",
     "exportCsv": "Export CSV",

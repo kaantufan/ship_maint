@@ -118,7 +118,8 @@ export interface MaintenancePlanRow {
     daysRemaining: number | null;
     daysOverdue: number | null;
     hoursRemaining: number | null;
-    openWorkOrder: { id: string; workOrderNumber: string; status: string } | null;
+    /** The order of the current cycle; awaitingApproval: completed, its record not yet approved. */
+    openWorkOrder: { id: string; workOrderNumber: string; status: string; awaitingApproval: boolean; maintenanceRecordId: string | null } | null;
 }
 
 export interface MaintenancePlanResponse {

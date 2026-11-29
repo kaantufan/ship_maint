@@ -695,6 +695,8 @@
     "overdueHours": "{{value}} h überfällig",
     "dueNow": "Jetzt fällig",
     "createWorkOrder": "Arbeitsauftrag anlegen",
+    "awaitingApproval": "Erledigt, wartet auf Freigabe",
+    "openRecord": "Eintrag öffnen",
     "history": "Verlauf",
     "historyOfListed": "Verlauf der aufgeführten Positionen",
     "exportCsv": "CSV exportieren",

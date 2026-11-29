@@ -695,6 +695,8 @@
     "overdueHours": "просрочено на {{value}} ч",
     "dueNow": "Срок сейчас",
     "createWorkOrder": "Создать наряд",
+    "awaitingApproval": "Выполнено, ждёт утверждения",
+    "openRecord": "Открыть запись",
     "history": "История",
     "historyOfListed": "История позиций в списке",
     "exportCsv": "Экспорт в CSV",

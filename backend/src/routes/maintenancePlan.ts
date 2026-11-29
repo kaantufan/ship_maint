@@ -213,15 +213,21 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
         filtered.sort(compareRows(sort, dir));
         const pageRows = filtered.slice((page - 1) * limit, page * limit);
 
-        // The open work order of each listed part, in the part's own (accessible) facility.
+        // The work order of each listed part's cycle, in the part's own (accessible) facility. Same
+        // predicate as the scheduler's de-duplication (workOrderScheduler.ts, generateForPart, the
+        // openOrder query): open, or a completed planned order whose record still awaits a decision.
+        // The due date only moves on approval, so such a part stays due but needs no new order.
         const openOrders = pageRows.length === 0 ? [] : await db.workOrder.findMany({
             where: {
                 partId: { in: pageRows.map((row) => row.id) },
                 facilityId: { in: [...new Set(pageRows.map((row) => row.system.facility.id))] },
                 deletedAt: null,
-                status: { in: [...OPEN_WORK_ORDER_STATUSES] },
+                OR: [
+                    { status: { in: [...OPEN_WORK_ORDER_STATUSES] } },
+                    { type: 'PLANNED', status: 'COMPLETED', maintenanceRecord: { companyId: user.companyId, status: 'PENDING' } },
+                ],
             },
-            select: { id: true, workOrderNumber: true, status: true, type: true, partId: true, facilityId: true },
+            select: { id: true, workOrderNumber: true, status: true, type: true, partId: true, facilityId: true, maintenanceRecordId: true },
             orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
         });
 
@@ -250,7 +256,14 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
                     daysRemaining: row.daysRemaining,
                     daysOverdue: row.daysOverdue,
                     hoursRemaining: row.hoursRemaining,
-                    openWorkOrder: order ? { id: order.id, workOrderNumber: order.workOrderNumber, status: order.status } : null,
+                    openWorkOrder: order ? {
+                        id: order.id,
+                        workOrderNumber: order.workOrderNumber,
+                        status: order.status,
+                        // Done, record not yet approved: nothing to open, the approval moves the due date.
+                        awaitingApproval: order.status === 'COMPLETED',
+                        maintenanceRecordId: order.status === 'COMPLETED' ? order.maintenanceRecordId : null,
+                    } : null,
                 };
             }),
             pagination: { page, limit, total: filtered.length, pages: Math.ceil(filtered.length / limit) },
