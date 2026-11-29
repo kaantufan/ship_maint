@@ -8,7 +8,12 @@ import {
 } from '../utils/userAuthorizationVersion';
 import { applyLinkedStockDelta, InventoryServiceError } from './inventoryService';
 import { getFacilityCapabilities } from './capabilityService';
-import { MOBILE_MAX_OFFLINE_LEASE_DAYS, mobileAllowedOperationTypes } from './mobileAuthorizationService';
+import {
+    MOBILE_DEFAULT_OFFLINE_LEASE_DAYS,
+    configuredLeaseDays,
+    mobileAllowedOperationTypes,
+} from './mobileAuthorizationService';
+import { mobileExecutesAnyWorkOrder, mobileWorkExecutionScope } from './mobileFieldAccessService';
 import { notifyMobileRecordChanged, type MobileRecordChange } from './mobileDeliveryNotifier';
 import {
     lockMobileAccountAuthority,
@@ -25,7 +30,24 @@ import {
 } from './mobileSyncProtocol';
 
 type OperationState = 'CONFLICT' | 'REJECTED' | 'QUARANTINED';
-type MobileActor = { id: string; companyId: string; name: string; role: UserRole };
+type MobileActor = {
+    id: string;
+    companyId: string;
+    name: string;
+    role: UserRole;
+    rank?: { permissions?: readonly string[] | null } | null;
+};
+/** Per-tenant settings an operation needs; absent in direct calls, which then use the defaults. */
+type OperationContext = { offlineWindowDays?: number };
+/** The device time an operation claimed and the time recorded, for the audit trail. */
+type DeviceTime = { claimedAt: Date; recordedAt: Date };
+type OperationResult = {
+    serverVersion: string;
+    payload: Prisma.InputJsonValue;
+    deviceTime?: DeviceTime;
+    /** False when the operation was satisfied without changing anything. */
+    changed?: false;
+};
 type AccountRestriction = {
     code: 'MOBILE_ACCOUNT_READ_ONLY' | 'MOBILE_ACCOUNT_ACCESS_RESTRICTED' | 'MOBILE_AUTHORIZATION_STALE';
     message: string;
@@ -245,24 +267,57 @@ function expectedVersion(operation: MobileSyncOperation, payload: Record<string,
 }
 
 const DEVICE_CLOCK_SKEW_MS = 5 * 60_000;
-const DEVICE_TIME_WINDOW_MS = MOBILE_MAX_OFFLINE_LEASE_DAYS * 24 * 60 * 60_000;
+const DAY_MS = 24 * 60 * 60_000;
 
 /**
  * The signed operation clientTimestamp is when the work was done on the device (older apps
  * stamp the moment they sealed the batch). Use it only when plausible: not in the future beyond
- * a small skew, not before `notBefore`, not older than the longest offline grant. Else null,
- * and the caller keeps the server time.
+ * a small skew (clamped to now), not before `floor`, not older than the tenant's offline grant.
+ * Else null, and the caller keeps the server time; a time never rejects the work.
  */
-function plausibleDeviceTime(value: unknown, notBefore: Date | null | undefined, now = new Date()): Date | null {
+function plausibleDeviceTime(value: unknown, floor: Date | null, context: OperationContext, now = new Date()): Date | null {
     const at = value instanceof Date ? value : typeof value === 'string' ? new Date(value) : null;
-    if (!at || !Number.isFinite(at.getTime())) return null;
-    if (at.getTime() > now.getTime() + DEVICE_CLOCK_SKEW_MS || at.getTime() < now.getTime() - DEVICE_TIME_WINDOW_MS) return null;
-    if (notBefore instanceof Date && at.getTime() < notBefore.getTime()) return null;
+    if (!at || !Number.isFinite(at.getTime()) || floor === null) return null;
+    const windowMs = (context.offlineWindowDays ?? MOBILE_DEFAULT_OFFLINE_LEASE_DAYS) * DAY_MS;
+    if (at.getTime() > now.getTime() + DEVICE_CLOCK_SKEW_MS || at.getTime() < now.getTime() - windowMs) return null;
+    if (at.getTime() < floor.getTime()) return null;
     return at.getTime() > now.getTime() ? now : at;
 }
 
+/**
+ * The earliest moment work on this order by this user can have happened: its creation, the latest
+ * assignment to the user, or the latest start recorded in the office, whichever is last.
+ */
+async function workOrderTimeFloor(
+    tx: TenantPrismaClient,
+    workOrder: { id: string; createdAt: Date },
+    actor: MobileActor,
+): Promise<Date> {
+    const audit = await tx.workOrderAudit.findFirst({
+        where: {
+            workOrderId: workOrder.id,
+            companyId: actor.companyId,
+            OR: [
+                { action: 'ASSIGNMENT', newValue: actor.id },
+                { action: 'STATUS_CHANGE', newValue: 'IN_PROGRESS' },
+            ],
+        },
+        orderBy: { createdAt: 'desc' },
+        select: { createdAt: true },
+    });
+    return audit && audit.createdAt > workOrder.createdAt ? audit.createdAt : workOrder.createdAt;
+}
+
+function latestDate(first: Date, second: Date): Date {
+    return second > first ? second : first;
+}
+
+function deviceTime(operation: MobileSyncOperation, recordedAt: Date): DeviceTime {
+    return { claimedAt: new Date(operation.clientTimestamp), recordedAt };
+}
+
 function technicianEntityScope(actor: MobileActor) {
-    return actor.role === UserRole.TECHNICIAN ? { assignedToId: actor.id } : {};
+    return mobileWorkExecutionScope(actor);
 }
 
 async function loadWorkOrder(tx: TenantPrismaClient, operation: MobileSyncOperation, actor: MobileActor) {
@@ -288,16 +343,22 @@ async function loadWorkOrder(tx: TenantPrismaClient, operation: MobileSyncOperat
     return workOrder;
 }
 
-async function applyWorkOrderTransition(tx: TenantPrismaClient, operation: MobileSyncOperation, actor: MobileActor, target: 'IN_PROGRESS' | 'OPEN') {
+async function applyWorkOrderTransition(
+    tx: TenantPrismaClient,
+    operation: MobileSyncOperation,
+    actor: MobileActor,
+    target: 'IN_PROGRESS' | 'OPEN',
+): Promise<OperationResult> {
     const payload = exactPayload(operation.payload, ['expectedVersion']);
     const version = expectedVersion(operation, payload);
     const workOrder = await loadWorkOrder(tx, operation, actor);
-    if (target === 'IN_PROGRESS' && workOrder.status === 'IN_PROGRESS') {
-        // Started already (office, web or an earlier partial sync). Authorization and assignee scope
-        // were checked exactly as for a fresh start; later operations keep their own version checks.
+    if (target === 'IN_PROGRESS' && workOrder.status === 'IN_PROGRESS' && workOrder.version === version) {
+        // The app read it already started and nothing changed since: the start is satisfied as is.
+        // Completion then still expects version + 1 and accepts exactly this version (noOpStartAt).
         return {
-            serverVersion: String(workOrder.version),
-            payload: { status: target, version: workOrder.version, actorId: actor.id },
+            serverVersion: String(version),
+            payload: { status: target, version, actorId: actor.id },
+            changed: false,
         };
     }
     const expectedStatus = target === 'IN_PROGRESS' ? 'OPEN' : 'IN_PROGRESS';
@@ -324,6 +385,22 @@ async function checklistItemsAnsweredNo(
     workOrderId: string,
     actor: MobileActor,
 ): Promise<Array<{ id: string; description: string }> | null> {
+    // Only this device's answers from its current attempt: after its latest applied start.
+    const start = await tx.mobileSyncOperation.findFirst({
+        where: {
+            companyId: actor.companyId,
+            facilityId: operation.facilityId,
+            userId: actor.id,
+            deviceId: operation.deviceId,
+            entityType: 'WorkOrder',
+            entityId: workOrderId,
+            operationType: 'WORK_ORDER_START',
+            status: 'APPLIED',
+        },
+        orderBy: [{ processedAt: 'desc' }, { id: 'desc' }],
+        select: { processedAt: true },
+    });
+    if (!start?.processedAt) return null;
     const open = await tx.workOrderChecklist.findMany({
         where: { workOrderId, isCompleted: false },
         select: { id: true, description: true },
@@ -334,9 +411,12 @@ async function checklistItemsAnsweredNo(
             companyId: actor.companyId,
             facilityId: operation.facilityId,
             userId: actor.id,
+            deviceId: operation.deviceId,
+            entityType: 'WorkOrderChecklist',
+            entityId: { in: open.map((item) => item.id) },
             operationType: 'CHECKLIST_ITEM_CAS',
             status: 'APPLIED',
-            entityId: { in: open.map((item) => item.id) },
+            processedAt: { gt: start.processedAt },
         },
         select: { entityId: true, payload: true },
         orderBy: [{ processedAt: 'desc' }, { id: 'desc' }],
@@ -353,11 +433,11 @@ async function checklistItemsAnsweredNo(
 }
 
 /**
- * True when this device's start of the work order was satisfied without a version bump at
- * exactly `version` (it was already IN_PROGRESS when the app read it). The app then expects
- * version + 1 at completion; the current version still equals `version`, so nothing changed since.
+ * True when this device's start, sent with base `version`, was satisfied without a change (the app
+ * read the order already IN_PROGRESS at `version`). The app still expects `version` + 1 at
+ * completion, so the order must then be exactly at `version`: anything newer is an office change.
  */
-async function startWasSatisfiedAt(
+async function noOpStartAt(
     tx: TenantPrismaClient,
     operation: MobileSyncOperation,
     actor: MobileActor,
@@ -369,8 +449,9 @@ async function startWasSatisfiedAt(
             facilityId: operation.facilityId,
             userId: actor.id,
             deviceId: operation.deviceId,
-            operationType: 'WORK_ORDER_START',
+            entityType: 'WorkOrder',
             entityId: operation.entityId,
+            operationType: 'WORK_ORDER_START',
             status: 'APPLIED',
             baseVersion: String(version),
             serverVersion: String(version),
@@ -380,17 +461,37 @@ async function startWasSatisfiedAt(
     return start !== null;
 }
 
+const FINDINGS_BUDGET = 9_000;
+
+/** Fixed English, like the other server-written mobile texts; the first line names the finding. */
 function checklistNoFindings(items: ReadonlyArray<{ description: string }>): string {
-    // shortcut: fixed English wording like the other server-written mobile comments; translate when server texts are localized.
-    return `Checklist answered No:\n${items.map((item) => `- ${item.description}`).join('\n')}`.slice(0, 10_000);
+    // shortcut: English only; translate when server-written texts are localized.
+    const lines = [`Checklist answered No (${items.length}):`];
+    let used = lines[0]!.length;
+    for (const [index, item] of items.entries()) {
+        const line = `- ${item.description}`;
+        if (used + line.length + 1 > FINDINGS_BUDGET) {
+            lines.push(`…and ${items.length - index} more`);
+            break;
+        }
+        lines.push(line);
+        used += line.length + 1;
+    }
+    return lines.join('\n');
 }
 
-async function applyCompletion(tx: TenantPrismaClient, operation: MobileSyncOperation, actor: MobileActor) {
+async function applyCompletion(
+    tx: TenantPrismaClient,
+    operation: MobileSyncOperation,
+    actor: MobileActor,
+    context: OperationContext,
+): Promise<OperationResult> {
     const payload = exactPayload(operation.payload, ['expectedVersion', 'workDescription', 'actualHours', 'notes']);
     const expected = expectedVersion(operation, payload);
     const workOrder = await loadWorkOrder(tx, operation, actor);
-    const version = workOrder.version === expected - 1 && await startWasSatisfiedAt(tx, operation, actor, workOrder.version)
-        ? workOrder.version
+    // A correction carries the version the server showed; a first submission expects its start's + 1.
+    const version = !operation.correctionForOperationId && await noOpStartAt(tx, operation, actor, expected - 1)
+        ? expected - 1
         : expected;
     if (workOrder.status !== 'IN_PROGRESS' || workOrder.version !== version) {
         fail('CONFLICT', 'WORK_ORDER_STATE_CONFLICT', 'Work order must still be IN_PROGRESS at the expected version');
@@ -408,8 +509,9 @@ async function applyCompletion(tx: TenantPrismaClient, operation: MobileSyncOper
         fail('CONFLICT', 'WORK_ORDER_COMPLETION_REQUIRED', 'Complete every checklist item before completing the work order');
     }
     const findings = answeredNo.length > 0 ? checklistNoFindings(answeredNo) : null;
-    // When the work was finished on the device; the record keeps its server createdAt alongside.
-    const completedAt = plausibleDeviceTime(operation.clientTimestamp, workOrder.createdAt) ?? new Date();
+    // When the work was finished on the device; the server time stays in the audit row below.
+    const completedAt = plausibleDeviceTime(operation.clientTimestamp, await workOrderTimeFloor(tx, workOrder, actor), context)
+        ?? new Date();
     const activeTimer = await tx.timeEntry.findFirst({
         where: { workOrderId: workOrder.id, companyId: actor.companyId, endTime: null },
         select: { id: true },
@@ -428,7 +530,8 @@ async function applyCompletion(tx: TenantPrismaClient, operation: MobileSyncOper
                 partId: workOrder.partId,
                 performedDate: completedAt,
                 workDescription,
-                notes: findings ? [notes, findings].filter(Boolean).join('\n\n') : notes,
+                // The finding leads, so an approver reads it first.
+                notes: findings ? [findings, notes].filter(Boolean).join('\n\n') : notes,
                 performedById: actor.id,
                 performedByNameSnapshot: actor.name,
                 status: 'PENDING',
@@ -465,10 +568,40 @@ async function applyCompletion(tx: TenantPrismaClient, operation: MobileSyncOper
             },
         });
     }
-    return { serverVersion: String(version + 1), payload: { status: 'COMPLETED', version: version + 1 } };
+    // The web completion's audit row, plus when the work was done and when it reached the server.
+    await tx.workOrderAudit.create({
+        data: {
+            workOrderId: workOrder.id,
+            companyId: actor.companyId,
+            action: 'STATUS_CHANGE',
+            oldValue: 'IN_PROGRESS',
+            newValue: 'COMPLETED',
+            changedById: actor.id,
+            changedByNameSnapshot: actor.name,
+            metadata: {
+                source: 'MOBILE',
+                opId: operation.opId,
+                maintenanceRecordId,
+                deviceCompletedAt: new Date(operation.clientTimestamp).toISOString(),
+                recordedCompletedAt: completedAt.toISOString(),
+                ...(operation.createdAt instanceof Date ? { serverReceivedAt: operation.createdAt.toISOString() } : {}),
+                serverAppliedAt: new Date().toISOString(),
+            },
+        },
+    });
+    return {
+        serverVersion: String(version + 1),
+        payload: { status: 'COMPLETED', version: version + 1 },
+        deviceTime: deviceTime(operation, completedAt),
+    };
 }
 
-async function applyChecklistCas(tx: TenantPrismaClient, operation: MobileSyncOperation, actor: MobileActor) {
+async function applyChecklistCas(
+    tx: TenantPrismaClient,
+    operation: MobileSyncOperation,
+    actor: MobileActor,
+    context: OperationContext,
+): Promise<OperationResult> {
     const payload = exactPayload(operation.payload, ['workOrderId', 'expectedCompleted', 'newCompleted']);
     const workOrderId = boundedString(payload.workOrderId, 'workOrderId', 64)!;
     if (typeof payload.expectedCompleted !== 'boolean' || typeof payload.newCompleted !== 'boolean') {
@@ -484,7 +617,7 @@ async function applyChecklistCas(tx: TenantPrismaClient, operation: MobileSyncOp
                 ...technicianEntityScope(actor),
             },
         },
-        select: { id: true, isCompleted: true, workOrder: { select: { status: true, createdAt: true } } },
+        select: { id: true, isCompleted: true, createdAt: true, workOrder: { select: { id: true, status: true, createdAt: true } } },
     });
     if (!checklist) fail('REJECTED', 'MOBILE_ENTITY_NOT_FOUND', 'Checklist item was not found in the authorized facility');
     // Same rule as workOrderService.assertChecklistMutable: terminal work orders keep their checklist.
@@ -494,22 +627,35 @@ async function applyChecklistCas(tx: TenantPrismaClient, operation: MobileSyncOp
     if (checklist.isCompleted !== payload.expectedCompleted) {
         fail('CONFLICT', 'CHECKLIST_CAS_CONFLICT', 'Checklist item changed since it was read');
     }
+    const completedAt = payload.newCompleted
+        ? plausibleDeviceTime(operation.clientTimestamp, latestDate(
+            checklist.createdAt,
+            await workOrderTimeFloor(tx, checklist.workOrder, actor),
+        ), context) ?? new Date()
+        : null;
     const update = await tx.workOrderChecklist.updateMany({
         where: { id: checklist.id, workOrderId, isCompleted: payload.expectedCompleted },
         data: {
             isCompleted: payload.newCompleted,
-            completedAt: payload.newCompleted
-                ? plausibleDeviceTime(operation.clientTimestamp, checklist.workOrder.createdAt) ?? new Date()
-                : null,
+            completedAt,
             completedById: payload.newCompleted ? actor.id : null,
             completedByNameSnapshot: payload.newCompleted ? actor.name : null,
         },
     });
     if (update.count !== 1) fail('CONFLICT', 'CHECKLIST_CAS_CONFLICT', 'Checklist item changed since it was read');
-    return { serverVersion: payload.newCompleted ? 'completed' : 'open', payload: { workOrderId, isCompleted: payload.newCompleted } };
+    return {
+        serverVersion: payload.newCompleted ? 'completed' : 'open',
+        payload: { workOrderId, isCompleted: payload.newCompleted },
+        ...(completedAt ? { deviceTime: deviceTime(operation, completedAt) } : {}),
+    };
 }
 
-async function applyMeasurement(tx: TenantPrismaClient, operation: MobileSyncOperation, actor: MobileActor) {
+async function applyMeasurement(
+    tx: TenantPrismaClient,
+    operation: MobileSyncOperation,
+    actor: MobileActor,
+    context: OperationContext,
+): Promise<OperationResult> {
     const payload = exactPayload(operation.payload, ['reading', 'notes', 'expectedVersion']);
     const version = expectedVersion(operation, payload);
     const reading = Number(payload.reading);
@@ -521,7 +667,7 @@ async function applyMeasurement(tx: TenantPrismaClient, operation: MobileSyncOpe
             id: operation.entityId,
             deletedAt: null,
             system: { facilityId: operation.facilityId, deletedAt: null },
-            ...(actor.role === UserRole.TECHNICIAN ? {
+            ...(!mobileExecutesAnyWorkOrder(actor) ? {
                 workOrders: {
                     some: {
                         facilityId: operation.facilityId,
@@ -543,18 +689,40 @@ async function applyMeasurement(tx: TenantPrismaClient, operation: MobileSyncOpe
         data: { currentRunningHours: reading, version: { increment: 1 } },
     });
     if (updated.count !== 1) fail('CONFLICT', 'MEASUREMENT_VERSION_CONFLICT', 'Meter state changed before the append committed');
+    // The reading belongs to one of the active orders on this meter the actor may execute; the
+    // earliest of their floors is the earliest moment it can have been taken.
+    const parents = await tx.workOrder.findMany({
+        where: {
+            partId: part.id,
+            facilityId: operation.facilityId,
+            deletedAt: null,
+            status: { notIn: ['COMPLETED', 'CANCELLED'] },
+            ...technicianEntityScope(actor),
+        },
+        select: { id: true, createdAt: true },
+    });
+    let floor: Date | null = null;
+    for (const parent of parents) {
+        const parentFloor = await workOrderTimeFloor(tx, parent, actor);
+        if (floor === null || parentFloor < floor) floor = parentFloor;
+    }
+    const recordedAt = plausibleDeviceTime(operation.clientTimestamp, floor, context) ?? new Date();
     const log = await tx.runningHoursLog.create({
         data: {
             reading,
             notes: payload.notes === undefined ? null : boundedString(payload.notes, 'notes', 1_000, false),
-            recordedAt: plausibleDeviceTime(operation.clientTimestamp, null) ?? new Date(),
+            recordedAt,
             partId: part.id,
             recordedById: actor.id,
             recordedByNameSnapshot: actor.name,
             companyId: actor.companyId,
         },
     });
-    return { serverVersion: String(version + 1), payload: { readingId: log.id, partId: part.id, reading, version: version + 1 } };
+    return {
+        serverVersion: String(version + 1),
+        payload: { readingId: log.id, partId: part.id, reading, version: version + 1 },
+        deviceTime: deviceTime(operation, recordedAt),
+    };
 }
 
 async function applyComment(tx: TenantPrismaClient, operation: MobileSyncOperation, actor: MobileActor) {
@@ -572,7 +740,12 @@ async function applyComment(tx: TenantPrismaClient, operation: MobileSyncOperati
     return { serverVersion: comment.updatedAt?.toISOString?.() ?? comment.createdAt.toISOString(), payload: { commentId: comment.id, workOrderId: workOrder.id } };
 }
 
-async function applyTimeEntry(tx: TenantPrismaClient, operation: MobileSyncOperation, actor: MobileActor) {
+async function applyTimeEntry(
+    tx: TenantPrismaClient,
+    operation: MobileSyncOperation,
+    actor: MobileActor,
+    context: OperationContext,
+): Promise<OperationResult> {
     const payload = exactPayload(operation.payload, ['startTime', 'endTime']);
     const workOrder = await loadWorkOrder(tx, operation, actor);
     if (workOrder.status === 'COMPLETED' || workOrder.status === 'CANCELLED') {
@@ -584,8 +757,10 @@ async function applyTimeEntry(tx: TenantPrismaClient, operation: MobileSyncOpera
         fail('REJECTED', 'MOBILE_OPERATION_PAYLOAD_INVALID', 'Time entry interval is invalid');
     }
     // An implausible device interval keeps its duration but ends now, as it effectively did before.
-    const deviceStart = plausibleDeviceTime(start, workOrder.createdAt);
-    const deviceEnd = plausibleDeviceTime(end, workOrder.createdAt);
+    const floor = await workOrderTimeFloor(tx, workOrder, actor);
+    const deviceStart = plausibleDeviceTime(start, floor, context);
+    const deviceEnd = plausibleDeviceTime(end, floor, context);
+    const claimedEnd = end;
     if (deviceStart && deviceEnd && deviceEnd > deviceStart) {
         start = deviceStart;
         end = deviceEnd;
@@ -610,7 +785,11 @@ async function applyTimeEntry(tx: TenantPrismaClient, operation: MobileSyncOpera
             companyId: actor.companyId,
         },
     });
-    return { serverVersion: entry.id, payload: { timeEntryId: entry.id, workOrderId: workOrder.id } };
+    return {
+        serverVersion: entry.id,
+        payload: { timeEntryId: entry.id, workOrderId: workOrder.id },
+        deviceTime: { claimedAt: claimedEnd, recordedAt: end },
+    };
 }
 
 async function applyEvidence(tx: TenantPrismaClient, operation: MobileSyncOperation, actor: MobileActor) {
@@ -776,18 +955,23 @@ async function applyInventoryConsumption(tx: TenantPrismaClient, operation: Mobi
     return { serverVersion: command.id, payload: result };
 }
 
-export async function applyMobileOperation(tx: TenantPrismaClient, operation: MobileSyncOperation, actor: MobileActor) {
+export async function applyMobileOperation(
+    tx: TenantPrismaClient,
+    operation: MobileSyncOperation,
+    actor: MobileActor,
+    context: OperationContext = {},
+): Promise<OperationResult> {
     if (mobileExpectedEntityType(operation.operationType) !== operation.entityType) {
         fail('REJECTED', 'MOBILE_OPERATION_ENTITY_TYPE_MISMATCH', 'Operation type does not match its authoritative entity type');
     }
     switch (operation.operationType) {
         case 'WORK_ORDER_START': return applyWorkOrderTransition(tx, operation, actor, 'IN_PROGRESS');
         case 'WORK_ORDER_PAUSE': return applyWorkOrderTransition(tx, operation, actor, 'OPEN');
-        case 'WORK_ORDER_COMPLETION_SUBMIT': return applyCompletion(tx, operation, actor);
-        case 'CHECKLIST_ITEM_CAS': return applyChecklistCas(tx, operation, actor);
-        case 'MEASUREMENT_APPEND': return applyMeasurement(tx, operation, actor);
+        case 'WORK_ORDER_COMPLETION_SUBMIT': return applyCompletion(tx, operation, actor, context);
+        case 'CHECKLIST_ITEM_CAS': return applyChecklistCas(tx, operation, actor, context);
+        case 'MEASUREMENT_APPEND': return applyMeasurement(tx, operation, actor, context);
         case 'COMMENT_APPEND': return applyComment(tx, operation, actor);
-        case 'TIME_ENTRY_APPEND': return applyTimeEntry(tx, operation, actor);
+        case 'TIME_ENTRY_APPEND': return applyTimeEntry(tx, operation, actor, context);
         case 'EVIDENCE_DESCRIPTOR_APPEND': return applyEvidence(tx, operation, actor);
         case 'INVENTORY_CONSUMPTION_APPEND': return applyInventoryConsumption(tx, operation, actor);
         default: return fail('REJECTED', 'MOBILE_OPERATION_ONLINE_ONLY', 'Operation requires an online workflow');
@@ -847,7 +1031,7 @@ async function lockAuthoritativeParentWorkOrders(
     if (expectedEntityType === null || expectedEntityType !== operation.entityType) {
         fail('REJECTED', 'MOBILE_OPERATION_ENTITY_TYPE_MISMATCH', 'Operation type does not match its authoritative entity type');
     }
-    const technicianId = actor.role === UserRole.TECHNICIAN ? actor.id : null;
+    const technicianId = mobileExecutesAnyWorkOrder(actor) ? null : actor.id;
     if (expectedEntityType === 'Part') {
         const parents = await tx.$queryRaw(Prisma.sql`
             SELECT "id", "assignedToId", "createdById"
@@ -861,7 +1045,7 @@ async function lockAuthoritativeParentWorkOrders(
             ORDER BY "id"
             FOR UPDATE
         `) as WorkOrderAudience[];
-        if (actor.role === UserRole.TECHNICIAN && parents.length === 0) {
+        if (technicianId !== null && parents.length === 0) {
             fail('REJECTED', 'MOBILE_ENTITY_NOT_FOUND', 'No active assigned work order authorizes this measurement');
         }
         return parents;
@@ -1161,11 +1345,12 @@ export function createMobileSyncProcessor(dependencies: {
                         throw new MobileOperationOutcomeError('REJECTED', 'MOBILE_DEPENDENCY_FAILED', 'An operation dependency did not apply');
                     }
                 }
-                const actor = {
+                const actor: MobileActor = {
                     id: principal.id,
                     companyId,
                     name: principal.name,
                     role: principal.role,
+                    rank: principal.rank,
                 };
                 const parentWorkOrders = await lockAuthoritativeParentWorkOrders(tenantTransaction, operation, actor);
                 const usesDatabaseChangeFeed = DATABASE_CDC_OPERATION_TYPES.has(operation.operationType);
@@ -1174,8 +1359,10 @@ export function createMobileSyncProcessor(dependencies: {
                         SELECT set_config('neryth.mobile_operation_id', ${operation.id}, true)
                     `);
                 }
-                const result = await applyMobileOperation(tenantTransaction, operation, actor);
-                const changeId = usesDatabaseChangeFeed
+                const result = await applyMobileOperation(tenantTransaction, operation, actor, {
+                    offlineWindowDays: configuredLeaseDays(featureRecord(principal.company.features)),
+                });
+                const changeId = usesDatabaseChangeFeed || result.changed === false
                     ? null
                     : await writeOperationChangeEvents(tenantTransaction, operation, result, parentWorkOrders);
                 await tx.activityLog.create({
@@ -1191,7 +1378,18 @@ export function createMobileSyncProcessor(dependencies: {
                         companyId,
                         facilityId: operation.facilityId,
                         outcome: 'APPLIED',
-                        metadata: { opId: operation.opId, operationType: operation.operationType, changeId },
+                        metadata: {
+                            opId: operation.opId,
+                            operationType: operation.operationType,
+                            changeId,
+                            ...(result.changed === false ? { unchanged: true } : {}),
+                            // Claimed device time next to the time recorded; this row's createdAt is the server time.
+                            ...(result.deviceTime ? {
+                                deviceTime: result.deviceTime.claimedAt.toISOString(),
+                                recordedTime: result.deviceTime.recordedAt.toISOString(),
+                                serverReceivedAt: operation.createdAt.toISOString(),
+                            } : {}),
+                        },
                     },
                 });
                 const finalized = await tx.mobileSyncOperation.updateMany({
@@ -1199,7 +1397,7 @@ export function createMobileSyncProcessor(dependencies: {
                     data: { status: 'APPLIED', serverVersion: result.serverVersion, processedAt: authority.databaseNow, lockedAt: null, lockToken: null, errorCode: null, errorMessage: null },
                 });
                 if (finalized.count !== 1) throw new Error('Mobile operation processing lease was lost');
-                if (STATUS_TRANSITION_OPERATION_TYPES.has(operation.operationType)) {
+                if (STATUS_TRANSITION_OPERATION_TYPES.has(operation.operationType) && result.changed !== false) {
                     committedNotices.push({
                         companyId,
                         facilityId: operation.facilityId,

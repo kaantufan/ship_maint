@@ -101,6 +101,24 @@ export function assertMobileAssetReadRole(auth: MobileAuthContext): void {
     }
 }
 
+/**
+ * Who may execute (start, pause, complete, answer the checklist of) a work order from the app: the
+ * web rule (assignee, a rank holding WORK_ORDER_MANAGE, an administrator), except that technicians
+ * stay assignee-only as they always were on mobile. Read scopes are unchanged.
+ */
+export function mobileExecutesAnyWorkOrder(user: {
+    role: UserRole;
+    rank?: { permissions?: readonly string[] | null } | null;
+}): boolean {
+    return user.role === UserRole.ADMIN
+        || user.role === UserRole.SUPER_ADMIN
+        || (user.role === UserRole.MANAGER && user.rank?.permissions?.includes('WORK_ORDER_MANAGE') === true);
+}
+
+export function mobileWorkExecutionScope(user: { id: string; role: UserRole; rank?: { permissions?: readonly string[] | null } | null }) {
+    return mobileExecutesAnyWorkOrder(user) ? {} : { assignedToId: user.id };
+}
+
 export function mobileWorkOrderScope(auth: { user: { id: string; role: UserRole } }, facilityId: string, id?: string) {
     return {
         ...(id ? { id } : {}),
