@@ -378,14 +378,14 @@ dbDescribe('planned work order generation on real PostgreSQL', () => {
             expect(await workOrdersFor(t.partId)).toHaveLength(0);
         });
 
-        it('leaves a deactivated assignee out and keeps the order unassigned (DRAFT)', async () => {
+        it('leaves a deactivated assignee out and opens the order unassigned (OPEN)', async () => {
             const t = await tenant({ withTechnician: true });
             await prisma.user.update({ where: { id: t.technicianId! }, data: { isActive: false } });
 
             await generatePlannedWorkOrders();
 
             const [wo] = await workOrdersFor(t.partId);
-            expect(wo).toMatchObject({ assignedToId: null, status: 'DRAFT' });
+            expect(wo).toMatchObject({ assignedToId: null, status: 'OPEN' });
         });
     });
 

@@ -1490,6 +1490,25 @@ describe('assignWorkOrder', () => {
             expect(db.workOrder.updateMany).not.toHaveBeenCalled();
         });
 
+        it('lets a technician take a planned order the scheduler opened for a part with no assignee', async () => {
+            // The scheduler's shape: PLANNED, on a part, OPEN, no assignee, created by the first admin.
+            const generated = buildWorkOrder({
+                type: 'PLANNED', status: 'OPEN', version: 1, facilityId: 'facility-1', partId: 'part-1',
+                assignedToId: null, createdById: 'admin-1', priority: 'CRITICAL',
+            });
+            db.workOrder.findFirst
+                .mockResolvedValueOnce(generated)
+                .mockResolvedValueOnce({ ...generated, assignedToId: 'tech-1', version: 2 });
+            db.user.findFirst.mockResolvedValue({ name: 'Tech One' });
+
+            await assignWorkOrder(db, generated.id, 'tech-1', 1, tech, { selfClaim: true });
+
+            expect(db.workOrder.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+                where: expect.objectContaining({ status: 'OPEN', version: 1, assignedToId: null }),
+                data: expect.objectContaining({ assignedToId: 'tech-1', status: 'OPEN' }),
+            }));
+        });
+
         it('reports a lost race as taken by someone else', async () => {
             db.workOrder.findFirst.mockResolvedValue(buildWorkOrder({ status: 'OPEN', version: 2, facilityId: 'facility-1', assignedToId: null }));
             db.user.findFirst.mockResolvedValue({ name: 'Tech One' });

@@ -277,7 +277,9 @@ async function generateForPart(part: SchedulerPart, now: Date, companyAdminIds: 
                     workOrderNumber,
                     type: 'PLANNED',
                     priority: plannedPriority(due),
-                    status: assignedUserId ? 'OPEN' : 'DRAFT',
+                    // Always open, assignee or not: a technician can take an unassigned one and the
+                    // app lists it; a draft would wait for a manager to publish it (owner decision).
+                    status: 'OPEN',
                     title: plannedTitle(part.name, lastApproval?.maintenanceType, companyId),
                     description: plannedDescription(facility.name, part, current),
                     scheduledDate: due.dueByDate ? current.nextMaintenanceDate : now,

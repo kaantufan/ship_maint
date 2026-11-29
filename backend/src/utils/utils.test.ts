@@ -910,13 +910,13 @@ describe('generatePlannedWorkOrders', () => {
         expect(mockPrisma.notification.create.mock.calls[0][0].data.companyId).toBe('comp-wo');
     });
 
-    it('creates a DRAFT work order when no user is assigned', async () => {
+    it('creates an OPEN, unassigned work order when no user is assigned, so a technician can take it', async () => {
         mockPrisma.part.findMany.mockResolvedValue([schedulerPart()]);
 
         await generatePlannedWorkOrders();
 
         const data = mockPrisma.workOrder.create.mock.calls[0][0].data;
-        expect(data.status).toBe('DRAFT');
+        expect(data.status).toBe('OPEN');
         expect(data.assignedToId).toBeNull();
     });
 
@@ -1392,6 +1392,22 @@ describe('generatePlannedWorkOrders', () => {
 
             expect(mockPrisma.workOrder.updateMany).not.toHaveBeenCalled();
             expect(mockPrisma.workOrder.create).not.toHaveBeenCalled();
+        });
+
+        it('still escalates a scheduler order after a technician took it (OPEN, now assigned)', async () => {
+            const part = hoursPart(1500);
+            mockPrisma.part.findMany.mockResolvedValue([part]);
+            mockPrisma.part.findFirst.mockResolvedValue(live(part));
+            mockPrisma.workOrder.findFirst.mockResolvedValueOnce({ ...earlyOrder, status: 'OPEN', assignedToId: 'tech-took-it', version: 4 });
+            mockPrisma.workOrder.updateMany.mockResolvedValue({ count: 1 });
+
+            await generatePlannedWorkOrders();
+
+            expect(mockPrisma.workOrder.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+                where: expect.objectContaining({ id: 'early-wo', version: 4, status: 'OPEN' }),
+                data: expect.objectContaining({ priority: 'CRITICAL' }),
+            }));
+            expect(mockNotifyMobile).toHaveBeenCalledWith(expect.objectContaining({ userIds: ['tech-took-it', 'admin-wo'] }));
         });
 
         it('keeps a draft a draft and writes no history when the escalation lost a concurrent edit', async () => {
