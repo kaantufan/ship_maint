@@ -429,6 +429,8 @@ router.get('/', authenticate, checkFacilityAccess, async (req: Request, res: Res
         const isAdmin = isTenantAdmin(req.user!.role);
         let visibleFacilityIds: string[] | null = isAdmin ? null : [];
         if (facilityId) {
+            // checkFacilityAccess may have judged a different id (params/body win over the query).
+            if (!isAdmin) await assertEntityFacilityAccess(db, req.user!, facilityId as string);
             visibleFacilityIds = [facilityId as string];
             andConds.push(manualEffectiveFacilityWhere([facilityId as string], false));
         } else if (!isAdmin) {
@@ -462,6 +464,10 @@ router.get('/', authenticate, checkFacilityAccess, async (req: Request, res: Res
 
         res.json({ success: true, data: accessibleDocuments.map(toManualResponse) });
     } catch (error) {
+        if (error instanceof FacilityScopeError) {
+            sendManualError(res, error.status, error.code, error.message);
+            return;
+        }
         logger.error('Manuals fetch error', { error });
         sendManualError(res, 500, 'MANUAL_LIST_FAILED', 'Failed to fetch documents');
     }

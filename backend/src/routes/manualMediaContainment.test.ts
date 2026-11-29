@@ -394,6 +394,29 @@ describe('manual authenticated media containment', () => {
         expect(JSON.stringify([listRes.body, detailRes.body])).not.toContain('private-pump.pdf');
     });
 
+    it('re-checks the listed facility itself, whatever facility the middleware was shown', async () => {
+        // Assigned to facility-a only; the body said facility-a, the query asks for facility-b.
+        db.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'facility-a' }]);
+        const res = response();
+
+        await routeHandler('get', '/')(
+            { user: user(UserRole.TECHNICIAN), query: { facilityId: 'facility-b' }, body: { facilityId: 'facility-a' }, params: {} } as any,
+            res,
+        );
+
+        expect(res.statusCode).toBe(403);
+        expect(res.body.error.code).toBe('FACILITY_ACCESS_DENIED');
+        expect(db.document.findMany).not.toHaveBeenCalled();
+
+        db.document.findMany.mockResolvedValue([]);
+        const own = response();
+        await routeHandler('get', '/')(
+            { user: user(UserRole.TECHNICIAN), query: { facilityId: 'facility-a' }, params: {} } as any,
+            own,
+        );
+        expect(own.statusCode).toBe(200);
+    });
+
     it('downloads an authorized manual with private no-store headers', async () => {
         db.document.findFirst.mockResolvedValue({
             id: 'manual-1',
