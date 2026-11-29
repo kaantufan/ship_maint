@@ -3737,6 +3737,39 @@ describe('Auth Routes', () => {
             expect(mockAuthService.recordLoginAttempt).toHaveBeenCalledTimes(5);
         });
 
+        it('locks a key that keeps getting the inactive-company answer, then answers generically without prepare()', async () => {
+            mockWorkspaceLoginService.prepare.mockResolvedValue({ kind: 'company_inactive' });
+            let failures = 0;
+            mockAuthService.recordLoginAttempt.mockImplementation(async (
+                _identifier: string, _ip: string, success: boolean, companyId: string | null,
+            ) => {
+                if (!success && companyId === null) failures += 1;
+            });
+            mockAuthService.checkAccountLock.mockImplementation(async (_identifier: string, companyId: string | null) => ({
+                locked: companyId === null && failures >= 5,
+                retryAfterMs: 900000,
+            }));
+
+            const codes: string[] = [];
+            for (let attempt = 0; attempt < 7; attempt += 1) {
+                const res = buildRes();
+                await callLogin(sharedLoginReq(), res);
+                expect(res.statusCode).toBe(401);
+                codes.push(res.body.error.code);
+            }
+
+            expect(codes).toEqual([
+                'COMPANY_INACTIVE', 'COMPANY_INACTIVE', 'COMPANY_INACTIVE', 'COMPANY_INACTIVE', 'COMPANY_INACTIVE',
+                'INVALID_CREDENTIALS', 'INVALID_CREDENTIALS',
+            ]);
+            // Each inactive-company answer counted as a failure on the shared key; the locked ones never compared.
+            expect(mockAuthService.recordLoginAttempt).toHaveBeenCalledTimes(5);
+            expect(mockAuthService.recordLoginAttempt).toHaveBeenCalledWith(
+                'shared:duplicate@example.com', '127.0.0.1', false, null, 'vitest/1.0',
+            );
+            expect(mockWorkspaceLoginService.prepare).toHaveBeenCalledTimes(5);
+        });
+
         it('does not record attempts for identifiers that are not a valid email (no attacker-keyed rows)', async () => {
             const res = buildRes();
             await callLogin(sharedLoginReq('not-an-email-just-a-username'), res);

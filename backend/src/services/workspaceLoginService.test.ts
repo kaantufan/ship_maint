@@ -200,6 +200,46 @@ describe('WorkspaceLoginService', () => {
             expect(mockBcrypt.compare).toHaveBeenCalledTimes(2);
         });
 
+        // The compare result is chosen by (password, hash), not by call order, so a shift between
+        // passwordMatches[index] and candidates[index] would change these results.
+        const passwords = (byHash: Record<string, string>) => mockBcrypt.compare.mockImplementation(
+            async (password: string, hash: string) => byHash[hash] === password,
+        );
+
+        it.each(['inactive-first', 'deactivated-first'])(
+            'keeps an inactive company with a wrong password plus a deactivated user with the right one invalid (%s)',
+            async (order) => {
+                const inactiveWrong = candidate({ passwordHash: '$2a$12$inactive', company: { ...activeCompany, status: 'suspended' } });
+                const deactivatedRight = candidate({ id: 'user-2', companyId: 'company-2', passwordHash: '$2a$12$deactivated', isActive: false, company: { ...activeCompany, id: 'company-2' } });
+                mockPrisma.user.findMany.mockResolvedValue(order === 'inactive-first' ? [inactiveWrong, deactivatedRight] : [deactivatedRight, inactiveWrong]);
+                passwords({ '$2a$12$inactive': 'other-password', '$2a$12$deactivated': 'password123' });
+
+                await expect(service.prepare('chief@example.com', 'password123', 'browser-nonce'))
+                    .resolves.toEqual({ kind: 'invalid' });
+                expect(mockBcrypt.compare).toHaveBeenCalledTimes(2);
+            },
+        );
+
+        it.each(['inactive-first', 'active-first'])(
+            'answers each membership by its own password when they differ (%s)',
+            async (order) => {
+                const inactiveX = candidate({ passwordHash: '$2a$12$inactive-x', company: { ...activeCompany, status: 'trial', trialEndsAt: past } });
+                const activeY = candidate({ id: 'user-2', companyId: 'company-2', passwordHash: '$2a$12$active-y', company: { ...activeCompany, id: 'company-2', name: 'Baltic Fleet' } });
+                mockPrisma.user.findMany.mockResolvedValue(order === 'inactive-first' ? [inactiveX, activeY] : [activeY, inactiveX]);
+                passwords({ '$2a$12$inactive-x': 'password-x', '$2a$12$active-y': 'password-y' });
+
+                const withX = await service.prepare('chief@example.com', 'password-x', 'browser-nonce');
+                expect(withX).toEqual({ kind: 'company_inactive' });
+                expect(JSON.stringify(withX)).not.toMatch(/company-2|Baltic|user-2/);
+
+                await expect(service.prepare('chief@example.com', 'password-y', 'browser-nonce')).resolves.toEqual({
+                    kind: 'direct',
+                    candidate: expect.objectContaining({ userId: 'user-2', companyId: 'company-2' }),
+                });
+                expect(mockPrisma.workspaceLoginChallenge.create).not.toHaveBeenCalled();
+            },
+        );
+
         it('stays invalid on overflow even when the companies are not active', async () => {
             mockPrisma.user.findMany.mockResolvedValue(Array.from({ length: 9 }, (_, index) => candidate({
                 id: `user-${index + 1}`, companyId: `company-${index + 1}`, company: { ...activeCompany, status: 'suspended' },
