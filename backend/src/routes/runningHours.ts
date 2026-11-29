@@ -144,12 +144,23 @@ async function recordRunningHoursReading(
         // concurrent readings must never be able to move the counter
         // backwards after a larger reading has committed.
         // A correction only applies while the counter still holds the value the admin's dialog showed.
+        // A correction below the last-maintenance reading (a mistyped approved reading) brings that
+        // reading and the hours due point down with it, in the same compare-and-set write.
+        const lowersLastMaintenance = isCorrection && part.lastMaintenanceHours !== null
+            && reading < part.lastMaintenanceHours;
         const counterUpdate = await tx.part.updateMany({
             where: {
                 id: partId,
                 currentRunningHours: isCorrection ? expectedCurrent : { lte: reading },
+                ...(lowersLastMaintenance ? { lastMaintenanceHours: part.lastMaintenanceHours } : {}),
             },
-            data: { currentRunningHours: reading },
+            data: {
+                currentRunningHours: reading,
+                ...(lowersLastMaintenance ? {
+                    lastMaintenanceHours: reading,
+                    ...(part.maintenanceIntervalHours ? { nextMaintenanceHours: reading + part.maintenanceIntervalHours } : {}),
+                } : {}),
+            },
         });
         if (counterUpdate.count !== 1) {
             throw new RunningHoursConflictError();
@@ -167,6 +178,9 @@ async function recordRunningHoursReading(
                         reason: notes!.trim(),
                         runningHoursLogId: created.id,
                         facilityId: part.system.facility.id,
+                        ...(lowersLastMaintenance ? {
+                            lastMaintenanceHoursLowered: { from: part.lastMaintenanceHours, to: reading },
+                        } : {}),
                     },
                     facilityId: part.system.facility.id,
                     userId: user.id,

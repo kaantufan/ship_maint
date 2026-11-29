@@ -148,6 +148,72 @@ describe('POST /parts/:partId/running-hours downward correction (audit item 3)',
     });
 });
 
+describe('a downward correction below the last-maintenance reading', () => {
+    // A mistyped approved reading (15000 for 1500) raised the counter; the admin corrects it.
+    const typo = { ...part, currentRunningHours: 15000, lastMaintenanceHours: 15000, nextMaintenanceHours: 15500, maintenanceIntervalHours: 500 };
+    const correct = (reading: number) => post(UserRole.ADMIN, { reading, notes: 'Typed 15000 instead of 1500', correction: true, expectedCurrent: 15000 });
+
+    it('brings the last-maintenance reading and the hours due point down in the same guarded write', async () => {
+        db.part.findFirst.mockResolvedValue(typo);
+
+        const res = await correct(1500);
+
+        expect(res.statusCode).toBe(201);
+        expect(db.part.updateMany).toHaveBeenCalledWith({
+            where: { id: 'part-1', currentRunningHours: 15000, lastMaintenanceHours: 15000 },
+            data: { currentRunningHours: 1500, lastMaintenanceHours: 1500, nextMaintenanceHours: 2000 },
+        });
+        expect(db.activityLog.create).toHaveBeenCalledWith({
+            data: expect.objectContaining({
+                metadata: expect.objectContaining({ lastMaintenanceHoursLowered: { from: 15000, to: 1500 } }),
+            }),
+        });
+    });
+
+    it('changes nothing else when the corrected counter stays at or above the last-maintenance reading', async () => {
+        db.part.findFirst.mockResolvedValue({ ...typo, lastMaintenanceHours: 1200, nextMaintenanceHours: 1700 });
+
+        await correct(1500);
+
+        expect(db.part.updateMany).toHaveBeenCalledWith({
+            where: { id: 'part-1', currentRunningHours: 15000 },
+            data: { currentRunningHours: 1500 },
+        });
+        expect(db.activityLog.create.mock.calls[0][0].data.metadata).not.toHaveProperty('lastMaintenanceHoursLowered');
+    });
+
+    it('lowers the last-maintenance reading but leaves the due point of a part without an hours interval', async () => {
+        db.part.findFirst.mockResolvedValue({ ...typo, maintenanceIntervalHours: null, nextMaintenanceHours: null });
+
+        await correct(1500);
+
+        expect(db.part.updateMany).toHaveBeenCalledWith({
+            where: { id: 'part-1', currentRunningHours: 15000, lastMaintenanceHours: 15000 },
+            data: { currentRunningHours: 1500, lastMaintenanceHours: 1500 },
+        });
+    });
+
+    it('still refuses a non-admin before anything is written', async () => {
+        db.part.findFirst.mockResolvedValue(typo);
+
+        const res = await post(UserRole.MANAGER, { reading: 1500, notes: 'typo', correction: true, expectedCurrent: 15000 });
+
+        expect(res.statusCode).toBe(403);
+        expect(res.body.error.code).toBe('RUNNING_HOURS_CORRECTION_FORBIDDEN');
+        expect(db.part.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('answers 409 when the last-maintenance reading changed meanwhile', async () => {
+        db.part.findFirst.mockResolvedValue(typo);
+        db.part.updateMany.mockResolvedValue({ count: 0 });
+
+        const res = await correct(1500);
+
+        expect(res.statusCode).toBe(409);
+        expect(db.activityLog.create).not.toHaveBeenCalled();
+    });
+});
+
 describe('correction against the counter the admin saw (review point 2)', () => {
     it('refuses a correction based on a counter that moved since the dialog opened', async () => {
         db.part.findFirst.mockResolvedValue({ ...part, currentRunningHours: 1600 });
