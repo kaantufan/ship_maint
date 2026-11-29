@@ -85,17 +85,31 @@ if (!tenantNegativeConfigured) {
             await prisma.facility.delete({ where: { id } });
         });
 
-        // TEN-10 residual (not a tenant leak): the findUnique override reads through the base
-        // client, so inside an interactive transaction it cannot see the transaction's own
-        // uncommitted rows. Tenant scoping is unaffected. Delete `.fails` once findUnique is
-        // moved onto Prisma's `query` callback.
-        it.fails('findUnique inside an interactive transaction sees its own uncommitted write', async () => {
+        // TEN-10: findUnique runs on Prisma's `query` callback, so it stays on the transaction connection.
+        it('findUnique inside an interactive transaction sees its own uncommitted write', async () => {
             const id = crypto.randomUUID();
             await dbA.$transaction(async (tx) => {
                 await tx.facility.create({ data: { id, companyId: companyA, name: `tn-tx-${suffix}`, sector: 'MARITIME' } });
                 const seen = await tx.facility.findUnique({ where: { id } });
                 expect(seen?.id).toBe(id);
             });
+            await prisma.facility.delete({ where: { id } });
+        });
+
+        it('count, aggregate and groupBy leave soft-deleted rows out of the totals', async () => {
+            const name = `tn-totals-${suffix}`;
+            await prisma.facility.createMany({
+                data: [
+                    { id: crypto.randomUUID(), companyId: companyA, name, sector: 'MARITIME' },
+                    { id: crypto.randomUUID(), companyId: companyA, name, sector: 'MARITIME', deletedAt: new Date() },
+                    { id: crypto.randomUUID(), companyId: companyB, name, sector: 'MARITIME' },
+                ],
+            });
+            expect(await dbA.facility.count({ where: { name } })).toBe(1);
+            expect((await dbA.facility.aggregate({ where: { name }, _count: { _all: true } }))._count._all).toBe(1);
+            const groups = await dbA.facility.groupBy({ by: ['sector'], where: { name }, _count: { _all: true } });
+            expect(groups.map((g) => g._count._all)).toEqual([1]);
+            await prisma.facility.deleteMany({ where: { name } });
         });
     });
 }

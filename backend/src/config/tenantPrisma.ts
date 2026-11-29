@@ -182,6 +182,14 @@ export function getTenantPrisma(companyId: string) {
         }
     };
 
+    /** Add the tenant (and soft-delete) predicate next to a unique selector. */
+    const scopeUniqueWhere = (key: string, args: { where?: unknown }): void => {
+        if (!TENANT_SCOPED_MODELS.has(key)) return;
+        const where: Record<string, unknown> = { ...(args.where as Record<string, unknown>), companyId };
+        if (SOFT_DELETE_MODELS.has(key)) where.deletedAt = null;
+        args.where = where;
+    };
+
     return prisma.$extends({
         query: {
             $allModels: {
@@ -199,66 +207,30 @@ export function getTenantPrisma(companyId: string) {
                     scopeReadWhere(modelKey(model), args);
                     return query(args);
                 },
+                // findUnique and findUniqueOrThrow: Prisma >=5 accepts extra scalar filters
+                // beside the unique field (or compound-unique wrapper), so the tenant predicate
+                // rides in the same SQL statement and the call stays on the caller's transaction
+                // connection. (findUnique used to re-run as findFirst on the base client, which
+                // left the transaction.)
                 async findUniqueOrThrow({ model, args, query }) {
-                    const key = modelKey(model);
-                    if (TENANT_SCOPED_MODELS.has(key)) {
-                        // Prisma >=5 accepts extra scalar filters beside the unique field,
-                        // so the tenant predicate rides in the same SQL statement and the
-                        // call stays on the caller's transaction connection.
-                        const where: Record<string, unknown> = { ...args.where, companyId };
-                        if (SOFT_DELETE_MODELS.has(key)) where.deletedAt = null;
-                        args.where = where as typeof args.where;
-                    }
+                    scopeUniqueWhere(modelKey(model), args);
                     return query(args);
                 },
                 async findUnique({ model, args, query }) {
-                    const key = modelKey(model);
-                    if (TENANT_SCOPED_MODELS.has(key)) {
-                        // Execute as findFirst on the base client so tenant ownership is
-                        // part of the SQL predicate. Post-query checks are unsafe when a
-                        // caller's `select` omits companyId/deletedAt.
-                        // Prisma compound-unique wrappers (for example
-                        // `{ username_companyId: { username, companyId } }`) are
-                        // valid for findUnique but not for findFirst. Flatten the
-                        // wrapper into scalar predicates before adding our scope.
-                        const uniqueWhere = (args.where ?? {}) as Record<string, unknown>;
-                        const where: Record<string, unknown> = {};
-                        for (const [field, value] of Object.entries(uniqueWhere)) {
-                            if (value && typeof value === 'object' && !Array.isArray(value) && !(value instanceof Date)) {
-                                Object.assign(where, value);
-                            } else {
-                                where[field] = value;
-                            }
-                        }
-                        where.companyId = companyId;
-                        if (SOFT_DELETE_MODELS.has(key)) where.deletedAt = null;
-                        return (prisma as any)[delegateName(model)].findFirst({
-                            ...args,
-                            where,
-                        });
-                    }
+                    scopeUniqueWhere(modelKey(model), args);
                     return query(args);
                 },
+                // Totals hide soft-deleted rows exactly like the list reads do.
                 async count({ model, args, query }) {
-                    const key = modelKey(model);
-                    if (TENANT_SCOPED_MODELS.has(key)) {
-                        args.where = { ...args.where, companyId };
-                    }
-                    if (SOFT_DELETE_MODELS.has(key)) {
-                        args.where = { ...args.where, deletedAt: null } as any;
-                    }
+                    scopeReadWhere(modelKey(model), args);
                     return query(args);
                 },
                 async aggregate({ model, args, query }) {
-                    if (TENANT_SCOPED_MODELS.has(modelKey(model))) {
-                        args.where = { ...args.where, companyId };
-                    }
+                    scopeReadWhere(modelKey(model), args);
                     return query(args);
                 },
                 async groupBy({ model, args, query }) {
-                    if (TENANT_SCOPED_MODELS.has(modelKey(model))) {
-                        args.where = { ...args.where, companyId };
-                    }
+                    scopeReadWhere(modelKey(model), args);
                     return query(args);
                 },
                 async update({ model, args, query }) {
