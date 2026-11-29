@@ -160,8 +160,14 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
             assignedToId,
             page: rawPage,
             limit: rawLimit,
-            search
+            search,
+            due
         } = req.query;
+
+        if (due !== undefined && due !== 'overdue' && due !== 'week') {
+            res.status(400).json({ success: false, error: { code: 'INVALID_DUE_FILTER', message: 'due must be overdue or week' } });
+            return;
+        }
 
         const whereClause: any = { deletedAt: null };
 
@@ -222,6 +228,19 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
             } else {
                 whereClause.OR = personnelFilter;
             }
+        }
+
+        // Quick filters. Overdue matches the overdue stat (drafts and paused orders are not overdue);
+        // "week" is still-open work due within the next 7 days. AND keeps status/search/scope intact.
+        if (due) {
+            const now = new Date();
+            const dueFilter = due === 'overdue'
+                ? { status: { in: ['OPEN', 'IN_PROGRESS'] }, dueDate: { lt: now } }
+                : {
+                    status: { notIn: ['COMPLETED', 'CANCELLED'] },
+                    dueDate: { gte: now, lte: new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000) },
+                };
+            whereClause.AND = [...(whereClause.AND ?? []), dueFilter];
         }
 
         const page = parsePositiveInteger(rawPage, 1, 1_000_000);

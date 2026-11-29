@@ -575,6 +575,12 @@
     "confirmDeleteTimeEntryTitle": "Supprimer l'entrée de temps ?",
     "totalTime": "Temps total",
     "checklistStepRemoved": "Étape supprimée",
+    "quickFilters": {
+      "label": "Filtres rapides",
+      "mine": "Qui me sont attribués",
+      "overdue": "En retard",
+      "week": "À faire cette semaine"
+    },
     "edit": {
       "title": "Modifier l'ordre de travail",
       "saved": "Ordre de travail mis à jour",

@@ -619,6 +619,12 @@
     "confirmDeleteTimeEntryTitle": "Delete time entry?",
     "totalTime": "Total Time",
     "checklistStepRemoved": "Step removed",
+    "quickFilters": {
+      "label": "Quick filters",
+      "mine": "Assigned to me",
+      "overdue": "Overdue",
+      "week": "Due this week"
+    },
     "edit": {
       "title": "Edit work order",
       "saved": "Work order updated",

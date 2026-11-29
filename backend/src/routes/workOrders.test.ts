@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { Request, Response } from 'express';
 import { UserRole } from '@prisma/client';
 
@@ -383,6 +383,58 @@ describe('GET / - list work orders', () => {
         const callArgs = mockPrisma.workOrder.findMany.mock.calls[0][0];
         expect(callArgs.where.AND).toBeDefined();
         expect(callArgs.where.AND).toHaveLength(2);
+    });
+
+    describe('quick due filters', () => {
+        const NOW = new Date('2026-11-29T10:00:00.000Z');
+        beforeEach(() => {
+            vi.useFakeTimers({ toFake: ['Date'] });
+            vi.setSystemTime(NOW);
+            mockPrisma.workOrder.findMany.mockResolvedValue([]);
+            mockPrisma.workOrder.count.mockResolvedValue(0);
+        });
+        afterEach(() => vi.useRealTimers());
+
+        it('limits overdue to open or in-progress work past its due date, on both queries, next to the status filter', async () => {
+            const res = createMockRes();
+            await handler(createMockReq({ user: createMockUser(), query: { due: 'overdue', status: 'OPEN', assignedToId: 'tech-1' } }), res);
+
+            expect(res.statusCode).toBe(200);
+            const where = mockPrisma.workOrder.findMany.mock.calls[0][0].where;
+            expect(where.status).toBe('OPEN');
+            expect(where.assignedToId).toBe('tech-1');
+            expect(where.AND).toEqual([{ status: { in: ['OPEN', 'IN_PROGRESS'] }, dueDate: { lt: NOW } }]);
+            expect(mockPrisma.workOrder.count).toHaveBeenCalledWith({ where });
+        });
+
+        it('limits week to unfinished work due within the next 7 days', async () => {
+            await handler(createMockReq({ user: createMockUser(), query: { due: 'week' } }), createMockRes());
+
+            const where = mockPrisma.workOrder.findMany.mock.calls[0][0].where;
+            expect(where.AND).toEqual([{
+                status: { notIn: ['COMPLETED', 'CANCELLED'] },
+                dueDate: { gte: NOW, lte: new Date('2026-12-06T10:00:00.000Z') },
+            }]);
+        });
+
+        it('keeps the personnel scope and search when a due filter is added', async () => {
+            const personnelUser = createMockPersonnel();
+            await handler(createMockReq({ user: personnelUser, query: { due: 'overdue', search: 'pump' } }), createMockRes());
+
+            const where = mockPrisma.workOrder.findMany.mock.calls[0][0].where;
+            expect(where.AND).toHaveLength(3);
+            expect(where.AND[1].OR).toEqual(expect.arrayContaining([{ facilityId: null, assignedToId: personnelUser.id }]));
+            expect(where.AND[2]).toEqual({ status: { in: ['OPEN', 'IN_PROGRESS'] }, dueDate: { lt: NOW } });
+        });
+
+        it('rejects an unknown due filter before querying', async () => {
+            const res = createMockRes();
+            await handler(createMockReq({ user: createMockUser(), query: { due: 'month' } }), res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error.code).toBe('INVALID_DUE_FILTER');
+            expect(mockPrisma.workOrder.findMany).not.toHaveBeenCalled();
+        });
     });
 
     it('should handle pagination parameters', async () => {

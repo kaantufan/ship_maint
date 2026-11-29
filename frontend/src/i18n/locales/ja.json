@@ -575,6 +575,12 @@
     "confirmDeleteTimeEntryTitle": "作業時間記録を削除しますか？",
     "totalTime": "合計時間",
     "checklistStepRemoved": "ステップを削除しました",
+    "quickFilters": {
+      "label": "クイックフィルター",
+      "mine": "自分の担当",
+      "overdue": "期限切れ",
+      "week": "今週期限"
+    },
     "edit": {
       "title": "作業指示書を編集",
       "saved": "作業指示書を更新しました",

@@ -104,7 +104,12 @@ export default function WorkOrders() {
     const [typeFilter, setTypeFilter] = useState('');
     const [priorityFilter, setPriorityFilter] = useState('');
     const [facilityFilter, setFacilityFilter] = useState(currentFacility?.id || '');
+    // Quick filters, applied server-side: "mine" combines with either due window.
+    const [mineOnly, setMineOnly] = useState(false);
+    const [dueFilter, setDueFilter] = useState<'' | 'overdue' | 'week'>('');
     const [page, setPage] = useState(1);
+    // Only technicians can be assignees (backend assignee rule).
+    const canBeAssigned = user?.role === 'TECHNICIAN';
     const canCreate = canWriteWithPermission(user, 'WORK_ORDER_CREATE');
     // Open create modal immediately when URL has ?create=true (e.g. dashboard quick-action)
     const [showCreateModal, setShowCreateModal] = useState(
@@ -146,6 +151,8 @@ export default function WorkOrders() {
         ...(priorityFilter && { priority: priorityFilter }),
         ...(facilityFilter && { facilityId: facilityFilter }),
         ...(searchQuery && { search: searchQuery }),
+        ...(mineOnly && canBeAssigned && user?.id && { assignedToId: user.id }),
+        ...(dueFilter && { due: dueFilter }),
     };
     const workOrderParams = {
         ...(statusFilter && { status: statusFilter }),
@@ -156,7 +163,7 @@ export default function WorkOrders() {
     // A new filter set starts from its first page.
     useEffect(() => {
         setPage(1);
-    }, [statusFilter, typeFilter, priorityFilter, facilityFilter, searchQuery]);
+    }, [statusFilter, typeFilter, priorityFilter, facilityFilter, searchQuery, mineOnly, dueFilter]);
 
     const isKanban = viewMode === 'kanban';
 
@@ -216,6 +223,8 @@ export default function WorkOrders() {
         typeFilter,
         priorityFilter,
         facilityFilter !== defaultFacilityFilter ? facilityFilter : '',
+        mineOnly && canBeAssigned,
+        dueFilter,
     ].filter(Boolean).length;
 
     const clearFilters = () => {
@@ -223,7 +232,15 @@ export default function WorkOrders() {
         setTypeFilter('');
         setPriorityFilter('');
         setFacilityFilter(defaultFacilityFilter);
+        setMineOnly(false);
+        setDueFilter('');
     };
+
+    const quickFilters = [
+        ...(canBeAssigned ? [{ key: 'mine', label: i18t('workOrders.quickFilters.mine'), active: mineOnly, toggle: () => setMineOnly((on) => !on) }] : []),
+        { key: 'overdue', label: i18t('workOrders.quickFilters.overdue'), active: dueFilter === 'overdue', toggle: () => setDueFilter((d) => (d === 'overdue' ? '' : 'overdue')) },
+        { key: 'week', label: i18t('workOrders.quickFilters.week'), active: dueFilter === 'week', toggle: () => setDueFilter((d) => (d === 'week' ? '' : 'week')) },
+    ];
 
     const isOverdue = (wo: WorkOrder) => {
         if (!wo.dueDate) return false;
@@ -317,6 +334,19 @@ export default function WorkOrders() {
             {/* Filters */}
             <div className="space-y-3">
                 <SearchInput value={searchQuery} onChange={setSearchQuery} placeholder={i18t('workOrders.searchPlaceholder')} className="w-full" />
+                <div role="group" aria-label={i18t('workOrders.quickFilters.label')} className="flex flex-wrap gap-2">
+                    {quickFilters.map((f) => (
+                        <button
+                            key={f.key}
+                            type="button"
+                            onClick={f.toggle}
+                            aria-pressed={f.active}
+                            className={`min-h-11 rounded-lg border px-3 text-sm transition-colors duration-120 ${f.active ? 'border-n-accent text-n-accent bg-n-accent/10' : 'border-n-border text-n-text-sub'}`}
+                        >
+                            {f.label}
+                        </button>
+                    ))}
+                </div>
                 <div className="flex items-center justify-between gap-3 sm:hidden">
                     <button
                         type="button"

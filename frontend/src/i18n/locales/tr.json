@@ -619,6 +619,12 @@
     "confirmDeleteTimeEntryTitle": "Zaman kaydı silinsin mi?",
     "totalTime": "Toplam Süre",
     "checklistStepRemoved": "Adım kaldırıldı",
+    "quickFilters": {
+      "label": "Hızlı süzgeçler",
+      "mine": "Bana atananlar",
+      "overdue": "Gecikmiş",
+      "week": "Bu hafta yapılacaklar"
+    },
     "edit": {
       "title": "İş emrini düzenle",
       "saved": "İş emri güncellendi",

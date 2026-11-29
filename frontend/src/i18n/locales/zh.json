@@ -575,6 +575,12 @@
     "confirmDeleteTimeEntryTitle": "要删除此工时记录吗？",
     "totalTime": "总工时",
     "checklistStepRemoved": "步骤已移除",
+    "quickFilters": {
+      "label": "快速筛选",
+      "mine": "分配给我",
+      "overdue": "逾期",
+      "week": "本周到期"
+    },
     "edit": {
       "title": "编辑工单",
       "saved": "工单已更新",

@@ -575,6 +575,12 @@
     "confirmDeleteTimeEntryTitle": "Zeiteintrag löschen?",
     "totalTime": "Gesamtzeit",
     "checklistStepRemoved": "Schritt entfernt",
+    "quickFilters": {
+      "label": "Schnellfilter",
+      "mine": "Mir zugewiesen",
+      "overdue": "Überfällig",
+      "week": "Diese Woche fällig"
+    },
     "edit": {
       "title": "Arbeitsauftrag bearbeiten",
       "saved": "Arbeitsauftrag aktualisiert",

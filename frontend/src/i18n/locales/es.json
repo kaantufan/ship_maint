@@ -575,6 +575,12 @@
     "confirmDeleteTimeEntryTitle": "¿Eliminar el registro de tiempo?",
     "totalTime": "Tiempo total",
     "checklistStepRemoved": "Paso eliminado",
+    "quickFilters": {
+      "label": "Filtros rápidos",
+      "mine": "Asignadas a mí",
+      "overdue": "Vencida",
+      "week": "Vencen esta semana"
+    },
     "edit": {
       "title": "Editar orden de trabajo",
       "saved": "Orden de trabajo actualizada",

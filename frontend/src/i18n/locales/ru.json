@@ -575,6 +575,12 @@
     "confirmDeleteTimeEntryTitle": "Удалить запись времени?",
     "totalTime": "Общее время",
     "checklistStepRemoved": "Шаг удалён",
+    "quickFilters": {
+      "label": "Быстрые фильтры",
+      "mine": "Назначены мне",
+      "overdue": "Просрочен",
+      "week": "Срок на этой неделе"
+    },
     "edit": {
       "title": "Изменить наряд",
       "saved": "Наряд обновлён",
