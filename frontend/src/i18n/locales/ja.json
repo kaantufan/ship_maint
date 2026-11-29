@@ -1333,6 +1333,8 @@
     "WORK_ORDER_WAITING_FORBIDDEN": "担当者または管理者のみが待機理由を設定できます",
     "WORK_ORDER_PLANNED_EQUIPMENT_LOCKED": "部品が設定された計画保全の作業指示書は、部品を保持し計画保全のままである必要があります。",
     "WORK_ORDER_MATERIALS_NOT_RETURNED": "この作業指示書には使用済み資材が記録されているため削除できません。作業指示書は残し（作業を行わない場合はキャンセル）、未使用の資材は使用資材から返却してください。",
+    "WORK_ORDER_EXECUTION_FORBIDDEN": "この作業指示書の開始、一時停止、完了、チェックリストの変更ができるのは、担当者または作業指示書の管理者だけです。",
+    "WORK_ORDER_CANCEL_FORBIDDEN": "作業指示書のキャンセルや再オープンができるのは、作業指示書の管理者だけです。",
     "PERSONNEL_NOT_FOUND": "担当者が見つかりません",
     "PERSONNEL_RANK_FORBIDDEN": "このランクの人員を管理する権限がありません",
     "PERSONNEL_FETCH_FAILED": "担当者情報の取得に失敗しました",

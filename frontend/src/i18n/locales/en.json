@@ -1683,6 +1683,8 @@
     "WORK_ORDER_WAITING_FORBIDDEN": "Only the assignee or an admin can set the waiting reason",
     "WORK_ORDER_PLANNED_EQUIPMENT_LOCKED": "A planned maintenance work order with a part must keep a part and stay planned.",
     "WORK_ORDER_MATERIALS_NOT_RETURNED": "Materials are recorded as used on this work order, so it cannot be deleted. Keep it (cancel it if the job is not going ahead) and return any unused materials under Materials Used.",
+    "WORK_ORDER_EXECUTION_FORBIDDEN": "Only the person assigned to this work order or a work-order manager can start, pause or complete it, or change its checklist.",
+    "WORK_ORDER_CANCEL_FORBIDDEN": "Only a work-order manager can cancel or reopen a work order.",
     "PERSONNEL_NOT_FOUND": "Personnel not found",
     "PERSONNEL_RANK_FORBIDDEN": "You do not have permission to manage this personnel rank",
     "PERSONNEL_FETCH_FAILED": "Failed to fetch personnel",

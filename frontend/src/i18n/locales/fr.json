@@ -1333,6 +1333,8 @@
     "WORK_ORDER_WAITING_FORBIDDEN": "Seul l'assigné ou un administrateur peut définir la raison d'attente",
     "WORK_ORDER_PLANNED_EQUIPMENT_LOCKED": "Un ordre de maintenance planifiée avec une pièce doit garder une pièce et rester planifié.",
     "WORK_ORDER_MATERIALS_NOT_RETURNED": "Des matériaux sont enregistrés comme utilisés sur cet ordre de travail, il ne peut donc pas être supprimé. Conservez-le (annulez-le si le travail n'a pas lieu) et retournez les matériaux non utilisés dans Matériaux utilisés.",
+    "WORK_ORDER_EXECUTION_FORBIDDEN": "Seule la personne assignée ou un gestionnaire des ordres de travail peut démarrer, suspendre ou terminer cet ordre de travail, ou modifier sa liste de contrôle.",
+    "WORK_ORDER_CANCEL_FORBIDDEN": "Seul un gestionnaire des ordres de travail peut annuler ou rouvrir un ordre de travail.",
     "PERSONNEL_NOT_FOUND": "Personnel introuvable",
     "PERSONNEL_RANK_FORBIDDEN": "Vous n'avez pas la permission de gérer le personnel avec ce rang",
     "PERSONNEL_FETCH_FAILED": "Impossible de récupérer le personnel",

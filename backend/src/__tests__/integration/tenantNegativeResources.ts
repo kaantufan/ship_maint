@@ -72,6 +72,12 @@ async function seedWorkOrder(t: SeededTenant, f = t.f1) {
     const wo = await addWorkOrder(t, f, { id, title: `${t.marker} wo ${id}` });
     return { id: wo.id };
 }
+/** Checklist changes need the assignee or WORK_ORDER_MANAGE; the seeded F1 manager has no rank, so F1 orders are theirs. */
+async function seedManagerWorkOrder(t: SeededTenant, f = t.f1) {
+    const id = uuid();
+    const wo = await addWorkOrder(t, f, { id, title: `${t.marker} wo ${id}`, ...(f === t.f1 ? { assignedToId: t.users.MANAGER } : {}) });
+    return { id: wo.id };
+}
 
 export const resources: Resource[] = [
     {
@@ -103,7 +109,7 @@ export const resources: Resource[] = [
     {
         name: 'work-orders',
         facilityScoped: ['read', 'list', 'child'],
-        seed: seedWorkOrder,
+        seed: seedManagerWorkOrder,
         fingerprint: async (v) => snap(await prisma.workOrder.findUnique({ where: { id: v.id } })),
         read: (v) => ({ method: 'GET', path: `/api/v1/work-orders/${v.id}` }),
         list: (v) => ({ method: 'GET', path: `/api/v1/work-orders?limit=100&search=${v.id}` }),
@@ -137,7 +143,7 @@ export const resources: Resource[] = [
         name: 'work-order-checklist-items',
         facilityScoped: ['update', 'remove'],
         async seed(t, f = t.f1) {
-            const wo = await seedWorkOrder(t, f);
+            const wo = await seedManagerWorkOrder(t, f);
             const id = uuid();
             await prisma.workOrderChecklist.create({ data: { id, companyId: t.companyId, workOrderId: wo.id, description: `${t.marker} step ${id}` } });
             return { id, workOrderId: wo.id };

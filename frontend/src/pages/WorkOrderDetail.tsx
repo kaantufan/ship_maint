@@ -174,6 +174,7 @@ export default function WorkOrderDetail() {
 
     const canManage = hasPermission(user, 'WORK_ORDER_MANAGE') || isAdmin(user);
     const isAssignee = workOrder?.assignedToId === user?.id;
+    // Same rule as the API: start, pause, complete and the checklist are the assignee's or a manager's; cancel is a manager's.
     const canEdit = isRoleAtLeast(user, 'TECHNICIAN') && (canManage || isAssignee);
     const isFinished = workOrder?.status === 'COMPLETED' || workOrder?.status === 'CANCELLED';
     // Same gates as PUT /work-orders/:id and PATCH /work-orders/:id/assign: managers edit any order
@@ -258,7 +259,7 @@ export default function WorkOrderDetail() {
             await invalidate();
         } catch (error) {
             console.error('Failed to add checklist item:', error);
-            toast.error(i18t('workOrders.checklistAddFailed'));
+            toast.error(apiErrorMessage(error, i18t('workOrders.checklistAddFailed')));
         }
     };
 
@@ -268,7 +269,7 @@ export default function WorkOrderDetail() {
             await invalidate();
         } catch (error) {
             console.error('Failed to toggle checklist item:', error);
-            toast.error(i18t('common.couldNotUpdate'));
+            toast.error(apiErrorMessage(error, i18t('common.couldNotUpdate')));
         }
     };
 
@@ -289,7 +290,7 @@ export default function WorkOrderDetail() {
                     await invalidate();
                 } catch (error) {
                     console.error('Failed to delete checklist item:', error);
-                    toast.error(i18t('common.couldNotDelete'));
+                    toast.error(apiErrorMessage(error, i18t('common.couldNotDelete')));
                 } finally {
                     release();
                 }
@@ -396,7 +397,8 @@ export default function WorkOrderDetail() {
                                 <PencilSimple size={14} /> {i18t('common.edit')}
                             </button>
                         )}
-                        {canEdit && workOrder.status === 'DRAFT' && (
+                        {/* Opening a draft also follows the edit rule (PATCH /status allows the creator with WORK_ORDER_CREATE). */}
+                        {(canEdit || canEditDetails) && workOrder.status === 'DRAFT' && (
                             <button onClick={() => handleStatusChange('OPEN')} className="btn-primary flex items-center gap-1.5 text-sm">
                                 <Play size={14} /> {i18t('workOrders.start')}
                             </button>

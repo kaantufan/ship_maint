@@ -23,6 +23,9 @@ import {
     UpdateWorkOrderInput,
     CompleteWorkOrderInput,
     addWorkOrderChecklistItem,
+    toggleWorkOrderChecklistItem,
+    deleteWorkOrderChecklistItem,
+    assertWorkOrderExecutor,
     isWorkOrderNumberCollision,
 } from './workOrderService';
 import { buildWorkOrder as buildWorkOrderFixture } from '../__tests__/helpers/factories';
@@ -897,6 +900,41 @@ describe('changeWorkOrderStatus', () => {
         expect(notifyMobileRecordChanged).not.toHaveBeenCalled();
     });
 
+    describe('who may change the status', () => {
+        const createOnly = { id: 'tech-1', companyId: 'company-1', role: UserRole.TECHNICIAN, rank: { permissions: ['WORK_ORDER_CREATE'] } };
+        const noRank = { id: 'tech-1', companyId: 'company-1', role: UserRole.TECHNICIAN, rank: null };
+        const manager = { id: 'mgr-1', companyId: 'company-1', role: UserRole.MANAGER, rank: { permissions: ['WORK_ORDER_MANAGE'] } };
+        const EXECUTION = 'WORK_ORDER_EXECUTION_FORBIDDEN';
+        const CANCEL = 'WORK_ORDER_CANCEL_FORBIDDEN';
+
+        it.each([
+            ['the assignee starts', 'OPEN', 'IN_PROGRESS', createOnly, { assignedToId: 'tech-1' }, null],
+            ['the creator who is not assigned starts', 'OPEN', 'IN_PROGRESS', createOnly, { createdById: 'tech-1' }, EXECUTION],
+            ['an unassigned technician without a rank starts', 'OPEN', 'IN_PROGRESS', noRank, {}, EXECUTION],
+            ['the assignee without a rank pauses', 'IN_PROGRESS', 'OPEN', noRank, { assignedToId: 'tech-1' }, null],
+            ['the creator with WORK_ORDER_CREATE opens a draft', 'DRAFT', 'OPEN', createOnly, { createdById: 'tech-1' }, null],
+            ['the creator without a rank opens a draft', 'DRAFT', 'OPEN', noRank, { createdById: 'tech-1' }, EXECUTION],
+            ['the assignee cancels', 'OPEN', 'CANCELLED', createOnly, { assignedToId: 'tech-1' }, CANCEL],
+            ['the assignee reopens', 'CANCELLED', 'DRAFT', createOnly, { assignedToId: 'tech-1' }, CANCEL],
+            ['a work-order manager cancels', 'OPEN', 'CANCELLED', manager, {}, null],
+            ['a work-order manager starts an order of someone else', 'OPEN', 'IN_PROGRESS', manager, { assignedToId: 'tech-9' }, null],
+        ])('%s', async (_label, from, to, actor, overrides, code) => {
+            const existing = buildWorkOrder({ status: from, version: 1, createdById: 'someone-else', ...overrides });
+            db.workOrder.findFirst
+                .mockResolvedValueOnce(existing)
+                .mockResolvedValueOnce({ ...existing, status: to, version: 2 });
+
+            const attempt = changeWorkOrderStatus(db, existing.id, to as WorkOrderStatus, 1, actor);
+
+            if (code) {
+                await expect(attempt).rejects.toMatchObject({ name: 'WorkOrderAuthorizationError', code });
+                expect(db.workOrder.updateMany).not.toHaveBeenCalled();
+            } else {
+                await expect(attempt).resolves.toMatchObject({ status: to });
+            }
+        });
+    });
+
     describe('stock on cancel and delete', () => {
         const line = (issued: string, returned: string) => ({
             issuedQuantity: new Prisma.Decimal(issued), returnedQuantity: new Prisma.Decimal(returned),
@@ -1213,6 +1251,7 @@ describe('work-order checklist execution boundary', () => {
         db.workOrder.findFirst.mockResolvedValue(buildWorkOrder({
             status: 'IN_PROGRESS',
             facilityId: 'facility-1',
+            assignedToId: 'technician-1',
         }));
         db.facility.findFirst.mockResolvedValue({ id: 'facility-1' });
         db.user.findFirst.mockResolvedValue({
@@ -1248,6 +1287,66 @@ describe('work-order checklist execution boundary', () => {
                 companyId: 'company-1',
             },
         });
+    });
+
+    it.each([
+        ['add', (db: ReturnType<typeof createMockDb>, actor: never) => addWorkOrderChecklistItem(db, 'wo-1', 'Step', actor), 'create'],
+        ['toggle', (db: ReturnType<typeof createMockDb>, actor: never) => toggleWorkOrderChecklistItem(db, 'wo-1', 'cl-1', actor), 'update'],
+        ['delete', (db: ReturnType<typeof createMockDb>, actor: never) => deleteWorkOrderChecklistItem(db, 'wo-1', 'cl-1', actor), 'deleteMany'],
+    ] as const)('refuses to %s a checklist item for a technician who is not the assignee', async (_label, run, write) => {
+        const db = createMockDb();
+        db.workOrder.findFirst.mockResolvedValue(buildWorkOrder({
+            status: 'IN_PROGRESS',
+            facilityId: 'facility-1',
+            assignedToId: 'someone-else',
+        }));
+        db.facility.findFirst.mockResolvedValue({ id: 'facility-1' });
+        db.user.findFirst.mockResolvedValue({ id: 'technician-1', name: 'Live technician', role: UserRole.TECHNICIAN });
+        db.facilityAssignment.findFirst.mockResolvedValue({ id: 'assignment-1' });
+        db.workOrderChecklist.findFirst.mockResolvedValue({ id: 'cl-1', isCompleted: false });
+        const technician = {
+            id: 'technician-1', companyId: 'company-1', role: UserRole.TECHNICIAN,
+            rank: { permissions: ['WORK_ORDER_CREATE'] },
+        };
+
+        await expect(run(db, technician as never))
+            .rejects.toMatchObject({ code: 'WORK_ORDER_EXECUTION_FORBIDDEN' });
+        expect(db.workOrderChecklist[write]).not.toHaveBeenCalled();
+    });
+
+    it('lets a work-order manager change the checklist of an order assigned to someone else', async () => {
+        const db = createMockDb();
+        db.workOrder.findFirst.mockResolvedValue(buildWorkOrder({
+            status: 'IN_PROGRESS',
+            facilityId: 'facility-1',
+            assignedToId: 'someone-else',
+        }));
+        db.facility.findFirst.mockResolvedValue({ id: 'facility-1' });
+        db.user.findFirst.mockResolvedValue({ id: 'manager-1', name: 'Live manager', role: UserRole.MANAGER });
+        db.facilityAssignment.findFirst.mockResolvedValue({ id: 'assignment-1' });
+        db.workOrderChecklist.create.mockResolvedValue({ id: 'checklist-9' });
+
+        await expect(addWorkOrderChecklistItem(db, 'wo-1', 'Extra step', {
+            id: 'manager-1', companyId: 'company-1', role: UserRole.MANAGER, rank: { permissions: ['WORK_ORDER_MANAGE'] },
+        })).resolves.toEqual({ id: 'checklist-9' });
+    });
+
+    it('lets only the assignee or a work-order manager complete', async () => {
+        const db = createMockDb();
+        const technician = { id: 'tech-1', role: UserRole.TECHNICIAN, rank: { permissions: ['WORK_ORDER_CREATE'] } };
+        db.workOrder.findFirst.mockResolvedValue({ assignedToId: 'tech-1' });
+        await expect(assertWorkOrderExecutor(db, 'wo-1', technician)).resolves.toBeUndefined();
+
+        db.workOrder.findFirst.mockResolvedValue({ assignedToId: 'tech-2' });
+        await expect(assertWorkOrderExecutor(db, 'wo-1', technician))
+            .rejects.toMatchObject({ code: 'WORK_ORDER_EXECUTION_FORBIDDEN' });
+
+        db.workOrder.findFirst.mockResolvedValue(null);
+        await expect(assertWorkOrderExecutor(db, 'wo-1', technician)).rejects.toThrow('Work order not found');
+
+        db.workOrder.findFirst.mockClear();
+        await expect(assertWorkOrderExecutor(db, 'wo-1', { id: 'admin-1', role: UserRole.ADMIN })).resolves.toBeUndefined();
+        expect(db.workOrder.findFirst).not.toHaveBeenCalled();
     });
 
     it('does not add a checklist item after a work order is completed', async () => {
