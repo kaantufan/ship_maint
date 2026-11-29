@@ -1364,6 +1364,7 @@
     "FACILITY_NOT_FOUND": "未找到设施。",
     "NO_FACILITY_CONTEXT": "请先选择一个设施。",
     "RATE_LIMITED": "请求过多。请稍候再试。",
+    "SUPPORT_THREAD_RATE_LIMITED": "您在过去一小时内已发送多个支持请求。请稍后再试，或在已打开的请求中回复。",
     "NOT_AUTHENTICATED": "您的会话已结束，请重新登录。",
     "INVENTORY_VERSION_CONFLICT": "该记录已被他人修改。请刷新后重试。",
     "FACILITY_FORBIDDEN": "您无权访问此设施。",

@@ -1364,6 +1364,7 @@
     "FACILITY_NOT_FOUND": "Site introuvable.",
     "NO_FACILITY_CONTEXT": "Sélectionnez d'abord un site.",
     "RATE_LIMITED": "Trop de requêtes. Patientez un instant puis réessayez.",
+    "SUPPORT_THREAD_RATE_LIMITED": "Vous avez envoyé plusieurs demandes d'assistance au cours de la dernière heure. Réessayez plus tard ou répondez dans une de vos demandes ouvertes.",
     "NOT_AUTHENTICATED": "Votre session a expiré. Veuillez vous reconnecter.",
     "INVENTORY_VERSION_CONFLICT": "Cet enregistrement a été modifié par quelqu'un d'autre. Actualisez et réessayez.",
     "FACILITY_FORBIDDEN": "Vous n'avez pas accès à ce site.",

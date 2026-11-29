@@ -1364,6 +1364,7 @@
     "FACILITY_NOT_FOUND": "Instalação não encontrada.",
     "NO_FACILITY_CONTEXT": "Selecione primeiro uma instalação.",
     "RATE_LIMITED": "Muitas solicitações. Aguarde um momento e tente novamente.",
+    "SUPPORT_THREAD_RATE_LIMITED": "Você enviou vários pedidos de suporte na última hora. Tente novamente mais tarde ou responda em um dos seus pedidos abertos.",
     "NOT_AUTHENTICATED": "Sua sessão terminou. Entre novamente.",
     "INVENTORY_VERSION_CONFLICT": "Este registro foi alterado por outra pessoa. Atualize e tente novamente.",
     "FACILITY_FORBIDDEN": "Você não tem acesso a esta instalação.",

@@ -1364,6 +1364,7 @@
     "FACILITY_NOT_FOUND": "시설을 찾을 수 없습니다.",
     "NO_FACILITY_CONTEXT": "먼저 시설을 선택하세요.",
     "RATE_LIMITED": "요청이 너무 많습니다. 잠시 후 다시 시도하세요.",
+    "SUPPORT_THREAD_RATE_LIMITED": "지난 1시간 동안 여러 건의 지원 요청을 보냈습니다. 나중에 다시 시도하거나 열려 있는 요청에 답장하세요.",
     "NOT_AUTHENTICATED": "세션이 종료되었습니다. 다시 로그인하세요.",
     "INVENTORY_VERSION_CONFLICT": "다른 사용자가 이 레코드를 변경했습니다. 새로 고친 후 다시 시도하세요.",
     "FACILITY_FORBIDDEN": "이 시설에 대한 접근 권한이 없습니다.",

@@ -1714,6 +1714,7 @@
     "FACILITY_NOT_FOUND": "Tesis bulunamadı.",
     "NO_FACILITY_CONTEXT": "Önce bir tesis seçin.",
     "RATE_LIMITED": "Çok fazla istek gönderildi. Biraz bekleyip tekrar deneyin.",
+    "SUPPORT_THREAD_RATE_LIMITED": "Son bir saatte birkaç destek talebi gönderdiniz. Daha sonra tekrar deneyin ya da açık taleplerinizden birine yanıt yazın.",
     "NOT_AUTHENTICATED": "Oturumunuz sona erdi. Lütfen tekrar giriş yapın.",
     "INVENTORY_VERSION_CONFLICT": "Bu kayıt başka biri tarafından değiştirildi. Sayfayı yenileyip tekrar deneyin.",
     "FACILITY_FORBIDDEN": "Bu tesise erişiminiz yok.",

@@ -1364,6 +1364,7 @@
     "FACILITY_NOT_FOUND": "Standort nicht gefunden.",
     "NO_FACILITY_CONTEXT": "Wählen Sie zuerst einen Standort aus.",
     "RATE_LIMITED": "Zu viele Anfragen. Warten Sie einen Moment und versuchen Sie es erneut.",
+    "SUPPORT_THREAD_RATE_LIMITED": "Sie haben in der letzten Stunde mehrere Supportanfragen gesendet. Versuchen Sie es später erneut oder antworten Sie in einer offenen Anfrage.",
     "NOT_AUTHENTICATED": "Ihre Sitzung ist abgelaufen. Bitte melden Sie sich erneut an.",
     "INVENTORY_VERSION_CONFLICT": "Dieser Datensatz wurde von jemand anderem geändert. Aktualisieren Sie und versuchen Sie es erneut.",
     "FACILITY_FORBIDDEN": "Sie haben keinen Zugriff auf diesen Standort.",

@@ -1714,6 +1714,7 @@
     "FACILITY_NOT_FOUND": "Facility not found.",
     "NO_FACILITY_CONTEXT": "Select a facility first.",
     "RATE_LIMITED": "Too many requests. Wait a moment and try again.",
+    "SUPPORT_THREAD_RATE_LIMITED": "You have sent several support requests in the last hour. Try again later, or reply in one of your open threads.",
     "NOT_AUTHENTICATED": "Your session has ended. Please sign in again.",
     "INVENTORY_VERSION_CONFLICT": "This record was changed by someone else. Refresh and try again.",
     "FACILITY_FORBIDDEN": "You do not have access to this facility.",
