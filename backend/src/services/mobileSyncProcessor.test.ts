@@ -404,6 +404,48 @@ describe('mobile durable-sync processor', () => {
         }
     });
 
+    it('records offline work at the device time when it is plausible and at server time otherwise', async () => {
+        vi.useFakeTimers();
+        try {
+            const serverNow = new Date('2026-08-12T12:00:00.000Z');
+            vi.setSystemTime(serverNow);
+            const created = new Date('2026-08-10T00:00:00.000Z');
+            const completion = (clientTimestamp: string) => operation('WORK_ORDER_COMPLETION_SUBMIT', { expectedVersion: 4 }, {
+                clientTimestamp: new Date(clientTimestamp),
+            }) as never;
+            const cases = [
+                ['2026-08-12T10:00:00.000Z', new Date('2026-08-12T10:00:00.000Z')],
+                ['2026-08-12T12:03:00.000Z', serverNow], // within skew: clamped to now
+                ['2026-08-12T13:00:00.000Z', serverNow], // device clock ahead
+                ['2026-08-09T23:00:00.000Z', serverNow], // before the work order existed
+                ['2026-07-01T10:00:00.000Z', serverNow], // older than any offline grant
+            ] as const;
+            for (const [clientTimestamp, recorded] of cases) {
+                const tx = domainDb({ status: 'IN_PROGRESS', partId: 'part-id', createdAt: created });
+                tx.workOrderChecklist.findFirst.mockResolvedValue(null);
+                await applyMobileOperation(tx as never, completion(clientTimestamp), actor);
+                expect(tx.workOrder.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+                    data: expect.objectContaining({ completedDate: recorded }),
+                }));
+                expect(tx.maintenanceRecord.create).toHaveBeenCalledWith({ data: expect.objectContaining({ performedDate: recorded }) });
+            }
+
+            const interval = (startTime: string, endTime: string) => operation('TIME_ENTRY_APPEND', { startTime, endTime }) as never;
+            const plausible = domainDb({ status: 'IN_PROGRESS', createdAt: created });
+            await applyMobileOperation(plausible as never, interval('2026-08-12T09:00:00.000Z', '2026-08-12T10:00:00.000Z'), actor);
+            expect(plausible.timeEntry.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+                startTime: new Date('2026-08-12T09:00:00.000Z'), endTime: new Date('2026-08-12T10:00:00.000Z'), duration: 60,
+            }) });
+            const ahead = domainDb({ status: 'IN_PROGRESS', createdAt: created });
+            await applyMobileOperation(ahead as never, interval('2026-08-12T13:00:00.000Z', '2026-08-12T13:30:00.000Z'), actor);
+            expect(ahead.timeEntry.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+                startTime: new Date('2026-08-12T11:30:00.000Z'), endTime: serverNow, duration: 30,
+            }) });
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it('treats a start of an already started work order as satisfied and keeps the completion version check', async () => {
         const started = domainDb({ status: 'IN_PROGRESS', version: 4 });
         await expect(applyMobileOperation(started as never, operation('WORK_ORDER_START', { expectedVersion: 3 }) as never, actor))

@@ -8,7 +8,7 @@ import {
 } from '../utils/userAuthorizationVersion';
 import { applyLinkedStockDelta, InventoryServiceError } from './inventoryService';
 import { getFacilityCapabilities } from './capabilityService';
-import { mobileAllowedOperationTypes } from './mobileAuthorizationService';
+import { MOBILE_MAX_OFFLINE_LEASE_DAYS, mobileAllowedOperationTypes } from './mobileAuthorizationService';
 import { notifyMobileRecordChanged, type MobileRecordChange } from './mobileDeliveryNotifier';
 import {
     lockMobileAccountAuthority,
@@ -244,6 +244,23 @@ function expectedVersion(operation: MobileSyncOperation, payload: Record<string,
     return normalized;
 }
 
+const DEVICE_CLOCK_SKEW_MS = 5 * 60_000;
+const DEVICE_TIME_WINDOW_MS = MOBILE_MAX_OFFLINE_LEASE_DAYS * 24 * 60 * 60_000;
+
+/**
+ * The signed operation clientTimestamp is when the work was done on the device (older apps
+ * stamp the moment they sealed the batch). Use it only when plausible: not in the future beyond
+ * a small skew, not before `notBefore`, not older than the longest offline grant. Else null,
+ * and the caller keeps the server time.
+ */
+function plausibleDeviceTime(value: unknown, notBefore: Date | null | undefined, now = new Date()): Date | null {
+    const at = value instanceof Date ? value : typeof value === 'string' ? new Date(value) : null;
+    if (!at || !Number.isFinite(at.getTime())) return null;
+    if (at.getTime() > now.getTime() + DEVICE_CLOCK_SKEW_MS || at.getTime() < now.getTime() - DEVICE_TIME_WINDOW_MS) return null;
+    if (notBefore instanceof Date && at.getTime() < notBefore.getTime()) return null;
+    return at.getTime() > now.getTime() ? now : at;
+}
+
 function technicianEntityScope(actor: MobileActor) {
     return actor.role === UserRole.TECHNICIAN ? { assignedToId: actor.id } : {};
 }
@@ -264,6 +281,7 @@ async function loadWorkOrder(tx: TenantPrismaClient, operation: MobileSyncOperat
             partId: true,
             title: true,
             description: true,
+            createdAt: true,
         },
     });
     if (!workOrder) fail('REJECTED', 'MOBILE_ENTITY_NOT_FOUND', 'Work order was not found in the authorized facility');
@@ -390,6 +408,8 @@ async function applyCompletion(tx: TenantPrismaClient, operation: MobileSyncOper
         fail('CONFLICT', 'WORK_ORDER_COMPLETION_REQUIRED', 'Complete every checklist item before completing the work order');
     }
     const findings = answeredNo.length > 0 ? checklistNoFindings(answeredNo) : null;
+    // When the work was finished on the device; the record keeps its server createdAt alongside.
+    const completedAt = plausibleDeviceTime(operation.clientTimestamp, workOrder.createdAt) ?? new Date();
     const activeTimer = await tx.timeEntry.findFirst({
         where: { workOrderId: workOrder.id, companyId: actor.companyId, endTime: null },
         select: { id: true },
@@ -406,7 +426,7 @@ async function applyCompletion(tx: TenantPrismaClient, operation: MobileSyncOper
         const record = await tx.maintenanceRecord.create({
             data: {
                 partId: workOrder.partId,
-                performedDate: new Date(),
+                performedDate: completedAt,
                 workDescription,
                 notes: findings ? [notes, findings].filter(Boolean).join('\n\n') : notes,
                 performedById: actor.id,
@@ -425,7 +445,7 @@ async function applyCompletion(tx: TenantPrismaClient, operation: MobileSyncOper
         where: { id: workOrder.id, facilityId: operation.facilityId, status: 'IN_PROGRESS', version },
         data: {
             status: 'COMPLETED',
-            completedDate: new Date(),
+            completedDate: completedAt,
             completedById: actor.id,
             completedByNameSnapshot: actor.name,
             actualHours,
@@ -464,7 +484,7 @@ async function applyChecklistCas(tx: TenantPrismaClient, operation: MobileSyncOp
                 ...technicianEntityScope(actor),
             },
         },
-        select: { id: true, isCompleted: true, workOrder: { select: { status: true } } },
+        select: { id: true, isCompleted: true, workOrder: { select: { status: true, createdAt: true } } },
     });
     if (!checklist) fail('REJECTED', 'MOBILE_ENTITY_NOT_FOUND', 'Checklist item was not found in the authorized facility');
     // Same rule as workOrderService.assertChecklistMutable: terminal work orders keep their checklist.
@@ -478,7 +498,9 @@ async function applyChecklistCas(tx: TenantPrismaClient, operation: MobileSyncOp
         where: { id: checklist.id, workOrderId, isCompleted: payload.expectedCompleted },
         data: {
             isCompleted: payload.newCompleted,
-            completedAt: payload.newCompleted ? new Date() : null,
+            completedAt: payload.newCompleted
+                ? plausibleDeviceTime(operation.clientTimestamp, checklist.workOrder.createdAt) ?? new Date()
+                : null,
             completedById: payload.newCompleted ? actor.id : null,
             completedByNameSnapshot: payload.newCompleted ? actor.name : null,
         },
@@ -525,7 +547,7 @@ async function applyMeasurement(tx: TenantPrismaClient, operation: MobileSyncOpe
         data: {
             reading,
             notes: payload.notes === undefined ? null : boundedString(payload.notes, 'notes', 1_000, false),
-            recordedAt: new Date(operation.clientTimestamp),
+            recordedAt: plausibleDeviceTime(operation.clientTimestamp, null) ?? new Date(),
             partId: part.id,
             recordedById: actor.id,
             recordedByNameSnapshot: actor.name,
@@ -556,10 +578,21 @@ async function applyTimeEntry(tx: TenantPrismaClient, operation: MobileSyncOpera
     if (workOrder.status === 'COMPLETED' || workOrder.status === 'CANCELLED') {
         fail('CONFLICT', 'WORK_ORDER_STATE_CONFLICT', 'Time cannot be appended to a terminal work order');
     }
-    const start = new Date(boundedString(payload.startTime, 'startTime', 64)!);
-    const end = new Date(boundedString(payload.endTime, 'endTime', 64)!);
+    let start = new Date(boundedString(payload.startTime, 'startTime', 64)!);
+    let end = new Date(boundedString(payload.endTime, 'endTime', 64)!);
     if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime()) || end <= start) {
         fail('REJECTED', 'MOBILE_OPERATION_PAYLOAD_INVALID', 'Time entry interval is invalid');
+    }
+    // An implausible device interval keeps its duration but ends now, as it effectively did before.
+    const deviceStart = plausibleDeviceTime(start, workOrder.createdAt);
+    const deviceEnd = plausibleDeviceTime(end, workOrder.createdAt);
+    if (deviceStart && deviceEnd && deviceEnd > deviceStart) {
+        start = deviceStart;
+        end = deviceEnd;
+    } else {
+        const duration = end.getTime() - start.getTime();
+        end = new Date();
+        start = new Date(end.getTime() - duration);
     }
     const overlap = await tx.timeEntry.findFirst({
         where: { userId: actor.id, startTime: { lt: end }, OR: [{ endTime: null }, { endTime: { gt: start } }] },

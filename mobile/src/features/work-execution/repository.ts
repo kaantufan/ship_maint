@@ -108,6 +108,7 @@ const WorkExecutionDraftSchema = z.object({
   activeSegmentStartedAt: TimestampSchema.nullable(),
   pausedAt: TimestampSchema.nullable(),
   elapsedSeconds: z.number().int().nonnegative(),
+  completedAt: TimestampSchema.optional(),
   status: z.enum(['LOCAL_DRAFT', 'PENDING_EVIDENCE', 'QUEUED', 'SYNCING', 'ACCEPTED', 'APPLIED', 'RETRYABLE', 'CONFLICT', 'REJECTED', 'QUARANTINED']),
   batchId: UuidSchema.nullable(),
   submissionOperationIds: z.array(UuidSchema).min(1).max(MAX_WORK_SUBMISSION_OPERATION_IDS).nullable(),
