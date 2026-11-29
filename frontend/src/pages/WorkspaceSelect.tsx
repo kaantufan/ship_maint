@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import toast from 'react-hot-toast';
 import NerythLogo from '../components/NerythLogo';
 import { authAPI } from '../services/api';
+import { apiErrorCode } from '../lib/apiError';
 import { useAuthStore } from '../store/authStore';
 
 export default function WorkspaceSelect() {
@@ -51,9 +52,11 @@ export default function WorkspaceSelect() {
             login(response.data.accessToken, response.data.user);
             toast.success(t('auth.welcomeMessage'));
             navigate('/', { replace: true });
-        } catch {
+        } catch (error: unknown) {
             clearWorkspaceSelection();
-            toast.error(t('auth.workspaceSelectionExpired'));
+            toast.error(t(apiErrorCode(error) === 'DEVICE_LIMIT_REACHED'
+                ? 'errors.DEVICE_LIMIT_REACHED'
+                : 'auth.workspaceSelectionExpired'));
             navigate('/login', { replace: true });
         } finally {
             submittingRef.current = false;

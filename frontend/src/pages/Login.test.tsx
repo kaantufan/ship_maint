@@ -57,6 +57,8 @@ vi.mock('react-i18next', () => ({
 }));
 
 import Login from './Login';
+import en from '../i18n/locales/en.json';
+import tr from '../i18n/locales/tr.json';
 
 function useHostname(hostname: string) {
     const originalWindow = window;
@@ -156,6 +158,38 @@ describe('Login workspace routing', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Sign In' }));
 
         await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith('Invalid credentials'));
+    });
+
+    it('explains the device limit and links to the pre-login recovery path', async () => {
+        useHostname('app.neryth.com');
+        mockAuthAPI.login.mockRejectedValue({
+            response: { status: 409, data: { error: 'Device limit text', errorCode: 'DEVICE_LIMIT_REACHED' } },
+        });
+        renderPage();
+
+        fillValidCredentials();
+        fireEvent.click(screen.getByRole('button', { name: 'Sign In' }));
+
+        const alert = await screen.findByRole('alert');
+        expect(alert).toHaveTextContent('Device limit text');
+        expect(within(alert).getByRole('link', { name: 'auth.resetPasswordEverywhere' }))
+            .toHaveAttribute('href', '/forgot-password');
+        expect(en.errors.DEVICE_LIMIT_REACHED).toMatch(/Active Sessions/);
+        expect(tr.errors.DEVICE_LIMIT_REACHED).toMatch(/şifrenizi sıfırlayın/);
+    });
+
+    it('does not offer the device recovery link for other login errors', async () => {
+        useHostname('app.neryth.com');
+        mockAuthAPI.login.mockRejectedValue({
+            response: { data: { error: 'Invalid credentials', errorCode: 'INVALID_CREDENTIALS' } },
+        });
+        renderPage();
+
+        fillValidCredentials();
+        fireEvent.click(screen.getByRole('button', { name: 'Sign In' }));
+
+        const alert = await screen.findByRole('alert');
+        expect(within(alert).queryByRole('link')).not.toBeInTheDocument();
     });
 
     it('starts only one auth request for same-tick valid submissions while the request is pending', async () => {

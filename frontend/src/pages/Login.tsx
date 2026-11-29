@@ -4,7 +4,7 @@ import { useForm } from 'react-hook-form';
 import { motion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 import { authAPI } from '../services/api';
-import { localizeApiErrorMessage } from '../lib/apiError';
+import { apiErrorCode, localizeApiErrorMessage } from '../lib/apiError';
 import { useAuthStore } from '../store/authStore';
 import { usePublicBranding } from '../hooks/useBranding';
 import { Eye, EyeSlash as EyeOff, CircleNotch as Loader2, ArrowRight } from '@phosphor-icons/react';
@@ -35,7 +35,7 @@ interface LoginForm {
     password: string;
 }
 
-type LoginSubmissionError = { key: 'register.captchaRequired' | 'auth.loginFailed' } | { message: string };
+type LoginSubmissionError = { key: 'register.captchaRequired' | 'auth.loginFailed' } | { message: string; deviceLimit?: boolean };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null;
@@ -172,7 +172,9 @@ export default function Login() {
         } catch (error: unknown) {
             const serverMessage = readLoginErrorMessage(error, '');
             const message = serverMessage || t('auth.loginFailed');
-            setSubmissionError(serverMessage ? { message: serverMessage } : { key: 'auth.loginFailed' });
+            setSubmissionError(serverMessage
+                ? { message: serverMessage, deviceLimit: apiErrorCode(error) === 'DEVICE_LIMIT_REACHED' }
+                : { key: 'auth.loginFailed' });
             toast.error(message);
             // Reset Turnstile on auth error to prevent token reuse
             if (window.turnstile) window.turnstile.reset(turnstileWidgetIdRef.current);
@@ -333,6 +335,11 @@ export default function Login() {
                             {submissionError && (
                                 <p role="alert" className="text-sm text-n-crit font-medium break-words">
                                     {'key' in submissionError ? t(submissionError.key) : submissionError.message}
+                                    {'deviceLimit' in submissionError && submissionError.deviceLimit && (
+                                        <Link to="/forgot-password" className="mt-2 block text-n-accent hover:text-n-accent-strong underline">
+                                            {t('auth.resetPasswordEverywhere')}
+                                        </Link>
+                                    )}
                                 </p>
                             )}
                             {isLoading && (
