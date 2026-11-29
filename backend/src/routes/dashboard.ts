@@ -19,7 +19,7 @@ const router = Router();
 const isAdminRole = (role: UserRole): boolean =>
     role === UserRole.SUPER_ADMIN || role === UserRole.ADMIN;
 
-function buildActivePartScope(
+export function buildActivePartScope(
     accessibleFacilityIds: string[] | null,
     facilityId?: string
 ): Record<string, unknown> {
@@ -51,7 +51,7 @@ type HoursDueFields = {
  * Running-hours due state, with the window the planned-work-order scheduler opens orders in:
  * overdue once the counter reaches nextMaintenanceHours, upcoming within warningHoursBefore.
  */
-function hoursDue(part: HoursDueFields) {
+export function hoursDue(part: HoursDueFields) {
     if (!part.runningHoursEnabled || part.nextMaintenanceHours == null) {
         return { hoursRemaining: null, hoursOverdue: false, hoursUpcoming: false };
     }

@@ -45,7 +45,41 @@ export const maintenanceAPI = {
         const { data } = await api.delete(`/maintenance/${recordId}/photos/${photoId}`);
         return data;
     },
+    getPlan: async (params: Record<string, string>): Promise<MaintenancePlanResponse> => {
+        const { data } = await api.get('/maintenance-plan', { params });
+        return data;
+    },
 };
+
+export type MaintenancePlanStatus = 'OVERDUE' | 'DUE_SOON' | 'PLANNED';
+
+export interface MaintenancePlanRow {
+    id: string;
+    name: string;
+    partNumber: string | null;
+    facility: { id: string; name: string };
+    system: { id: string; name: string };
+    hoursTracked: boolean;
+    intervalDays: number;
+    intervalHours: number | null;
+    lastMaintenanceDate: string | null;
+    lastMaintenanceHours: number | null;
+    nextMaintenanceDate: string | null;
+    nextMaintenanceHours: number | null;
+    currentRunningHours: number | null;
+    status: MaintenancePlanStatus;
+    daysRemaining: number | null;
+    daysOverdue: number | null;
+    hoursRemaining: number | null;
+    openWorkOrder: { id: string; workOrderNumber: string; status: string } | null;
+}
+
+export interface MaintenancePlanResponse {
+    data: MaintenancePlanRow[];
+    pagination: { page: number; limit: number; total: number; pages: number };
+    counts: Record<MaintenancePlanStatus, number>;
+    scope: { equipment: number; scheduled: number };
+}
 
 export const maintenanceTypesAPI = {
     getAll: async () => {

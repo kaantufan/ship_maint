@@ -182,7 +182,7 @@ describe('Maintenance create deep-link, RBAC, and mobile controls', () => {
         ['VIEWER', ['MAINTENANCE_CREATE']],
         ['TECHNICIAN', []],
     ] as const)('denies create UI and deep-link to %s without effective write permission', async (role, permissions) => {
-        renderPage(makeUser(role, [...permissions]), '/maintenance?create=true');
+        renderPage(makeUser(role, [...permissions]), '/maintenance?view=records&create=true');
 
         await screen.findByText('maintenance.noRecords');
         expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -191,7 +191,7 @@ describe('Maintenance create deep-link, RBAC, and mobile controls', () => {
     });
 
     it('exposes named, full-width mobile filters and a 44px create target', async () => {
-        renderPage(makeUser('ADMIN'));
+        renderPage(makeUser('ADMIN'), '/maintenance?view=records');
 
         const createButton = await screen.findByRole('button', { name: 'maintenance.create' });
         expect(createButton).toHaveClass('min-h-11');
@@ -224,7 +224,7 @@ describe('Maintenance create deep-link, RBAC, and mobile controls', () => {
             }],
             pagination: { page: 1, pages: 1, total: 1 },
         });
-        renderPage(makeUser(role, [], true));
+        renderPage(makeUser(role, [], true), '/maintenance?view=records');
 
         fireEvent.click(await screen.findByTitle('common.details'));
 

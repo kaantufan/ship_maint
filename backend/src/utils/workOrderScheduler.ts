@@ -19,7 +19,7 @@ const TITLE_MAX_LENGTH = 255;
 // ON_HOLD is paused but still open work, so it blocks a duplicate planned work order
 // (the same view getWorkOrderStats takes). It is never reported overdue, hence the
 // shorter list in the overdue scan below. Every status that is not COMPLETED or CANCELLED.
-const OPEN_WORK_ORDER_STATUSES = ['DRAFT', 'OPEN', 'IN_PROGRESS', 'ON_HOLD'] as const;
+export const OPEN_WORK_ORDER_STATUSES = ['DRAFT', 'OPEN', 'IN_PROGRESS', 'ON_HOLD'] as const;
 
 const SCHEDULER_PART_SELECT = {
     id: true,

@@ -24,6 +24,9 @@ interface DataTableProps<T> {
     loading?: boolean;
     compact?: boolean;
     serverPagination?: boolean;
+    /** Server-side sort: the table shows `sort` and reports header clicks instead of sorting rows. */
+    sort?: { key: string; dir: 'asc' | 'desc' } | null;
+    onSortChange?: (sort: { key: string; dir: 'asc' | 'desc' } | null) => void;
 }
 
 type SortDir = 'asc' | 'desc' | null;
@@ -33,11 +36,14 @@ export default function DataTable<T extends Record<string, any>>({
     currentPage: externalPage, totalItems: externalTotal,
     onPageChange, onRowClick, emptyMessage,
     loading = false, compact = false, serverPagination = false,
+    sort, onSortChange,
 }: DataTableProps<T>) {
     const { t } = useTranslation();
     const resolvedEmptyMessage = emptyMessage ?? t('common.noData');
-    const [sortKey, setSortKey] = useState<string | null>(null);
-    const [sortDir, setSortDir] = useState<SortDir>(null);
+    const [localSortKey, setSortKey] = useState<string | null>(null);
+    const [localSortDir, setSortDir] = useState<SortDir>(null);
+    const sortKey = onSortChange ? sort?.key ?? null : localSortKey;
+    const sortDir = onSortChange ? sort?.dir ?? null : localSortDir;
     const [internalPage, setInternalPage] = useState(1);
 
     const page = serverPagination ? (externalPage || 1) : internalPage;
@@ -62,6 +68,11 @@ export default function DataTable<T extends Record<string, any>>({
     const paginatedData = serverPagination ? sortedData : sortedData.slice((page - 1) * pageSize, page * pageSize);
 
     const handleSort = (key: string) => {
+        if (onSortChange) {
+            // asc -> desc -> off, as below.
+            onSortChange(sortKey !== key ? { key, dir: 'asc' } : sortDir === 'asc' ? { key, dir: 'desc' } : null);
+            return;
+        }
         if (sortKey === key) {
             if (sortDir === 'asc') setSortDir('desc');
             else if (sortDir === 'desc') { setSortKey(null); setSortDir(null); }
