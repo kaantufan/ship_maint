@@ -3656,6 +3656,49 @@ describe('Auth Routes', () => {
             expect(mockAuthService.generateWorkspaceSelectionLoginSession).not.toHaveBeenCalled();
         });
 
+        it('tells a password holder whose company is not active, with nothing else in the body', async () => {
+            mockWorkspaceLoginService.prepare.mockResolvedValue({ kind: 'company_inactive' });
+
+            const res = buildRes();
+            await callLogin(sharedLoginReq(), res);
+
+            expect(res.statusCode).toBe(401);
+            expect(res.body).toEqual({ success: false, error: { code: 'COMPANY_INACTIVE', message: 'Company account is inactive' } });
+            // Counted like any failure, on the same shared key; no session, token or cookie.
+            expect(mockAuthService.recordLoginAttempt).toHaveBeenCalledTimes(1);
+            expect(mockAuthService.recordLoginAttempt).toHaveBeenCalledWith(
+                'shared:duplicate@example.com', '127.0.0.1', false, null, 'vitest/1.0',
+            );
+            expect(mockAuthService.generateWorkspaceSelectionLoginSession).not.toHaveBeenCalled();
+            expect(mockAuthService.generateLoginSession).not.toHaveBeenCalled();
+            expect(res.cookie).not.toHaveBeenCalled();
+        });
+
+        it('answers an unknown e-mail or a wrong password exactly as before', async () => {
+            mockWorkspaceLoginService.prepare.mockResolvedValue({ kind: 'invalid' });
+
+            const res = buildRes();
+            await callLogin(sharedLoginReq('nobody@example.com'), res);
+
+            expect(res.statusCode).toBe(401);
+            expect(res.body).toEqual({ success: false, error: { code: 'INVALID_CREDENTIALS', message: 'Invalid credentials' } });
+            expect(mockAuthService.recordLoginAttempt).toHaveBeenCalledWith(
+                'shared:nobody@example.com', '127.0.0.1', false, null, 'vitest/1.0',
+            );
+        });
+
+        it('keeps the lockout answer for a locked key even when the password would reveal an inactive company', async () => {
+            mockAuthService.checkAccountLock.mockResolvedValue({ locked: true, retryAfterMs: 900000, scope: 'account' });
+            mockWorkspaceLoginService.prepare.mockResolvedValue({ kind: 'company_inactive' });
+
+            const res = buildRes();
+            await callLogin(sharedLoginReq(), res);
+
+            expect(mockWorkspaceLoginService.prepare).not.toHaveBeenCalled();
+            expect(res.statusCode).toBe(401);
+            expect(res.body.error).toEqual({ code: 'INVALID_CREDENTIALS', message: 'Invalid credentials' });
+        });
+
         it('refuses a locked shared identity before any password work, with the same generic 401', async () => {
             mockAuthService.checkAccountLock.mockResolvedValue({ locked: true, retryAfterMs: 900000, scope: 'source' });
 
@@ -4276,6 +4319,15 @@ describe('Auth Routes', () => {
             const { at, res } = await resolveTimeMs();
 
             expect(res.statusCode).toBe(401);
+            expect(at).toBe(FLOOR_MS);
+        });
+
+        it.each([1, 8])('delays a company-inactive answer with %i candidate compares to the same floor', async (compares) => {
+            prepareAfterCompares(compares, { kind: 'company_inactive' });
+            const { at, res } = await resolveTimeMs();
+
+            expect(res.statusCode).toBe(401);
+            expect(res.body.error.code).toBe('COMPANY_INACTIVE');
             expect(at).toBe(FLOOR_MS);
         });
 

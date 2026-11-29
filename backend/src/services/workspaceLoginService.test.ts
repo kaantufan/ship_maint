@@ -136,6 +136,81 @@ describe('WorkspaceLoginService', () => {
         expect(mockPrisma.workspaceLoginChallenge.create).not.toHaveBeenCalled();
     });
 
+    describe('a company that is not active', () => {
+        const past = new Date('2020-01-01T00:00:00.000Z');
+        const inactiveCompanies: Array<[string, Record<string, unknown>]> = [
+            ['trial ended', { status: 'trial', trialEndsAt: past }],
+            ['subscription ended', { subscriptionEndDate: past }],
+            ['suspended', { status: 'suspended' }],
+            ['inactive', { isActive: false }],
+        ];
+
+        it.each(inactiveCompanies)('tells a matched, live user that the company is not active (%s)', async (_label, state) => {
+            mockPrisma.user.findMany.mockResolvedValue([candidate({ company: { ...activeCompany, ...state } })]);
+            mockBcrypt.compare.mockResolvedValueOnce(true);
+
+            await expect(service.prepare('chief@example.com', 'password123', 'browser-nonce'))
+                .resolves.toEqual({ kind: 'company_inactive' });
+            expect(mockBcrypt.compare).toHaveBeenCalledTimes(1);
+            expect(mockPrisma.workspaceLoginChallenge.create).not.toHaveBeenCalled();
+        });
+
+        it.each(inactiveCompanies)('keeps a wrong password invalid (%s)', async (_label, state) => {
+            mockPrisma.user.findMany.mockResolvedValue([candidate({ company: { ...activeCompany, ...state } })]);
+
+            await expect(service.prepare('chief@example.com', 'wrong-password', 'browser-nonce'))
+                .resolves.toEqual({ kind: 'invalid' });
+        });
+
+        it.each([
+            ['deactivated', { isActive: false }],
+            ['soft-deleted', { deletedAt: new Date() }],
+            ['pending mobile deletion', { mobileDeletionRequestedAt: new Date() }],
+            ['not approved', { status: 'REJECTED' }],
+        ])('keeps a matched but %s user invalid', async (_label, user) => {
+            mockPrisma.user.findMany.mockResolvedValue([candidate({ ...user, company: { ...activeCompany, status: 'suspended' } })]);
+            mockBcrypt.compare.mockResolvedValueOnce(true);
+
+            await expect(service.prepare('chief@example.com', 'password123', 'browser-nonce'))
+                .resolves.toEqual({ kind: 'invalid' });
+        });
+
+        it('logs in to the active workspace when the other one is not active, as before', async () => {
+            mockPrisma.user.findMany.mockResolvedValue([
+                candidate({ company: { ...activeCompany, status: 'suspended' } }),
+                candidate({ id: 'user-2', companyId: 'company-2', passwordHash: '$2a$12$second', company: { ...activeCompany, id: 'company-2' } }),
+            ]);
+            mockBcrypt.compare.mockResolvedValue(true);
+
+            await expect(service.prepare('chief@example.com', 'password123', 'browser-nonce')).resolves.toEqual({
+                kind: 'direct',
+                candidate: expect.objectContaining({ userId: 'user-2', companyId: 'company-2' }),
+            });
+        });
+
+        it('tells the user when every matched workspace is not active', async () => {
+            mockPrisma.user.findMany.mockResolvedValue([
+                candidate({ company: { ...activeCompany, status: 'suspended' } }),
+                candidate({ id: 'user-2', companyId: 'company-2', passwordHash: '$2a$12$second', company: { ...activeCompany, id: 'company-2', status: 'trial', trialEndsAt: past } }),
+            ]);
+            mockBcrypt.compare.mockResolvedValue(true);
+
+            await expect(service.prepare('chief@example.com', 'password123', 'browser-nonce'))
+                .resolves.toEqual({ kind: 'company_inactive' });
+            expect(mockBcrypt.compare).toHaveBeenCalledTimes(2);
+        });
+
+        it('stays invalid on overflow even when the companies are not active', async () => {
+            mockPrisma.user.findMany.mockResolvedValue(Array.from({ length: 9 }, (_, index) => candidate({
+                id: `user-${index + 1}`, companyId: `company-${index + 1}`, company: { ...activeCompany, status: 'suspended' },
+            })));
+            mockBcrypt.compare.mockResolvedValue(true);
+
+            await expect(service.prepare('chief@example.com', 'password123', 'browser-nonce'))
+                .resolves.toEqual({ kind: 'invalid' });
+        });
+    });
+
     it('fails closed without exposing tenant targets when candidate discovery overflows', async () => {
         mockPrisma.user.findMany.mockResolvedValue(Array.from({ length: 9 }, (_, index) => candidate({
             id: `user-${index + 1}`,
