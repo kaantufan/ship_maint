@@ -226,6 +226,36 @@ describe('Settings responsive section navigation', () => {
         expect(screen.queryByText(/returned an object/)).not.toBeInTheDocument();
     });
 
+    it('offers only enforced rank permissions, including certificates, and keeps retired stored values on save', async () => {
+        mockRanksAPI.getAll.mockResolvedValue({
+            data: [{ id: 'rk-1', name: 'Chief', level: 1, permissions: ['REPORT_VIEW', 'WORK_ORDER_CREATE'] }],
+        });
+        mockRanksAPI.update.mockResolvedValue({ data: {} });
+        renderSettings('/settings?tab=ranks');
+
+        const row = (await screen.findByText('Chief')).closest('tr') as HTMLTableRowElement;
+        expect(within(row).getByText('Create Work Orders')).toBeInTheDocument();
+        expect(within(row).queryByText('View Reports')).not.toBeInTheDocument();
+        expect(within(row).queryByText('REPORT_VIEW')).not.toBeInTheDocument();
+
+        fireEvent.click(screen.getByRole('button', { name: 'Edit: Chief' }));
+        const dialog = await screen.findByRole('dialog');
+        for (const label of ['Create Certificates', 'Edit Certificates', 'Delete Certificates', 'Manage Manuals']) {
+            expect(within(dialog).getByText(label)).toBeInTheDocument();
+        }
+        for (const retired of ['View Reports', 'Export Reports', 'View Settings', 'Manage Inventory', 'Approve Work Orders']) {
+            expect(within(dialog).queryByText(retired)).not.toBeInTheDocument();
+        }
+        expect(within(dialog).getByText(/server does not check this yet/)).toBeInTheDocument();
+
+        fireEvent.click(within(dialog).getByText('Create Certificates'));
+        fireEvent.submit(dialog.querySelector('form') as HTMLFormElement);
+
+        await waitFor(() => expect(mockRanksAPI.update).toHaveBeenCalledTimes(1));
+        const sent = mockRanksAPI.update.mock.calls[0][1] as { permissions: string[] };
+        expect(sent.permissions).toEqual(['REPORT_VIEW', 'WORK_ORDER_CREATE', 'CERTIFICATE_CREATE']);
+    });
+
     it('keeps settings.ranks.permissionsLabel a plain string in every locale', () => {
         const locales = import.meta.glob('../i18n/locales/*.json', { eager: true }) as Record<string, { default: { settings: { ranks: { permissionsLabel: unknown } } } }>;
         expect(Object.keys(locales)).toHaveLength(11);

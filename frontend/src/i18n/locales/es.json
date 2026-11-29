@@ -1071,20 +1071,20 @@
       "editRank": "Editar rango",
       "permissions": {
         "WORK_ORDER_CREATE": {
-          "label": "WORK_ORDER_CREATE",
-          "description": "Yeni iş emri oluşturabilir"
+          "label": "Crear órdenes de trabajo",
+          "description": "Puede crear nuevas órdenes de trabajo"
         },
         "WORK_ORDER_MANAGE": {
-          "label": "WORK_ORDER_MANAGE",
-          "description": "İş emirlerini düzenleyebilir ve silebilir"
+          "label": "Gestionar órdenes de trabajo",
+          "description": "Puede editar y eliminar órdenes de trabajo"
         },
         "WORK_ORDER_APPROVE": {
           "label": "WORK_ORDER_APPROVE",
           "description": "Bekleyen iş emirlerini onaylayabilir"
         },
         "MAINTENANCE_CREATE": {
-          "label": "MAINTENANCE_CREATE",
-          "description": "Bakım kayıtları oluşturabilir"
+          "label": "Crear mantenimiento",
+          "description": "Puede crear registros de mantenimiento"
         },
         "MAINTENANCE_APPROVE": {
           "label": "MAINTENANCE_APPROVE",
@@ -1117,6 +1117,26 @@
         "SETTINGS_VIEW": {
           "label": "SETTINGS_VIEW",
           "description": "Sistem ayarlarını görüntüleyebilir"
+        },
+        "MAINTENANCE_MANAGE": {
+          "label": "Gestionar mantenimientos ajenos",
+          "description": "Puede añadir fotos y documentos a registros de mantenimiento de otros"
+        },
+        "DOCUMENT_MANAGE": {
+          "label": "Gestionar manuales",
+          "description": "Puede subir, revisar y editar manuales y reintentar el análisis de documentos"
+        },
+        "CERTIFICATE_CREATE": {
+          "label": "Crear certificados",
+          "description": "Puede añadir certificados"
+        },
+        "CERTIFICATE_UPDATE": {
+          "label": "Editar certificados",
+          "description": "Puede editar certificados"
+        },
+        "CERTIFICATE_DELETE": {
+          "label": "Eliminar certificados",
+          "description": "Puede eliminar certificados"
         }
       },
       "permissionsHint": "Marque las casillas para otorgar permisos a este rango",
@@ -1128,8 +1148,9 @@
       "deleteMessage": "¿Está seguro de que desea eliminar este rango?",
       "newRank": "Nuevo rango",
       "title": "Rangos",
-      "hint": "Defina rangos de personal y niveles de autoridad. Seleccione los permisos marcando las casillas de cada rango. Los rangos de nivel superior heredan los permisos de los niveles inferiores.",
+      "hint": "Defina rangos de personal y niveles de autoridad. Seleccione los permisos marcando las casillas de cada rango. Cada rango tiene solo los permisos marcados para él; no se hereda nada de otros rangos.",
       "noPermissions": "Sin permisos",
+      "uiOnlyNote": "Solo oculta botones en la aplicación web; el servidor aún no lo comprueba.",
       "count_other": "{{count}} rangos definidos"
     },
     "maintenanceTypes": {

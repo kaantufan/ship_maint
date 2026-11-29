@@ -1117,6 +1117,26 @@
         "SETTINGS_VIEW": {
           "label": "Voir les paramètres",
           "description": "Peut voir les paramètres du système"
+        },
+        "MAINTENANCE_MANAGE": {
+          "label": "Gérer les maintenances des autres",
+          "description": "Peut ajouter des photos et documents aux maintenances réalisées par d'autres"
+        },
+        "DOCUMENT_MANAGE": {
+          "label": "Gérer les manuels",
+          "description": "Peut téléverser, réviser et modifier des manuels et relancer l'analyse des documents"
+        },
+        "CERTIFICATE_CREATE": {
+          "label": "Créer des certificats",
+          "description": "Peut ajouter des certificats"
+        },
+        "CERTIFICATE_UPDATE": {
+          "label": "Modifier les certificats",
+          "description": "Peut modifier les certificats"
+        },
+        "CERTIFICATE_DELETE": {
+          "label": "Supprimer des certificats",
+          "description": "Peut supprimer des certificats"
         }
       },
       "permissionsHint": "Cochez les cases pour accorder des autorisations à ce grade",
@@ -1128,8 +1148,9 @@
       "deleteMessage": "Êtes-vous sûr de vouloir supprimer ce grade ?",
       "newRank": "Nouveau grade",
       "title": "Grades",
-      "hint": "Définissez les grades du personnel et les niveaux d'autorité. Sélectionnez les autorisations en cochant les cases pour chaque grade. Les grades de niveau supérieur héritent des autorisations des niveaux inférieurs.",
+      "hint": "Définissez les grades du personnel et les niveaux d'autorité. Sélectionnez les autorisations en cochant les cases pour chaque grade. Chaque grade n'a que les autorisations cochées pour lui ; rien n'est hérité des autres grades.",
       "noPermissions": "Aucune autorisation",
+      "uiOnlyNote": "Masque seulement des boutons dans l'application web ; le serveur ne le vérifie pas encore.",
       "count_other": "{{count}} grades définis"
     },
     "maintenanceTypes": {

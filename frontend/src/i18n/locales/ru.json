@@ -1071,20 +1071,20 @@
       "editRank": "Изменить ранг",
       "permissions": {
         "WORK_ORDER_CREATE": {
-          "label": "WORK_ORDER_CREATE",
-          "description": "Yeni iş emri oluşturabilir"
+          "label": "Создавать наряды",
+          "description": "Может создавать новые наряды"
         },
         "WORK_ORDER_MANAGE": {
-          "label": "WORK_ORDER_MANAGE",
-          "description": "İş emirlerini düzenleyebilir ve silebilir"
+          "label": "Управлять нарядами",
+          "description": "Может редактировать и удалять наряды"
         },
         "WORK_ORDER_APPROVE": {
           "label": "WORK_ORDER_APPROVE",
           "description": "Bekleyen iş emirlerini onaylayabilir"
         },
         "MAINTENANCE_CREATE": {
-          "label": "MAINTENANCE_CREATE",
-          "description": "Bakım kayıtları oluşturabilir"
+          "label": "Создавать обслуживание",
+          "description": "Может создавать записи обслуживания"
         },
         "MAINTENANCE_APPROVE": {
           "label": "MAINTENANCE_APPROVE",
@@ -1117,6 +1117,26 @@
         "SETTINGS_VIEW": {
           "label": "SETTINGS_VIEW",
           "description": "Sistem ayarlarını görüntüleyebilir"
+        },
+        "MAINTENANCE_MANAGE": {
+          "label": "Управлять чужим обслуживанием",
+          "description": "Может добавлять фото и документы к записям обслуживания других сотрудников"
+        },
+        "DOCUMENT_MANAGE": {
+          "label": "Управлять руководствами",
+          "description": "Может загружать, пересматривать и редактировать руководства и повторять проверку документов"
+        },
+        "CERTIFICATE_CREATE": {
+          "label": "Создавать сертификаты",
+          "description": "Может добавлять сертификаты"
+        },
+        "CERTIFICATE_UPDATE": {
+          "label": "Редактировать сертификаты",
+          "description": "Может редактировать сертификаты"
+        },
+        "CERTIFICATE_DELETE": {
+          "label": "Удалять сертификаты",
+          "description": "Может удалять сертификаты"
         }
       },
       "permissionsHint": "Установите флажки, чтобы предоставить разрешения этому рангу",
@@ -1128,8 +1148,9 @@
       "deleteMessage": "Вы уверены, что хотите удалить этот ранг?",
       "newRank": "Новый ранг",
       "title": "Ранги",
-      "hint": "Определите ранги персонала и уровни полномочий. Выбирайте разрешения, устанавливая флажки для каждого ранга. Ранги более высокого уровня наследуют разрешения от более низких уровней.",
+      "hint": "Определите ранги персонала и уровни полномочий. Выбирайте разрешения, устанавливая флажки для каждого ранга. У каждого ранга есть только отмеченные для него разрешения; от других рангов ничего не наследуется.",
       "noPermissions": "Нет разрешений",
+      "uiOnlyNote": "Только скрывает кнопки в веб-приложении; сервер это пока не проверяет.",
       "count_other": "Определено рангов: {{count}}"
     },
     "maintenanceTypes": {

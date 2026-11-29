@@ -1123,7 +1123,7 @@
     "ranks": {
       "title": "Ranks",
       "count": "{{count}} rank defined",
-      "hint": "Define personnel ranks and authority levels. Select permissions by ticking checkboxes for each rank. Higher level ranks inherit permissions from lower levels.",
+      "hint": "Define personnel ranks and authority levels. Select permissions by ticking checkboxes for each rank. Each rank has only the permissions ticked for it; nothing is inherited from other ranks.",
       "new": "New Rank",
       "newRank": "New Rank",
       "editRank": "Edit Rank",
@@ -1177,6 +1177,26 @@
         "SETTINGS_VIEW": {
           "label": "View Settings",
           "description": "Can view system settings"
+        },
+        "MAINTENANCE_MANAGE": {
+          "label": "Manage Others' Maintenance",
+          "description": "Can add photos and documents to maintenance records done by others"
+        },
+        "DOCUMENT_MANAGE": {
+          "label": "Manage Manuals",
+          "description": "Can upload, revise and edit manuals and retry document scans"
+        },
+        "CERTIFICATE_CREATE": {
+          "label": "Create Certificates",
+          "description": "Can add certificates"
+        },
+        "CERTIFICATE_UPDATE": {
+          "label": "Edit Certificates",
+          "description": "Can edit certificates"
+        },
+        "CERTIFICATE_DELETE": {
+          "label": "Delete Certificates",
+          "description": "Can delete certificates"
         }
       },
       "permissionsHint": "Tick checkboxes to grant permissions to this rank",
@@ -1185,6 +1205,7 @@
       "deleteTitle": "Delete Rank",
       "deleteMessage": "Are you sure you want to delete this rank?",
       "noPermissions": "No permissions",
+      "uiOnlyNote": "Only hides buttons in the web app; the server does not check this yet.",
       "count_other": "{{count}} ranks defined"
     },
     "maintenanceTypes": {

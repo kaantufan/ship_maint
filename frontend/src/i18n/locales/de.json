@@ -1070,7 +1070,7 @@
       "deleteMessage": "Möchten Sie diesen Rang wirklich löschen?",
       "deleteTitle": "Rang löschen",
       "editRank": "Rang bearbeiten",
-      "hint": "Definieren Sie Personalränge und Berechtigungsstufen. Wählen Sie Berechtigungen durch Ankreuzen der Kontrollkästchen für jeden Rang aus. Höhere Ränge erben Berechtigungen von niedrigeren Stufen.",
+      "hint": "Definieren Sie Personalränge und Berechtigungsstufen. Wählen Sie Berechtigungen durch Ankreuzen der Kontrollkästchen für jeden Rang aus. Jeder Rang hat nur die für ihn angekreuzten Berechtigungen; von anderen Rängen wird nichts geerbt.",
       "level": "Stufe",
       "levelHint": "Niedrige Zahl = hohe Berechtigung",
       "namePlaceholder": "Leitender Ingenieur",
@@ -1124,12 +1124,33 @@
         "SETTINGS_VIEW": {
           "label": "Einstellungen anzeigen",
           "description": "Kann Systemeinstellungen anzeigen"
+        },
+        "MAINTENANCE_MANAGE": {
+          "label": "Fremde Wartungen verwalten",
+          "description": "Kann Fotos und Dokumente zu Wartungseinträgen anderer hinzufügen"
+        },
+        "DOCUMENT_MANAGE": {
+          "label": "Handbücher verwalten",
+          "description": "Kann Handbücher hochladen, überarbeiten, bearbeiten und Dokumentprüfungen wiederholen"
+        },
+        "CERTIFICATE_CREATE": {
+          "label": "Zertifikate anlegen",
+          "description": "Kann Zertifikate hinzufügen"
+        },
+        "CERTIFICATE_UPDATE": {
+          "label": "Zertifikate bearbeiten",
+          "description": "Kann Zertifikate bearbeiten"
+        },
+        "CERTIFICATE_DELETE": {
+          "label": "Zertifikate löschen",
+          "description": "Kann Zertifikate löschen"
         }
       },
       "permissionsHint": "Kreuzen Sie Kontrollkästchen an, um diesem Rang Berechtigungen zu erteilen",
       "permissionsLabel": "Berechtigungen",
       "title": "Ränge",
       "noPermissions": "Keine Berechtigungen",
+      "uiOnlyNote": "Blendet nur Schaltflächen in der Web-App aus; der Server prüft dies noch nicht.",
       "count_other": "{{count}} Ränge definiert"
     },
     "maintenanceTypes": {

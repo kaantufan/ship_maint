@@ -1117,6 +1117,26 @@
         "SETTINGS_VIEW": {
           "label": "Ver definições",
           "description": "Pode ver as definições do sistema"
+        },
+        "MAINTENANCE_MANAGE": {
+          "label": "Gerir manutenções de outros",
+          "description": "Pode adicionar fotos e documentos a registos de manutenção feitos por outros"
+        },
+        "DOCUMENT_MANAGE": {
+          "label": "Gerir manuais",
+          "description": "Pode carregar, rever e editar manuais e repetir a verificação de documentos"
+        },
+        "CERTIFICATE_CREATE": {
+          "label": "Criar certificados",
+          "description": "Pode adicionar certificados"
+        },
+        "CERTIFICATE_UPDATE": {
+          "label": "Editar certificados",
+          "description": "Pode editar certificados"
+        },
+        "CERTIFICATE_DELETE": {
+          "label": "Eliminar certificados",
+          "description": "Pode eliminar certificados"
         }
       },
       "permissionsHint": "Marque as caixas de seleção para conceder permissões a este cargo",
@@ -1128,8 +1148,9 @@
       "deleteMessage": "Tem certeza de que deseja excluir este cargo?",
       "newRank": "Novo cargo",
       "title": "Cargos",
-      "hint": "Defina os cargos do pessoal e os níveis de autoridade. Selecione as permissões marcando as caixas de seleção de cada cargo. Cargos de nível superior herdam as permissões dos níveis inferiores.",
+      "hint": "Defina os cargos do pessoal e os níveis de autoridade. Selecione as permissões marcando as caixas de seleção de cada cargo. Cada cargo tem apenas as permissões marcadas para ele; nada é herdado de outros cargos.",
       "noPermissions": "Sem permissões",
+      "uiOnlyNote": "Só oculta botões na aplicação web; o servidor ainda não verifica isto.",
       "count_other": "{{count}} cargos definidos"
     },
     "maintenanceTypes": {

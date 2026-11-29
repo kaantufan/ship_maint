@@ -1123,7 +1123,7 @@
     "ranks": {
       "title": "Rütbeler",
       "count": "{{count}} rütbe tanımlı",
-      "hint": "Personel rütbelerini ve yetki seviyelerini tanımlayın. Her rütbe için onay kutularını işaretleyerek izinleri seçin. Yüksek seviyeli rütbeler düşük seviyelerden izin devralır.",
+      "hint": "Personel rütbelerini ve yetki seviyelerini tanımlayın. Her rütbe için onay kutularını işaretleyerek izinleri seçin. Her rütbe yalnızca kendisi için işaretlenen izinlere sahiptir; başka rütbelerden izin devralınmaz.",
       "new": "Yeni Rütbe",
       "newRank": "Yeni Rütbe",
       "editRank": "Rütbeyi Düzenle",
@@ -1177,6 +1177,26 @@
         "SETTINGS_VIEW": {
           "label": "Ayarları Görüntüle",
           "description": "Sistem ayarlarını görüntüleyebilir"
+        },
+        "MAINTENANCE_MANAGE": {
+          "label": "Başkalarının Bakımını Yönet",
+          "description": "Başkalarının yaptığı bakım kayıtlarına fotoğraf ve belge ekleyebilir"
+        },
+        "DOCUMENT_MANAGE": {
+          "label": "Kılavuzları Yönet",
+          "description": "Kılavuz yükleyebilir, revize edip düzenleyebilir ve belge taramasını yeniden başlatabilir"
+        },
+        "CERTIFICATE_CREATE": {
+          "label": "Sertifika Ekle",
+          "description": "Sertifika ekleyebilir"
+        },
+        "CERTIFICATE_UPDATE": {
+          "label": "Sertifikaları Düzenle",
+          "description": "Sertifikaları düzenleyebilir"
+        },
+        "CERTIFICATE_DELETE": {
+          "label": "Sertifika Sil",
+          "description": "Sertifika silebilir"
         }
       },
       "permissionsHint": "Bu rütbeye izin vermek için onay kutularını işaretleyin",
@@ -1185,6 +1205,7 @@
       "deleteTitle": "Rütbeyi Sil",
       "deleteMessage": "Bu rütbeyi silmek istediğinizden emin misiniz?",
       "noPermissions": "İzin yok",
+      "uiOnlyNote": "Yalnızca web uygulamasındaki düğmeleri gizler; sunucu bunu henüz kontrol etmiyor.",
       "count_other": "{{count}} rütbe tanımlı"
     },
     "maintenanceTypes": {

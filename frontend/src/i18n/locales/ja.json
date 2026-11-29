@@ -1117,6 +1117,26 @@
         "SETTINGS_VIEW": {
           "label": "設定を表示",
           "description": "システム設定を表示できます"
+        },
+        "MAINTENANCE_MANAGE": {
+          "label": "他者のメンテナンスを管理",
+          "description": "他の人が行ったメンテナンス記録に写真や書類を追加できます"
+        },
+        "DOCUMENT_MANAGE": {
+          "label": "マニュアルを管理",
+          "description": "マニュアルのアップロード・改訂・編集と、書類スキャンの再試行ができます"
+        },
+        "CERTIFICATE_CREATE": {
+          "label": "証明書を作成",
+          "description": "証明書を追加できます"
+        },
+        "CERTIFICATE_UPDATE": {
+          "label": "証明書を編集",
+          "description": "証明書を編集できます"
+        },
+        "CERTIFICATE_DELETE": {
+          "label": "証明書を削除",
+          "description": "証明書を削除できます"
         }
       },
       "permissionsHint": "チェックボックスをオンにしてこのランクに権限を付与します",
@@ -1128,8 +1148,9 @@
       "deleteMessage": "このランクを削除してもよろしいですか？",
       "newRank": "新規ランク",
       "title": "ランク",
-      "hint": "人員のランクと権限レベルを定義します。各ランクのチェックボックスをオンにして権限を選択してください。上位レベルのランクは下位レベルの権限を継承します。",
+      "hint": "人員のランクと権限レベルを定義します。各ランクのチェックボックスをオンにして権限を選択してください。各ランクには、そのランクでチェックした権限だけが付与されます。他のランクから継承されることはありません。",
       "noPermissions": "権限なし",
+      "uiOnlyNote": "Webアプリのボタンを非表示にするだけです。サーバーはまだこれを確認しません。",
       "count_other": "{{count}}件のランクが定義済み"
     },
     "maintenanceTypes": {
