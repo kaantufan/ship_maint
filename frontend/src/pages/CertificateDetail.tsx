@@ -14,10 +14,11 @@ import {
   Warning as AlertTriangle,
   Clock,
   FileMagnifyingGlass as FileCheck,
+  ArrowsClockwise as Renew,
 } from '@phosphor-icons/react';
 import { certificatesAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
-import { useAuthStore, canWriteWithPermission } from '../store/authStore';
+import { useAuthStore, canWriteWithPermission, hasPermission, isRoleAtLeast } from '../store/authStore';
 import { useTerminology } from '../hooks/useTerminology';
 import Modal from '../components/Modal';
 import { safeExternalUrl } from '../lib/safeNavigation';
@@ -25,6 +26,7 @@ import toast from 'react-hot-toast';
 import ExpiryBadge, { CertificateStatusBadge } from '../components/certificates/ExpiryBadge';
 import { ClassSocietyBadge } from '../components/certificates/ClassSocietySelector';
 import { formatDate } from '../lib/format';
+import { apiErrorCode } from '../lib/apiError';
 
 interface Certificate {
   id: string;
@@ -85,9 +87,13 @@ export default function CertificateDetail() {
 
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [renewForm, setRenewForm] = useState<Record<'certificateNo' | 'issuedBy' | 'issuedDate' | 'expiryDate' | 'notes', string> | null>(null);
+  const [renewing, setRenewing] = useState(false);
 
   const canEdit = canWriteWithPermission(user, 'CERTIFICATE_UPDATE');
   const canDelete = canWriteWithPermission(user, 'CERTIFICATE_DELETE');
+  // Same gate as POST /certificates/:id/renew: MANAGER or above with CERTIFICATE_UPDATE.
+  const canRenew = isRoleAtLeast(user, 'MANAGER') && hasPermission(user, 'CERTIFICATE_UPDATE');
 
   // Fetch certificate
   const { data: certificateData, isLoading: loading } = useQuery({
@@ -112,6 +118,35 @@ export default function CertificateDetail() {
     } finally {
       setDeleting(false);
       setShowDeleteModal(false);
+    }
+  };
+
+  const handleRenew = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!id || !renewForm) return;
+    if (renewForm.expiryDate <= renewForm.issuedDate) {
+      toast.error(i18t('certificates.expiryBeforeIssue'));
+      return;
+    }
+    const optional = (value: string) => value.trim() || undefined;
+    try {
+      setRenewing(true);
+      const result = await certificatesAPI.renew(id, {
+        issuedDate: renewForm.issuedDate,
+        expiryDate: renewForm.expiryDate,
+        certificateNo: optional(renewForm.certificateNo),
+        issuedBy: optional(renewForm.issuedBy),
+        notes: optional(renewForm.notes),
+      });
+      toast.success(i18t('certificates.renewSuccess'));
+      queryClient.invalidateQueries({ queryKey: ['certificates'] });
+      setRenewForm(null);
+      navigate(`/certificates/${result.data.id}`);
+    } catch (error) {
+      const code = apiErrorCode(error);
+      toast.error(i18t([...(code ? [`errors.${code}`] : []), 'certificates.renewFailed']));
+    } finally {
+      setRenewing(false);
     }
   };
 
@@ -158,6 +193,21 @@ export default function CertificateDetail() {
           </div>
         </div>
         <div className="flex items-center gap-2">
+          {canRenew && certificate.status !== 'RENEWED' && !certificate.renewedCertificate && (
+            <button
+              onClick={() => setRenewForm({
+                certificateNo: '',
+                issuedBy: certificate.issuedBy,
+                issuedDate: new Date().toISOString().slice(0, 10),
+                expiryDate: '',
+                notes: '',
+              })}
+              className="btn-primary flex items-center gap-2"
+            >
+              <Renew size={16} />
+              <span className="hidden sm:inline">{i18t('certificates.renew')}</span>
+            </button>
+          )}
           {canEdit && (
             <button
               onClick={() => navigate(`/certificates/${id}/edit`)}
@@ -435,6 +485,87 @@ export default function CertificateDetail() {
           </motion.div>
         </div>
       </div>
+
+      {/* Renew Modal: the backend keeps this certificate as RENEWED history and creates its successor. */}
+      <Modal
+        isOpen={renewForm !== null}
+        onClose={() => setRenewForm(null)}
+        title={i18t('certificates.renewTitle')}
+        size="md"
+      >
+        {renewForm && (
+          <form onSubmit={handleRenew} className="space-y-4">
+            <p className="text-sm text-n-text-sub">{i18t('certificates.renewHint')}</p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="label" htmlFor="renew-issued-date">
+                  {i18t('certificates.issuedDate')} <span className="text-n-crit">*</span>
+                </label>
+                <input
+                  id="renew-issued-date"
+                  type="date"
+                  required
+                  value={renewForm.issuedDate}
+                  onChange={(e) => setRenewForm({ ...renewForm, issuedDate: e.target.value })}
+                  className="input w-full"
+                />
+              </div>
+              <div>
+                <label className="label" htmlFor="renew-expiry-date">
+                  {i18t('certificates.expiryDate')} <span className="text-n-crit">*</span>
+                </label>
+                <input
+                  id="renew-expiry-date"
+                  type="date"
+                  required
+                  value={renewForm.expiryDate}
+                  onChange={(e) => setRenewForm({ ...renewForm, expiryDate: e.target.value })}
+                  className="input w-full"
+                />
+              </div>
+              <div>
+                <label className="label" htmlFor="renew-certificate-no">{i18t('certificates.certificateNo')}</label>
+                <input
+                  id="renew-certificate-no"
+                  type="text"
+                  value={renewForm.certificateNo}
+                  onChange={(e) => setRenewForm({ ...renewForm, certificateNo: e.target.value })}
+                  className="input w-full"
+                  placeholder={i18t('certificates.certificateNoPlaceholder')}
+                />
+              </div>
+              <div>
+                <label className="label" htmlFor="renew-issued-by">{i18t('certificates.issuedBy')}</label>
+                <input
+                  id="renew-issued-by"
+                  type="text"
+                  value={renewForm.issuedBy}
+                  onChange={(e) => setRenewForm({ ...renewForm, issuedBy: e.target.value })}
+                  className="input w-full"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="label" htmlFor="renew-notes">{i18t('common.notes')}</label>
+              <textarea
+                id="renew-notes"
+                rows={3}
+                value={renewForm.notes}
+                onChange={(e) => setRenewForm({ ...renewForm, notes: e.target.value })}
+                className="input w-full"
+              />
+            </div>
+            <div className="flex justify-end gap-3">
+              <button type="button" onClick={() => setRenewForm(null)} className="btn-secondary">
+                {i18t('common.cancel')}
+              </button>
+              <button type="submit" disabled={renewing} className="btn-primary">
+                {renewing ? i18t('common.loading') : i18t('certificates.renew')}
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
 
       {/* Delete Modal */}
       <Modal
