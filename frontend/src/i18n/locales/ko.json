@@ -2523,6 +2523,7 @@
     "offlineBody": "최신 버전을 사용하려면 이 업데이트를 설치하세요."
   },
   "feedback": {
+    "contactSupport": "Neryth 지원팀에 문의",
     "title": "피드백 보내기",
     "subtitle": "더 나은 경험을 만들도록 도와주세요",
     "type": {
@@ -2545,8 +2546,9 @@
     },
     "submitError": "피드백 전송에 실패했습니다",
     "support": {
-      "title": "지원 메시지",
-      "newThread": "관리자에게 문의",
+      "intro": "메시지는 Neryth 지원팀에 전달됩니다. 답변은 이 페이지에 표시됩니다.",
+      "title": "지원",
+      "newThread": "Neryth 지원팀에 문의",
       "subject": "제목",
       "subjectPlaceholder": "어떤 도움이 필요하신가요?",
       "message": "메시지",

@@ -1,6 +1,6 @@
 import { NextFunction, Request, Response, Router } from 'express';
 import { body, param, validationResult } from 'express-validator';
-import { NotificationType, SupportThreadStatus, UserRole } from '@prisma/client';
+import { SupportThreadStatus } from '@prisma/client';
 import { authenticate } from '../middleware';
 import rateLimit from 'express-rate-limit';
 import { getTenantPrisma } from '../config/tenantPrisma';
@@ -35,8 +35,7 @@ router.post('/threads', supportThreadCreateLimiter, body('subject').isString().t
     if (invalid(req, res)) return;
     const db = getTenantPrisma(req.user!.companyId);
     const thread = await db.supportThread.create({ data: { companyId: req.user!.companyId, createdByUserId: req.user!.id, subject: String(req.body.subject).trim(), messages: { create: { companyId: req.user!.companyId, senderUserId: req.user!.id, body: String(req.body.body).trim() } } }, include: { messages: true } });
-    const admins = await db.user.findMany({ where: { companyId: req.user!.companyId, role: UserRole.ADMIN, isActive: true }, select: { id: true } });
-    if (admins.length) await db.notification.createMany({ data: admins.map((admin) => ({ userId: admin.id, companyId: req.user!.companyId, type: NotificationType.SYSTEM_ALERT, title: thread.subject, message: 'A new support message is waiting.', metadata: { source: 'SUPPORT_THREAD', threadId: thread.id } })) });
+    // The thread goes to Neryth (operator inbox), not to the company's own admins: they cannot open it.
     await queueSupportThreadOperatorNotice(thread);
     res.status(201).json({ data: thread });
 }));

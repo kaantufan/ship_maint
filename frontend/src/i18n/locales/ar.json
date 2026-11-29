@@ -2523,6 +2523,7 @@
     "offlineBody": "ثبّت هذا التحديث لاستخدام أحدث إصدار."
   },
   "feedback": {
+    "contactSupport": "تواصل مع دعم Neryth",
     "title": "إرسال ملاحظات",
     "subtitle": "ساعدنا في تحسين تجربتك",
     "type": {
@@ -2545,8 +2546,9 @@
     },
     "submitError": "فشل إرسال الملاحظات",
     "support": {
-      "title": "رسائل الدعم",
-      "newThread": "تواصل مع المسؤول",
+      "intro": "تصل رسالتك إلى فريق دعم Neryth. يظهر الرد في هذه الصفحة.",
+      "title": "الدعم",
+      "newThread": "تواصل مع دعم Neryth",
       "subject": "الموضوع",
       "subjectPlaceholder": "ما المساعدة التي تحتاجها؟",
       "message": "الرسالة",

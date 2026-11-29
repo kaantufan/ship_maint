@@ -2523,6 +2523,7 @@
     "offlineBody": "安装此更新以使用最新版本。"
   },
   "feedback": {
+    "contactSupport": "联系 Neryth 支持",
     "title": "发送反馈",
     "subtitle": "帮助我们改善您的体验",
     "type": {
@@ -2545,8 +2546,9 @@
     },
     "submitError": "提交反馈失败",
     "support": {
-      "title": "支持消息",
-      "newThread": "联系管理员",
+      "intro": "您的消息将发送给 Neryth 支持团队。回复会显示在此页面。",
+      "title": "支持",
+      "newThread": "联系 Neryth 支持",
       "subject": "主题",
       "subjectPlaceholder": "您需要什么帮助？",
       "message": "消息",

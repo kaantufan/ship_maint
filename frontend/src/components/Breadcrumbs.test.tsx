@@ -27,7 +27,7 @@ const labels: Record<string, string> = {
     'common.new': 'New',
     'common.edit': 'Edit',
     'accessManagement.title': 'Access Management',
-    'feedback.support.title': 'Support messages',
+    'feedback.support.title': 'Support',
     'surveys.title': 'Surveys',
     'compliance.title': 'Compliance',
     'reports.title': 'Reports',
@@ -111,7 +111,7 @@ describe('Breadcrumbs canonical route identities', () => {
 
     it.each([
         ['/access-management', 'Access Management'],
-        ['/support', 'Support messages'],
+        ['/support', 'Support'],
         ['/material-requests', 'Material Requests'],
         ['/slas', 'SLA Configurations'],
         ['/sla', 'SLA Configurations'],

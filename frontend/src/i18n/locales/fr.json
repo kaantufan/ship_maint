@@ -2523,6 +2523,7 @@
     "offlineBody": "Installez cette mise à jour pour utiliser la dernière version."
   },
   "feedback": {
+    "contactSupport": "Contacter l'assistance Neryth",
     "title": "Envoyer un commentaire",
     "subtitle": "Aidez-nous à améliorer votre expérience",
     "type": {
@@ -2545,8 +2546,9 @@
     },
     "submitError": "Échec de l'envoi du commentaire",
     "support": {
-      "title": "Messages d'assistance",
-      "newThread": "Contacter l'administrateur",
+      "intro": "Votre message est envoyé à l'équipe d'assistance Neryth. La réponse s'affiche sur cette page.",
+      "title": "Assistance",
+      "newThread": "Contacter l'assistance Neryth",
       "subject": "Objet",
       "subjectPlaceholder": "De quelle aide avez-vous besoin ?",
       "message": "Message",

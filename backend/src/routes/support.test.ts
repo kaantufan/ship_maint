@@ -41,7 +41,7 @@ describe('support routes error handling', () => {
         await vi.waitFor(() => expect(next).toHaveBeenCalledWith(failure));
     });
 
-    it('queues the operator notice for a new thread and still answers 201', async () => {
+    it('queues the operator notice for a new thread, notifies no tenant admin, and answers 201', async () => {
         const thread = { id: 'thread-1', companyId: 'company-1', subject: 'Pump alarm', createdAt: new Date('2026-11-29T09:00:00.000Z'), messages: [] };
         const tenantDb = {
             supportThread: { create: vi.fn().mockResolvedValue(thread) },
@@ -58,6 +58,9 @@ describe('support routes error handling', () => {
         await vi.waitFor(() => expect(res.statusCode).toBe(201));
         expect(mockQueueNotice).toHaveBeenCalledWith(thread);
         expect(next).not.toHaveBeenCalled();
+        // The thread goes to Neryth; the company's own admins are not notified (they cannot open it).
+        expect(tenantDb.user.findMany).not.toHaveBeenCalled();
+        expect(tenantDb.notification.createMany).not.toHaveBeenCalled();
     });
 
     it('limits each user to five new threads an hour with a coded 429', async () => {

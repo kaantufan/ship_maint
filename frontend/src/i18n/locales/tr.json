@@ -2523,6 +2523,7 @@
     "offlineBody": "En son sürümü kullanmak için bu güncellemeyi yükleyin."
   },
   "feedback": {
+    "contactSupport": "Neryth desteğine yaz",
     "title": "Geri Bildirim Gönder",
     "subtitle": "Deneyiminizi iyileştirmemize yardımcı olun",
     "type": {
@@ -2545,8 +2546,9 @@
     },
     "submitError": "Geri bildirim gönderilemedi",
     "support": {
-      "title": "Destek mesajları",
-      "newThread": "Yöneticiye yaz",
+      "intro": "Mesajınız Neryth destek ekibine gider. Yanıt bu sayfada görünür.",
+      "title": "Destek",
+      "newThread": "Neryth desteğine yaz",
       "subject": "Konu",
       "subjectPlaceholder": "Neye ihtiyacın var?",
       "message": "Mesaj",

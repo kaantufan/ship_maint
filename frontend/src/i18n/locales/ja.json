@@ -2523,6 +2523,7 @@
     "offlineBody": "最新バージョンを使用するには、この更新をインストールしてください。"
   },
   "feedback": {
+    "contactSupport": "Neryth サポートに連絡",
     "title": "フィードバックを送信",
     "subtitle": "より良いエクスペリエンスのためにご協力ください",
     "type": {
@@ -2545,8 +2546,9 @@
     },
     "submitError": "フィードバックの送信に失敗しました",
     "support": {
-      "title": "サポートメッセージ",
-      "newThread": "管理者に連絡",
+      "intro": "メッセージは Neryth サポートチームに届きます。返信はこのページに表示されます。",
+      "title": "サポート",
+      "newThread": "Neryth サポートに連絡",
       "subject": "件名",
       "subjectPlaceholder": "どのようなサポートが必要ですか？",
       "message": "メッセージ",
