@@ -234,6 +234,13 @@ describe('import', () => {
         expect(db.part.createMany).not.toHaveBeenCalled();
     });
 
+    it('answers 409 when another import holds the facility lock', async () => {
+        db.$queryRaw.mockRejectedValue(Object.assign(new Error('Raw query failed. Code: `55P03`'), { meta: { code: '55P03' } }));
+        const response = await upload(`/facilities/${FACILITY}/equipment-import`, fields());
+        expect(response.status).toBe(409);
+        expect((await read(response)).error.code).toBe('IMPORT_IN_PROGRESS');
+    });
+
     it('reports a failed transaction as an error, not as a partial success', async () => {
         db.part.createMany.mockRejectedValue(new Error('connection lost'));
         const response = await upload(`/facilities/${FACILITY}/equipment-import`, fields());

@@ -110,6 +110,9 @@ describe('row validation (same rules as the single-part form)', () => {
         ['a negative counter', 'A;B;;;30;;yes;-1;;;', ['currentRunningHours:NEGATIVE']],
         ['a zero hours interval', 'A;B;;;30;;yes;10;0;;', ['maintenanceIntervalHours:NOT_POSITIVE']],
         ['an hours interval below 1', 'A;B;;;30;;yes;10;0,5;;', ['maintenanceIntervalHours:NOT_POSITIVE']],
+        ['a calendar interval above 100 years', 'A;B;;;36501;;;;;;', ['maintenanceIntervalDays:TOO_LARGE']],
+        ['a calendar interval no date can hold', 'A;B;;;99980000;;;;;;', ['maintenanceIntervalDays:TOO_LARGE']],
+        ['an hours interval above 100 years', 'A;B;;;30;;yes;10;876001;;', ['maintenanceIntervalHours:TOO_LARGE']],
         ['hour values while tracking is off', 'A;B;;;30;;no;100;500;;', ['currentRunningHours:HOURS_WITHOUT_TRACKING', 'maintenanceIntervalHours:HOURS_WITHOUT_TRACKING']],
     ])('reports %s', async (_label, line, expected) => {
         const [row] = await candidatesFor(line);
@@ -120,6 +123,16 @@ describe('row validation (same rules as the single-part form)', () => {
     it('reports a cell it could not read once, not again as a validator error', async () => {
         const [row] = await candidatesFor('A;B;;;1.000;;yes;abc;;;');
         expect(codes(row)).toEqual(['maintenanceIntervalDays:AMBIGUOUS_NUMBER', 'currentRunningHours:NOT_A_NUMBER']);
+    });
+
+    it('yields to the event loop while validating a large file', async () => {
+        const lines = Array.from({ length: 250 }, (_, index) => `A;Part ${index};;;30;;;;;;`);
+        let ticked = false;
+        setImmediate(() => { ticked = true; });
+        const rows = await candidatesFor(...lines);
+        expect(rows).toHaveLength(250);
+        // Without a yield every chain settles as a microtask and the immediate above cannot run first.
+        expect(ticked).toBe(true);
     });
 
     it('counts a part without last maintenance from today, as a hand-entered part', async () => {
@@ -140,6 +153,7 @@ describe('row validation (same rules as the single-part form)', () => {
         ['x must be a positive integer', 'NOT_POSITIVE_INTEGER', undefined],
         ['x must be a non-negative number', 'NEGATIVE', undefined],
         ['x must be a positive number', 'NOT_POSITIVE', undefined],
+        ['maintenanceIntervalDays must be 36500 or less', 'TOO_LARGE', 36500],
         ['Invalid value', 'INVALID', undefined],
     ])('maps the validator message %j to a stable code', (message, code, max) => {
         expect(issueFromValidatorMessage('name', message)).toEqual({ column: 'name', code, message, ...(max ? { max } : {}) });
@@ -279,6 +293,24 @@ describe('import transaction', () => {
         expect(await importEquipmentRows(tenantDb(tx), { ...WRITE, duplicates: 'skip', candidates, fileSha256: 'abc', encoding: 'utf-8' }))
             .toEqual({ outcome: 'facility_not_found' });
         expect(tx.system.findMany).not.toHaveBeenCalled();
+        expect(tx.part.createMany).not.toHaveBeenCalled();
+    });
+
+    it('locks the facility without blocking foreign-key checks and with a short lock wait', async () => {
+        const candidates = await candidatesFor('Main engine;Pump;;;30;;;;;;');
+        await importEquipmentRows(tenantDb(tx), { ...WRITE, duplicates: 'skip', candidates, fileSha256: 'abc', encoding: 'utf-8' });
+        expect(tx.$executeRaw.mock.calls[0][0].join('')).toBe("SET LOCAL lock_timeout = '5s'");
+        const lock = tx.$queryRaw.mock.calls[0][0] as { sql: string; values: unknown[] };
+        expect(lock.sql).toMatch(/FOR NO KEY UPDATE\s*$/);
+        expect(lock.values).toEqual(['facility-1', 'company-1']);
+        expect(tx.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(tx.$queryRaw.mock.invocationCallOrder[0]);
+    });
+
+    it('reports a facility already locked by another import as busy', async () => {
+        tx.$queryRaw.mockRejectedValue(Object.assign(new Error('Raw query failed. Code: `55P03`. Message: `canceling statement due to lock timeout`'), { code: 'P2010', meta: { code: '55P03' } }));
+        const candidates = await candidatesFor('Main engine;Pump;;;30;;;;;;');
+        expect(await importEquipmentRows(tenantDb(tx), { ...WRITE, duplicates: 'skip', candidates, fileSha256: 'abc', encoding: 'utf-8' }))
+            .toEqual({ outcome: 'busy' });
         expect(tx.part.createMany).not.toHaveBeenCalled();
     });
 

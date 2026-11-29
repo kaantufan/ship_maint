@@ -55,9 +55,10 @@ const VALIDATOR_COLUMNS: Record<string, EquipmentField> = {
 
 /** Turns an express-validator message from middleware/validators.ts into a stable code the UI translates. */
 export function issueFromValidatorMessage(column: EquipmentField, message: string): RowIssue {
-    const max = /at most (\d+)/.exec(message);
+    const max = /at most (\d+)/.exec(message) ?? /(\d+) or less$/.exec(message);
     const code = /is required$/.test(message) ? 'REQUIRED'
-        : max ? 'TOO_LONG'
+        : /or less$/.test(message) ? 'TOO_LARGE'
+            : max ? 'TOO_LONG'
             : /in the future$/.test(message) ? 'FUTURE_DATE'
                 : /valid date$/.test(message) ? 'INVALID_DATE'
                     : /positive integer$/.test(message) ? 'NOT_POSITIVE_INTEGER'
@@ -83,7 +84,9 @@ const HOUR_FIELDS = ['currentRunningHours', 'maintenanceIntervalHours', 'lastMai
  */
 export async function validateEquipmentRows(rows: ParsedEquipmentRow[]): Promise<CandidateRow[]> {
     const candidates: CandidateRow[] = [];
-    for (const row of rows) {
+    for (const [index, row] of rows.entries()) {
+        // The validator chains settle as microtasks; without this a 2,000-row file holds the event loop for every tenant.
+        if (index > 0 && index % 100 === 0) await new Promise((resolve) => setImmediate(resolve));
         const v: EquipmentRowValues = row.values;
         const issues = [...row.issues];
         const failed = (column: EquipmentField) => issues.some((entry) => entry.column === column);
@@ -252,6 +255,7 @@ export type EquipmentWriteOutcome =
     | { outcome: 'facility_not_found' }
     | { outcome: 'source_not_found' }
     | { outcome: 'too_large' }
+    | { outcome: 'busy' }
     | { outcome: 'written'; replayed: boolean; result: EquipmentWriteResult };
 
 type WriteInput = {
@@ -265,14 +269,26 @@ type WriteInput = {
 /**
  * Locks the target facility row, so imports and copies into one facility run one at a time and a
  * deactivation that commits first is seen (the query does not filter on isActive, see systems.ts).
+ * NO KEY UPDATE still conflicts with those writers but not with the KEY SHARE locks that foreign-key
+ * checks take, so inserts elsewhere that reference the facility do not wait for the import.
  */
 async function lockActiveFacility(tx: TenantTx, companyId: string, facilityId: string): Promise<boolean> {
+    // A second import into the same facility fails fast (LOCK_TIMEOUT_CODE) instead of holding a pool connection.
+    await tx.$executeRaw`SET LOCAL lock_timeout = '5s'`;
     const rows = await tx.$queryRaw<Array<{ isActive: boolean }>>(Prisma.sql`
         SELECT "isActive" FROM "facilities"
         WHERE "id" = ${facilityId} AND "companyId" = ${companyId} AND "deletedAt" IS NULL
-        FOR UPDATE
+        FOR NO KEY UPDATE
     `);
     return rows[0]?.isActive === true;
+}
+
+/** PostgreSQL lock_not_available, as Prisma reports it for a raw query. */
+const LOCK_TIMEOUT_CODE = '55P03';
+
+function isLockTimeout(error: unknown): boolean {
+    const failure = error as { meta?: { code?: unknown }; message?: unknown } | null;
+    return failure?.meta?.code === LOCK_TIMEOUT_CODE || String(failure?.message ?? '').includes(LOCK_TIMEOUT_CODE);
 }
 
 /**
@@ -281,6 +297,19 @@ async function lockActiveFacility(tx: TenantTx, companyId: string, facilityId: s
  * (lost response, double click) returns the first result instead of writing again.
  */
 async function writePlannedEquipment(
+    db: TenantPrismaClient,
+    input: WriteInput & { entityType: 'EquipmentImport' | 'EquipmentCopy'; description: string; metadata: Record<string, unknown> },
+    buildCandidates: (tx: TenantTx) => Promise<CandidateRow[] | 'source_not_found' | 'too_large'>,
+): Promise<EquipmentWriteOutcome> {
+    try {
+        return await runPlannedWrite(db, input, buildCandidates);
+    } catch (error) {
+        if (isLockTimeout(error)) return { outcome: 'busy' };
+        throw error;
+    }
+}
+
+function runPlannedWrite(
     db: TenantPrismaClient,
     input: WriteInput & { entityType: 'EquipmentImport' | 'EquipmentCopy'; description: string; metadata: Record<string, unknown> },
     buildCandidates: (tx: TenantTx) => Promise<CandidateRow[] | 'source_not_found' | 'too_large'>,

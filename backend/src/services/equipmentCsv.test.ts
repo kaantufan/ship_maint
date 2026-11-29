@@ -4,6 +4,7 @@ import {
     EquipmentCsvError,
     decodeCsvBytes,
     foldHeader,
+    hasUtf8Sequence,
     parseCsvDate,
     parseCsvNumber,
     parseCsvRecords,
@@ -42,6 +43,24 @@ describe('encoding', () => {
         const result = parseEquipmentCsv(cp1254('Sistem;Parça adı;Bakım aralığı (gün)\r\nAna makine;Yağ pompası şaftı;90\r\n'), { slashMayBeMonthFirst: false });
         expect(result.encoding).toBe('windows-1254');
         expect(result.rows[0].values.name).toBe('Yağ pompası şaftı');
+    });
+
+    it('refuses damaged UTF-8 instead of garbling it as Windows-1254', () => {
+        const text = utf8('System;Part name;Interval days\nAna makine;Yağ pompası;30\n');
+        const strayByte = Uint8Array.from([...text, 0xff]);
+        const bomThenBroken = Uint8Array.from([0xef, 0xbb, 0xbf, ...utf8('System;Part name;Interval days\nA;B'), 0xfe, ...utf8(';30')]);
+        for (const bytes of [strayByte, bomThenBroken]) {
+            const error = fileError(() => decodeCsvBytes(bytes));
+            expect(error.code).toBe('FILE_NOT_UTF8');
+            expect(error.message).toContain('CSV UTF-8');
+        }
+    });
+
+    it('recognises well-formed multi-byte UTF-8', () => {
+        expect(hasUtf8Sequence(utf8('ş'))).toBe(true);
+        expect(hasUtf8Sequence(utf8('€'))).toBe(true);
+        expect(hasUtf8Sequence(utf8('😀'))).toBe(true);
+        expect(hasUtf8Sequence(cp1254('Şaft çıkışı ğüö'))).toBe(false);
     });
 
     it.each([

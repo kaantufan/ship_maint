@@ -119,6 +119,10 @@ export const validateSystemUpdate = [
     validateOptionalString('description', 1000)
 ];
 
+// 100 years: a larger interval makes the next due date unrepresentable (Invalid Date).
+export const MAX_INTERVAL_DAYS = 36_500;
+export const MAX_INTERVAL_HOURS = 876_000;
+
 // Part validations (artÄ±k systemId'ye baÄŸlÄ±)
 export const validatePartCreate = [
     validateRequiredString('name'),
@@ -132,6 +136,9 @@ export const validatePartCreate = [
         .optional({ values: 'falsy' })
         .isInt({ min: 1 })
         .withMessage('maintenanceIntervalDays must be a positive integer')
+        .bail()
+        .isInt({ max: MAX_INTERVAL_DAYS })
+        .withMessage(`maintenanceIntervalDays must be ${MAX_INTERVAL_DAYS} or less`)
         .toInt(),
     body('warningDaysBefore')
         .optional({ values: 'falsy' })
@@ -153,7 +160,10 @@ export const validatePartCreate = [
         .optional({ values: 'falsy' })
         .isFloat({ min: 1 })
         .toFloat()
-        .withMessage('maintenanceIntervalHours must be a positive number'),
+        .withMessage('maintenanceIntervalHours must be a positive number')
+        .bail()
+        .isFloat({ max: MAX_INTERVAL_HOURS })
+        .withMessage(`maintenanceIntervalHours must be ${MAX_INTERVAL_HOURS} or less`),
     body('warningHoursBefore')
         .optional({ values: 'falsy' })
         .isFloat({ min: 0 })
@@ -196,6 +206,9 @@ export const validatePartUpdate = [
         .optional({ values: 'falsy' })
         .isInt({ min: 1 })
         .withMessage('maintenanceIntervalDays must be a positive integer')
+        .bail()
+        .isInt({ max: MAX_INTERVAL_DAYS })
+        .withMessage(`maintenanceIntervalDays must be ${MAX_INTERVAL_DAYS} or less`)
         .toInt(),
     body('warningDaysBefore')
         .optional({ values: 'falsy' })
@@ -214,7 +227,10 @@ export const validatePartUpdate = [
     body('maintenanceIntervalHours')
         .optional({ values: 'falsy' })
         .isFloat({ min: 1 })
-        .withMessage('maintenanceIntervalHours must be a positive number'),
+        .withMessage('maintenanceIntervalHours must be a positive number')
+        .bail()
+        .isFloat({ max: MAX_INTERVAL_HOURS })
+        .withMessage(`maintenanceIntervalHours must be ${MAX_INTERVAL_HOURS} or less`),
     body('warningHoursBefore')
         .optional({ values: 'falsy' })
         .isFloat({ min: 0 })

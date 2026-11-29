@@ -2872,6 +2872,7 @@
     "issues": {
       "REQUIRED": "Pflichtfeld",
       "TOO_LONG": "Zu lang (höchstens {{max}} Zeichen)",
+      "TOO_LARGE": "Zu groß (höchstens {{max}})",
       "FUTURE_DATE": "Das Datum darf nicht in der Zukunft liegen",
       "INVALID_DATE": "Kein Datum; schreiben Sie 29.11.2026 oder 2026-11-29",
       "AMBIGUOUS_DATE": "Tag und Monat könnten vertauscht sein; schreiben Sie 29.11.2026 oder 2026-11-29",
@@ -2901,6 +2902,7 @@
       "FILE_NOT_CSV": "Wählen Sie eine .csv-Datei.",
       "INVALID_UPLOAD": "Laden Sie genau eine CSV-Datei hoch.",
       "FILE_CHANGED": "Die Datei wurde nach der Prüfung geändert. Prüfen Sie sie erneut.",
+      "IMPORT_IN_PROGRESS": "In diese Anlage läuft gerade ein anderer Import oder eine Kopie. Versuchen Sie es gleich noch einmal.",
       "COPY_TOO_LARGE": "Die Quellanlage hat mehr als {{max}} Teile.",
       "SAME_FACILITY": "Wählen Sie eine andere Anlage als Quelle.",
       "SOURCE_FACILITY_NOT_FOUND": "Die Quellanlage wurde nicht gefunden oder ist nicht mehr aktiv."

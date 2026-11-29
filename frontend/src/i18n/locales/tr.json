@@ -2872,6 +2872,7 @@
     "issues": {
       "REQUIRED": "Zorunlu",
       "TOO_LONG": "Çok uzun (en çok {{max}} karakter)",
+      "TOO_LARGE": "Çok büyük (en çok {{max}})",
       "FUTURE_DATE": "Tarih ileride olamaz",
       "INVALID_DATE": "Tarih değil; 29.11.2026 ya da 2026-11-29 yazın",
       "AMBIGUOUS_DATE": "Gün ve ay karışabilir; 29.11.2026 ya da 2026-11-29 yazın",
@@ -2901,6 +2902,7 @@
       "FILE_NOT_CSV": ".csv uzantılı bir dosya seçin.",
       "INVALID_UPLOAD": "Tek bir CSV dosyası yükleyin.",
       "FILE_CHANGED": "Dosya denetlendikten sonra değişti. Yeniden denetleyin.",
+      "IMPORT_IN_PROGRESS": "Bu tesise başka bir aktarım ya da kopyalama sürüyor. Biraz sonra yeniden deneyin.",
       "COPY_TOO_LARGE": "Kaynak tesiste {{max}} parçadan fazla var.",
       "SAME_FACILITY": "Kopyalamak için başka bir tesis seçin.",
       "SOURCE_FACILITY_NOT_FOUND": "Kaynak tesis bulunamadı ya da artık etkin değil."

@@ -105,6 +105,17 @@ export function foldHeader(value: string): string {
         .trim();
 }
 
+/** True when the bytes hold at least one well-formed multi-byte UTF-8 character. */
+export function hasUtf8Sequence(bytes: Uint8Array): boolean {
+    const continuation = (index: number) => bytes[index] >= 0x80 && bytes[index] <= 0xbf;
+    for (let index = 0; index < bytes.length; index += 1) {
+        const lead = bytes[index];
+        const length = lead >= 0xc2 && lead <= 0xdf ? 2 : lead >= 0xe0 && lead <= 0xef ? 3 : lead >= 0xf0 && lead <= 0xf4 ? 4 : 0;
+        if (length > 0 && Array.from({ length: length - 1 }, (_, offset) => index + 1 + offset).every(continuation)) return true;
+    }
+    return false;
+}
+
 export function decodeCsvBytes(bytes: Uint8Array): { text: string; encoding: ParsedEquipmentCsv['encoding'] } {
     if (bytes.length === 0) throw new EquipmentCsvError('FILE_EMPTY', 'The file is empty');
     if (bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04) {
@@ -119,6 +130,12 @@ export function decodeCsvBytes(bytes: Uint8Array): { text: string; encoding: Par
         // fatal: invalid UTF-8 throws instead of turning into U+FFFD; the BOM is dropped by default.
         text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
     } catch {
+        // A BOM or real UTF-8 letters next to invalid bytes is a damaged UTF-8 file: decoding it as
+        // Windows-1254 would garble every ş, ı, ğ. Only text with no UTF-8 at all is read as Windows-1254.
+        const hasBom = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
+        if (hasBom || hasUtf8Sequence(bytes)) {
+            throw new EquipmentCsvError('FILE_NOT_UTF8', 'The file mixes UTF-8 and other text; save it as "CSV UTF-8" and upload that file');
+        }
         try {
             text = new TextDecoder('windows-1254').decode(bytes);
             encoding = 'windows-1254';

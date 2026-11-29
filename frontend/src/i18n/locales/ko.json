@@ -2872,6 +2872,7 @@
     "issues": {
       "REQUIRED": "필수 항목입니다",
       "TOO_LONG": "너무 깁니다(최대 {{max}}자)",
+      "TOO_LARGE": "너무 큽니다(최대 {{max}})",
       "FUTURE_DATE": "미래 날짜는 사용할 수 없습니다",
       "INVALID_DATE": "날짜가 아닙니다. 29.11.2026 또는 2026-11-29로 쓰세요",
       "AMBIGUOUS_DATE": "일과 월이 뒤바뀔 수 있습니다. 29.11.2026 또는 2026-11-29로 쓰세요",
@@ -2901,6 +2902,7 @@
       "FILE_NOT_CSV": ".csv 파일을 선택하세요.",
       "INVALID_UPLOAD": "CSV 파일 하나만 업로드하세요.",
       "FILE_CHANGED": "확인 후 파일이 바뀌었습니다. 다시 확인하세요.",
+      "IMPORT_IN_PROGRESS": "이 시설로 다른 가져오기 또는 복사가 진행 중입니다. 잠시 후 다시 시도하세요.",
       "COPY_TOO_LARGE": "원본 시설의 부품이 {{max}}개를 넘습니다.",
       "SAME_FACILITY": "다른 원본 시설을 선택하세요.",
       "SOURCE_FACILITY_NOT_FOUND": "원본 시설을 찾을 수 없거나 더 이상 활성 상태가 아닙니다."

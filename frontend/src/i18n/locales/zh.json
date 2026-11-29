@@ -2872,6 +2872,7 @@
     "issues": {
       "REQUIRED": "必填",
       "TOO_LONG": "太长（最多 {{max}} 个字符）",
+      "TOO_LARGE": "太大（最多 {{max}}）",
       "FUTURE_DATE": "日期不能在未来",
       "INVALID_DATE": "不是日期；请写 29.11.2026 或 2026-11-29",
       "AMBIGUOUS_DATE": "日和月可能颠倒；请写 29.11.2026 或 2026-11-29",
@@ -2901,6 +2902,7 @@
       "FILE_NOT_CSV": "请选择 .csv 文件。",
       "INVALID_UPLOAD": "请只上传一个 CSV 文件。",
       "FILE_CHANGED": "检查后文件已更改。请重新检查。",
+      "IMPORT_IN_PROGRESS": "另一项导入或复制正在写入此场所。请稍后重试。",
       "COPY_TOO_LARGE": "来源场所的部件超过 {{max}} 个。",
       "SAME_FACILITY": "请选择其他来源场所。",
       "SOURCE_FACILITY_NOT_FOUND": "未找到来源场所或其已不再启用。"

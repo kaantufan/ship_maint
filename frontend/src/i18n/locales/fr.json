@@ -2872,6 +2872,7 @@
     "issues": {
       "REQUIRED": "Obligatoire",
       "TOO_LONG": "Trop long ({{max}} caractères au maximum)",
+      "TOO_LARGE": "Trop grand ({{max}} au maximum)",
       "FUTURE_DATE": "La date ne peut pas être dans le futur",
       "INVALID_DATE": "Pas une date ; écrivez 29.11.2026 ou 2026-11-29",
       "AMBIGUOUS_DATE": "Le jour et le mois pourraient être inversés ; écrivez 29.11.2026 ou 2026-11-29",
@@ -2901,6 +2902,7 @@
       "FILE_NOT_CSV": "Choisissez un fichier .csv.",
       "INVALID_UPLOAD": "Importez un seul fichier CSV.",
       "FILE_CHANGED": "Le fichier a changé après la vérification. Vérifiez-le à nouveau.",
+      "IMPORT_IN_PROGRESS": "Une autre importation ou copie vers ce site est en cours. Réessayez dans un instant.",
       "COPY_TOO_LARGE": "Le site source compte plus de {{max}} pièces.",
       "SAME_FACILITY": "Choisissez un autre site source.",
       "SOURCE_FACILITY_NOT_FOUND": "Le site source est introuvable ou n'est plus actif."

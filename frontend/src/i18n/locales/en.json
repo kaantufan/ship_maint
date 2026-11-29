@@ -2872,6 +2872,7 @@
     "issues": {
       "REQUIRED": "Required",
       "TOO_LONG": "Too long (at most {{max}} characters)",
+      "TOO_LARGE": "Too large (at most {{max}})",
       "FUTURE_DATE": "The date cannot be in the future",
       "INVALID_DATE": "Not a date; write 29.11.2026 or 2026-11-29",
       "AMBIGUOUS_DATE": "Day and month could be swapped; write 29.11.2026 or 2026-11-29",
@@ -2901,6 +2902,7 @@
       "FILE_NOT_CSV": "Choose a .csv file.",
       "INVALID_UPLOAD": "Upload a single CSV file.",
       "FILE_CHANGED": "The file changed after it was checked. Check it again.",
+      "IMPORT_IN_PROGRESS": "Another import or copy into this facility is running. Try again in a moment.",
       "COPY_TOO_LARGE": "The source facility has more than {{max}} parts.",
       "SAME_FACILITY": "Choose another facility to copy from.",
       "SOURCE_FACILITY_NOT_FOUND": "The source facility was not found or is no longer active."

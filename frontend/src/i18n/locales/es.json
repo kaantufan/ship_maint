@@ -2872,6 +2872,7 @@
     "issues": {
       "REQUIRED": "Obligatorio",
       "TOO_LONG": "Demasiado largo (máximo {{max}} caracteres)",
+      "TOO_LARGE": "Demasiado grande (máximo {{max}})",
       "FUTURE_DATE": "La fecha no puede ser futura",
       "INVALID_DATE": "No es una fecha; escriba 29.11.2026 o 2026-11-29",
       "AMBIGUOUS_DATE": "El día y el mes podrían estar invertidos; escriba 29.11.2026 o 2026-11-29",
@@ -2901,6 +2902,7 @@
       "FILE_NOT_CSV": "Elija un archivo .csv.",
       "INVALID_UPLOAD": "Suba un único archivo CSV.",
       "FILE_CHANGED": "El archivo cambió después de comprobarlo. Vuelva a comprobarlo.",
+      "IMPORT_IN_PROGRESS": "Hay otra importación o copia en curso en esta instalación. Vuelva a intentarlo en un momento.",
       "COPY_TOO_LARGE": "La instalación de origen tiene más de {{max}} piezas.",
       "SAME_FACILITY": "Elija otra instalación de origen.",
       "SOURCE_FACILITY_NOT_FOUND": "No se encontró la instalación de origen o ya no está activa."
