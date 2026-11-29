@@ -1287,6 +1287,36 @@ export async function createTenantAccess(
     actor: TenantAccessActor,
     input: TenantAccessCreateInput,
 ): Promise<TenantAccessUser> {
+    try {
+        return await createTenantAccessOnce(db, actor, input);
+    } catch (error) {
+        if (!isUsernameUniqueViolation(error)) throw error;
+    }
+    // A concurrent invite took the username between the lookup and the insert. The failed
+    // insert aborted that transaction, so run the whole create once more with a fresh username.
+    try {
+        return await createTenantAccessOnce(db, actor, input);
+    } catch (error) {
+        if (!isUsernameUniqueViolation(error)) throw error;
+        throw new ConflictError(
+            'Another account was created with the same username at the same time. Try again.',
+            'TENANT_ACCESS_USERNAME_CONFLICT',
+        );
+    }
+}
+
+function isUsernameUniqueViolation(error: unknown): boolean {
+    const candidate = error as { code?: unknown; meta?: { target?: unknown } } | null;
+    if (candidate?.code !== 'P2002') return false;
+    const target = candidate.meta?.target;
+    return (Array.isArray(target) ? target : [target]).some((field) => String(field ?? '').includes('username'));
+}
+
+async function createTenantAccessOnce(
+    db: TenantAccessDb,
+    actor: TenantAccessActor,
+    input: TenantAccessCreateInput,
+): Promise<TenantAccessUser> {
     assertExactTenantAdmin(actor);
     if (typeof input.name !== 'string' || input.name.trim().length < 2 || input.name.trim().length > 100) {
         throw new BadRequestError('name must be between 2 and 100 characters', 'VALIDATION_ERROR');

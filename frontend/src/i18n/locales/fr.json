@@ -1555,6 +1555,7 @@
     "MANUAL_FILE_INVALID": "Ce fichier ne peut pas être téléversé : son type n’est pas autorisé ou son contenu ne correspond pas à son type. Vérifiez le fichier et réessayez.",
     "MANUAL_MOVE_ADMIN_REQUIRED": "Seul un administrateur peut déplacer un document vers une autre installation.",
     "EMAIL_ALREADY_IN_USE": "Cette adresse e-mail est déjà utilisée. Utilisez une autre adresse.",
+    "TENANT_ACCESS_USERNAME_CONFLICT": "Une autre personne portant le même nom était ajoutée au même moment. Réessayez.",
     "PERSONNEL_STATE_CHANGED": "Le compte de cette personne a été modifié entre-temps. Rechargez la page et réessayez.",
     "STALE_VERSION": "Ce compte a été modifié entre-temps. Rechargez la page et réessayez.",
     "INVALID_RANK": "La fonction du personnel (grade) sélectionnée n’est pas valide. Choisissez-en une autre.",

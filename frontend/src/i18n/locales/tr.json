@@ -1905,6 +1905,7 @@
     "MANUAL_FILE_INVALID": "Bu dosya yüklenemiyor: türüne izin verilmiyor ya da içeriği türüyle uyuşmuyor. Dosyayı kontrol edip tekrar deneyin.",
     "MANUAL_MOVE_ADMIN_REQUIRED": "Bir belgeyi başka bir tesise yalnızca yönetici taşıyabilir.",
     "EMAIL_ALREADY_IN_USE": "Bu e-posta adresi zaten kullanılıyor. Farklı bir adres kullanın.",
+    "TENANT_ACCESS_USERNAME_CONFLICT": "Aynı adı taşıyan başka biri tam o anda ekleniyordu. Yeniden deneyin.",
     "PERSONNEL_STATE_CHANGED": "Bu kişinin hesabı bu arada değişti. Sayfayı yenileyip tekrar deneyin.",
     "STALE_VERSION": "Bu hesap bu arada değişti. Sayfayı yenileyip tekrar deneyin.",
     "INVALID_RANK": "Seçilen görev (rütbe) geçerli değil. Başka birini seçin.",

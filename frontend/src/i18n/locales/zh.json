@@ -1555,6 +1555,7 @@
     "MANUAL_FILE_INVALID": "无法上传此文件：文件类型不被允许，或内容与类型不符。请检查文件后重试。",
     "MANUAL_MOVE_ADMIN_REQUIRED": "只有管理员可以将文档移至其他设施。",
     "EMAIL_ALREADY_IN_USE": "此邮箱地址已被使用。请使用其他地址。",
+    "TENANT_ACCESS_USERNAME_CONFLICT": "同一时刻正在添加另一位同名人员。请重试。",
     "PERSONNEL_STATE_CHANGED": "此人员的账户在此期间已更改。请重新加载页面后重试。",
     "STALE_VERSION": "此账户在此期间已更改。请重新加载页面后重试。",
     "INVALID_RANK": "所选人员职责（职级）无效。请选择其他职责。",
