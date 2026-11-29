@@ -76,17 +76,29 @@ export function stepStart(date: Date, step: number): Date {
     return new Date(date.getTime() + (step === 0 ? DAY_MS : -step * DAY_MS));
 }
 
-/** The fields isUserAuthenticationEligible reads, so an invitation not yet accepted gets nothing. */
+/**
+ * The fields isUserAuthenticationEligible reads, so an invitation not yet accepted gets nothing,
+ * except the password hash: it only matters for a PENDING account, and PASSWORD_SET_WHERE keeps
+ * such an account only when the hash is set, so the job never loads a hash.
+ */
 const RECIPIENT_SELECT = {
-    id: true, name: true, status: true, role: true, invitedById: true, passwordHash: true,
+    id: true, name: true, status: true, role: true, invitedById: true,
     emailVerified: true, createdAt: true, isActive: true, deletedAt: true, mobileDeletionRequestedAt: true,
 } as const;
+const PASSWORD_SET_WHERE = {
+    OR: [{ status: { not: 'PENDING' } }, { passwordHash: { not: '' } }],
+} satisfies Prisma.UserWhereInput;
 
-function eligibleRecipient<T extends Parameters<typeof isUserAuthenticationEligible>[0] & { id: string; name: string }>(
+type EligibilityState = Parameters<typeof isUserAuthenticationEligible>[0];
+
+function eligibleRecipient<T extends Omit<EligibilityState, 'passwordHash'> & { id: string; name: string }>(
     user: T,
     since: Date | null,
 ): Recipient[] {
-    return isUserAuthenticationEligible(user) ? [{ id: user.id, name: user.name, since }] : [];
+    // Any non-empty value: the query already required a set hash wherever it decides.
+    return isUserAuthenticationEligible({ ...user, passwordHash: 'set' })
+        ? [{ id: user.id, name: user.name, since }]
+        : [];
 }
 type ReminderItem = {
     kind: 'certificate' | 'survey';
@@ -180,7 +192,7 @@ export async function enqueueCompanyExpiryReminders(
     // no timestamp exists for a promotion, reactivation or accepted invitation, so those count
     // from creation too. A dated role/activation history would tighten this.
     const admins: Recipient[] = (await db.user.findMany({
-        where: { companyId, role: { in: ADMIN_ROLES }, isActive: true, deletedAt: null },
+        where: { companyId, role: { in: ADMIN_ROLES }, isActive: true, deletedAt: null, ...PASSWORD_SET_WHERE },
         select: RECIPIENT_SELECT,
     })).flatMap((user) => eligibleRecipient(user, firstRun ? null : user.createdAt));
     const managersByFacility = new Map<string, Recipient[]>();
@@ -196,7 +208,7 @@ export async function enqueueCompanyExpiryReminders(
                 where: {
                     companyId,
                     facilityId: { in: missing },
-                    user: { role: UserRole.MANAGER, isActive: true, deletedAt: null },
+                    user: { role: UserRole.MANAGER, isActive: true, deletedAt: null, ...PASSWORD_SET_WHERE },
                 },
                 select: { facilityId: true, createdAt: true, user: { select: RECIPIENT_SELECT } },
             });
