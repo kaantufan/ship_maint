@@ -89,6 +89,56 @@ export interface CloseSurveyFindingInput {
     surveyId?: string;
 }
 
+export const SURVEY_DUE_SOON_DAYS = 30;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Statuses that follow the due date; IN_PROGRESS, COMPLETED and POSTPONED are set by people. */
+export const DATE_DERIVED_SURVEY_STATUSES: SurveyStatus[] = [
+    SurveyStatus.SCHEDULED,
+    SurveyStatus.DUE_SOON,
+    SurveyStatus.OVERDUE,
+];
+
+/**
+ * Query filter for the surveys whose due date puts them in `status`. Overdue starts once a
+ * full day has passed since the due date, the same day rule as certificates and the survey list.
+ */
+export function surveyStatusWhere(status: SurveyStatus, now = new Date()): Prisma.SurveyWhereInput {
+    if (!DATE_DERIVED_SURVEY_STATUSES.includes(status)) return { status };
+    const overdueBy = new Date(now.getTime() - DAY_MS);
+    const soonBy = new Date(now.getTime() + SURVEY_DUE_SOON_DAYS * DAY_MS);
+    const dueDate = status === SurveyStatus.OVERDUE
+        ? { lte: overdueBy }
+        : status === SurveyStatus.DUE_SOON
+            ? { gt: overdueBy, lte: soonBy }
+            : { gt: soonBy };
+    return { status: { in: DATE_DERIVED_SURVEY_STATUSES }, dueDate };
+}
+
+/**
+ * Move every date-derived survey of a company to the status its due date implies.
+ * Set-based and safe to run twice. Returns the number of surveys changed.
+ */
+export async function checkSurveyDueStatus(
+    db: TenantPrismaClient,
+    companyId: string,
+    now = new Date(),
+): Promise<number> {
+    let updated = 0;
+    for (const status of DATE_DERIVED_SURVEY_STATUSES) {
+        const { count } = await db.survey.updateMany({
+            where: {
+                companyId,
+                ...surveyStatusWhere(status, now),
+                status: { in: DATE_DERIVED_SURVEY_STATUSES.filter((other) => other !== status) },
+            },
+            data: { status },
+        });
+        updated += count;
+    }
+    return updated;
+}
+
 /**
  * List surveys with filters
  */

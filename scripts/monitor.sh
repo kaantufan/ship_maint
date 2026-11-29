@@ -828,6 +828,7 @@ storage-deletion-reconcile 900
 subscription-lifecycle-reconcile 7200
 self-service-verification-commands 900
 error-tracking-retention 93600
+certificate-survey-expiry 93600
 JOBS
     [ "$stale" -eq 0 ] || return 1
     log "✅ Job scheduler: every scheduled job ran within its window"

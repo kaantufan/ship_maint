@@ -15,6 +15,7 @@ import { drainStorageDeletionOutbox } from './storageDeletionOutboxService';
 import { runSubscriptionLifecycleReconciliation } from '../workers/subscriptionLifecycleWorker';
 import { drainSelfServiceVerificationCommands } from './selfServiceVerificationCommandService';
 import { purgeExpiredErrorTrackingLogs } from './errorTrackingRetentionService';
+import { runExpiryCheck } from './expiryReminderService';
 
 let boss: PgBoss | null = null;
 
@@ -33,6 +34,7 @@ const JOBS = {
     SUBSCRIPTION_LIFECYCLE_RECONCILE: 'subscription-lifecycle-reconcile',
     SELF_SERVICE_VERIFICATION_COMMANDS: 'self-service-verification-commands',
     ERROR_TRACKING_RETENTION: 'error-tracking-retention',
+    CERTIFICATE_SURVEY_EXPIRY: 'certificate-survey-expiry',
 } as const;
 
 /**
@@ -248,6 +250,16 @@ async function registerJobHandlers(): Promise<void> {
         }
     });
 
+    await boss.work(JOBS.CERTIFICATE_SURVEY_EXPIRY, { localConcurrency: 1 }, async () => {
+        try {
+            const result = await runExpiryCheck();
+            logger.info('Job completed: certificate and survey expiry', { result });
+        } catch (error) {
+            logger.error('Job failed: certificate and survey expiry', { error });
+            throw error; // pg-boss will retry; every step is idempotent
+        }
+    });
+
     logger.info('Job handlers registered', { jobs: Object.values(JOBS) });
 }
 
@@ -294,6 +306,11 @@ async function scheduleRecurringJobs(): Promise<void> {
 
     // Expire ErrorTrackingLog rows older than the retention window daily.
     await boss.schedule(JOBS.ERROR_TRACKING_RETENTION, '30 3 * * *', {}, {
+        tz: 'UTC',
+    });
+
+    // Certificate and survey statuses and reminders daily at 05:00 UTC (08:00 in Turkey).
+    await boss.schedule(JOBS.CERTIFICATE_SURVEY_EXPIRY, '0 5 * * *', {}, {
         tz: 'UTC',
     });
 

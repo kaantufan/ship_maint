@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => {
         drainStorageDeletionOutbox: vi.fn().mockResolvedValue(undefined),
         drainSelfServiceVerificationCommands: vi.fn().mockResolvedValue({ claimed: 0, completed: 0, retried: 0, failed: 0 }),
         purgeExpiredErrorTrackingLogs: vi.fn().mockResolvedValue({ deleted: 0, batches: 0, complete: true }),
+        runExpiryCheck: vi.fn().mockResolvedValue({ companies: 1, failedCompanies: 0 }),
         logger: { warn: vi.fn(), error: vi.fn(), info: vi.fn() },
     };
 });
@@ -51,6 +52,7 @@ vi.mock('./selfServiceVerificationCommandService', () => ({
 vi.mock('./errorTrackingRetentionService', () => ({
     purgeExpiredErrorTrackingLogs: mocks.purgeExpiredErrorTrackingLogs,
 }));
+vi.mock('./expiryReminderService', () => ({ runExpiryCheck: mocks.runExpiryCheck }));
 
 import { enqueueJob, getJobQueueHealth, initJobQueue, JOBS, stopJobQueue } from './jobQueue';
 
@@ -142,6 +144,18 @@ describe('job queue procurement outbox worker', () => {
         expect(retentionCall?.[1]).toEqual({ localConcurrency: 1 });
         await retentionCall![2]();
         expect(mocks.purgeExpiredErrorTrackingLogs).toHaveBeenCalledOnce();
+
+        expect(mocks.boss.createQueue).toHaveBeenCalledWith(JOBS.CERTIFICATE_SURVEY_EXPIRY);
+        expect(mocks.boss.schedule).toHaveBeenCalledWith(JOBS.CERTIFICATE_SURVEY_EXPIRY, '0 5 * * *', {}, { tz: 'UTC' });
+        const expiryCall = mocks.boss.work.mock.calls.find(
+            (call: unknown[]) => call[0] === JOBS.CERTIFICATE_SURVEY_EXPIRY,
+        );
+        expect(expiryCall?.[1]).toEqual({ localConcurrency: 1 });
+        await expiryCall![2]();
+        expect(mocks.runExpiryCheck).toHaveBeenCalledOnce();
+        mocks.runExpiryCheck.mockRejectedValueOnce(new Error('one tenant failed'));
+        await expect(expiryCall![2]()).rejects.toThrow('one tenant failed');
+        expect(mocks.logger.error).toHaveBeenCalledWith('Job failed: certificate and survey expiry', expect.any(Object));
 
         const outboxCall = mocks.boss.work.mock.calls.find((call: any[]) => call[0] === JOBS.PROCUREMENT_OUTBOX_DRAIN);
         expect(outboxCall).toBeDefined();
