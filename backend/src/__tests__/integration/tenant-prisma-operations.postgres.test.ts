@@ -57,6 +57,8 @@ if (!tenantNegativeConfigured) {
         afterAll(async () => {
             await prisma.facility.deleteMany({ where: { id: { in: [facilityA, facilityB] } } });
             await prisma.company.deleteMany({ where: { id: { in: [companyA, companyB] } } });
+            // The suite's counting client (see the vi.mock above) is the app client here.
+            await prisma.$disconnect();
         });
 
         it('findFirstOrThrow does not return another tenant row', async () => {
@@ -113,12 +115,16 @@ if (!tenantNegativeConfigured) {
         // Five copies of one trio in a single Promise.all, so Prisma's per-tick batching of unique
         // lookups (keyed on model, argument field names and selection, not values) has to merge them.
         const ROUNDS = 5;
+        // Query-log events are not ordered against results: let stragglers land before reading the counter.
+        const settle = () => new Promise((resolve) => setTimeout(resolve, 100));
         async function inOneTick(trio: (deletedA: string) => Array<Promise<string>>) {
             const deletedA = crypto.randomUUID();
             await prisma.facility.create({ data: { id: deletedA, companyId: companyA, name: `tn-batch-sd-${suffix}-${deletedA.slice(0, 6)}`, sector: 'MARITIME', deletedAt: new Date() } });
             try {
+                await settle();
                 const before = sqlLog.statements;
                 const results = await Promise.all(Array.from({ length: ROUNDS }, () => trio(deletedA)).flat());
+                await settle();
                 return { results, statements: sqlLog.statements - before, calls: ROUNDS * 3 };
             } finally {
                 await prisma.facility.delete({ where: { id: deletedA } });
@@ -161,13 +167,22 @@ if (!tenantNegativeConfigured) {
             expect(run.results).toEqual(expected());
         });
 
+        // Control for the check below: the counter must see every statement, so 15 awaited lookups count >= 15.
+        it('the statement counter sees every statement of 15 sequential lookups', async () => {
+            await settle();
+            const before = sqlLog.statements;
+            for (let i = 0; i < ROUNDS * 3; i += 1) await prisma.facility.findUnique({ where: { id: facilityA } });
+            await settle();
+            expect(sqlLog.statements - before).toBeGreaterThanOrEqual(ROUNDS * 3);
+        });
+
         // Without this, the two tests above would pass trivially if Prisma sent one statement per call.
         // A failure here is not a leak; it means those tests did not exercise batching on this Prisma version.
         it.each([['findUniqueOrThrow on the tenant client', tenantTrio], ['findUnique on the base client', scopedFindUniqueTrio]] as const)(
             'the batched-lookup trio really goes out batched: %s',
             async (_label, trio) => {
                 const run = await inOneTick(trio);
-                expect(run.statements, `${run.statements} SQL statements for ${run.calls} lookups`).toBeLessThan(run.calls);
+                expect(run.statements, `${run.statements} SQL statements for ${run.calls} lookups`).toBeLessThanOrEqual(ROUNDS);
             },
         );
 
