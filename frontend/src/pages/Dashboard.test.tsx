@@ -70,7 +70,11 @@ vi.mock('../components/QuickActionsBar', () => ({ default: () => <div data-testi
 vi.mock('../components/SetupChecklist', () => ({
     default: (props: Record<string, number>) => <output data-testid="setup-counts">{JSON.stringify(props)}</output>,
 }));
-vi.mock('../components/DashboardCalendar', () => ({ default: () => <div data-testid="calendar" /> }));
+vi.mock('../components/DashboardCalendar', () => ({
+    default: ({ upcoming }: { upcoming: Array<{ title: string }> }) => (
+        <div data-testid="calendar">{upcoming.map((event) => event.title).join(',')}</div>
+    ),
+}));
 vi.mock('../components/LastActions', () => ({ default: () => <div data-testid="last-actions" /> }));
 vi.mock('../components/dashboard/PredictiveWidgets', () => ({ default: () => <div data-testid="predictive-widgets" /> }));
 vi.mock('../components/dashboard/DashboardToday', () => ({
@@ -164,6 +168,16 @@ describe('Dashboard exception-first IA and role gates', () => {
         capabilitySnapshot.canApprove = false;
         useAuthStore.setState({ user: null, isAuthenticated: false, token: null, refreshToken: null });
         useFacilityStore.setState({ currentFacilityId: null, currentFacility: null });
+    });
+
+    it('names calendar maintenance from the part name in the reader language, keeping an older server title', () => {
+        queryState.upcoming = { data: [
+            { id: 'named', name: 'Main engine', title: 'Main engine Maintenance', daysRemaining: 3 },
+            { id: 'legacy', title: 'Pump Maintenance', daysRemaining: 4 },
+        ] };
+        renderPage(makeUser('MANAGER', ['WORK_ORDER_CREATE'], true));
+
+        expect(screen.getByTestId('calendar')).toHaveTextContent('dashboard.activityMaintenance,Pump Maintenance');
     });
 
     it('shows prioritized Today data and navigable create action to an approving manager', async () => {

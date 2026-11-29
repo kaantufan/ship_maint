@@ -391,6 +391,8 @@ router.get('/upcoming', authenticate, async (req: Request, res: Response) => {
             return [{
                 id: part.id,
                 title: `${part.name} Maintenance`,
+                // The web UI names the item from this, in the reader's language; `title` stays for older clients.
+                name: part.name,
                 date: part.nextMaintenanceDate,
                 facility: part.system.facility.name,
                 system: part.system.name,

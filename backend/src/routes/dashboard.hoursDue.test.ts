@@ -118,7 +118,7 @@ describe('dashboard lists and counts equipment due by running hours (audit task 
         await handler('/upcoming')({ user: admin, query: { days: '30' } }, res);
 
         expect(res.body.data).toEqual([
-            expect.objectContaining({ id: 'hours-soon', daysRemaining: null, hoursRemaining: 30, dueByHours: true }),
+            expect.objectContaining({ id: 'hours-soon', name: 'hours-soon', daysRemaining: null, hoursRemaining: 30, dueByHours: true }),
             expect.objectContaining({ id: 'date-soon', daysRemaining: 5, dueByHours: false }),
         ]);
     });

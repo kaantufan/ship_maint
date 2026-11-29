@@ -166,11 +166,12 @@ export default function Dashboard() {
         : t('sectors.DEFAULT');
 
     const calendarUpcoming = useMemo(() => upcoming.map((item: any) => ({
-        id: item.id, title: item.title || item.name, date: item.date,
+        id: item.id,
+        title: item.name ? t('dashboard.activityMaintenance', { part: item.name }) : item.title, date: item.date,
         facility: item.facility, system: item.system, type: 'upcoming' as const,
         daysRemaining: item.daysRemaining,
     // The calendar places items on their date; parts due only by running hours have none there.
-    })).filter((event: { daysRemaining?: number | null }) => event.daysRemaining != null), [upcoming]);
+    })).filter((event: { daysRemaining?: number | null }) => event.daysRemaining != null), [upcoming, t]);
 
     const calendarOverdue = useMemo(() => overdue.map((item: any) => ({
         id: item.id, title: item.name, date: item.dueDate,
