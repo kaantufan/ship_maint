@@ -18,6 +18,7 @@ import {
     HttpError,
 } from '../utils/errors';
 import { getTenantPrisma } from '../config/tenantPrisma';
+import { prisma as basePrisma } from '../config/database';
 import {
     ensureActiveAdminRemains,
     lockAndReloadPersonnelMutationContext,
@@ -1323,7 +1324,9 @@ export async function createTenantAccess(
         throw new ConflictError('A tenant user with this email already exists', 'EMAIL_ALREADY_IN_USE');
     }
 
-    const username = await generateUsername(input.name.trim(), actor.companyId, db as any);
+    // Base client: soft-deleted users still hold their username in the (username, companyId)
+    // unique index, and the tenant client hides them. The compound selector carries companyId.
+    const username = await generateUsername(input.name.trim(), actor.companyId, basePrisma);
     let targetId = '';
 
     await db.$transaction(async (tx: any) => {

@@ -32,7 +32,8 @@ function slugify(name: string): string {
  * Generate a unique username for a user within a company.
  * @param name Full name of the user (e.g., "Mehmet Yılmaz")
  * @param companyId Company scope for uniqueness check
- * @param db Prisma client instance
+ * @param db Prisma client that sees soft-deleted users (the base client; the lookup's compound
+ *           key carries companyId). A tenant client hides them although the unique index does not.
  * @returns A unique username like "mehmet.yilmaz" or "mehmet.yilmaz2"
  */
 export async function generateUsername(
