@@ -1,6 +1,7 @@
 import React, { Component, type ReactNode } from 'react';
 import { Warning as AlertTriangle, ArrowsClockwise as RefreshCw, House as Home } from '@phosphor-icons/react';
 import { withTranslation, type WithTranslation } from 'react-i18next';
+import { frontendReleaseSha } from '../lib/releaseIdentity';
 
 interface ErrorBoundaryProps extends WithTranslation {
     children: ReactNode;
@@ -43,6 +44,7 @@ class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
                     componentStack: errorInfo.componentStack?.slice(0, 2000),
                     userAgent: navigator.userAgent,
                     url: window.location.href,
+                    release: frontendReleaseSha() ?? undefined,
                 },
             };
             fetch('/api/error-report', {

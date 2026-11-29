@@ -3019,6 +3019,62 @@
     "handoffFailed": "Ce lien d’usurpation est invalide, déjà utilisé ou expiré. Relancez l’usurpation depuis la console d’administration."
   },
   "admin": {
+    "inbox": {
+      "threadsTab": "Demandes de support",
+      "feedbackTab": "Retours",
+      "threadStatus": {
+        "OPEN": "Sans réponse",
+        "WAITING_FOR_USER": "Répondue",
+        "CLOSED": "Traitée"
+      },
+      "feedbackStatus": {
+        "NEW": "Nouveau",
+        "REVIEWED": "Examiné",
+        "IN_PROGRESS": "En cours",
+        "RESOLVED": "Résolu",
+        "DISMISSED": "Écarté"
+      },
+      "unread": "Non lus : {{count}}",
+      "markHandled": "Marquer comme traitée",
+      "reopen": "Rouvrir",
+      "loadFailed": "Chargement impossible.",
+      "noFeedback": "Aucun retour."
+    },
+    "errorReports": {
+      "title": "Rapports d'erreurs",
+      "subtitle": "Erreurs du navigateur et du serveur, groupées par message. Conservées 30 jours.",
+      "source": "Source",
+      "sources": {
+        "all": "Navigateur et serveur",
+        "browser": "Navigateur",
+        "server": "Serveur"
+      },
+      "period": "Période",
+      "firstSeen": "Vu pour la première fois",
+      "lastSeen": "Vu pour la dernière fois",
+      "tenants": "Entreprises",
+      "users": "Utilisateurs",
+      "release": "Version",
+      "count": "Occurrences",
+      "stack": "Trace d'appels",
+      "context": "Contexte",
+      "occurrences": "Occurrences récentes",
+      "select": "Sélectionnez une erreur pour voir ses détails.",
+      "empty": "Aucun rapport d'erreur sur cette période.",
+      "loadFailed": "Les rapports d'erreurs n'ont pas pu être chargés.",
+      "unknown": "inconnu"
+    },
+    "signals": {
+      "title": "À traiter",
+      "openThreads": "Demandes de support sans réponse",
+      "unreadThreads": "Demandes de support non lues",
+      "newFeedback": "Nouveaux retours",
+      "newErrorGroups": "Nouveaux groupes d'erreurs (24 h)",
+      "release": "Version en service",
+      "backend": "Serveur",
+      "frontend": "Application web",
+      "mismatch": "Le serveur et l'application web ne sont pas sur la même version. Rechargez la page ; si cela persiste, vérifiez le déploiement."
+    },
     "errors": {
       "stepUpRequired": "Pour votre sécurité, reconnectez-vous pour confirmer cette action.",
       "mfaRateLimited": "Trop de tentatives de vérification. Patientez quelques minutes puis réessayez.",

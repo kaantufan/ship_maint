@@ -3,6 +3,7 @@
  * Business logic for platform-level analytics
  */
 
+import { FeedbackStatus } from '@prisma/client';
 import { prisma } from '../config/database';
 import {
     OverviewStats,
@@ -411,12 +412,18 @@ export async function getWorksAnalytics(period: PeriodType): Promise<WorksAnalyt
 
 export async function getFeedbackAnalytics(
     page: number,
-    limit: number
+    limit: number,
+    filters: { companyId?: string; status?: FeedbackStatus } = {},
 ): Promise<FeedbackAnalyticsData> {
     const skip = (page - 1) * limit;
+    const where = {
+        ...(filters.companyId ? { companyId: filters.companyId } : {}),
+        ...(filters.status ? { status: filters.status } : {}),
+    };
 
     const [feedbacks, totalCount] = await Promise.all([
         prisma.feedback.findMany({
+            where,
             skip,
             take: limit,
             orderBy: { createdAt: 'desc' },
@@ -437,7 +444,7 @@ export async function getFeedbackAnalytics(
                 }
             }
         }),
-        prisma.feedback.count()
+        prisma.feedback.count({ where })
     ]);
 
     return {

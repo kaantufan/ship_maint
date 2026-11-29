@@ -3019,6 +3019,62 @@
     "handoffFailed": "Este enlace de suplantación no es válido, ya se usó o ha caducado. Inicie la suplantación de nuevo desde la consola de administración."
   },
   "admin": {
+    "inbox": {
+      "threadsTab": "Solicitudes de soporte",
+      "feedbackTab": "Comentarios",
+      "threadStatus": {
+        "OPEN": "Sin respuesta",
+        "WAITING_FOR_USER": "Respondida",
+        "CLOSED": "Atendida"
+      },
+      "feedbackStatus": {
+        "NEW": "Nuevo",
+        "REVIEWED": "Revisado",
+        "IN_PROGRESS": "En curso",
+        "RESOLVED": "Resuelto",
+        "DISMISSED": "Descartado"
+      },
+      "unread": "Sin leer: {{count}}",
+      "markHandled": "Marcar como atendida",
+      "reopen": "Reabrir",
+      "loadFailed": "No se pudo cargar.",
+      "noFeedback": "No hay comentarios."
+    },
+    "errorReports": {
+      "title": "Informes de errores",
+      "subtitle": "Errores del navegador y del servidor, agrupados por mensaje. Se guardan 30 días.",
+      "source": "Origen",
+      "sources": {
+        "all": "Navegador y servidor",
+        "browser": "Navegador",
+        "server": "Servidor"
+      },
+      "period": "Periodo",
+      "firstSeen": "Visto por primera vez",
+      "lastSeen": "Visto por última vez",
+      "tenants": "Empresas",
+      "users": "Usuarios",
+      "release": "Versión",
+      "count": "Ocurrencias",
+      "stack": "Traza de pila",
+      "context": "Contexto",
+      "occurrences": "Ocurrencias recientes",
+      "select": "Seleccione un error para ver sus detalles.",
+      "empty": "No hay informes de errores en este periodo.",
+      "loadFailed": "No se pudieron cargar los informes de errores.",
+      "unknown": "desconocido"
+    },
+    "signals": {
+      "title": "Requiere atención",
+      "openThreads": "Solicitudes de soporte sin respuesta",
+      "unreadThreads": "Solicitudes de soporte sin leer",
+      "newFeedback": "Comentarios nuevos",
+      "newErrorGroups": "Nuevos grupos de errores (24 h)",
+      "release": "Versión en ejecución",
+      "backend": "Servidor",
+      "frontend": "Aplicación web",
+      "mismatch": "El servidor y la aplicación web están en versiones distintas. Recargue la página; si continúa, revise el despliegue."
+    },
     "errors": {
       "stepUpRequired": "Por su seguridad, vuelva a iniciar sesión para confirmar esta acción.",
       "mfaRateLimited": "Demasiados intentos de verificación. Espere unos minutos e inténtelo de nuevo.",

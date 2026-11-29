@@ -3019,6 +3019,62 @@
     "handoffFailed": "This impersonation link is invalid, already used or expired. Start impersonation again from the admin console."
   },
   "admin": {
+    "inbox": {
+      "threadsTab": "Support threads",
+      "feedbackTab": "Feedback",
+      "threadStatus": {
+        "OPEN": "Unanswered",
+        "WAITING_FOR_USER": "Answered",
+        "CLOSED": "Handled"
+      },
+      "feedbackStatus": {
+        "NEW": "New",
+        "REVIEWED": "Reviewed",
+        "IN_PROGRESS": "In progress",
+        "RESOLVED": "Resolved",
+        "DISMISSED": "Dismissed"
+      },
+      "unread": "Unread: {{count}}",
+      "markHandled": "Mark handled",
+      "reopen": "Reopen",
+      "loadFailed": "Could not be loaded.",
+      "noFeedback": "No feedback found."
+    },
+    "errorReports": {
+      "title": "Error reports",
+      "subtitle": "Browser and server errors, grouped by message. Kept for 30 days.",
+      "source": "Source",
+      "sources": {
+        "all": "Browser and server",
+        "browser": "Browser",
+        "server": "Server"
+      },
+      "period": "Period",
+      "firstSeen": "First seen",
+      "lastSeen": "Last seen",
+      "tenants": "Tenants",
+      "users": "Users",
+      "release": "Release",
+      "count": "Occurrences",
+      "stack": "Stack trace",
+      "context": "Context",
+      "occurrences": "Recent occurrences",
+      "select": "Select an error to see its details.",
+      "empty": "No error reports in this period.",
+      "loadFailed": "Error reports could not be loaded.",
+      "unknown": "unknown"
+    },
+    "signals": {
+      "title": "Needs attention",
+      "openThreads": "Unanswered support threads",
+      "unreadThreads": "Unread support threads",
+      "newFeedback": "New feedback",
+      "newErrorGroups": "New error groups (24 h)",
+      "release": "Running version",
+      "backend": "Server",
+      "frontend": "Web app",
+      "mismatch": "Server and web app are on different versions. Reload the page; if it persists, check the deploy."
+    },
     "errors": {
       "stepUpRequired": "For your security, sign in again to confirm this action.",
       "mfaRateLimited": "Too many verification attempts. Wait a few minutes and try again.",

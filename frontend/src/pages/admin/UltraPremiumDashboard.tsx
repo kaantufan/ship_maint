@@ -20,6 +20,7 @@ import {
 import { analyticsAPI } from '../../services/adminApi';
 import { Button } from '../../components/ui/button';
 import { getDateLocale } from '../../lib/dateLocale';
+import AdminOperatorSignals from './AdminOperatorSignals';
 
 type Period = '7d' | '30d' | '90d';
 
@@ -279,6 +280,8 @@ export default function UltraPremiumDashboard() {
                     <Button variant="outline" size="sm" leftIcon={<DownloadSimple size={16} />} onClick={exportSnapshot}>{t('admin.dashboard.exportJson')}</Button>
                 </div>
             </div>
+
+            <AdminOperatorSignals />
 
             {hasError && (
                 <div className="flex flex-col gap-3 rounded-card border border-n-crit/30 bg-n-crit/10 px-4 py-3 text-sm text-n-crit sm:flex-row sm:items-center sm:justify-between" role="alert">

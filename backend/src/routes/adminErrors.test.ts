@@ -1,0 +1,237 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createMockReq, createMockRes } from '../__tests__/helpers';
+
+const mocks = vi.hoisted(() => ({
+    prisma: {
+        errorTrackingLog: {
+            groupBy: vi.fn(),
+            findMany: vi.fn(),
+            findFirst: vi.fn(),
+            aggregate: vi.fn(),
+        },
+        company: { findMany: vi.fn() },
+        user: { findUnique: vi.fn() },
+    },
+    audit: vi.fn(),
+    logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn() },
+}));
+
+vi.mock('../config/database', () => ({ prisma: mocks.prisma }));
+vi.mock('../config/logger', () => ({ default: mocks.logger }));
+vi.mock('../services/adminAuditService', () => ({ writeAdminAudit: mocks.audit }));
+
+import router, { sanitizeErrorText } from './adminErrors';
+
+const RELEASE = 'a'.repeat(40);
+const XSS_MESSAGE = '<img src=x onerror=alert(1)> failed for owner@acme.test';
+const XSS_STACK = 'Error: boom\n    at javascript:alert(document.cookie) (https://app.neryth.test/assets/app.js?token=secret-token&v=3:1:2)';
+
+type RouteLayer = { route?: { path: string; methods: Record<string, boolean>; stack: Array<{ handle: Function }> } };
+
+function stack(method: string, path: string): Function[] {
+    const layer = (router as unknown as { stack: RouteLayer[] }).stack.find((entry) => entry.route?.path === path && entry.route.methods[method]);
+    if (!layer?.route) throw new Error(`Missing ${method} ${path}`);
+    return layer.route.stack.map((entry) => entry.handle);
+}
+
+/** Runs the whole route chain (permission gate, validators, handler) like Express would. */
+async function run(method: string, path: string, overrides: Record<string, unknown> = {}) {
+    const req = createMockReq({
+        method: method.toUpperCase(),
+        adminUser: { id: 'admin-1', email: 'admin@example.invalid', name: 'Admin', role: 'SUPER_ADMIN' },
+        adminSessionId: 'session-1',
+        adminAuthLevel: 'PASSWORD_WEBAUTHN',
+        requestId: 'request-1',
+        ...overrides,
+    } as Parameters<typeof createMockReq>[0]);
+    const res = createMockRes();
+    for (const handle of stack(method, path)) {
+        let proceed = false;
+        await handle(req, res, () => { proceed = true; });
+        if (!proceed) break;
+    }
+    return res;
+}
+
+describe('sanitizeErrorText', () => {
+    it('redacts token-like query values in every URL, masks e-mails and truncates', () => {
+        const text = sanitizeErrorText(XSS_STACK, 5000)!;
+        expect(text).toContain('token=[REDACTED]');
+        expect(text).toContain('v=3:1:2');
+        expect(text).not.toContain('secret-token');
+        expect(sanitizeErrorText(XSS_MESSAGE, 500)).toBe('<img src=x onerror=alert(1)> failed for [email]');
+        expect(sanitizeErrorText('x'.repeat(20), 10)).toBe(`${'x'.repeat(10)}…`);
+        expect(sanitizeErrorText(null, 10)).toBeNull();
+        expect(sanitizeErrorText('', 10)).toBeNull();
+    });
+});
+
+describe('admin error reports', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mocks.audit.mockResolvedValue({ id: 'audit-1' });
+        mocks.prisma.company.findMany.mockResolvedValue([{ id: 'company-1', name: 'Acme Marine' }]);
+        mocks.prisma.user.findUnique.mockResolvedValue({ id: 'user-1', name: 'Deck Officer' });
+    });
+
+    it('keeps the support role out of every error-report read', async () => {
+        for (const path of ['/summary', '/groups', '/:id']) {
+            const res = await run('get', path, {
+                adminUser: { id: 'admin-2', email: 'support@example.invalid', name: 'Support', role: 'PLATFORM_SUPPORT' },
+                params: { id: '11111111-1111-4111-8111-111111111111' },
+            });
+            expect(res.statusCode).toBe(403);
+            expect(res.body.error.code).toBe('ADMIN_PERMISSION_DENIED');
+        }
+        expect(mocks.prisma.errorTrackingLog.groupBy).not.toHaveBeenCalled();
+        expect(mocks.prisma.errorTrackingLog.findFirst).not.toHaveBeenCalled();
+    });
+
+    it('rejects a request without an admin principal', async () => {
+        const res = await run('get', '/groups', { adminUser: undefined });
+        expect(res.statusCode).toBe(401);
+    });
+
+    it('bounds the page size and the period', async () => {
+        expect((await run('get', '/groups', { query: { limit: '101' } })).statusCode).toBe(400);
+        expect((await run('get', '/groups', { query: { days: '31' } })).statusCode).toBe(400);
+        expect((await run('get', '/groups', { query: { source: 'LOGIN_FAILED' } })).statusCode).toBe(400);
+        expect((await run('get', '/:id', { params: { id: 'not-a-uuid' } })).statusCode).toBe(400);
+        expect(mocks.prisma.errorTrackingLog.groupBy).not.toHaveBeenCalled();
+
+        mocks.prisma.errorTrackingLog.groupBy.mockResolvedValue([]);
+        const res = await run('get', '/groups', { query: { limit: '100', days: '30' } });
+        expect(res.statusCode).toBe(200);
+        expect(mocks.prisma.errorTrackingLog.groupBy).toHaveBeenCalledWith(expect.objectContaining({ take: 100 }));
+        expect(res.body.data).toEqual([]);
+    });
+
+    it('groups reports with counts, tenants, users and release, sanitized, and audits the read', async () => {
+        const firstSeen = new Date('2026-11-20T10:00:00.000Z');
+        const lastSeen = new Date('2026-11-29T10:00:00.000Z');
+        mocks.prisma.errorTrackingLog.groupBy
+            .mockResolvedValueOnce([{ type: 'FRONTEND_ERROR', message: XSS_MESSAGE, _count: { _all: 7 }, _min: { createdAt: firstSeen }, _max: { createdAt: lastSeen } }])
+            .mockResolvedValueOnce([{ type: 'FRONTEND_ERROR', message: XSS_MESSAGE, companyId: 'company-1' }])
+            .mockResolvedValueOnce([
+                { type: 'FRONTEND_ERROR', message: XSS_MESSAGE, userId: 'user-1' },
+                { type: 'FRONTEND_ERROR', message: XSS_MESSAGE, userId: 'user-2' },
+            ]);
+        mocks.prisma.errorTrackingLog.findMany.mockResolvedValue([
+            { id: 'error-1', type: 'FRONTEND_ERROR', message: XSS_MESSAGE, severity: 'error', metadata: { release: RELEASE } },
+        ]);
+
+        const res = await run('get', '/groups', { query: { source: 'browser', days: '7' } });
+
+        expect(res.statusCode).toBe(200);
+        expect(res.body.data).toEqual([{
+            id: 'error-1',
+            type: 'FRONTEND_ERROR',
+            severity: 'error',
+            message: '<img src=x onerror=alert(1)> failed for [email]',
+            count: 7,
+            firstSeen,
+            lastSeen,
+            release: RELEASE,
+            tenantCount: 1,
+            tenants: [{ id: 'company-1', name: 'Acme Marine' }],
+            userCount: 2,
+        }]);
+        // Browser reports are the method-less rows; the period is applied to every query.
+        expect(mocks.prisma.errorTrackingLog.groupBy.mock.calls[0][0].where.AND[0]).toEqual({ method: null });
+        expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({
+            action: 'ERROR_REPORT_GROUPS_VIEW',
+            actor: expect.objectContaining({ id: 'admin-1', role: 'SUPER_ADMIN' }),
+            sessionId: 'session-1',
+            target: expect.objectContaining({ metadata: { source: 'browser', days: 7, limit: 50, groupCount: 1 } }),
+        }));
+    });
+
+    it('still answers when the read audit cannot be written, and logs the gap', async () => {
+        mocks.prisma.errorTrackingLog.groupBy.mockResolvedValue([]);
+        mocks.audit.mockRejectedValueOnce(new Error('audit store down'));
+
+        const res = await run('get', '/groups');
+
+        expect(res.statusCode).toBe(200);
+        expect(mocks.logger.error).toHaveBeenCalledWith('Admin error-report read audit failed', expect.objectContaining({ action: 'ERROR_REPORT_GROUPS_VIEW' }));
+    });
+
+    it('returns a sanitized detail with allowlisted context only, and audits it against the tenant', async () => {
+        const createdAt = new Date('2026-11-29T10:00:00.000Z');
+        mocks.prisma.errorTrackingLog.findFirst.mockResolvedValue({
+            id: 'error-1', type: 'FRONTEND_ERROR', severity: 'error', message: XSS_MESSAGE, stackTrace: XSS_STACK,
+            endpoint: '/reset?token=abc', method: null, statusCode: null, companyId: 'company-1', userId: 'user-1',
+            userAgent: 'Mozilla/5.0', createdAt,
+            metadata: {
+                release: RELEASE,
+                url: 'https://app.neryth.test/reset?token=abc&tab=1',
+                componentStack: '\n    at <a href="javascript:alert(1)">',
+                attemptedEmail: 'victim@acme.test',
+                ipAddress: '203.0.113.9',
+            },
+        });
+        mocks.prisma.errorTrackingLog.aggregate.mockResolvedValue({ _count: { _all: 3 }, _min: { createdAt }, _max: { createdAt } });
+        mocks.prisma.errorTrackingLog.findMany.mockResolvedValue([
+            { id: 'error-1', createdAt, companyId: 'company-1', endpoint: '/a?code=123', statusCode: null, metadata: { release: 'not-a-sha' } },
+        ]);
+
+        const res = await run('get', '/:id', { params: { id: '11111111-1111-4111-8111-111111111111' } });
+
+        expect(res.statusCode).toBe(200);
+        const data = res.body.data;
+        expect(data.message).toBe('<img src=x onerror=alert(1)> failed for [email]');
+        expect(data.stackTrace).not.toContain('secret-token');
+        expect(data.endpoint).toBe('/reset?token=[REDACTED]');
+        expect(data.context).toEqual({
+            url: 'https://app.neryth.test/reset?token=[REDACTED]&tab=1',
+            componentStack: '\n    at <a href="javascript:alert(1)">',
+            errorCode: null,
+            requestId: null,
+        });
+        expect(JSON.stringify(data)).not.toContain('victim@acme.test');
+        expect(JSON.stringify(data)).not.toContain('203.0.113.9');
+        expect(data.release).toBe(RELEASE);
+        expect(data.company).toEqual({ id: 'company-1', name: 'Acme Marine' });
+        expect(data.user).toEqual({ id: 'user-1', name: 'Deck Officer' });
+        expect(data.stats.count).toBe(3);
+        expect(data.occurrences).toEqual([{ id: 'error-1', createdAt, company: { id: 'company-1', name: 'Acme Marine' }, endpoint: '/a?code=[REDACTED]', statusCode: null, release: null }]);
+        // Only browser and server rows are reachable, never login failures by id.
+        expect(mocks.prisma.errorTrackingLog.findFirst.mock.calls[0][0].where.AND[1]).toEqual({ OR: [{ method: null }, { type: 'SERVER_ERROR' }] });
+        expect(mocks.prisma.errorTrackingLog.findMany).toHaveBeenCalledWith(expect.objectContaining({ take: 20 }));
+        expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({
+            action: 'ERROR_REPORT_VIEW',
+            target: expect.objectContaining({ companyId: 'company-1', metadata: { errorReportId: 'error-1' } }),
+        }));
+    });
+
+    it('answers 404 for a row outside the browser/server scope', async () => {
+        mocks.prisma.errorTrackingLog.findFirst.mockResolvedValue(null);
+        const res = await run('get', '/:id', { params: { id: '11111111-1111-4111-8111-111111111111' } });
+        expect(res.statusCode).toBe(404);
+        expect(res.body.error.code).toBe('ERROR_REPORT_NOT_FOUND');
+        expect(mocks.audit).not.toHaveBeenCalled();
+    });
+
+    it('counts recent and new groups without reading report content', async () => {
+        mocks.prisma.errorTrackingLog.groupBy
+            .mockResolvedValueOnce([{ type: 'A', message: 'a' }, { type: 'B', message: 'b' }])
+            .mockResolvedValueOnce([{ type: 'B', message: 'b' }]);
+
+        const res = await run('get', '/summary');
+
+        expect(res.statusCode).toBe(200);
+        expect(res.body.data).toEqual({ groups24h: 2, newGroups24h: 1, capped: false });
+        expect(mocks.prisma.errorTrackingLog.groupBy.mock.calls[1][0]).toHaveProperty('having');
+        expect(mocks.audit).not.toHaveBeenCalled();
+    });
+
+    it('reports query failures without leaking details', async () => {
+        mocks.prisma.errorTrackingLog.groupBy.mockRejectedValue(new Error('db down'));
+        mocks.prisma.errorTrackingLog.findFirst.mockRejectedValue(new Error('db down'));
+        expect((await run('get', '/summary')).body.error.code).toBe('ERROR_REPORT_SUMMARY_FAILED');
+        expect((await run('get', '/groups')).body.error.code).toBe('ERROR_REPORT_QUERY_FAILED');
+        const detail = await run('get', '/:id', { params: { id: '11111111-1111-4111-8111-111111111111' } });
+        expect(detail.statusCode).toBe(500);
+        expect(detail.body.error.code).toBe('ERROR_REPORT_QUERY_FAILED');
+    });
+});

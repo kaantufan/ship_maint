@@ -3019,6 +3019,62 @@
     "handoffFailed": "Bu taklit bağlantısı geçersiz, kullanılmış ya da süresi dolmuş. Taklidi yönetim konsolundan yeniden başlatın."
   },
   "admin": {
+    "inbox": {
+      "threadsTab": "Destek talepleri",
+      "feedbackTab": "Geri bildirim",
+      "threadStatus": {
+        "OPEN": "Yanıt bekliyor",
+        "WAITING_FOR_USER": "Yanıtlandı",
+        "CLOSED": "Kapatıldı"
+      },
+      "feedbackStatus": {
+        "NEW": "Yeni",
+        "REVIEWED": "İncelendi",
+        "IN_PROGRESS": "Üzerinde çalışılıyor",
+        "RESOLVED": "Çözüldü",
+        "DISMISSED": "Reddedildi"
+      },
+      "unread": "Okunmamış: {{count}}",
+      "markHandled": "Kapat",
+      "reopen": "Yeniden aç",
+      "loadFailed": "Yüklenemedi.",
+      "noFeedback": "Geri bildirim yok."
+    },
+    "errorReports": {
+      "title": "Hata raporları",
+      "subtitle": "Tarayıcı ve sunucu hataları, mesaja göre gruplu. 30 gün saklanır.",
+      "source": "Kaynak",
+      "sources": {
+        "all": "Tarayıcı ve sunucu",
+        "browser": "Tarayıcı",
+        "server": "Sunucu"
+      },
+      "period": "Dönem",
+      "firstSeen": "İlk görülme",
+      "lastSeen": "Son görülme",
+      "tenants": "Şirketler",
+      "users": "Kullanıcılar",
+      "release": "Sürüm",
+      "count": "Tekrar sayısı",
+      "stack": "Yığın izi",
+      "context": "Bağlam",
+      "occurrences": "Son tekrarlar",
+      "select": "Ayrıntıları görmek için bir hata seçin.",
+      "empty": "Bu dönemde hata raporu yok.",
+      "loadFailed": "Hata raporları yüklenemedi.",
+      "unknown": "bilinmiyor"
+    },
+    "signals": {
+      "title": "İlgi bekleyenler",
+      "openThreads": "Yanıt bekleyen destek talepleri",
+      "unreadThreads": "Okunmamış destek talepleri",
+      "newFeedback": "Yeni geri bildirim",
+      "newErrorGroups": "Yeni hata grupları (24 sa)",
+      "release": "Çalışan sürüm",
+      "backend": "Sunucu",
+      "frontend": "Web uygulaması",
+      "mismatch": "Sunucu ile web uygulaması farklı sürümlerde. Sayfayı yenileyin; sürerse dağıtımı kontrol edin."
+    },
     "errors": {
       "stepUpRequired": "Güvenliğiniz için bu işlemi onaylamak üzere yeniden giriş yapın.",
       "mfaRateLimited": "Çok fazla doğrulama denemesi yapıldı. Birkaç dakika bekleyip tekrar deneyin.",

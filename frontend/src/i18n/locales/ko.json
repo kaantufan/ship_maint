@@ -3019,6 +3019,62 @@
     "handoffFailed": "이 대리 로그인 링크는 유효하지 않거나 이미 사용되었거나 만료되었습니다. 관리 콘솔에서 대리 로그인을 다시 시작하세요."
   },
   "admin": {
+    "inbox": {
+      "threadsTab": "지원 요청",
+      "feedbackTab": "피드백",
+      "threadStatus": {
+        "OPEN": "미응답",
+        "WAITING_FOR_USER": "응답함",
+        "CLOSED": "처리됨"
+      },
+      "feedbackStatus": {
+        "NEW": "신규",
+        "REVIEWED": "검토됨",
+        "IN_PROGRESS": "진행 중",
+        "RESOLVED": "해결됨",
+        "DISMISSED": "기각됨"
+      },
+      "unread": "읽지 않음: {{count}}",
+      "markHandled": "처리됨으로 표시",
+      "reopen": "다시 열기",
+      "loadFailed": "불러오지 못했습니다.",
+      "noFeedback": "피드백이 없습니다."
+    },
+    "errorReports": {
+      "title": "오류 보고서",
+      "subtitle": "브라우저 및 서버 오류를 메시지별로 묶었습니다. 30일간 보관됩니다.",
+      "source": "출처",
+      "sources": {
+        "all": "브라우저 및 서버",
+        "browser": "브라우저",
+        "server": "서버"
+      },
+      "period": "기간",
+      "firstSeen": "처음 발생",
+      "lastSeen": "마지막 발생",
+      "tenants": "회사",
+      "users": "사용자",
+      "release": "릴리스",
+      "count": "발생 횟수",
+      "stack": "스택 추적",
+      "context": "컨텍스트",
+      "occurrences": "최근 발생",
+      "select": "세부 정보를 볼 오류를 선택하세요.",
+      "empty": "이 기간에는 오류 보고서가 없습니다.",
+      "loadFailed": "오류 보고서를 불러오지 못했습니다.",
+      "unknown": "알 수 없음"
+    },
+    "signals": {
+      "title": "확인 필요",
+      "openThreads": "미응답 지원 요청",
+      "unreadThreads": "읽지 않은 지원 요청",
+      "newFeedback": "새 피드백",
+      "newErrorGroups": "새 오류 그룹 (24시간)",
+      "release": "실행 중인 버전",
+      "backend": "서버",
+      "frontend": "웹 앱",
+      "mismatch": "서버와 웹 앱의 버전이 다릅니다. 페이지를 새로고침하고, 계속되면 배포를 확인하세요."
+    },
     "errors": {
       "stepUpRequired": "보안을 위해 이 작업을 확인하려면 다시 로그인하세요.",
       "mfaRateLimited": "인증 시도가 너무 많습니다. 몇 분 후 다시 시도하세요.",

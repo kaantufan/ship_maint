@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
+    Bug,
     ChatCircleText,
     ChartLineUp,
     CircleNotch as Loader2,
@@ -162,6 +163,7 @@ export default function AdminLayout() {
             { to: '/admin/usage', label: t('admin.usage.title'), icon: ChartLineUp },
             { to: '/admin/ai-usage', label: t('admin.dashboard.aiUsage'), icon: ChartLineUp },
             { to: '/admin/support', label: t('feedback.support.inbox'), icon: ChatCircleText },
+            { to: '/admin/errors', label: t('admin.errorReports.title'), icon: Bug },
         ];
         const access: NavItem[] = [
             { to: '/admin/security', label: t('admin.security.title'), icon: ShieldCheck },

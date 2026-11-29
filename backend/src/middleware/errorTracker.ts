@@ -33,7 +33,9 @@ export const errorTracker = async (
                     errorCode: (err as any).code,
                     requestId: (req as any).requestId,
                     isGodSession: req.isGodSession || false,
-                    godAdminId: req.godAdminId || undefined
+                    godAdminId: req.godAdminId || undefined,
+                    // Lets the operator error view tell which deploy produced the error.
+                    release: process.env.NERYTH_RELEASE_SHA || undefined
                 }
             }
         });

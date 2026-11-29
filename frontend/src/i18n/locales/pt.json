@@ -3019,6 +3019,62 @@
     "handoffFailed": "Este link de personificação é inválido, já foi usado ou expirou. Inicie a personificação novamente no console de administração."
   },
   "admin": {
+    "inbox": {
+      "threadsTab": "Pedidos de suporte",
+      "feedbackTab": "Feedback",
+      "threadStatus": {
+        "OPEN": "Sem resposta",
+        "WAITING_FOR_USER": "Respondido",
+        "CLOSED": "Tratado"
+      },
+      "feedbackStatus": {
+        "NEW": "Novo",
+        "REVIEWED": "Analisado",
+        "IN_PROGRESS": "Em andamento",
+        "RESOLVED": "Resolvido",
+        "DISMISSED": "Descartado"
+      },
+      "unread": "Não lidas: {{count}}",
+      "markHandled": "Marcar como tratado",
+      "reopen": "Reabrir",
+      "loadFailed": "Não foi possível carregar.",
+      "noFeedback": "Nenhum feedback encontrado."
+    },
+    "errorReports": {
+      "title": "Relatórios de erros",
+      "subtitle": "Erros do navegador e do servidor, agrupados por mensagem. Mantidos por 30 dias.",
+      "source": "Origem",
+      "sources": {
+        "all": "Navegador e servidor",
+        "browser": "Navegador",
+        "server": "Servidor"
+      },
+      "period": "Período",
+      "firstSeen": "Visto pela primeira vez",
+      "lastSeen": "Visto pela última vez",
+      "tenants": "Empresas",
+      "users": "Usuários",
+      "release": "Versão",
+      "count": "Ocorrências",
+      "stack": "Rastreamento de pilha",
+      "context": "Contexto",
+      "occurrences": "Ocorrências recentes",
+      "select": "Selecione um erro para ver os detalhes.",
+      "empty": "Nenhum relatório de erro neste período.",
+      "loadFailed": "Não foi possível carregar os relatórios de erros.",
+      "unknown": "desconhecido"
+    },
+    "signals": {
+      "title": "Precisa de atenção",
+      "openThreads": "Pedidos de suporte sem resposta",
+      "unreadThreads": "Pedidos de suporte não lidos",
+      "newFeedback": "Feedback novo",
+      "newErrorGroups": "Novos grupos de erros (24 h)",
+      "release": "Versão em execução",
+      "backend": "Servidor",
+      "frontend": "Aplicativo web",
+      "mismatch": "O servidor e o aplicativo web estão em versões diferentes. Recarregue a página; se continuar, verifique a implantação."
+    },
     "errors": {
       "stepUpRequired": "Para sua segurança, entre novamente para confirmar esta ação.",
       "mfaRateLimited": "Muitas tentativas de verificação. Aguarde alguns minutos e tente novamente.",

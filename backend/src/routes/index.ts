@@ -67,6 +67,7 @@ import supportRoutes from './support';
 import mobileRoutes from './mobile';
 import adminSupportRoutes from './adminSupport';
 import adminProviderIncidentRoutes from './adminProviderIncidents';
+import adminErrorRoutes from './adminErrors';
 import { authenticateAdmin, requireNonRecoveryAdminSession, authenticate, facilityResolver, checkFacilityFeature } from '../middleware';
 import { requireRole } from '../middleware/requireRole';
 import { UserRole } from '@prisma/client';
@@ -168,6 +169,7 @@ v1.use('/admin/usage', authenticateAdmin, requireNonRecoveryAdminSession, requir
 v1.use('/admin/ai-usage', authenticateAdmin, requireNonRecoveryAdminSession, requireAdminBootstrapEnrollment, adminAiUsageRoutes);
 v1.use('/admin/support', authenticateAdmin, requireNonRecoveryAdminSession, requireAdminBootstrapEnrollment, adminSupportRoutes);
 v1.use('/admin/provider-incidents', authenticateAdmin, requireNonRecoveryAdminSession, requireAdminBootstrapEnrollment, adminProviderIncidentRoutes);
+v1.use('/admin/errors', authenticateAdmin, requireNonRecoveryAdminSession, requireAdminBootstrapEnrollment, adminErrorRoutes);
 v1.use('/admin/analytics', authenticateAdmin, requireNonRecoveryAdminSession, requireAdminBootstrapEnrollment, adminAnalyticsRoutes);
 v1.use('/admin/god', authenticateAdmin, requireNonRecoveryAdminSession, requireAdminBootstrapEnrollment, godDashboardRoutes);
 v1.use('/admin', authenticateAdmin, requireNonRecoveryAdminSession, requireAdminBootstrapEnrollment, adminRoutes);
