@@ -92,6 +92,8 @@ export async function validateEquipmentRows(rows: ParsedEquipmentRow[]): Promise
         const v: EquipmentRowValues = row.values;
         const issues = [...row.issues];
         const failed = (column: EquipmentField) => issues.some((entry) => entry.column === column);
+        // On an untracked row a 0 in an hours column is what Excel leaves in an unused cell: read it as empty.
+        const hours = (field: typeof HOUR_FIELDS[number]) => (!v.runningHoursEnabled && v[field] === 0 ? undefined : v[field]);
         const system = await runChains(validateSystemCreate, { name: v.systemName, facilityId: PLACEHOLDER_UUID });
         for (const error of system.errors) {
             if (error.path === 'name') issues.push(issueFromValidatorMessage('systemName', error.msg));
@@ -103,9 +105,9 @@ export async function validateEquipmentRows(rows: ParsedEquipmentRow[]): Promise
             maintenanceIntervalDays: v.maintenanceIntervalDays,
             lastMaintenanceDate: v.lastMaintenanceDate,
             runningHoursEnabled: v.runningHoursEnabled,
-            currentRunningHours: v.currentRunningHours,
-            maintenanceIntervalHours: v.maintenanceIntervalHours,
-            lastMaintenanceHours: v.lastMaintenanceHours,
+            currentRunningHours: hours('currentRunningHours'),
+            maintenanceIntervalHours: hours('maintenanceIntervalHours'),
+            lastMaintenanceHours: hours('lastMaintenanceHours'),
             // As the form sends it: an empty or 0 warning window is "not given", so the server default (50 h) applies.
             warningHoursBefore: v.warningHoursBefore || undefined,
             systemId: PLACEHOLDER_UUID,
@@ -125,12 +127,12 @@ export async function validateEquipmentRows(rows: ParsedEquipmentRow[]): Promise
         if (v.maintenanceIntervalDays === 0) {
             issues.push({ column: 'maintenanceIntervalDays', code: 'NOT_POSITIVE_INTEGER', message: 'maintenanceIntervalDays must be a positive integer' });
         }
-        if (v.maintenanceIntervalHours === 0) {
+        if (hours('maintenanceIntervalHours') === 0) {
             issues.push({ column: 'maintenanceIntervalHours', code: 'NOT_POSITIVE', message: 'maintenanceIntervalHours must be a positive number' });
         }
         if (!v.runningHoursEnabled) {
             for (const field of HOUR_FIELDS) {
-                if (v[field] !== undefined && !failed(field)) {
+                if (hours(field) !== undefined && !failed(field)) {
                     issues.push({ column: field, code: 'HOURS_WITHOUT_TRACKING', message: 'Running hours tracking is off for this row' });
                 }
             }

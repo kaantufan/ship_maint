@@ -11,10 +11,11 @@
  * - Headers: Turkish or English names, compared case-, accent- and punctuation-insensitively.
  * - Numbers: `1250`, `1250,5` or `1250.5`. A thousands separator is refused, and a value such
  *   as `1.250` (1250 or 1,25?) is refused as ambiguous rather than guessed.
- * - Dates: `2026-11-29`, `29.11.2026` or `29/11/2026` (day first; a trailing time is ignored).
+ * - Dates: `2026-11-29` or `2026/11/29` (year first), `29.11.2026` or `29/11/2026` (day first); a trailing time is ignored.
  *   For English-language uploads a slash date whose day and month could be swapped
  *   (`03/04/2026`) is refused as ambiguous; dotted and ISO dates never are.
- * - Yes/no: yes, y, true, 1, evet, e / no, n, false, 0, hayır, h, or empty (= no).
+ * - Yes/no: yes, y, true, 1, evet, e, doğru / no, n, false, 0, hayır, h, yanlış, or empty (= no).
+ * - A header that could name the tracking flag or the counter ("Çalışma saati") is refused, not guessed.
  * - Blank rows (Excel's trailing `;;;;`) are skipped. Row numbers are spreadsheet rows (header = 1).
  */
 
@@ -43,12 +44,15 @@ export const EQUIPMENT_HEADERS: Readonly<Record<EquipmentField, readonly string[
     description: ['description', 'aciklama'],
     maintenanceIntervalDays: ['maintenance interval days', 'bakim araligi gun', 'interval days', 'maintenance interval', 'bakim araligi', 'bakim periyodu gun'],
     lastMaintenanceDate: ['last maintenance date', 'son bakim tarihi', 'last maintenance', 'son bakim'],
-    runningHoursEnabled: ['running hours tracked', 'calisma saati takibi', 'running hours', 'calisma saati'],
+    runningHoursEnabled: ['running hours tracked', 'calisma saati takibi'],
     currentRunningHours: ['current counter', 'guncel sayac', 'counter', 'current running hours', 'sayac', 'mevcut sayac'],
     maintenanceIntervalHours: ['interval hours', 'bakim araligi saat', 'maintenance interval hours', 'aralik saat'],
     lastMaintenanceHours: ['counter at last maintenance', 'son bakimdaki sayac', 'last maintenance counter', 'last maintenance hours', 'son bakim sayaci'],
     warningHoursBefore: ['warning window hours', 'uyari penceresi saat', 'warning hours', 'warning window', 'uyari penceresi'],
 };
+
+/** Headers that could mean the yes/no tracking flag or the current counter. */
+const AMBIGUOUS_HEADERS = new Set(['running hours', 'calisma saati', 'calisma saatleri', 'hours', 'saat']);
 
 export type CsvFileErrorCode =
     | 'FILE_EMPTY'
@@ -60,7 +64,8 @@ export type CsvFileErrorCode =
     | 'FILE_TOO_MANY_COLUMNS'
     | 'FILE_NO_ROWS'
     | 'FILE_MISSING_COLUMNS'
-    | 'FILE_DUPLICATE_COLUMN';
+    | 'FILE_DUPLICATE_COLUMN'
+    | 'FILE_AMBIGUOUS_COLUMN';
 
 export class EquipmentCsvError extends Error {
     constructor(readonly code: CsvFileErrorCode, message: string, readonly details: Record<string, unknown> = {}) {
@@ -239,6 +244,13 @@ function mapHeaders(header: string[]): { columns: Array<EquipmentField | null>; 
     const columns = header.map((cell) => {
         const folded = foldHeader(cell);
         if (!folded) return null;
+        if (AMBIGUOUS_HEADERS.has(folded)) {
+            throw new EquipmentCsvError(
+                'FILE_AMBIGUOUS_COLUMN',
+                `Column "${cell.trim().slice(0, 100)}" could mean "Running hours tracked" (yes/no) or "Current counter"; rename it to one of them`,
+                { header: cell.trim().slice(0, 100), columns: ['runningHoursEnabled', 'currentRunningHours'] },
+            );
+        }
         const field = lookup.get(folded);
         if (!field) {
             ignoredColumns.push(cell.trim().slice(0, 100));
@@ -261,7 +273,8 @@ function mapHeaders(header: string[]): { columns: Array<EquipmentField | null>; 
 export function parseCsvNumber(raw: string): number | null | { code: 'NOT_A_NUMBER' | 'AMBIGUOUS_NUMBER' } {
     const value = raw.trim();
     if (value === '') return null;
-    if (/^-?[1-9]\d{0,2}[.,]\d{3}$/.test(value)) return { code: 'AMBIGUOUS_NUMBER' };
+    // 1.250 (1250 or 1,25?) and any value with two separators (1.250,5) carry a thousands separator.
+    if (/^-?[1-9]\d{0,2}[.,]\d{3}$/.test(value) || /^-?\d+(?:[.,]\d+){2,}$/.test(value)) return { code: 'AMBIGUOUS_NUMBER' };
     if (!/^-?\d+(?:[.,]\d+)?$/.test(value)) return { code: 'NOT_A_NUMBER' };
     return Number(value.replace(',', '.'));
 }
@@ -272,10 +285,10 @@ export function parseCsvDate(raw: string, slashMayBeMonthFirst: boolean): string
     let year: number;
     let month: number;
     let day: number;
-    const iso = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(value);
+    const iso = /^(\d{4})([-/])(\d{1,2})\2(\d{1,2})$/.exec(value);
     const dayFirst = /^(\d{1,2})([./])(\d{1,2})\2(\d{4})$/.exec(value);
     if (iso) {
-        [year, month, day] = [Number(iso[1]), Number(iso[2]), Number(iso[3])];
+        [year, month, day] = [Number(iso[1]), Number(iso[3]), Number(iso[4])];
     } else if (dayFirst) {
         [day, month, year] = [Number(dayFirst[1]), Number(dayFirst[3]), Number(dayFirst[4])];
         if (dayFirst[2] === '/' && slashMayBeMonthFirst && day <= 12 && month <= 12 && day !== month) {
@@ -289,8 +302,9 @@ export function parseCsvDate(raw: string, slashMayBeMonthFirst: boolean): string
     return date.toISOString().slice(0, 10);
 }
 
-const YES = new Set(['yes', 'y', 'true', '1', 'evet', 'e']);
-const NO = new Set(['', 'no', 'n', 'false', '0', 'hayir', 'h']);
+// doğru/yanlış: what Turkish Excel writes for TRUE/FALSE cells.
+const YES = new Set(['yes', 'y', 'true', '1', 'evet', 'e', 'dogru']);
+const NO = new Set(['', 'no', 'n', 'false', '0', 'hayir', 'h', 'yanlis']);
 
 const ISSUE_MESSAGES: Record<string, string> = {
     NOT_A_NUMBER: 'Not a number',

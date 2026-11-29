@@ -134,11 +134,11 @@ describe('EquipmentImportPanel', () => {
     });
 
     it('falls back to the server message for codes it does not know', async () => {
-        mockApi.preview.mockRejectedValue(apiError('RATE_LIMIT_EXCEEDED'));
+        mockApi.preview.mockRejectedValue(apiError('FACILITY_ACCESS_DENIED'));
         renderPanel();
         await choose();
         // localizeApiErrorMessage keeps the server text when i18next has no translation for it.
-        expect(await screen.findByRole('alert')).toHaveTextContent('RATE_LIMIT_EXCEEDED');
+        expect(await screen.findByRole('alert')).toHaveTextContent('FACILITY_ACCESS_DENIED');
     });
 
     it.each(['FILE_CHANGED', 'OPERATION_REUSED'])('asks for a new check after %s', async (code) => {

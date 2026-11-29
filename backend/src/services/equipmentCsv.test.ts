@@ -170,6 +170,14 @@ describe('headers', () => {
         expect(result.ignoredColumns).toEqual(['Notes']);
     });
 
+    it.each(['Çalışma saati', 'Running hours', 'SAAT'])('refuses the header %j that could be the flag or the counter', (header) => {
+        const error = fileError(() => parse(`System;Part name;Interval days;${header}\nA;B;30;1`));
+        expect(error.code).toBe('FILE_AMBIGUOUS_COLUMN');
+        expect(error.details).toEqual({ header, columns: ['runningHoursEnabled', 'currentRunningHours'] });
+        expect(error.message).toContain('"Running hours tracked"');
+        expect(error.message).toContain('"Current counter"');
+    });
+
     it('refuses two columns with the same meaning', () => {
         const error = fileError(() => parse('System;Part name;Name;Interval days\nA;B;C;1'));
         expect(error.code).toBe('FILE_DUPLICATE_COLUMN');
@@ -193,7 +201,9 @@ describe('cell values', () => {
         ['-3', -3],
         ['1.250', { code: 'AMBIGUOUS_NUMBER' }],
         ['1,250', { code: 'AMBIGUOUS_NUMBER' }],
-        ['1.250,5', { code: 'NOT_A_NUMBER' }],
+        ['1.250,5', { code: 'AMBIGUOUS_NUMBER' }],
+        ['1.250.000', { code: 'AMBIGUOUS_NUMBER' }],
+        ['1,250.5', { code: 'AMBIGUOUS_NUMBER' }],
         ['1 250', { code: 'NOT_A_NUMBER' }],
         ['12a', { code: 'NOT_A_NUMBER' }],
         ['=1+1', { code: 'NOT_A_NUMBER' }],
@@ -204,6 +214,9 @@ describe('cell values', () => {
     it.each([
         ['2026-11-29', false, '2026-11-29'],
         ['2026-1-5', false, '2026-01-05'],
+        ['2026/11/29', true, '2026-11-29'],
+        ['2026/1/5', false, '2026-01-05'],
+        ['2026-11/29', false, { code: 'INVALID_DATE' }],
         ['29.11.2026', false, '2026-11-29'],
         ['5.1.2026', false, '2026-01-05'],
         ['29/11/2026', false, '2026-11-29'],
@@ -226,9 +239,9 @@ describe('cell values', () => {
 
     it('reads yes/no words in Turkish and English and flags anything else', () => {
         const header = 'System;Part name;Interval days;Running hours tracked\n';
-        const rows = parse(`${header}A;1;1;Evet\nA;2;1;HAYIR\nA;3;1;y\nA;4;1;\nA;5;1;maybe`).rows;
-        expect(rows.map((row) => row.values.runningHoursEnabled)).toEqual([true, false, true, false, false]);
-        expect(rows[4].issues).toEqual([{ column: 'runningHoursEnabled', code: 'NOT_YES_NO', message: 'Write yes or no' }]);
+        const rows = parse(`${header}A;1;1;Evet\nA;2;1;HAYIR\nA;3;1;y\nA;4;1;\nA;5;1;DOĞRU\nA;6;1;YANLIŞ\nA;7;1;maybe`).rows;
+        expect(rows.map((row) => row.values.runningHoursEnabled)).toEqual([true, false, true, false, true, false, false]);
+        expect(rows[6].issues).toEqual([{ column: 'runningHoursEnabled', code: 'NOT_YES_NO', message: 'Write yes or no' }]);
     });
 
     it('reports every unreadable cell of a row with its column', () => {

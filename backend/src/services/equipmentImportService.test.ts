@@ -135,6 +135,12 @@ describe('row validation (same rules as the single-part form)', () => {
         expect(ticked).toBe(true);
     });
 
+    it('reads 0 in the hours columns of an untracked row as empty', async () => {
+        const [row] = await candidatesFor('A;B;;;30;;no;0;0;0;0');
+        expect(row.issues).toEqual([]);
+        expect(row.part).toMatchObject({ runningHoursEnabled: false, currentRunningHours: 0, maintenanceIntervalHours: null, lastMaintenanceHours: null, warningHoursBefore: 50 });
+    });
+
     it('requires the current counter on a tracked row, and accepts 0', async () => {
         const [missing, zero] = await candidatesFor('A;B;;;30;;yes;;100;;', 'A;C;;;30;;yes;0;100;;');
         expect(codes(missing)).toEqual(['currentRunningHours:COUNTER_REQUIRED']);
