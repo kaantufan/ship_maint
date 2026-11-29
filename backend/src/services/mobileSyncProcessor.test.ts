@@ -69,8 +69,10 @@ function domainDb(workOrderOverrides: Record<string, unknown> = {}) {
         maintenanceRecord: { create: vi.fn().mockResolvedValue({ id: 'maintenance-record' }) },
         workOrderChecklist: {
             findFirst: vi.fn().mockResolvedValue({ id: ENTITY_ID, isCompleted: false, workOrder: { status: 'IN_PROGRESS' } }),
+            findMany: vi.fn().mockResolvedValue([{ id: ENTITY_ID, description: 'Check seal' }]),
             updateMany: vi.fn().mockResolvedValue({ count: 1 }),
         },
+        mobileSyncOperation: { findMany: vi.fn().mockResolvedValue([]), findFirst: vi.fn().mockResolvedValue(null) },
         part: {
             findFirst: vi.fn().mockResolvedValue({ id: ENTITY_ID, version: 4, currentRunningHours: 10, runningHoursEnabled: true }),
             updateMany: vi.fn().mockResolvedValue({ count: 1 }),
@@ -399,6 +401,43 @@ describe('mobile durable-sync processor', () => {
             }, { entityType: 'WorkOrderChecklist' }) as never, actor))
                 .rejects.toMatchObject({ state: 'CONFLICT', code: 'WORK_ORDER_STATE_CONFLICT' });
             expect(terminal.workOrderChecklist.updateMany).not.toHaveBeenCalled();
+        }
+    });
+
+    it('completes a job whose open checklist items were answered No on the phone and records the finding', async () => {
+        const completion = operation('WORK_ORDER_COMPLETION_SUBMIT', { expectedVersion: 4 }) as never;
+        const answeredNo = domainDb({ status: 'IN_PROGRESS', partId: 'part-id' });
+        answeredNo.mobileSyncOperation.findMany.mockResolvedValue([
+            { entityId: ENTITY_ID, payload: { workOrderId: ENTITY_ID, expectedCompleted: false, newCompleted: false } },
+            { entityId: ENTITY_ID, payload: { workOrderId: ENTITY_ID, expectedCompleted: false, newCompleted: true } },
+        ]);
+        await expect(applyMobileOperation(answeredNo as never, completion, actor))
+            .resolves.toMatchObject({ payload: { status: 'COMPLETED' } });
+        expect(answeredNo.mobileSyncOperation.findMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({
+                companyId: COMPANY_ID, facilityId: FACILITY_ID, userId: USER_ID,
+                operationType: 'CHECKLIST_ITEM_CAS', status: 'APPLIED', entityId: { in: [ENTITY_ID] },
+            }),
+        }));
+        expect(answeredNo.workOrderChecklist.updateMany).not.toHaveBeenCalled();
+        expect(answeredNo.workOrderComment.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+            workOrderId: ENTITY_ID, content: 'Checklist answered No:\n- Check seal',
+        }) });
+        expect(answeredNo.maintenanceRecord.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+            notes: 'Routine check\n\nChecklist answered No:\n- Check seal',
+        }) });
+
+        // The latest answer wins, and an answer for another work order never counts.
+        for (const answers of [
+            [{ entityId: ENTITY_ID, payload: { workOrderId: ENTITY_ID, expectedCompleted: true, newCompleted: true } }],
+            [{ entityId: ENTITY_ID, payload: { workOrderId: 'other-work-order', expectedCompleted: false, newCompleted: false } }],
+        ]) {
+            const unanswered = domainDb({ status: 'IN_PROGRESS' });
+            unanswered.mobileSyncOperation.findMany.mockResolvedValue(answers);
+            await expect(applyMobileOperation(unanswered as never, completion, actor))
+                .rejects.toMatchObject({ state: 'CONFLICT', code: 'WORK_ORDER_COMPLETION_REQUIRED' });
+            expect(unanswered.workOrder.updateMany).not.toHaveBeenCalled();
+            expect(unanswered.workOrderComment.create).not.toHaveBeenCalled();
         }
     });
 

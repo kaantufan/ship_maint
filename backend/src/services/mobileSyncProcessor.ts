@@ -286,6 +286,51 @@ async function applyWorkOrderTransition(tx: TenantPrismaClient, operation: Mobil
     return { serverVersion: String(version + 1), payload: { status: target, version: version + 1, actorId: actor.id } };
 }
 
+/**
+ * Open checklist items that this actor answered "No" from the app. Every app version sends one
+ * CHECKLIST_ITEM_CAS per item and only once all items are answered, so an APPLIED CAS whose
+ * newCompleted is false is a recorded "No" finding, not unfinished work. Returns null when any
+ * open item lacks such an answer (it is then still unfinished, as on the web).
+ */
+async function checklistItemsAnsweredNo(
+    tx: TenantPrismaClient,
+    operation: MobileSyncOperation,
+    workOrderId: string,
+    actor: MobileActor,
+): Promise<Array<{ id: string; description: string }> | null> {
+    const open = await tx.workOrderChecklist.findMany({
+        where: { workOrderId, isCompleted: false },
+        select: { id: true, description: true },
+        orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
+    });
+    const answers = await tx.mobileSyncOperation.findMany({
+        where: {
+            companyId: actor.companyId,
+            facilityId: operation.facilityId,
+            userId: actor.id,
+            operationType: 'CHECKLIST_ITEM_CAS',
+            status: 'APPLIED',
+            entityId: { in: open.map((item) => item.id) },
+        },
+        select: { entityId: true, payload: true },
+        orderBy: [{ processedAt: 'desc' }, { id: 'desc' }],
+    });
+    const latest = new Map<string, Record<string, unknown>>();
+    for (const answer of answers) {
+        if (!latest.has(answer.entityId)) latest.set(answer.entityId, featureRecord(answer.payload));
+    }
+    const answeredNo = open.every((item) => {
+        const answer = latest.get(item.id);
+        return answer?.newCompleted === false && answer.workOrderId === workOrderId;
+    });
+    return answeredNo ? open : null;
+}
+
+function checklistNoFindings(items: ReadonlyArray<{ description: string }>): string {
+    // shortcut: fixed English wording like the other server-written mobile comments; translate when server texts are localized.
+    return `Checklist answered No:\n${items.map((item) => `- ${item.description}`).join('\n')}`.slice(0, 10_000);
+}
+
 async function applyCompletion(tx: TenantPrismaClient, operation: MobileSyncOperation, actor: MobileActor) {
     const payload = exactPayload(operation.payload, ['expectedVersion', 'workDescription', 'actualHours', 'notes']);
     const version = expectedVersion(operation, payload);
@@ -293,14 +338,19 @@ async function applyCompletion(tx: TenantPrismaClient, operation: MobileSyncOper
     if (workOrder.status !== 'IN_PROGRESS' || workOrder.version !== version) {
         fail('CONFLICT', 'WORK_ORDER_STATE_CONFLICT', 'Work order must still be IN_PROGRESS at the expected version');
     }
-    // Same completion preconditions as workOrderService.completeWorkOrder.
+    // Same completion preconditions as workOrderService.completeWorkOrder, except that a
+    // checklist item answered "No" on the phone is a finding: it stays unchecked and is written out below.
     const openChecklistItem = await tx.workOrderChecklist.findFirst({
         where: { workOrderId: workOrder.id, isCompleted: false },
         select: { id: true },
     });
-    if (openChecklistItem) {
+    const answeredNo = openChecklistItem
+        ? await checklistItemsAnsweredNo(tx, operation, workOrder.id, actor)
+        : [];
+    if (answeredNo === null) {
         fail('CONFLICT', 'WORK_ORDER_COMPLETION_REQUIRED', 'Complete every checklist item before completing the work order');
     }
+    const findings = answeredNo.length > 0 ? checklistNoFindings(answeredNo) : null;
     const activeTimer = await tx.timeEntry.findFirst({
         where: { workOrderId: workOrder.id, companyId: actor.companyId, endTime: null },
         select: { id: true },
@@ -313,12 +363,13 @@ async function applyCompletion(tx: TenantPrismaClient, operation: MobileSyncOper
         const workDescription = payload.workDescription === undefined
             ? workOrder.title
             : boundedString(payload.workDescription, 'workDescription', 10_000)!;
+        const notes = payload.notes === undefined ? workOrder.description : boundedString(payload.notes, 'notes', 10_000, false);
         const record = await tx.maintenanceRecord.create({
             data: {
                 partId: workOrder.partId,
                 performedDate: new Date(),
                 workDescription,
-                notes: payload.notes === undefined ? workOrder.description : boundedString(payload.notes, 'notes', 10_000, false),
+                notes: findings ? [notes, findings].filter(Boolean).join('\n\n') : notes,
                 performedById: actor.id,
                 performedByNameSnapshot: actor.name,
                 status: 'PENDING',
@@ -344,6 +395,17 @@ async function applyCompletion(tx: TenantPrismaClient, operation: MobileSyncOper
         },
     });
     if (updated.count !== 1) fail('CONFLICT', 'WORK_ORDER_STATE_CONFLICT', 'Work order state or version changed');
+    if (findings) {
+        await tx.workOrderComment.create({
+            data: {
+                workOrderId: workOrder.id,
+                userId: actor.id,
+                userNameSnapshot: actor.name,
+                content: findings,
+                companyId: actor.companyId,
+            },
+        });
+    }
     return { serverVersion: String(version + 1), payload: { status: 'COMPLETED', version: version + 1 } };
 }
 
