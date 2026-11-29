@@ -297,10 +297,14 @@ router.post('/login',
                 // Every failed response (wrong password, locked, malformed) leaves at the
                 // same fixed floor from request start, so timing reveals neither the lock
                 // state nor the number of workspaces behind the e-mail (REV-S-02).
-                const rejectSharedLogin = async () => {
+                const rejectSharedLogin = async (
+                    code: 'INVALID_CREDENTIALS' | 'COMPANY_INACTIVE' = 'INVALID_CREDENTIALS',
+                ) => {
                     const remainingMs = SHARED_LOGIN_FAILURE_FLOOR_MS - (Date.now() - requestStartedAt);
                     if (remainingMs > 0) await new Promise((resolve) => setTimeout(resolve, remainingMs));
-                    res.status(401).json(buildErrorResponse('INVALID_CREDENTIALS', 'Invalid credentials'));
+                    res.status(401).json(code === 'COMPANY_INACTIVE'
+                        ? buildErrorResponse('COMPANY_INACTIVE', 'Company account is inactive')
+                        : buildErrorResponse('INVALID_CREDENTIALS', 'Invalid credentials'));
                 };
                 if (!isEmail || !identifier || (typeof organization === 'string' && organization.trim().length > 0)) {
                     await bcrypt.compare(password, DUMMY_BCRYPT_HASH);
@@ -321,9 +325,11 @@ router.post('/login',
                 }
                 const workspaceNonce = crypto.randomBytes(32).toString('base64url');
                 const workspaceLogin = await workspaceLoginService.prepare(identifier, password, workspaceNonce);
-                if (!workspaceLogin || workspaceLogin.kind === 'invalid') {
+                if (!workspaceLogin || workspaceLogin.kind === 'invalid' || workspaceLogin.kind === 'company_inactive') {
+                    // Same attempt record and floor either way; only a password holder can get the
+                    // company code, and a locked key was already answered above.
                     await authService.recordLoginAttempt(sharedKey, ipAddress, false, null, userAgent);
-                    await rejectSharedLogin();
+                    await rejectSharedLogin(workspaceLogin?.kind === 'company_inactive' ? 'COMPANY_INACTIVE' : 'INVALID_CREDENTIALS');
                     return;
                 }
                 if (workspaceLogin.kind === 'selection_required') {

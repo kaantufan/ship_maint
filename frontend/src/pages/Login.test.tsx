@@ -56,6 +56,7 @@ vi.mock('react-i18next', () => ({
     } as Record<string, string>)[key] ?? fallback ?? key }),
 }));
 
+import i18next from 'i18next';
 import Login from './Login';
 import en from '../i18n/locales/en.json';
 import tr from '../i18n/locales/tr.json';
@@ -367,5 +368,30 @@ describe('Login workspace routing', () => {
         expect(copyright).toBeDefined();
         expect(copyright).toHaveClass('text-n-muted');
         expect(copyright).not.toHaveClass('text-n-muted/60');
+    });
+
+    // Runs last: it initialises i18next for the module.
+    it.each([
+        ['en', () => en.errors.COMPANY_INACTIVE],
+        ['tr', () => tr.errors.COMPANY_INACTIVE],
+    ])('shows the inactive-company text with the support address after a correct password (%s)', async (language, expected) => {
+        if (!i18next.isInitialized) {
+            await i18next.init({ lng: 'en', fallbackLng: 'en', resources: { en: { translation: en }, tr: { translation: tr } } });
+        }
+        await i18next.changeLanguage(language);
+        useHostname('app.neryth.com');
+        // The 401 handler hands /auth/login errors back untouched, so the page sees the coded body.
+        mockAuthAPI.login.mockRejectedValue({
+            response: { status: 401, data: { success: false, error: { code: 'COMPANY_INACTIVE', message: 'Company account is inactive' } } },
+        });
+        renderPage();
+
+        fillValidCredentials();
+        fireEvent.click(screen.getByRole('button', { name: 'Sign In' }));
+
+        const alert = await screen.findByRole('alert');
+        expect(alert).toHaveTextContent(expected());
+        expect(alert).toHaveTextContent('support.neryth@gmail.com');
+        await i18next.changeLanguage('en');
     });
 });
