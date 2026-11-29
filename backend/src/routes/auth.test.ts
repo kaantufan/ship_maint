@@ -965,10 +965,10 @@ describe('Auth Routes', () => {
             expect(mockEmailService.sendNewDeviceAlert).not.toHaveBeenCalled();
         });
 
-        it('drops the user sockets and cached authorization when the login retired dead device sessions', async () => {
+        it('drops the user sockets and cached authorization when the login invalidated the access of a retired session', async () => {
             mockPrisma.user.findUnique.mockResolvedValue(buildMockDbUser());
             mockBcrypt.compare.mockResolvedValue(true);
-            mockAuthService.generateLoginSession.mockResolvedValue(buildMockLoginSession({ revokedStaleDeviceSessions: 2 }));
+            mockAuthService.generateLoginSession.mockResolvedValue(buildMockLoginSession({ staleDeviceAccessRevoked: true }));
             const req = createMockReq({
                 method: 'POST',
                 body: { identifier: 'test@example.com', password: 'password123' },

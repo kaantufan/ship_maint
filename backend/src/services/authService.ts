@@ -45,8 +45,8 @@ export interface TokenPair {
 export interface LoginSessionResult extends TokenPair {
     isNewDevice: boolean;
     deviceInfo: DeviceInfo;
-    /** Dead device sessions retired at this login; the caller must drop the user's sockets when > 0. */
-    revokedStaleDeviceSessions: number;
+    /** A retired dead session could still hold a live access token; the caller must drop the user's sockets. */
+    staleDeviceAccessRevoked: boolean;
     user: {
         id: string;
         email: string;
@@ -500,6 +500,7 @@ export class AuthService {
                 id: string;
                 userAgent: string;
                 refreshTokenId: string | null;
+                lastActiveAt: Date;
                 refreshToken: { expiresAt: Date; revokedAt: Date | null } | null;
             }> = await tx.deviceSession.findMany({
                 where: { userId, companyId, isActive: true },
@@ -518,9 +519,7 @@ export class AuthService {
             const maxDevices = authorizationState.role === UserRole.ADMIN ? 5 : 3;
 
             // A session whose refresh token is revoked, expired or already purged can never refresh
-            // again (refreshTokens refuses it). Retire it exactly like an explicit device removal:
-            // token revoked, session off, every access token of the user invalidated (the login
-            // route then drops the user's sockets), so nothing it issued stays usable.
+            // again (refreshTokens refuses it): its token is revoked and the session switched off.
             const now = new Date();
             const staleSessions = sessions.filter((session) => session !== existingSession && (
                 !session.refreshToken
@@ -542,6 +541,14 @@ export class AuthService {
                     data: { isActive: false, deleteConfirmToken: null, deleteConfirmExpires: null },
                 });
                 if (retired.count !== staleSessions.length) throw new Error('Device session changed during login');
+            }
+            // An access token (and its socket, which expires with it) lives jwtAccessExpiresIn from the login
+            // or refresh that last set lastActiveAt. Only a session retired inside that window can still hold
+            // one; then, like an explicit device removal, every access token of the user is invalidated (the
+            // login route drops the sockets). Otherwise no bump: it would also void the user's mobile session.
+            const accessCutoff = now.getTime() - this.parseDuration(config.jwtAccessExpiresIn) - 60_000;
+            const staleAccessPossible = staleSessions.some((session) => session.lastActiveAt.getTime() > accessCutoff);
+            if (staleAccessPossible) {
                 const updatedAt = nextAuthorizationUpdatedAt(authorizationState.updatedAt);
                 const authorizationInvalidated = await tx.user.updateMany({
                     where: { id: userId, updatedAt: authorizationState.updatedAt },
@@ -629,7 +636,7 @@ export class AuthService {
                 refreshToken: issued.refreshToken,
                 isNewDevice: !existingSession,
                 deviceInfo,
-                revokedStaleDeviceSessions: staleSessions.length,
+                staleDeviceAccessRevoked: staleAccessPossible,
                 user: {
                     id: authorizationState.id,
                     email: authorizationState.email,

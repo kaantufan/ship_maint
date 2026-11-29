@@ -213,7 +213,7 @@ function clearWorkspaceLoginNonceCookie(res: Response) {
 function sendAuthenticatedLoginResponse(res: Response, tokens: Awaited<ReturnType<typeof authService.generateLoginSession>>) {
     if (!tokens) return;
     const { isNewDevice, user: currentUser } = tokens;
-    if (tokens.revokedStaleDeviceSessions > 0) {
+    if (tokens.staleDeviceAccessRevoked) {
         // Same follow-up as an explicit device removal (routes/devices.ts): the login bumped the user's authorization.
         invalidateUserCache(currentUser.id);
         disconnectPersonnelSockets(currentUser.companyId, [currentUser.id], 'device-session-removed');
