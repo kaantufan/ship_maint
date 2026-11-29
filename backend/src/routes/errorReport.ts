@@ -8,7 +8,8 @@
  *    work is done),
  *  - a per-IP limit plus a global (all-IP) limit,
  *  - bounded, shallow `metadata` (oversized or deep metadata is dropped),
- *  - token-like query parameters are redacted from stored URLs,
+ *  - message, stack, URL, user agent and metadata strings pass the same
+ *    redaction as server error rows (tokens, JWTs, secrets, e-mail addresses),
  *  - rows expire via the error-tracking retention job.
  */
 import { NextFunction, Request, Response, Router } from 'express';
@@ -17,7 +18,7 @@ import { createRateLimitStore } from '../middleware/redisRateLimitStore';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../config/database';
 import logger from '../config/logger';
-import { redactSensitiveQueryParams } from '../utils/errorTextRedaction';
+import { sanitizeErrorText } from '../utils/errorTextRedaction';
 
 export const ERROR_REPORT_MAX_BODY_BYTES = 16 * 1024;
 export const ERROR_REPORT_MAX_METADATA_BYTES = 4 * 1024;
@@ -70,7 +71,8 @@ function depthWithin(value: unknown, maxDepth: number, depth = 1): boolean {
 }
 
 function redactStrings(value: unknown): unknown {
-    if (typeof value === 'string') return redactSensitiveQueryParams(value);
+    // Each string is bounded by the whole metadata budget; anything larger is dropped below anyway.
+    if (typeof value === 'string') return sanitizeErrorText(value, ERROR_REPORT_MAX_METADATA_BYTES) ?? '';
     if (Array.isArray(value)) return value.map(redactStrings);
     if (value && typeof value === 'object') {
         return Object.fromEntries(
@@ -111,11 +113,11 @@ export async function handleErrorReport(req: Request, res: Response): Promise<vo
             data: {
                 type: typeof type === 'string' && CLIENT_TYPE.test(type) ? type : 'FRONTEND_ERROR',
                 severity: typeof severity === 'string' && SEVERITIES.includes(severity) ? severity : 'error',
-                message: message.slice(0, 2000),
-                stackTrace: stackTrace ? String(stackTrace).slice(0, 5000) : null,
-                endpoint: endpoint ? redactSensitiveQueryParams(String(endpoint)).slice(0, 255) : null,
+                message: sanitizeErrorText(message, 2000) ?? '',
+                stackTrace: stackTrace ? sanitizeErrorText(String(stackTrace), 5000) : null,
+                endpoint: endpoint ? sanitizeErrorText(String(endpoint), 255) : null,
                 ipAddress: req.ip || null,
-                userAgent: req.headers['user-agent']?.slice(0, 500) || null,
+                userAgent: sanitizeErrorText(req.headers['user-agent'], 500),
                 metadata: boundedMetadata ?? Prisma.DbNull,
             }});
         res.json({ success: true });
