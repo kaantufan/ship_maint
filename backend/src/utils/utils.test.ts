@@ -1406,7 +1406,8 @@ describe('generatePlannedWorkOrders', () => {
             });
             expect(mockPrisma.workOrder.updateMany).toHaveBeenCalledWith({
                 where: { id: 'early-wo', companyId: 'comp-wo', version: 3, status: 'OPEN', OR: [{ dueDate: null }, { dueDate: { gt: now } }] },
-                data: { dueDate: now, priority: 'CRITICAL', version: { increment: 1 } },
+                // The version stays, so an offline phone's start at version 3 is still accepted.
+                data: { dueDate: now, priority: 'CRITICAL' },
             });
             expect(mockPrisma.workOrderAudit.create).toHaveBeenCalledWith({
                 data: expect.objectContaining({

@@ -217,7 +217,9 @@ async function generateForPart(part: SchedulerPart, now: Date, companyAdminIds: 
                             id: openOrder.id, companyId, version: openOrder.version, status: openOrder.status,
                             OR: [{ dueDate: null }, { dueDate: { gt: escalatedAt } }],
                         },
-                        data: { dueDate: escalatedAt, priority: 'CRITICAL', version: { increment: 1 } },
+                        // Version unchanged: a phone that downloaded the order offline must still be able
+                        // to start it at that version. The audit row and the push carry the change.
+                        data: { dueDate: escalatedAt, priority: 'CRITICAL' },
                     });
                     if (escalated.count === 1) {
                         await tx.workOrderAudit.create({
