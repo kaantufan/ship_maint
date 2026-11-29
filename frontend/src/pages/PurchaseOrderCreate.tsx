@@ -78,9 +78,10 @@ export default function PurchaseOrderCreate() {
   });
 
   const { data: partsData } = useQuery({
-    queryKey: ['parts', 'search', searchPartQuery],
+    // Parts are per facility: the key must change with it, or a facility switch shows cached parts of the previous one.
+    queryKey: ['parts', 'search', facilityId, searchPartQuery],
     queryFn: () => partsAPI.getAll({ search: searchPartQuery, facilityId }),
-    enabled: searchPartQuery.length > 2 && selectedItemIndex !== null
+    enabled: Boolean(facilityId) && searchPartQuery.length > 2 && selectedItemIndex !== null
   });
 
   const createMutation = useMutation({

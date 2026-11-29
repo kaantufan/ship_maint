@@ -134,6 +134,28 @@ describe('PurchaseOrderCreate workflow', () => {
     await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith('/purchase-orders/po-1'));
   });
 
+  it('searches parts of the selected facility again after a facility switch', async () => {
+    const user = userEvent.setup();
+    mocks.facilitiesAPI.getAll.mockResolvedValue({
+      data: [{ id: 'facility-1', name: 'Main Facility' }, { id: 'facility-2', name: 'Second Vessel' }],
+    });
+    mocks.partsAPI.getAll.mockImplementation(async ({ facilityId }: { facilityId: string }) => ({
+      data: [{ id: `part-${facilityId}`, name: `Pump of ${facilityId}`, partNumber: 'P-1' }],
+    }));
+    renderPage();
+    const search = await screen.findByLabelText('purchaseOrders.searchPart');
+    await user.type(search, 'pump');
+    expect(await screen.findByText('Pump of facility-1')).toBeInTheDocument();
+
+    await screen.findByRole('option', { name: 'Second Vessel' });
+    await user.selectOptions(screen.getByLabelText(/purchaseOrders\.facility/), 'facility-2');
+    await user.click(search);
+
+    expect(await screen.findByText('Pump of facility-2')).toBeInTheDocument();
+    expect(screen.queryByText('Pump of facility-1')).not.toBeInTheDocument();
+    expect(mocks.partsAPI.getAll).toHaveBeenLastCalledWith({ search: 'pump', facilityId: 'facility-2' });
+  });
+
   it('surfaces the API error contract in the summary', async () => {
     const user = userEvent.setup();
     mocks.purchaseOrdersAPI.create.mockRejectedValue({
