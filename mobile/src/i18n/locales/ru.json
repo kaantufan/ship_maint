@@ -636,7 +636,8 @@
       "checkOpen": "Не выполнено",
       "commentsValue": "Комментарии: {{count}}",
       "facilityEmptyTitle": "Нарядов нет",
-      "reviewReceived": "Ваше решение получено сервером."
+      "reviewReceived": "Ваше решение получено сервером.",
+      "executionForbidden": "Изменить эту работу может только исполнитель, менеджер нарядов или администратор."
     },
     "approvals": {
       "pending": "Ожидает проверки",

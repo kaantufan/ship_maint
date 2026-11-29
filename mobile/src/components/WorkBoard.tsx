@@ -88,6 +88,10 @@ export function WorkOrderDetail({ workOrderId, mode = 'work' }: { workOrderId: s
     && writeEnabled
     && !visibleReviewReceipt;
   const busy = command.isPending || reviewBusy;
+  // The server refuses execution to anyone but the assignee, a work-order manager or an admin; say so plainly.
+  const commandErrorKey = command.error instanceof MobileApiError && command.error.code === 'MOBILE_WORK_EXECUTION_FORBIDDEN'
+    ? 'field.work.executionForbidden'
+    : 'field.work.commandFailed';
 
   const invalidateCurrentScope = () => {
     const scope = fieldProjectionScope(runtime.field.context());
@@ -229,7 +233,7 @@ export function WorkOrderDetail({ workOrderId, mode = 'work' }: { workOrderId: s
             </Text>
           </View>
         ) : null}
-        {command.isError || reviewError ? <Text accessibilityRole="alert" style={[styles.meta, { color: palette.critical }]}>{t('field.work.commandFailed')}</Text> : null}
+        {command.isError || reviewError ? <Text accessibilityRole="alert" style={[styles.meta, { color: palette.critical }]} testID="work-command-error">{t(commandErrorKey)}</Text> : null}
         {mutateAllowed && work.waitReasonCode ? (
           <Button operational variant="tertiary" label={t('field.work.resume')} busy={busy} onPress={() => command.mutate({ command: 'RESUME', expectedVersion: work.version })} testID="work-resume" />
         ) : null}
@@ -289,7 +293,7 @@ export function WorkOrderDetail({ workOrderId, mode = 'work' }: { workOrderId: s
           </Text>
         </View>
       ) : null}
-      {command.isError || reviewError ? <Text accessibilityRole="alert" style={[styles.meta, { color: palette.critical }]}>{t('field.work.commandFailed')}</Text> : null}
+      {command.isError || reviewError ? <Text accessibilityRole="alert" style={[styles.meta, { color: palette.critical }]} testID="work-command-error">{t(commandErrorKey)}</Text> : null}
     </FieldRecordCard>
   );
 }

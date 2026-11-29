@@ -636,7 +636,8 @@
       "checkOpen": "Pendente",
       "commentsValue": "Comentários: {{count}}",
       "facilityEmptyTitle": "Nenhuma ordem de serviço",
-      "reviewReceived": "Sua decisão foi recebida pelo servidor."
+      "reviewReceived": "Sua decisão foi recebida pelo servidor.",
+      "executionForbidden": "Só a pessoa atribuída, um gestor de ordens de serviço ou um administrador pode alterar este trabalho."
     },
     "approvals": {
       "pending": "Aguardando revisão",

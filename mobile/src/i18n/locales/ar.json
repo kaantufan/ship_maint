@@ -636,7 +636,8 @@
       "checkOpen": "لم يتم",
       "commentsValue": "التعليقات: {{count}}",
       "facilityEmptyTitle": "لا توجد أوامر عمل",
-      "reviewReceived": "استلم الخادم قرارك."
+      "reviewReceived": "استلم الخادم قرارك.",
+      "executionForbidden": "لا يمكن تغيير هذا العمل إلا للشخص المسند إليه أو لمدير أوامر العمل أو للمسؤول."
     },
     "approvals": {
       "pending": "بانتظار المراجعة",

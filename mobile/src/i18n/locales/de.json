@@ -636,7 +636,8 @@
       "checkOpen": "Offen",
       "commentsValue": "Kommentare: {{count}}",
       "facilityEmptyTitle": "Keine Arbeitsaufträge",
-      "reviewReceived": "Deine Entscheidung wurde vom Server empfangen."
+      "reviewReceived": "Deine Entscheidung wurde vom Server empfangen.",
+      "executionForbidden": "Nur die zugewiesene Person, eine Auftragsverwaltung oder ein Administrator kann diesen Auftrag ändern."
     },
     "approvals": {
       "pending": "Wartet auf Prüfung",

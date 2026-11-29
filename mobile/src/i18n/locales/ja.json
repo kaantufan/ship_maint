@@ -636,7 +636,8 @@
       "checkOpen": "未完了",
       "commentsValue": "コメント：{{count}}",
       "facilityEmptyTitle": "作業指示はありません",
-      "reviewReceived": "決定がサーバーで受信されました。"
+      "reviewReceived": "決定がサーバーで受信されました。",
+      "executionForbidden": "この作業を変更できるのは、担当者、作業指示の管理者、または管理者だけです。"
     },
     "approvals": {
       "pending": "確認待ち",

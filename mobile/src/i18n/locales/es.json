@@ -636,7 +636,8 @@
       "checkOpen": "Pendiente",
       "commentsValue": "Comentarios: {{count}}",
       "facilityEmptyTitle": "No hay órdenes de trabajo",
-      "reviewReceived": "El servidor recibió tu decisión."
+      "reviewReceived": "El servidor recibió tu decisión.",
+      "executionForbidden": "Solo la persona asignada, un gestor de órdenes de trabajo o un administrador puede cambiar este trabajo."
     },
     "approvals": {
       "pending": "Pendiente de revisión",

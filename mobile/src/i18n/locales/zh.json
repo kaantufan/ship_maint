@@ -636,7 +636,8 @@
       "checkOpen": "未完成",
       "commentsValue": "评论：{{count}}",
       "facilityEmptyTitle": "暂无工单",
-      "reviewReceived": "你的决定已由服务器接收。"
+      "reviewReceived": "你的决定已由服务器接收。",
+      "executionForbidden": "只有被分配人员、工单管理者或管理员可以更改此工作。"
     },
     "approvals": {
       "pending": "待审核",

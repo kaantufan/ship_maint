@@ -636,7 +636,8 @@
       "checkOpen": "Yapılmadı",
       "commentsValue": "Yorumlar: {{count}}",
       "facilityEmptyTitle": "İş emri yok",
-      "reviewReceived": "Kararın sunucu tarafından alındı."
+      "reviewReceived": "Kararın sunucu tarafından alındı.",
+      "executionForbidden": "Bu işi yalnız atanan kişi, iş emri yöneticisi ya da yönetici değiştirebilir."
     },
     "approvals": {
       "pending": "İnceleme bekliyor",

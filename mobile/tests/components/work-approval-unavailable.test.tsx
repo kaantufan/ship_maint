@@ -419,3 +419,13 @@ describe('defer in work mode', () => {
     },
   );
 });
+
+test('a refused pause says who may change the job instead of a generic failure', async () => {
+  mockWorkStatus = 'IN_PROGRESS';
+  mockApi.commandWorkOrder.mockRejectedValueOnce(new MobileApiError(403, 'MOBILE_WORK_EXECUTION_FORBIDDEN', 'raw', null));
+  const { view } = renderWorkBoard();
+  await waitFor(() => expect(view.getByTestId('work-defer')).toBeOnTheScreen());
+  fireEvent.press(view.getByTestId('work-defer'));
+  await waitFor(() => expect(view.getByTestId('work-command-error')).toHaveTextContent(i18n.t('field.work.executionForbidden')));
+  expect(view.queryByText('raw')).toBeNull();
+});

@@ -636,7 +636,8 @@
       "checkOpen": "Non fait",
       "commentsValue": "Commentaires : {{count}}",
       "facilityEmptyTitle": "Aucun ordre de travail",
-      "reviewReceived": "Votre décision a été reçue par le serveur."
+      "reviewReceived": "Votre décision a été reçue par le serveur.",
+      "executionForbidden": "Seuls la personne assignée, un gestionnaire des ordres de travail ou un administrateur peuvent modifier cette intervention."
     },
     "approvals": {
       "pending": "En attente de vérification",
