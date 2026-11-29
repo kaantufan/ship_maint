@@ -20,6 +20,7 @@ import {
   processInvitationOutboxRow,
   TENANT_ACCESS_INVITATION_EVENT,
 } from './tenantAccessInvitationDelivery';
+import { SUPPORT_NOTICE_ADMIN_PATH, SUPPORT_THREAD_NOTICE_EVENT } from './supportOperatorNotice';
 import {
   armEmailSubmission,
   quarantineEmailSubmission,
@@ -443,6 +444,14 @@ const OPERATOR_NOTICES = {
     keys: ['companyName', 'workspaceCode', 'ownerName', 'ownerEmail', 'verifiedAt'],
     isoKeys: ['verifiedAt'],
     invalidCode: 'INVALID_EVALUATION_REVIEW_REQUEST',
+    adminPath: '/admin/registrations',
+  },
+  [SUPPORT_THREAD_NOTICE_EVENT]: {
+    template: 'SUPPORT_THREAD_NOTICE',
+    keys: ['companyName', 'createdAt'],
+    isoKeys: ['createdAt'],
+    invalidCode: 'INVALID_SUPPORT_THREAD_NOTICE',
+    adminPath: SUPPORT_NOTICE_ADMIN_PATH,
   },
   [MOBILE_DELETION_NOTICE_EVENT]: {
     template: 'MOBILE_DELETION_REQUEST_NOTICE',
@@ -469,11 +478,11 @@ function operatorNoticePayload(
   return record as Record<string, string>;
 }
 
-function expectedEvaluationReviewUrl(): string | null {
+function expectedAdminConsoleUrl(path: string): string | null {
   try {
     const origin = new URL(config.adminWebAuthnOrigin);
     if (origin.protocol !== 'https:' && origin.protocol !== 'http:') return null;
-    return new URL('/admin/registrations', origin).toString().replace(/\/$/, '');
+    return new URL(path, origin).toString().replace(/\/$/, '');
   } catch {
     return null;
   }
@@ -485,14 +494,14 @@ async function processOperatorNotice(
   spec: (typeof OPERATOR_NOTICES)[keyof typeof OPERATOR_NOTICES],
 ): Promise<'sent' | 'dead' | 'retry' | 'unknown'> {
   const payload = operatorNoticePayload(row.payload, spec);
-  // Only the evaluation review mail links to the admin console; the deletion notice carries no link.
-  const isReview = row.eventType === EVALUATION_REVIEW_REQUEST_EVENT;
-  const expectedUrl = isReview ? expectedEvaluationReviewUrl() : null;
+  // Review and support notices link to an admin console page; the deletion notice carries no link.
+  const adminPath = 'adminPath' in spec ? spec.adminPath : null;
+  const expectedUrl = adminPath ? expectedAdminConsoleUrl(adminPath) : null;
   if (
     row.channel !== NotificationOutboxChannel.EMAIL
     || row.recipientId !== null
     || row.recipientEmailSnapshot !== EVALUATION_REVIEW_RECIPIENT
-    || (isReview ? !expectedUrl || row.actionUrl !== new URL(expectedUrl).pathname : row.actionUrl !== '/')
+    || (adminPath ? !expectedUrl || row.actionUrl !== new URL(expectedUrl).pathname : row.actionUrl !== '/')
     || !payload
   ) {
     return (await markDead(db, row, spec.invalidCode)) ? 'dead' : 'retry';
@@ -679,7 +688,7 @@ export async function processNotificationOutboxRow(
     const invitationOutcome = await processInvitationOutboxRow(db, row as any);
     return invitationOutcome === 'lost_lease' ? 'retry' : invitationOutcome;
   }
-  if (row.eventType === EVALUATION_REVIEW_REQUEST_EVENT || row.eventType === MOBILE_DELETION_NOTICE_EVENT) {
+  if (row.eventType === EVALUATION_REVIEW_REQUEST_EVENT || row.eventType === MOBILE_DELETION_NOTICE_EVENT || row.eventType === SUPPORT_THREAD_NOTICE_EVENT) {
     return processOperatorNotice(db, row, OPERATOR_NOTICES[row.eventType]);
   }
   const policy = getProcurementNotificationPolicy(row.eventType) ?? getExpiryReminderPolicy(row.eventType);
@@ -998,7 +1007,8 @@ export async function replayNotificationOutbox(
     });
     if (!candidate) return false;
     const isEvaluationReviewRequest = (candidate.eventType === EVALUATION_REVIEW_REQUEST_EVENT
-      || candidate.eventType === MOBILE_DELETION_NOTICE_EVENT)
+      || candidate.eventType === MOBILE_DELETION_NOTICE_EVENT
+      || candidate.eventType === SUPPORT_THREAD_NOTICE_EVENT)
       && candidate.recipientId === null
       && candidate.recipientEmailSnapshot === EVALUATION_REVIEW_RECIPIENT;
     const scope = isEvaluationReviewRequest

@@ -36,7 +36,8 @@ export type EmailTemplateId =
   | 'SYSTEM_ALERT'
   | 'PROCUREMENT_EVENT'
   | 'EVALUATION_REVIEW_REQUEST'
-  | 'MOBILE_DELETION_REQUEST_NOTICE';
+  | 'MOBILE_DELETION_REQUEST_NOTICE'
+  | 'SUPPORT_THREAD_NOTICE';
 
 export interface EmailTemplateResult {
   subject: string;
@@ -875,6 +876,32 @@ function renderMobileDeletionRequestNotice(data: EmailTemplateData): EmailTempla
   };
 }
 
+// Operator-only; the tenant name and the inbox link, never the subject or message the tenant wrote.
+function renderSupportThreadNotice(data: EmailTemplateData): EmailTemplateResult {
+  const companyName = safeText(data.companyName, 'Unknown company');
+  const safeCompanySubject = companyName.replace(/[\r\n]+/g, ' ').slice(0, 160);
+  const createdAt = safeText(data.createdAt, 'Unknown time');
+  const inboxUrl = isSafeEmailUrl(data.adminReviewUrl) ? data.adminReviewUrl : undefined;
+  const subject = `[Neryth] New support request: ${safeCompanySubject}`;
+  const body = `
+    ${heading('New support request')}
+    ${paragraph('A tenant opened a support request. Read and answer it in the operator support inbox.')}
+    ${paragraph(`Workspace: <strong>${escapeHtml(companyName)}</strong>`)}
+    ${paragraph(`Opened at: <strong>${escapeHtml(createdAt)}</strong>`)}
+    ${inboxUrl ? actionButton(inboxUrl, 'Open support inbox') : ''}
+  `;
+  return {
+    subject,
+    html: wrapHtml(subject, body),
+    text: [
+      'A tenant opened a support request. Read and answer it in the operator support inbox.',
+      `Workspace: ${companyName}`,
+      `Opened at: ${createdAt}`,
+      ...(inboxUrl ? [`Inbox: ${inboxUrl}`] : []),
+    ].join('\n'),
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Template registry
 // ---------------------------------------------------------------------------
@@ -913,6 +940,7 @@ const templateRenderers: Record<EmailTemplateId, (data: EmailTemplateData) => Em
   PROCUREMENT_EVENT: renderProcurementEvent,
   EVALUATION_REVIEW_REQUEST: renderEvaluationReviewRequest,
   MOBILE_DELETION_REQUEST_NOTICE: renderMobileDeletionRequestNotice,
+  SUPPORT_THREAD_NOTICE: renderSupportThreadNotice,
 };
 
 /**

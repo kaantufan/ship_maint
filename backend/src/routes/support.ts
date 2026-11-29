@@ -3,6 +3,7 @@ import { body, param, validationResult } from 'express-validator';
 import { NotificationType, SupportThreadStatus, UserRole } from '@prisma/client';
 import { authenticate } from '../middleware';
 import { getTenantPrisma } from '../config/tenantPrisma';
+import { queueSupportThreadOperatorNotice } from '../services/supportOperatorNotice';
 
 const router = Router();
 router.use(authenticate);
@@ -22,6 +23,7 @@ router.post('/threads', body('subject').isString().trim().isLength({ min: 3, max
     const thread = await db.supportThread.create({ data: { companyId: req.user!.companyId, createdByUserId: req.user!.id, subject: String(req.body.subject).trim(), messages: { create: { companyId: req.user!.companyId, senderUserId: req.user!.id, body: String(req.body.body).trim() } } }, include: { messages: true } });
     const admins = await db.user.findMany({ where: { companyId: req.user!.companyId, role: UserRole.ADMIN, isActive: true }, select: { id: true } });
     if (admins.length) await db.notification.createMany({ data: admins.map((admin) => ({ userId: admin.id, companyId: req.user!.companyId, type: NotificationType.SYSTEM_ALERT, title: thread.subject, message: 'A new support message is waiting.', metadata: { source: 'SUPPORT_THREAD', threadId: thread.id } })) });
+    await queueSupportThreadOperatorNotice(thread);
     res.status(201).json({ data: thread });
 }));
 

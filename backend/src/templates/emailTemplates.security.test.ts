@@ -11,7 +11,7 @@ const templateIds: EmailTemplateId[] = [
   'MAINTENANCE_APPROVED', 'MAINTENANCE_REJECTED', 'RUNNING_HOURS_DUE',
   'RUNNING_HOURS_OVERDUE', 'SURVEY_DUE', 'SURVEY_OVERDUE', 'SCHEDULED_REPORT',
   'COUNTER_THRESHOLD', 'SYSTEM_ALERT', 'PROCUREMENT_EVENT', 'EVALUATION_REVIEW_REQUEST',
-  'MOBILE_DELETION_REQUEST_NOTICE',
+  'MOBILE_DELETION_REQUEST_NOTICE', 'SUPPORT_THREAD_NOTICE',
 ];
 
 const validPayload = {
@@ -150,5 +150,23 @@ describe('security email templates', () => {
       expect(rendered.text).toContain(value);
     }
     expect(`${rendered.html}\n${rendered.text}`).not.toContain('must-not-appear');
+  });
+
+  it('renders the operator support notice with the tenant name and inbox link only', () => {
+    const rendered = renderEmailTemplate('SUPPORT_THREAD_NOTICE', {
+      companyName: '<Acme & Sons>\r\nBcc: x@example.test',
+      createdAt: '2026-11-29T09:00:00.000Z',
+      adminReviewUrl: 'https://admin.neryth.com/admin/support',
+      subject: 'must-not-appear',
+      body: 'must-not-appear',
+    });
+
+    expect(rendered.subject).toBe('[Neryth] New support request: <Acme & Sons> Bcc: x@example.test');
+    expect(rendered.subject).not.toMatch(/[\r\n]/);
+    expect(rendered.html).toContain('&lt;Acme &amp; Sons&gt;');
+    expect(rendered.html).toContain('https://admin.neryth.com/admin/support');
+    expect(rendered.text).toContain('2026-11-29T09:00:00.000Z');
+    expect(`${rendered.html}\n${rendered.text}`).not.toContain('must-not-appear');
+    expect(renderEmailTemplate('SUPPORT_THREAD_NOTICE', { companyName: 'Acme', createdAt: 'now', adminReviewUrl: 'javascript:alert(1)' }).html).not.toContain('javascript:');
   });
 });

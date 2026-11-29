@@ -264,6 +264,43 @@ describe('notification outbox processor', () => {
     }
   });
 
+  it('delivers the support-thread notice with the tenant name and inbox link only, and fails closed on any drift', async () => {
+    const notice = {
+      facilityId: null,
+      eventType: 'SUPPORT_THREAD_OPERATOR_NOTICE',
+      recipientId: null,
+      recipientEmailSnapshot: 'support.neryth@gmail.com',
+      channel: NotificationOutboxChannel.EMAIL,
+      actionUrl: '/admin/support',
+      payload: { companyName: 'Acme <b>Marine</b>', createdAt: '2026-11-29T09:00:00.000Z' },
+    };
+    const tenant = db();
+    await expect(processNotificationOutboxRow(tenant, row(notice))).resolves.toBe('sent');
+    expect(tenant.user.findFirst).not.toHaveBeenCalled();
+    expect(sendMailMock).toHaveBeenCalledWith(expect.objectContaining({
+      to: 'support.neryth@gmail.com',
+      subject: '[Neryth] New support request: Acme <b>Marine</b>',
+      html: expect.stringContaining('https://admin.neryth.com/admin/support'),
+    }), { maxAttempts: 1 });
+    expect(sendMailMock.mock.calls[0][0].html).toContain('Acme &lt;b&gt;Marine&lt;/b&gt;');
+    sendMailMock.mockClear();
+
+    for (const overrides of [
+      { recipientEmailSnapshot: 'attacker@example.test' },
+      { actionUrl: '/admin/registrations' },
+      { actionUrl: 'https://attacker.example/admin/support' },
+      { recipientId: 'user-1' },
+      { channel: NotificationOutboxChannel.IN_APP },
+      { payload: { ...notice.payload, subject: 'tenant-written text' } },
+      { payload: { ...notice.payload, createdAt: 'yesterday' } },
+    ]) {
+      const bad = db();
+      await expect(processNotificationOutboxRow(bad, row({ ...notice, ...overrides }))).resolves.toBe('dead');
+      expect(bad.notificationOutbox.updateMany.mock.calls.at(-1)?.[0].data.lastError).toBe('INVALID_SUPPORT_THREAD_NOTICE');
+      expect(sendMailMock).not.toHaveBeenCalled();
+    }
+  });
+
   it('keeps the database review request authoritative when operator SMTP delivery is deferred', async () => {
     sendMailMock.mockRejectedValueOnce(Object.assign(new Error('temporary failure'), {
       name: 'EmailSubmissionError', code: 'EMAIL_SUBMISSION_EXHAUSTED', retryable: true,
