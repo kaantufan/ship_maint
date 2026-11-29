@@ -53,7 +53,7 @@ export default function EquipmentCopyPanel({ facilityId, onCopied }: EquipmentCo
         }
     };
 
-    const confirm = async () => {
+    const runCopy = async () => {
         setError(null);
         setBusy(true);
         try {
@@ -94,7 +94,7 @@ export default function EquipmentCopyPanel({ facilityId, onCopied }: EquipmentCo
                             {parts === 0 ? (
                                 <p className="text-sm text-n-muted">{t('equipmentImport.nothingToImport')}</p>
                             ) : (
-                                <button type="button" onClick={() => void confirm()} disabled={busy} className="btn-primary !min-h-11">
+                                <button type="button" onClick={() => void runCopy()} disabled={busy} className="btn-primary !min-h-11">
                                     {busy && <CircleNotch className="mr-1 h-4 w-4 animate-spin" />}
                                     {busy ? t('equipmentImport.copying') : t('equipmentImport.confirmCopy', { parts })}
                                 </button>

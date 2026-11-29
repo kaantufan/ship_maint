@@ -173,7 +173,7 @@ export default function EquipmentImportPanel({ facilityId, onImported }: Equipme
         }
     };
 
-    const confirm = async () => {
+    const runImport = async () => {
         if (!file || !preview) return;
         setError(null);
         setPhase('importing');
@@ -278,7 +278,7 @@ export default function EquipmentImportPanel({ facilityId, onImported }: Equipme
                     {selected.length === 0 ? (
                         <p className="text-sm text-n-muted">{t('equipmentImport.nothingToImport')}</p>
                     ) : (
-                        <button type="button" onClick={() => void confirm()} disabled={busy} className="btn-primary !min-h-11">
+                        <button type="button" onClick={() => void runImport()} disabled={busy} className="btn-primary !min-h-11">
                             {phase === 'importing' && <CircleNotch className="mr-1 h-4 w-4 animate-spin" />}
                             {phase === 'importing' ? t('equipmentImport.importing') : t('equipmentImport.confirmImport', { parts: selected.length })}
                         </button>
