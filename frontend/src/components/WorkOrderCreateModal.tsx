@@ -50,6 +50,8 @@ interface WorkOrderCreateModalProps {
     selfAssignId?: string;
     currentFacilityId: string | null;
     defaultFacilityId?: string;
+    /** Prefill for a work order opened from an equipment item (maintenance plan). */
+    defaults?: { systemId: string; partId: string; title: string };
     /** Called with the new work order id, e.g. to open it. */
     onCreated?: (id: string) => void;
 }
@@ -78,6 +80,7 @@ function WorkOrderCreateModal({
     selfAssignId,
     currentFacilityId,
     defaultFacilityId,
+    defaults,
     onCreated,
 }: WorkOrderCreateModalProps) {
     const { t: i18t } = useTranslation();
@@ -87,13 +90,13 @@ function WorkOrderCreateModal({
     const fid = (name: string) => `${uid}-${name}`;
 
     const buildInitialForm = (): CreateForm => ({
-        title: '', description: '', type: 'PLANNED', priority: 'MEDIUM',
+        title: defaults?.title ?? '', description: '', type: 'PLANNED', priority: 'MEDIUM',
         scheduledDate: '', dueDate: '', estimatedHours: '',
         // B3: prefer the active facility context, then user defaults
         // Facility defaults come only from the authenticated scope or the
         // caller-provided default. Never read an ownerless legacy key here.
         facilityId: currentFacilityId || defaultFacilityId || '',
-        systemId: '', partId: '', assignedToId: '',
+        systemId: defaults?.systemId ?? '', partId: defaults?.partId ?? '', assignedToId: '',
         notes: '', checklist: [],
     });
 
@@ -171,7 +174,7 @@ function WorkOrderCreateModal({
             setAccessChangedLevel(null);
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [isOpen, currentFacilityId, defaultFacilityId]);
+    }, [isOpen, currentFacilityId, defaultFacilityId, defaults?.partId]);
 
     useEffect(() => {
         if (systemsQuery.isError && (systemsQuery.error as any)?.response?.status === 403) {

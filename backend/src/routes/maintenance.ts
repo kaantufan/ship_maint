@@ -7,6 +7,7 @@ import { requireRole } from '../middleware/requireRole';
 import { Prisma, UserRole, MaintenanceStatus } from '@prisma/client';
 import logger from '../config/logger';
 import { parsePositiveInteger } from '../utils/queryParams';
+import { overdueCutoff } from '../utils/maintenanceDue';
 import {
     createMaintenanceRecord,
     updateMaintenanceRecord,
@@ -153,7 +154,7 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
         if (status === 'OVERDUE') {
             whereClause.part = {
                 ...whereClause.part,
-                nextMaintenanceDate: { lt: new Date() }
+                nextMaintenanceDate: { lte: overdueCutoff(new Date()) }
             };
         }
 

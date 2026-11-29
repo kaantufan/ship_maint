@@ -3,7 +3,7 @@ import { render, screen } from '@testing-library/react';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import StatusBadge from './StatusBadge';
+import StatusBadge, { DaysBadge } from './StatusBadge';
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (_key: string, fallback?: string) => fallback ?? _key }) }));
 
@@ -29,5 +29,18 @@ describe('StatusBadge text contrast (A11Y-05)', () => {
         render(<StatusBadge status={status} />);
         const badge = screen.getByText(/./, { selector: 'span' }).closest('span[style]') as HTMLElement;
         expect(badge.getAttribute('style')).toContain(`color: rgb(var(${textVar}))`);
+    });
+});
+
+describe('DaysBadge wording', () => {
+    it('says "due today" for 0 days, like the maintenance plan, and keeps days left and overdue otherwise', () => {
+        const { rerender } = render(<DaysBadge days={0} />);
+        expect(screen.getByText('maintenancePlan.dueToday')).toBeInTheDocument();
+        rerender(<DaysBadge days={3} />);
+        expect(screen.getByText('3d common.left')).toBeInTheDocument();
+        rerender(<DaysBadge days={-1} />);
+        expect(screen.getByText('1d common.overdue')).toBeInTheDocument();
+        rerender(<DaysBadge days={0} unit="hours" />);
+        expect(screen.getByText('0h common.left')).toBeInTheDocument();
     });
 });

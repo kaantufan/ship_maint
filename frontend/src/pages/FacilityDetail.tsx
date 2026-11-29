@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { facilitiesAPI, systemsAPI, partsAPI, runningHoursAPI, bomAPI, inventoryAPI } from '../services/api';
@@ -26,7 +26,8 @@ import {
     Thermometer,
     UploadSimple,
     Copy,
-    X
+    X,
+    ClockCounterClockwise,
 } from '@phosphor-icons/react';
 import toast from 'react-hot-toast';
 import Modal from '../components/Modal';
@@ -66,7 +67,8 @@ function partFormValues(part: PartFormSource) {
         runningHoursEnabled: part.runningHoursEnabled || false,
         currentRunningHours: part.currentRunningHours || 0,
         maintenanceIntervalHours: part.maintenanceIntervalHours || undefined,
-        warningHoursBefore: part.warningHoursBefore || 50,
+        // 0 means 0 (no warning window); 50 is only the default for a missing value.
+        warningHoursBefore: part.warningHoursBefore ?? 50,
         substitutePartNumber: part.substitutePartNumber || '',
         substitutePartNote: part.substitutePartNote || '',
         lastMaintenanceDate: part.lastMaintenanceDate ? String(part.lastMaintenanceDate).slice(0, 10) : '',
@@ -391,7 +393,7 @@ export default function FacilityDetail() {
             maintenanceIntervalDays: data.maintenanceIntervalDays ? Number(data.maintenanceIntervalDays) : undefined,
             warningDaysBefore: data.warningDaysBefore ? Number(data.warningDaysBefore) : undefined,
             maintenanceIntervalHours: data.maintenanceIntervalHours ? Number(data.maintenanceIntervalHours) : undefined,
-            warningHoursBefore: data.warningHoursBefore ? Number(data.warningHoursBefore) : undefined,
+            warningHoursBefore: Number.isFinite(data.warningHoursBefore) ? Number(data.warningHoursBefore) : undefined,
             // A tracked counter only changes through a recorded reading; a part switching tracking on sets its start.
             currentRunningHours: data.runningHoursEnabled && !editing?.runningHoursEnabled && Number.isFinite(data.currentRunningHours) ? Number(data.currentRunningHours) : undefined,
             substitutePartNumber: data.substitutePartNumber?.trim() || undefined,
@@ -589,6 +591,10 @@ export default function FacilityDetail() {
                             {i18t('runningHours.bulkOpen')}
                         </button>
                     )}
+                    <Link to={`/maintenance?view=history&facilityId=${encodeURIComponent(f.id)}`} className="btn-secondary btn-sm !min-h-11">
+                        <ClockCounterClockwise className="w-4 h-4 mr-1" />
+                        {i18t('equipmentHistory.facilityButton')}
+                    </Link>
                     <QRCodeButton entityType="facility" entityId={f.id} entityName={f.name} />
                     {canManage && (
                         <button onClick={() => setQrSheetOpen(true)} className="btn-secondary btn-sm !min-h-11">
@@ -690,6 +696,14 @@ export default function FacilityDetail() {
                                         <span className="min-w-0 break-words font-medium text-n-text">{system.name}</span>
                                         <span className="flex-shrink-0 rounded-[var(--n-radius-btn)] bg-n-panel-alt px-2.5 py-1 text-xs font-bold text-n-muted">({system.parts?.length || 0} {lowerCase(t.part)})</span>
                                     </button>
+                                    <Link
+                                        to={`/maintenance?view=history&systemId=${encodeURIComponent(system.id)}`}
+                                        className="ml-7 inline-flex min-h-11 min-w-11 items-center justify-center rounded-[var(--n-radius-btn)] text-n-muted transition-colors duration-150 hover:bg-n-panel-alt hover:text-n-text-sub sm:ml-0"
+                                        title={i18t('equipmentHistory.systemButton')}
+                                        aria-label={`${i18t('equipmentHistory.systemButton')}: ${system.name}`}
+                                    >
+                                        <ClockCounterClockwise size={16} />
+                                    </Link>
                                     {canManage && (
                                         <div className="ml-7 flex flex-wrap gap-1 sm:ml-0 sm:flex-shrink-0">
                                             <button onClick={() => openPartModal(system.id)} className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-[var(--n-radius-btn)] text-n-muted transition-colors duration-150 hover:bg-n-accent/10 hover:text-n-accent" title={i18t('facilities.addPart', { part: t.part })} aria-label={`${i18t('facilities.addPart', { part: t.part })}: ${system.name}`}>
@@ -748,7 +762,7 @@ export default function FacilityDetail() {
                                                                 {part.nextMaintenanceHours != null && (
                                                                     <span className={`ml-1 ${
                                                                         (part.nextMaintenanceHours - (part.currentRunningHours || 0)) <= 0 ? 'text-n-crit font-semibold' :
-                                                                        (part.nextMaintenanceHours - (part.currentRunningHours || 0)) <= (part.warningHoursBefore || 50) ? 'text-n-warn' :
+                                                                        (part.nextMaintenanceHours - (part.currentRunningHours || 0)) <= (part.warningHoursBefore ?? 50) ? 'text-n-warn' :
                                                                         ''
                                                                     }`}>
                                                                         / {Math.round(part.nextMaintenanceHours)}h
@@ -759,6 +773,14 @@ export default function FacilityDetail() {
                                                     </div>
                                                     <div className="flex w-full flex-wrap items-center justify-end gap-1 sm:w-auto sm:flex-shrink-0">
                                                         {/* QR Code */}
+                                                        <Link
+                                                            to={`/maintenance?view=history&partId=${encodeURIComponent(part.id)}`}
+                                                            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-[var(--n-radius-btn)] text-n-muted transition-colors duration-150 hover:bg-n-panel hover:text-n-text-sub"
+                                                            title={i18t('maintenancePlan.history')}
+                                                            aria-label={`${i18t('maintenancePlan.history')}: ${part.name}`}
+                                                        >
+                                                            <ClockCounterClockwise className="w-4 h-4" />
+                                                        </Link>
                                                         <QRCodeButton entityType="part" entityId={part.id} entityName={part.name} variant="icon" />
                                                         {/* Manual Measurement Button */}
                                                         {!isModuleHidden('manual-measurements') && <button

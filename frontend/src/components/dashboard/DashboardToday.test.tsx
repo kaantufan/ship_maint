@@ -125,3 +125,16 @@ describe('DashboardToday priority hierarchy', () => {
     expect(screen.getByRole('link', { name: /Pending approval/ })).toHaveAttribute('href', '/maintenance?record=rec%201');
   });
 });
+
+describe('DashboardToday due-today wording', () => {
+  it('says "due today" for an item with 0 days left, as the maintenance plan does', () => {
+    render(
+      <MemoryRouter>
+        <DashboardToday overdue={[]} actionItems={[]} upcoming={[{ id: 'today', name: 'Today task', daysRemaining: 0 }]} showActionQueue={false} />
+      </MemoryRouter>,
+    );
+    const link = screen.getByRole('link', { name: /Today task/ });
+    expect(within(link).getByText('maintenancePlan.dueToday')).toBeInTheDocument();
+    expect(within(link).queryByText(/0d/)).not.toBeInTheDocument();
+  });
+});

@@ -11,6 +11,7 @@ import {
 } from '../services/facilityScopeService';
 import { buildErrorResponse } from '../utils/errors';
 import { calculateNextMaintenanceDate } from '../services/maintenanceService';
+import { maintenanceDueState } from '../utils/maintenanceDue';
 
 const router = Router();
 
@@ -459,37 +460,15 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
             orderBy: { name: 'asc' }
         });
 
-        // Calculate maintenance status
+        // Maintenance status from the product-wide rule (utils/maintenanceDue.ts), in this
+        // endpoint's OVERDUE / WARNING / OK words.
+        const now = new Date();
         const partsWithStatus = parts.map(part => {
-            const now = new Date();
-            const nextDue = part.nextMaintenanceDate;
-            let maintenanceStatus = 'OK';
-            let daysRemaining = null;
-
-            if (nextDue) {
-                const diff = Math.ceil((nextDue.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
-                daysRemaining = diff;
-
-                if (diff < 0) {
-                    maintenanceStatus = 'OVERDUE';
-                } else if (diff <= part.warningDaysBefore) {
-                    maintenanceStatus = 'WARNING';
-                }
-            }
-
-            // Running hours status
-            let hoursRemaining = null;
-            let hoursStatus = 'OK';
-            if ((part as any).runningHoursEnabled && (part as any).nextMaintenanceHours != null) {
-                hoursRemaining = (part as any).nextMaintenanceHours - (part as any).currentRunningHours;
-                if (hoursRemaining < 0) {
-                    hoursStatus = 'OVERDUE';
-                    if (maintenanceStatus !== 'OVERDUE') maintenanceStatus = 'OVERDUE';
-                } else if (hoursRemaining <= ((part as any).warningHoursBefore || 50)) {
-                    hoursStatus = 'WARNING';
-                    if (maintenanceStatus === 'OK') maintenanceStatus = 'WARNING';
-                }
-            }
+            const due = maintenanceDueState(part, now);
+            const maintenanceStatus = due.status === 'DUE_SOON' ? 'WARNING' : due.status;
+            const daysRemaining = due.daysUntilDue;
+            const hoursRemaining = due.hoursRemaining;
+            const hoursStatus = due.hoursOverdue ? 'OVERDUE' : due.dueByHours ? 'WARNING' : 'OK';
 
             return {
                 ...part,

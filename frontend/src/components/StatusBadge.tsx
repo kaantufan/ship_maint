@@ -147,7 +147,8 @@ export function DaysBadge({ days, unit = 'days', className = '' }: DaysBadgeProp
         text = `${abs}${unitLabel} ${t('common.overdue')}`;
     } else if (isSoon) {
         tone = 'warn'; bar = true;
-        text = `${abs}${unitLabel} ${t('common.left')}`;
+        // Due today is not overdue yet (utils/maintenanceDue.ts): the plan's wording, not "0d left".
+        text = abs === 0 && unit === 'days' ? t('maintenancePlan.dueToday') : `${abs}${unitLabel} ${t('common.left')}`;
     } else {
         tone = 'accent';
         text = `${abs}${unitLabel}`;

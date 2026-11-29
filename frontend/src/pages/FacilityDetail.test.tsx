@@ -242,6 +242,15 @@ describe('FacilityDetail responsive hierarchy actions', () => {
         const partQr = screen.getByRole('button', { name: `QR Code: ${partName}` });
         expect(partQr).toHaveClass('min-h-11', 'min-w-11');
         expect(partQr.parentElement).toHaveClass('flex-wrap', 'w-full', 'sm:w-auto');
+
+        // Inspection history entry points: the item, its system and the whole facility.
+        const partHistory = screen.getByRole('link', { name: `maintenancePlan.history: ${partName}` });
+        expect(partHistory).toHaveClass('min-h-11', 'min-w-11');
+        expect(partHistory).toHaveAttribute('href', `/maintenance?view=history&partId=${encodeURIComponent(facility.systems[0].parts[0].id)}`);
+        expect(screen.getByRole('link', { name: `equipmentHistory.systemButton: ${facility.systems[0].name}` }))
+            .toHaveAttribute('href', `/maintenance?view=history&systemId=${encodeURIComponent(facility.systems[0].id)}`);
+        expect(screen.getByRole('link', { name: 'equipmentHistory.facilityButton' }))
+            .toHaveAttribute('href', `/maintenance?view=history&facilityId=${encodeURIComponent(facility.id)}`);
     });
 
     it('associates the running-hours fields and ties validation errors to the field (A11Y-02, UX-07)', async () => {
@@ -428,6 +437,23 @@ describe('FacilityDetail responsive hierarchy actions', () => {
         expect(queryClient.getQueryState(partsKey)?.isInvalidated).toBe(true);
     });
 
+    it('keeps a 0-hour warning at 0 when the item is edited for something else', async () => {
+        const part = { ...facility.systems[0].parts[0], warningHoursBefore: 0, warningDaysBefore: 3 };
+        mockFacilitiesAPI.getById.mockResolvedValue({ data: { ...facility, systems: [{ ...facility.systems[0], parts: [part] }] } });
+        mockPartsAPI.update.mockResolvedValue({ success: true, data: { ...part, version: 2 } });
+        renderPage();
+
+        fireEvent.click(await screen.findByRole('button', { expanded: false }));
+        fireEvent.click(screen.getByRole('button', { name: `Edit: ${part.name}` }));
+        const nameInput = screen.getByPlaceholderText('facilities.partNamePlaceholder');
+        fireEvent.change(nameInput, { target: { value: `${part.name} (renamed)` } });
+        fireEvent.submit(nameInput.closest('form')!);
+
+        await waitFor(() => expect(mockPartsAPI.update).toHaveBeenCalledWith(
+            'part-1',
+            expect.objectContaining({ name: `${part.name} (renamed)`, warningHoursBefore: 0, warningDaysBefore: 3 }),
+        ));
+    });
     it('disables system submission while creation is pending', async () => {
         let resolveCreate!: (value: unknown) => void;
         mockSystemsAPI.create.mockReturnValue(new Promise((resolve) => {

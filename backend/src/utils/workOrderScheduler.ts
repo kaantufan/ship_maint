@@ -11,6 +11,7 @@ import { retryOnWorkOrderNumberCollision } from '../services/workOrderService';
 import { notifyMobileRecordChanged } from '../services/mobileDeliveryNotifier';
 import logger from '../config/logger';
 import { isTenantAdmin } from '../services/facilityScopeService';
+import { maintenanceDueState } from './maintenanceDue';
 
 /** How long a cancelled planned order keeps an hours-due part from getting a new one. */
 const HOURS_CANCEL_COOL_OFF_DAYS = 14;
@@ -20,7 +21,7 @@ const TITLE_MAX_LENGTH = 255;
 // ON_HOLD is paused but still open work, so it blocks a duplicate planned work order
 // (the same view getWorkOrderStats takes). It is never reported overdue, hence the
 // shorter list in the overdue scan below. Every status that is not COMPLETED or CANCELLED.
-const OPEN_WORK_ORDER_STATUSES = ['DRAFT', 'OPEN', 'IN_PROGRESS', 'ON_HOLD'] as const;
+export const OPEN_WORK_ORDER_STATUSES = ['DRAFT', 'OPEN', 'IN_PROGRESS', 'ON_HOLD'] as const;
 
 const SCHEDULER_PART_SELECT = {
     id: true,
@@ -62,17 +63,10 @@ type DueFields = Pick<SchedulerPart,
  * Whether a part is due for planned work, by date or by running hours. Both use their warning
  * window: the calendar path opens the order warningDaysBefore days early, so the hours path opens
  * it warningHoursBefore hours early. Whichever comes first opens the one order of the cycle.
+ * The product-wide due-state function, so the scheduler, dashboard, parts list and plan agree.
  */
 export function plannedMaintenanceDue(part: DueFields, now: Date) {
-    const daysUntilDue = part.nextMaintenanceDate
-        ? Math.ceil((part.nextMaintenanceDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24))
-        : null;
-    const hoursRemaining = part.runningHoursEnabled && part.nextMaintenanceHours !== null
-        ? part.nextMaintenanceHours - part.currentRunningHours
-        : null;
-    const dueByDate = daysUntilDue !== null && daysUntilDue <= part.warningDaysBefore;
-    const dueByHours = hoursRemaining !== null && hoursRemaining <= part.warningHoursBefore;
-    return { daysUntilDue, hoursRemaining, dueByDate, dueByHours };
+    return maintenanceDueState(part, now);
 }
 
 const PRIORITY_RANK = { LOW: 0, MEDIUM: 1, HIGH: 2, CRITICAL: 3 } as const;
