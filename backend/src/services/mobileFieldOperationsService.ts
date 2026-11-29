@@ -182,7 +182,8 @@ function publicWorkOrder(row: MobileWorkOrderRow, role: UserRole) {
         })),
         comments: (row.comments ?? []).slice(0, 50).map((comment) => ({
             id: comment.id,
-            content: comment.content,
+            // A web photo-only comment has no text; installed apps require non-empty content.
+            content: comment.content.trim() ? comment.content : 'Photo attached',
             authorName: comment.userNameSnapshot ?? null,
             createdAt: asIso(comment.createdAt),
         })),
