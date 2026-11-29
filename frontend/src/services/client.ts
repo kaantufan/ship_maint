@@ -286,6 +286,7 @@ api.interceptors.response.use(
             error.response.data.error = localizeApiErrorMessage(
                 structured.code,
                 structured.message || structured.code || 'An error occurred',
+                error.response.status,
             );
         }
 

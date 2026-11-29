@@ -531,3 +531,48 @@ describe('error envelope normalisation logic', () => {
         expect(message).toBe('An error occurred');
     });
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Translated API errors (runs last: it initialises i18next for the module)
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('response interceptor error translation', () => {
+    async function rejectWith(status: number, error: unknown) {
+        const i18next = (await import('i18next')).default;
+        const en = (await import('../i18n/locales/en.json')).default;
+        const tr = (await import('../i18n/locales/tr.json')).default;
+        if (!i18next.isInitialized) {
+            await i18next.init({ lng: 'tr', fallbackLng: 'en', resources: { en: { translation: en }, tr: { translation: tr } } });
+        }
+        const client = await import('./client');
+        const rejected = (client.default.interceptors.response as any).handlers.find(Boolean)?.rejected as (e: unknown) => Promise<never>;
+        const axiosError = { config: { url: '/work-orders/wo-1' }, response: { status, data: { success: false, error } } };
+        await rejected(axiosError).catch(() => undefined);
+        return { data: axiosError.response.data as Record<string, unknown>, en, tr, i18next };
+    }
+
+    it('turns a coded refusal into the reader-language text and keeps the code', async () => {
+        const { data, tr, i18next } = await rejectWith(400, { code: 'WORK_ORDER_CLOSED', message: 'Cannot edit completed or cancelled work order' });
+        await i18next.changeLanguage('tr');
+
+        expect(data.error).toBe((tr.errors as Record<string, string>).WORK_ORDER_CLOSED);
+        expect(data.errorCode).toBe('WORK_ORDER_CLOSED');
+    });
+
+    it('falls back to the status text for an untranslated code, and to the English message in English', async () => {
+        const notFound = await rejectWith(404, { code: 'SOME_FUTURE_NOT_FOUND', message: 'Thing not found' });
+        const { i18next, tr } = notFound;
+        await i18next.changeLanguage('tr');
+        expect((await rejectWith(404, { code: 'SOME_FUTURE_NOT_FOUND', message: 'Thing not found' })).data.error)
+            .toBe(tr.errors.NOT_FOUND);
+        const failed = await rejectWith(500, { code: 'SOME_FUTURE_FAILED', message: 'Failed to load thing' });
+        expect(failed.data.error).toBe(tr.errors.INTERNAL_ERROR);
+        const other = await rejectWith(422, { code: 'SOME_FUTURE_RULE', message: 'A rule' });
+        expect(other.data.error).toBe(tr.errors.generic);
+
+        await i18next.changeLanguage('en');
+        const english = await rejectWith(404, { code: 'SOME_FUTURE_NOT_FOUND', message: 'Thing not found' });
+        expect(english.data.error).toBe('Thing not found');
+    });
+});
+

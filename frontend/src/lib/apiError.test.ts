@@ -96,6 +96,34 @@ describe('localizeApiErrorMessage', () => {
     );
 });
 
+describe('localizeApiErrorMessage status fallback', () => {
+    it.each([
+        [403, 'FORBIDDEN'],
+        [404, 'NOT_FOUND'],
+        [409, 'CONFLICT'],
+        [500, 'INTERNAL_ERROR'],
+        [503, 'INTERNAL_ERROR'],
+    ])('uses the %i text for an untranslated code outside English', async (status, generic) => {
+        await i18next.changeLanguage('tr');
+        expect(localizeApiErrorMessage('SOME_UNMAPPED_CODE', 'English text', status))
+            .toBe((tr.errors as Record<string, string>)[generic]);
+    });
+
+    it('keeps the generic text for other statuses and the English text in English', async () => {
+        await i18next.changeLanguage('tr');
+        expect(localizeApiErrorMessage('SOME_UNMAPPED_CODE', 'English text', 422)).toBe(tr.errors.generic);
+        await i18next.changeLanguage('en');
+        expect(localizeApiErrorMessage('SOME_UNMAPPED_CODE', 'English text', 404)).toBe('English text');
+    });
+
+    it('translates a structured message that apiErrorMessage reads from a 2xx body', async () => {
+        await i18next.changeLanguage('tr');
+        expect(apiErrorMessage({ response: { status: 200, data: { error: { code: 'WORK_ORDER_CLOSED', message: 'Closed' } } } }, 'Fallback'))
+            .toBe((tr.errors as Record<string, string>).WORK_ORDER_CLOSED);
+        await i18next.changeLanguage('en');
+    });
+});
+
 describe('aiFailureKey', () => {
     it('maps the AI quota and rate-limit codes and falls back to the caller key otherwise', () => {
         expect(aiFailureKey('SUBSCRIPTION_AI_LIMIT_REACHED', 'chat.error')).toBe('errors.SUBSCRIPTION_AI_LIMIT_REACHED');

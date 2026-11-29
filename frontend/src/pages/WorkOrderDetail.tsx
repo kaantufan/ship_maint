@@ -109,7 +109,7 @@ export default function WorkOrderDetail() {
             // The photos were uploaded as work-order documents; refresh that list too.
             if (attachments.length > 0) await invalidate();
         } catch (error: any) {
-            toast.error(error.response?.data?.error?.message || i18t('workOrders.comment.sendFailed'));
+            toast.error(apiErrorMessage(error, i18t('workOrders.comment.sendFailed')));
             throw error;
         }
     };
@@ -124,7 +124,7 @@ export default function WorkOrderDetail() {
                 setEditingComment(null);
             }
         } catch (error: any) {
-            toast.error(error.response?.data?.error?.message || i18t('workOrders.comment.updateFailed'));
+            toast.error(apiErrorMessage(error, i18t('workOrders.comment.updateFailed')));
         }
     }, [id, i18t]);
 
@@ -134,7 +134,7 @@ export default function WorkOrderDetail() {
             await workOrdersAPI.deleteComment(id, commentId);
             setComments(prev => prev.filter(c => c.id !== commentId));
         } catch (error: any) {
-            toast.error(error.response?.data?.error?.message || i18t('workOrders.comment.deleteFailed'));
+            toast.error(apiErrorMessage(error, i18t('workOrders.comment.deleteFailed')));
         }
     };
 

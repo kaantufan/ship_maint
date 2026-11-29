@@ -18,6 +18,7 @@ import ConfirmDialog from '../components/ConfirmDialog';
 import FormErrorSummary from '../components/FormErrorSummary';
 import { useUnsavedChangesGuard } from '../hooks/useUnsavedChangesGuard';
 import { offlineMutationMessage } from '../db/offlinePolicy';
+import { apiErrorMessage } from '../lib/apiError';
 import {
     CLASS_SOCIETY_DEFINITIONS,
     SURVEY_TYPE_DEFINITIONS,
@@ -172,8 +173,7 @@ export default function SurveyCreate() {
         },
         onError: (error: any) => {
             const message = offlineMutationMessage(error, (key, defaultValue) => i18t(key, defaultValue))
-                || error.response?.data?.error?.message
-                || (isEditMode ? i18t('surveys.updateFailed') : i18t('surveys.createFailed'));
+                || apiErrorMessage(error, isEditMode ? i18t('surveys.updateFailed') : i18t('surveys.createFailed'));
             setSubmitErrors([message]);
             toast.error(message);
         },

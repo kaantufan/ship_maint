@@ -34,20 +34,32 @@ export function apiErrorMessage(error: unknown, fallback: string): string {
         body.error
         && typeof body.error === 'object'
         && typeof body.error.message === 'string'
-    ) return body.error.message;
+    ) {
+        // A 2xx { success: false } body keeps its object; translate it like the interceptor does.
+        const status = (error as { response?: { status?: unknown } }).response?.status;
+        return localizeApiErrorMessage(body.error.code, body.error.message, typeof status === 'number' ? status : undefined);
+    }
     return fallback;
 }
 
+/** Generic text by HTTP status, for a specific code the locale does not translate yet. */
+const STATUS_FALLBACK_CODES: Record<number, string> = { 403: 'FORBIDDEN', 404: 'NOT_FOUND', 409: 'CONFLICT' };
+
 /**
  * Backend messages are English. Show the translated `errors.<CODE>` when the
- * locale has one; otherwise non-English users get the generic translated error.
+ * locale has one; otherwise non-English users get the generic translated error
+ * for the HTTP status (or the generic one).
  */
-export function localizeApiErrorMessage(code: unknown, message: string): string {
+export function localizeApiErrorMessage(code: unknown, message: string, status?: number): string {
     const key = typeof code === 'string' ? `errors.${code}` : '';
     if (key && i18next.exists(key)) return i18next.t(key);
     const language = i18next.resolvedLanguage || i18next.language;
-    if (language && !language.startsWith('en') && i18next.exists('errors.generic')) {
-        return i18next.t('errors.generic');
+    if (language && !language.startsWith('en')) {
+        const statusCode = status === undefined
+            ? undefined
+            : STATUS_FALLBACK_CODES[status] ?? (status >= 500 ? 'INTERNAL_ERROR' : undefined);
+        if (statusCode && i18next.exists(`errors.${statusCode}`)) return i18next.t(`errors.${statusCode}`);
+        if (i18next.exists('errors.generic')) return i18next.t('errors.generic');
     }
     return message;
 }
