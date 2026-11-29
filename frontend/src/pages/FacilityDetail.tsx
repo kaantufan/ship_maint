@@ -67,7 +67,8 @@ function partFormValues(part: PartFormSource) {
         runningHoursEnabled: part.runningHoursEnabled || false,
         currentRunningHours: part.currentRunningHours || 0,
         maintenanceIntervalHours: part.maintenanceIntervalHours || undefined,
-        warningHoursBefore: part.warningHoursBefore || 50,
+        // 0 means 0 (no warning window); 50 is only the default for a missing value.
+        warningHoursBefore: part.warningHoursBefore ?? 50,
         substitutePartNumber: part.substitutePartNumber || '',
         substitutePartNote: part.substitutePartNote || '',
         lastMaintenanceDate: part.lastMaintenanceDate ? String(part.lastMaintenanceDate).slice(0, 10) : '',
@@ -392,7 +393,7 @@ export default function FacilityDetail() {
             maintenanceIntervalDays: data.maintenanceIntervalDays ? Number(data.maintenanceIntervalDays) : undefined,
             warningDaysBefore: data.warningDaysBefore ? Number(data.warningDaysBefore) : undefined,
             maintenanceIntervalHours: data.maintenanceIntervalHours ? Number(data.maintenanceIntervalHours) : undefined,
-            warningHoursBefore: data.warningHoursBefore ? Number(data.warningHoursBefore) : undefined,
+            warningHoursBefore: Number.isFinite(data.warningHoursBefore) ? Number(data.warningHoursBefore) : undefined,
             // A tracked counter only changes through a recorded reading; a part switching tracking on sets its start.
             currentRunningHours: data.runningHoursEnabled && !editing?.runningHoursEnabled && Number.isFinite(data.currentRunningHours) ? Number(data.currentRunningHours) : undefined,
             substitutePartNumber: data.substitutePartNumber?.trim() || undefined,

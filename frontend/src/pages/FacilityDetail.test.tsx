@@ -437,6 +437,23 @@ describe('FacilityDetail responsive hierarchy actions', () => {
         expect(queryClient.getQueryState(partsKey)?.isInvalidated).toBe(true);
     });
 
+    it('keeps a 0-hour warning at 0 when the item is edited for something else', async () => {
+        const part = { ...facility.systems[0].parts[0], warningHoursBefore: 0, warningDaysBefore: 3 };
+        mockFacilitiesAPI.getById.mockResolvedValue({ data: { ...facility, systems: [{ ...facility.systems[0], parts: [part] }] } });
+        mockPartsAPI.update.mockResolvedValue({ success: true, data: { ...part, version: 2 } });
+        renderPage();
+
+        fireEvent.click(await screen.findByRole('button', { expanded: false }));
+        fireEvent.click(screen.getByRole('button', { name: `Edit: ${part.name}` }));
+        const nameInput = screen.getByPlaceholderText('facilities.partNamePlaceholder');
+        fireEvent.change(nameInput, { target: { value: `${part.name} (renamed)` } });
+        fireEvent.submit(nameInput.closest('form')!);
+
+        await waitFor(() => expect(mockPartsAPI.update).toHaveBeenCalledWith(
+            'part-1',
+            expect.objectContaining({ name: `${part.name} (renamed)`, warningHoursBefore: 0, warningDaysBefore: 3 }),
+        ));
+    });
     it('disables system submission while creation is pending', async () => {
         let resolveCreate!: (value: unknown) => void;
         mockSystemsAPI.create.mockReturnValue(new Promise((resolve) => {
