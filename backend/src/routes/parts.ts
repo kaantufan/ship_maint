@@ -112,6 +112,62 @@ export function derivePartSchedule(
     return { data };
 }
 
+export type NewPartScheduleInput = {
+    maintenanceIntervalDays?: unknown;
+    lastMaintenanceDate?: unknown;
+    runningHoursEnabled?: unknown;
+    currentRunningHours?: unknown;
+    maintenanceIntervalHours?: unknown;
+    warningHoursBefore?: unknown;
+    lastMaintenanceHours?: unknown;
+};
+
+export type NewPartSchedule = {
+    maintenanceIntervalDays: number;
+    lastMaintenanceDate: Date | null;
+    nextMaintenanceDate: Date;
+    lastMaintenanceHours: number | null;
+    runningHoursEnabled: boolean;
+    currentRunningHours: number;
+    maintenanceIntervalHours: number | null;
+    warningHoursBefore: number;
+    nextMaintenanceHours: number | null;
+};
+
+/**
+ * Schedule fields of a newly entered part, from validated create input. Existing equipment counts its
+ * first due date from its real last maintenance (else today) and its hours from the counter at last
+ * maintenance (else the current counter). Shared by the create endpoint, CSV import and facility copy
+ * so a part gets the same next-due however it is entered.
+ */
+export function buildNewPartSchedule(
+    input: NewPartScheduleInput,
+): { data: NewPartSchedule } | { error: typeof LAST_HOURS_ABOVE_COUNTER } {
+    const { maintenanceIntervalDays, runningHoursEnabled, currentRunningHours, maintenanceIntervalHours, warningHoursBefore } = input;
+    const intervalDays = typeof maintenanceIntervalDays === 'number' ? maintenanceIntervalDays : 90;
+    const lastMaintenanceDate = input.lastMaintenanceDate ? new Date(input.lastMaintenanceDate as string) : null;
+    const isRunningHoursEnabled = runningHoursEnabled === true || runningHoursEnabled === 'true';
+    const initialHours = typeof currentRunningHours === 'number' ? currentRunningHours : (Number(currentRunningHours) || 0);
+    const intervalHours = typeof maintenanceIntervalHours === 'number' ? maintenanceIntervalHours : (maintenanceIntervalHours ? Number(maintenanceIntervalHours) : null);
+    const lastMaintenanceHours = isRunningHoursEnabled && typeof input.lastMaintenanceHours === 'number' ? input.lastMaintenanceHours : null;
+    if (lastMaintenanceHours !== null && lastMaintenanceHours > initialHours) {
+        return { error: LAST_HOURS_ABOVE_COUNTER };
+    }
+    return {
+        data: {
+            maintenanceIntervalDays: intervalDays,
+            lastMaintenanceDate,
+            nextMaintenanceDate: calculateNextMaintenanceDate(lastMaintenanceDate ?? new Date(), intervalDays),
+            lastMaintenanceHours,
+            runningHoursEnabled: isRunningHoursEnabled,
+            currentRunningHours: initialHours,
+            maintenanceIntervalHours: intervalHours,
+            warningHoursBefore: typeof warningHoursBefore === 'number' ? warningHoursBefore : (Number(warningHoursBefore) || 50),
+            nextMaintenanceHours: isRunningHoursEnabled && intervalHours ? (lastMaintenanceHours ?? initialHours) + intervalHours : null,
+        },
+    };
+}
+
 type PartUpdateDatabase = {
     $transaction<T>(callback: (tx: any) => Promise<T>): Promise<T>;
 };
@@ -631,41 +687,22 @@ router.post('/',
                 return;
             }
 
-            const intervalDays = typeof maintenanceIntervalDays === 'number' ? maintenanceIntervalDays : 90;
-            // Existing equipment: the first due date counts from its real last maintenance, else from today.
-            const lastMaintenanceDate = rawLastDate ? new Date(rawLastDate) : null;
-            const initialNextDate = calculateNextMaintenanceDate(lastMaintenanceDate ?? new Date(), intervalDays);
-
-            // Calculate initial next maintenance hours if running hours enabled
-            const isRunningHoursEnabled = runningHoursEnabled === true || runningHoursEnabled === 'true';
-            const initialHours = typeof currentRunningHours === 'number' ? currentRunningHours : (Number(currentRunningHours) || 0);
-            const intervalHours = typeof maintenanceIntervalHours === 'number' ? maintenanceIntervalHours : (maintenanceIntervalHours ? Number(maintenanceIntervalHours) : null);
-            const warnHoursBefore = typeof warningHoursBefore === 'number' ? warningHoursBefore : (Number(warningHoursBefore) || 50);
-            const lastMaintenanceHours = isRunningHoursEnabled && typeof rawLastHours === 'number' ? rawLastHours : null;
-            if (lastMaintenanceHours !== null && lastMaintenanceHours > initialHours) {
-                res.status(400).json(buildErrorResponse(LAST_HOURS_ABOVE_COUNTER.code, LAST_HOURS_ABOVE_COUNTER.message));
+            const schedule = buildNewPartSchedule({
+                maintenanceIntervalDays, lastMaintenanceDate: rawLastDate, runningHoursEnabled,
+                currentRunningHours, maintenanceIntervalHours, warningHoursBefore, lastMaintenanceHours: rawLastHours,
+            });
+            if ('error' in schedule) {
+                res.status(400).json(buildErrorResponse(schedule.error.code, schedule.error.message));
                 return;
-            }
-            let nextMaintenanceHours = null;
-            if (isRunningHoursEnabled && intervalHours) {
-                nextMaintenanceHours = (lastMaintenanceHours ?? initialHours) + intervalHours;
             }
 
             const part = await db.part.create({
                 data: {
                     name, partNumber, description,
                     criticality: criticality || 'MEDIUM',
-                    maintenanceIntervalDays: intervalDays,
                     warningDaysBefore: typeof warningDaysBefore === 'number' ? warningDaysBefore : 7,
                     systemId,
-                    lastMaintenanceDate,
-                    nextMaintenanceDate: initialNextDate,
-                    lastMaintenanceHours,
-                    runningHoursEnabled: isRunningHoursEnabled,
-                    currentRunningHours: initialHours,
-                    maintenanceIntervalHours: intervalHours,
-                    warningHoursBefore: warnHoursBefore,
-                    nextMaintenanceHours,
+                    ...schedule.data,
                     substitutePartNumber,
                     substitutePartNote,
                     companyId: req.user!.companyId

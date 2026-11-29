@@ -230,6 +230,23 @@ describe('Reports response normalization', () => {
         expect(csv).toBe(`"value"\n"'${prefix}cmd|calc"`);
     });
 
+    it.each([
+        ['x;=HYPERLINK("https://attacker.test","click")', `"x;'=HYPERLINK(""https://attacker.test"",""click"")"`],
+        ['a;+1;-2\t@x', `"a;'+1;'-2\t'@x"`],
+        ['-5', `"'-5"`],
+        ['+90 212 555 00 00', `"'+90 212 555 00 00"`],
+        ['2026-11-29', '"2026-11-29"'],
+        ['x;"=1+1;', `"x;""'=1+1;"`],
+        ['abc\n=1+1;', `"abc\n'=1+1;"`],
+        ['x;\n=1+1', `"x;\n'=1+1"`],
+        ['a-b; c', '"a-b; c"'],
+    ])('neutralizes formula triggers after ; or tab inside a cell: %j', (value, expected) => {
+        const csv = serializeGeneratedReport({
+            title: 'Formula test', summary: {}, reportData: {}, metrics: [], rows: [{ value }], columns: ['value'],
+        }, 'csv');
+        expect(csv).toBe(`"value"\n${expected}`);
+    });
+
     it('rejects oversized local CSV and JSON downloads', () => {
         const result = {
             title: 'Oversized report',

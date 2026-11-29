@@ -16,6 +16,7 @@ import {
     validateInventoryFacilityAssignment,
     validateBomCreate,
     validateBomUpdate,
+    validatePartCreate,
     validatePartUpdate,
     validateRunningHoursLog,
 } from './validators';
@@ -152,6 +153,21 @@ describe('validatePartUpdate', () => {
         for (const bad of [{ lastMaintenanceDate: future }, { lastMaintenanceDate: 'yesterday' }, { lastMaintenanceHours: -1 }, { lastMaintenanceHours: '' }]) {
             expect((await runValidation(validatePartUpdate, { expectedVersion: 1, ...bad })).isEmpty()).toBe(false);
         }
+    });
+});
+
+describe('part interval bounds', () => {
+    const systemId = '00000000-0000-4000-8000-000000000000';
+
+    it.each([
+        ['create', validatePartCreate, { name: 'Pump', systemId }],
+        ['update', validatePartUpdate, { expectedVersion: 1 }],
+    ])('accepts 100 years and refuses more on %s, so next-due stays a valid date', async (_label, chains, base) => {
+        expect((await runValidation(chains, { ...base, maintenanceIntervalDays: 36_500, maintenanceIntervalHours: 876_000 })).isEmpty()).toBe(true);
+        const days = (await runValidation(chains, { ...base, maintenanceIntervalDays: 99_980_000 })).array();
+        expect(days).toEqual([expect.objectContaining({ path: 'maintenanceIntervalDays', msg: 'maintenanceIntervalDays must be 36500 or less' })]);
+        const hours = (await runValidation(chains, { ...base, maintenanceIntervalHours: 876_001 })).array();
+        expect(hours).toEqual([expect.objectContaining({ path: 'maintenanceIntervalHours', msg: 'maintenanceIntervalHours must be 876000 or less' })]);
     });
 });
 

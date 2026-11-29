@@ -105,6 +105,18 @@ vi.mock('../components/QRPrintSheet', () => ({
     ),
 }));
 
+vi.mock('../components/facilities/EquipmentImportPanel', () => ({
+    default: ({ facilityId, onImported }: { facilityId: string; onImported: () => void }) => (
+        <button type="button" data-facility-id={facilityId} onClick={onImported}>Finish import</button>
+    ),
+}));
+
+vi.mock('../components/facilities/EquipmentCopyPanel', () => ({
+    default: ({ facilityId, onCopied }: { facilityId: string; onCopied: () => void }) => (
+        <button type="button" data-facility-id={facilityId} onClick={onCopied}>Finish copy</button>
+    ),
+}));
+
 import FacilityDetail from './FacilityDetail';
 import { queryKeys } from '../services/queryKeys';
 import { isModuleHidden } from '../config/capabilityRegistry';
@@ -318,6 +330,31 @@ describe('FacilityDetail responsive hierarchy actions', () => {
 
         fireEvent.click(within(dialog).getByRole('button', { name: 'Close sheet' }));
         await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    });
+
+    it.each([
+        ['equipmentImport.importButton', 'equipmentImport.importTitle', 'Finish import'],
+        ['equipmentImport.copyButton', 'equipmentImport.copyTitle', 'Finish copy'],
+    ])('opens %s for admins and refreshes the hierarchy when it finishes', async (button, title, finish) => {
+        const { queryClient } = renderPage();
+        const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+
+        fireEvent.click(await screen.findByRole('button', { name: button }));
+        const dialog = await screen.findByRole('dialog', { name: title });
+        fireEvent.click(within(dialog).getByRole('button', { name: finish }));
+
+        expect(within(dialog).getByRole('button', { name: finish })).toHaveAttribute('data-facility-id', 'facility-1');
+        expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.facilities.detail('facility-1') });
+        expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.parts.all });
+    });
+
+    it('hides equipment import and copy from roles that cannot manage the facility', async () => {
+        mockAuthState.user.role = 'MANAGER';
+        renderPage();
+
+        await screen.findByRole('heading', { name: facility.name });
+        expect(screen.queryByRole('button', { name: 'equipmentImport.importButton' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'equipmentImport.copyButton' })).not.toBeInTheDocument();
     });
 
     it('hides the QR label print action from roles that cannot manage the facility', async () => {

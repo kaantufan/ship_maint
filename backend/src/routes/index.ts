@@ -7,6 +7,7 @@ import adminAnalyticsRoutes from './adminAnalytics';
 import godDashboardRoutes from './godDashboard';
 import impersonationHandoffRoutes from './impersonationHandoff';
 import facilityRoutes from './facilities';
+import equipmentImportRoutes from './equipmentImport';
 import facilityTypeRoutes from './facilityTypes';
 import systemRoutes from './systems';
 import partRoutes from './parts';
@@ -171,6 +172,7 @@ v1.use('/admin/analytics', authenticateAdmin, requireNonRecoveryAdminSession, re
 v1.use('/admin/god', authenticateAdmin, requireNonRecoveryAdminSession, requireAdminBootstrapEnrollment, godDashboardRoutes);
 v1.use('/admin', authenticateAdmin, requireNonRecoveryAdminSession, requireAdminBootstrapEnrollment, adminRoutes);
 v1.use('/facilities', facilityRoutes);
+v1.use('/facilities', equipmentImportRoutes); // /facilities/:facilityId/equipment-import|equipment-copy
 v1.use('/facility-types', facilityTypeRoutes);
 v1.use('/systems', systemRoutes);
 v1.use('/parts', partRoutes);
