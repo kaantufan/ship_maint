@@ -10,6 +10,8 @@ import { applyLinkedStockDelta, InventoryServiceError } from './inventoryService
 import { getFacilityCapabilities } from './capabilityService';
 import { mobileAllowedOperationTypes } from './mobileAuthorizationService';
 import { notifyMobileRecordChanged, type MobileRecordChange } from './mobileDeliveryNotifier';
+import { generatePlannedWorkOrderForPart } from '../utils/workOrderScheduler';
+import logger from '../config/logger';
 import {
     lockMobileAccountAuthority,
     type MobileAccountAuthority,
@@ -946,6 +948,7 @@ export function createMobileSyncProcessor(dependencies: {
         // Filled inside the transaction, sent only after it commits. Cleared per attempt so a
         // rolled-back or quarantined run, or a replay that never claims, notifies nobody.
         const committedNotices: MobileRecordChange[] = [];
+        let measuredPartId: string | null = null;
         try {
             const outcome = await db.$transaction(async (tx) => {
                 committedNotices.length = 0;
@@ -1081,9 +1084,16 @@ export function createMobileSyncProcessor(dependencies: {
                         actorId: actor.id,
                     });
                 }
+                measuredPartId = operation.operationType === 'MEASUREMENT_APPEND' ? operation.entityId : null;
                 return { state: 'APPLIED', opId: operation.opId };
             });
             for (const notice of committedNotices) notifyMobileRecordChanged(notice);
+            // Same as a web reading: a counter that made the part due opens its planned order now.
+            if (measuredPartId) {
+                void generatePlannedWorkOrderForPart(companyId, measuredPartId).catch((error) => {
+                    logger.error('Failed to open planned work order after mobile reading', { error, partId: measuredPartId });
+                });
+            }
             return outcome;
         } catch (error) {
             const terminal = expectedOutcome(error);
@@ -1198,6 +1208,8 @@ export function createMobileSyncProcessor(dependencies: {
             for (const operation of pending.values()) {
                 const dependencyIds = durableDependencyIds(operation.dependencyIds);
                 if (dependencyIds.some((id: string) => !['APPLIED', 'CONFLICT', 'REJECTED', 'QUARANTINED'].includes(String(states.get(id))))) continue;
+                // Completion stores the counter on the record: earlier operations (a meter reading) land first.
+                if (operation.operationType === 'WORK_ORDER_COMPLETION_SUBMIT' && [...pending.values()].some((other) => other.batchOrder < operation.batchOrder)) continue;
                 const entityKey = `${operation.entityType}\u0000${operation.entityId}`;
                 if (entityKeys.has(entityKey)) continue;
                 selected.push(operation);

@@ -6,6 +6,7 @@ import {
 } from '../utils/userAuthorizationVersion';
 import * as inventoryService from './inventoryService';
 import { notifyMobileRecordChanged } from './mobileDeliveryNotifier';
+import { generatePlannedWorkOrderForPart } from '../utils/workOrderScheduler';
 import * as accountAuthorityService from './mobileAccountAuthorityService';
 import {
     applyMobileOperation,
@@ -20,6 +21,7 @@ const ENTITY_ID = '00000000-0000-4000-8000-000000000004';
 const actor = { id: USER_ID, companyId: COMPANY_ID, name: 'Crew', role: UserRole.TECHNICIAN };
 
 vi.mock('./mobileDeliveryNotifier', () => ({ notifyMobileRecordChanged: vi.fn() }));
+vi.mock('../utils/workOrderScheduler', () => ({ generatePlannedWorkOrderForPart: vi.fn().mockResolvedValue(null) }));
 
 vi.mock('./inventoryService', async (importOriginal) => {
     const actual = await importOriginal<typeof import('./inventoryService')>();
@@ -1022,5 +1024,85 @@ describe('mobile durable-sync processor', () => {
         expect(state.db.workOrder.findFirst).not.toHaveBeenCalled();
         expect(state.db.mobileChangeEvent.create).not.toHaveBeenCalled();
         expect(state.db.activityLog.create).not.toHaveBeenCalled();
+    });
+
+    describe('meter reading and completion in one batch (review points 4 and 6)', () => {
+        const PART_ID = '00000000-0000-4000-8000-000000000020';
+
+        function batchOf(order: 'measurement-first' | 'completion-first') {
+            const state = processorDatabase();
+            const base = state.stored;
+            const measurement = {
+                ...base, id: 'measurement-row', opId: '00000000-0000-4000-8000-000000000011',
+                operationType: 'MEASUREMENT_APPEND', entityType: 'Part', entityId: PART_ID,
+                payload: { expectedVersion: 4, reading: 1010 }, batchOrder: 0,
+            };
+            const completion = {
+                ...base, id: 'completion-row', opId: '00000000-0000-4000-8000-000000000012',
+                operationType: 'WORK_ORDER_COMPLETION_SUBMIT', entityType: 'WorkOrder', entityId: ENTITY_ID,
+                payload: { expectedVersion: 4 }, batchOrder: 1,
+            };
+            const events: string[] = [];
+            state.db.mobileSyncOperation.findMany.mockResolvedValue(
+                order === 'measurement-first' ? [measurement, completion] : [completion, measurement],
+            );
+            state.db.mobileSyncOperation.findFirst.mockImplementation(async (input: unknown) => {
+                const { where, select } = input as { where?: { id?: string }; select?: Record<string, unknown> };
+                const row = where?.id === completion.id ? completion : measurement;
+                if (select?.attemptCount) return { attemptCount: 1 };
+                events.push(`load:${row.operationType}`);
+                return row;
+            });
+            state.db.activityLog.create.mockImplementation(async (input: { data: { metadata?: { operationType?: string } } }) => {
+                events.push(`applied:${input.data.metadata?.operationType}`);
+                return {};
+            });
+            state.db.workOrder.findFirst.mockResolvedValue({
+                id: ENTITY_ID, status: 'IN_PROGRESS', version: 4, facilityId: FACILITY_ID, partId: PART_ID,
+                title: 'Main engine', description: null,
+            });
+            state.db.workOrderChecklist.findFirst.mockResolvedValue(null);
+            return { state, events };
+        }
+
+        it.each(['measurement-first', 'completion-first'] as const)(
+            'holds the completion until the earlier reading has been applied (%s arrival)',
+            async (arrival) => {
+                const { state, events } = batchOf(arrival);
+                const processor = createMobileSyncProcessor({
+                    tenantDb: () => state.db as never, now: () => new Date('2026-08-12T10:00:00.000Z'), concurrency: 4,
+                });
+
+                await processor.processBatch(COMPANY_ID, 'batch-id');
+
+                expect(events.indexOf('applied:MEASUREMENT_APPEND')).toBeGreaterThanOrEqual(0);
+                expect(events.indexOf('load:WORK_ORDER_COMPLETION_SUBMIT'))
+                    .toBeGreaterThan(events.indexOf('applied:MEASUREMENT_APPEND'));
+            },
+        );
+
+        it('runs the planned-work-order rule for the measured part once the reading has committed', async () => {
+            const { state } = batchOf('measurement-first');
+            const processor = createMobileSyncProcessor({
+                tenantDb: () => state.db as never, now: () => new Date('2026-08-12T10:00:00.000Z'),
+            });
+
+            await expect(processor.processOperation(COMPANY_ID, 'measurement-row')).resolves.toMatchObject({ state: 'APPLIED' });
+
+            expect(generatePlannedWorkOrderForPart).toHaveBeenCalledWith(COMPANY_ID, PART_ID);
+        });
+
+        it('does not run it for other operations, and a scheduler failure does not touch the applied reading', async () => {
+            vi.mocked(generatePlannedWorkOrderForPart).mockClear();
+            const comment = processorDatabase();
+            await createMobileSyncProcessor({ tenantDb: () => comment.db as never, now: () => new Date('2026-08-12T10:00:00.000Z') })
+                .processOperation(COMPANY_ID, 'receipt-id');
+            expect(generatePlannedWorkOrderForPart).not.toHaveBeenCalled();
+
+            vi.mocked(generatePlannedWorkOrderForPart).mockRejectedValueOnce(new Error('scheduler down'));
+            const { state } = batchOf('measurement-first');
+            await expect(createMobileSyncProcessor({ tenantDb: () => state.db as never, now: () => new Date('2026-08-12T10:00:00.000Z') })
+                .processOperation(COMPANY_ID, 'measurement-row')).resolves.toMatchObject({ state: 'APPLIED' });
+        });
     });
 });
