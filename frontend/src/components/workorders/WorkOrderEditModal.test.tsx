@@ -104,15 +104,58 @@ describe('WorkOrderEditModal', () => {
         expect(screen.getByRole('button', { name: 'common.save' })).toBeDisabled();
     });
 
-    it('refreshes the record after a version conflict', async () => {
-        mocks.update.mockRejectedValue({ response: { status: 409 } });
-        const { onClose, onSaved } = renderModal();
-        fireEvent.change(screen.getByLabelText('workOrders.priority'), { target: { value: 'LOW' } });
+    it('saves against the version and values it opened with, even if the record refetches meanwhile', async () => {
+        const onClose = vi.fn();
+        const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+        const view = (wo: typeof workOrder) => (
+            <QueryClientProvider client={client}>
+                <WorkOrderEditModal isOpen onClose={onClose} workOrder={wo} onSaved={vi.fn()} />
+            </QueryClientProvider>
+        );
+        const { rerender } = render(view(workOrder));
         await screen.findByRole('option', { name: 'Pump' });
+        fireEvent.change(screen.getByLabelText('common.description'), { target: { value: 'Mine' } });
+        // Another user renamed it; the detail query refetched on window focus.
+        rerender(view({ ...workOrder, version: 4, title: 'Renamed by B' }));
         fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
-        await waitFor(() => expect(mocks.toast.error).toHaveBeenCalledWith('workOrders.recordModifiedRefresh'));
-        expect(onClose).toHaveBeenCalled();
+
+        await waitFor(() => expect(mocks.update).toHaveBeenCalledWith('wo-1', { version: 3, description: 'Mine' }));
+    });
+
+    it('keeps the typed text after a conflict, refreshes untouched fields and retries on the new version', async () => {
+        mocks.update.mockRejectedValueOnce({ response: { status: 409 } }).mockResolvedValueOnce({ data: {} });
+        const onClose = vi.fn();
+        const onSaved = vi.fn().mockResolvedValue(undefined);
+        const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+        const view = (wo: typeof workOrder) => (
+            <QueryClientProvider client={client}>
+                <WorkOrderEditModal isOpen onClose={onClose} workOrder={wo} onSaved={onSaved} />
+            </QueryClientProvider>
+        );
+        const { rerender } = render(view(workOrder));
+        await screen.findByRole('option', { name: 'Pump' });
+        fireEvent.change(screen.getByLabelText('common.description'), { target: { value: 'Mine' } });
+        fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+
+        expect(await screen.findByRole('alert')).toHaveTextContent('workOrders.editNotices.conflict');
         expect(onSaved).toHaveBeenCalled();
+        expect(onClose).not.toHaveBeenCalled();
+        rerender(view({ ...workOrder, version: 4, title: 'Renamed by B' }));
+
+        await waitFor(() => expect(screen.getByLabelText(/workOrders.workOrderTitle/)).toHaveValue('Renamed by B'));
+        expect(screen.getByLabelText('common.description')).toHaveValue('Mine');
+        fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+        await waitFor(() => expect(mocks.update).toHaveBeenLastCalledWith('wo-1', { version: 4, description: 'Mine' }));
+        await waitFor(() => expect(onClose).toHaveBeenCalled());
+    });
+
+    it('shows the system and part of a planned order read-only with a hint', async () => {
+        renderModal({ type: 'PLANNED' });
+        await screen.findByRole('option', { name: 'Pump' });
+        expect(screen.getByLabelText('System')).toBeDisabled();
+        expect(screen.getByLabelText('Part')).toBeDisabled();
+        expect(screen.getByText('workOrders.editNotices.plannedEquipmentLocked')).toBeInTheDocument();
+        expect(screen.getByLabelText('workOrders.priority')).not.toBeDisabled();
     });
 
     it('shows the server message when the update is rejected', async () => {

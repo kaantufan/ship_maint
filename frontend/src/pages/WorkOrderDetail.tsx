@@ -176,8 +176,10 @@ export default function WorkOrderDetail() {
     const isAssignee = workOrder?.assignedToId === user?.id;
     const canEdit = isRoleAtLeast(user, 'TECHNICIAN') && (canManage || isAssignee);
     const isFinished = workOrder?.status === 'COMPLETED' || workOrder?.status === 'CANCELLED';
-    // Same gates as PUT /work-orders/:id and PATCH /work-orders/:id/assign.
-    const canEditDetails = isRoleAtLeast(user, 'TECHNICIAN') && (canManage || hasPermission(user, 'WORK_ORDER_CREATE'));
+    // Same gates as PUT /work-orders/:id and PATCH /work-orders/:id/assign: managers edit any order
+    // in scope, WORK_ORDER_CREATE alone only orders the user created or is assigned to.
+    const canEditDetails = isRoleAtLeast(user, 'TECHNICIAN') && (canManage
+        || (hasPermission(user, 'WORK_ORDER_CREATE') && (isAssignee || workOrder?.createdById === user?.id)));
     const canAssign = isRoleAtLeast(user, 'TECHNICIAN') && canManage && Boolean(workOrder?.facilityId);
 
     const { data: personnelData, isLoading: personnelLoading } = useQuery({

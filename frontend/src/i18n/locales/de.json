@@ -575,6 +575,10 @@
     "confirmDeleteTimeEntryTitle": "Zeiteintrag löschen?",
     "totalTime": "Gesamtzeit",
     "checklistStepRemoved": "Schritt entfernt",
+    "editNotices": {
+      "conflict": "Jemand anderes hat diesen Arbeitsauftrag geändert. Ihre Änderungen bleiben erhalten, die übrigen Felder wurden aktualisiert; prüfen Sie sie und speichern Sie erneut.",
+      "plannedEquipmentLocked": "System und Teil eines geplanten Wartungsauftrags können nicht geändert werden."
+    },
     "cancelMaterialsNote": "Verbrauchtes Material bleibt vom Bestand abgebucht; nicht verwendetes unter Verwendete Materialien zurückbuchen.",
     "saveAsDraft": "Als Entwurf speichern",
     "commentPhotos": {
@@ -1285,6 +1289,7 @@
     "WORK_ORDER_NOT_FOUND": "Arbeitsauftrag nicht gefunden",
     "WORK_ORDER_FETCH_FAILED": "Arbeitsauftrag konnte nicht abgerufen werden",
     "WORK_ORDER_WAITING_FORBIDDEN": "Nur der Zugewiesene oder ein Administrator kann den Wartegrund festlegen",
+    "WORK_ORDER_PLANNED_EQUIPMENT_LOCKED": "System und Teil eines geplanten Wartungsauftrags können nicht geändert werden.",
     "WORK_ORDER_MATERIALS_NOT_RETURNED": "Für diesen Arbeitsauftrag ist verbrauchtes Material erfasst, daher kann er nicht gelöscht werden. Behalten Sie ihn (stornieren Sie ihn, wenn die Arbeit entfällt) und buchen Sie nicht verwendetes Material unter Verwendete Materialien zurück.",
     "PERSONNEL_NOT_FOUND": "Personal nicht gefunden",
     "PERSONNEL_RANK_FORBIDDEN": "Sie sind nicht berechtigt, Personal mit diesem Rang zu verwalten",

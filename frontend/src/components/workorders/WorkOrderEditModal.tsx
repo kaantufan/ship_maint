@@ -19,6 +19,7 @@ interface EditableWorkOrder {
     id: string;
     version: number;
     title: string;
+    type?: string;
     description?: string | null;
     priority: string;
     dueDate?: string | null;
@@ -45,6 +46,7 @@ const toForm = (workOrder: EditableWorkOrder) => ({
     systemId: workOrder.systemId ?? '',
     partId: workOrder.partId ?? '',
 });
+type EditForm = ReturnType<typeof toForm>;
 
 /** Edits the fields PUT /work-orders/:id accepts; the facility stays fixed (moving it re-scans documents). */
 export default function WorkOrderEditModal({ isOpen, onClose, workOrder, onSaved }: WorkOrderEditModalProps) {
@@ -53,13 +55,38 @@ export default function WorkOrderEditModal({ isOpen, onClose, workOrder, onSaved
     const uid = useId();
     const fid = (name: string) => `${uid}-${name}`;
     const [form, setForm] = useState(() => toForm(workOrder));
+    // The record as it was when the form opened: its version guards the save and its values say
+    // which fields the user changed, even if the detail query refetches meanwhile.
+    const [base, setBase] = useState(() => ({ version: workOrder.version, form: toForm(workOrder) }));
+    const [conflict, setConflict] = useState(false);
     const [saving, setSaving] = useState(false);
     const facilityId = workOrder.facilityId ?? undefined;
+    // The scheduler recognises its planned orders by part, so their equipment is fixed (backend rule).
+    const equipmentLocked = workOrder.type === 'PLANNED';
 
     useEffect(() => {
-        if (isOpen) setForm(toForm(workOrder));
+        if (!isOpen) return;
+        const opened = toForm(workOrder);
+        setForm(opened);
+        setBase({ version: workOrder.version, form: opened });
+        setConflict(false);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [isOpen]);
+
+    // After a 409 the refreshed record becomes the new base: fields the user left alone take its
+    // values, fields the user typed in keep their text, and the next save uses the new version.
+    useEffect(() => {
+        if (!conflict || workOrder.version === base.version) return;
+        const fresh = toForm(workOrder);
+        setForm((current) => {
+            const merged = { ...current };
+            for (const key of Object.keys(fresh) as Array<keyof EditForm>) {
+                if (current[key] === base.form[key]) merged[key] = fresh[key];
+            }
+            return merged;
+        });
+        setBase({ version: workOrder.version, form: fresh });
+    }, [conflict, workOrder, base]);
 
     const systemsQuery = useQuery({
         queryKey: queryKeys.systems.byFacility(facilityId),
@@ -79,8 +106,8 @@ export default function WorkOrderEditModal({ isOpen, onClose, workOrder, onSaved
 
     const handleSave = async () => {
         if (!form.title.trim() || loadingScope) return;
-        const initial = toForm(workOrder);
-        const payload: Record<string, unknown> = { version: workOrder.version };
+        const initial = base.form;
+        const payload: Record<string, unknown> = { version: base.version };
         if (form.title.trim() !== initial.title) payload.title = form.title.trim();
         if (form.description !== initial.description) payload.description = form.description;
         if (form.priority !== initial.priority) payload.priority = form.priority;
@@ -99,8 +126,7 @@ export default function WorkOrderEditModal({ isOpen, onClose, workOrder, onSaved
             await onSaved();
         } catch (error) {
             if ((error as { response?: { status?: number } }).response?.status === 409) {
-                toast.error(i18t('workOrders.recordModifiedRefresh'));
-                onClose();
+                setConflict(true);
                 await onSaved();
                 return;
             }
@@ -113,6 +139,11 @@ export default function WorkOrderEditModal({ isOpen, onClose, workOrder, onSaved
     return (
         <Modal isOpen={isOpen} onClose={() => { if (!saving) onClose(); }} title={i18t('workOrders.edit.title')} size="lg">
             <div className="space-y-4">
+                {conflict && (
+                    <p role="alert" className="text-sm text-n-warn bg-n-warn/10 border border-n-warn/20 rounded-lg p-3">
+                        {i18t('workOrders.editNotices.conflict')}
+                    </p>
+                )}
                 <div>
                     <label className="label" htmlFor={fid('title')}>{i18t('workOrders.workOrderTitle')} <span aria-hidden="true">*</span></label>
                     <input
@@ -157,7 +188,7 @@ export default function WorkOrderEditModal({ isOpen, onClose, workOrder, onSaved
                                 value={form.systemId}
                                 onChange={(e) => setForm({ ...form, systemId: e.target.value, partId: '' })}
                                 className="input w-full"
-                                disabled={systemsQuery.isFetching}
+                                disabled={equipmentLocked || systemsQuery.isFetching}
                             >
                                 <option value="">{i18t('common.select')}</option>
                                 {systems.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
@@ -170,12 +201,15 @@ export default function WorkOrderEditModal({ isOpen, onClose, workOrder, onSaved
                                 value={form.partId}
                                 onChange={(e) => setForm({ ...form, partId: e.target.value })}
                                 className="input w-full"
-                                disabled={!form.systemId || partsQuery.isFetching}
+                                disabled={equipmentLocked || !form.systemId || partsQuery.isFetching}
                             >
                                 <option value="">{form.systemId ? i18t('common.select') : i18t('components.selectSystemFirst')}</option>
                                 {parts.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                             </select>
                         </div>
+                        {equipmentLocked && (
+                            <p className="sm:col-span-2 text-xs text-n-muted">{i18t('workOrders.editNotices.plannedEquipmentLocked')}</p>
+                        )}
                     </div>
                 )}
             </div>

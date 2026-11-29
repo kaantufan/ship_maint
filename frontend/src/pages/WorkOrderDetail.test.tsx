@@ -24,7 +24,7 @@ const { mockWorkOrdersAPI, mockDocumentsAPI, mockToast, mockNavigate, mockAuthSt
     },
     mockToast: { success: vi.fn(), error: vi.fn(), custom: vi.fn(), dismiss: vi.fn() },
     mockNavigate: vi.fn(),
-    mockAuthState: { user: { id: 'viewer-1', role: 'VIEWER' } },
+    mockAuthState: { user: { id: 'viewer-1', role: 'VIEWER' } as { id: string; role: string; permissions?: string[] } },
 }));
 
 vi.mock('../services/api', () => ({
@@ -48,7 +48,8 @@ vi.mock('react-router-dom', async (importOriginal) => ({
 vi.mock('../store/authStore', () => ({
     useAuthStore: () => mockAuthState,
     isAdmin: () => false,
-    hasPermission: () => mockAuthState.user.role === 'MANAGER',
+    hasPermission: (_user: unknown, permission: string) => mockAuthState.user.role === 'MANAGER'
+        || Boolean(mockAuthState.user.permissions?.includes(permission)),
     isRoleAtLeast: (user: { role: string } | null, minimumRole: string) => {
         const hierarchy = ['REQUESTER', 'VIEWER', 'TECHNICIAN', 'MANAGER', 'ADMIN', 'SUPER_ADMIN'];
         return !!user && hierarchy.indexOf(user.role) >= hierarchy.indexOf(minimumRole);
@@ -653,6 +654,19 @@ describe('WorkOrderDetail', () => {
             fireEvent.change(screen.getByLabelText('workOrders.assignedPerson'), { target: { value: 'tech-2' } });
             fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
             await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith('workOrders.recordModifiedRefresh'));
+        });
+
+        it('offers edit to a create-only technician only on orders they created or are assigned', async () => {
+            mockAuthState.user = { id: 'tech-9', role: 'TECHNICIAN', permissions: ['WORK_ORDER_CREATE'] };
+            mockWorkOrdersAPI.getById.mockResolvedValue({ data: buildWorkOrder({ status: 'OPEN', createdById: 'tech-9' }) });
+            const first = renderWorkOrder();
+            expect(await screen.findByRole('button', { name: 'common.edit' })).toBeInTheDocument();
+            first.unmount();
+
+            mockWorkOrdersAPI.getById.mockResolvedValue({ data: buildWorkOrder({ status: 'OPEN', createdById: 'someone', assignedToId: 'other' }) });
+            renderWorkOrder();
+            await screen.findByText('Inspect pump');
+            expect(screen.queryByRole('button', { name: 'common.edit' })).not.toBeInTheDocument();
         });
 
         it('hides edit and assignment from a technician without manage or create permission', async () => {

@@ -575,6 +575,10 @@
     "confirmDeleteTimeEntryTitle": "¿Eliminar el registro de tiempo?",
     "totalTime": "Tiempo total",
     "checklistStepRemoved": "Paso eliminado",
+    "editNotices": {
+      "conflict": "Otra persona cambió esta orden de trabajo. Sus cambios se conservan y los demás campos se actualizaron; revíselos y guarde de nuevo.",
+      "plannedEquipmentLocked": "El sistema y la pieza de una orden de mantenimiento planificado no se pueden cambiar."
+    },
     "cancelMaterialsNote": "Los materiales usados siguen descontados del stock; devuelva los no usados en Materiales usados.",
     "saveAsDraft": "Guardar como borrador",
     "commentPhotos": {
@@ -1285,6 +1289,7 @@
     "WORK_ORDER_NOT_FOUND": "Orden de trabajo no encontrada",
     "WORK_ORDER_FETCH_FAILED": "No se pudo obtener la orden de trabajo",
     "WORK_ORDER_WAITING_FORBIDDEN": "Solo el asignado o un administrador puede establecer el motivo de espera",
+    "WORK_ORDER_PLANNED_EQUIPMENT_LOCKED": "El sistema y la pieza de una orden de mantenimiento planificado no se pueden cambiar.",
     "WORK_ORDER_MATERIALS_NOT_RETURNED": "Esta orden de trabajo tiene materiales registrados como usados, por lo que no se puede eliminar. Consérvela (cancélela si el trabajo no se hará) y devuelva los materiales no usados en Materiales usados.",
     "PERSONNEL_NOT_FOUND": "Personal no encontrado",
     "PERSONNEL_RANK_FORBIDDEN": "No tiene permiso para gestionar personal con este rango",

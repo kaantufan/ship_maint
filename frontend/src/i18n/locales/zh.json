@@ -575,6 +575,10 @@
     "confirmDeleteTimeEntryTitle": "要删除此工时记录吗？",
     "totalTime": "总工时",
     "checklistStepRemoved": "步骤已移除",
+    "editNotices": {
+      "conflict": "其他人已修改此工单。您的修改已保留，其他字段已刷新；请检查后再次保存。",
+      "plannedEquipmentLocked": "计划维护工单的系统和部件不能更改。"
+    },
     "cancelMaterialsNote": "已用物料仍从库存中扣除；未使用的物料请在“已用物料”中退回。",
     "saveAsDraft": "保存为草稿",
     "commentPhotos": {
@@ -1285,6 +1289,7 @@
     "WORK_ORDER_NOT_FOUND": "工单未找到",
     "WORK_ORDER_FETCH_FAILED": "获取工单信息失败",
     "WORK_ORDER_WAITING_FORBIDDEN": "只有被分配人员或管理员才能设置等待原因",
+    "WORK_ORDER_PLANNED_EQUIPMENT_LOCKED": "计划维护工单的系统和部件不能更改。",
     "WORK_ORDER_MATERIALS_NOT_RETURNED": "此工单记录了已用物料，因此无法删除。请保留工单（如不再施工可取消），并在“已用物料”中退回未使用的物料。",
     "PERSONNEL_NOT_FOUND": "人员未找到",
     "PERSONNEL_RANK_FORBIDDEN": "您没有权限管理此职级的人员",

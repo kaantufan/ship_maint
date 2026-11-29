@@ -575,6 +575,10 @@
     "confirmDeleteTimeEntryTitle": "هل تريد حذف إدخال الوقت؟",
     "totalTime": "إجمالي الوقت",
     "checklistStepRemoved": "تمت إزالة الخطوة",
+    "editNotices": {
+      "conflict": "قام شخص آخر بتغيير أمر العمل هذا. تم الاحتفاظ بتغييراتك وتحديث الحقول الأخرى؛ راجعها ثم احفظ مرة أخرى.",
+      "plannedEquipmentLocked": "لا يمكن تغيير النظام والقطعة في أمر عمل الصيانة المخططة."
+    },
     "cancelMaterialsNote": "تبقى المواد المستخدمة مخصومة من المخزون؛ أعد غير المستخدمة من قسم المواد المستخدمة.",
     "saveAsDraft": "حفظ كمسودة",
     "commentPhotos": {
@@ -1285,6 +1289,7 @@
     "WORK_ORDER_NOT_FOUND": "أمر العمل غير موجود",
     "WORK_ORDER_FETCH_FAILED": "فشل جلب بيانات أمر العمل",
     "WORK_ORDER_WAITING_FORBIDDEN": "يمكن للمُكلَّف أو المشرف فقط تحديد سبب الانتظار",
+    "WORK_ORDER_PLANNED_EQUIPMENT_LOCKED": "لا يمكن تغيير النظام والقطعة في أمر عمل الصيانة المخططة.",
     "WORK_ORDER_MATERIALS_NOT_RETURNED": "هذا الأمر مسجّل عليه مواد مستخدمة، لذا لا يمكن حذفه. احتفظ به (وألغِه إذا لن يُنفَّذ العمل) وأعد المواد غير المستخدمة من قسم المواد المستخدمة.",
     "PERSONNEL_NOT_FOUND": "الموظف غير موجود",
     "PERSONNEL_RANK_FORBIDDEN": "ليس لديك صلاحية لإدارة موظفين بهذا الرتبة",

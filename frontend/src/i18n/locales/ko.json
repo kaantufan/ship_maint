@@ -575,6 +575,10 @@
     "confirmDeleteTimeEntryTitle": "시간 기록을 삭제하시겠습니까?",
     "totalTime": "총 시간",
     "checklistStepRemoved": "단계가 삭제되었습니다",
+    "editNotices": {
+      "conflict": "다른 사용자가 이 작업 지시서를 변경했습니다. 변경 내용은 유지되고 다른 항목은 새로 고쳐졌습니다. 확인한 후 다시 저장하세요.",
+      "plannedEquipmentLocked": "계획 정비 작업 지시서의 시스템과 부품은 변경할 수 없습니다."
+    },
     "cancelMaterialsNote": "사용한 자재는 재고에서 차감된 상태로 남습니다. 사용하지 않은 자재는 사용 자재에서 반납하세요.",
     "saveAsDraft": "임시 저장",
     "commentPhotos": {
@@ -1285,6 +1289,7 @@
     "WORK_ORDER_NOT_FOUND": "작업 지시서를 찾을 수 없습니다",
     "WORK_ORDER_FETCH_FAILED": "작업 지시서를 가져오는 데 실패했습니다",
     "WORK_ORDER_WAITING_FORBIDDEN": "담당자 또는 관리자만 대기 이유를 설정할 수 있습니다",
+    "WORK_ORDER_PLANNED_EQUIPMENT_LOCKED": "계획 정비 작업 지시서의 시스템과 부품은 변경할 수 없습니다.",
     "WORK_ORDER_MATERIALS_NOT_RETURNED": "이 작업 지시서에는 사용한 자재가 기록되어 있어 삭제할 수 없습니다. 작업 지시서는 유지하고(작업을 하지 않으면 취소) 사용하지 않은 자재는 사용 자재에서 반납하세요.",
     "PERSONNEL_NOT_FOUND": "직원을 찾을 수 없습니다",
     "PERSONNEL_RANK_FORBIDDEN": "이 직급의 직원을 관리할 권한이 없습니다",

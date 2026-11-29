@@ -619,6 +619,10 @@
     "confirmDeleteTimeEntryTitle": "Zaman kaydı silinsin mi?",
     "totalTime": "Toplam Süre",
     "checklistStepRemoved": "Adım kaldırıldı",
+    "editNotices": {
+      "conflict": "Bu iş emrini başka biri değiştirdi. Sizin değişiklikleriniz korundu, diğer alanlar yenilendi; kontrol edip yeniden kaydedin.",
+      "plannedEquipmentLocked": "Planlı bakım iş emrinin sistemi ve parçası değiştirilemez."
+    },
     "cancelMaterialsNote": "Kullanılan malzemeler stoktan düşülmüş olarak kalır; kullanılmayanları Kullanılan Malzemeler bölümünden iade edin.",
     "saveAsDraft": "Taslak olarak kaydet",
     "commentPhotos": {
@@ -1633,6 +1637,7 @@
     "WORK_ORDER_NOT_FOUND": "İş emri bulunamadı",
     "WORK_ORDER_FETCH_FAILED": "İş emri bilgileri alınamadı",
     "WORK_ORDER_WAITING_FORBIDDEN": "Yalnızca atanan kişi veya yönetici bekleme nedeni belirleyebilir",
+    "WORK_ORDER_PLANNED_EQUIPMENT_LOCKED": "Planlı bakım iş emrinin sistemi ve parçası değiştirilemez.",
     "WORK_ORDER_MATERIALS_NOT_RETURNED": "Bu iş emrinde kullanılmış malzeme kayıtlı olduğu için silinemez. İş emrini saklayın (iş yapılmayacaksa iptal edin) ve kullanılmayan malzemeleri Kullanılan Malzemeler bölümünden iade edin.",
     "PERSONNEL_NOT_FOUND": "Personel bulunamadı",
     "PERSONNEL_RANK_FORBIDDEN": "Bu rütbedeki personeli yönetme yetkiniz bulunmamaktadır",
