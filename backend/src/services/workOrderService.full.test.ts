@@ -916,6 +916,10 @@ describe('changeWorkOrderStatus', () => {
             ['the assignee cancels', 'OPEN', 'CANCELLED', createOnly, { assignedToId: 'tech-1' }, CANCEL],
             ['the assignee reopens', 'CANCELLED', 'DRAFT', createOnly, { assignedToId: 'tech-1' }, CANCEL],
             ['a work-order manager cancels', 'OPEN', 'CANCELLED', manager, {}, null],
+            ['the creator with WORK_ORDER_CREATE cancels their own draft', 'DRAFT', 'CANCELLED', createOnly, { createdById: 'tech-1' }, null],
+            ['the creator cancels their own order once it is open', 'OPEN', 'CANCELLED', createOnly, { createdById: 'tech-1' }, CANCEL],
+            ['the creator without a rank cancels their own draft', 'DRAFT', 'CANCELLED', noRank, { createdById: 'tech-1' }, CANCEL],
+            ['a create-only technician cancels a draft of someone else', 'DRAFT', 'CANCELLED', createOnly, {}, CANCEL],
             ['a work-order manager starts an order of someone else', 'OPEN', 'IN_PROGRESS', manager, { assignedToId: 'tech-9' }, null],
         ])('%s', async (_label, from, to, actor, overrides, code) => {
             const existing = buildWorkOrder({ status: from, version: 1, createdById: 'someone-else', ...overrides });

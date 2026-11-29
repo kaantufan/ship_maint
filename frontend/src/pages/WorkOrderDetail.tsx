@@ -430,7 +430,7 @@ export default function WorkOrderDetail() {
                                 <CheckCircle2 size={14} /> {i18t('workOrders.complete')}
                             </button>
                         )}
-                        {canEdit && workOrder.status !== 'CANCELLED' && canManage && (
+                        {(canManage || (workOrder.status === 'DRAFT' && workOrder.createdById === user?.id && canEditDetails)) && (
                             <button onClick={() => setShowCancelConfirm(true)} className="btn-secondary text-n-crit flex items-center gap-1.5 text-sm">
                                 <XCircle size={14} /> {i18t('workOrders.cancelAction')}
                             </button>

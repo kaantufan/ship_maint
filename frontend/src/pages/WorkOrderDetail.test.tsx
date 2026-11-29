@@ -669,18 +669,19 @@ describe('WorkOrderDetail', () => {
             expect(screen.queryByRole('button', { name: 'common.edit' })).not.toBeInTheDocument();
         });
 
-        it('lets a create-only creator open their own draft but neither start nor cancel others\' work', async () => {
+        it('lets a create-only creator open or cancel their own draft but not start or cancel it once open', async () => {
             mockAuthState.user = { id: 'tech-9', role: 'TECHNICIAN', permissions: ['WORK_ORDER_CREATE'] };
             mockWorkOrdersAPI.getById.mockResolvedValue({ data: buildWorkOrder({ status: 'DRAFT', createdById: 'tech-9' }) });
             const first = renderWorkOrder();
             expect(await screen.findByRole('button', { name: 'workOrders.start' })).toBeInTheDocument();
-            expect(screen.queryByRole('button', { name: 'workOrders.cancelAction' })).not.toBeInTheDocument();
+            expect(screen.getByRole('button', { name: 'workOrders.cancelAction' })).toBeInTheDocument();
             first.unmount();
 
             mockWorkOrdersAPI.getById.mockResolvedValue({ data: buildWorkOrder({ status: 'OPEN', createdById: 'tech-9', assignedToId: 'other' }) });
             renderWorkOrder();
             await screen.findByRole('button', { name: 'common.edit' });
             expect(screen.queryByRole('button', { name: 'workOrders.continue' })).not.toBeInTheDocument();
+            expect(screen.queryByRole('button', { name: 'workOrders.cancelAction' })).not.toBeInTheDocument();
             expect(screen.queryByPlaceholderText('Add new step...')).not.toBeInTheDocument();
         });
 

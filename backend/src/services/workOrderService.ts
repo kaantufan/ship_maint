@@ -850,7 +850,10 @@ export async function changeWorkOrderStatus(
 
     // Decided on the snapshot the claim below is bound to (same status and version).
     if (newStatus === 'CANCELLED' || existing.status === 'CANCELLED') {
-        if (!canManageWorkOrders(user)) {
+        // A creator may still withdraw their own draft (same edit rule as opening it); any other cancel is a manager's.
+        const ownDraft = newStatus === 'CANCELLED' && existing.status === 'DRAFT'
+            && existing.createdById === user.id && user.rank?.permissions?.includes('WORK_ORDER_CREATE');
+        if (!canManageWorkOrders(user) && !ownDraft) {
             throw new WorkOrderAuthorizationError(
                 'Only a work-order manager may cancel or reopen a work order',
                 'WORK_ORDER_CANCEL_FORBIDDEN',
