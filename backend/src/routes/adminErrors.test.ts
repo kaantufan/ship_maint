@@ -64,6 +64,14 @@ describe('sanitizeErrorText', () => {
         expect(sanitizeErrorText(null, 10)).toBeNull();
         expect(sanitizeErrorText('', 10)).toBeNull();
     });
+
+    it('also redacts camelCase secret parameters, valued fragments and encoded e-mails', () => {
+        expect(sanitizeErrorText('GET /x?accessToken=abc&inviteToken=def&page=2', 500)).toBe('GET /x?accessToken=[REDACTED]&inviteToken=[REDACTED]&page=2');
+        expect(sanitizeErrorText('https://app.neryth.test/impersonate#code=one-time-code', 500)).toBe('https://app.neryth.test/impersonate#[REDACTED]');
+        expect(sanitizeErrorText('/a?x=1&amp;jwt=eyJhbGci', 500)).toBe('/a?x=1&amp;jwt=[REDACTED]');
+        expect(sanitizeErrorText('user owner%40acme.test failed', 500)).toBe('user [email] failed');
+        expect(sanitizeErrorText('Issue #42 at app.js:1:2', 500)).toBe('Issue #42 at app.js:1:2');
+    });
 });
 
 describe('admin error reports', () => {
@@ -116,9 +124,9 @@ describe('admin error reports', () => {
                 { type: 'FRONTEND_ERROR', message: XSS_MESSAGE, userId: 'user-1' },
                 { type: 'FRONTEND_ERROR', message: XSS_MESSAGE, userId: 'user-2' },
             ]);
-        mocks.prisma.errorTrackingLog.findMany.mockResolvedValue([
+        mocks.prisma.errorTrackingLog.findFirst.mockResolvedValue(
             { id: 'error-1', type: 'FRONTEND_ERROR', message: XSS_MESSAGE, severity: 'error', metadata: { release: RELEASE } },
-        ]);
+        );
 
         const res = await run('get', '/groups', { query: { source: 'browser', days: '7' } });
 
@@ -138,6 +146,10 @@ describe('admin error reports', () => {
         }]);
         // Browser reports are the method-less rows; the period is applied to every query.
         expect(mocks.prisma.errorTrackingLog.groupBy.mock.calls[0][0].where.AND[0]).toEqual({ method: null });
+        // The latest row per group is one bounded, ordered lookup, never an in-memory distinct.
+        expect(mocks.prisma.errorTrackingLog.findFirst).toHaveBeenCalledTimes(1);
+        expect(mocks.prisma.errorTrackingLog.findFirst).toHaveBeenCalledWith(expect.objectContaining({ orderBy: { createdAt: 'desc' } }));
+        expect(mocks.prisma.errorTrackingLog.findMany).not.toHaveBeenCalled();
         expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({
             action: 'ERROR_REPORT_GROUPS_VIEW',
             actor: expect.objectContaining({ id: 'admin-1', role: 'SUPER_ADMIN' }),
@@ -196,7 +208,7 @@ describe('admin error reports', () => {
         expect(data.stats.count).toBe(3);
         expect(data.occurrences).toEqual([{ id: 'error-1', createdAt, company: { id: 'company-1', name: 'Acme Marine' }, endpoint: '/a?code=[REDACTED]', statusCode: null, release: null }]);
         // Only browser and server rows are reachable, never login failures by id.
-        expect(mocks.prisma.errorTrackingLog.findFirst.mock.calls[0][0].where.AND[1]).toEqual({ OR: [{ method: null }, { type: 'SERVER_ERROR' }] });
+        expect(mocks.prisma.errorTrackingLog.findFirst.mock.calls[0][0].where.AND[1]).toEqual({ OR: [{ method: null }, { type: 'SERVER_ERROR', method: { not: null } }] });
         expect(mocks.prisma.errorTrackingLog.findMany).toHaveBeenCalledWith(expect.objectContaining({ take: 20 }));
         expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({
             action: 'ERROR_REPORT_VIEW',

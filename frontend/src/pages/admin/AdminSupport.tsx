@@ -26,7 +26,8 @@ function Threads({ companyId }: { companyId: string }) {
     const client = useQueryClient();
     const canReply = useAdminCan('support.reply');
     const [params, setParams] = useSearchParams();
-    const status = params.get('status') || '';
+    // A feedback state in the URL (e.g. from a landing tile) is not a thread state; ignore it.
+    const status = (THREAD_STATUSES as readonly string[]).includes(params.get('status') ?? '') ? params.get('status')! : '';
     const [selectedId, setSelectedId] = useState('');
     const [reply, setReply] = useState('');
     const threads = useQuery({ queryKey: ['admin', 'support', companyId, status], queryFn: () => adminSupportAPI.list({ ...(companyId ? { companyId } : {}), ...(status ? { status } : {}) }) });
@@ -118,7 +119,7 @@ function Feedback({ companyId }: { companyId: string }) {
     const client = useQueryClient();
     const canChange = useAdminCan('support.reply');
     const [params, setParams] = useSearchParams();
-    const status = (params.get('status') || '') as AdminFeedbackStatus | '';
+    const status = (ADMIN_FEEDBACK_STATUSES as readonly string[]).includes(params.get('status') ?? '') ? params.get('status') as AdminFeedbackStatus : '';
     const [page, setPage] = useState(1);
     const feedback = useQuery({ queryKey: ['admin', 'feedback', companyId, status, page], queryFn: () => analyticsAPI.getFeedback(page, FEEDBACK_PAGE_SIZE, { ...(companyId ? { companyId } : {}), ...(status ? { status } : {}) }) });
     const change = useMutation({ mutationFn: ({ id, next }: { id: string; next: AdminFeedbackStatus }) => adminSupportAPI.updateFeedbackStatus(id, next), onSuccess: () => { void client.invalidateQueries({ queryKey: ['admin', 'feedback'] }); void client.invalidateQueries({ queryKey: ['admin', 'support-summary'] }); } });
@@ -190,7 +191,8 @@ export default function AdminSupport() {
                     <Button type="button" size="sm" variant={tab === 'feedback' ? 'default' : 'ghost'} aria-pressed={tab === 'feedback'} onClick={() => selectTab('feedback')}>{t('admin.inbox.feedbackTab')}</Button>
                 </div>
             )}
-            {tab === 'feedback' ? <Feedback companyId={companyId} /> : <Threads companyId={companyId} />}
+            {/* Keyed by tenant so paging and the open thread reset when the tenant filter changes. */}
+            {tab === 'feedback' ? <Feedback key={companyId} companyId={companyId} /> : <Threads key={companyId} companyId={companyId} />}
         </div>
     );
 }

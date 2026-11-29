@@ -99,6 +99,15 @@ describe('operator support inbox', () => {
         await waitFor(() => expect(mocks.adminSupportAPI.updateStatus).toHaveBeenCalledWith('thread-1', 'CLOSED'));
     });
 
+    it('ignores a feedback state in the URL on the threads tab (support role deep link)', async () => {
+        setAdmin('PLATFORM_SUPPORT', ['support.read']);
+        mocks.adminSupportAPI.list.mockResolvedValue([]);
+        renderPage(<AdminSupport />, '/admin/support?tab=feedback&status=NEW');
+
+        expect(await screen.findByText('feedback.support.noInbox')).toBeInTheDocument();
+        expect(mocks.adminSupportAPI.list).toHaveBeenCalledWith({});
+    });
+
     it('filters by state and shows the empty state', async () => {
         mocks.adminSupportAPI.list.mockResolvedValue([]);
         renderPage(<AdminSupport />);
@@ -221,6 +230,15 @@ describe('operator landing signals', () => {
         await waitFor(() => expect(screen.getAllByText('admin.inbox.loadFailed').length).toBeGreaterThan(0));
         expect(screen.queryByText('admin.signals.newErrorGroups')).toBeNull();
         expect(mocks.adminErrorsAPI.summary).not.toHaveBeenCalled();
+    });
+
+    it('never shows the feedback tile while the summary is still loading', () => {
+        mocks.adminSupportAPI.summary.mockReturnValue(new Promise(() => undefined));
+        mocks.adminErrorsAPI.summary.mockReturnValue(new Promise(() => undefined));
+        renderPage(<AdminOperatorSignals />, '/admin');
+
+        expect(screen.getByText('admin.signals.openThreads')).toBeInTheDocument();
+        expect(screen.queryByText('admin.signals.newFeedback')).toBeNull();
     });
 
     it('drops the feedback tile for a role without a feedback scope', async () => {

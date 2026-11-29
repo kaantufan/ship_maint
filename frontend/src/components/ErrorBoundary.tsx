@@ -43,7 +43,8 @@ class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
                 metadata: {
                     componentStack: errorInfo.componentStack?.slice(0, 2000),
                     userAgent: navigator.userAgent,
-                    url: window.location.href,
+                    // The fragment can hold a one-time handoff code; never report it.
+                    url: window.location.href.split('#')[0],
                     release: frontendReleaseSha() ?? undefined,
                 },
             };

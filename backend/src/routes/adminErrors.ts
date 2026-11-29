@@ -24,11 +24,16 @@ const router = Router();
 const DAY_MS = 24 * 60 * 60 * 1000;
 const RELEASE_SHA = /^[0-9a-f]{40}$/;
 const URL_WITH_QUERY = /[^\s"'()<>]+\?[^\s"'()<>]+/g;
-const EMAIL = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
+// Broader than the ingest list: any parameter whose name contains a secret-like word (camelCase, &amp; split).
+const SECRET_PARAM = /([?&;][^=&#\s"'()<>]*(?:token|secret|password|passwd|jwt|sig|key|code|session|auth)[^=&#\s"'()<>]*=)[^&#\s"'()<>]*/gi;
+// Fragments with values carry one-time codes here (impersonation handoff uses #code=).
+const VALUED_FRAGMENT = /#[^\s"'()<>]*=[^\s"'()<>]*/g;
+const EMAIL = /[A-Z0-9._%+-]+(?:@|%40)[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 const SUMMARY_GROUP_CAP = 1000;
 
 const BROWSER_WHERE: Prisma.ErrorTrackingLogWhereInput = { method: null };
-const SERVER_WHERE: Prisma.ErrorTrackingLogWhereInput = { type: 'SERVER_ERROR' };
+// The method keeps anonymous reports that claim type SERVER_ERROR out of the server bucket.
+const SERVER_WHERE: Prisma.ErrorTrackingLogWhereInput = { type: 'SERVER_ERROR', method: { not: null } };
 const SOURCE_WHERE: Record<string, Prisma.ErrorTrackingLogWhereInput> = {
     browser: BROWSER_WHERE,
     server: SERVER_WHERE,
@@ -40,6 +45,8 @@ export function sanitizeErrorText(value: unknown, max: number): string | null {
     if (value === null || value === undefined || value === '') return null;
     const text = String(value)
         .replace(URL_WITH_QUERY, (url) => redactSensitiveQueryParams(url))
+        .replace(SECRET_PARAM, '$1[REDACTED]')
+        .replace(VALUED_FRAGMENT, '#[REDACTED]')
         .replace(EMAIL, '[email]');
     return text.length > max ? `${text.slice(0, max)}…` : text;
 }
@@ -180,12 +187,12 @@ router.get(
                 : where;
             // shortcut: distinct tenants/users are counted from per-pair groupBy rows; fine for pilot volumes, move to SQL COUNT(DISTINCT) if it grows.
             const [latest, tenantRows, userRows] = groups.length ? await Promise.all([
-                prisma.errorTrackingLog.findMany({
-                    where: inGroups,
+                // One indexed row per group; Prisma's `distinct` would de-duplicate every matching row in memory.
+                Promise.all(groups.map((group) => prisma.errorTrackingLog.findFirst({
+                    where: { AND: [where, { type: group.type, message: group.message }] },
                     orderBy: { createdAt: 'desc' },
-                    distinct: ['type', 'message'],
                     select: { id: true, type: true, message: true, severity: true, metadata: true },
-                }),
+                }))).then((rows) => rows.filter((row): row is NonNullable<typeof row> => row !== null)),
                 prisma.errorTrackingLog.groupBy({ by: ['type', 'message', 'companyId'], where: { AND: [inGroups, { companyId: { not: null } }] } }),
                 prisma.errorTrackingLog.groupBy({ by: ['type', 'message', 'userId'], where: { AND: [inGroups, { userId: { not: null } }] } }),
             ]) : [[], [], []];

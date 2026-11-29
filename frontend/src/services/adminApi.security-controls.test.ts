@@ -209,8 +209,8 @@ describe('remaining platform control-plane adapters', () => {
         // A degraded (503) detailed health still carries the release, so it is read, not thrown.
         transport.get.mockResolvedValueOnce({ data: { status: 'degraded', release: { sha: 'a'.repeat(40), builtAt: null } } });
         await expect(adminReleaseAPI.backend()).resolves.toEqual({ sha: 'a'.repeat(40), builtAt: null });
-        const options = transport.get.mock.calls.at(-1)![1] as { validateStatus: (status: number) => boolean };
-        expect(transport.get.mock.calls.at(-1)![0]).toBe('/health/detailed');
+        const [path, options] = transport.get.mock.calls[transport.get.mock.calls.length - 1] as [string, { validateStatus: (status: number) => boolean }];
+        expect(path).toBe('/health/detailed');
         expect([200, 503, 401, 500].map(options.validateStatus)).toEqual([true, true, false, false]);
         transport.get.mockResolvedValueOnce({ data: {} });
         await expect(adminReleaseAPI.backend()).resolves.toEqual({ sha: null, builtAt: null });
