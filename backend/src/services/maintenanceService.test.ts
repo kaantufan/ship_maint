@@ -146,6 +146,8 @@ describe('maintenanceService', () => {
             });
         });
         db.maintenanceRecord.updateMany.mockResolvedValue({ count: 1 });
+        // An approval re-reads its part under lock: serve the part of the record under review.
+        db.part.findFirst.mockImplementation(async () => (await db.maintenanceRecord.findFirst.mock.results.at(-1)?.value)?.part ?? null);
     });
 
     // ═══════════════════════════════════════════════════════════════════════
@@ -1131,6 +1133,38 @@ describe('maintenanceService', () => {
                 await approve(fresh(), '2026-01-01', 900, true);
                 const schedule = db.part.updateMany.mock.calls.map((call) => call[0]).find((call) => 'lastMaintenanceDate' in call.data);
                 expect(schedule.where).toEqual({ id: 'part-1', companyId: 'company-1', deletedAt: null, version: 1 });
+            });
+
+            it('decides on the locked part row, not the copy read before the lock', async () => {
+                db.$queryRaw.mockResolvedValue([]);
+                const stale = buildPart({ id: 'part-1', version: 1, lastMaintenanceDate: new Date('2026-01-01'), runningHoursEnabled: false });
+                db.maintenanceRecord.findFirst.mockResolvedValue(buildMaintenanceRecord({
+                    id: 'mr-x', status: MaintenanceStatus.PENDING, partId: 'part-1', performedDate: new Date('2026-02-01'), part: stale,
+                }));
+                // Meanwhile an admin set the last maintenance to March: the February record is now older.
+                db.part.findFirst.mockResolvedValue({ ...stale, version: 2, lastMaintenanceDate: new Date('2026-03-01') });
+                db.part.updateMany.mockResolvedValue({ count: 1 });
+
+                await reviewMaintenanceRecord(db as unknown as Parameters<typeof reviewMaintenanceRecord>[0], 'mr-x', { status: 'APPROVED' }, buildAdminUser());
+
+                const sql = db.$queryRaw.mock.calls.map((call) => (call[0] as TemplateStringsArray).join('?'));
+                const lockAt = sql.findIndex((text) => text.includes('FROM "parts"'));
+                expect(lockAt).toBeGreaterThan(sql.findIndex((text) => text.includes('FROM "facilities"')));
+                expect(db.part.findFirst).toHaveBeenCalledWith({ where: { id: 'part-1', companyId: 'company-1', deletedAt: null } });
+                expect(db.part.updateMany).not.toHaveBeenCalled();
+            });
+
+            it('fails the approval when the part was deleted mid-approval', async () => {
+                const part = buildPart({ id: 'part-1', version: 1, runningHoursEnabled: false });
+                db.maintenanceRecord.findFirst.mockResolvedValue(buildMaintenanceRecord({
+                    id: 'mr-x', status: MaintenanceStatus.PENDING, partId: 'part-1', performedDate: new Date('2026-02-01'), part,
+                }));
+                db.part.findFirst.mockResolvedValue(null);
+
+                await expect(reviewMaintenanceRecord(
+                    db as unknown as Parameters<typeof reviewMaintenanceRecord>[0], 'mr-x', { status: 'APPROVED' }, buildAdminUser(),
+                )).rejects.toThrow(OptimisticLockError);
+                expect(db.notification.create).not.toHaveBeenCalled();
             });
 
             it('a part with no last maintenance yet takes the first approved record', async () => {

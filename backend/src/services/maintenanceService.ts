@@ -497,7 +497,15 @@ export async function reviewMaintenanceRecordInTransaction(
         }
 
         if (input.status === 'APPROVED') {
-            const part = existing.part;
+            // Decide on a locked, fresh row: the include above was read before any lock. Lock order
+            // matches update/delete: user, facility, assignment, (work order), record, then part.
+            await lockMaintenancePart(tx, existing.partId, user.companyId);
+            const part = await tx.part.findFirst({
+                where: { id: existing.partId, companyId: user.companyId, deletedAt: null },
+            });
+            if (!part) {
+                throw new OptimisticLockError('Part was modified by another user during approval. Please try again.');
+            }
             const hoursReading = part.runningHoursEnabled ? existing.runningHoursReading : null;
             // The record's date orders maintenance. An older record (e.g. offline work synced late)
             // joins the history and leaves the schedule alone; otherwise it is the latest
