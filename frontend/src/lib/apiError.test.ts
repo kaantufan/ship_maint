@@ -125,6 +125,8 @@ describe('localizeApiErrorMessage status fallback', () => {
         (code) => {
             for (const locale of [en, tr]) {
                 expect((locale.errors as Record<string, string>)[code]).toContain(SUPPORT_EMAIL);
+                // Nobody in a locked-out workspace can sign in, so no text may send them to an in-app page.
+                expect((locale.errors as Record<string, string>)[code]).not.toContain(locale.nav.subscription);
             }
         },
     );
