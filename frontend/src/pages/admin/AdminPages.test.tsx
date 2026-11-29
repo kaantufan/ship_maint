@@ -409,6 +409,17 @@ describe('Admin authentication shell', () => {
         expect(screen.getByText('common.unknownUser')).toBeInTheDocument();
     });
 
+    it('lists error reports only for roles that can read them', async () => {
+        renderQuery(<Routes><Route path="/admin/*" element={<AdminLayout />}><Route index element={<p>dashboard outlet</p>} /></Route></Routes>, ['/admin']);
+        await screen.findByText('dashboard outlet');
+        expect(screen.queryByRole('link', { name: 'admin.errorReports.title' })).toBeNull();
+        expect(screen.getAllByRole('link', { name: 'feedback.support.inbox' }).length).toBeGreaterThan(0);
+
+        const withErrors = { ...adminUser, permissions: [...adminUser.permissions, 'security.read'] as const };
+        useAdminStore.setState({ adminUser: withErrors });
+        expect((await screen.findAllByRole('link', { name: 'admin.errorReports.title' })).length).toBeGreaterThan(0);
+    });
+
     it('validates an in-memory bootstrap session before attempting refresh', async () => {
         mocks.adminAuthAPI.me.mockResolvedValue({ user: adminUser, authLevel: 'RECOVERY', sessionId: 'session-bootstrap' });
         mocks.adminAuthAPI.refreshSession.mockRejectedValue(new Error('refresh should not run after login'));

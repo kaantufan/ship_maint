@@ -318,3 +318,87 @@ describe('admin error reports', () => {
         clock.mockRestore();
     });
 });
+
+/** Evaluates the Prisma where shapes these routes build, so scopes are checked against real rows. */
+type Row = { id: string; type: string; message: string; method: string | null; companyId: string | null; userId: string | null; createdAt: Date };
+type WhereNode = Record<string, unknown>;
+function matches(row: Row, where: WhereNode): boolean {
+    return Object.entries(where).every(([key, condition]) => {
+        if (key === 'AND') return (condition as WhereNode[]).every((part) => matches(row, part));
+        if (key === 'OR') return (condition as WhereNode[]).some((part) => matches(row, part));
+        const value = row[key as keyof Row];
+        if (condition === null) return value === null;
+        if (condition && typeof condition === 'object' && !(condition instanceof Date)) {
+            const ops = condition as { not?: unknown; gte?: Date };
+            if ('not' in ops) return value !== ops.not;
+            if (ops.gte) return (value as Date) >= ops.gte;
+        }
+        return value === condition;
+    });
+}
+
+describe('error-report scopes against rows that share a type and message', () => {
+    const now = new Date();
+    const rows: Row[] = [
+        { id: 'server-1', type: 'SERVER_ERROR', message: 'boom', method: 'GET', companyId: 'company-1', userId: 'user-1', createdAt: now },
+        { id: 'browser-fake-server', type: 'SERVER_ERROR', message: 'boom', method: null, companyId: null, userId: null, createdAt: now },
+        { id: 'not-found', type: 'NOT_FOUND', message: 'boom', method: 'GET', companyId: 'company-1', userId: 'user-1', createdAt: now },
+        { id: 'login-failed', type: 'LOGIN_FAILED', message: 'Invalid credentials', method: 'POST', companyId: 'company-1', userId: 'user-2', createdAt: now },
+        { id: 'browser-login-text', type: 'LOGIN_FAILED', message: 'Invalid credentials', method: null, companyId: null, userId: null, createdAt: now },
+    ];
+    const pick = (where: WhereNode) => rows.filter((row) => matches(row, where)).map((row) => row.id);
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mocks.audit.mockResolvedValue({ id: 'audit-1' });
+        mocks.prisma.company.findMany.mockResolvedValue([]);
+        mocks.prisma.user.findUnique.mockResolvedValue(null);
+        mocks.prisma.errorTrackingLog.findFirst.mockResolvedValue(null);
+    });
+
+    it('the server list and its per-group lookups see only real server rows', async () => {
+        mocks.prisma.errorTrackingLog.groupBy.mockImplementation(async (args: { by: string[] }) => (args.by.length === 2 ? [{ type: 'SERVER_ERROR', message: 'boom', _count: { _all: 1 }, _min: { createdAt: now }, _max: { createdAt: now } }] : []));
+        await run('get', '/groups', { query: { source: 'server' } });
+
+        const [list, tenants, users] = mocks.prisma.errorTrackingLog.groupBy.mock.calls.map(([args]) => args.where as WhereNode);
+        expect(pick(list)).toEqual(['server-1']);
+        expect(pick(tenants)).toEqual(['server-1']);
+        expect(pick(users)).toEqual(['server-1']);
+        expect(pick(mocks.prisma.errorTrackingLog.findFirst.mock.calls[0][0].where)).toEqual(['server-1']);
+    });
+
+    it('the browser list never pulls in a login failure with the same type and message', async () => {
+        mocks.prisma.errorTrackingLog.groupBy.mockImplementation(async (args: { by: string[] }) => (args.by.length === 2 ? [{ type: 'LOGIN_FAILED', message: 'Invalid credentials', _count: { _all: 1 }, _min: { createdAt: now }, _max: { createdAt: now } }] : []));
+        await run('get', '/groups', { query: { source: 'browser' } });
+
+        for (const [args] of mocks.prisma.errorTrackingLog.groupBy.mock.calls) {
+            expect(pick(args.where)).not.toContain('login-failed');
+        }
+        expect(pick(mocks.prisma.errorTrackingLog.groupBy.mock.calls[1][0].where)).toEqual([]);
+    });
+
+    it('a detail group and the id lookup exclude login failures and 4xx rows', async () => {
+        const browserRow = { ...rows[4], severity: 'error', stackTrace: null, endpoint: null, statusCode: null, userAgent: null, metadata: null };
+        mocks.prisma.errorTrackingLog.findFirst.mockResolvedValueOnce(browserRow);
+        mocks.prisma.errorTrackingLog.aggregate.mockResolvedValue({ _count: { _all: 1 }, _min: { createdAt: now }, _max: { createdAt: now } });
+        mocks.prisma.errorTrackingLog.findMany.mockResolvedValue([]);
+        await run('get', '/:id', { params: { id: '11111111-1111-4111-8111-111111111111' } });
+
+        expect(pick(mocks.prisma.errorTrackingLog.aggregate.mock.calls[0][0].where)).toEqual(['browser-login-text']);
+        expect(pick(mocks.prisma.errorTrackingLog.findMany.mock.calls[0][0].where)).toEqual(['browser-login-text']);
+        const lookup = mocks.prisma.errorTrackingLog.findFirst.mock.calls[0][0].where.AND[1];
+        expect(pick(lookup)).toEqual(['server-1', 'browser-fake-server', 'browser-login-text']);
+    });
+
+    it('the summary counts only server rows', async () => {
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2031-01-01T00:00:00.000Z'));
+        mocks.prisma.errorTrackingLog.groupBy.mockResolvedValue([]);
+        try {
+            await run('get', '/summary');
+            const where = mocks.prisma.errorTrackingLog.groupBy.mock.calls[0][0].where as { AND: WhereNode[] };
+            expect(pick(where.AND[0])).toEqual(['server-1']);
+        } finally {
+            clock.mockRestore();
+        }
+    });
+});

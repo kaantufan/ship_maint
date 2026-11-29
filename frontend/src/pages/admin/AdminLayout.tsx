@@ -15,7 +15,7 @@ import {
     UserPlus,
     X,
 } from '@phosphor-icons/react';
-import { useAdminStore } from '../../store/adminStore';
+import { useAdminCan, useAdminStore } from '../../store/adminStore';
 import { adminAuthAPI } from '../../services/adminApi';
 import NerythLogo from '../../components/NerythLogo';
 import { Button } from '../../components/ui/button';
@@ -155,6 +155,7 @@ export default function AdminLayout() {
         };
     }, [mobileOpen]);
 
+    const canReadErrors = useAdminCan('security.read');
     const navGroups = useMemo(() => {
         const overview: NavItem[] = [
             { to: '/admin', label: t('nav.dashboard'), icon: SquaresFour, exact: true },
@@ -163,7 +164,8 @@ export default function AdminLayout() {
             { to: '/admin/usage', label: t('admin.usage.title'), icon: ChartLineUp },
             { to: '/admin/ai-usage', label: t('admin.dashboard.aiUsage'), icon: ChartLineUp },
             { to: '/admin/support', label: t('feedback.support.inbox'), icon: ChatCircleText },
-            { to: '/admin/errors', label: t('admin.errorReports.title'), icon: Bug },
+            // The error view needs security.read; the support role would only see a load failure.
+            ...(canReadErrors ? [{ to: '/admin/errors', label: t('admin.errorReports.title'), icon: Bug }] : []),
         ];
         const access: NavItem[] = [
             { to: '/admin/security', label: t('admin.security.title'), icon: ShieldCheck },
@@ -181,7 +183,7 @@ export default function AdminLayout() {
                 { label: t('nav.management'), items: tenants },
             ];
         return groups.filter((group) => group.items.length > 0);
-    }, [isRecoveryRestricted, t]);
+    }, [canReadErrors, isRecoveryRestricted, t]);
 
     const filteredItems = navGroups.flatMap((group) => group.items)
         .filter((item) => !search || foldForSearch(item.label).includes(foldForSearch(search)));

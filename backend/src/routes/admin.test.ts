@@ -1447,6 +1447,7 @@ describe('Admin Routes', () => {
                     data: expect.objectContaining({
                         action: 'IMPERSONATE',
                         targetUserId: 'tenant-admin-1',
+                        description: expect.stringContaining('Reason: Ticket 42: pump alarm'),
                         metadata: expect.objectContaining({ reason: 'Ticket 42: pump alarm' })})})
             );
         });
