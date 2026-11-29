@@ -7,6 +7,7 @@ import {
     canManagePersonnel,
     canWriteWithPermission,
     isAdmin,
+    isTenantAdmin,
     useAuthStore,
 } from "../store/authStore";
 import { useFacilityStore } from "../store/facilityStore";
@@ -68,7 +69,7 @@ export default function SetupChecklist({ facilityCount, personnelCount, partsCou
 
         return [
             ...(isAdmin(user) ? [{ key: "facility", done: facilityCount > 0, label: t("onboarding.setup.firstFacility", { defaultValue: "Add your first {{facility}}", facility: term.facility }), to: "/facilities", duration: t("onboarding.setup.duration1m", "1 min") }] : []),
-            ...(canManagePersonnel(user) ? [{ key: "personnel", done: personnelCount > 0, label: t("onboarding.setup.firstPersonnel", "Invite your first team member"), to: "/personnel", duration: t("onboarding.setup.duration30s", "30 sec") }] : []),
+            ...(canManagePersonnel(user) ? [{ key: "personnel", done: personnelCount > 0, label: t("onboarding.setup.firstPersonnel", "Invite your first team member"), to: isTenantAdmin(user) ? "/access-management?create=true" : "/personnel", duration: t("onboarding.setup.duration30s", "30 sec") }] : []),
             ...(isAdmin(user) ? [{
                 key: "parts",
                 done: partsCount > 0,

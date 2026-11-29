@@ -327,6 +327,8 @@ describe('Access Management', () => {
         expect(adminIds).toContain('access-management');
         expect(managerIds).not.toContain('access-management');
         expect(superAdminIds).not.toContain('access-management');
+        // One menu entry for people: the tenant admin opens Personnel from here.
+        expect(adminIds).not.toContain('personnel');
     });
 
     it('does not expose the access-management command to non-admin users', () => {

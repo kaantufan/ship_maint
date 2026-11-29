@@ -222,4 +222,12 @@ describe('SetupChecklist RBAC visibility', () => {
         expect(document.querySelector('[href="/inventory"]')).toBeNull();
         expect(document.querySelectorAll('a')).toHaveLength(1);
     });
+
+    it('sends a tenant admin inviting the first team member to the create-user dialog', () => {
+        renderFor(makeUser('ADMIN'), { ...emptyCounts, facilityCount: 1 });
+
+        expect(document.querySelectorAll('a')).toHaveLength(1);
+        expect(document.querySelector('[href="/access-management?create=true"]')).not.toBeNull();
+        expect(document.querySelector('[href="/personnel"]')).toBeNull();
+    });
 });
