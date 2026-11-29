@@ -102,7 +102,8 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
                     select: {
                         systems: { where: { deletedAt: null } },
                         assignments: true,
-                        workOrders: true}
+                        // Nested counts bypass the tenant client's soft-delete filter.
+                        workOrders: { where: { deletedAt: null } }}
                 }
             },
             orderBy: { name: 'asc' }
