@@ -24,7 +24,6 @@ import {
     SocketRevocationEvent,
 } from '../services/cacheInvalidator';
 import { disconnectMobilePrincipalSockets, registerMobileRealtimeNamespace } from './mobileRealtime';
-import { closeSSEForUser } from '../routes/notificationStream';
 
 // Socket.io instance
 let io: SocketIOServer | null = null;
@@ -260,7 +259,6 @@ function revokeSocket(socket: Socket, reason: string): void {
 
 function disconnectLocalPersonnelSockets(event: SocketRevocationEvent): number {
     recordRevocation(event);
-    closeSSEForUser(event.userId);
     let disconnected = disconnectMobilePrincipalSockets(event.companyId, event.userId, event.reason);
     if (!io) return disconnected;
 
@@ -295,7 +293,6 @@ export function disconnectPersonnelSockets(
     for (const userId of uniqueUserIds) {
         const event = { companyId, userId, reason };
         recordRevocation(event);
-        closeSSEForUser(userId);
         disconnected += disconnectMobilePrincipalSockets(companyId, userId, reason);
         publishUserSocketRevocation(event).catch(() => {
             // The publisher logs and degrades to the local disconnect below.

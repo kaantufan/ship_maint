@@ -6,7 +6,6 @@ import { prisma } from '../config/database';
 import { config } from '../config';
 import { sendMail } from '../config/email';
 import { renderEmailTemplate } from '../templates/emailTemplates';
-import { sendSSEToUser } from '../routes/notificationStream';
 import logger from '../config/logger';
 import { safeEmailErrorMetadata } from '../utils/emailSafety';
 import {
@@ -398,21 +397,11 @@ async function deliverInApp(db: TenantPrismaClient, row: ClaimedOutboxRow, notif
     eventType: row.eventType,
     ...(row.payload && typeof row.payload === 'object' ? row.payload : {}),
   };
-  const notification = await db.notification.upsert({
+  await db.notification.upsert({
     where: { companyId_outboxId: { companyId: row.companyId, outboxId: row.id } },
     update: { userId: row.recipientId, type: notificationType as any, title: row.title, message: row.message, metadata, isRead: false },
     create: { outboxId: row.id, userId: row.recipientId, companyId: row.companyId, type: notificationType as any, title: row.title, message: row.message, metadata },
   });
-  // SSE is explicitly best effort; durable in-app persistence is complete
-  // before this call and must never be rolled back by a dead client.
-  try {
-    sendSSEToUser(row.recipientId, { type: 'notification', data: { id: notification.id, title: row.title, message: row.message, notificationType: row.eventType, actionUrl: row.actionUrl, createdAt: notification.createdAt } });
-  } catch (error) {
-    logger.debug('Notification SSE delivery skipped', {
-      outboxId: row.id,
-      errorType: error instanceof Error ? error.name : typeof error,
-    });
-  }
 }
 
 async function deliverEmail(row: ClaimedOutboxRow, policyType: string, correlationId: string) {
