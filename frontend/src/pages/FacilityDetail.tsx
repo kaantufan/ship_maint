@@ -43,6 +43,11 @@ import { lowerCase } from '../lib/format';
 const EMPTY_INVENTORY_ITEMS: InventoryItem[] = [];
 const EMPTY_BOM_ENTRIES: BillOfMaterial[] = [];
 
+/** Server rule: not after now + 1 day. The field shows the stored UTC day, so the limit is a UTC day as well. */
+function lastMaintenanceMaxDate(): string {
+    return new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
 function mutationErrorMessage(error: unknown, fallback: string): string {
     const payload = (error as any)?.response?.data?.error;
     if (typeof payload === 'string' && payload.trim()) {
@@ -343,8 +348,10 @@ export default function FacilityDetail() {
 
     const handlePartSubmit = (data: any) => {
         const editing = partModal.editing;
-        const lastDate = data.lastMaintenanceDate || undefined;
-        const lastHours = data.runningHoursEnabled && Number.isFinite(data.lastMaintenanceHours) ? Number(data.lastMaintenanceHours) : undefined;
+        const storedDate: string | undefined = editing?.lastMaintenanceDate ? String(editing.lastMaintenanceDate).slice(0, 10) : undefined;
+        const enteredDate: string | undefined = data.lastMaintenanceDate || undefined;
+        const storedHours: number | undefined = editing?.lastMaintenanceHours ?? undefined;
+        const enteredHours = Number.isFinite(data.lastMaintenanceHours) ? Number(data.lastMaintenanceHours) : undefined;
         const cleaned = {
             ...data,
             partNumber: data.partNumber?.trim() || undefined,
@@ -354,12 +361,12 @@ export default function FacilityDetail() {
             maintenanceIntervalHours: data.maintenanceIntervalHours ? Number(data.maintenanceIntervalHours) : undefined,
             warningHoursBefore: data.warningHoursBefore ? Number(data.warningHoursBefore) : undefined,
             // A tracked counter only changes through a recorded reading; a part switching tracking on sets its start.
-            currentRunningHours: !editing?.runningHoursEnabled && data.currentRunningHours ? Number(data.currentRunningHours) : undefined,
+            currentRunningHours: data.runningHoursEnabled && !editing?.runningHoursEnabled && Number.isFinite(data.currentRunningHours) ? Number(data.currentRunningHours) : undefined,
             substitutePartNumber: data.substitutePartNumber?.trim() || undefined,
             substitutePartNote: data.substitutePartNote?.trim() || undefined,
-            // Sent only when entered or changed, so an untouched edit never rewrites the maintenance history.
-            lastMaintenanceDate: lastDate !== (editing?.lastMaintenanceDate ? String(editing.lastMaintenanceDate).slice(0, 10) : undefined) ? lastDate : undefined,
-            lastMaintenanceHours: lastHours !== (editing?.lastMaintenanceHours ?? undefined) ? lastHours : undefined,
+            // Sent only when entered or changed (null = emptied), so an untouched edit never rewrites the maintenance history.
+            lastMaintenanceDate: enteredDate !== storedDate ? (enteredDate ?? null) : undefined,
+            lastMaintenanceHours: data.runningHoursEnabled && enteredHours !== storedHours ? (enteredHours ?? null) : undefined,
         };
         if (partModal.editing) {
             partMutations.update.mutate({
@@ -801,7 +808,7 @@ export default function FacilityDetail() {
                     </div>
                     <div>
                         <label className="label" htmlFor={fid('part-last-date')}>{i18t('parts.lastMaintenanceDate')}</label>
-                        <input id={fid('part-last-date')} type="date" max={format(new Date(), 'yyyy-MM-dd')} readOnly={lastMaintenanceLocked} {...partForm.register('lastMaintenanceDate')} className="input" aria-describedby={fid('part-last-date-hint')} />
+                        <input id={fid('part-last-date')} type="date" max={lastMaintenanceMaxDate()} readOnly={lastMaintenanceLocked} {...partForm.register('lastMaintenanceDate')} className="input" aria-describedby={fid('part-last-date-hint')} />
                         <p id={fid('part-last-date-hint')} className="text-xs text-n-muted mt-1">{i18t(lastMaintenanceLocked ? 'parts.lastMaintenanceFromRecords' : 'parts.lastMaintenanceHint')}</p>
                     </div>
 

@@ -932,3 +932,46 @@ describe('FacilityDetail last maintenance after approved records (review point 3
         expect(mockPartsAPI.update.mock.calls[0][1].lastMaintenanceDate).toBeUndefined();
     });
 });
+
+describe('FacilityDetail part form limits and clearing (review points 5 and 7)', () => {
+    const part = facility.systems[0].parts[0];
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mockAuthState.user.role = 'ADMIN';
+        mockPartsAPI.update.mockResolvedValue({ success: true, data: {} });
+    });
+
+    async function openEdit(edited: Record<string, unknown>) {
+        mockFacilitiesAPI.getById.mockResolvedValue({ data: { ...facility, systems: [{ ...facility.systems[0], parts: [edited] }] } });
+        renderPage();
+        fireEvent.click(await screen.findByRole('button', { expanded: false }));
+        fireEvent.click(screen.getByRole('button', { name: `Edit: ${part.name}` }));
+    }
+
+    it('limits the date to the server rule on the UTC day the field shows', async () => {
+        await openEdit({ ...part });
+        expect(screen.getByLabelText('parts.lastMaintenanceDate'))
+            .toHaveAttribute('max', new Date(Date.now() + 86_400_000).toISOString().slice(0, 10));
+    });
+
+    it('sends null when a hand-entered date and counter are emptied', async () => {
+        await openEdit({ ...part, lastMaintenanceDate: '2026-08-01T00:00:00.000Z', lastMaintenanceHours: 100 });
+        fireEvent.change(screen.getByLabelText('parts.lastMaintenanceDate'), { target: { value: '' } });
+        fireEvent.change(screen.getByLabelText('runningHours.lastMaintenanceHours'), { target: { value: '' } });
+        fireEvent.submit(screen.getByPlaceholderText('facilities.partNamePlaceholder').closest('form')!);
+
+        await waitFor(() => expect(mockPartsAPI.update).toHaveBeenCalledTimes(1));
+        expect(mockPartsAPI.update.mock.calls[0][1]).toMatchObject({ lastMaintenanceDate: null, lastMaintenanceHours: null });
+    });
+
+    it('sends a starting counter of 0 when tracking is switched on', async () => {
+        await openEdit({ ...part, runningHoursEnabled: false, currentRunningHours: 0, nextMaintenanceHours: null });
+        fireEvent.click(screen.getByLabelText('runningHours.tracking'));
+        fireEvent.change(await screen.findByLabelText('runningHours.currentCounter'), { target: { value: '0' } });
+        fireEvent.submit(screen.getByPlaceholderText('facilities.partNamePlaceholder').closest('form')!);
+
+        await waitFor(() => expect(mockPartsAPI.update).toHaveBeenCalledTimes(1));
+        expect(mockPartsAPI.update.mock.calls[0][1]).toMatchObject({ runningHoursEnabled: true, currentRunningHours: 0 });
+    });
+});

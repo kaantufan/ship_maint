@@ -624,3 +624,30 @@ describe('PUT /parts/:id last maintenance once records exist (review point 3)', 
         expect(db.activityLog.create).not.toHaveBeenCalled();
     });
 });
+
+describe('PUT /parts/:id clearing a hand-entered last maintenance (review point 7)', () => {
+    const entered = {
+        id: 'part-1', version: 2, createdAt: new Date('2026-06-01T00:00:00.000Z'), lastMaintenanceDate: new Date('2026-09-10T00:00:00.000Z'), maintenanceIntervalDays: 90,
+        runningHoursEnabled: true, currentRunningHours: 1200, lastMaintenanceHours: 1000, maintenanceIntervalHours: 500, nextMaintenanceHours: 1500,
+    };
+
+    it('clears the date and counter and counts from entry date and cycle start again', async () => {
+        db.part.findFirst.mockResolvedValue(entered);
+        db.part.updateMany.mockResolvedValue({ count: 1 });
+        const res = createMockRes();
+
+        await getRouteHandler('put', '/:id')(
+            createMockReq({ user: createMockPersonnel({ role: UserRole.ADMIN }), params: { id: 'part-1' }, body: { expectedVersion: 2, lastMaintenanceDate: null, lastMaintenanceHours: null } }),
+            res,
+        );
+
+        expect(res.statusCode).toBe(200);
+        expect(db.part.updateMany.mock.calls[0][0].data).toMatchObject({
+            lastMaintenanceDate: null,
+            lastMaintenanceHours: null,
+            nextMaintenanceDate: new Date('2026-08-30T00:00:00.000Z'),
+            nextMaintenanceHours: 1500,
+        });
+        expect(db.activityLog.create.mock.calls[0][0].data.metadata).toMatchObject({ lastMaintenanceDate: null, lastMaintenanceHours: null });
+    });
+});

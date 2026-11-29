@@ -67,7 +67,8 @@ export function derivePartSchedule(
     const data: Record<string, unknown> = {};
 
     const intervalDays = (changes.maintenanceIntervalDays as number | undefined) ?? existing.maintenanceIntervalDays;
-    const lastDate = (changes.lastMaintenanceDate as Date | undefined) ?? existing.lastMaintenanceDate;
+    // undefined = unchanged, null = cleared.
+    const lastDate = changes.lastMaintenanceDate !== undefined ? (changes.lastMaintenanceDate as Date | null) : existing.lastMaintenanceDate;
     if (
         intervalDays !== existing.maintenanceIntervalDays
         || (lastDate?.getTime() ?? null) !== (existing.lastMaintenanceDate?.getTime() ?? null)
@@ -83,8 +84,8 @@ export function derivePartSchedule(
             ? Number(changes.currentRunningHours)
             : existing.currentRunningHours;
         const intervalHours = (changes.maintenanceIntervalHours as number | undefined) ?? existing.maintenanceIntervalHours;
-        let lastHours = (changes.lastMaintenanceHours as number | undefined) ?? existing.lastMaintenanceHours;
-        if (changes.lastMaintenanceHours !== undefined && (lastHours as number) > counter) {
+        let lastHours = changes.lastMaintenanceHours !== undefined ? (changes.lastMaintenanceHours as number | null) : existing.lastMaintenanceHours;
+        if (changes.lastMaintenanceHours != null && (lastHours as number) > counter) {
             return { error: LAST_HOURS_ABOVE_COUNTER };
         }
         if (switchingOn && lastHours != null && lastHours > counter) {
@@ -715,8 +716,9 @@ router.put('/:id',
                     name, partNumber, description, criticality, maintenanceIntervalDays, warningDaysBefore,
                     runningHoursEnabled, currentRunningHours, maintenanceIntervalHours,
                     warningHoursBefore, substitutePartNumber, substitutePartNote,
-                    lastMaintenanceDate: rawLastDate ? new Date(rawLastDate) : undefined,
-                    lastMaintenanceHours: typeof lastMaintenanceHours === 'number' ? lastMaintenanceHours : undefined,
+                    // null clears a value entered by hand (refused once approved records exist).
+                    lastMaintenanceDate: rawLastDate === null ? null : rawLastDate ? new Date(rawLastDate) : undefined,
+                    lastMaintenanceHours: lastMaintenanceHours === null ? null : typeof lastMaintenanceHours === 'number' ? lastMaintenanceHours : undefined,
                 },
                 req.user!.id,
             );
