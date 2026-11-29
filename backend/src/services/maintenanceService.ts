@@ -1,4 +1,4 @@
-import { LogAction, MaintenanceStatus, NotificationType, UserRole } from '@prisma/client';
+import { LogAction, MaintenanceStatus, NotificationType, Prisma, UserRole } from '@prisma/client';
 import { TenantPrismaClient } from '../config/tenantPrisma';
 import { getRoleCapabilities } from '../config/rbac';
 import { BusinessRuleError, OptimisticLockError } from './workOrderService';
@@ -159,14 +159,18 @@ async function assertLiveMaintenanceActorScope(
     }
 }
 
-/** Lock a part row after its facility lock so a concurrent move cannot bypass the live scope. */
+/**
+ * Lock a part row after its facility lock so a concurrent move cannot bypass the live scope.
+ * NO KEY UPDATE still serialises with every writer of the part row, but not with the key-share
+ * lock an insert of a child row (reading log, record) takes, which deadlocked with an approval.
+ */
 async function lockMaintenancePart(
     tx: TenantPrismaClient,
     partId: string,
     companyId: string,
 ): Promise<void> {
     if (typeof (tx as any).$queryRaw !== 'function') return;
-    await (tx as any).$queryRaw`SELECT "id" FROM "parts" WHERE "id" = ${partId} AND "companyId" = ${companyId} FOR UPDATE`;
+    await tx.$queryRaw`SELECT "id" FROM "parts" WHERE "id" = ${partId} AND "companyId" = ${companyId} FOR NO KEY UPDATE`;
 }
 
 /** Lock a maintenance record row before checking owner/status and mutating it. */
@@ -497,37 +501,55 @@ export async function reviewMaintenanceRecordInTransaction(
         }
 
         if (input.status === 'APPROVED') {
-            const part = existing.part;
-            const nextDate = calculateNextMaintenanceDate(
-                existing.performedDate,
-                part.maintenanceIntervalDays,
-            );
-            const partUpdateData: any = {
-                lastMaintenanceDate: existing.performedDate,
-                nextMaintenanceDate: nextDate,
-                version: { increment: 1 }
-            };
-            const hoursReading = part.runningHoursEnabled ? existing.runningHoursReading : null;
-            if (hoursReading !== null) {
-                partUpdateData.lastMaintenanceHours = hoursReading;
-                if (part.maintenanceIntervalHours) {
-                    partUpdateData.nextMaintenanceHours = hoursReading + part.maintenanceIntervalHours;
-                }
-            }
-
-            const updateResult = await tx.part.updateMany({
-                where: {
-                    id: existing.partId,
-                    companyId: user.companyId,
-                    deletedAt: null,
-                    version: (part as any).version
-                },
-                data: partUpdateData
+            // Decide on a locked, fresh row: the include above was read before any lock. Lock order
+            // matches update/delete: user, facility, assignment, (work order), record, then part.
+            await lockMaintenancePart(tx, existing.partId, user.companyId);
+            const part = await tx.part.findFirst({
+                where: { id: existing.partId, companyId: user.companyId, deletedAt: null },
             });
-            if (updateResult.count === 0) {
-                throw new OptimisticLockError(
-                    'Part was modified by another user during approval. Please try again.'
+            if (!part) {
+                throw new OptimisticLockError('Part was modified by another user during approval. Please try again.');
+            }
+            const hoursReading = part.runningHoursEnabled ? existing.runningHoursReading : null;
+            // The record's date orders maintenance. An older record (e.g. offline work synced late)
+            // joins the history and leaves the schedule alone; otherwise it is the latest
+            // maintenance and its reading wins, even a lower one (repairs a typo or a new meter).
+            const lastDate = part.lastMaintenanceDate?.getTime() ?? null;
+            const performed = existing.performedDate.getTime();
+            if (lastDate === null || performed >= lastDate) {
+                const nextDate = calculateNextMaintenanceDate(
+                    existing.performedDate,
+                    part.maintenanceIntervalDays,
                 );
+                const partUpdateData: Prisma.PartUpdateManyMutationInput = {
+                    lastMaintenanceDate: existing.performedDate,
+                    nextMaintenanceDate: nextDate,
+                    version: { increment: 1 }
+                };
+                // Same day with a lower reading: the date is unchanged, so a tie cannot move hours back.
+                const sameDayLower = performed === lastDate && part.lastMaintenanceHours !== null
+                    && hoursReading !== null && hoursReading < part.lastMaintenanceHours;
+                if (hoursReading !== null && !sameDayLower) {
+                    partUpdateData.lastMaintenanceHours = hoursReading;
+                    if (part.maintenanceIntervalHours) {
+                        partUpdateData.nextMaintenanceHours = hoursReading + part.maintenanceIntervalHours;
+                    }
+                }
+
+                const updateResult = await tx.part.updateMany({
+                    where: {
+                        id: existing.partId,
+                        companyId: user.companyId,
+                        deletedAt: null,
+                        version: part.version
+                    },
+                    data: partUpdateData
+                });
+                if (updateResult.count === 0) {
+                    throw new OptimisticLockError(
+                        'Part was modified by another user during approval. Please try again.'
+                    );
+                }
             }
             if (hoursReading !== null) {
                 // The counter never goes down on approval; a higher reading raises it and is logged like any reading.

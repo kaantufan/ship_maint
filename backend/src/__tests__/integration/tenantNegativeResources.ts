@@ -87,7 +87,12 @@ async function seedManagerWorkOrder(t: SeededTenant, f = t.f1) {
 export const resources: Resource[] = [
     {
         name: 'facilities',
-        async seed(t) {
+        // Detail of an unassigned facility answers like a missing one.
+        facilityScoped: ['read'],
+        facilityDeniedCode: 'FACILITY_NOT_FOUND',
+        async seed(t, facilityId) {
+            // The facility-isolation run passes the tenant's own F1/F2 (MANAGER is assigned to F1 only).
+            if (facilityId) return { id: facilityId };
             const id = uuid();
             await prisma.facility.create({ data: { id, companyId: t.companyId, name: `${t.marker} fac ${id.slice(0, 6)}`, sector: 'MARITIME', isActive: true } });
             return { id };
@@ -97,6 +102,19 @@ export const resources: Resource[] = [
         list: () => ({ method: 'GET', path: '/api/v1/facilities' }),
         update: (v) => ({ method: 'PUT', path: `/api/v1/facilities/${v.id}`, body: { name: 'renamed-by-attacker', isActive: false } }),
         remove: (v) => ({ method: 'DELETE', path: `/api/v1/facilities/${v.id}` }),
+    },
+    {
+        name: 'facility-features',
+        facilityScoped: ['read'],
+        facilityDeniedCode: 'FACILITY_NOT_FOUND',
+        async seed(t, facilityId) {
+            if (facilityId) return { id: facilityId };
+            const id = uuid();
+            await prisma.facility.create({ data: { id, companyId: t.companyId, name: `${t.marker} feat ${id.slice(0, 6)}`, sector: 'MARITIME', isActive: true } });
+            return { id };
+        },
+        fingerprint: async (v) => snap(await prisma.facility.findUnique({ where: { id: v.id } })),
+        read: (v) => ({ method: 'GET', path: `/api/v1/facilities/${v.id}/features` }),
     },
     {
         name: 'facility-types',

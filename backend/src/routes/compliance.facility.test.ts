@@ -108,6 +108,29 @@ describe('compliance route facility isolation', () => {
     expect(res.body.error.code).toBe('FACILITY_FORBIDDEN');
   });
 
+  it('counts framework checks of the facility in context for non-admins without a selector', async () => {
+    const { listFrameworks, getFrameworkSections } = await import('../services/complianceService');
+    vi.mocked(listFrameworks).mockResolvedValue([]);
+    vi.mocked(getFrameworkSections).mockResolvedValue([]);
+    database.complianceFramework.findUnique.mockResolvedValue({ id: 'framework-1' });
+
+    await handler('get', '/frameworks')(req({ query: {}, facility: { id: 'facility-1' } }), createMockRes());
+    await handler('get', '/frameworks/:id/sections')(
+      req({ params: { id: 'framework-1' }, query: {}, facility: { id: 'facility-1' } }),
+      createMockRes(),
+    );
+    expect(listFrameworks).toHaveBeenCalledWith('company-1', 'facility-1');
+    expect(getFrameworkSections).toHaveBeenCalledWith('framework-1', 'company-1', 'facility-1');
+    expect(assertFacilityReadAccessMock).toHaveBeenCalledWith(expect.anything(), 'facility-1');
+
+    // Admins keep the tenant-wide totals.
+    await handler('get', '/frameworks')(
+      req({ user: createMockUser({ role: UserRole.ADMIN }), query: {}, facility: { id: 'facility-1' } }),
+      createMockRes(),
+    );
+    expect(listFrameworks).toHaveBeenLastCalledWith('company-1', undefined);
+  });
+
   it('denies a single check outside the actor facility scope', async () => {
     database.complianceCheck.findUnique.mockResolvedValue({ id: 'check-1', facilityId: 'facility-2' });
     assertFacilityReadAccessMock.mockResolvedValue(false);

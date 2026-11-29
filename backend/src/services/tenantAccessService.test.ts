@@ -41,6 +41,8 @@ vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma }));
 vi.mock('../utils/emailDeliverability', () => ({ checkEmailDeliverability }));
 vi.mock('./tenantQuotaService', () => ({ lockAndCheckTenantQuota: lockTenantQuota }));
 vi.mock('../utils/usernameGenerator', () => ({ generateUsername: vi.fn().mockResolvedValue('new.user') }));
+const { baseUserLookup } = vi.hoisted(() => ({ baseUserLookup: vi.fn() }));
+vi.mock('../config/database', () => ({ prisma: { user: { findUnique: baseUserLookup } } }));
 vi.mock('../config/logger', () => ({ default: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 
 import {
@@ -1051,6 +1053,36 @@ describe('tenant access email and account lifecycle mutations', () => {
         expect(db.notificationOutbox.create).not.toHaveBeenCalled();
         expect(db.user.updateMany).not.toHaveBeenCalled();
         expect(writePersonnelAudit).not.toHaveBeenCalled();
+    });
+
+    it('skips a username still held by a soft-deleted user instead of failing on the unique index', async () => {
+        const { generateUsername } = await import('../utils/usernameGenerator');
+        const actual = await vi.importActual<typeof import('../utils/usernameGenerator')>('../utils/usernameGenerator');
+        const run = async (taken: string[]) => {
+            vi.mocked(generateUsername).mockImplementationOnce(actual.generateUsername);
+            baseUserLookup.mockReset();
+            // The base client sees deleted rows; the tenant client would have hidden this one.
+            baseUserLookup.mockImplementation(async ({ where }: { where: { username_companyId: { username: string; companyId: string } } }) => (
+                taken.includes(where.username_companyId.username) ? { id: 'deleted-user', deletedAt: new Date('2026-10-01') } : null
+            ));
+            const db = dbWith();
+            const newUser = target({ id: 'new-user', status: UserStatus.PENDING, emailVerified: false });
+            db.user.findFirst.mockReset();
+            db.user.findFirst.mockResolvedValueOnce(null).mockResolvedValue(newUser);
+            db.user.create.mockResolvedValue(newUser);
+            lockForCreate();
+            await createTenantAccess(db, actor, { name: 'Mehmet Yılmaz', email: 'mehmet2@example.com', operationalRankId: 'rank-1' });
+            expect(baseUserLookup).toHaveBeenCalledWith({
+                where: { username_companyId: { username: 'mehmet.yilmaz', companyId: actor.companyId } },
+                // Existence only: a base-client lookup never loads the password hash.
+                select: { id: true },
+            });
+            return db.user.create.mock.calls[0][0].data.username;
+        };
+
+        expect(await run(['mehmet.yilmaz'])).toBe('mehmet.yilmaz2');
+        // Non-colliding names are unchanged.
+        expect(await run([])).toBe('mehmet.yilmaz');
     });
 
     it('creates a pending account with assignments and handles quota, email, and rank guards', async () => {

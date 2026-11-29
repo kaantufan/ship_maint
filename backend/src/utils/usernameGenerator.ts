@@ -32,7 +32,8 @@ function slugify(name: string): string {
  * Generate a unique username for a user within a company.
  * @param name Full name of the user (e.g., "Mehmet Yılmaz")
  * @param companyId Company scope for uniqueness check
- * @param db Prisma client instance
+ * @param db Prisma client that sees soft-deleted users (the base client; the lookup's compound
+ *           key carries companyId). A tenant client hides them although the unique index does not.
  * @returns A unique username like "mehmet.yilmaz" or "mehmet.yilmaz2"
  */
 export async function generateUsername(
@@ -49,6 +50,7 @@ export async function generateUsername(
     // Check if base username is available
     const existing = await db.user.findUnique({
         where: { username_companyId: { username: base, companyId } },
+        select: { id: true },
     });
 
     if (!existing) return base;
@@ -58,6 +60,7 @@ export async function generateUsername(
         const candidate = `${base}${i}`;
         const exists = await db.user.findUnique({
             where: { username_companyId: { username: candidate, companyId } },
+            select: { id: true },
         });
         if (!exists) return candidate;
     }
@@ -108,6 +111,7 @@ export async function generateUsernameFromEmail(
     // Check if base username is available
     const existing = await db.user.findUnique({
         where: { username_companyId: { username: base, companyId } },
+        select: { id: true },
     });
 
     if (!existing) return base;
@@ -117,6 +121,7 @@ export async function generateUsernameFromEmail(
         const candidate = `${base}${i}`;
         const exists = await db.user.findUnique({
             where: { username_companyId: { username: candidate, companyId } },
+            select: { id: true },
         });
         if (!exists) return candidate;
     }

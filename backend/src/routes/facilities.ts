@@ -11,6 +11,7 @@ import {
     getFacilityCapabilities,
 } from '../services/capabilityService';
 import { seedFacilityDefaults } from '../services/facilityService';
+import { getAccessibleFacilityIds } from '../services/facilityScopeService';
 import logger from '../config/logger';
 import {
     COMPANY_AUTHENTICATION_STATE_SELECT,
@@ -101,7 +102,8 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
                     select: {
                         systems: { where: { deletedAt: null } },
                         assignments: true,
-                        workOrders: true}
+                        // Nested counts bypass the tenant client's soft-delete filter.
+                        workOrders: { where: { deletedAt: null } }}
                 }
             },
             orderBy: { name: 'asc' }
@@ -120,7 +122,11 @@ router.get('/:id/features', authenticate, async (req: Request, res: Response) =>
         const user = req.user!;
         const db = getTenantPrisma(user.companyId);
 
-        const facility = await db.facility.findFirst({
+        // run-2 #17/#20 — facility isolation: non-admins may only read features for an active
+        // facility they are assigned to, and an unassigned one answers like a missing one.
+        const accessibleIds = await getAccessibleFacilityIds(db, user);
+        const hidden = accessibleIds !== null && !accessibleIds.includes(req.params.id);
+        const facility = hidden ? null : await db.facility.findFirst({
             // Capability discovery is a security boundary.  An inactive
             // facility must be indistinguishable from a deleted one here;
             // otherwise a stale client can retain its SLA/module navigation
@@ -136,21 +142,6 @@ router.get('/:id/features', authenticate, async (req: Request, res: Response) =>
                 error: { code: 'FACILITY_NOT_FOUND', message: 'Facility not found' },
             });
             return;
-        }
-
-        // run-2 #17/#20 — facility isolation: non-admins may only read features for a
-        // facility they are assigned to (mirrors the list-endpoint scoping).
-        if (!isAdminRole(user.role)) {
-            const hasAccess = await db.facilityAssignment.findFirst({
-                where: { facilityId: req.params.id, userId: user.id },
-                select: { id: true }
-            });
-            if (!hasAccess) {
-                res.status(403).json({
-                    error: { code: 'FACILITY_ACCESS_DENIED', message: 'No access to this facility' },
-                });
-                return;
-            }
         }
 
         const features = [
@@ -263,7 +254,10 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
         const user = req.user!;
         const db = getTenantPrisma(user.companyId);
 
-        const facility = await db.facility.findFirst({
+        // Non-admins: only an active facility they are assigned to, and the same 404 as a missing one.
+        const accessibleIds = await getAccessibleFacilityIds(db, user);
+        const hidden = accessibleIds !== null && !accessibleIds.includes(req.params.id);
+        const facility = hidden ? null : await db.facility.findFirst({
             where: {
                 id: req.params.id,
                 companyId: user.companyId,
@@ -323,25 +317,6 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
                 error: { code: 'FACILITY_NOT_FOUND', message: 'Facility not found' },
             });
             return;
-        }
-
-        // Non-admin must be assigned to this facility
-        if (!isAdminRole(user.role)) {
-            const hasAccess = await db.facilityAssignment.findFirst({
-                where: {
-                    userId: user.id,
-                    facilityId: facility.id
-                }
-            });
-            if (!hasAccess) {
-                res.status(403).json({
-                    error: {
-                        code: 'FACILITY_ACCESS_DENIED',
-                        message: 'No access to this facility',
-                    },
-                });
-                return;
-            }
         }
 
         res.json({ success: true, data: facility });

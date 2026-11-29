@@ -334,13 +334,14 @@ describe('generateUsername', () => {
         expect(result).toBe('john.doe');
     });
 
-    it('passes companyId to the uniqueness check', async () => {
+    it('passes companyId to the uniqueness check and selects only the id', async () => {
         mockDb.user.findUnique.mockResolvedValue(null);
 
         await generateUsername('Test User', 'comp-xyz', mockDb);
 
         expect(mockDb.user.findUnique).toHaveBeenCalledWith({
             where: { username_companyId: { username: 'test.user', companyId: 'comp-xyz' } },
+            select: { id: true },
         });
     });
 });
@@ -1062,7 +1063,8 @@ describe('generatePlannedWorkOrders', () => {
         mockPrisma.workOrder.findMany.mockResolvedValue([
             {
                 id: 'wo-overdue-1', workOrderNumber: 'WO-2026-0050', title: 'Overdue Task',
-                assignedToId: 'assigned-user', companyId: 'comp-od',
+                assignedToId: 'assigned-user', companyId: 'comp-od', facilityId: 'fac-od',
+                assignedTo: { role: 'TECHNICIAN', facilityAssignments: [{ facilityId: 'fac-od' }] },
             },
         ]);
         mockPrisma.notification.findMany.mockResolvedValue([]);
@@ -1080,10 +1082,35 @@ describe('generatePlannedWorkOrders', () => {
         });
     });
 
+    it('notifies only assignees whose work order list shows the order, role by role, and only live users', async () => {
+        mockPrisma.part.findMany.mockResolvedValue([]);
+        const row = (id: string, facilityId: string | null, role: string, assigned: string[]) => ({
+            id, workOrderNumber: id, title: `title ${id}`, assignedToId: `user-${id}`, companyId: 'comp-lost', facilityId,
+            assignedTo: { role, facilityAssignments: assigned.map((f) => ({ facilityId: f })) },
+        });
+        mockPrisma.workOrder.findMany.mockResolvedValue([
+            row('moved', 'fac-b', 'TECHNICIAN', ['fac-a']),
+            row('kept', 'fac-a', 'MANAGER', ['fac-a']),
+            row('admin', 'fac-b', 'ADMIN', []),
+            row('nofac', null, 'TECHNICIAN', []),
+            row('mgr-nofac', null, 'MANAGER', ['fac-a']),
+            { ...row('gone', 'fac-a', 'TECHNICIAN', ['fac-a']), assignedTo: null },
+        ]);
+        mockPrisma.notification.findMany.mockResolvedValue([]);
+        mockPrisma.notification.createMany.mockResolvedValue({ count: 3 });
+
+        await generatePlannedWorkOrders();
+
+        const sent = mockPrisma.notification.createMany.mock.calls[0][0].data.map((n: { metadata: { workOrderId: string } }) => n.metadata.workOrderId);
+        // A MANAGER's list never shows facility-less orders, so neither does the notice.
+        expect(sent).toEqual(['kept', 'admin', 'nofac']);
+        expect(mockPrisma.workOrder.findMany.mock.calls[0][0].where.assignedTo).toEqual({ isActive: true, deletedAt: null });
+    });
+
     it('does not duplicate overdue notification if already sent today', async () => {
         mockPrisma.part.findMany.mockResolvedValue([]);
         mockPrisma.workOrder.findMany.mockResolvedValue([
-            { id: 'wo-dup', workOrderNumber: 'WO-2026-0060', title: 'Dup Task', assignedToId: 'dup-user', companyId: 'comp-dup' },
+            { id: 'wo-dup', workOrderNumber: 'WO-2026-0060', title: 'Dup Task', assignedToId: 'dup-user', companyId: 'comp-dup', facilityId: null, assignedTo: { role: 'TECHNICIAN', facilityAssignments: [] } },
         ]);
         mockPrisma.notification.findMany.mockResolvedValue([{ userId: 'dup-user', metadata: { workOrderId: 'wo-dup' } }]);
 

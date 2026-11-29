@@ -16,7 +16,6 @@ vi.mock('../middleware/auth', () => ({
     authenticate: vi.fn(),
     authenticateAdmin: vi.fn(),
     authorize: vi.fn(),
-    checkFacilityAccess: vi.fn(),
     checkPartAccess: vi.fn(),
     hasPermission: vi.fn(),
 }));
@@ -46,7 +45,6 @@ vi.mock('../middleware', () => ({
     checkFacilityLimit: vi.fn((_req: any, _res: any, next: any) => next()),
     // V7.2 hotfix: cover the rest of middleware/index.ts exports so transitive
     // route imports (dashboard, etc.) don't fail at module-load time
-    checkFacilityAccess: vi.fn((_req: any, _res: any, next: any) => next()),
     checkPartAccess: vi.fn((_req: any, _res: any, next: any) => next()),
     checkFeature: vi.fn(() => (_req: any, _res: any, next: any) => next()),
     checkUserLimit: vi.fn((_req: any, _res: any, next: any) => next()),
@@ -261,7 +259,7 @@ describe('Facilities Routes', () => {
                 name: 'Facility B',
                 slaEnabled: true,
             });
-            mockPrisma.facilityAssignment.findFirst.mockResolvedValue(null);
+            mockPrisma.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'fac-1' }]);
 
             const req = createMockReq({
                 user: { ...createMockPersonnel(), authzVersion: 'epoch-b' },
@@ -272,12 +270,23 @@ describe('Facilities Routes', () => {
 
             await handler(req, res);
 
-            expect(res.statusCode).toBe(403);
-            expect(res.body.error).toEqual({
-                code: 'FACILITY_ACCESS_DENIED',
-                message: 'No access to this facility',
+            // Same answer as a missing facility, so the id's existence does not leak.
+            expect(res.statusCode).toBe(404);
+            expect(res.body).toEqual({
+                error: { code: 'FACILITY_NOT_FOUND', message: 'Facility not found' },
             });
-            expect(res.body.data).toBeUndefined();
+            expect(mockPrisma.facility.findFirst).not.toHaveBeenCalled();
+        });
+
+        it('returns features of an assigned facility to a personnel actor', async () => {
+            mockPrisma.facility.findFirst.mockResolvedValue({ id: 'fac-1', sector: 'DEFAULT', name: 'Facility A', isActive: true, slaEnabled: false });
+            mockPrisma.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'fac-1' }]);
+
+            const res = createMockRes();
+            await handler(createMockReq({ user: createMockPersonnel(), params: { id: 'fac-1' }, query: {} }), res);
+
+            expect(res.body.success).toBe(true);
+            expect(res.body.data.facilityId).toBe('fac-1');
         });
 
         it('returns the canonical error envelope when the facility does not exist', async () => {
@@ -456,7 +465,7 @@ describe('Facilities Routes', () => {
             );
         });
 
-        it('excludes soft-deleted systems from both the nested list and the system count', async () => {
+        it('excludes soft-deleted systems and work orders from the nested list and the counts', async () => {
             mockPrisma.facility.findMany.mockResolvedValue([buildFacility()]);
 
             await handler(createMockReq({ user: createMockUser(), params: {}, query: {} }), createMockRes());
@@ -464,6 +473,7 @@ describe('Facilities Routes', () => {
             const { include } = mockPrisma.facility.findMany.mock.calls[0][0];
             expect(include.systems.where).toEqual({ deletedAt: null });
             expect(include._count.select.systems).toEqual({ where: { deletedAt: null } });
+            expect(include._count.select.workOrders).toEqual({ where: { deletedAt: null } });
         });
 
         it('selects the live part count per system so the client can total parts', async () => {
@@ -617,10 +627,11 @@ describe('Facilities Routes', () => {
             });
         });
 
-        it('returns 403 when personnel has no assignment to facility', async () => {
+        it('answers personnel outside the facility exactly like a missing facility and reads nothing', async () => {
             const facility = buildFacility({ id: 'fac-1' });
             mockPrisma.facility.findFirst.mockResolvedValue(facility);
-            mockPrisma.facilityAssignment.findFirst.mockResolvedValue(null);
+            // Assigned elsewhere only (inactive/deleted facilities are already excluded by this lookup).
+            mockPrisma.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'fac-2' }]);
 
             const req = createMockReq({
                 user: createMockPersonnel(),
@@ -630,25 +641,24 @@ describe('Facilities Routes', () => {
 
             await handler(req, res);
 
-            expect(res.statusCode).toBe(403);
+            expect(res.statusCode).toBe(404);
             expect(res.body).toEqual({
-                error: {
-                    code: 'FACILITY_ACCESS_DENIED',
-                    message: 'No access to this facility',
-                },
+                error: { code: 'FACILITY_NOT_FOUND', message: 'Facility not found' },
+            });
+            expect(mockPrisma.facility.findFirst).not.toHaveBeenCalled();
+            expect(mockPrisma.facilityAssignment.findMany).toHaveBeenCalledWith({
+                where: { userId: 'user-2', facility: { deletedAt: null, isActive: true } },
+                select: { facilityId: true },
             });
         });
 
         it('returns facility when personnel IS assigned', async () => {
-            const personnel = createMockPersonnel();
             const facility = buildFacility({ id: 'fac-1' });
             mockPrisma.facility.findFirst.mockResolvedValue(facility);
-            mockPrisma.facilityAssignment.findFirst.mockResolvedValue({
-                userId: personnel.id,
-                facilityId: 'fac-1'});
+            mockPrisma.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'fac-1' }]);
 
             const req = createMockReq({
-                user: personnel,
+                user: createMockPersonnel(),
                 params: { id: 'fac-1' },
                 query: {}});
             const res = createMockRes();

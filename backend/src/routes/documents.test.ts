@@ -55,7 +55,6 @@ vi.mock('../middleware', () => ({
         Object.assign(minimumRoleGuard, { minimumRole });
         return minimumRoleGuard;
     }),
-    checkFacilityAccess: vi.fn((_req: any, _res: any, next: any) => next()),
     checkPartAccess: vi.fn((_req: any, _res: any, next: any) => next()),
     checkFacilityFeature: vi.fn(() => (_req: any, _res: any, next: any) => next()),
     checkFacilityLimit: vi.fn((_req: any, _res: any, next: any) => next()),

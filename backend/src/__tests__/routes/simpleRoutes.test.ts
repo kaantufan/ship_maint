@@ -1515,6 +1515,16 @@ describe('FacilityTypes Routes', () => {
             );
         });
 
+        it('lists the types without tenant-wide counts for non-admins', async () => {
+            mockPrisma.facilityType.findMany.mockResolvedValue([{ id: 't1', name: 'Type' }]);
+
+            const res = createMockRes();
+            await handler(createMockReq({ user: createMockPersonnel(), params: {}, query: {} }), res);
+
+            expect(res.body.success).toBe(true);
+            expect(mockPrisma.facilityType.findMany).toHaveBeenCalledWith({ where: {}, orderBy: { name: 'asc' } });
+        });
+
         it('returns 500 when database throws', async () => {
             mockPrisma.facilityType.findMany.mockRejectedValue(new Error('DB down'));
 
@@ -1815,6 +1825,16 @@ describe('MaintenanceTypes Routes', () => {
                     include: { _count: { select: { maintenanceRecords: true } } },
                     orderBy: { name: 'asc' }})
             );
+        });
+
+        it('lists the types without tenant-wide counts for non-admins', async () => {
+            mockPrisma.maintenanceType.findMany.mockResolvedValue([{ id: 't1', name: 'Type' }]);
+
+            const res = createMockRes();
+            await handler(createMockReq({ user: createMockPersonnel(), params: {}, query: {} }), res);
+
+            expect(res.body.success).toBe(true);
+            expect(mockPrisma.maintenanceType.findMany).toHaveBeenCalledWith({ where: {}, orderBy: { name: 'asc' } });
         });
 
         it('returns 500 when database throws', async () => {

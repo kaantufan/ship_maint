@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { body, param, query, validationResult } from 'express-validator';
 import { authenticate, requireRole } from '../middleware';
 import { UserRole } from '@prisma/client';
+import { isAdminRole } from '../config/rbac';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import logger from '../config/logger';
 import { validateDocumentUrl } from '../middleware/validators';
@@ -45,7 +46,9 @@ router.get('/frameworks',
 
     try {
       const user = req.user!;
-      const facilityId = req.query.facilityId as string | undefined;
+      // Without a selector, non-admins count the facility in context, never the whole tenant.
+      const facilityId = (req.query.facilityId as string | undefined)
+        ?? (isAdminRole(user.role) ? undefined : req.facility?.id);
 
       if (facilityId && !(await assertFacilityReadAccess(user, facilityId))) {
         res.status(403).json({ error: { code: 'FACILITY_FORBIDDEN', message: 'No access to this facility' } });
@@ -108,7 +111,9 @@ router.get('/frameworks/:id/sections',
     try {
       const user = req.user!;
       const frameworkId = req.params.id;
-      const facilityId = req.query.facilityId as string | undefined;
+      // Without a selector, non-admins count the facility in context, never the whole tenant.
+      const facilityId = (req.query.facilityId as string | undefined)
+        ?? (isAdminRole(user.role) ? undefined : req.facility?.id);
 
       if (facilityId && !(await assertFacilityReadAccess(user, facilityId))) {
         res.status(403).json({ error: { code: 'FACILITY_FORBIDDEN', message: 'No access to this facility' } });

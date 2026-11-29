@@ -87,7 +87,6 @@ import {
     authenticate,
     authenticateAdmin,
     authorize,
-    checkFacilityAccess,
     checkPartAccess,
     hasPermission,
     _clearUserCacheForTesting,
@@ -711,27 +710,7 @@ describe('hasPermission middleware', () => {
     });
 });
 
-describe('facility and part access middleware failures', () => {
-    it('returns a stable 500 response when the facility ownership lookup fails', async () => {
-        const databaseError = new Error('facility lookup unavailable');
-        mockPrisma.facility.findFirst.mockRejectedValue(databaseError);
-        const req = createMockReq({
-            user: createMockUser({ role: 'ADMIN' as any }),
-            params: { facilityId: 'facility-a' },
-        });
-        const res = createMockRes();
-        const { next } = createMockNext();
-
-        await checkFacilityAccess(req, res as any, next);
-
-        expect(res.statusCode).toBe(500);
-        expect(res.body).toEqual({ success: false, error: 'Access check failed' });
-        expect(next).not.toHaveBeenCalled();
-        expect(mockPrisma.facility.findFirst).toHaveBeenCalledWith({
-            where: { id: 'facility-a', companyId: 'company-1' },
-        });
-    });
-
+describe('part access middleware failures', () => {
     it('returns a stable 500 response when the part ownership lookup fails', async () => {
         const databaseError = new Error('part lookup unavailable');
         mockPrisma.part.findFirst.mockRejectedValue(databaseError);

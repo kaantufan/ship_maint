@@ -43,7 +43,6 @@ function enforceRole(minimumRole: string) {
 
 vi.mock('../middleware', () => ({
     authenticate: passThrough,
-    checkFacilityAccess: passThrough,
     requireRole: enforceRole,
     validateBomCreate: passThrough,
     validateBomUpdate: passThrough,

@@ -146,6 +146,8 @@ describe('maintenanceService', () => {
             });
         });
         db.maintenanceRecord.updateMany.mockResolvedValue({ count: 1 });
+        // An approval re-reads its part under lock: serve the part of the record under review.
+        db.part.findFirst.mockImplementation(async () => (await db.maintenanceRecord.findFirst.mock.results.at(-1)?.value)?.part ?? null);
     });
 
     // ═══════════════════════════════════════════════════════════════════════
@@ -1003,6 +1005,179 @@ describe('maintenanceService', () => {
                         recordedByNameSnapshot: 'Tech One', companyId: 'company-1',
                     },
                 });
+            });
+        });
+
+        describe('approvals are ordered by the record date', () => {
+            type PartState = {
+                lastMaintenanceDate: Date | null; nextMaintenanceDate: Date | null;
+                lastMaintenanceHours: number | null; nextMaintenanceHours: number | null; currentRunningHours: number;
+            };
+            /** Approve one record against the part as it stands, then apply what the service wrote. */
+            async function approve(part: PartState, performedDate: string, reading: number | null, hours: boolean) {
+                vi.clearAllMocks();
+                db.maintenanceRecord.updateMany.mockResolvedValue({ count: 1 });
+                db.facility.findFirst.mockResolvedValue({ id: 'facility-1', name: 'Main Facility' });
+                const stored = buildPart({
+                    id: 'part-1', version: 1, maintenanceIntervalDays: 30, runningHoursEnabled: hours,
+                    maintenanceIntervalHours: hours ? 500 : null, ...part,
+                });
+                db.maintenanceRecord.findFirst.mockResolvedValue(buildMaintenanceRecord({
+                    id: 'mr-x', status: MaintenanceStatus.PENDING, partId: 'part-1', performedDate: new Date(performedDate),
+                    runningHoursReading: reading, part: stored,
+                }));
+                // The counter raise only matches when the reading is above the stored counter, like the real CAS.
+                db.part.updateMany.mockImplementation(async (args: { where: { currentRunningHours?: { lt: number } }; data: object }) => ({
+                    count: 'currentRunningHours' in args.data ? Number(args.where.currentRunningHours!.lt > part.currentRunningHours) : 1,
+                }));
+                await reviewMaintenanceRecord(db as unknown as Parameters<typeof reviewMaintenanceRecord>[0], 'mr-x', { status: 'APPROVED' }, buildAdminUser());
+
+                // The record itself is always approved and kept.
+                expect(db.maintenanceRecord.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+                    data: expect.objectContaining({ status: 'APPROVED' }),
+                }));
+                const calls = db.part.updateMany.mock.calls.map((call) => call[0]);
+                const schedule = calls.find((call) => 'lastMaintenanceDate' in call.data);
+                const counter = calls.find((call) => 'currentRunningHours' in call.data);
+                const next: PartState = { ...part };
+                if (schedule) Object.assign(next, {
+                    lastMaintenanceDate: schedule.data.lastMaintenanceDate,
+                    nextMaintenanceDate: schedule.data.nextMaintenanceDate,
+                    ...(schedule.data.lastMaintenanceHours !== undefined ? {
+                        lastMaintenanceHours: schedule.data.lastMaintenanceHours,
+                        nextMaintenanceHours: schedule.data.nextMaintenanceHours,
+                    } : {}),
+                });
+                if (counter && counter.where.currentRunningHours.lt > next.currentRunningHours) next.currentRunningHours = counter.data.currentRunningHours;
+                return { next, scheduleMoved: Boolean(schedule), counterTried: Boolean(counter) };
+            }
+            const fresh = (): PartState => ({
+                lastMaintenanceDate: new Date('2026-01-01'), nextMaintenanceDate: new Date('2026-01-31'),
+                lastMaintenanceHours: 1000, nextMaintenanceHours: 1500, currentRunningHours: 1000,
+            });
+
+            it('newer then older (dates only): the older approval leaves the schedule on the newer record', async () => {
+                const first = await approve(fresh(), '2026-03-01', null, false);
+                expect(first.scheduleMoved).toBe(true);
+                const second = await approve(first.next, '2026-02-01', null, false);
+                expect(second.scheduleMoved).toBe(false);
+                expect(second.next.lastMaintenanceDate).toEqual(new Date('2026-03-01'));
+                expect(second.next.nextMaintenanceDate).toEqual(new Date('2026-03-31'));
+            });
+
+            it('older then newer (dates only): each approval moves the schedule forward', async () => {
+                const first = await approve(fresh(), '2026-02-01', null, false);
+                const second = await approve(first.next, '2026-03-01', null, false);
+                expect([first.scheduleMoved, second.scheduleMoved]).toEqual([true, true]);
+                expect(second.next.lastMaintenanceDate).toEqual(new Date('2026-03-01'));
+            });
+
+            it('newer then older (counters): hours schedule stays on the newer reading, the counter never goes down', async () => {
+                const first = await approve(fresh(), '2026-03-01', 1400, true);
+                expect(first.next).toMatchObject({ lastMaintenanceHours: 1400, nextMaintenanceHours: 1900, currentRunningHours: 1400 });
+                const second = await approve(first.next, '2026-02-01', 1200, true);
+                expect(second.scheduleMoved).toBe(false);
+                expect(second.next).toMatchObject({
+                    lastMaintenanceDate: new Date('2026-03-01'), lastMaintenanceHours: 1400, nextMaintenanceHours: 1900, currentRunningHours: 1400,
+                });
+                // Second-wave rule intact: the raise is still attempted and only a higher reading would win.
+                expect(second.counterTried).toBe(true);
+                expect(db.runningHoursLog.create).not.toHaveBeenCalled();
+            });
+
+            it('older then newer (counters): both move the hours schedule forward', async () => {
+                const first = await approve(fresh(), '2026-02-01', 1200, true);
+                const second = await approve(first.next, '2026-03-01', 1400, true);
+                expect([first.scheduleMoved, second.scheduleMoved]).toEqual([true, true]);
+                expect(second.next).toMatchObject({ lastMaintenanceHours: 1400, nextMaintenanceHours: 1900, currentRunningHours: 1400 });
+            });
+
+            it('older date with a higher reading: nothing in the schedule moves', async () => {
+                const result = await approve(fresh(), '2025-12-01', 1800, true);
+                expect(result.scheduleMoved).toBe(false);
+                expect(result.next).toMatchObject({ lastMaintenanceDate: new Date('2026-01-01'), lastMaintenanceHours: 1000, nextMaintenanceHours: 1500 });
+                // The counter rule is separate: a higher reading still raises the counter.
+                expect(result.next.currentRunningHours).toBe(1800);
+            });
+
+            it('newer date with a lower reading: both move (repairs a mistyped reading), the counter does not go down', async () => {
+                // A 15000 typo was approved, then the counter was corrected down to 1600 by an admin.
+                const typo = { ...fresh(), lastMaintenanceHours: 15000, nextMaintenanceHours: 15500, currentRunningHours: 1600 };
+                const result = await approve(typo, '2026-03-01', 1700, true);
+                expect(result.scheduleMoved).toBe(true);
+                expect(result.next).toMatchObject({
+                    lastMaintenanceDate: new Date('2026-03-01'), lastMaintenanceHours: 1700, nextMaintenanceHours: 2200, currentRunningHours: 1700,
+                });
+                const lower = await approve({ ...fresh(), lastMaintenanceHours: 1400, currentRunningHours: 1400 }, '2026-03-01', 1200, true);
+                expect(lower.next).toMatchObject({ lastMaintenanceHours: 1200, nextMaintenanceHours: 1700, currentRunningHours: 1400 });
+            });
+
+            it('same date with a lower reading: the hour fields stay', async () => {
+                const result = await approve(fresh(), '2026-01-01', 900, true);
+                expect(result.next).toMatchObject({ lastMaintenanceDate: new Date('2026-01-01'), lastMaintenanceHours: 1000, nextMaintenanceHours: 1500 });
+            });
+
+            it('same date with a higher reading: the hour fields move', async () => {
+                const result = await approve(fresh(), '2026-01-01', 1100, true);
+                expect(result.scheduleMoved).toBe(true);
+                expect(result.next).toMatchObject({ lastMaintenanceHours: 1100, nextMaintenanceHours: 1600 });
+            });
+
+            it('hours tracking off: dates move and the hour fields are never written', async () => {
+                const result = await approve(fresh(), '2026-03-01', 50, false);
+                expect(result.next).toMatchObject({ lastMaintenanceDate: new Date('2026-03-01'), lastMaintenanceHours: 1000, nextMaintenanceHours: 1500 });
+                expect(result.counterTried).toBe(false);
+            });
+
+            it('every schedule write keeps the part version check', async () => {
+                await approve(fresh(), '2026-01-01', 900, true);
+                const schedule = db.part.updateMany.mock.calls.map((call) => call[0]).find((call) => 'lastMaintenanceDate' in call.data);
+                expect(schedule.where).toEqual({ id: 'part-1', companyId: 'company-1', deletedAt: null, version: 1 });
+            });
+
+            it('decides on the locked part row, not the copy read before the lock', async () => {
+                db.$queryRaw.mockResolvedValue([]);
+                const stale = buildPart({ id: 'part-1', version: 1, lastMaintenanceDate: new Date('2026-01-01'), runningHoursEnabled: false });
+                db.maintenanceRecord.findFirst.mockResolvedValue(buildMaintenanceRecord({
+                    id: 'mr-x', status: MaintenanceStatus.PENDING, partId: 'part-1', performedDate: new Date('2026-02-01'), part: stale,
+                }));
+                // Meanwhile an admin set the last maintenance to March: the February record is now older.
+                db.part.findFirst.mockResolvedValue({ ...stale, version: 2, lastMaintenanceDate: new Date('2026-03-01') });
+                db.part.updateMany.mockResolvedValue({ count: 1 });
+
+                await reviewMaintenanceRecord(db as unknown as Parameters<typeof reviewMaintenanceRecord>[0], 'mr-x', { status: 'APPROVED' }, buildAdminUser());
+
+                const sql = db.$queryRaw.mock.calls.map((call) => (call[0] as TemplateStringsArray).join('?'));
+                const lockAt = sql.findIndex((text) => text.includes('FROM "parts"'));
+                expect(lockAt).toBeGreaterThan(sql.findIndex((text) => text.includes('FROM "facilities"')));
+                // Not FOR UPDATE: that would conflict with the key-share lock of a child-row insert.
+                expect(sql[lockAt]).toMatch(/FOR NO KEY UPDATE$/);
+                expect(db.part.findFirst).toHaveBeenCalledWith({ where: { id: 'part-1', companyId: 'company-1', deletedAt: null } });
+                expect(db.part.updateMany).not.toHaveBeenCalled();
+            });
+
+            it('fails the approval when the part was deleted mid-approval', async () => {
+                const part = buildPart({ id: 'part-1', version: 1, runningHoursEnabled: false });
+                db.maintenanceRecord.findFirst.mockResolvedValue(buildMaintenanceRecord({
+                    id: 'mr-x', status: MaintenanceStatus.PENDING, partId: 'part-1', performedDate: new Date('2026-02-01'), part,
+                }));
+                db.part.findFirst.mockResolvedValue(null);
+
+                await expect(reviewMaintenanceRecord(
+                    db as unknown as Parameters<typeof reviewMaintenanceRecord>[0], 'mr-x', { status: 'APPROVED' }, buildAdminUser(),
+                )).rejects.toThrow(OptimisticLockError);
+                expect(db.notification.create).not.toHaveBeenCalled();
+            });
+
+            it('a part with no last maintenance yet takes the first approved record', async () => {
+                const result = await approve({ ...fresh(), lastMaintenanceDate: null, lastMaintenanceHours: null }, '2025-06-01', 900, true);
+                expect(result.scheduleMoved).toBe(true);
+                expect(result.next.lastMaintenanceHours).toBe(900);
+            });
+
+            it('an hours-driven part with no prior maintenance takes the reading and its due point', async () => {
+                const result = await approve({ ...fresh(), lastMaintenanceDate: null, lastMaintenanceHours: null, nextMaintenanceHours: null, currentRunningHours: 0 }, '2026-02-01', 250, true);
+                expect(result.next).toMatchObject({ lastMaintenanceHours: 250, nextMaintenanceHours: 750, currentRunningHours: 250 });
             });
         });
 

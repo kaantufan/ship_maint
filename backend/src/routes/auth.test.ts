@@ -176,7 +176,6 @@ vi.mock('../middleware/auth', () => ({
     authenticate: vi.fn(),
     authenticateAdmin: vi.fn(),
     authorize: vi.fn(),
-    checkFacilityAccess: vi.fn(),
     checkPartAccess: vi.fn(),
     hasPermission: vi.fn(),
     requireAdminStepUp: vi.fn((_req: any, _res: any, next: any) => next()),

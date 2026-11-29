@@ -158,6 +158,26 @@ describe('tenant extension scoped operations', () => {
         });
     });
 
+    describe.each(['count', 'aggregate', 'groupBy'] as const)('%s totals', (operation) => {
+        it('add the tenant and hide soft-deleted rows like the list reads', async () => {
+            const query = vi.fn((args: Record<string, unknown>) => args);
+            await handlers[operation]({ model: 'WorkOrder', args: { where: { status: 'OPEN' }, _count: true }, query });
+            expect(query).toHaveBeenCalledWith({ where: { status: 'OPEN', companyId: TENANT, deletedAt: null }, _count: true });
+        });
+
+        it('honour the _includeDeleted escape hatch without passing it to the database', async () => {
+            const query = vi.fn((args: Record<string, unknown>) => args);
+            await handlers[operation]({ model: 'WorkOrder', args: { where: { _includeDeleted: true } }, query });
+            expect(query).toHaveBeenCalledWith({ where: { companyId: TENANT } });
+        });
+
+        it('only add the tenant on a model without soft delete', async () => {
+            const query = vi.fn((args: Record<string, unknown>) => args);
+            await handlers[operation]({ model: 'Subscription', args: {}, query });
+            expect(query).toHaveBeenCalledWith({ where: { companyId: TENANT } });
+        });
+    });
+
     describe('createManyAndReturn', () => {
         it('stamps every row with the tenant and overrides a caller-supplied foreign companyId', async () => {
             const query = vi.fn((args: Record<string, unknown>) => args);

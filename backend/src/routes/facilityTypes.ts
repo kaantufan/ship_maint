@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { validationResult } from 'express-validator';
 import { getTenantPrisma } from '../config/tenantPrisma';
+import { isAdminRole } from '../config/rbac';
 import {authenticate, requireRole, validateFacilityTypeCreate, validateFacilityTypeUpdate} from '../middleware';
 
 const router = Router();
@@ -11,9 +12,8 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
         const db = getTenantPrisma(req.user!.companyId);
         const types = await db.facilityType.findMany({
             where: {},
-            include: {
-                _count: { select: { facilities: true } }
-            },
+            // The counts span every facility of the tenant, so only tenant admins get them.
+            ...(isAdminRole(req.user!.role) ? { include: { _count: { select: { facilities: true } } } } : {}),
             orderBy: { name: 'asc' }
         });
         res.json({ success: true, data: types });
