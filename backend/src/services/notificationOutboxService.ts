@@ -448,7 +448,7 @@ const OPERATOR_NOTICES = {
   },
   [SUPPORT_THREAD_NOTICE_EVENT]: {
     template: 'SUPPORT_THREAD_NOTICE',
-    keys: ['companyName', 'createdAt'],
+    keys: ['companyName', 'createdAt', 'budget'],
     isoKeys: ['createdAt'],
     invalidCode: 'INVALID_SUPPORT_THREAD_NOTICE',
     adminPath: SUPPORT_NOTICE_ADMIN_PATH,

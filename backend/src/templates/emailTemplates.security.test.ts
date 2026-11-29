@@ -161,7 +161,8 @@ describe('security email templates', () => {
       body: 'must-not-appear',
     });
 
-    expect(rendered.subject).toBe('[Neryth] New support request: <Acme & Sons> Bcc: x@example.test');
+    // Fixed subject: the tenant-chosen name never reaches it.
+    expect(rendered.subject).toBe('[Neryth] New support request');
     expect(rendered.subject).not.toMatch(/[\r\n]/);
     expect(rendered.html).toContain('&lt;Acme &amp; Sons&gt;');
     expect(rendered.html).toContain('https://admin.neryth.com/admin/support');

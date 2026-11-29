@@ -879,10 +879,10 @@ function renderMobileDeletionRequestNotice(data: EmailTemplateData): EmailTempla
 // Operator-only; the tenant name and the inbox link, never the subject or message the tenant wrote.
 function renderSupportThreadNotice(data: EmailTemplateData): EmailTemplateResult {
   const companyName = safeText(data.companyName, 'Unknown company');
-  const safeCompanySubject = companyName.replace(/[\r\n]+/g, ' ').slice(0, 160);
   const createdAt = safeText(data.createdAt, 'Unknown time');
   const inboxUrl = isSafeEmailUrl(data.adminReviewUrl) ? data.adminReviewUrl : undefined;
-  const subject = `[Neryth] New support request: ${safeCompanySubject}`;
+  // Fixed subject: a tenant-chosen company name must not shape a genuine Neryth mail's subject (phishing).
+  const subject = '[Neryth] New support request';
   const body = `
     ${heading('New support request')}
     ${paragraph('A tenant opened a support request. Read and answer it in the operator support inbox.')}

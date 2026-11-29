@@ -2,7 +2,9 @@ import { NextFunction, Request, Response, Router } from 'express';
 import { body, param, validationResult } from 'express-validator';
 import { NotificationType, SupportThreadStatus, UserRole } from '@prisma/client';
 import { authenticate } from '../middleware';
+import rateLimit from 'express-rate-limit';
 import { getTenantPrisma } from '../config/tenantPrisma';
+import { createRateLimitStore } from '../middleware/redisRateLimitStore';
 import { queueSupportThreadOperatorNotice } from '../services/supportOperatorNotice';
 
 const router = Router();
@@ -17,7 +19,19 @@ router.get('/threads', handle(async (req, res) => {
     res.json({ data: threads });
 }));
 
-router.post('/threads', body('subject').isString().trim().isLength({ min: 3, max: 160 }), body('body').isString().trim().isLength({ min: 2, max: 5000 }), handle(async (req, res) => {
+// One user must not be able to flood the operator inbox (it lists the newest 200 threads).
+export const supportThreadCreateLimiter = rateLimit({
+    windowMs: 60 * 60 * 1000,
+    max: 5,
+    keyGenerator: (req: Request) => req.user!.id,
+    store: createRateLimitStore('support-thread-create'),
+    message: { error: { code: 'SUPPORT_THREAD_RATE_LIMITED', message: 'Too many support requests. Please try again later.' } },
+    standardHeaders: true,
+    legacyHeaders: false,
+    validate: false,
+});
+
+router.post('/threads', supportThreadCreateLimiter, body('subject').isString().trim().isLength({ min: 3, max: 160 }), body('body').isString().trim().isLength({ min: 2, max: 5000 }), handle(async (req, res) => {
     if (invalid(req, res)) return;
     const db = getTenantPrisma(req.user!.companyId);
     const thread = await db.supportThread.create({ data: { companyId: req.user!.companyId, createdByUserId: req.user!.id, subject: String(req.body.subject).trim(), messages: { create: { companyId: req.user!.companyId, senderUserId: req.user!.id, body: String(req.body.body).trim() } } }, include: { messages: true } });

@@ -272,14 +272,14 @@ describe('notification outbox processor', () => {
       recipientEmailSnapshot: 'support.neryth@gmail.com',
       channel: NotificationOutboxChannel.EMAIL,
       actionUrl: '/admin/support',
-      payload: { companyName: 'Acme <b>Marine</b>', createdAt: '2026-11-29T09:00:00.000Z' },
+      payload: { companyName: 'Acme <b>Marine</b>', createdAt: '2026-11-29T09:00:00.000Z', budget: 'shared' },
     };
     const tenant = db();
     await expect(processNotificationOutboxRow(tenant, row(notice))).resolves.toBe('sent');
     expect(tenant.user.findFirst).not.toHaveBeenCalled();
     expect(sendMailMock).toHaveBeenCalledWith(expect.objectContaining({
       to: 'support.neryth@gmail.com',
-      subject: '[Neryth] New support request: Acme <b>Marine</b>',
+      subject: '[Neryth] New support request',
       html: expect.stringContaining('https://admin.neryth.com/admin/support'),
     }), { maxAttempts: 1 });
     expect(sendMailMock.mock.calls[0][0].html).toContain('Acme &lt;b&gt;Marine&lt;/b&gt;');
