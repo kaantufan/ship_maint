@@ -49,11 +49,6 @@ vi.mock('../utils/usernameGenerator', () => ({
     generateUsername: vi.fn().mockResolvedValue('john.doe')}));
 vi.mock('../utils/emailVerifier', () => ({
     verifyEmailMx: vi.fn().mockResolvedValue(true)}));
-vi.mock('../services/emailService', () => ({
-    sendVerificationEmail: vi.fn().mockResolvedValue(undefined),
-    sendPasswordResetEmail: vi.fn().mockResolvedValue(true),
-    sendPasswordEmail: vi.fn().mockResolvedValue(undefined),
-    sendWelcomeEmail: vi.fn().mockResolvedValue(undefined)}));
 vi.mock('../socket/socketServer', () => ({
     disconnectPersonnelSockets: vi.fn().mockReturnValue(0),
 }));
@@ -1192,243 +1187,9 @@ describe('PUT /:id - update personnel', () => {
 // =====================================================================
 // DELETE /:id - Deactivate personnel (soft delete)
 // =====================================================================
-describe('DELETE /:id - deactivate personnel', () => {
-    const handler = getRouteHandler(router, 'delete', '/:id');
-
-    it('should deactivate personnel successfully', async () => {
-        const existing = buildPersonnel({ id: 'p1', isActive: true });
-        mockPrisma.user.findFirst.mockResolvedValue(existing);
-        mockLockedTargetsWithAdminGuard(createMockUser(), [existing]);
-        mockPrisma.user.updateMany.mockResolvedValue({ count: 1 });
-
-        const req = createMockReq({ user: createMockUser(), params: { id: 'p1' } });
-        const res = createMockRes();
-
-        await handler(req, res);
-
-        expect(res.statusCode).toBe(200);
-        expect(res.body.success).toBe(true);
-        expect(res.body.message).toBe('Personnel deactivated');
-        expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalled();
-        expect((mockPrisma as any).deviceSession.updateMany).toHaveBeenCalled();
-        expect(disconnectPersonnelSockets).toHaveBeenCalledWith(
-            expect.any(String),
-            ['p1'],
-            'account-deactivated',
-        );
-        expect(mockPrisma.user.updateMany).toHaveBeenCalledWith({
-            where: expect.objectContaining({ id: 'p1', deletedAt: null, updatedAt: expect.any(Date) }),
-            data: expect.objectContaining({
-                isActive: false,
-                passwordResetToken: null,
-                passwordResetExpires: null,
-                emailVerificationToken: null,
-                emailVerificationExpires: null,
-            })});
-    });
-
-    it('should return 404 when personnel not found', async () => {
-        mockPrisma.user.findFirst.mockResolvedValue(null);
-
-        const req = createMockReq({ user: createMockUser(), params: { id: 'non-existent' } });
-        const res = createMockRes();
-
-        await handler(req, res);
-
-        expect(res.statusCode).toBe(404);
-        expect(res.body.error.code).toBe('PERSONNEL_NOT_FOUND');
-    });
-
-    it('should return 500 when database update fails', async () => {
-        const existing = buildPersonnel({ id: 'p1' });
-        mockPrisma.user.findFirst.mockResolvedValue(existing);
-        mockLockedTargetsWithAdminGuard(createMockUser(), [existing]);
-        mockPrisma.user.updateMany.mockRejectedValue(new Error('DB error'));
-
-        const req = createMockReq({ user: createMockUser(), params: { id: 'p1' } });
-        const res = createMockRes();
-
-        await handler(req, res);
-
-        expect(res.statusCode).toBe(500);
-        expect(res.body.error.code).toBe('PERSONNEL_DEACTIVATE_FAILED');
-    });
-
-    it('should filter by deletedAt null when looking up the user', async () => {
-        mockPrisma.user.findFirst.mockResolvedValue(null);
-
-        const req = createMockReq({ user: createMockUser(), params: { id: 'p1' } });
-        const res = createMockRes();
-
-        await handler(req, res);
-
-        const callArgs = mockPrisma.user.findFirst.mock.calls[0][0];
-        expect(callArgs.where.deletedAt).toBeNull();
-    });
-
-    it('does not deactivate the last active tenant ADMIN', async () => {
-        const target = buildUser({
-            id: 'admin-2',
-            role: 'ADMIN',
-            status: 'APPROVED',
-            isActive: true,
-            deletedAt: null,
-            rank: null,
-        });
-        mockPrisma.user.findFirst.mockResolvedValue(target);
-        const actor = createMockUser({ id: 'platform-1', role: 'SUPER_ADMIN' as any });
-        mockLockedTargetsWithAdminGuard(actor, [target]);
-        mockPrisma.user.count.mockResolvedValue(1);
-
-        const req = createMockReq({
-            user: actor,
-            params: { id: 'admin-2' }});
-        const res = createMockRes();
-
-        await handler(req, res);
-
-        expect(res.statusCode).toBe(409);
-        expect(res.body.error.code).toBe('LAST_ACTIVE_ADMIN_REQUIRED');
-        expect(mockPrisma.user.updateMany).not.toHaveBeenCalled();
-    });
-});
-
-// =====================================================================
-// POST /:id/reset-password - Reset password
-// =====================================================================
-describe('POST /:id/reset-password - reset password', () => {
-    const handler = getRouteHandler(router, 'post', '/:id/reset-password');
-
-    it('initiates a one-time reset and returns no credentials', async () => {
-        const user = buildUser({ id: 'p1', email: 'user@test.com', username: 'user1', name: 'User' });
-        mockPrisma.user.findFirst.mockResolvedValue(user);
-        mockLockedTargets(user);
-
-        const req = createMockReq({ user: createMockUser(), params: { id: 'p1' } });
-        const res = createMockRes();
-
-        await handler(req, res);
-
-        expect(res.statusCode).toBe(200);
-        expect(res.body.success).toBe(true);
-        expect(res.body.data).toBeUndefined();
-        expect(res.body.message).toBe('Password reset email submission initiated. Delivery is not guaranteed.');
-    });
-
-    it('returns the standard not-found contract', async () => {
-        mockPrisma.user.findFirst.mockResolvedValue(null);
-
-        const req = createMockReq({ user: createMockUser(), params: { id: 'non-existent' } });
-        const res = createMockRes();
-
-        await handler(req, res);
-
-        expect(res.statusCode).toBe(404);
-        expect(res.body.error).toEqual({
-            code: 'PERSONNEL_NOT_FOUND',
-            message: 'Personnel not found',
-        });
-    });
-
-    it('stores a reset token, audits the action and never writes a temporary password', async () => {
-        const user = buildUser({ id: 'p1', email: 'user@test.com', name: 'User' });
-        mockPrisma.user.findFirst.mockResolvedValue(user);
-        mockLockedTargets(user);
-
-        const req = createMockReq({ user: createMockUser(), params: { id: 'p1' } });
-        const res = createMockRes();
-
-        await handler(req, res);
-
-        expect(mockPrisma.user.updateMany).toHaveBeenCalledWith({
-            where: expect.objectContaining({ id: 'p1', deletedAt: null, updatedAt: expect.any(Date) }),
-            data: expect.objectContaining({
-                passwordResetToken: expect.any(String),
-                passwordResetExpires: expect.any(Date),
-            }),
-        });
-        expect(mockPrisma.user.updateMany.mock.calls[0][0].data).not.toHaveProperty('passwordHash');
-        expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalled();
-        expect((mockPrisma as any).deviceSession.updateMany).toHaveBeenCalled();
-        expect(disconnectPersonnelSockets).toHaveBeenCalledWith(
-            expect.any(String),
-            ['p1'],
-            'password-reset-required',
-        );
-        expect((mockPrisma as any).activityLog.create).toHaveBeenCalledTimes(1);
-    });
-
-    it('returns the standard error contract when persistence fails', async () => {
-        const user = buildUser({ id: 'p1' });
-        mockPrisma.user.findFirst.mockResolvedValue(user);
-        mockLockedTargets(user);
-        mockPrisma.user.updateMany.mockRejectedValue(new Error('DB error'));
-
-        const req = createMockReq({ user: createMockUser(), params: { id: 'p1' } });
-        const res = createMockRes();
-
-        await handler(req, res);
-
-        expect(res.statusCode).toBe(500);
-        expect(res.body.error.code).toBe('PERSONNEL_PASSWORD_RESET_FAILED');
-    });
-
-    it('emails only the one-time reset link', async () => {
-        const { sendPasswordEmail, sendPasswordResetEmail } = await import('../services/emailService');
-        const user = buildUser({ id: 'p1', email: 'user@test.com', username: 'user1', name: 'User' });
-        mockPrisma.user.findFirst.mockResolvedValue(user);
-        const actor = createMockUser({ id: 'admin-1', role: 'ADMIN' as any });
-        mockLockedTargetsFor(actor, [user]);
-
-        const req = createMockReq({
-            user: actor,
-            params: { id: 'p1' }});
-        const res = createMockRes();
-
-        await handler(req, res);
-
-        expect(res.statusCode).toBe(200);
-        expect(res.body.data).toBeUndefined();
-        expect(sendPasswordResetEmail).toHaveBeenCalledWith(
-            'user@test.com',
-            expect.any(String),
-            'User',
-        );
-        expect(sendPasswordEmail).not.toHaveBeenCalled();
-    });
-
-    it('redacts provider failure details from asynchronous reset-submission logs', async () => {
-        const { sendPasswordResetEmail } = await import('../services/emailService');
-        const secret = 'SMTP response password=not-for-logs';
-        (sendPasswordResetEmail as any).mockRejectedValueOnce(Object.assign(new Error(secret), {
-            name: 'EmailSubmissionError',
-            code: 'EMAIL_SUBMISSION_EXHAUSTED',
-        }));
-        const user = buildUser({ id: 'p1', email: 'user@test.com', name: 'User' });
-        const actor = createMockUser({ id: 'admin-1', role: 'ADMIN' as any });
-        mockPrisma.user.findFirst.mockResolvedValue(user);
-        mockLockedTargetsFor(actor, [user]);
-        const req = createMockReq({ user: actor, params: { id: 'p1' } });
-        const res = createMockRes();
-
-        await handler(req, res);
-        await new Promise<void>((resolve) => setImmediate(resolve));
-
-        expect(res.statusCode).toBe(200);
-        expect((logger.error as any)).toHaveBeenCalledWith('Personnel password reset email submission failed', {
-            userId: 'p1',
-            companyId: actor.companyId,
-            errorCode: 'EMAIL_SUBMISSION_EXHAUSTED',
-            errorType: 'EmailSubmissionError',
-        });
-        expect(JSON.stringify((logger.error as any).mock.calls)).not.toContain(secret);
-    });
-});
-
 describe('personnel security mutation routes', () => {
     it('POST / stays fail-closed even when its terminal handler is invoked directly', async () => {
         const handler = getRouteHandler(router, 'post', '/');
-        const { sendVerificationEmail, sendPasswordEmail } = await import('../services/emailService');
         const outboxCreate = vi.fn();
         (mockPrisma as any).notificationOutbox = { create: outboxCreate };
         validRequest();
@@ -1445,13 +1206,10 @@ describe('personnel security mutation routes', () => {
         expect(mockPrisma.user.create).not.toHaveBeenCalled();
         expect(mockPrisma.user.updateMany).not.toHaveBeenCalled();
         expect(outboxCreate).not.toHaveBeenCalled();
-        expect(sendVerificationEmail).not.toHaveBeenCalled();
-        expect(sendPasswordEmail).not.toHaveBeenCalled();
     });
 
     it('PATCH /:id/approve stays retired even if its terminal handler is invoked directly', async () => {
         const handler = getRouteHandler(router, 'patch', '/:id/approve');
-        const { sendVerificationEmail, sendPasswordEmail } = await import('../services/emailService');
         const pending = buildPersonnel({
             id: 'p1',
             status: 'PENDING',
@@ -1469,36 +1227,7 @@ describe('personnel security mutation routes', () => {
         expect(res.statusCode).toBe(400);
         expect(res.body.error.code).toBe('FIELD_MOVED_TO_TENANT_ACCESS');
         expect(mockPrisma.user.updateMany).not.toHaveBeenCalled();
-        expect(sendVerificationEmail).not.toHaveBeenCalled();
-        expect(sendPasswordEmail).not.toHaveBeenCalled();
         expect((mockPrisma as any).activityLog.create).not.toHaveBeenCalled();
-    });
-
-    it('PATCH /:id/approve rejects a status change observed after the row lock', async () => {
-        const handler = getRouteHandler(router, 'patch', '/:id/approve');
-        const { sendVerificationEmail } = await import('../services/emailService');
-        const pending = buildPersonnel({ id: 'p1', status: 'PENDING' });
-        const alreadyApproved = { ...pending, status: 'APPROVED' };
-        const actor = createMockUser();
-        const lockedActor = lockedActorRecord(actor);
-        mockPrisma.user.findFirst.mockResolvedValue(pending);
-        mockPrisma.user.findMany
-            .mockResolvedValueOnce([
-                { id: lockedActor.id, rankId: lockedActor.rankId },
-                { id: 'p1', rankId: pending.rankId },
-            ])
-            .mockResolvedValueOnce([lockedActor, alreadyApproved]);
-
-        const req = createMockReq({ user: actor, params: { id: 'p1' } });
-        const res = createMockRes();
-
-        await handler(req, res);
-
-        expect(res.statusCode).toBe(400);
-        expect(res.body.error.code).toBe('FIELD_MOVED_TO_TENANT_ACCESS');
-        expect(mockPrisma.user.updateMany).not.toHaveBeenCalled();
-        expect((mockPrisma as any).activityLog.create).not.toHaveBeenCalled();
-        expect(sendVerificationEmail).not.toHaveBeenCalled();
     });
 
     it('POST /bulk-approve remains retired before any mutation', async () => {
@@ -1564,7 +1293,6 @@ describe('personnel security mutation routes', () => {
 
     it('PATCH /:id/inline rejects moved email lifecycle changes before mutation', async () => {
         const handler = getRouteHandler(router, 'patch', '/:id/inline');
-        const { sendVerificationEmail } = await import('../services/emailService');
         const target = buildPersonnel({
             id: 'p1',
             name: 'User',
@@ -1593,100 +1321,24 @@ describe('personnel security mutation routes', () => {
         expect(mockPrisma.refreshToken.updateMany).not.toHaveBeenCalled();
         expect((mockPrisma as any).deviceSession.updateMany).not.toHaveBeenCalled();
         expect(disconnectPersonnelSockets).not.toHaveBeenCalled();
-        expect(sendVerificationEmail).not.toHaveBeenCalled();
     });
 
-    it('POST /bulk-delete preserves the last active tenant ADMIN', async () => {
-        const handler = getRouteHandler(router, 'post', '/bulk-delete');
-        const target = buildUser({
-            id: 'admin-2',
-            role: 'ADMIN',
-            status: 'APPROVED',
-            isActive: true,
-            deletedAt: null,
-        });
-        const actor = createMockUser({ id: 'platform-1', role: 'SUPER_ADMIN' as any });
-        const lockedRows = [lockedActorRecord(actor), target];
-        mockPrisma.user.findMany
-            .mockResolvedValueOnce([target])
-            .mockResolvedValueOnce(lockedRows)
-            .mockResolvedValueOnce(lockedRows)
-            .mockResolvedValue([target]);
-        mockPrisma.user.count.mockResolvedValue(1);
-
-        const req = createMockReq({
-            user: actor,
-            body: { ids: ['admin-2'] }});
+    it.each([
+        ['delete', '/:id'],
+        ['post', '/:id/reset-password'],
+        ['post', '/bulk-delete'],
+        ['post', '/restore'],
+    ])('%s %s answers the retired tenant-access boundary before any mutation', async (method, path) => {
+        const handler = getRouteHandler(router, method, path);
+        const req = createMockReq({ user: createMockUser(), params: { id: 'p1' }, body: { ids: ['p1'] } });
         const res = createMockRes();
 
         await handler(req, res);
 
-        expect(res.statusCode).toBe(409);
-        expect(res.body.error.code).toBe('LAST_ACTIVE_ADMIN_REQUIRED');
+        expect(res.statusCode).toBe(400);
+        expect(res.body.error.code).toBe('FIELD_MOVED_TO_TENANT_ACCESS');
+        expect(mockPrisma.user.findFirst).not.toHaveBeenCalled();
         expect(mockPrisma.user.updateMany).not.toHaveBeenCalled();
-    });
-
-    it('POST /restore restores through tenant updateMany and audits every target', async () => {
-        const handler = getRouteHandler(router, 'post', '/restore');
-        const target = buildPersonnel({
-            id: 'p1',
-            status: 'APPROVED',
-            isActive: false,
-            deletedAt: new Date('2026-01-01T00:00:00.000Z'),
-        });
-        const actor = createMockUser();
-        mockPrisma.user.findMany
-            .mockResolvedValueOnce([target])
-            .mockResolvedValue([lockedActorRecord(actor), target]);
-        mockPrisma.user.updateMany.mockResolvedValue({ count: 1 });
-
-        const req = createMockReq({ user: actor, body: { ids: ['p1'] } });
-        const res = createMockRes();
-
-        await handler(req, res);
-
-        expect(res.statusCode).toBe(200);
-        expect(mockPrisma.user.updateMany).toHaveBeenCalledWith({
-            where: expect.objectContaining({
-                id: 'p1',
-                updatedAt: expect.any(Date),
-                deletedAt: expect.any(Date),
-            }),
-            data: expect.objectContaining({
-                isActive: true,
-                deletedAt: null,
-                passwordResetToken: null,
-                passwordResetExpires: null,
-                emailVerificationToken: null,
-                emailVerificationExpires: null,
-            }),
-        });
-        expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalled();
-        expect((mockPrisma as any).deviceSession.updateMany).toHaveBeenCalled();
-        expect((mockPrisma as any).activityLog.create).toHaveBeenCalledTimes(1);
-    });
-
-    it('POST /restore rejects a bulk active-user quota overflow before restoring rows', async () => {
-        const handler = getRouteHandler(router, 'post', '/restore');
-        const target = buildPersonnel({
-            id: 'p1',
-            status: 'APPROVED',
-            isActive: false,
-            deletedAt: new Date('2026-01-01T00:00:00.000Z'),
-        });
-        const actor = createMockUser();
-        mockPrisma.user.findMany
-            .mockResolvedValueOnce([target])
-            .mockResolvedValue([lockedActorRecord(actor), target]);
-        mockPrisma.user.count.mockResolvedValue(30);
-
-        const req = createMockReq({ user: actor, body: { ids: ['p1'] } });
-        const res = createMockRes();
-
-        await handler(req, res);
-
-        expect(res.statusCode).toBe(403);
-        expect(res.body.error.code).toBe('USER_LIMIT_REACHED');
-        expect(mockPrisma.user.updateMany).not.toHaveBeenCalled();
+        expect((mockPrisma as any).activityLog.create).not.toHaveBeenCalled();
     });
 });
