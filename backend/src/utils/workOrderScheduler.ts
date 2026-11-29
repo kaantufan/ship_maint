@@ -168,7 +168,13 @@ async function generateForPart(part: SchedulerPart, now: Date, companyAdminIds: 
                         { status: 'COMPLETED', maintenanceRecord: { companyId, status: 'PENDING' } },
                     ]
                 },
-                select: { id: true, status: true, version: true, dueDate: true, facilityId: true, assignedToId: true, createdById: true }
+                // The oldest one is the order of this cycle when several are open.
+                orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+                select: {
+                    id: true, status: true, version: true, dueDate: true, priority: true,
+                    facilityId: true, assignedToId: true, createdById: true,
+                    auditTrail: { where: { action: 'ESCALATION' }, select: { id: true }, take: 1 },
+                }
             });
 
             // Re-read the due state under the lock: an approval may have advanced the cycle, a
@@ -189,19 +195,43 @@ async function generateForPart(part: SchedulerPart, now: Date, companyAdminIds: 
 
             if (openOrder) {
                 // An order opened early in the warning window must not look harmless once the
-                // counter reaches the threshold: give a not-yet-started one what a new overdue order
-                // gets. Version-checked like every edit; once its due date is today it no longer
-                // matches, so this happens at most once per order.
+                // counter reaches the threshold: give a not-yet-started one (a draft stays a draft)
+                // what a new overdue order gets. Once per order, recorded in its history, so a due
+                // date set by hand afterwards stands. A fresh clock, not the run's start, so a
+                // nightly run that began earlier cannot redo what a reading just did.
+                const escalatedAt = new Date();
                 if (hoursReached && (openOrder.status === 'DRAFT' || openOrder.status === 'OPEN')
-                    && (openOrder.dueDate === null || openOrder.dueDate.getTime() > now.getTime())) {
+                    && openOrder.auditTrail.length === 0
+                    && (openOrder.dueDate === null || openOrder.dueDate.getTime() > escalatedAt.getTime())) {
                     const escalated = await tx.workOrder.updateMany({
                         where: {
                             id: openOrder.id, companyId, version: openOrder.version, status: openOrder.status,
-                            OR: [{ dueDate: null }, { dueDate: { gt: now } }],
+                            OR: [{ dueDate: null }, { dueDate: { gt: escalatedAt } }],
                         },
-                        data: { dueDate: now, priority: 'CRITICAL', version: { increment: 1 } },
+                        data: { dueDate: escalatedAt, priority: 'CRITICAL', version: { increment: 1 } },
                     });
-                    if (escalated.count === 1) return { kind: 'escalated' as const, order: openOrder };
+                    if (escalated.count === 1) {
+                        await tx.workOrderAudit.create({
+                            data: {
+                                workOrderId: openOrder.id,
+                                companyId,
+                                action: 'ESCALATION',
+                                oldValue: openOrder.priority,
+                                newValue: 'CRITICAL',
+                                reason: 'RUNNING_HOURS_REACHED',
+                                changedById: null,
+                                metadata: {
+                                    previousDueDate: openOrder.dueDate?.toISOString() ?? null,
+                                    newDueDate: escalatedAt.toISOString(),
+                                    previousPriority: openOrder.priority,
+                                    newPriority: 'CRITICAL',
+                                    currentRunningHours: current.currentRunningHours,
+                                    nextMaintenanceHours: current.nextMaintenanceHours,
+                                },
+                            },
+                        });
+                        return { kind: 'escalated' as const, order: openOrder };
+                    }
                 }
                 return null;
             }
@@ -219,10 +249,12 @@ async function generateForPart(part: SchedulerPart, now: Date, companyAdminIds: 
                     deletedAt: null,
                     type: 'PLANNED',
                     status: 'CANCELLED',
-                    // A date-due part is decided by the date rule alone. An hours-only due part
-                    // has no stored threshold to key a cancelled order on (no such field on the
-                    // work order), so a cancellation covers it for HOURS_CANCEL_COOL_OFF_DAYS only.
-                    ...(due.dueByDate
+                    // A date-due part whose hours are not reached is decided by the date rule alone.
+                    // Once the hours are reached (or only the hours are due) there is no stored
+                    // threshold to key a cancelled order on (no such field on the work order), so a
+                    // cancellation covers it for HOURS_CANCEL_COOL_OFF_DAYS only: a calendar
+                    // cancellation never silences a counter that has run past its threshold.
+                    ...(due.dueByDate && !hoursReached
                         ? { scheduledDate: current.nextMaintenanceDate }
                         : {
                             auditTrail: {
