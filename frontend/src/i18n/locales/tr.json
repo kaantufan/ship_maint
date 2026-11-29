@@ -1867,7 +1867,8 @@
     "WORK_ORDER_FACILITY_REQUIRED": "İş emrinin önce bir tesise bağlı olması gerekir.",
     "WORK_ORDER_NOT_EXECUTABLE": "İş tamamlandıktan sonra kontrol listesi yanıtları gönderilemez.",
     "WORK_ORDER_EDIT_FORBIDDEN": "Bu iş emrini yalnızca oluşturan kişi, atanan kişi ya da bir iş emri yöneticisi düzenleyebilir.",
-    "COMPANY_INACTIVE": "Bu şirketin Neryth hesabı aktif değil: deneme süresi ya da abonelik sona ermiş veya hesap askıya alınmış. Neryth destekle support.neryth@gmail.com adresinden iletişime geçin."
+    "COMPANY_INACTIVE": "Bu şirketin Neryth hesabı aktif değil: deneme süresi ya da abonelik sona ermiş veya hesap askıya alınmış. Neryth destekle support.neryth@gmail.com adresinden iletişime geçin.",
+    "CUTOVER_WRITES_BLOCKED": "Neryth güncellenirken kaydetme kısa bir süre için durduruldu. Birkaç dakika sonra tekrar deneyin."
   },
   "photos": {
     "title": "Fotoğraflar",

@@ -25,11 +25,20 @@ export function apiErrorReason(error: unknown): string | undefined {
     return typeof details?.reason === 'string' ? details.reason : undefined;
 }
 
+/** Server-failure codes whose text is less useful than the caller's own. */
+const GENERIC_SERVER_CODES = new Set(['INTERNAL_ERROR', 'SERVICE_UNAVAILABLE', 'DATABASE_ERROR']);
+
 export function apiErrorMessage(error: unknown, fallback: string): string {
     if (!error || typeof error !== 'object') return fallback;
     const response = (error as { response?: { status?: unknown; data?: ApiErrorBody } }).response;
-    // A server failure says nothing the user can act on; the caller's text names the action that failed.
-    if (typeof response?.status === 'number' && response.status >= 500) return fallback;
+    // A plain server failure says nothing the user can act on, so the caller's text (which names the
+    // action) wins; a 5xx with its own translated code (e.g. writes paused during an update) is shown.
+    if (typeof response?.status === 'number' && response.status >= 500) {
+        const code = apiErrorCode(error);
+        return code && !GENERIC_SERVER_CODES.has(code) && i18next.exists(`errors.${code}`)
+            ? i18next.t(`errors.${code}`)
+            : fallback;
+    }
     const body = response?.data;
     if (!body) return fallback;
     if (typeof body.error === 'string') return body.error;

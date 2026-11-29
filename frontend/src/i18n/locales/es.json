@@ -1517,7 +1517,8 @@
     "WORK_ORDER_FACILITY_REQUIRED": "La orden de trabajo debe pertenecer primero a una instalación.",
     "WORK_ORDER_NOT_EXECUTABLE": "No se pueden enviar respuestas de la lista de verificación después de terminar el trabajo.",
     "WORK_ORDER_EDIT_FORBIDDEN": "Solo quien creó la orden de trabajo, la persona asignada o un gestor de órdenes de trabajo puede editarla.",
-    "COMPANY_INACTIVE": "La cuenta de Neryth de esta empresa no está activa: el periodo de prueba o la suscripción ha terminado, o la cuenta está suspendida. Contacte con el soporte de Neryth en support.neryth@gmail.com."
+    "COMPANY_INACTIVE": "La cuenta de Neryth de esta empresa no está activa: el periodo de prueba o la suscripción ha terminado, o la cuenta está suspendida. Contacte con el soporte de Neryth en support.neryth@gmail.com.",
+    "CUTOVER_WRITES_BLOCKED": "Guardar está en pausa durante un momento mientras se actualiza Neryth. Vuelva a intentarlo en unos minutos."
   },
   "chat": {
     "helpAssistant": "Asistente de ayuda",

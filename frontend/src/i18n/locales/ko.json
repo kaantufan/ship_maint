@@ -1517,7 +1517,8 @@
     "WORK_ORDER_FACILITY_REQUIRED": "먼저 작업 지시서가 시설에 속해 있어야 합니다.",
     "WORK_ORDER_NOT_EXECUTABLE": "작업이 끝난 후에는 체크리스트 응답을 보낼 수 없습니다.",
     "WORK_ORDER_EDIT_FORBIDDEN": "이 작업 지시서는 작성자, 담당자 또는 작업 지시서 관리자만 수정할 수 있습니다.",
-    "COMPANY_INACTIVE": "이 회사의 Neryth 계정이 활성 상태가 아닙니다. 체험 기간 또는 구독이 종료되었거나 계정이 정지되었습니다. Neryth 지원팀(support.neryth@gmail.com)에 문의하세요."
+    "COMPANY_INACTIVE": "이 회사의 Neryth 계정이 활성 상태가 아닙니다. 체험 기간 또는 구독이 종료되었거나 계정이 정지되었습니다. Neryth 지원팀(support.neryth@gmail.com)에 문의하세요.",
+    "CUTOVER_WRITES_BLOCKED": "Neryth 업데이트 중이라 저장이 잠시 중단되었습니다. 몇 분 후 다시 시도하세요."
   },
   "chat": {
     "helpAssistant": "도움말 도우미",

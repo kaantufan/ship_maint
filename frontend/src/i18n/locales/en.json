@@ -1867,7 +1867,8 @@
     "WORK_ORDER_FACILITY_REQUIRED": "The work order must belong to a facility first.",
     "WORK_ORDER_NOT_EXECUTABLE": "Checklist answers cannot be sent after the work is finished.",
     "WORK_ORDER_EDIT_FORBIDDEN": "Only the work order's creator, its assignee or a work-order manager can edit it.",
-    "COMPANY_INACTIVE": "This company's Neryth account is not active: the trial or subscription has ended, or the account is suspended. Contact Neryth support at support.neryth@gmail.com."
+    "COMPANY_INACTIVE": "This company's Neryth account is not active: the trial or subscription has ended, or the account is suspended. Contact Neryth support at support.neryth@gmail.com.",
+    "CUTOVER_WRITES_BLOCKED": "Saving is paused for a short time while Neryth is being updated. Try again in a few minutes."
   },
   "photos": {
     "title": "Photos",

@@ -1517,7 +1517,8 @@
     "WORK_ORDER_FACILITY_REQUIRED": "Der Arbeitsauftrag muss zuerst einer Anlage zugeordnet sein.",
     "WORK_ORDER_NOT_EXECUTABLE": "Checklistenantworten können nach Abschluss der Arbeit nicht mehr gesendet werden.",
     "WORK_ORDER_EDIT_FORBIDDEN": "Nur die Person, die den Arbeitsauftrag erstellt hat, die zugewiesene Person oder ein Arbeitsauftragsverwalter kann ihn bearbeiten.",
-    "COMPANY_INACTIVE": "Das Neryth-Konto dieses Unternehmens ist nicht aktiv: Der Testzeitraum oder das Abonnement ist abgelaufen oder das Konto ist gesperrt. Wenden Sie sich an den Neryth-Support: support.neryth@gmail.com."
+    "COMPANY_INACTIVE": "Das Neryth-Konto dieses Unternehmens ist nicht aktiv: Der Testzeitraum oder das Abonnement ist abgelaufen oder das Konto ist gesperrt. Wenden Sie sich an den Neryth-Support: support.neryth@gmail.com.",
+    "CUTOVER_WRITES_BLOCKED": "Speichern ist kurzzeitig angehalten, während Neryth aktualisiert wird. Versuchen Sie es in ein paar Minuten erneut."
   },
   "chat": {
     "helpAssistant": "Hilfe-Assistent",

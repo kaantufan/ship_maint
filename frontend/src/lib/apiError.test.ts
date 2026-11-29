@@ -148,6 +148,20 @@ describe('localizeApiErrorMessage status fallback', () => {
             .toBe('A completed survey cannot be reopened.');
     });
 
+    it('still shows a 5xx that carries its own translated code, and the caller text for a generic one', async () => {
+        await i18next.changeLanguage('tr');
+        // The interceptor has replaced the body by then; the code stays in errorCode.
+        const blocked = { response: { status: 503, data: { error: 'translated', errorCode: 'CUTOVER_WRITES_BLOCKED' } } };
+        expect(apiErrorMessage(blocked, 'İş emri oluşturulamadı')).toBe((tr.errors as Record<string, string>).CUTOVER_WRITES_BLOCKED);
+        expect(apiErrorMessage({ response: { status: 503, data: { error: { code: 'CUTOVER_WRITES_BLOCKED', message: 'Writes are blocked' } } } }, 'x'))
+            .toBe((tr.errors as Record<string, string>).CUTOVER_WRITES_BLOCKED);
+        for (const code of ['INTERNAL_ERROR', 'SERVICE_UNAVAILABLE', 'SOME_UNTRANSLATED_CODE']) {
+            expect(apiErrorMessage({ response: { status: 500, data: { error: 'x', errorCode: code } } }, 'İş emri oluşturulamadı'))
+                .toBe('İş emri oluşturulamadı');
+        }
+        await i18next.changeLanguage('en');
+    });
+
     it('translates a structured message that apiErrorMessage reads from a 2xx body', async () => {
         await i18next.changeLanguage('tr');
         expect(apiErrorMessage({ response: { status: 200, data: { error: { code: 'WORK_ORDER_CLOSED', message: 'Closed' } } } }, 'Fallback'))

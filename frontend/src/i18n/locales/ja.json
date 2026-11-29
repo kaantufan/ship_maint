@@ -1517,7 +1517,8 @@
     "WORK_ORDER_FACILITY_REQUIRED": "先に作業指示書を施設に紐付ける必要があります。",
     "WORK_ORDER_NOT_EXECUTABLE": "作業の完了後は、チェックリストの回答を送信できません。",
     "WORK_ORDER_EDIT_FORBIDDEN": "この作業指示書を編集できるのは、作成者、担当者、または作業指示書の管理者だけです。",
-    "COMPANY_INACTIVE": "この会社の Neryth アカウントは有効ではありません。試用期間またはサブスクリプションが終了したか、アカウントが停止されています。Neryth サポート（support.neryth@gmail.com）にお問い合わせください。"
+    "COMPANY_INACTIVE": "この会社の Neryth アカウントは有効ではありません。試用期間またはサブスクリプションが終了したか、アカウントが停止されています。Neryth サポート（support.neryth@gmail.com）にお問い合わせください。",
+    "CUTOVER_WRITES_BLOCKED": "Neryth の更新中のため、保存を一時的に停止しています。数分後にもう一度お試しください。"
   },
   "chat": {
     "helpAssistant": "ヘルプアシスタント",
