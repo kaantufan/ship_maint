@@ -499,13 +499,12 @@ export async function reviewMaintenanceRecordInTransaction(
         if (input.status === 'APPROVED') {
             const part = existing.part;
             const hoursReading = part.runningHoursEnabled ? existing.runningHoursReading : null;
-            // Out-of-order approval (an older record, e.g. offline work synced late): it joins the
-            // history, but the part's last maintenance and next due only ever move forward.
-            const olderThanPart = (part.lastMaintenanceDate !== null
-                    && existing.performedDate.getTime() < part.lastMaintenanceDate.getTime())
-                || (hoursReading !== null && part.lastMaintenanceHours !== null
-                    && hoursReading < part.lastMaintenanceHours);
-            if (!olderThanPart) {
+            // The record's date orders maintenance. An older record (e.g. offline work synced late)
+            // joins the history and leaves the schedule alone; otherwise it is the latest
+            // maintenance and its reading wins, even a lower one (repairs a typo or a new meter).
+            const lastDate = part.lastMaintenanceDate?.getTime() ?? null;
+            const performed = existing.performedDate.getTime();
+            if (lastDate === null || performed >= lastDate) {
                 const nextDate = calculateNextMaintenanceDate(
                     existing.performedDate,
                     part.maintenanceIntervalDays,
@@ -515,7 +514,10 @@ export async function reviewMaintenanceRecordInTransaction(
                     nextMaintenanceDate: nextDate,
                     version: { increment: 1 }
                 };
-                if (hoursReading !== null) {
+                // Same day with a lower reading: the date is unchanged, so a tie cannot move hours back.
+                const sameDayLower = performed === lastDate && part.lastMaintenanceHours !== null
+                    && hoursReading !== null && hoursReading < part.lastMaintenanceHours;
+                if (hoursReading !== null && !sameDayLower) {
                     partUpdateData.lastMaintenanceHours = hoursReading;
                     if (part.maintenanceIntervalHours) {
                         partUpdateData.nextMaintenanceHours = hoursReading + part.maintenanceIntervalHours;

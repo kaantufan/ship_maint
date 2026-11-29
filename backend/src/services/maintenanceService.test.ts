@@ -1006,7 +1006,7 @@ describe('maintenanceService', () => {
             });
         });
 
-        describe('out-of-order approvals only move the schedule forward', () => {
+        describe('approvals are ordered by the record date', () => {
             type PartState = {
                 lastMaintenanceDate: Date | null; nextMaintenanceDate: Date | null;
                 lastMaintenanceHours: number | null; nextMaintenanceHours: number | null; currentRunningHours: number;
@@ -1090,15 +1090,58 @@ describe('maintenanceService', () => {
                 expect(second.next).toMatchObject({ lastMaintenanceHours: 1400, nextMaintenanceHours: 1900, currentRunningHours: 1400 });
             });
 
-            it('a record with a lower counter than the last maintenance does not move the schedule either', async () => {
-                const result = await approve({ ...fresh(), lastMaintenanceHours: 1400, currentRunningHours: 1400 }, '2026-03-01', 1200, true);
+            it('older date with a higher reading: nothing in the schedule moves', async () => {
+                const result = await approve(fresh(), '2025-12-01', 1800, true);
                 expect(result.scheduleMoved).toBe(false);
+                expect(result.next).toMatchObject({ lastMaintenanceDate: new Date('2026-01-01'), lastMaintenanceHours: 1000, nextMaintenanceHours: 1500 });
+                // The counter rule is separate: a higher reading still raises the counter.
+                expect(result.next.currentRunningHours).toBe(1800);
+            });
+
+            it('newer date with a lower reading: both move (repairs a mistyped reading), the counter does not go down', async () => {
+                // A 15000 typo was approved, then the counter was corrected down to 1600 by an admin.
+                const typo = { ...fresh(), lastMaintenanceHours: 15000, nextMaintenanceHours: 15500, currentRunningHours: 1600 };
+                const result = await approve(typo, '2026-03-01', 1700, true);
+                expect(result.scheduleMoved).toBe(true);
+                expect(result.next).toMatchObject({
+                    lastMaintenanceDate: new Date('2026-03-01'), lastMaintenanceHours: 1700, nextMaintenanceHours: 2200, currentRunningHours: 1700,
+                });
+                const lower = await approve({ ...fresh(), lastMaintenanceHours: 1400, currentRunningHours: 1400 }, '2026-03-01', 1200, true);
+                expect(lower.next).toMatchObject({ lastMaintenanceHours: 1200, nextMaintenanceHours: 1700, currentRunningHours: 1400 });
+            });
+
+            it('same date with a lower reading: the hour fields stay', async () => {
+                const result = await approve(fresh(), '2026-01-01', 900, true);
+                expect(result.next).toMatchObject({ lastMaintenanceDate: new Date('2026-01-01'), lastMaintenanceHours: 1000, nextMaintenanceHours: 1500 });
+            });
+
+            it('same date with a higher reading: the hour fields move', async () => {
+                const result = await approve(fresh(), '2026-01-01', 1100, true);
+                expect(result.scheduleMoved).toBe(true);
+                expect(result.next).toMatchObject({ lastMaintenanceHours: 1100, nextMaintenanceHours: 1600 });
+            });
+
+            it('hours tracking off: dates move and the hour fields are never written', async () => {
+                const result = await approve(fresh(), '2026-03-01', 50, false);
+                expect(result.next).toMatchObject({ lastMaintenanceDate: new Date('2026-03-01'), lastMaintenanceHours: 1000, nextMaintenanceHours: 1500 });
+                expect(result.counterTried).toBe(false);
+            });
+
+            it('every schedule write keeps the part version check', async () => {
+                await approve(fresh(), '2026-01-01', 900, true);
+                const schedule = db.part.updateMany.mock.calls.map((call) => call[0]).find((call) => 'lastMaintenanceDate' in call.data);
+                expect(schedule.where).toEqual({ id: 'part-1', companyId: 'company-1', deletedAt: null, version: 1 });
             });
 
             it('a part with no last maintenance yet takes the first approved record', async () => {
                 const result = await approve({ ...fresh(), lastMaintenanceDate: null, lastMaintenanceHours: null }, '2025-06-01', 900, true);
                 expect(result.scheduleMoved).toBe(true);
                 expect(result.next.lastMaintenanceHours).toBe(900);
+            });
+
+            it('an hours-driven part with no prior maintenance takes the reading and its due point', async () => {
+                const result = await approve({ ...fresh(), lastMaintenanceDate: null, lastMaintenanceHours: null, nextMaintenanceHours: null, currentRunningHours: 0 }, '2026-02-01', 250, true);
+                expect(result.next).toMatchObject({ lastMaintenanceHours: 250, nextMaintenanceHours: 750, currentRunningHours: 250 });
             });
         });
 
