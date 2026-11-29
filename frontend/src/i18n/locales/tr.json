@@ -1685,6 +1685,7 @@
     "WORK_ORDER_MATERIALS_NOT_RETURNED": "Bu iş emrinde kullanılmış malzeme kayıtlı olduğu için silinemez. İş emrini saklayın (iş yapılmayacaksa iptal edin) ve kullanılmayan malzemeleri Kullanılan Malzemeler bölümünden iade edin.",
     "WORK_ORDER_EXECUTION_FORBIDDEN": "Bu iş emrini yalnızca atanan kişi ya da iş emri yöneticisi başlatabilir, duraklatabilir, tamamlayabilir veya kontrol listesini değiştirebilir.",
     "WORK_ORDER_CANCEL_FORBIDDEN": "İş emrini yalnızca iş emri yöneticisi iptal edebilir veya yeniden açabilir.",
+    "WORK_ORDER_ASSIGN_FORBIDDEN": "İş emri atamak için personel görevinizde (rütbenizde) iş emri yönetme izni olmalı. Yöneticinize başvurun.",
     "PERSONNEL_NOT_FOUND": "Personel bulunamadı",
     "PERSONNEL_RANK_FORBIDDEN": "Bu rütbedeki personeli yönetme yetkiniz bulunmamaktadır",
     "PERSONNEL_FETCH_FAILED": "Personel bilgileri alınamadı",

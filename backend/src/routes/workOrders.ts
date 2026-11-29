@@ -601,7 +601,10 @@ router.put('/:id',
             const canManage = isAdminRole(user.role) || Boolean(user.rank?.permissions?.includes('WORK_ORDER_MANAGE'));
             // Reassigning is a WORK_ORDER_MANAGE action (PATCH /:id/assign); CREATE alone must not reach it through PUT.
             if (req.body.assignedToId !== undefined && !canManage) {
-                res.status(403).json({ success: false, error: 'Insufficient permissions' });
+                res.status(403).json({
+                    success: false,
+                    error: { code: 'WORK_ORDER_ASSIGN_FORBIDDEN', message: 'Assigning a work order needs the WORK_ORDER_MANAGE permission' },
+                });
                 return;
             }
             const db = getTenantPrisma(user.companyId);

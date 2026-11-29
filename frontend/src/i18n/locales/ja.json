@@ -1335,6 +1335,7 @@
     "WORK_ORDER_MATERIALS_NOT_RETURNED": "この作業指示書には使用済み資材が記録されているため削除できません。作業指示書は残し（作業を行わない場合はキャンセル）、未使用の資材は使用資材から返却してください。",
     "WORK_ORDER_EXECUTION_FORBIDDEN": "この作業指示書の開始、一時停止、完了、チェックリストの変更ができるのは、担当者または作業指示書の管理者だけです。",
     "WORK_ORDER_CANCEL_FORBIDDEN": "作業指示書のキャンセルや再オープンができるのは、作業指示書の管理者だけです。",
+    "WORK_ORDER_ASSIGN_FORBIDDEN": "作業指示書を割り当てるには、あなたの担当業務（ランク）に作業指示書の管理権限が必要です。管理者に問い合わせてください。",
     "PERSONNEL_NOT_FOUND": "担当者が見つかりません",
     "PERSONNEL_RANK_FORBIDDEN": "このランクの人員を管理する権限がありません",
     "PERSONNEL_FETCH_FAILED": "担当者情報の取得に失敗しました",

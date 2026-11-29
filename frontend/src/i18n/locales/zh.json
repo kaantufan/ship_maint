@@ -1335,6 +1335,7 @@
     "WORK_ORDER_MATERIALS_NOT_RETURNED": "此工单记录了已用物料，因此无法删除。请保留工单（如不再施工可取消），并在“已用物料”中退回未使用的物料。",
     "WORK_ORDER_EXECUTION_FORBIDDEN": "只有被分配人员或工单管理员可以开始、暂停、完成此工单或更改其检查清单。",
     "WORK_ORDER_CANCEL_FORBIDDEN": "只有工单管理员可以取消或重新打开工单。",
+    "WORK_ORDER_ASSIGN_FORBIDDEN": "分配工单需要您的人员职责（职级）包含管理工单的权限。请联系管理员。",
     "PERSONNEL_NOT_FOUND": "人员未找到",
     "PERSONNEL_RANK_FORBIDDEN": "您没有权限管理此职级的人员",
     "PERSONNEL_FETCH_FAILED": "获取人员信息失败",

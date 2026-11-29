@@ -1147,6 +1147,7 @@ describe('PUT /:id - update work order', () => {
         await handler(req, res);
 
         expect(res.statusCode).toBe(403);
+        expect(res.body.error.code).toBe('WORK_ORDER_ASSIGN_FORBIDDEN');
         expect(updateWorkOrder).not.toHaveBeenCalled();
     });
 

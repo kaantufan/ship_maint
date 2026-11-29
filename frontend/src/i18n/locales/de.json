@@ -1335,6 +1335,7 @@
     "WORK_ORDER_MATERIALS_NOT_RETURNED": "Für diesen Arbeitsauftrag ist verbrauchtes Material erfasst, daher kann er nicht gelöscht werden. Behalten Sie ihn (stornieren Sie ihn, wenn die Arbeit entfällt) und buchen Sie nicht verwendetes Material unter Verwendete Materialien zurück.",
     "WORK_ORDER_EXECUTION_FORBIDDEN": "Nur die zugewiesene Person oder ein Arbeitsauftragsverwalter kann diesen Arbeitsauftrag starten, pausieren oder abschließen oder seine Checkliste ändern.",
     "WORK_ORDER_CANCEL_FORBIDDEN": "Nur ein Arbeitsauftragsverwalter kann einen Arbeitsauftrag stornieren oder wieder öffnen.",
+    "WORK_ORDER_ASSIGN_FORBIDDEN": "Zum Zuweisen eines Arbeitsauftrags braucht Ihre Personalaufgabe (Rang) die Berechtigung zum Verwalten von Arbeitsaufträgen. Wenden Sie sich an Ihren Administrator.",
     "PERSONNEL_NOT_FOUND": "Personal nicht gefunden",
     "PERSONNEL_RANK_FORBIDDEN": "Sie sind nicht berechtigt, Personal mit diesem Rang zu verwalten",
     "PERSONNEL_FETCH_FAILED": "Personal konnte nicht abgerufen werden",
