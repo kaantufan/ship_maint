@@ -629,6 +629,11 @@ export async function updateSurveyStatus(
     if (status === SurveyStatus.COMPLETED && !existing.completedDate) {
         updateData.completedDate = new Date();
     }
+    // Leaving COMPLETED undoes what completion stamped (only completedDate is stored), so a
+    // reopened survey never shows a completed date next to an open status.
+    if (existing.status === SurveyStatus.COMPLETED && status !== SurveyStatus.COMPLETED) {
+        updateData.completedDate = null;
+    }
 
     const survey = await db.survey.update({
         where: { id },

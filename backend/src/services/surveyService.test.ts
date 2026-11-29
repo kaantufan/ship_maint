@@ -140,6 +140,22 @@ describe('date-driven survey statuses are not a manual choice', () => {
         expect(tenantDb.survey.update.mock.calls.at(-1)![0].data).toEqual({ status: SurveyStatus.POSTPONED });
     });
 
+    it('clears the completed date when a completed survey is moved to another status', async () => {
+        const completedDate = new Date('2026-10-01T00:00:00.000Z');
+        tenantDb.survey.update.mockResolvedValue({});
+
+        tenantDb.survey.findFirst.mockResolvedValue({ id: 's-1', status: SurveyStatus.COMPLETED, dueDate: new Date(), completedDate });
+        await updateSurveyStatus('s-1', 'company-1', SurveyStatus.IN_PROGRESS);
+        expect(tenantDb.survey.update.mock.calls.at(-1)![0].data).toEqual({ status: SurveyStatus.IN_PROGRESS, completedDate: null });
+
+        // Staying completed, or never having been completed, leaves the date alone.
+        await updateSurveyStatus('s-1', 'company-1', SurveyStatus.COMPLETED);
+        expect(tenantDb.survey.update.mock.calls.at(-1)![0].data).toEqual({ status: SurveyStatus.COMPLETED });
+        tenantDb.survey.findFirst.mockResolvedValue({ id: 's-1', status: SurveyStatus.POSTPONED, dueDate: new Date(), completedDate: null });
+        await updateSurveyStatus('s-1', 'company-1', SurveyStatus.IN_PROGRESS);
+        expect(tenantDb.survey.update.mock.calls.at(-1)![0].data).toEqual({ status: SurveyStatus.IN_PROGRESS });
+    });
+
     it('re-derives a date-driven status at once when the due date is extended', async () => {
         tenantDb.survey.findFirst.mockResolvedValue({ id: 's-1', status: SurveyStatus.OVERDUE, dueDate: new Date(Date.now() - 3 * DAY) });
         tenantDb.survey.update.mockResolvedValue({});
