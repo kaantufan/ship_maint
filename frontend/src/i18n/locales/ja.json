@@ -1426,11 +1426,11 @@
     "SYSTEM_NOT_FOUND": "システムが見つかりません",
     "WORK_ORDER_NOT_FOUND": "作業指示書が見つかりません",
     "WORK_ORDER_FETCH_FAILED": "作業指示書の取得に失敗しました",
-    "WORK_ORDER_WAITING_FORBIDDEN": "待機理由を設定できるのは、担当者または作業指示書の管理者だけです",
+    "WORK_ORDER_WAITING_FORBIDDEN": "待機理由を設定できるのは、担当者または「作業指示書を管理」権限を持つ人だけです。",
     "WORK_ORDER_PLANNED_EQUIPMENT_LOCKED": "部品が設定された計画保全の作業指示書は、部品を保持し計画保全のままである必要があります。",
     "WORK_ORDER_MATERIALS_NOT_RETURNED": "この作業指示書には使用済み資材が記録されているため削除できません。作業指示書は残し（作業を行わない場合はキャンセル）、未使用の資材は使用資材から返却してください。",
-    "WORK_ORDER_EXECUTION_FORBIDDEN": "この作業指示書の開始、一時停止、完了、チェックリストの変更ができるのは、担当者または作業指示書の管理者だけです。",
-    "WORK_ORDER_CANCEL_FORBIDDEN": "作業指示書のキャンセルや再オープンができるのは、作業指示書の管理者だけです。",
+    "WORK_ORDER_EXECUTION_FORBIDDEN": "この作業指示書の開始、一時停止、完了、チェックリストの変更ができるのは、担当者または「作業指示書を管理」権限を持つ人だけです。",
+    "WORK_ORDER_CANCEL_FORBIDDEN": "作業指示書のキャンセルや再オープンができるのは、「作業指示書を管理」権限を持つ人だけです。",
     "WORK_ORDER_ASSIGN_FORBIDDEN": "作業指示書を割り当てるには、あなたの担当業務（ランク）に作業指示書の管理権限が必要です。管理者に問い合わせてください。",
     "WORK_ORDER_ALREADY_TAKEN": "この作業指示書はすでに他の人が引き受けました。",
     "WORK_ORDER_NOT_CLAIMABLE": "引き受けられるのは、未割り当ての未着手の作業指示書だけです。",
@@ -1461,13 +1461,154 @@
     "SUBSCRIPTION_AI_LIMIT_REACHED": "過去30日間のAI支援の上限に達しました。上限の引き上げについては Neryth サポートにお問い合わせください。",
     "AI_BURST_LIMIT": "短時間に質問が集中しています。1分ほど待ってからもう一度お試しください。",
     "AI_DAILY_LIMIT": "本日のAIへの質問回数の上限に達しました。明日もう一度お試しください。",
-    "FACILITY_LIMIT_REACHED": "プランの施設数の上限に達しました。追加するには Neryth サポートにお問い合わせください。",
-    "USER_LIMIT_REACHED": "プランのユーザー数の上限に達しました。ユーザーを無効にするか、Neryth サポートにお問い合わせください。",
-    "SUBSCRIPTION_LIMIT_REACHED": "プランの上限に達しました。引き上げについては Neryth サポートにお問い合わせください。",
-    "SUBSCRIPTION_STORAGE_LIMIT_REACHED": "プランのストレージ上限に達しました。ファイルを削除するか、Neryth サポートにお問い合わせください。",
+    "FACILITY_LIMIT_REACHED": "プランの施設数の上限に達しました。上限と現在の使用状況は管理者が「サブスクリプション」ページで確認できます。追加するには Neryth サポートにお問い合わせください。",
+    "USER_LIMIT_REACHED": "プランのユーザー数の上限に達しました。ユーザーを無効にするか、Neryth サポートにお問い合わせください。上限は管理者が「サブスクリプション」ページで確認できます。",
+    "SUBSCRIPTION_LIMIT_REACHED": "プランの上限に達しました。上限は管理者が「サブスクリプション」ページで確認できます。引き上げについては Neryth サポートにお問い合わせください。",
+    "SUBSCRIPTION_STORAGE_LIMIT_REACHED": "プランのストレージ上限に達しました。不要になったファイルを削除するか、Neryth サポートにお問い合わせください。ストレージの使用量は管理者が「サブスクリプション」ページで確認できます。",
     "SUBSCRIPTION_INACTIVE": "サブスクリプションが有効ではありません。Neryth サポートにお問い合わせください。",
     "FEATURE_NOT_AVAILABLE": "この機能はご利用のプランに含まれていません。Neryth サポートにお問い合わせください。",
-    "DEMO_CLEAR_NOT_ALLOWED": "デモデータは、デモデータ以外を含まない試用アカウントでのみ削除できます。Neryth サポートにお問い合わせください。"
+    "DEMO_CLEAR_NOT_ALLOWED": "デモデータは、デモデータ以外を含まない試用アカウントでのみ削除できます。Neryth サポートにお問い合わせください。",
+    "ALREADY_EXISTS": "このレコードはすでに存在します。名前または番号を確認して、もう一度お試しください。",
+    "CONFLICT": "このレコードはその間に変更されたか、別のレコードと競合しています。ページを再読み込みして、もう一度お試しください。",
+    "BUSINESS_RULE": "レコードの現在の状態では、この操作はできません。ページを再読み込みして、レコードを確認してください。",
+    "OPTIMISTIC_LOCK": "このレコードはその間に他のユーザーによって変更されました。ページを再読み込みして、もう一度お試しください。",
+    "INVALID_STATUS_TRANSITION": "現在のステータスからこのステータスには変更できません。ページを再読み込みして、現在のステータスを確認してください。",
+    "PLAN_LIMIT_REACHED": "プランの上限のいずれかに達しました。上限は管理者が「サブスクリプション」ページで確認できます。引き上げについては Neryth サポートにお問い合わせください。",
+    "SERVICE_UNAVAILABLE": "サービスは一時的に利用できません。数分後にもう一度お試しください。",
+    "FACILITY_REQUIRED": "先に施設を選択してください。",
+    "WORK_ORDER_FORBIDDEN": "この作業指示書へのアクセス権がありません。",
+    "WORK_ORDER_CLOSED": "この作業指示書は完了またはキャンセル済みのため、変更できません。",
+    "WORK_ORDER_COMPLETED_LOCKED": "完了した作業指示書は削除できません。",
+    "WORK_ORDER_EQUIPMENT_MISMATCH": "選択したシステムまたは部品が選択した施設に属していないか、部品が選択したシステムに属していません。選択内容を確認してください。",
+    "WORK_ORDER_ASSIGNEE_INVALID": "選択した人は無効になっているか、この施設に割り当てられていません。別の人を選択するか、先にその人を施設に割り当ててください。",
+    "WORK_ORDER_NOT_IN_PROGRESS": "完了する前に、作業指示書を開始してください。",
+    "RUNNING_HOURS_BELOW_CURRENT": "カウンターの読み取り値は、現在のカウンターより小さくできません。読み取り値を確認してください。",
+    "INVALID_CONTENT": "先にコメントを入力してください。",
+    "CONTENT_TOO_LONG": "コメントが長すぎます。5,000文字未満にしてください。",
+    "COMMENT_FORBIDDEN": "編集または削除できるのは、自分のコメントだけです。",
+    "INVALID_ATTACHMENTS": "添付ファイルの1つがこの作業指示書のものではありません。そのファイルを外して、もう一度お試しください。",
+    "INSUFFICIENT_STOCK": "在庫が足りません。手持ち数量を確認してください。",
+    "MATERIAL_RETURN_EXCEEDS_ISSUED": "払い出し済みで未返却の数量を超えて返却することはできません。",
+    "WORK_ORDER_NOT_MATERIAL_READY": "資材を使用できるのは、まだオープンの作業指示書だけです。",
+    "BOM_NOT_DEFINED": "この部品には部品表（BOM）が設定されていません。資材を1つずつ追加するか、先に部品で部品表を設定してください。",
+    "BOM_ALREADY_APPLIED": "この部品の部品表（BOM）は、すでにこの作業指示書に追加されています。",
+    "WORK_ORDER_PART_REQUIRED": "部品表（BOM）を追加する前に、作業指示書で部品を選択してください。",
+    "MATERIAL_MUTATION_FORBIDDEN": "この作業指示書の資材を変更できるのは、担当の技術者、マネージャー、または管理者だけです。完了後は、マネージャーまたは管理者だけが変更できます。",
+    "MATERIAL_LINE_NOT_FOUND": "この資材は、この作業指示書に払い出されていません。",
+    "MAINTENANCE_NOT_FOUND": "メンテナンス記録が見つかりません。",
+    "MAINTENANCE_NOT_OWN_RECORD": "変更できるのは、自分で入力したメンテナンス記録だけです。",
+    "MAINTENANCE_ALREADY_REVIEWED": "このメンテナンス記録はすでに承認または却下されているため、変更できません。",
+    "MAINTENANCE_EDIT_WINDOW_EXPIRED": "メンテナンス記録を編集できるのは24時間以内だけです。修正は管理者に依頼してください。",
+    "MAINTENANCE_IMMUTABLE": "このメンテナンス記録は承認済みのため、変更も削除もできません。",
+    "MAINTENANCE_PHOTO_WRITE_FORBIDDEN": "このメンテナンス記録の写真は変更できません。",
+    "PHOTO_TOO_LARGE": "写真のサイズが大きすぎます。10 MB以下の写真を使用してください。",
+    "UNSUPPORTED_PHOTO_TYPE": "このファイル形式には対応していません。JPEG、PNG、WebPのいずれかの写真をアップロードしてください。",
+    "PHOTO_REQUIRED": "アップロードする写真を選択してください。",
+    "BOM_ENTRY_EXISTS": "この在庫品目は、すでに部品の部品表（BOM）に含まれています。",
+    "INVALID_DECIMAL": "数量または金額が正しくありません。数値を確認してください。数量は0より大きくする必要があり、大きすぎる値は受け付けられません。",
+    "INVENTORY_ITEM_NOT_FOUND": "在庫品目が見つかりません。",
+    "FACILITY_IDENTIFIER_EXISTS": "この識別子は、社内の別の施設ですでに使用されています。別の識別子を入力してください。",
+    "INVALID_FACILITY_TYPE": "選択した施設タイプはもう存在しません。別のタイプを選択してください。",
+    "NAME_ALREADY_EXISTS": "この名前はすでに使用されています。別の名前を選択してください。",
+    "FACILITY_TYPE_IN_USE": "この施設タイプはまだ施設に設定されているため、削除できません。削除済みの施設も対象になります。先に有効な施設のタイプを変更してください。削除済みの施設だけが使用している場合は、タイプをそのまま残すか、名前を変更してください。",
+    "MAINTENANCE_TYPE_IN_USE": "このメンテナンスタイプはメンテナンス記録で使用されているため、削除できません。",
+    "RANK_IN_USE": "この担当業務（ランク）はまだ人員に割り当てられているため、削除できません。無効化されたアカウントと削除済みのアカウントも対象になります。先に有効な人員に別のランクを割り当ててください。削除済みのアカウントだけが使用している場合は、ランクをそのまま残すか、名前を変更してください。",
+    "RANK_LEVEL_FORBIDDEN": "管理できるのは、自分のレベルより下のランクだけです。",
+    "RANK_PERMISSION_FORBIDDEN": "ランクに付与できるのは、自分のランクが持っている権限だけです。",
+    "RANK_APPROVAL_ADMIN_ONLY": "ランクに承認権限を付与できるのは管理者だけです。",
+    "PART_NUMBER_CONFLICT": "この施設には、同じ部品番号の在庫品目がすでにあります。",
+    "INVENTORY_ITEM_IN_USE": "この在庫品目は部品の部品表（BOM）に含まれているため、削除できません。先に部品表から外してください。",
+    "INVALID_INVENTORY_COMMAND": "在庫情報の一部が不足しているか無効です。数量と理由を確認して、もう一度お試しください。",
+    "INVALID_PURCHASE_ORDER_STATUS": "発注書の現在のステータスでは、この操作はできません。ページを再読み込みしてください。",
+    "PROCUREMENT_INVALID_INPUT": "一部の項目が未入力か無効です。フォームを確認して、もう一度お試しください。",
+    "PROCUREMENT_SELF_APPROVAL": "自分のリクエストは承認できません。別の承認者による承認が必要です。",
+    "NO_ELIGIBLE_APPROVER": "ほかに承認できる人がいません。この施設に割り当てられたほかの有効なマネージャーも、ほかの有効な管理者もいません。施設にマネージャーを割り当ててください。",
+    "NO_ELIGIBLE_COMMERCIAL_APPROVER": "この発注書の商務承認を行える人がほかにいません。この施設に割り当てられたほかの有効なマネージャーも、ほかの有効な管理者もいません。施設にマネージャーを割り当ててください。",
+    "PROCUREMENT_DRAFT_REQUIRED": "編集できるのは、下書きの発注書だけです。",
+    "PROCUREMENT_CANCEL_RECEIPT_EXISTS": "この発注書ではすでに資材を受領しているため、キャンセルできません。",
+    "PROCUREMENT_OVER_RECEIPT": "発注の残数量を超えて受領しようとしています。数量を確認してください。",
+    "MATERIAL_REQUEST_ALREADY_CONVERTED": "このリクエストには、すでに発注書があります。",
+    "INVENTORY_MAPPING_REQUIRED": "受領する前に、各在庫明細を在庫品目に紐付けてください。",
+    "PROCUREMENT_RECEIPT_STATE_CONFLICT": "この発注書はもう受領できません。ページを再読み込みしてください。",
+    "PROCUREMENT_DUPLICATE_ITEM": "各品目は、リストに1回だけ追加できます。",
+    "CERTIFICATE_NOT_FOUND": "証明書が見つかりません。",
+    "CERTIFICATE_FORBIDDEN": "この証明書へのアクセス権がありません。",
+    "CERTIFICATE_EXPIRY_BEFORE_ISSUE": "有効期限は発行日より後の日付にしてください。",
+    "CERTIFICATE_RENEWED_LOCKED": "この証明書は更新済みのため、履歴を変更できません。代わりに新しい証明書を編集してください。",
+    "CERTIFICATE_ALREADY_RENEWED": "この証明書はすでに更新されています。新しい証明書を開いてください。",
+    "CERTIFICATE_RENEWAL_DELETE_FORBIDDEN": "更新履歴に含まれる証明書は削除できません。",
+    "CERTIFICATE_RENEWAL_CONFLICT": "この証明書はその間に更新されました。ページを再読み込みしてください。",
+    "SURVEY_NOT_FOUND": "サーベイが見つかりません。",
+    "SURVEY_STATUS_FOLLOWS_DUE_DATE": "「予定」「まもなく期限」「期限超過」は期日に応じて決まるため、手動では選択できません。",
+    "SURVEY_COMPLETED": "完了したサーベイは再オープンできません。",
+    "FILE_REQUIRED": "アップロードするファイルを選択してください。",
+    "DOCUMENT_NOT_FOUND": "ドキュメントが見つかりません。",
+    "DOCUMENT_FILE_TOO_LARGE": "ファイルのサイズが大きすぎます。ファイルは10 MBまでです。",
+    "DOCUMENT_UPLOAD_INVALID": "アップロードしたファイルを読み取れませんでした。もう一度ファイルを選択してください。",
+    "DOCUMENT_WRITE_FORBIDDEN": "このレコードにはファイルを追加できません。",
+    "DOCUMENT_DELETE_FORBIDDEN": "このドキュメントは削除できません。削除できるのはアップロードした人または管理者だけで、マニュアルと全社共通のドキュメントは管理者だけが削除できます。",
+    "DOCUMENT_MALWARE_SCAN_REQUIRED": "このファイルはウイルスチェック中か、チェックに合格しませんでした。数分後にもう一度お試しください。",
+    "MANUAL_NOT_FOUND": "ドキュメントが見つかりません。",
+    "MANUAL_ACCESS_DENIED": "このドキュメントへのアクセス権がありません。",
+    "MANUAL_FILE_REQUIRED": "アップロードするファイルを選択してください。",
+    "MANUAL_FIELDS_REQUIRED": "タイトルを入力し、カテゴリーを選択してください。",
+    "MANUAL_FILE_INVALID": "このファイルはアップロードできません。許可されていない形式か、内容が形式と一致していません。ファイルを確認して、もう一度お試しください。",
+    "MANUAL_MOVE_ADMIN_REQUIRED": "ドキュメントを別の施設に移動できるのは管理者だけです。",
+    "EMAIL_ALREADY_IN_USE": "このメールアドレスはすでに使用されています。別のアドレスを使用してください。",
+    "PERSONNEL_STATE_CHANGED": "この人のアカウントはその間に変更されました。ページを再読み込みして、もう一度お試しください。",
+    "STALE_VERSION": "このアカウントはその間に変更されました。ページを再読み込みして、もう一度お試しください。",
+    "INVALID_RANK": "選択した担当業務（ランク）は無効です。別のものを選択してください。",
+    "OPERATIONAL_RANK_REQUIRED": "マネージャーと技術者には担当業務（ランク）が必要です。選択してください。",
+    "LAST_ACTIVE_ADMIN_REQUIRED": "有効な管理者を少なくとも1人残す必要があります。先に別の人を管理者にしてください。",
+    "SELF_ACCOUNT_CHANGE_FORBIDDEN": "自分のロールを変更したり、自分のアカウントを無効にしたりすることはできません。",
+    "PERSONNEL_INACTIVE": "このアカウントは無効になっています。先に有効にしてください。",
+    "INVALID_PERSONNEL_STATUS": "この操作は、まだアカウントを確認していない人に対してのみ行えます。",
+    "PERSONNEL_NOT_FOUND_OR_NOT_PENDING": "選択した人の一部は、すでにアカウントを確認済みか、存在しなくなっています。一覧を更新してください。",
+    "PERSONNEL_NOT_FOUND_OR_ACTIVE": "選択した人の一部は、すでに有効か、存在しなくなっています。一覧を更新してください。",
+    "PERSONNEL_FACILITY_SCOPE_FORBIDDEN": "管理できるのは、自分に割り当てられた施設の人員だけです。",
+    "PERSONNEL_DELETED": "アクセス権を変更する前に、このアカウントを復元してください。",
+    "PART_FACILITY_MISMATCH": "割り当てる部品は、その人の施設のいずれかに属している必要があります。",
+    "DEMO_ALREADY_SEEDED": "このワークスペースにはすでにデータがあるため、デモデータを読み込めません。デモデータの場合は、先に「設定」で消去してください。",
+    "TRIAL_EXPIRED": "試用期間が終了したため、この操作は利用できません。引き続き利用するには Neryth サポート（support.neryth@gmail.com）にお問い合わせください。",
+    "SUBSCRIPTION_EXPIRED": "サブスクリプションが終了したため、この操作は利用できません。更新するには Neryth サポート（support.neryth@gmail.com）にお問い合わせください。",
+    "TENANT_SUSPENDED": "このワークスペースは停止されています。Neryth サポート（support.neryth@gmail.com）にお問い合わせください。",
+    "FACILITY_INACTIVE": "この施設は無効になっているため、使用できません。別の施設を選択してください。どの施設を有効にするかは会社の管理者が決めます。",
+    "FEATURE_DISABLED": "この機能はこの施設で有効になっていません。施設の業種と設定によって決まり、これらは会社の管理者が変更できます。",
+    "AI_QUOTA_EXCEEDED": "アカウントのAI利用上限に達しました。しばらくしてからもう一度お試しいただくか、Neryth サポートにお問い合わせください。",
+    "API_ACCESS_UNAVAILABLE": "API アクセスはご利用のプランに含まれていません。Neryth サポートにお問い合わせください。",
+    "WEBHOOK_ACCESS_UNAVAILABLE": "Webhook はご利用のプランに含まれていません。Neryth サポートにお問い合わせください。",
+    "CURRENT_PASSWORD_INVALID": "パスワードが正しくありません。現在のパスワードを入力してください。",
+    "REAUTHENTICATION_FAILED": "パスワードを確認できませんでした。もう一度お試しください。",
+    "NO_FACILITY_ACCESS": "この施設へのアクセス権がありません。",
+    "MATERIAL_ACTOR_ROLE_CHANGED": "その間にあなたのロールまたは権限が変更されました。ページを再読み込みして、もう一度お試しください。繰り返し発生する場合は、もう一度サインインしてください。",
+    "FACILITY_ACTOR_STATE_CHANGED": "その間にあなたのロールまたは権限が変更されました。ページを再読み込みして、もう一度お試しください。繰り返し発生する場合は、もう一度サインインしてください。",
+    "PERSONNEL_ACTOR_STATE_CHANGED": "その間にあなたのロールまたは権限が変更されました。ページを再読み込みして、もう一度お試しください。繰り返し発生する場合は、もう一度サインインしてください。",
+    "NOTIFICATION_ACTION_FORBIDDEN": "この通知の記録には、もうアクセスできません。",
+    "NOTIFICATION_ACTION_SCOPE_CHANGED": "この通知の記録には、もうアクセスできません。",
+    "API_KEY_LIMIT_REACHED": "有効な API キーは最大10個までです。先に使わなくなったキーを取り消してください。",
+    "WEBHOOK_LIMIT_REACHED": "webhook サブスクリプションは最大20件までです。先にいずれかを削除してください。",
+    "API_KEY_SCOPE_MIGRATION_REQUIRED": "この古いキーを再発行する前に、権限と施設を割り当ててください。",
+    "BOM_SCOPE_CONFLICT": "部品の部品表（BOM）にある在庫品目が、この作業指示書の施設で有効になっていません。部品の部品表を確認してください。",
+    "DOCUMENT_REVISION_IMMUTABLE": "このドキュメントは改訂履歴の一部であるため、削除できません。",
+    "EMAIL_UNCHANGED": "新しいメールアドレスは、現在のアドレスと別のものにしてください。",
+    "PASSWORD_REUSE_NOT_ALLOWED": "新しいパスワードは、現在のパスワードと別のものにしてください。",
+    "FACILITY_REQUIRED_FOR_EMBEDDING": "検索用のインデックスを作成するには、先にドキュメントを施設に割り当ててください。",
+    "INVENTORY_FACILITY_IMMUTABLE": "在庫品目の施設は、一度設定すると変更できません。",
+    "INVENTORY_FACILITY_UNASSIGNED": "先に在庫品目を施設に割り当ててください。",
+    "INVENTORY_MAPPING_NOT_FOUND": "紐付けた在庫品目はこの施設にありません。別の在庫品目を紐付けてください。",
+    "INVENTORY_STOCK_OVERFLOW": "結果の在庫数が大きくなりすぎます。数量を確認してください。",
+    "MALWARE_SCAN_ACTIVE": "このファイルのウイルスチェックはすでに実行中です。数分お待ちください。",
+    "MALWARE_SCAN_TERMINAL": "このファイルのウイルスチェックは完了しているため、再実行できません。",
+    "MANUAL_MALWARE_SCAN_REQUIRED": "検索用のインデックスを作成するには、ドキュメントがウイルスチェックに合格する必要があります。しばらくしてからもう一度お試しください。",
+    "MATERIAL_COMMAND_IN_PROGRESS": "同じ資材の入力がまだ処理中です。少し待ってから、ページを再読み込みしてください。",
+    "MATERIAL_REQUEST_INVENTORY_SCOPE": "このリクエストの在庫品目が、この施設で有効ではなくなりました。削除するか、別の在庫品目を選択してください。",
+    "RAG_INDEX_ALREADY_ACTIVE": "このドキュメントは、すでに検索用のインデックスを作成中です。完了するまでお待ちください。",
+    "UNSUPPORTED_DOCUMENT_FORMAT": "このファイル形式は、検索用のインデックスを作成できません。",
+    "WORK_ORDER_FACILITY_REQUIRED": "先に作業指示書を施設に紐付ける必要があります。",
+    "WORK_ORDER_NOT_EXECUTABLE": "作業の完了後は、チェックリストの回答を送信できません。",
+    "WORK_ORDER_EDIT_FORBIDDEN": "この作業指示書を編集できるのは、作成者、担当者、または「作業指示書を管理」権限を持つ人だけです。",
+    "COMPANY_INACTIVE": "この会社の Neryth アカウントは有効ではありません。試用期間またはサブスクリプションが終了したか、アカウントが停止されています。Neryth サポート（support.neryth@gmail.com）にお問い合わせください。",
+    "CUTOVER_WRITES_BLOCKED": "Neryth の更新中のため、保存を一時的に停止しています。数分後にもう一度お試しください。"
   },
   "chat": {
     "helpAssistant": "ヘルプアシスタント",
@@ -2455,6 +2596,115 @@
       "surveyOverdue": {
         "title": "サーベイの期日を過ぎています: {{name}}",
         "message": "{{name}}（{{facility}}）の期日は{{date}}でした。"
+      }
+    },
+    "events": {
+      "maintenanceDue": {
+        "title": "メンテナンス期限が近づいています: {{part}}",
+        "message": "{{part}}のメンテナンス期限まであと{{days}}日です（{{facility}} → {{system}}）。"
+      },
+      "maintenanceOverdue": {
+        "title": "メンテナンス期限を過ぎています: {{part}}",
+        "message": "{{part}}のメンテナンスが{{days}}日超過しています（{{facility}} → {{system}}）。"
+      },
+      "runningHoursDue": {
+        "title": "稼働時間によるメンテナンス期限が近づいています: {{part}}",
+        "message": "{{part}}のメンテナンスまで、稼働時間であと{{hours}}時間です（{{facility}} → {{system}}）。"
+      },
+      "runningHoursOverdue": {
+        "title": "稼働時間を超過しています: {{part}}",
+        "message": "{{part}}のメンテナンスが稼働時間で{{hours}}時間超過しています（{{facility}} → {{system}}）。"
+      },
+      "workOrderAssigned": {
+        "title": "作業指示書が割り当てられました"
+      },
+      "workOrderCompleted": {
+        "title": "作業指示書が完了しました"
+      },
+      "workOrderOverdue": {
+        "title": "作業指示書の期限を過ぎています"
+      },
+      "plannedWorkOrder": {
+        "title": "計画保全の作業指示書が作成されました",
+        "message": "{{number}} – {{part}}の計画メンテナンス"
+      },
+      "plannedWorkOrderDays": {
+        "title": "計画保全の作業指示書が作成されました",
+        "message": "{{number}} – {{part}}の計画メンテナンス（残り{{days}}日）"
+      },
+      "plannedWorkOrderHours": {
+        "title": "計画保全の作業指示書が作成されました",
+        "message": "{{number}} – {{part}}の計画メンテナンス（残り稼働時間{{hours}}時間）"
+      },
+      "plannedWorkOrderOverdue": {
+        "title": "計画保全の作業指示書が作成されました",
+        "message": "{{number}} – {{part}}の計画メンテナンス（期限超過）"
+      },
+      "maintenanceApproved": {
+        "title": "メンテナンスが承認されました: {{part}}",
+        "message": "{{reviewer}}が{{part}}のメンテナンス記録を承認しました。"
+      },
+      "maintenanceRejected": {
+        "title": "メンテナンスが却下されました: {{part}}",
+        "message": "{{reviewer}}が{{part}}のメンテナンス記録を却下しました。"
+      },
+      "lowStock": {
+        "title": "在庫が少なくなっています: {{item}}",
+        "message": "{{item}}の在庫は{{stock}}です（最小{{minimum}}）。"
+      },
+      "materialRequestSubmitted": {
+        "title": "資材リクエストの承認が必要です",
+        "message": "{{requester}}が資材をリクエストしました。"
+      },
+      "materialRequestApproved": {
+        "title": "資材リクエストが承認されました",
+        "message": "あなたの資材リクエストが承認されました。"
+      },
+      "materialRequestRejected": {
+        "title": "資材リクエストが却下されました"
+      },
+      "purchaseOrderApprovalRequired": {
+        "title": "発注書の承認が必要です",
+        "message": "発注書{{number}}の承認準備ができました。"
+      },
+      "purchaseOrderApproved": {
+        "title": "発注書が承認されました",
+        "message": "発注書{{number}}が承認されました。"
+      },
+      "purchaseOrderRejected": {
+        "title": "発注書が却下されました"
+      },
+      "purchaseOrderReceived": {
+        "title": "発注書の受領が完了しました",
+        "message": "発注したすべての資材を受領しました。"
+      },
+      "purchaseOrderPartiallyReceived": {
+        "title": "発注書が一部受領されました",
+        "message": "一部受領が記録されました。"
+      },
+      "materialRequestReopened": {
+        "title": "資材リクエストが再オープンされました",
+        "message": "却下された資材リクエストが下書きとして再オープンされました。"
+      },
+      "materialRequestCancelled": {
+        "title": "資材リクエストがキャンセルされました",
+        "message": "あなたの資材リクエストがキャンセルされました。"
+      },
+      "materialRequestConverted": {
+        "title": "資材リクエストが発注書に変換されました",
+        "message": "あなたの資材リクエストが発注書{{number}}に変換されました。"
+      },
+      "purchaseOrderReopened": {
+        "title": "発注書が再オープンされました",
+        "message": "発注書{{number}}が下書きとして再オープンされました。"
+      },
+      "purchaseOrderCancelled": {
+        "title": "発注書がキャンセルされました",
+        "message": "発注書{{number}}がキャンセルされました。"
+      },
+      "supportReply": {
+        "title": "Neryth サポートから返信がありました",
+        "message": "Neryth サポートがお問い合わせに返信しました。お問い合わせを開いて返信をご確認ください。"
       }
     }
   },

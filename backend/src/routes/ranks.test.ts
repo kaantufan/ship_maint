@@ -381,3 +381,65 @@ describe('rank mutation authorization locking', () => {
         expect(db.$queryRaw).toHaveBeenCalledTimes(2);
     });
 });
+
+describe('rank refusal codes for the translated client message', () => {
+    let db: ReturnType<typeof createDb>;
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        db = createDb();
+        mocks.getTenantPrisma.mockReturnValue(db);
+    });
+
+    it('answers a rank that still has users with 400 RANK_IN_USE', async () => {
+        const admin = currentActor({ role: 'ADMIN', rankId: null, rank: null });
+        seedLockedActor(db, admin);
+        db.rank.findFirst.mockResolvedValue({ id: 'rank-target', level: 5, _count: { users: 2 } });
+        const res = createMockRes();
+
+        await getHandler('delete', '/:id')(createMockReq({ user: admin, params: { id: 'rank-target' } }), res);
+
+        expect(res.statusCode).toBe(400);
+        expect(res.body.error).toEqual({ code: 'RANK_IN_USE', message: 'Cannot delete: rank is assigned to users' });
+        expect(db.rank.delete).not.toHaveBeenCalled();
+    });
+
+    it('answers an unknown rank with 404 NOT_FOUND', async () => {
+        const admin = currentActor({ role: 'ADMIN', rankId: null, rank: null });
+        seedLockedActor(db, admin);
+        db.rank.findFirst.mockResolvedValue(null);
+        const res = createMockRes();
+
+        await getHandler('delete', '/:id')(createMockReq({ user: admin, params: { id: 'rank-x' } }), res);
+
+        expect(res.statusCode).toBe(404);
+        expect(res.body.error).toEqual({ code: 'NOT_FOUND', message: 'Rank not found' });
+    });
+
+    it('answers a duplicate rank name with 400 NAME_ALREADY_EXISTS', async () => {
+        const admin = currentActor({ role: 'ADMIN', rankId: null, rank: null });
+        seedLockedActor(db, admin);
+        db.rank.create.mockRejectedValue(Object.assign(new Error('unique'), { code: 'P2002' }));
+        const res = createMockRes();
+
+        await getHandler('post', '/')(createMockReq({ user: admin, body: { name: 'Bosun', level: 5 } }), res);
+
+        expect(res.statusCode).toBe(400);
+        expect(res.body.error).toEqual({ code: 'NAME_ALREADY_EXISTS', message: 'Rank name already exists' });
+    });
+
+    it.each([
+        [{ name: 'Approver', level: 5, canApprove: true }, 'RANK_APPROVAL_ADMIN_ONLY'],
+        [{ name: 'Wide', level: 5, permissions: ['WORK_ORDER_MANAGE'] }, 'RANK_PERMISSION_FORBIDDEN'],
+    ])('answers a manager rank grant beyond their own with 403 %s', async (body, code) => {
+        const manager = currentActor({ role: 'MANAGER' });
+        seedLockedActor(db, manager);
+        const res = createMockRes();
+
+        await getHandler('post', '/')(createMockReq({ user: manager, body }), res);
+
+        expect(res.statusCode).toBe(403);
+        expect(res.body.error.code).toBe(code);
+        expect(db.rank.create).not.toHaveBeenCalled();
+    });
+});

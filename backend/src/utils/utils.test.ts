@@ -521,6 +521,11 @@ describe('checkMaintenanceNotifications', () => {
         const createManyCall = mockPrisma.notification.createMany.mock.calls[0][0];
         expect(createManyCall.data[0].type).toBe('MAINTENANCE_OVERDUE');
         expect(createManyCall.data[0].title).toContain('Overdue');
+        expect(createManyCall.data[0].metadata).toMatchObject({
+            i18nKey: 'notifications.events.maintenanceOverdue',
+            i18nParams: { part: 'Engine Filter', facility: 'Ship Alpha', system: 'Main Engine' },
+        });
+        expect(createManyCall.data[0].metadata.i18nParams.days).toBeGreaterThan(0);
     });
 
     it('sends upcoming notifications when within warning window', async () => {
@@ -555,6 +560,10 @@ describe('checkMaintenanceNotifications', () => {
         const call = mockPrisma.notification.createMany.mock.calls[0][0];
         expect(call.data[0].type).toBe('MAINTENANCE_DUE');
         expect(call.data[0].title).toContain('Upcoming');
+        expect(call.data[0].metadata).toMatchObject({
+            i18nKey: 'notifications.events.maintenanceDue',
+            i18nParams: { part: 'Oil Pump', facility: 'Ship Beta', system: 'Lubrication System', days: 3 },
+        });
     });
 
     it('skips parts where daysUntilDue exceeds warningDaysBefore', async () => {
@@ -697,6 +706,10 @@ describe('checkMaintenanceNotifications', () => {
         const call = mockPrisma.notification.createMany.mock.calls[0][0];
         expect(call.data[0].type).toBe('RUNNING_HOURS_OVERDUE');
         expect(call.data[0].title).toContain('Hours Overdue');
+        expect(call.data[0].metadata).toMatchObject({
+            i18nKey: 'notifications.events.runningHoursOverdue',
+            i18nParams: { part: 'Generator', facility: 'Vessel A', system: 'Power', hours: 100 },
+        });
     });
 
     it('handles running hours upcoming notifications', async () => {
@@ -727,6 +740,10 @@ describe('checkMaintenanceNotifications', () => {
         const call = mockPrisma.notification.createMany.mock.calls[0][0];
         expect(call.data[0].type).toBe('RUNNING_HOURS_DUE');
         expect(call.data[0].title).toContain('Upcoming (Hours)');
+        expect(call.data[0].metadata).toMatchObject({
+            i18nKey: 'notifications.events.runningHoursDue',
+            i18nParams: { part: 'Compressor', facility: 'Vessel B', system: 'HVAC', hours: 150 },
+        });
     });
 
     it('scans only live parts of ACTIVE facilities, in keyset-paginated batches', async () => {
@@ -1073,7 +1090,10 @@ describe('generatePlannedWorkOrders', () => {
         await generatePlannedWorkOrders();
 
         expect(mockPrisma.notification.createMany).toHaveBeenCalledWith({
-            data: [expect.objectContaining({ type: 'WORK_ORDER_OVERDUE', userId: 'assigned-user', companyId: 'comp-od' })],
+            data: [expect.objectContaining({
+                type: 'WORK_ORDER_OVERDUE', userId: 'assigned-user', companyId: 'comp-od',
+                metadata: expect.objectContaining({ i18nKey: 'notifications.events.workOrderOverdue' }),
+            })],
         });
         expect(mockPrisma.workOrder.findMany.mock.calls[0][0].where).toMatchObject({
             status: { in: ['OPEN', 'IN_PROGRESS'] },
@@ -1233,6 +1253,10 @@ describe('generatePlannedWorkOrders', () => {
             expect(data.scheduledDate).toEqual(new Date('2026-02-22T12:00:00Z'));
             expect(data.dueDate).toEqual(new Date('2026-02-22T12:00:00Z'));
             expect(mockPrisma.notification.createMany.mock.calls[0][0].data[0].message).toContain('OVERDUE');
+            expect(mockPrisma.notification.createMany.mock.calls[0][0].data[0].metadata).toMatchObject({
+                i18nKey: 'notifications.events.plannedWorkOrderOverdue',
+                i18nParams: { part: part.name },
+            });
         });
 
         it('opens it warningHoursBefore early, like the calendar warning window, with the date as deadline', async () => {

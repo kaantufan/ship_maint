@@ -123,3 +123,19 @@ describe('POST /systems active facility guard', () => {
         });
     });
 });
+
+describe('system not found refusals', () => {
+    it.each(['put', 'delete'])('answers %s on a missing system with 404 SYSTEM_NOT_FOUND', async (method) => {
+        db.system.findFirst.mockResolvedValue(null);
+        const res = createMockRes();
+
+        await getRouteHandler(method, '/:id')(
+            createMockReq({ user: createMockPersonnel({ companyId: 'company-1' }), params: { id: 'system-x' }, body: { name: 'X' } }),
+            res,
+        );
+
+        expect(res.statusCode).toBe(404);
+        expect(res.body.error).toEqual({ code: 'SYSTEM_NOT_FOUND', message: 'System not found' });
+        expect(db.system.update).not.toHaveBeenCalled();
+    });
+});

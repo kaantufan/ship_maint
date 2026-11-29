@@ -776,7 +776,11 @@ export async function recordInventoryAdjustment(
                     data: admins.map(({ id }: { id: string }) => ({
                         type: NotificationType.LOW_STOCK, title: 'Low Stock Warning',
                         message: `${current.name} stock is at ${txNewStock} (minimum ${current.minimumStock})`,
-                        metadata: { inventoryItemId: itemId, facilityId: current.facilityId, commandId: command.id },
+                        metadata: {
+                            inventoryItemId: itemId, facilityId: current.facilityId, commandId: command.id,
+                            i18nKey: 'notifications.events.lowStock',
+                            i18nParams: { item: current.name, stock: decimalToString(txNewStock), minimum: decimalToString(current.minimumStock) },
+                        },
                         userId: id, companyId: actor.companyId,
                     })),
                 });

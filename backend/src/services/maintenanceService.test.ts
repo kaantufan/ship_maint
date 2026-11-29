@@ -784,6 +784,10 @@ describe('maintenanceService', () => {
                 data: expect.objectContaining({
                     type: 'MAINTENANCE_APPROVED',
                     companyId: 'company-1',
+                    metadata: expect.objectContaining({
+                        i18nKey: 'notifications.events.maintenanceApproved',
+                        i18nParams: { part: part.name, reviewer: expect.any(String) },
+                    }),
                 }),
             }));
         });

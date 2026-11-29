@@ -225,7 +225,14 @@ async function recordRunningHoursReading(
                             partName: part.name,
                             currentHours: reading,
                             nextMaintenanceHours,
-                            hoursOverdue: Math.abs(hoursRemaining)
+                            hoursOverdue: Math.abs(hoursRemaining),
+                            i18nKey: 'notifications.events.runningHoursOverdue',
+                            i18nParams: {
+                                part: part.name,
+                                facility: part.system.facility.name,
+                                system: part.system.name,
+                                hours: Math.abs(Math.round(hoursRemaining)),
+                            },
                         },
                         user.companyId
                     );
@@ -250,7 +257,14 @@ async function recordRunningHoursReading(
                             partName: part.name,
                             currentHours: reading,
                             nextMaintenanceHours,
-                            hoursRemaining: Math.round(hoursRemaining)
+                            hoursRemaining: Math.round(hoursRemaining),
+                            i18nKey: 'notifications.events.runningHoursDue',
+                            i18nParams: {
+                                part: part.name,
+                                facility: part.system.facility.name,
+                                system: part.system.name,
+                                hours: Math.round(hoursRemaining),
+                            },
                         },
                         user.companyId
                     );

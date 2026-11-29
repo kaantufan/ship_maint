@@ -108,6 +108,18 @@ describe('POST /demo/seed', () => {
         await handler(createMockReq({ method: 'POST', body: {}, user: ADMIN }), res);
 
         expect(res.statusCode).toBe(409);
+        expect(res.body.error.code).toBe('DEMO_ALREADY_SEEDED');
+    });
+
+    it('answers 409 DEMO_ALREADY_SEEDED without seeding when the workspace already has facilities', async () => {
+        mocks.getTenantPrisma.mockReturnValue({ facility: { count: vi.fn().mockResolvedValue(2) } });
+        const res = createMockRes();
+
+        await handler(createMockReq({ method: 'POST', body: {}, user: ADMIN }), res);
+
+        expect(res.statusCode).toBe(409);
+        expect(res.body.error).toEqual({ code: 'DEMO_ALREADY_SEEDED', message: 'Demo data already loaded. Clear existing data first.' });
+        expect(mocks.seedDemoData).not.toHaveBeenCalled();
     });
 
     it('keeps unexpected seed failures as 500', async () => {

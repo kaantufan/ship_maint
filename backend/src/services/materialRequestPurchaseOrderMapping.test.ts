@@ -80,6 +80,12 @@ describe('material request purchase-order inventory mappings', () => {
     expect(mocks.buildNestedPurchaseOrderItems).toHaveBeenCalledWith([
       expect.objectContaining({ inventoryItemId: 'inventory', inventoryDisposition: 'STOCK' }),
     ], 'company', 'facility');
+    // The requester's bell renders this from the key, in the reader's language.
+    const recipients = mocks.writeProcurementOutbox.mock.calls.flatMap((call: unknown[]) => call[5] as Array<{ eventType: string; payload?: unknown }>);
+    const payload = recipients.find((recipient) => recipient.eventType === 'MATERIAL_REQUEST_CONVERTED')?.payload as
+      { i18nKey?: string; i18nParams?: Record<string, unknown> } | undefined;
+    expect(payload?.i18nKey).toBe('notifications.events.materialRequestConverted');
+    expect(payload?.i18nParams).toHaveProperty('number');
   });
 
   it('fails closed when conversion inventory ids are missing, duplicated, or outside the facility', async () => {

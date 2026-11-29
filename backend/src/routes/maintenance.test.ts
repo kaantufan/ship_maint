@@ -687,7 +687,7 @@ describe('Maintenance Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(403);
-            expect(res.body.error).toBe('No access to this part');
+            expect(res.body.error).toEqual({ code: 'FORBIDDEN', message: 'No access to this part' });
         });
 
         it('returns 400 for other BusinessRuleErrors', async () => {
@@ -703,7 +703,7 @@ describe('Maintenance Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(400);
-            expect(res.body.error).toBe('Invalid date format');
+            expect(res.body.error).toEqual({ code: 'BUSINESS_RULE', message: 'Invalid date format' });
         });
 
         it('returns 500 on unexpected error', async () => {
@@ -788,7 +788,7 @@ describe('Maintenance Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Record not found');
+            expect(res.body.error).toEqual({ code: 'MAINTENANCE_NOT_FOUND', message: 'Record not found' });
         });
 
         it('returns 403 when "Cannot edit" error', async () => {
@@ -805,7 +805,7 @@ describe('Maintenance Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(403);
-            expect(res.body.error).toBe('Cannot edit this record');
+            expect(res.body.error).toEqual({ code: 'MAINTENANCE_NOT_OWN_RECORD', message: 'Cannot edit this record' });
         });
 
         it('returns 403 when "No access" error', async () => {
@@ -822,7 +822,22 @@ describe('Maintenance Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(403);
-            expect(res.body.error).toBe('No access');
+            expect(res.body.error).toEqual({ code: 'FORBIDDEN', message: 'No access' });
+        });
+
+        it.each([
+            ['Cannot edit a reviewed record', 403, 'MAINTENANCE_ALREADY_REVIEWED'],
+            ['Edit window has expired (24 hours)', 400, 'MAINTENANCE_EDIT_WINDOW_EXPIRED'],
+            ['No access to this facility', 403, 'FACILITY_ACCESS_DENIED'],
+        ])('answers "%s" with status %i and code %s', async (message, status, code) => {
+            mockUpdateMaintenanceRecord.mockRejectedValue(new BusinessRuleError(message));
+            const req = createMockReq({ user: createMockPersonnel(), params: { id: 'mr-1' }, body: { workDescription: 'new' } });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(status);
+            expect(res.body.error).toEqual({ code, message });
         });
 
         it('returns 500 on unexpected error', async () => {
@@ -1070,7 +1085,7 @@ describe('Maintenance Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Record not found');
+            expect(res.body.error).toEqual({ code: 'MAINTENANCE_NOT_FOUND', message: 'Record not found' });
         });
 
         it('returns 403 when user cannot delete', async () => {
@@ -1086,7 +1101,7 @@ describe('Maintenance Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(403);
-            expect(res.body.error).toBe('Cannot delete this record');
+            expect(res.body.error).toEqual({ code: 'MAINTENANCE_NOT_OWN_RECORD', message: 'Cannot delete this record' });
         });
 
         it('returns 403 when trying to delete approved record as non-admin', async () => {
@@ -1102,7 +1117,7 @@ describe('Maintenance Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(403);
-            expect(res.body.error).toBe('Cannot delete approved record');
+            expect(res.body.error).toEqual({ code: 'MAINTENANCE_IMMUTABLE', message: 'Cannot delete approved record' });
         });
 
         it('returns 500 on unexpected error', async () => {

@@ -615,6 +615,10 @@ export async function reviewMaintenanceRecordInTransaction(
                     partName: existing.part.name,
                     facilityName: facility.name,
                     status: input.status,
+                    i18nKey: input.status === 'APPROVED'
+                        ? 'notifications.events.maintenanceApproved'
+                        : 'notifications.events.maintenanceRejected',
+                    i18nParams: { part: existing.part.name, reviewer: approver.name },
                 },
                 userId: existing.performedById,
                 companyId: user.companyId,

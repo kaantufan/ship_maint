@@ -28,12 +28,26 @@ const router = Router();
 const isAdminRole = (role: UserRole): boolean =>
     role === UserRole.SUPER_ADMIN || role === UserRole.ADMIN;
 
+// shortcut: keyed by the certificate service's English BusinessRuleError text, so a reworded message
+// falls back to BUSINESS_RULE; move the codes onto the service errors when it is next changed.
+const CERTIFICATE_RULE_CODES: Record<string, string> = {
+    'Expiry date must be after issued date': 'CERTIFICATE_EXPIRY_BEFORE_ISSUE',
+    // Thrown only when the facility does not exist in the company.
+    'Facility not found or access denied': 'FACILITY_NOT_FOUND',
+    'Renewed certificate history is immutable': 'CERTIFICATE_RENEWED_LOCKED',
+    'Certificate already has a renewal successor': 'CERTIFICATE_ALREADY_RENEWED',
+    'Certificate renewal lineage cannot be deleted': 'CERTIFICATE_RENEWAL_DELETE_FORBIDDEN',
+};
+
 // Error handler helper
 function handleServiceError(res: Response, error: unknown, fallbackMessage: string) {
     if (error instanceof CertificateNotFoundError) {
-        res.status(404).json({ success: false, error: error.message });
+        res.status(404).json({ success: false, error: { code: 'CERTIFICATE_NOT_FOUND', message: error.message } });
     } else if (error instanceof BusinessRuleError) {
-        res.status(400).json({ success: false, error: error.message });
+        res.status(400).json({
+            success: false,
+            error: { code: CERTIFICATE_RULE_CODES[error.message] ?? 'BUSINESS_RULE', message: error.message },
+        });
     } else {
         logger.error(fallbackMessage, { error });
         res.status(500).json({ success: false, error: fallbackMessage });
@@ -72,7 +86,7 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
             if (effectiveFacilityId && !assignedFacilityIds.includes(effectiveFacilityId)) {
                 return res.status(403).json({
                     success: false,
-                    error: 'You do not have access to this facility'});
+                    error: { code: 'FACILITY_ACCESS_DENIED', message: 'You do not have access to this facility' } });
             }
 
             // If no facility filter, restrict to every assigned facility.
@@ -115,7 +129,7 @@ router.get('/stats/summary', authenticate, async (req: Request, res: Response) =
         if (!isAdminRole(user.role)) {
             const assignedFacilityIds = await getAssignedFacilityIds(user);
             if (effectiveFacilityId && !assignedFacilityIds.includes(effectiveFacilityId as string)) {
-                return res.status(403).json({ success: false, error: 'You do not have access to this facility' });
+                return res.status(403).json({ success: false, error: { code: 'FACILITY_ACCESS_DENIED', message: 'You do not have access to this facility' } });
             }
             if (!effectiveFacilityId) {
                 effectiveFacilityId = assignedFacilityIds;
@@ -233,7 +247,7 @@ router.get('/:id', authenticate, validateUUID('id'), async (req: Request, res: R
         // Check facility access for non-admin users
         if (!isAdminRole(user.role)) {
             if (!(await assertFacilityReadAccess(user, certificate.facilityId))) {
-                res.status(403).json({ success: false, error: 'You do not have access to this certificate' });
+                res.status(403).json({ success: false, error: { code: 'CERTIFICATE_FORBIDDEN', message: 'You do not have access to this certificate' } });
                 return;
             }
         }

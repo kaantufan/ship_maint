@@ -1461,13 +1461,154 @@
     "SUBSCRIPTION_AI_LIMIT_REACHED": "La limite d’assistances IA des 30 derniers jours est atteinte. Contactez le support Neryth pour l’augmenter.",
     "AI_BURST_LIMIT": "Trop de questions en peu de temps. Patientez une minute, puis réessayez.",
     "AI_DAILY_LIMIT": "La limite quotidienne de questions à l’IA est atteinte. Réessayez demain.",
-    "FACILITY_LIMIT_REACHED": "La limite d’installations de votre forfait est atteinte. Contactez le support Neryth pour en ajouter.",
-    "USER_LIMIT_REACHED": "La limite d’utilisateurs de votre forfait est atteinte. Désactivez un utilisateur ou contactez le support Neryth.",
-    "SUBSCRIPTION_LIMIT_REACHED": "La limite de votre forfait est atteinte. Contactez le support Neryth pour l’augmenter.",
-    "SUBSCRIPTION_STORAGE_LIMIT_REACHED": "La limite de stockage de votre forfait est atteinte. Supprimez des fichiers ou contactez le support Neryth.",
+    "FACILITY_LIMIT_REACHED": "La limite d’installations de votre forfait est atteinte. Un administrateur peut voir les limites et l’utilisation actuelle sur la page Abonnement ; contactez le support Neryth pour en ajouter.",
+    "USER_LIMIT_REACHED": "La limite d’utilisateurs de votre forfait est atteinte. Désactivez un utilisateur ou contactez le support Neryth. Un administrateur peut voir les limites sur la page Abonnement.",
+    "SUBSCRIPTION_LIMIT_REACHED": "La limite de votre forfait est atteinte. Un administrateur peut voir les limites sur la page Abonnement ; contactez le support Neryth pour les augmenter.",
+    "SUBSCRIPTION_STORAGE_LIMIT_REACHED": "La limite de stockage de votre forfait est atteinte. Supprimez les fichiers dont vous n’avez plus besoin ou contactez le support Neryth. Un administrateur peut voir l’utilisation du stockage sur la page Abonnement.",
     "SUBSCRIPTION_INACTIVE": "Votre abonnement n’est pas actif. Contactez le support Neryth.",
     "FEATURE_NOT_AVAILABLE": "Cette fonctionnalité n’est pas incluse dans votre forfait. Contactez le support Neryth.",
-    "DEMO_CLEAR_NOT_ALLOWED": "Les données de démonstration ne peuvent être effacées que sur un compte d’essai qui ne contient rien d’autre. Contactez le support Neryth."
+    "DEMO_CLEAR_NOT_ALLOWED": "Les données de démonstration ne peuvent être effacées que sur un compte d’essai qui ne contient rien d’autre. Contactez le support Neryth.",
+    "ALREADY_EXISTS": "Cet enregistrement existe déjà. Vérifiez le nom ou le numéro et réessayez.",
+    "CONFLICT": "Cet enregistrement a été modifié entre-temps ou entre en conflit avec un autre. Actualisez la page et réessayez.",
+    "BUSINESS_RULE": "Ce n’est pas possible dans l’état actuel de l’enregistrement. Actualisez la page et vérifiez l’enregistrement.",
+    "OPTIMISTIC_LOCK": "Quelqu’un d’autre a modifié cet enregistrement entre-temps. Actualisez la page et réessayez.",
+    "INVALID_STATUS_TRANSITION": "Ce changement de statut n’est pas possible depuis le statut actuel. Actualisez la page pour voir le statut actuel.",
+    "PLAN_LIMIT_REACHED": "Une limite de votre forfait est atteinte. Un administrateur peut voir les limites sur la page Abonnement ; contactez le support Neryth pour les augmenter.",
+    "SERVICE_UNAVAILABLE": "Le service est temporairement indisponible. Réessayez dans quelques minutes.",
+    "FACILITY_REQUIRED": "Sélectionnez d’abord une installation.",
+    "WORK_ORDER_FORBIDDEN": "Vous n’avez pas accès à cet ordre de travail.",
+    "WORK_ORDER_CLOSED": "Cet ordre de travail est terminé ou annulé, il ne peut donc pas être modifié.",
+    "WORK_ORDER_COMPLETED_LOCKED": "Un ordre de travail terminé ne peut pas être supprimé.",
+    "WORK_ORDER_EQUIPMENT_MISMATCH": "Le système ou la pièce sélectionnés n’appartiennent pas à l’installation sélectionnée, ou la pièce n’appartient pas au système sélectionné. Vérifiez votre sélection.",
+    "WORK_ORDER_ASSIGNEE_INVALID": "La personne sélectionnée n’est pas active ou n’est pas affectée à cette installation. Choisissez quelqu’un d’autre ou affectez-la d’abord à l’installation.",
+    "WORK_ORDER_NOT_IN_PROGRESS": "Démarrez l’ordre de travail avant de le terminer.",
+    "RUNNING_HOURS_BELOW_CURRENT": "Le relevé du compteur ne peut pas être inférieur au compteur actuel. Vérifiez le relevé.",
+    "INVALID_CONTENT": "Rédigez d’abord un commentaire.",
+    "CONTENT_TOO_LONG": "Le commentaire est trop long. Il doit faire moins de 5 000 caractères.",
+    "COMMENT_FORBIDDEN": "Vous ne pouvez modifier ou supprimer que vos propres commentaires.",
+    "INVALID_ATTACHMENTS": "L’un des fichiers joints n’appartient pas à cet ordre de travail. Retirez-le et réessayez.",
+    "INSUFFICIENT_STOCK": "Le stock est insuffisant. Vérifiez la quantité disponible.",
+    "MATERIAL_RETURN_EXCEEDS_ISSUED": "Vous ne pouvez pas retourner plus que ce qui a été sorti et pas encore retourné.",
+    "WORK_ORDER_NOT_MATERIAL_READY": "Les matériaux ne peuvent être utilisés que sur un ordre de travail encore ouvert.",
+    "BOM_NOT_DEFINED": "Aucune nomenclature (BOM) n’est définie pour cette pièce. Ajoutez les matériaux un par un ou définissez d’abord la nomenclature sur la pièce.",
+    "BOM_ALREADY_APPLIED": "La nomenclature (BOM) de la pièce a déjà été ajoutée à cet ordre de travail.",
+    "WORK_ORDER_PART_REQUIRED": "Choisissez une pièce sur l’ordre de travail avant d’ajouter sa nomenclature (BOM).",
+    "MATERIAL_MUTATION_FORBIDDEN": "Seul le technicien assigné, un responsable ou un administrateur peut modifier les matériaux de cet ordre de travail ; une fois celui-ci terminé, seul un responsable ou un administrateur le peut.",
+    "MATERIAL_LINE_NOT_FOUND": "Ce matériau n’a pas été sorti pour cet ordre de travail.",
+    "MAINTENANCE_NOT_FOUND": "Enregistrement de maintenance introuvable.",
+    "MAINTENANCE_NOT_OWN_RECORD": "Vous ne pouvez modifier que les enregistrements de maintenance que vous avez saisis vous-même.",
+    "MAINTENANCE_ALREADY_REVIEWED": "Cet enregistrement de maintenance a déjà été approuvé ou rejeté, il ne peut donc pas être modifié.",
+    "MAINTENANCE_EDIT_WINDOW_EXPIRED": "Un enregistrement de maintenance ne peut être modifié que dans les 24 heures. Demandez à un administrateur de le corriger.",
+    "MAINTENANCE_IMMUTABLE": "Cet enregistrement de maintenance est approuvé, il ne peut donc être ni modifié ni supprimé.",
+    "MAINTENANCE_PHOTO_WRITE_FORBIDDEN": "Vous ne pouvez pas modifier les photos de cet enregistrement de maintenance.",
+    "PHOTO_TOO_LARGE": "La photo est trop volumineuse. Utilisez une photo de 10 Mo maximum.",
+    "UNSUPPORTED_PHOTO_TYPE": "Ce type de fichier n’est pas pris en charge. Téléversez une photo JPEG, PNG ou WebP.",
+    "PHOTO_REQUIRED": "Choisissez une photo à téléverser.",
+    "BOM_ENTRY_EXISTS": "Cet article d’inventaire figure déjà dans la nomenclature (BOM) de la pièce.",
+    "INVALID_DECIMAL": "Une quantité ou un montant n’est pas valide. Vérifiez les nombres : les quantités doivent être supérieures à zéro, et les valeurs très élevées ne sont pas acceptées.",
+    "INVENTORY_ITEM_NOT_FOUND": "Article d’inventaire introuvable.",
+    "FACILITY_IDENTIFIER_EXISTS": "Une autre installation de votre entreprise utilise déjà cet identifiant. Saisissez-en un autre.",
+    "INVALID_FACILITY_TYPE": "Le type d’installation sélectionné n’existe plus. Choisissez un autre type.",
+    "NAME_ALREADY_EXISTS": "Ce nom est déjà utilisé. Choisissez un autre nom.",
+    "FACILITY_TYPE_IN_USE": "Ce type d’installation est encore attribué à une installation, il ne peut donc pas être supprimé. Les installations supprimées comptent aussi. Modifiez d’abord le type des installations actives ; si seules des installations supprimées l’utilisent, conservez le type ou renommez-le.",
+    "MAINTENANCE_TYPE_IN_USE": "Ce type de maintenance est utilisé par des enregistrements de maintenance, il ne peut donc pas être supprimé.",
+    "RANK_IN_USE": "Cette fonction du personnel (grade) est encore attribuée à des personnes, elle ne peut donc pas être supprimée. Les comptes désactivés et supprimés comptent aussi. Attribuez d’abord un autre grade aux personnes actives ; si seuls des comptes supprimés l’utilisent, conservez le grade ou renommez-le.",
+    "RANK_LEVEL_FORBIDDEN": "Vous ne pouvez gérer que les grades inférieurs à votre propre niveau.",
+    "RANK_PERMISSION_FORBIDDEN": "Vous ne pouvez donner à un grade que les autorisations dont dispose votre propre grade.",
+    "RANK_APPROVAL_ADMIN_ONLY": "Seul un administrateur peut accorder des droits d’approbation à un grade.",
+    "PART_NUMBER_CONFLICT": "Un autre article d’inventaire de cette installation a déjà ce numéro de pièce.",
+    "INVENTORY_ITEM_IN_USE": "Cet article d’inventaire figure dans la nomenclature (BOM) d’une pièce, il ne peut donc pas être supprimé. Retirez-le d’abord de la nomenclature.",
+    "INVALID_INVENTORY_COMMAND": "Certaines informations de stock sont manquantes ou invalides. Vérifiez la quantité et le motif, puis réessayez.",
+    "INVALID_PURCHASE_ORDER_STATUS": "Ce n’est pas possible dans le statut actuel du bon de commande. Actualisez la page.",
+    "PROCUREMENT_INVALID_INPUT": "Certains champs sont manquants ou invalides. Vérifiez le formulaire et réessayez.",
+    "PROCUREMENT_SELF_APPROVAL": "Vous ne pouvez pas approuver votre propre demande. Un autre approbateur doit l’approuver.",
+    "NO_ELIGIBLE_APPROVER": "Personne d’autre ne peut approuver ceci : aucun autre responsable actif n’est affecté à cette installation et il n’y a aucun autre administrateur actif. Affectez un responsable à l’installation.",
+    "NO_ELIGIBLE_COMMERCIAL_APPROVER": "Personne d’autre ne peut donner l’approbation commerciale de ce bon de commande : aucun autre responsable actif n’est affecté à cette installation et il n’y a aucun autre administrateur actif. Affectez un responsable à l’installation.",
+    "PROCUREMENT_DRAFT_REQUIRED": "Seul un bon de commande à l’état de brouillon peut être modifié.",
+    "PROCUREMENT_CANCEL_RECEIPT_EXISTS": "Du matériel a déjà été réceptionné sur ce bon de commande, il ne peut donc pas être annulé.",
+    "PROCUREMENT_OVER_RECEIPT": "Vous réceptionnez plus que ce qui reste ouvert sur la commande. Vérifiez la quantité.",
+    "MATERIAL_REQUEST_ALREADY_CONVERTED": "Cette demande a déjà un bon de commande.",
+    "INVENTORY_MAPPING_REQUIRED": "Associez chaque ligne de stock à un article d’inventaire avant de la réceptionner.",
+    "PROCUREMENT_RECEIPT_STATE_CONFLICT": "Ce bon de commande ne peut plus être réceptionné. Actualisez la page.",
+    "PROCUREMENT_DUPLICATE_ITEM": "Chaque article ne peut figurer qu’une seule fois dans la liste.",
+    "CERTIFICATE_NOT_FOUND": "Certificat introuvable.",
+    "CERTIFICATE_FORBIDDEN": "Vous n’avez pas accès à ce certificat.",
+    "CERTIFICATE_EXPIRY_BEFORE_ISSUE": "La date d’expiration doit être postérieure à la date de délivrance.",
+    "CERTIFICATE_RENEWED_LOCKED": "Ce certificat a été renouvelé, son historique ne peut donc pas être modifié. Modifiez plutôt le nouveau certificat.",
+    "CERTIFICATE_ALREADY_RENEWED": "Ce certificat a déjà été renouvelé. Ouvrez le nouveau certificat.",
+    "CERTIFICATE_RENEWAL_DELETE_FORBIDDEN": "Un certificat qui fait partie d’un historique de renouvellements ne peut pas être supprimé.",
+    "CERTIFICATE_RENEWAL_CONFLICT": "Ce certificat a été renouvelé entre-temps. Actualisez la page.",
+    "SURVEY_NOT_FOUND": "Inspection introuvable.",
+    "SURVEY_STATUS_FOLLOWS_DUE_DATE": "Planifiée, bientôt due et en retard découlent de la date d’échéance ; ces statuts ne peuvent pas être choisis à la main.",
+    "SURVEY_COMPLETED": "Une inspection terminée ne peut pas être rouverte.",
+    "FILE_REQUIRED": "Choisissez un fichier à téléverser.",
+    "DOCUMENT_NOT_FOUND": "Document introuvable.",
+    "DOCUMENT_FILE_TOO_LARGE": "Le fichier est trop volumineux. Les fichiers peuvent faire jusqu’à 10 Mo.",
+    "DOCUMENT_UPLOAD_INVALID": "Le fichier envoyé n’a pas pu être lu. Choisissez de nouveau le fichier.",
+    "DOCUMENT_WRITE_FORBIDDEN": "Vous ne pouvez pas ajouter de fichiers à cet enregistrement.",
+    "DOCUMENT_DELETE_FORBIDDEN": "Vous ne pouvez pas supprimer ce document. Seuls la personne qui l’a téléversé ou un administrateur le peuvent ; les manuels et les documents communs à toute l’entreprise, uniquement un administrateur.",
+    "DOCUMENT_MALWARE_SCAN_REQUIRED": "Ce fichier est encore en cours d’analyse antivirus ou n’a pas réussi l’analyse. Réessayez dans quelques minutes.",
+    "MANUAL_NOT_FOUND": "Document introuvable.",
+    "MANUAL_ACCESS_DENIED": "Vous n’avez pas accès à ce document.",
+    "MANUAL_FILE_REQUIRED": "Choisissez un fichier à téléverser.",
+    "MANUAL_FIELDS_REQUIRED": "Saisissez un titre et choisissez une catégorie.",
+    "MANUAL_FILE_INVALID": "Ce fichier ne peut pas être téléversé : son type n’est pas autorisé ou son contenu ne correspond pas à son type. Vérifiez le fichier et réessayez.",
+    "MANUAL_MOVE_ADMIN_REQUIRED": "Seul un administrateur peut déplacer un document vers une autre installation.",
+    "EMAIL_ALREADY_IN_USE": "Cette adresse e-mail est déjà utilisée. Utilisez une autre adresse.",
+    "PERSONNEL_STATE_CHANGED": "Le compte de cette personne a été modifié entre-temps. Rechargez la page et réessayez.",
+    "STALE_VERSION": "Ce compte a été modifié entre-temps. Rechargez la page et réessayez.",
+    "INVALID_RANK": "La fonction du personnel (grade) sélectionnée n’est pas valide. Choisissez-en une autre.",
+    "OPERATIONAL_RANK_REQUIRED": "Les responsables et les techniciens ont besoin d’une fonction du personnel (grade). Choisissez-en une.",
+    "LAST_ACTIVE_ADMIN_REQUIRED": "Au moins un administrateur actif doit rester. Nommez d’abord une autre personne administrateur.",
+    "SELF_ACCOUNT_CHANGE_FORBIDDEN": "Vous ne pouvez pas modifier votre propre rôle ni désactiver votre propre compte.",
+    "PERSONNEL_INACTIVE": "Ce compte est désactivé. Activez-le d’abord.",
+    "INVALID_PERSONNEL_STATUS": "Ce n’est possible que pour les personnes qui n’ont pas encore confirmé leur compte.",
+    "PERSONNEL_NOT_FOUND_OR_NOT_PENDING": "Certaines des personnes sélectionnées ont déjà confirmé leur compte ou n’existent plus. Actualisez la liste.",
+    "PERSONNEL_NOT_FOUND_OR_ACTIVE": "Certaines des personnes sélectionnées sont déjà actives ou n’existent plus. Actualisez la liste.",
+    "PERSONNEL_FACILITY_SCOPE_FORBIDDEN": "Vous ne pouvez gérer que le personnel des installations qui vous sont affectées.",
+    "PERSONNEL_DELETED": "Restaurez ce compte avant de modifier son accès.",
+    "PART_FACILITY_MISMATCH": "Les pièces affectées doivent appartenir à l’une des installations de la personne.",
+    "DEMO_ALREADY_SEEDED": "Cet espace de travail contient déjà des données, les données de démonstration ne peuvent donc pas être chargées. S’il s’agit de données de démonstration, effacez-les d’abord dans Paramètres.",
+    "TRIAL_EXPIRED": "Votre période d’essai est terminée, cette action n’est donc pas disponible. Contactez le support Neryth (support.neryth@gmail.com) pour continuer.",
+    "SUBSCRIPTION_EXPIRED": "Votre abonnement est terminé, cette action n’est donc pas disponible. Contactez le support Neryth (support.neryth@gmail.com) pour le renouveler.",
+    "TENANT_SUSPENDED": "Cet espace de travail est suspendu. Contactez le support Neryth (support.neryth@gmail.com).",
+    "FACILITY_INACTIVE": "Cette installation est inactive, elle ne peut donc pas être utilisée. Choisissez une autre installation. Un administrateur de l’entreprise décide quelles installations sont actives.",
+    "FEATURE_DISABLED": "Cette fonctionnalité n’est pas activée pour cette installation. Cela dépend du secteur et des paramètres de l’installation, qu’un administrateur de l’entreprise peut modifier.",
+    "AI_QUOTA_EXCEEDED": "La limite d’utilisation de l’IA de votre compte est atteinte. Réessayez plus tard ou contactez le support Neryth.",
+    "API_ACCESS_UNAVAILABLE": "L’accès à l’API n’est pas inclus dans votre forfait. Contactez le support Neryth.",
+    "WEBHOOK_ACCESS_UNAVAILABLE": "Les webhooks ne sont pas inclus dans votre forfait. Contactez le support Neryth.",
+    "CURRENT_PASSWORD_INVALID": "Le mot de passe est incorrect. Saisissez votre mot de passe actuel.",
+    "REAUTHENTICATION_FAILED": "Votre mot de passe n’a pas pu être confirmé. Réessayez.",
+    "NO_FACILITY_ACCESS": "Vous n’avez pas accès à cette installation.",
+    "MATERIAL_ACTOR_ROLE_CHANGED": "Votre rôle ou vos autorisations ont changé entre-temps. Actualisez la page et réessayez ; si cela se reproduit, reconnectez-vous.",
+    "FACILITY_ACTOR_STATE_CHANGED": "Votre rôle ou vos autorisations ont changé entre-temps. Actualisez la page et réessayez ; si cela se reproduit, reconnectez-vous.",
+    "PERSONNEL_ACTOR_STATE_CHANGED": "Votre rôle ou vos autorisations ont changé entre-temps. Actualisez la page et réessayez ; si cela se reproduit, reconnectez-vous.",
+    "NOTIFICATION_ACTION_FORBIDDEN": "L’enregistrement de cette notification ne vous est plus accessible.",
+    "NOTIFICATION_ACTION_SCOPE_CHANGED": "L’enregistrement de cette notification ne vous est plus accessible.",
+    "API_KEY_LIMIT_REACHED": "Vous pouvez avoir au maximum 10 clés API actives. Révoquez d’abord une clé que vous n’utilisez plus.",
+    "WEBHOOK_LIMIT_REACHED": "Vous pouvez avoir au maximum 20 abonnements webhook. Supprimez-en d’abord un.",
+    "API_KEY_SCOPE_MIGRATION_REQUIRED": "Attribuez à cette ancienne clé ses autorisations et ses installations avant de la renouveler.",
+    "BOM_SCOPE_CONFLICT": "Un article d’inventaire de la nomenclature (BOM) de la pièce n’est pas actif dans l’installation de cet ordre de travail. Vérifiez la nomenclature de la pièce.",
+    "DOCUMENT_REVISION_IMMUTABLE": "Ce document fait partie d’un historique de révisions, il ne peut donc pas être supprimé.",
+    "EMAIL_UNCHANGED": "La nouvelle adresse e-mail doit être différente de l’adresse actuelle.",
+    "PASSWORD_REUSE_NOT_ALLOWED": "Le nouveau mot de passe doit être différent du mot de passe actuel.",
+    "FACILITY_REQUIRED_FOR_EMBEDDING": "Affectez le document à une installation avant qu’il puisse être indexé pour la recherche.",
+    "INVENTORY_FACILITY_IMMUTABLE": "L’installation d’un article d’inventaire ne peut plus être modifiée une fois définie.",
+    "INVENTORY_FACILITY_UNASSIGNED": "Affectez d’abord l’article d’inventaire à une installation.",
+    "INVENTORY_MAPPING_NOT_FOUND": "L’article d’inventaire associé n’est pas disponible dans cette installation. Associez-en un autre.",
+    "INVENTORY_STOCK_OVERFLOW": "Le stock obtenu serait trop élevé. Vérifiez la quantité.",
+    "MALWARE_SCAN_ACTIVE": "L’analyse antivirus de ce fichier est déjà en cours. Patientez quelques minutes.",
+    "MALWARE_SCAN_TERMINAL": "L’analyse antivirus de ce fichier est terminée et ne peut pas être relancée.",
+    "MANUAL_MALWARE_SCAN_REQUIRED": "Le document doit réussir l’analyse antivirus avant de pouvoir être indexé pour la recherche. Réessayez plus tard.",
+    "MATERIAL_COMMAND_IN_PROGRESS": "La même saisie de matériel est encore en cours de traitement. Patientez un instant, puis actualisez la page.",
+    "MATERIAL_REQUEST_INVENTORY_SCOPE": "Un article d’inventaire de cette demande n’est plus actif dans cette installation. Retirez-le ou choisissez-en un autre.",
+    "RAG_INDEX_ALREADY_ACTIVE": "Ce document est déjà en cours d’indexation pour la recherche. Attendez la fin de l’opération.",
+    "UNSUPPORTED_DOCUMENT_FORMAT": "Ce format de fichier ne peut pas être indexé pour la recherche.",
+    "WORK_ORDER_FACILITY_REQUIRED": "L’ordre de travail doit d’abord être rattaché à une installation.",
+    "WORK_ORDER_NOT_EXECUTABLE": "Les réponses de la liste de contrôle ne peuvent plus être envoyées une fois le travail terminé.",
+    "WORK_ORDER_EDIT_FORBIDDEN": "Seuls la personne qui a créé l’ordre de travail, la personne assignée ou un gestionnaire des ordres de travail peuvent le modifier.",
+    "COMPANY_INACTIVE": "Le compte Neryth de cette entreprise n’est pas actif : la période d’essai ou l’abonnement est terminé, ou le compte est suspendu. Contactez le support Neryth à support.neryth@gmail.com.",
+    "CUTOVER_WRITES_BLOCKED": "L’enregistrement est suspendu un court instant pendant la mise à jour de Neryth. Réessayez dans quelques minutes."
   },
   "chat": {
     "helpAssistant": "Assistant d'aide",
@@ -2455,6 +2596,115 @@
       "surveyOverdue": {
         "title": "Inspection en retard : {{name}}",
         "message": "{{name}} ({{facility}}) était due le {{date}}."
+      }
+    },
+    "events": {
+      "maintenanceDue": {
+        "title": "Maintenance à prévoir : {{part}}",
+        "message": "La maintenance de {{part}} est due dans {{days}} jours ({{facility}} → {{system}})."
+      },
+      "maintenanceOverdue": {
+        "title": "Maintenance en retard : {{part}}",
+        "message": "La maintenance de {{part}} a {{days}} jours de retard ({{facility}} → {{system}})."
+      },
+      "runningHoursDue": {
+        "title": "Maintenance à prévoir selon les heures de fonctionnement : {{part}}",
+        "message": "La maintenance de {{part}} est due dans {{hours}} heures de fonctionnement ({{facility}} → {{system}})."
+      },
+      "runningHoursOverdue": {
+        "title": "Heures de fonctionnement dépassées : {{part}}",
+        "message": "La maintenance de {{part}} a {{hours}} heures de fonctionnement de retard ({{facility}} → {{system}})."
+      },
+      "workOrderAssigned": {
+        "title": "Un ordre de travail vous a été assigné"
+      },
+      "workOrderCompleted": {
+        "title": "Ordre de travail terminé"
+      },
+      "workOrderOverdue": {
+        "title": "Ordre de travail en retard"
+      },
+      "plannedWorkOrder": {
+        "title": "Ordre de travail planifié créé",
+        "message": "{{number}} – maintenance planifiée de {{part}}"
+      },
+      "plannedWorkOrderDays": {
+        "title": "Ordre de travail planifié créé",
+        "message": "{{number}} – maintenance planifiée de {{part}} ({{days}} jours restants)"
+      },
+      "plannedWorkOrderHours": {
+        "title": "Ordre de travail planifié créé",
+        "message": "{{number}} – maintenance planifiée de {{part}} ({{hours}} heures de fonctionnement restantes)"
+      },
+      "plannedWorkOrderOverdue": {
+        "title": "Ordre de travail planifié créé",
+        "message": "{{number}} – maintenance planifiée de {{part}} (en retard)"
+      },
+      "maintenanceApproved": {
+        "title": "Maintenance approuvée : {{part}}",
+        "message": "{{reviewer}} a approuvé l’enregistrement de maintenance de {{part}}."
+      },
+      "maintenanceRejected": {
+        "title": "Maintenance rejetée : {{part}}",
+        "message": "{{reviewer}} a rejeté l’enregistrement de maintenance de {{part}}."
+      },
+      "lowStock": {
+        "title": "Stock faible : {{item}}",
+        "message": "Le stock de {{item}} est de {{stock}} (minimum {{minimum}})."
+      },
+      "materialRequestSubmitted": {
+        "title": "Demande de matériel à approuver",
+        "message": "{{requester}} a demandé du matériel."
+      },
+      "materialRequestApproved": {
+        "title": "Demande de matériel approuvée",
+        "message": "Votre demande de matériel a été approuvée."
+      },
+      "materialRequestRejected": {
+        "title": "Demande de matériel rejetée"
+      },
+      "purchaseOrderApprovalRequired": {
+        "title": "Bon de commande à approuver",
+        "message": "Le bon de commande {{number}} est prêt pour approbation."
+      },
+      "purchaseOrderApproved": {
+        "title": "Bon de commande approuvé",
+        "message": "Le bon de commande {{number}} a été approuvé."
+      },
+      "purchaseOrderRejected": {
+        "title": "Bon de commande rejeté"
+      },
+      "purchaseOrderReceived": {
+        "title": "Bon de commande réceptionné",
+        "message": "Tout le matériel commandé a été réceptionné."
+      },
+      "purchaseOrderPartiallyReceived": {
+        "title": "Bon de commande partiellement réceptionné",
+        "message": "Une réception partielle a été enregistrée."
+      },
+      "materialRequestReopened": {
+        "title": "Demande de matériel rouverte",
+        "message": "Votre demande de matériel rejetée a été rouverte en brouillon."
+      },
+      "materialRequestCancelled": {
+        "title": "Demande de matériel annulée",
+        "message": "Votre demande de matériel a été annulée."
+      },
+      "materialRequestConverted": {
+        "title": "Demande de matériel convertie en bon de commande",
+        "message": "Votre demande de matériel a été convertie en bon de commande {{number}}."
+      },
+      "purchaseOrderReopened": {
+        "title": "Bon de commande rouvert",
+        "message": "Le bon de commande {{number}} a été rouvert en brouillon."
+      },
+      "purchaseOrderCancelled": {
+        "title": "Bon de commande annulé",
+        "message": "Le bon de commande {{number}} a été annulé."
+      },
+      "supportReply": {
+        "title": "Le support Neryth a répondu",
+        "message": "Le support Neryth a répondu à votre message. Ouvrez votre demande pour lire la réponse."
       }
     }
   },

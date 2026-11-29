@@ -1461,13 +1461,154 @@
     "SUBSCRIPTION_AI_LIMIT_REACHED": "O limite de assistências de IA dos últimos 30 dias foi atingido. Fale com o suporte da Neryth para aumentá-lo.",
     "AI_BURST_LIMIT": "Perguntas demais em pouco tempo. Aguarde um minuto e tente novamente.",
     "AI_DAILY_LIMIT": "O limite diário de perguntas à IA foi atingido. Tente novamente amanhã.",
-    "FACILITY_LIMIT_REACHED": "O limite de instalações do seu plano foi atingido. Fale com o suporte da Neryth para adicionar mais.",
-    "USER_LIMIT_REACHED": "O limite de usuários do seu plano foi atingido. Desative um usuário ou fale com o suporte da Neryth.",
-    "SUBSCRIPTION_LIMIT_REACHED": "O limite do seu plano foi atingido. Fale com o suporte da Neryth para aumentá-lo.",
-    "SUBSCRIPTION_STORAGE_LIMIT_REACHED": "O limite de armazenamento do seu plano foi atingido. Exclua arquivos ou fale com o suporte da Neryth.",
+    "FACILITY_LIMIT_REACHED": "O limite de instalações do seu plano foi atingido. Um administrador pode ver os limites e o uso atual na página Assinatura; fale com o suporte da Neryth para adicionar mais.",
+    "USER_LIMIT_REACHED": "O limite de usuários do seu plano foi atingido. Desative um usuário ou fale com o suporte da Neryth. Um administrador pode ver os limites na página Assinatura.",
+    "SUBSCRIPTION_LIMIT_REACHED": "O limite do seu plano foi atingido. Um administrador pode ver os limites na página Assinatura; fale com o suporte da Neryth para aumentá-los.",
+    "SUBSCRIPTION_STORAGE_LIMIT_REACHED": "O limite de armazenamento do seu plano foi atingido. Exclua os arquivos de que não precisa mais ou fale com o suporte da Neryth. Um administrador pode ver o uso do armazenamento na página Assinatura.",
     "SUBSCRIPTION_INACTIVE": "Sua assinatura não está ativa. Fale com o suporte da Neryth.",
     "FEATURE_NOT_AVAILABLE": "Este recurso não está incluído no seu plano. Fale com o suporte da Neryth.",
-    "DEMO_CLEAR_NOT_ALLOWED": "Os dados de demonstração só podem ser apagados numa conta de teste que não contenha mais nada. Fale com o suporte da Neryth."
+    "DEMO_CLEAR_NOT_ALLOWED": "Os dados de demonstração só podem ser apagados numa conta de teste que não contenha mais nada. Fale com o suporte da Neryth.",
+    "ALREADY_EXISTS": "Este registro já existe. Verifique o nome ou o número e tente novamente.",
+    "CONFLICT": "Este registro foi alterado nesse meio-tempo ou entra em conflito com outro. Atualize a página e tente novamente.",
+    "BUSINESS_RULE": "Isso não é possível no estado atual do registro. Atualize a página e confira o registro.",
+    "OPTIMISTIC_LOCK": "Outra pessoa alterou este registro nesse meio-tempo. Atualize a página e tente novamente.",
+    "INVALID_STATUS_TRANSITION": "Esta mudança de status não é possível a partir do status atual. Atualize a página para ver o status atual.",
+    "PLAN_LIMIT_REACHED": "Um limite do seu plano foi atingido. Um administrador pode ver os limites na página Assinatura; fale com o suporte da Neryth para aumentá-los.",
+    "SERVICE_UNAVAILABLE": "O serviço está temporariamente indisponível. Tente novamente em alguns minutos.",
+    "FACILITY_REQUIRED": "Selecione primeiro uma instalação.",
+    "WORK_ORDER_FORBIDDEN": "Você não tem acesso a esta ordem de trabalho.",
+    "WORK_ORDER_CLOSED": "Esta ordem de trabalho está concluída ou cancelada, por isso não pode ser alterada.",
+    "WORK_ORDER_COMPLETED_LOCKED": "Uma ordem de trabalho concluída não pode ser excluída.",
+    "WORK_ORDER_EQUIPMENT_MISMATCH": "O sistema ou a peça selecionados não pertencem à instalação selecionada, ou a peça não pertence ao sistema selecionado. Verifique sua seleção.",
+    "WORK_ORDER_ASSIGNEE_INVALID": "A pessoa selecionada não está ativa ou não está atribuída a esta instalação. Escolha outra pessoa ou atribua-a primeiro à instalação.",
+    "WORK_ORDER_NOT_IN_PROGRESS": "Inicie a ordem de trabalho antes de concluí-la.",
+    "RUNNING_HOURS_BELOW_CURRENT": "A leitura do contador não pode ser menor que o contador atual. Verifique a leitura.",
+    "INVALID_CONTENT": "Escreva primeiro um comentário.",
+    "CONTENT_TOO_LONG": "O comentário é muito longo. Mantenha-o abaixo de 5.000 caracteres.",
+    "COMMENT_FORBIDDEN": "Você só pode editar ou excluir seus próprios comentários.",
+    "INVALID_ATTACHMENTS": "Um dos arquivos anexados não pertence a esta ordem de trabalho. Remova-o e tente novamente.",
+    "INSUFFICIENT_STOCK": "Não há estoque suficiente. Verifique a quantidade disponível.",
+    "MATERIAL_RETURN_EXCEEDS_ISSUED": "Você não pode devolver mais do que foi entregue e ainda não devolvido.",
+    "WORK_ORDER_NOT_MATERIAL_READY": "Os materiais só podem ser usados em uma ordem de trabalho que ainda esteja aberta.",
+    "BOM_NOT_DEFINED": "Nenhuma lista de materiais (BOM) está configurada para esta peça. Adicione os materiais um a um ou configure primeiro a lista na peça.",
+    "BOM_ALREADY_APPLIED": "A lista de materiais (BOM) da peça já foi adicionada a esta ordem de trabalho.",
+    "WORK_ORDER_PART_REQUIRED": "Escolha uma peça na ordem de trabalho antes de adicionar sua lista de materiais (BOM).",
+    "MATERIAL_MUTATION_FORBIDDEN": "Somente o técnico atribuído, um gerente ou um administrador pode alterar os materiais desta ordem de trabalho; depois de concluída, somente um gerente ou um administrador.",
+    "MATERIAL_LINE_NOT_FOUND": "Este material não foi entregue para esta ordem de trabalho.",
+    "MAINTENANCE_NOT_FOUND": "Registro de manutenção não encontrado.",
+    "MAINTENANCE_NOT_OWN_RECORD": "Você só pode alterar registros de manutenção que você mesmo lançou.",
+    "MAINTENANCE_ALREADY_REVIEWED": "Este registro de manutenção já foi aprovado ou rejeitado, por isso não pode ser alterado.",
+    "MAINTENANCE_EDIT_WINDOW_EXPIRED": "Um registro de manutenção só pode ser editado nas primeiras 24 horas. Peça a um administrador para corrigi-lo.",
+    "MAINTENANCE_IMMUTABLE": "Este registro de manutenção está aprovado, por isso não pode ser alterado nem excluído.",
+    "MAINTENANCE_PHOTO_WRITE_FORBIDDEN": "Você não pode alterar as fotos deste registro de manutenção.",
+    "PHOTO_TOO_LARGE": "A foto é muito grande. Use uma foto de até 10 MB.",
+    "UNSUPPORTED_PHOTO_TYPE": "Este tipo de arquivo não é compatível. Envie uma foto JPEG, PNG ou WebP.",
+    "PHOTO_REQUIRED": "Escolha uma foto para enviar.",
+    "BOM_ENTRY_EXISTS": "Este item de estoque já está na lista de materiais (BOM) da peça.",
+    "INVALID_DECIMAL": "Uma quantidade ou um valor não é válido. Verifique os números: as quantidades devem ser maiores que zero, e valores muito grandes não são aceitos.",
+    "INVENTORY_ITEM_NOT_FOUND": "Item de estoque não encontrado.",
+    "FACILITY_IDENTIFIER_EXISTS": "Outra instalação da sua empresa já usa este identificador. Insira um diferente.",
+    "INVALID_FACILITY_TYPE": "O tipo de instalação selecionado não existe mais. Escolha outro tipo.",
+    "NAME_ALREADY_EXISTS": "Este nome já está em uso. Escolha um nome diferente.",
+    "FACILITY_TYPE_IN_USE": "Este tipo de instalação ainda está definido em uma instalação, por isso não pode ser excluído. Instalações excluídas também contam. Mude primeiro o tipo das instalações ativas; se apenas instalações excluídas o usarem, mantenha o tipo ou renomeie-o.",
+    "MAINTENANCE_TYPE_IN_USE": "Este tipo de manutenção é usado em registros de manutenção, por isso não pode ser excluído.",
+    "RANK_IN_USE": "Esta função do pessoal (cargo) ainda está atribuída a pessoas, por isso não pode ser excluída. Contas desativadas e excluídas também contam. Atribua primeiro outro cargo às pessoas ativas; se apenas contas excluídas o usarem, mantenha o cargo ou renomeie-o.",
+    "RANK_LEVEL_FORBIDDEN": "Você só pode gerenciar cargos abaixo do seu próprio nível.",
+    "RANK_PERMISSION_FORBIDDEN": "Você só pode dar a um cargo as permissões que o seu próprio cargo tem.",
+    "RANK_APPROVAL_ADMIN_ONLY": "Somente um administrador pode dar direitos de aprovação a um cargo.",
+    "PART_NUMBER_CONFLICT": "Outro item de estoque desta instalação já tem este número de peça.",
+    "INVENTORY_ITEM_IN_USE": "Este item de estoque está na lista de materiais (BOM) de uma peça, por isso não pode ser excluído. Remova-o primeiro da lista.",
+    "INVALID_INVENTORY_COMMAND": "Alguns dados de estoque estão faltando ou são inválidos. Verifique a quantidade e o motivo e tente novamente.",
+    "INVALID_PURCHASE_ORDER_STATUS": "Isso não é possível no status atual da ordem de compra. Atualize a página.",
+    "PROCUREMENT_INVALID_INPUT": "Alguns campos estão faltando ou são inválidos. Verifique o formulário e tente novamente.",
+    "PROCUREMENT_SELF_APPROVAL": "Você não pode aprovar sua própria solicitação. Outro aprovador precisa aprová-la.",
+    "NO_ELIGIBLE_APPROVER": "Ninguém mais pode aprovar isto: não há outro gerente ativo atribuído a esta instalação nem outro administrador ativo. Atribua um gerente à instalação.",
+    "NO_ELIGIBLE_COMMERCIAL_APPROVER": "Ninguém mais pode dar a aprovação comercial desta ordem de compra: não há outro gerente ativo atribuído a esta instalação nem outro administrador ativo. Atribua um gerente à instalação.",
+    "PROCUREMENT_DRAFT_REQUIRED": "Somente uma ordem de compra em rascunho pode ser editada.",
+    "PROCUREMENT_CANCEL_RECEIPT_EXISTS": "Já foi recebido material nesta ordem de compra, por isso ela não pode ser cancelada.",
+    "PROCUREMENT_OVER_RECEIPT": "Você está recebendo mais do que ainda está em aberto no pedido. Verifique a quantidade.",
+    "MATERIAL_REQUEST_ALREADY_CONVERTED": "Esta solicitação já tem uma ordem de compra.",
+    "INVENTORY_MAPPING_REQUIRED": "Vincule cada linha de estoque a um item de estoque antes de recebê-la.",
+    "PROCUREMENT_RECEIPT_STATE_CONFLICT": "Esta ordem de compra não pode mais ser recebida. Atualize a página.",
+    "PROCUREMENT_DUPLICATE_ITEM": "Cada item só pode aparecer uma vez na lista.",
+    "CERTIFICATE_NOT_FOUND": "Certificado não encontrado.",
+    "CERTIFICATE_FORBIDDEN": "Você não tem acesso a este certificado.",
+    "CERTIFICATE_EXPIRY_BEFORE_ISSUE": "A data de validade deve ser posterior à data de emissão.",
+    "CERTIFICATE_RENEWED_LOCKED": "Este certificado foi renovado, por isso seu histórico não pode ser alterado. Edite o novo certificado.",
+    "CERTIFICATE_ALREADY_RENEWED": "Este certificado já foi renovado. Abra o novo certificado.",
+    "CERTIFICATE_RENEWAL_DELETE_FORBIDDEN": "Um certificado que faz parte de um histórico de renovações não pode ser excluído.",
+    "CERTIFICATE_RENEWAL_CONFLICT": "Este certificado foi renovado nesse meio-tempo. Atualize a página.",
+    "SURVEY_NOT_FOUND": "Vistoria não encontrada.",
+    "SURVEY_STATUS_FOLLOWS_DUE_DATE": "Agendada, próxima e atrasada seguem a data de vencimento, por isso não podem ser escolhidas manualmente.",
+    "SURVEY_COMPLETED": "Uma vistoria concluída não pode ser reaberta.",
+    "FILE_REQUIRED": "Escolha um arquivo para enviar.",
+    "DOCUMENT_NOT_FOUND": "Documento não encontrado.",
+    "DOCUMENT_FILE_TOO_LARGE": "O arquivo é muito grande. Os arquivos podem ter até 10 MB.",
+    "DOCUMENT_UPLOAD_INVALID": "Não foi possível ler o envio. Escolha o arquivo novamente.",
+    "DOCUMENT_WRITE_FORBIDDEN": "Você não pode adicionar arquivos a este registro.",
+    "DOCUMENT_DELETE_FORBIDDEN": "Você não pode excluir este documento. Só quem o enviou ou um administrador pode fazê-lo; manuais e documentos de toda a empresa, somente um administrador.",
+    "DOCUMENT_MALWARE_SCAN_REQUIRED": "Este arquivo ainda está sendo verificado contra vírus ou não passou na verificação. Tente novamente em alguns minutos.",
+    "MANUAL_NOT_FOUND": "Documento não encontrado.",
+    "MANUAL_ACCESS_DENIED": "Você não tem acesso a este documento.",
+    "MANUAL_FILE_REQUIRED": "Escolha um arquivo para enviar.",
+    "MANUAL_FIELDS_REQUIRED": "Insira um título e escolha uma categoria.",
+    "MANUAL_FILE_INVALID": "Este arquivo não pode ser enviado: o tipo não é permitido ou o conteúdo não corresponde ao tipo. Verifique o arquivo e tente novamente.",
+    "MANUAL_MOVE_ADMIN_REQUIRED": "Somente um administrador pode mover um documento para outra instalação.",
+    "EMAIL_ALREADY_IN_USE": "Este endereço de e-mail já está em uso. Use outro endereço.",
+    "PERSONNEL_STATE_CHANGED": "A conta desta pessoa mudou nesse meio-tempo. Recarregue a página e tente novamente.",
+    "STALE_VERSION": "Esta conta mudou nesse meio-tempo. Recarregue a página e tente novamente.",
+    "INVALID_RANK": "A função do pessoal (cargo) selecionada não é válida. Escolha outra.",
+    "OPERATIONAL_RANK_REQUIRED": "Gerentes e técnicos precisam de uma função do pessoal (cargo). Escolha uma.",
+    "LAST_ACTIVE_ADMIN_REQUIRED": "Pelo menos um administrador ativo deve permanecer. Torne outra pessoa administrador primeiro.",
+    "SELF_ACCOUNT_CHANGE_FORBIDDEN": "Você não pode alterar sua própria função nem desativar sua própria conta.",
+    "PERSONNEL_INACTIVE": "Esta conta está desativada. Ative-a primeiro.",
+    "INVALID_PERSONNEL_STATUS": "Isso só é possível para pessoas que ainda não confirmaram sua conta.",
+    "PERSONNEL_NOT_FOUND_OR_NOT_PENDING": "Algumas das pessoas selecionadas já confirmaram sua conta ou não existem mais. Atualize a lista.",
+    "PERSONNEL_NOT_FOUND_OR_ACTIVE": "Algumas das pessoas selecionadas já estão ativas ou não existem mais. Atualize a lista.",
+    "PERSONNEL_FACILITY_SCOPE_FORBIDDEN": "Você só pode gerenciar o pessoal das instalações atribuídas a você.",
+    "PERSONNEL_DELETED": "Restaure esta conta antes de alterar seu acesso.",
+    "PART_FACILITY_MISMATCH": "As peças atribuídas devem pertencer a uma das instalações da pessoa.",
+    "DEMO_ALREADY_SEEDED": "Este espaço de trabalho já tem dados, por isso os dados de demonstração não podem ser carregados. Se forem dados de demonstração, apague-os primeiro em Configurações.",
+    "TRIAL_EXPIRED": "Seu período de teste terminou, por isso esta ação não está disponível. Fale com o suporte da Neryth (support.neryth@gmail.com) para continuar.",
+    "SUBSCRIPTION_EXPIRED": "Sua assinatura terminou, por isso esta ação não está disponível. Fale com o suporte da Neryth (support.neryth@gmail.com) para renová-la.",
+    "TENANT_SUSPENDED": "Este espaço de trabalho está suspenso. Fale com o suporte da Neryth (support.neryth@gmail.com).",
+    "FACILITY_INACTIVE": "Esta instalação está inativa, por isso não pode ser usada. Escolha outra instalação. Um administrador da empresa decide quais instalações ficam ativas.",
+    "FEATURE_DISABLED": "Este recurso não está ativado para esta instalação. Depende do setor e das configurações da instalação, que um administrador da empresa pode alterar.",
+    "AI_QUOTA_EXCEEDED": "O limite de uso de IA da sua conta foi atingido. Tente novamente mais tarde ou fale com o suporte da Neryth.",
+    "API_ACCESS_UNAVAILABLE": "O acesso à API não está incluído no seu plano. Fale com o suporte da Neryth.",
+    "WEBHOOK_ACCESS_UNAVAILABLE": "Os webhooks não estão incluídos no seu plano. Fale com o suporte da Neryth.",
+    "CURRENT_PASSWORD_INVALID": "A senha não está correta. Insira sua senha atual.",
+    "REAUTHENTICATION_FAILED": "Não foi possível confirmar sua senha. Tente novamente.",
+    "NO_FACILITY_ACCESS": "Você não tem acesso a esta instalação.",
+    "MATERIAL_ACTOR_ROLE_CHANGED": "Sua função ou suas permissões mudaram nesse meio-tempo. Atualize a página e tente novamente; se continuar acontecendo, entre novamente.",
+    "FACILITY_ACTOR_STATE_CHANGED": "Sua função ou suas permissões mudaram nesse meio-tempo. Atualize a página e tente novamente; se continuar acontecendo, entre novamente.",
+    "PERSONNEL_ACTOR_STATE_CHANGED": "Sua função ou suas permissões mudaram nesse meio-tempo. Atualize a página e tente novamente; se continuar acontecendo, entre novamente.",
+    "NOTIFICATION_ACTION_FORBIDDEN": "O registro desta notificação não está mais disponível para você.",
+    "NOTIFICATION_ACTION_SCOPE_CHANGED": "O registro desta notificação não está mais disponível para você.",
+    "API_KEY_LIMIT_REACHED": "Você pode ter no máximo 10 chaves de API ativas. Revogue primeiro uma que não usa mais.",
+    "WEBHOOK_LIMIT_REACHED": "Você pode ter no máximo 20 assinaturas de webhook. Remova uma primeiro.",
+    "API_KEY_SCOPE_MIGRATION_REQUIRED": "Atribua a esta chave antiga suas permissões e instalações antes de renová-la.",
+    "BOM_SCOPE_CONFLICT": "Um item de estoque da lista de materiais (BOM) da peça não está ativo na instalação desta ordem de trabalho. Verifique a lista na peça.",
+    "DOCUMENT_REVISION_IMMUTABLE": "Este documento faz parte de um histórico de revisões, por isso não pode ser excluído.",
+    "EMAIL_UNCHANGED": "O novo endereço de e-mail deve ser diferente do atual.",
+    "PASSWORD_REUSE_NOT_ALLOWED": "A nova senha deve ser diferente da atual.",
+    "FACILITY_REQUIRED_FOR_EMBEDDING": "Atribua o documento a uma instalação antes que ele possa ser indexado para a busca.",
+    "INVENTORY_FACILITY_IMMUTABLE": "A instalação de um item de estoque não pode ser alterada depois de definida.",
+    "INVENTORY_FACILITY_UNASSIGNED": "Atribua primeiro o item de estoque a uma instalação.",
+    "INVENTORY_MAPPING_NOT_FOUND": "O item de estoque vinculado não está disponível nesta instalação. Vincule outro.",
+    "INVENTORY_STOCK_OVERFLOW": "O estoque resultante seria grande demais. Verifique a quantidade.",
+    "MALWARE_SCAN_ACTIVE": "A verificação de vírus deste arquivo já está em andamento. Aguarde alguns minutos.",
+    "MALWARE_SCAN_TERMINAL": "A verificação de vírus deste arquivo foi concluída e não pode ser executada novamente.",
+    "MANUAL_MALWARE_SCAN_REQUIRED": "O documento precisa passar na verificação de vírus antes de poder ser indexado para a busca. Tente novamente mais tarde.",
+    "MATERIAL_COMMAND_IN_PROGRESS": "O mesmo lançamento de material ainda está sendo processado. Aguarde um momento e depois atualize a página.",
+    "MATERIAL_REQUEST_INVENTORY_SCOPE": "Um item de estoque desta solicitação não está mais ativo nesta instalação. Remova-o ou escolha outro.",
+    "RAG_INDEX_ALREADY_ACTIVE": "Este documento já está sendo indexado para a busca. Aguarde a conclusão.",
+    "UNSUPPORTED_DOCUMENT_FORMAT": "Este formato de arquivo não pode ser indexado para a busca.",
+    "WORK_ORDER_FACILITY_REQUIRED": "A ordem de trabalho precisa primeiro pertencer a uma instalação.",
+    "WORK_ORDER_NOT_EXECUTABLE": "As respostas da lista de verificação não podem ser enviadas depois que o trabalho for concluído.",
+    "WORK_ORDER_EDIT_FORBIDDEN": "Somente quem criou a ordem de trabalho, a pessoa atribuída ou um gestor de ordens de trabalho pode editá-la.",
+    "COMPANY_INACTIVE": "A conta Neryth desta empresa não está ativa: o período de teste ou a assinatura terminou, ou a conta está suspensa. Fale com o suporte da Neryth em support.neryth@gmail.com.",
+    "CUTOVER_WRITES_BLOCKED": "Salvar está pausado por um curto período enquanto a Neryth é atualizada. Tente novamente em alguns minutos."
   },
   "chat": {
     "helpAssistant": "Assistente de ajuda",
@@ -2455,6 +2596,115 @@
       "surveyOverdue": {
         "title": "Vistoria atrasada: {{name}}",
         "message": "{{name}} ({{facility}}) venceu em {{date}}."
+      }
+    },
+    "events": {
+      "maintenanceDue": {
+        "title": "Manutenção próxima: {{part}}",
+        "message": "A manutenção de {{part}} vence em {{days}} dias ({{facility}} → {{system}})."
+      },
+      "maintenanceOverdue": {
+        "title": "Manutenção atrasada: {{part}}",
+        "message": "A manutenção de {{part}} está {{days}} dias atrasada ({{facility}} → {{system}})."
+      },
+      "runningHoursDue": {
+        "title": "Manutenção próxima por horas de operação: {{part}}",
+        "message": "A manutenção de {{part}} vence em {{hours}} horas de operação ({{facility}} → {{system}})."
+      },
+      "runningHoursOverdue": {
+        "title": "Horas de operação excedidas: {{part}}",
+        "message": "A manutenção de {{part}} está {{hours}} horas de operação atrasada ({{facility}} → {{system}})."
+      },
+      "workOrderAssigned": {
+        "title": "Uma ordem de trabalho foi atribuída a você"
+      },
+      "workOrderCompleted": {
+        "title": "Ordem de trabalho concluída"
+      },
+      "workOrderOverdue": {
+        "title": "Ordem de trabalho atrasada"
+      },
+      "plannedWorkOrder": {
+        "title": "Ordem de trabalho planejada criada",
+        "message": "{{number}} – manutenção planejada de {{part}}"
+      },
+      "plannedWorkOrderDays": {
+        "title": "Ordem de trabalho planejada criada",
+        "message": "{{number}} – manutenção planejada de {{part}} (faltam {{days}} dias)"
+      },
+      "plannedWorkOrderHours": {
+        "title": "Ordem de trabalho planejada criada",
+        "message": "{{number}} – manutenção planejada de {{part}} (faltam {{hours}} horas de operação)"
+      },
+      "plannedWorkOrderOverdue": {
+        "title": "Ordem de trabalho planejada criada",
+        "message": "{{number}} – manutenção planejada de {{part}} (atrasada)"
+      },
+      "maintenanceApproved": {
+        "title": "Manutenção aprovada: {{part}}",
+        "message": "{{reviewer}} aprovou o registro de manutenção de {{part}}."
+      },
+      "maintenanceRejected": {
+        "title": "Manutenção rejeitada: {{part}}",
+        "message": "{{reviewer}} rejeitou o registro de manutenção de {{part}}."
+      },
+      "lowStock": {
+        "title": "Estoque baixo: {{item}}",
+        "message": "O estoque de {{item}} é {{stock}} (mínimo {{minimum}})."
+      },
+      "materialRequestSubmitted": {
+        "title": "Solicitação de material aguardando aprovação",
+        "message": "{{requester}} solicitou material."
+      },
+      "materialRequestApproved": {
+        "title": "Solicitação de material aprovada",
+        "message": "Sua solicitação de material foi aprovada."
+      },
+      "materialRequestRejected": {
+        "title": "Solicitação de material rejeitada"
+      },
+      "purchaseOrderApprovalRequired": {
+        "title": "Ordem de compra aguardando aprovação",
+        "message": "A ordem de compra {{number}} está pronta para aprovação."
+      },
+      "purchaseOrderApproved": {
+        "title": "Ordem de compra aprovada",
+        "message": "A ordem de compra {{number}} foi aprovada."
+      },
+      "purchaseOrderRejected": {
+        "title": "Ordem de compra rejeitada"
+      },
+      "purchaseOrderReceived": {
+        "title": "Ordem de compra recebida",
+        "message": "Todo o material pedido foi recebido."
+      },
+      "purchaseOrderPartiallyReceived": {
+        "title": "Ordem de compra recebida parcialmente",
+        "message": "Um recebimento parcial foi registrado."
+      },
+      "materialRequestReopened": {
+        "title": "Solicitação de material reaberta",
+        "message": "Sua solicitação de material rejeitada foi reaberta como rascunho."
+      },
+      "materialRequestCancelled": {
+        "title": "Solicitação de material cancelada",
+        "message": "Sua solicitação de material foi cancelada."
+      },
+      "materialRequestConverted": {
+        "title": "Solicitação de material convertida em ordem de compra",
+        "message": "Sua solicitação de material foi convertida na ordem de compra {{number}}."
+      },
+      "purchaseOrderReopened": {
+        "title": "Ordem de compra reaberta",
+        "message": "A ordem de compra {{number}} foi reaberta como rascunho."
+      },
+      "purchaseOrderCancelled": {
+        "title": "Ordem de compra cancelada",
+        "message": "A ordem de compra {{number}} foi cancelada."
+      },
+      "supportReply": {
+        "title": "O suporte da Neryth respondeu",
+        "message": "O suporte da Neryth respondeu à sua mensagem. Abra sua solicitação para ler a resposta."
       }
     }
   },

@@ -12,7 +12,7 @@ import { Bell, Check, Checks as CheckCheck, Trash, Warning as AlertTriangle, Clo
 import { formatDistanceToNow } from 'date-fns';
 import { getDateLocale } from '../lib/dateLocale';
 import { safeNavigationPath } from '../lib/safeNavigation';
-import { formatDate } from '../lib/format';
+import { formatDate, formatNumber } from '../lib/format';
 import { resolveSurveyTypeLabel } from '../lib/surveyLabels';
 
 export { safeNavigationPath as safeNotificationPath } from '../lib/safeNavigation';
@@ -95,9 +95,13 @@ const SEVERITY: Record<string, { icon: string; bar: string; dot: string }> = {
 };
 const DEFAULT_SEVERITY = { icon: 'text-n-muted', bar: 'bg-n-muted', dot: 'bg-n-muted' };
 
+/** Only these translation subtrees may be named by a stored notification. */
+const NOTIFICATION_KEY_PREFIXES = ['notifications.reminders.', 'notifications.events.'];
+
 /**
- * The server stores English text. Reminders also carry a translation key and its
- * values, so they are shown in the reader's language; anything else keeps the stored text.
+ * The server stores English text. Reminders and the common events also carry a translation
+ * key and its values, so they are shown in the reader's language; anything else keeps the
+ * stored text. A key without a `.message` keeps the stored message (it holds only names).
  */
 function notificationText(
     notification: { title: string; message: string; metadata?: unknown },
@@ -108,17 +112,33 @@ function notificationText(
         ? notification.metadata as { i18nKey?: unknown; i18nParams?: unknown }
         : {};
     const key = metadata.i18nKey;
-    if (typeof key !== 'string' || !key.startsWith('notifications.reminders.') || !exists(`${key}.title`)) {
+    if (
+        typeof key !== 'string'
+        || !NOTIFICATION_KEY_PREFIXES.some((prefix) => key.startsWith(prefix))
+        || !exists(`${key}.title`)
+    ) {
         return { title: notification.title, message: notification.message };
     }
     const params = (metadata.i18nParams && typeof metadata.i18nParams === 'object' ? metadata.i18nParams : {}) as Record<string, unknown>;
+    // Names stay text, numbers use the reader's number format; anything else is dropped.
+    const textParams = Object.fromEntries(Object.entries(params).flatMap(([name, value]) => (
+        typeof value === 'string' ? [[name, value]]
+            : typeof value === 'number' && Number.isFinite(value) ? [[name, formatNumber(value)]]
+                : []
+    )));
     const values = {
-        ...params,
+        ...textParams,
         date: formatDate(typeof params.date === 'string' ? params.date : null),
         // A survey without its own description is named by its type, in the reader's language.
         ...(params.surveyType && params.name === params.surveyType ? { name: resolveSurveyTypeLabel(params.surveyType, t) } : {}),
     };
-    return { title: t(`${key}.title`, values), message: t(`${key}.message`, values) };
+    const title = t(`${key}.title`, values);
+    const message = exists(`${key}.message`) ? t(`${key}.message`, values) : notification.message;
+    // A value the row did not store (or a dropped non-text one) would leave "{{name}}" on screen.
+    if (/\{\{\s*[\w.]+\s*\}\}/.test(`${title}\n${message}`)) {
+        return { title: notification.title, message: notification.message };
+    }
+    return { title, message };
 }
 
 export default function NotificationBell() {

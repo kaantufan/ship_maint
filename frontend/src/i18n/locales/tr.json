@@ -1776,11 +1776,11 @@
     "SYSTEM_NOT_FOUND": "Sistem bulunamadı",
     "WORK_ORDER_NOT_FOUND": "İş emri bulunamadı",
     "WORK_ORDER_FETCH_FAILED": "İş emri bilgileri alınamadı",
-    "WORK_ORDER_WAITING_FORBIDDEN": "Bekleme nedenini yalnızca atanan kişi ya da iş emri yöneticisi belirleyebilir",
+    "WORK_ORDER_WAITING_FORBIDDEN": "Bekleme nedenini yalnızca atanan kişi ya da iş emirlerini yönetme izni olan biri belirleyebilir.",
     "WORK_ORDER_PLANNED_EQUIPMENT_LOCKED": "Parçası olan planlı bakım iş emri bir parçaya bağlı ve planlı kalmalıdır.",
     "WORK_ORDER_MATERIALS_NOT_RETURNED": "Bu iş emrinde kullanılmış malzeme kayıtlı olduğu için silinemez. İş emrini saklayın (iş yapılmayacaksa iptal edin) ve kullanılmayan malzemeleri Kullanılan Malzemeler bölümünden iade edin.",
-    "WORK_ORDER_EXECUTION_FORBIDDEN": "Bu iş emrini yalnızca atanan kişi ya da iş emri yöneticisi başlatabilir, duraklatabilir, tamamlayabilir veya kontrol listesini değiştirebilir.",
-    "WORK_ORDER_CANCEL_FORBIDDEN": "İş emrini yalnızca iş emri yöneticisi iptal edebilir veya yeniden açabilir.",
+    "WORK_ORDER_EXECUTION_FORBIDDEN": "Bu iş emrini yalnızca atanan kişi ya da iş emirlerini yönetme izni olan biri başlatabilir, duraklatabilir, tamamlayabilir veya kontrol listesini değiştirebilir.",
+    "WORK_ORDER_CANCEL_FORBIDDEN": "İş emrini yalnızca iş emirlerini yönetme izni olan biri iptal edebilir veya yeniden açabilir.",
     "WORK_ORDER_ASSIGN_FORBIDDEN": "İş emri atamak için personel görevinizde (rütbenizde) iş emri yönetme izni olmalı. Yöneticinize başvurun.",
     "WORK_ORDER_ALREADY_TAKEN": "Bu iş emrini başka biri zaten üstlendi.",
     "WORK_ORDER_NOT_CLAIMABLE": "Yalnızca açık ve kimseye atanmamış bir iş emri üstlenilebilir.",
@@ -1811,13 +1811,154 @@
     "SUBSCRIPTION_AI_LIMIT_REACHED": "Son 30 gün için AI yardım hakkınız doldu. Artırmak için Neryth destekle iletişime geçin.",
     "AI_BURST_LIMIT": "Kısa sürede çok fazla soru sordunuz. Bir dakika bekleyip tekrar deneyin.",
     "AI_DAILY_LIMIT": "Bugünkü AI soru hakkınız doldu. Yarın tekrar deneyin.",
-    "FACILITY_LIMIT_REACHED": "Paketinizdeki tesis sınırına ulaştınız. Daha fazlası için Neryth destekle iletişime geçin.",
-    "USER_LIMIT_REACHED": "Paketinizdeki kullanıcı sınırına ulaştınız. Bir kullanıcıyı pasife alın veya Neryth destekle iletişime geçin.",
-    "SUBSCRIPTION_LIMIT_REACHED": "Paket sınırınıza ulaştınız. Artırmak için Neryth destekle iletişime geçin.",
-    "SUBSCRIPTION_STORAGE_LIMIT_REACHED": "Paketinizdeki depolama sınırına ulaştınız. Dosyaları silin veya Neryth destekle iletişime geçin.",
+    "FACILITY_LIMIT_REACHED": "Paketinizdeki tesis sınırına ulaştınız. Bir yönetici sınırları ve kullanımı Abonelik sayfasında görebilir; daha fazlası için Neryth destekle iletişime geçin.",
+    "USER_LIMIT_REACHED": "Paketinizdeki kullanıcı sınırına ulaştınız. Bir kullanıcıyı pasife alın veya Neryth destekle iletişime geçin. Bir yönetici sınırları Abonelik sayfasında görebilir.",
+    "SUBSCRIPTION_LIMIT_REACHED": "Paket sınırınıza ulaştınız. Bir yönetici sınırları Abonelik sayfasında görebilir; artırmak için Neryth destekle iletişime geçin.",
+    "SUBSCRIPTION_STORAGE_LIMIT_REACHED": "Paketinizdeki depolama sınırına ulaştınız. Artık gerekmeyen dosyaları silin veya Neryth destekle iletişime geçin. Bir yönetici depolama kullanımını Abonelik sayfasında görebilir.",
     "SUBSCRIPTION_INACTIVE": "Aboneliğiniz aktif değil. Neryth destekle iletişime geçin.",
     "FEATURE_NOT_AVAILABLE": "Bu özellik paketinize dahil değil. Neryth destekle iletişime geçin.",
-    "DEMO_CLEAR_NOT_ALLOWED": "Demo verisi yalnızca demo verisinden başka kayıt bulunmayan bir deneme hesabında temizlenebilir. Neryth destekle iletişime geçin."
+    "DEMO_CLEAR_NOT_ALLOWED": "Demo verisi yalnızca demo verisinden başka kayıt bulunmayan bir deneme hesabında temizlenebilir. Neryth destekle iletişime geçin.",
+    "ALREADY_EXISTS": "Bu kayıt zaten var. Adı veya numarayı kontrol edip tekrar deneyin.",
+    "CONFLICT": "Bu kayıt bu arada değişti ya da başka bir kayıtla çakışıyor. Sayfayı yenileyip tekrar deneyin.",
+    "BUSINESS_RULE": "Kaydın şu anki durumunda bu işlem yapılamıyor. Sayfayı yenileyip kaydı kontrol edin.",
+    "OPTIMISTIC_LOCK": "Bu kaydı bu arada başka biri değiştirdi. Sayfayı yenileyip tekrar deneyin.",
+    "INVALID_STATUS_TRANSITION": "Bu durum değişikliği mevcut durumdan yapılamıyor. Güncel durumu görmek için sayfayı yenileyin.",
+    "PLAN_LIMIT_REACHED": "Paketinizdeki bir sınıra ulaşıldı. Bir yönetici sınırları Abonelik sayfasında görebilir; artırmak için Neryth destekle iletişime geçin.",
+    "SERVICE_UNAVAILABLE": "Hizmet geçici olarak kullanılamıyor. Birkaç dakika sonra tekrar deneyin.",
+    "FACILITY_REQUIRED": "Önce bir tesis seçin.",
+    "WORK_ORDER_FORBIDDEN": "Bu iş emrine erişiminiz yok.",
+    "WORK_ORDER_CLOSED": "Bu iş emri tamamlanmış ya da iptal edilmiş; değiştirilemez.",
+    "WORK_ORDER_COMPLETED_LOCKED": "Tamamlanmış bir iş emri silinemez.",
+    "WORK_ORDER_EQUIPMENT_MISMATCH": "Seçilen sistem ya da parça seçilen tesise ait değil veya parça seçilen sisteme ait değil. Seçiminizi kontrol edin.",
+    "WORK_ORDER_ASSIGNEE_INVALID": "Seçilen kişi aktif değil ya da bu tesise atanmamış. Başka birini seçin veya önce kişiyi tesise atayın.",
+    "WORK_ORDER_NOT_IN_PROGRESS": "İş emrini tamamlamadan önce başlatın.",
+    "RUNNING_HOURS_BELOW_CURRENT": "Sayaç okuması mevcut sayaçtan düşük olamaz. Okumayı kontrol edin.",
+    "INVALID_CONTENT": "Önce bir yorum yazın.",
+    "CONTENT_TOO_LONG": "Yorum çok uzun. 5.000 karakterin altında tutun.",
+    "COMMENT_FORBIDDEN": "Yalnızca kendi yorumlarınızı düzenleyebilir veya silebilirsiniz.",
+    "INVALID_ATTACHMENTS": "Eklenen dosyalardan biri bu iş emrine ait değil. Kaldırıp tekrar deneyin.",
+    "INSUFFICIENT_STOCK": "Yeterli stok yok. Eldeki miktarı kontrol edin.",
+    "MATERIAL_RETURN_EXCEEDS_ISSUED": "Verilip henüz iade edilmemiş miktardan fazlasını iade edemezsiniz.",
+    "WORK_ORDER_NOT_MATERIAL_READY": "Malzeme yalnızca hâlâ açık olan bir iş emrinde kullanılabilir.",
+    "BOM_NOT_DEFINED": "Bu parça için malzeme listesi (BOM) tanımlı değil. Malzemeleri tek tek ekleyin ya da önce parçada listeyi oluşturun.",
+    "BOM_ALREADY_APPLIED": "Parçanın malzeme listesi (BOM) bu iş emrine zaten eklendi.",
+    "WORK_ORDER_PART_REQUIRED": "Malzeme listesini (BOM) eklemeden önce iş emrinde bir parça seçin.",
+    "MATERIAL_MUTATION_FORBIDDEN": "Bu iş emrinin malzemelerini yalnızca atanan teknisyen, bir müdür ya da bir yönetici değiştirebilir; iş tamamlandıktan sonra yalnızca müdür ya da yönetici.",
+    "MATERIAL_LINE_NOT_FOUND": "Bu malzeme bu iş emrine verilmemiş.",
+    "MAINTENANCE_NOT_FOUND": "Bakım kaydı bulunamadı.",
+    "MAINTENANCE_NOT_OWN_RECORD": "Yalnızca kendi girdiğiniz bakım kayıtlarını değiştirebilirsiniz.",
+    "MAINTENANCE_ALREADY_REVIEWED": "Bu bakım kaydı zaten onaylandı ya da reddedildi; değiştirilemez.",
+    "MAINTENANCE_EDIT_WINDOW_EXPIRED": "Bakım kaydı yalnızca ilk 24 saat içinde düzenlenebilir. Düzeltmesi için bir yöneticiye başvurun.",
+    "MAINTENANCE_IMMUTABLE": "Bu bakım kaydı onaylı; değiştirilemez veya silinemez.",
+    "MAINTENANCE_PHOTO_WRITE_FORBIDDEN": "Bu bakım kaydının fotoğraflarını değiştiremezsiniz.",
+    "PHOTO_TOO_LARGE": "Fotoğraf çok büyük. En fazla 10 MB olan bir fotoğraf kullanın.",
+    "UNSUPPORTED_PHOTO_TYPE": "Bu dosya türü desteklenmiyor. JPEG, PNG veya WebP bir fotoğraf yükleyin.",
+    "PHOTO_REQUIRED": "Yüklenecek bir fotoğraf seçin.",
+    "BOM_ENTRY_EXISTS": "Bu envanter kalemi parçanın malzeme listesinde (BOM) zaten var.",
+    "INVALID_DECIMAL": "Bir miktar veya tutar geçerli değil. Sayıları kontrol edin: miktarlar sıfırdan büyük olmalı, çok büyük değerler kabul edilmez.",
+    "INVENTORY_ITEM_NOT_FOUND": "Envanter kalemi bulunamadı.",
+    "FACILITY_IDENTIFIER_EXISTS": "Şirketinizde bu tanımlayıcıyı kullanan başka bir tesis var. Farklı bir tanımlayıcı girin.",
+    "INVALID_FACILITY_TYPE": "Seçilen tesis tipi artık yok. Başka bir tip seçin.",
+    "NAME_ALREADY_EXISTS": "Bu ad zaten kullanılıyor. Farklı bir ad seçin.",
+    "FACILITY_TYPE_IN_USE": "Bu tesis tipi hâlâ bir tesiste kayıtlı; silinemez. Silinmiş tesisler de sayılır. Önce aktif tesislerin tipini değiştirin; tipi yalnızca silinmiş tesisler kullanıyorsa tipi saklayın veya adını değiştirin.",
+    "MAINTENANCE_TYPE_IN_USE": "Bu bakım tipi bakım kayıtlarında kullanılıyor; silinemez.",
+    "RANK_IN_USE": "Bu görev (rütbe) hâlâ personele atanmış; silinemez. Pasif ve silinmiş hesaplar da sayılır. Önce aktif personele başka bir rütbe verin; rütbeyi yalnızca silinmiş hesaplar kullanıyorsa rütbeyi saklayın veya adını değiştirin.",
+    "RANK_LEVEL_FORBIDDEN": "Yalnızca kendi seviyenizin altındaki rütbeleri yönetebilirsiniz.",
+    "RANK_PERMISSION_FORBIDDEN": "Bir rütbeye yalnızca kendi rütbenizde olan izinleri verebilirsiniz.",
+    "RANK_APPROVAL_ADMIN_ONLY": "Bir rütbeye onay yetkisini yalnızca yönetici verebilir.",
+    "PART_NUMBER_CONFLICT": "Bu tesiste aynı parça numarasına sahip başka bir envanter kalemi var.",
+    "INVENTORY_ITEM_IN_USE": "Bu envanter kalemi bir parçanın malzeme listesinde (BOM) olduğu için silinemez. Önce listeden çıkarın.",
+    "INVALID_INVENTORY_COMMAND": "Bazı stok bilgileri eksik ya da geçersiz. Miktarı ve nedeni kontrol edip tekrar deneyin.",
+    "INVALID_PURCHASE_ORDER_STATUS": "Satın alma emrinin şu anki durumunda bu yapılamıyor. Sayfayı yenileyin.",
+    "PROCUREMENT_INVALID_INPUT": "Bazı alanlar eksik ya da geçersiz. Formu kontrol edip tekrar deneyin.",
+    "PROCUREMENT_SELF_APPROVAL": "Kendi talebinizi onaylayamazsınız. Başka bir onaylayıcının onaylaması gerekir.",
+    "NO_ELIGIBLE_APPROVER": "Bunu onaylayabilecek başka kimse yok: bu tesise atanmış başka aktif bir müdür ve başka aktif bir yönetici bulunmuyor. Tesise bir müdür atayın.",
+    "NO_ELIGIBLE_COMMERCIAL_APPROVER": "Bu satın alma emrine ticari onay verebilecek başka kimse yok: bu tesise atanmış başka aktif bir müdür ve başka aktif bir yönetici bulunmuyor. Tesise bir müdür atayın.",
+    "PROCUREMENT_DRAFT_REQUIRED": "Yalnızca taslak satın alma emri düzenlenebilir.",
+    "PROCUREMENT_CANCEL_RECEIPT_EXISTS": "Bu satın alma emrinde malzeme teslim alındığı için iptal edilemez.",
+    "PROCUREMENT_OVER_RECEIPT": "Siparişte kalan miktardan fazlasını teslim alıyorsunuz. Miktarı kontrol edin.",
+    "MATERIAL_REQUEST_ALREADY_CONVERTED": "Bu talebin zaten bir satın alma emri var.",
+    "INVENTORY_MAPPING_REQUIRED": "Teslim almadan önce her stok satırını bir envanter kalemiyle eşleştirin.",
+    "PROCUREMENT_RECEIPT_STATE_CONFLICT": "Bu satın alma emri artık teslim alınamaz. Sayfayı yenileyin.",
+    "PROCUREMENT_DUPLICATE_ITEM": "Her kalem listede yalnızca bir kez yer alabilir.",
+    "CERTIFICATE_NOT_FOUND": "Sertifika bulunamadı.",
+    "CERTIFICATE_FORBIDDEN": "Bu sertifikaya erişiminiz yok.",
+    "CERTIFICATE_EXPIRY_BEFORE_ISSUE": "Bitiş tarihi düzenlenme tarihinden sonra olmalı.",
+    "CERTIFICATE_RENEWED_LOCKED": "Bu sertifika yenilendiği için geçmişi değiştirilemez. Bunun yerine yeni sertifikayı düzenleyin.",
+    "CERTIFICATE_ALREADY_RENEWED": "Bu sertifika zaten yenilendi. Yeni sertifikayı açın.",
+    "CERTIFICATE_RENEWAL_DELETE_FORBIDDEN": "Yenileme geçmişinin parçası olan bir sertifika silinemez.",
+    "CERTIFICATE_RENEWAL_CONFLICT": "Bu sertifika bu arada yenilendi. Sayfayı yenileyin.",
+    "SURVEY_NOT_FOUND": "Sörvey bulunamadı.",
+    "SURVEY_STATUS_FOLLOWS_DUE_DATE": "Planlandı, yaklaşıyor ve gecikmiş durumları son tarihe göre belirlenir; elle seçilemez.",
+    "SURVEY_COMPLETED": "Tamamlanmış bir sörvey yeniden açılamaz.",
+    "FILE_REQUIRED": "Yüklenecek bir dosya seçin.",
+    "DOCUMENT_NOT_FOUND": "Belge bulunamadı.",
+    "DOCUMENT_FILE_TOO_LARGE": "Dosya çok büyük. Dosyalar en fazla 10 MB olabilir.",
+    "DOCUMENT_UPLOAD_INVALID": "Yükleme okunamadı. Dosyayı yeniden seçin.",
+    "DOCUMENT_WRITE_FORBIDDEN": "Bu kayda dosya ekleyemezsiniz.",
+    "DOCUMENT_DELETE_FORBIDDEN": "Bu belgeyi silemezsiniz. Belgeyi yalnızca yükleyen kişi ya da bir yönetici silebilir; kılavuzları ve şirket geneli belgeleri yalnızca yönetici.",
+    "DOCUMENT_MALWARE_SCAN_REQUIRED": "Bu dosya hâlâ virüs taramasında ya da taramayı geçemedi. Birkaç dakika sonra tekrar deneyin.",
+    "MANUAL_NOT_FOUND": "Belge bulunamadı.",
+    "MANUAL_ACCESS_DENIED": "Bu belgeye erişiminiz yok.",
+    "MANUAL_FILE_REQUIRED": "Yüklenecek bir dosya seçin.",
+    "MANUAL_FIELDS_REQUIRED": "Bir başlık girin ve bir kategori seçin.",
+    "MANUAL_FILE_INVALID": "Bu dosya yüklenemiyor: türüne izin verilmiyor ya da içeriği türüyle uyuşmuyor. Dosyayı kontrol edip tekrar deneyin.",
+    "MANUAL_MOVE_ADMIN_REQUIRED": "Bir belgeyi başka bir tesise yalnızca yönetici taşıyabilir.",
+    "EMAIL_ALREADY_IN_USE": "Bu e-posta adresi zaten kullanılıyor. Farklı bir adres kullanın.",
+    "PERSONNEL_STATE_CHANGED": "Bu kişinin hesabı bu arada değişti. Sayfayı yenileyip tekrar deneyin.",
+    "STALE_VERSION": "Bu hesap bu arada değişti. Sayfayı yenileyip tekrar deneyin.",
+    "INVALID_RANK": "Seçilen görev (rütbe) geçerli değil. Başka birini seçin.",
+    "OPERATIONAL_RANK_REQUIRED": "Müdürler ve teknisyenler için bir personel görevi (rütbe) seçilmeli.",
+    "LAST_ACTIVE_ADMIN_REQUIRED": "En az bir aktif yönetici kalmalı. Önce başka birini yönetici yapın.",
+    "SELF_ACCOUNT_CHANGE_FORBIDDEN": "Kendi rolünüzü değiştiremez veya kendi hesabınızı pasife alamazsınız.",
+    "PERSONNEL_INACTIVE": "Bu hesap pasif. Önce etkinleştirin.",
+    "INVALID_PERSONNEL_STATUS": "Bu işlem yalnızca hesabını henüz onaylamamış kişiler için yapılabilir.",
+    "PERSONNEL_NOT_FOUND_OR_NOT_PENDING": "Seçilen kişilerden bazıları hesabını zaten onaylamış ya da artık yok. Listeyi yenileyin.",
+    "PERSONNEL_NOT_FOUND_OR_ACTIVE": "Seçilen kişilerden bazıları zaten aktif ya da artık yok. Listeyi yenileyin.",
+    "PERSONNEL_FACILITY_SCOPE_FORBIDDEN": "Yalnızca size atanmış tesislerdeki personeli yönetebilirsiniz.",
+    "PERSONNEL_DELETED": "Erişimini değiştirmeden önce bu hesabı geri yükleyin.",
+    "PART_FACILITY_MISMATCH": "Atanan parçalar kişinin tesislerinden birine ait olmalı.",
+    "DEMO_ALREADY_SEEDED": "Bu çalışma alanında zaten veri var; demo verisi yüklenemez. Bu veri demo verisiyse önce Ayarlar'dan temizleyin.",
+    "TRIAL_EXPIRED": "Deneme süreniz sona erdi; bu işlem kullanılamıyor. Devam etmek için Neryth destekle support.neryth@gmail.com adresinden iletişime geçin.",
+    "SUBSCRIPTION_EXPIRED": "Aboneliğiniz sona erdi; bu işlem kullanılamıyor. Yenilemek için Neryth destekle support.neryth@gmail.com adresinden iletişime geçin.",
+    "TENANT_SUSPENDED": "Bu çalışma alanı askıya alındı. Neryth destekle support.neryth@gmail.com adresinden iletişime geçin.",
+    "FACILITY_INACTIVE": "Bu tesis aktif değil; kullanılamıyor. Başka bir tesis seçin. Hangi tesislerin aktif olduğunu şirket yöneticisi belirler.",
+    "FEATURE_DISABLED": "Bu özellik bu tesis için açık değil. Tesisin sektörüne ve ayarlarına bağlıdır; bunları şirket yöneticisi değiştirebilir.",
+    "AI_QUOTA_EXCEEDED": "Hesabınızın AI kullanım sınırına ulaşıldı. Daha sonra tekrar deneyin veya Neryth destekle iletişime geçin.",
+    "API_ACCESS_UNAVAILABLE": "API erişimi paketinize dahil değil. Neryth destekle iletişime geçin.",
+    "WEBHOOK_ACCESS_UNAVAILABLE": "Webhook'lar paketinize dahil değil. Neryth destekle iletişime geçin.",
+    "CURRENT_PASSWORD_INVALID": "Şifre doğru değil. Mevcut şifrenizi girin.",
+    "REAUTHENTICATION_FAILED": "Şifreniz doğrulanamadı. Tekrar deneyin.",
+    "NO_FACILITY_ACCESS": "Bu tesise erişiminiz yok.",
+    "MATERIAL_ACTOR_ROLE_CHANGED": "Rolünüz veya izinleriniz bu arada değişti. Sayfayı yenileyip tekrar deneyin; sürerse yeniden giriş yapın.",
+    "FACILITY_ACTOR_STATE_CHANGED": "Rolünüz veya izinleriniz bu arada değişti. Sayfayı yenileyip tekrar deneyin; sürerse yeniden giriş yapın.",
+    "PERSONNEL_ACTOR_STATE_CHANGED": "Rolünüz veya izinleriniz bu arada değişti. Sayfayı yenileyip tekrar deneyin; sürerse yeniden giriş yapın.",
+    "NOTIFICATION_ACTION_FORBIDDEN": "Bu bildirimdeki kayda artık erişemiyorsunuz.",
+    "NOTIFICATION_ACTION_SCOPE_CHANGED": "Bu bildirimdeki kayda artık erişemiyorsunuz.",
+    "API_KEY_LIMIT_REACHED": "En fazla 10 aktif API anahtarınız olabilir. Önce kullanmadığınız birini iptal edin.",
+    "WEBHOOK_LIMIT_REACHED": "En fazla 20 webhook aboneliğiniz olabilir. Önce birini kaldırın.",
+    "API_KEY_SCOPE_MIGRATION_REQUIRED": "Bu eski anahtarı yenilemeden önce izinlerini ve tesislerini atayın.",
+    "BOM_SCOPE_CONFLICT": "Parçanın malzeme listesindeki (BOM) bir envanter kalemi bu iş emrinin tesisinde aktif değil. Parçadaki listeyi kontrol edin.",
+    "DOCUMENT_REVISION_IMMUTABLE": "Bu belge bir revizyon geçmişinin parçası; silinemez.",
+    "EMAIL_UNCHANGED": "Yeni e-posta adresi mevcut adresten farklı olmalı.",
+    "PASSWORD_REUSE_NOT_ALLOWED": "Yeni şifre mevcut şifreden farklı olmalı.",
+    "FACILITY_REQUIRED_FOR_EMBEDDING": "Belgenin aramada bulunabilmesi için önce onu bir tesise atayın.",
+    "INVENTORY_FACILITY_IMMUTABLE": "Bir envanter kaleminin tesisi bir kez belirlendikten sonra değiştirilemez.",
+    "INVENTORY_FACILITY_UNASSIGNED": "Önce envanter kalemini bir tesise atayın.",
+    "INVENTORY_MAPPING_NOT_FOUND": "Eşleştirilen envanter kalemi bu tesiste yok. Başka bir envanter kalemiyle eşleştirin.",
+    "INVENTORY_STOCK_OVERFLOW": "Ortaya çıkacak stok çok büyük. Miktarı kontrol edin.",
+    "MALWARE_SCAN_ACTIVE": "Bu dosyanın virüs taraması zaten sürüyor. Birkaç dakika bekleyin.",
+    "MALWARE_SCAN_TERMINAL": "Bu dosyanın virüs taraması tamamlandı; yeniden çalıştırılamaz.",
+    "MANUAL_MALWARE_SCAN_REQUIRED": "Belgenin aramada bulunabilmesi için önce virüs taramasını geçmesi gerekir. Daha sonra tekrar deneyin.",
+    "MATERIAL_COMMAND_IN_PROGRESS": "Aynı malzeme kaydı hâlâ işleniyor. Biraz bekleyip sayfayı yenileyin.",
+    "MATERIAL_REQUEST_INVENTORY_SCOPE": "Bu talepteki bir envanter kalemi artık bu tesiste aktif değil. Kaldırın veya başka birini seçin.",
+    "RAG_INDEX_ALREADY_ACTIVE": "Bu belge zaten arama için dizinleniyor. Bitmesini bekleyin.",
+    "UNSUPPORTED_DOCUMENT_FORMAT": "Bu dosya biçimi arama için dizinlenemez.",
+    "WORK_ORDER_FACILITY_REQUIRED": "İş emrinin önce bir tesise bağlı olması gerekir.",
+    "WORK_ORDER_NOT_EXECUTABLE": "İş tamamlandıktan sonra kontrol listesi yanıtları gönderilemez.",
+    "WORK_ORDER_EDIT_FORBIDDEN": "Bu iş emrini yalnızca oluşturan kişi, atanan kişi ya da iş emirlerini yönetme izni olan biri düzenleyebilir.",
+    "COMPANY_INACTIVE": "Bu şirketin Neryth hesabı aktif değil: deneme süresi ya da abonelik sona ermiş veya hesap askıya alınmış. Neryth destekle support.neryth@gmail.com adresinden iletişime geçin.",
+    "CUTOVER_WRITES_BLOCKED": "Neryth güncellenirken kaydetme kısa bir süre için durduruldu. Birkaç dakika sonra tekrar deneyin."
   },
   "photos": {
     "title": "Fotoğraflar",
@@ -1966,6 +2107,115 @@
       "surveyOverdue": {
         "title": "Sörvey gecikti: {{name}}",
         "message": "{{name}} ({{facility}}) {{date}} tarihinde yapılmalıydı."
+      }
+    },
+    "events": {
+      "maintenanceDue": {
+        "title": "Bakım yaklaşıyor: {{part}}",
+        "message": "{{part}} bakımına {{days}} gün kaldı ({{facility}} → {{system}})."
+      },
+      "maintenanceOverdue": {
+        "title": "Bakım gecikti: {{part}}",
+        "message": "{{part}} bakımı {{days}} gün gecikti ({{facility}} → {{system}})."
+      },
+      "runningHoursDue": {
+        "title": "Çalışma saatine göre bakım yaklaşıyor: {{part}}",
+        "message": "{{part}} bakımına {{hours}} çalışma saati kaldı ({{facility}} → {{system}})."
+      },
+      "runningHoursOverdue": {
+        "title": "Çalışma saati aşıldı: {{part}}",
+        "message": "{{part}} bakımı {{hours}} çalışma saati gecikti ({{facility}} → {{system}})."
+      },
+      "workOrderAssigned": {
+        "title": "Size iş emri atandı"
+      },
+      "workOrderCompleted": {
+        "title": "İş emri tamamlandı"
+      },
+      "workOrderOverdue": {
+        "title": "İş emri gecikti"
+      },
+      "plannedWorkOrder": {
+        "title": "Planlı iş emri açıldı",
+        "message": "{{number}} – {{part}} planlı bakımı"
+      },
+      "plannedWorkOrderDays": {
+        "title": "Planlı iş emri açıldı",
+        "message": "{{number}} – {{part}} planlı bakımı ({{days}} gün kaldı)"
+      },
+      "plannedWorkOrderHours": {
+        "title": "Planlı iş emri açıldı",
+        "message": "{{number}} – {{part}} planlı bakımı ({{hours}} çalışma saati kaldı)"
+      },
+      "plannedWorkOrderOverdue": {
+        "title": "Planlı iş emri açıldı",
+        "message": "{{number}} – {{part}} planlı bakımı (gecikmiş)"
+      },
+      "maintenanceApproved": {
+        "title": "Bakım onaylandı: {{part}}",
+        "message": "{{reviewer}}, {{part}} bakım kaydını onayladı."
+      },
+      "maintenanceRejected": {
+        "title": "Bakım reddedildi: {{part}}",
+        "message": "{{reviewer}}, {{part}} bakım kaydını reddetti."
+      },
+      "lowStock": {
+        "title": "Stok azaldı: {{item}}",
+        "message": "{{item}} stoğu {{stock}} (en az {{minimum}})."
+      },
+      "materialRequestSubmitted": {
+        "title": "Malzeme talebi onay bekliyor",
+        "message": "{{requester}} malzeme talep etti."
+      },
+      "materialRequestApproved": {
+        "title": "Malzeme talebi onaylandı",
+        "message": "Malzeme talebiniz onaylandı."
+      },
+      "materialRequestRejected": {
+        "title": "Malzeme talebi reddedildi"
+      },
+      "purchaseOrderApprovalRequired": {
+        "title": "Satın alma emri onay bekliyor",
+        "message": "{{number}} numaralı satın alma emri onaya hazır."
+      },
+      "purchaseOrderApproved": {
+        "title": "Satın alma emri onaylandı",
+        "message": "{{number}} numaralı satın alma emri onaylandı."
+      },
+      "purchaseOrderRejected": {
+        "title": "Satın alma emri reddedildi"
+      },
+      "purchaseOrderReceived": {
+        "title": "Satın alma emri teslim alındı",
+        "message": "Sipariş edilen malzemenin tamamı teslim alındı."
+      },
+      "purchaseOrderPartiallyReceived": {
+        "title": "Satın alma emri kısmen teslim alındı",
+        "message": "Kısmi bir teslim alma kaydedildi."
+      },
+      "materialRequestReopened": {
+        "title": "Malzeme talebi yeniden açıldı",
+        "message": "Reddedilen malzeme talebiniz taslak olarak yeniden açıldı."
+      },
+      "materialRequestCancelled": {
+        "title": "Malzeme talebi iptal edildi",
+        "message": "Malzeme talebiniz iptal edildi."
+      },
+      "materialRequestConverted": {
+        "title": "Malzeme talebi satın alma emrine dönüştürüldü",
+        "message": "Malzeme talebiniz {{number}} numaralı satın alma emrine dönüştürüldü."
+      },
+      "purchaseOrderReopened": {
+        "title": "Satın alma emri yeniden açıldı",
+        "message": "{{number}} numaralı satın alma emri taslak olarak yeniden açıldı."
+      },
+      "purchaseOrderCancelled": {
+        "title": "Satın alma emri iptal edildi",
+        "message": "{{number}} numaralı satın alma emri iptal edildi."
+      },
+      "supportReply": {
+        "title": "Neryth destek yanıtladı",
+        "message": "Neryth destek ekibi destek mesajınızı yanıtladı. Yanıtı okumak için destek talebinizi açın."
       }
     }
   },

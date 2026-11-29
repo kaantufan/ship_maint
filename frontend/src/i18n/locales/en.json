@@ -1776,11 +1776,11 @@
     "SYSTEM_NOT_FOUND": "System not found",
     "WORK_ORDER_NOT_FOUND": "Work order not found",
     "WORK_ORDER_FETCH_FAILED": "Failed to fetch work order",
-    "WORK_ORDER_WAITING_FORBIDDEN": "Only the assignee or a work-order manager can set the waiting reason",
+    "WORK_ORDER_WAITING_FORBIDDEN": "Only the assignee or someone with the permission to manage work orders can set the waiting reason.",
     "WORK_ORDER_PLANNED_EQUIPMENT_LOCKED": "A planned maintenance work order with a part must keep a part and stay planned.",
     "WORK_ORDER_MATERIALS_NOT_RETURNED": "Materials are recorded as used on this work order, so it cannot be deleted. Keep it (cancel it if the job is not going ahead) and return any unused materials under Materials Used.",
-    "WORK_ORDER_EXECUTION_FORBIDDEN": "Only the person assigned to this work order or a work-order manager can start, pause or complete it, or change its checklist.",
-    "WORK_ORDER_CANCEL_FORBIDDEN": "Only a work-order manager can cancel or reopen a work order.",
+    "WORK_ORDER_EXECUTION_FORBIDDEN": "Only the person assigned to this work order or someone with the permission to manage work orders can start, pause or complete it, or change its checklist.",
+    "WORK_ORDER_CANCEL_FORBIDDEN": "Only someone with the permission to manage work orders can cancel or reopen a work order.",
     "WORK_ORDER_ASSIGN_FORBIDDEN": "Assigning a work order needs the work-order manage permission in your personnel duty (rank). Ask your administrator.",
     "WORK_ORDER_ALREADY_TAKEN": "Someone else has already taken this work order.",
     "WORK_ORDER_NOT_CLAIMABLE": "Only an open, unassigned work order can be taken.",
@@ -1811,13 +1811,154 @@
     "SUBSCRIPTION_AI_LIMIT_REACHED": "AI assist limit reached for the last 30 days. Contact Neryth support to raise it.",
     "AI_BURST_LIMIT": "Too many questions at once. Wait a minute and try again.",
     "AI_DAILY_LIMIT": "You have reached today's AI question limit. Try again tomorrow.",
-    "FACILITY_LIMIT_REACHED": "Your plan's facility limit is reached. Contact Neryth support to add more.",
-    "USER_LIMIT_REACHED": "Your plan's user limit is reached. Deactivate a user or contact Neryth support.",
-    "SUBSCRIPTION_LIMIT_REACHED": "Your plan limit is reached. Contact Neryth support to raise it.",
-    "SUBSCRIPTION_STORAGE_LIMIT_REACHED": "Your plan's storage limit is reached. Delete files or contact Neryth support.",
+    "FACILITY_LIMIT_REACHED": "Your plan's facility limit is reached. An admin can see the limits and current use on the Subscription page; contact Neryth support to add more.",
+    "USER_LIMIT_REACHED": "Your plan's user limit is reached. Deactivate a user or contact Neryth support. An admin can see the limits on the Subscription page.",
+    "SUBSCRIPTION_LIMIT_REACHED": "Your plan limit is reached. An admin can see the limits on the Subscription page; contact Neryth support to raise them.",
+    "SUBSCRIPTION_STORAGE_LIMIT_REACHED": "Your plan's storage limit is reached. Delete files you no longer need or contact Neryth support. An admin can see the storage use on the Subscription page.",
     "SUBSCRIPTION_INACTIVE": "Your subscription is not active. Contact Neryth support.",
     "FEATURE_NOT_AVAILABLE": "This feature is not included in your plan. Contact Neryth support.",
-    "DEMO_CLEAR_NOT_ALLOWED": "Demo data can only be cleared on a trial account that holds nothing but demo data. Contact Neryth support."
+    "DEMO_CLEAR_NOT_ALLOWED": "Demo data can only be cleared on a trial account that holds nothing but demo data. Contact Neryth support.",
+    "ALREADY_EXISTS": "This record already exists. Check the name or number and try again.",
+    "CONFLICT": "This record was changed in the meantime or clashes with another one. Refresh the page and try again.",
+    "BUSINESS_RULE": "This is not possible in the record's current state. Refresh the page and check the record.",
+    "OPTIMISTIC_LOCK": "Someone else changed this record in the meantime. Refresh the page and try again.",
+    "INVALID_STATUS_TRANSITION": "This status change is not possible from the current status. Refresh the page to see the current status.",
+    "PLAN_LIMIT_REACHED": "A limit of your plan is reached. An admin can see the limits on the Subscription page; contact Neryth support to raise them.",
+    "SERVICE_UNAVAILABLE": "The service is temporarily unavailable. Try again in a few minutes.",
+    "FACILITY_REQUIRED": "Select a facility first.",
+    "WORK_ORDER_FORBIDDEN": "You do not have access to this work order.",
+    "WORK_ORDER_CLOSED": "This work order is completed or cancelled, so it cannot be changed.",
+    "WORK_ORDER_COMPLETED_LOCKED": "A completed work order cannot be deleted.",
+    "WORK_ORDER_EQUIPMENT_MISMATCH": "The selected system or part does not belong to the selected facility, or the part does not belong to the selected system. Check your selection.",
+    "WORK_ORDER_ASSIGNEE_INVALID": "The selected person is not active or not assigned to this facility. Choose someone else, or assign them to the facility first.",
+    "WORK_ORDER_NOT_IN_PROGRESS": "Start the work order before completing it.",
+    "RUNNING_HOURS_BELOW_CURRENT": "The counter reading cannot be lower than the current counter. Check the reading.",
+    "INVALID_CONTENT": "Write a comment first.",
+    "CONTENT_TOO_LONG": "The comment is too long. Keep it under 5,000 characters.",
+    "COMMENT_FORBIDDEN": "You can only edit or delete your own comments.",
+    "INVALID_ATTACHMENTS": "One of the attached files does not belong to this work order. Remove it and try again.",
+    "INSUFFICIENT_STOCK": "There is not enough stock. Check the quantity on hand.",
+    "MATERIAL_RETURN_EXCEEDS_ISSUED": "You cannot return more than was issued and not yet returned.",
+    "WORK_ORDER_NOT_MATERIAL_READY": "Materials can only be used on a work order that is still open.",
+    "BOM_NOT_DEFINED": "No materials list (BOM) is set up for this part. Add materials one by one, or set up the list on the part first.",
+    "BOM_ALREADY_APPLIED": "The part's materials list (BOM) has already been added to this work order.",
+    "WORK_ORDER_PART_REQUIRED": "Choose a part on the work order before adding its materials list (BOM).",
+    "MATERIAL_MUTATION_FORBIDDEN": "Only the assigned technician, a manager or an admin can change the materials of this work order; after it is completed, only a manager or an admin.",
+    "MATERIAL_LINE_NOT_FOUND": "This material has not been issued to this work order.",
+    "MAINTENANCE_NOT_FOUND": "Maintenance record not found.",
+    "MAINTENANCE_NOT_OWN_RECORD": "You can only change maintenance records you entered yourself.",
+    "MAINTENANCE_ALREADY_REVIEWED": "This maintenance record has already been approved or rejected, so it cannot be changed.",
+    "MAINTENANCE_EDIT_WINDOW_EXPIRED": "A maintenance record can only be edited within 24 hours. Ask an admin to correct it.",
+    "MAINTENANCE_IMMUTABLE": "This maintenance record is approved, so it cannot be changed or deleted.",
+    "MAINTENANCE_PHOTO_WRITE_FORBIDDEN": "You cannot change the photos of this maintenance record.",
+    "PHOTO_TOO_LARGE": "The photo is too large. Use a photo of 10 MB or less.",
+    "UNSUPPORTED_PHOTO_TYPE": "This file type is not supported. Upload a JPEG, PNG or WebP photo.",
+    "PHOTO_REQUIRED": "Choose a photo to upload.",
+    "BOM_ENTRY_EXISTS": "This stock item is already in the part's materials list (BOM).",
+    "INVALID_DECIMAL": "A quantity or amount is not valid. Check the numbers: quantities must be greater than zero, and very large values are not accepted.",
+    "INVENTORY_ITEM_NOT_FOUND": "Stock item not found.",
+    "FACILITY_IDENTIFIER_EXISTS": "Another facility in your company already uses this identifier. Enter a different one.",
+    "INVALID_FACILITY_TYPE": "The selected facility type no longer exists. Choose another type.",
+    "NAME_ALREADY_EXISTS": "This name is already in use. Choose a different name.",
+    "FACILITY_TYPE_IN_USE": "This facility type is still set on a facility, so it cannot be deleted. Deleted facilities count too. Change the type of the active facilities first; if only deleted facilities use it, keep the type or rename it.",
+    "MAINTENANCE_TYPE_IN_USE": "This maintenance type is used by maintenance records, so it cannot be deleted.",
+    "RANK_IN_USE": "This duty (rank) is still assigned to people, so it cannot be deleted. Deactivated and deleted accounts count too. Give the active people another rank first; if only deleted accounts use it, keep the rank or rename it.",
+    "RANK_LEVEL_FORBIDDEN": "You can only manage ranks below your own level.",
+    "RANK_PERMISSION_FORBIDDEN": "You can only give a rank the permissions that your own rank has.",
+    "RANK_APPROVAL_ADMIN_ONLY": "Only an admin can give a rank approval rights.",
+    "PART_NUMBER_CONFLICT": "Another stock item in this facility already has this part number.",
+    "INVENTORY_ITEM_IN_USE": "This stock item is in a part's materials list (BOM), so it cannot be deleted. Remove it from the list first.",
+    "INVALID_INVENTORY_COMMAND": "Some stock details are missing or invalid. Check the quantity and the reason and try again.",
+    "INVALID_PURCHASE_ORDER_STATUS": "This is not possible in the purchase order's current status. Refresh the page.",
+    "PROCUREMENT_INVALID_INPUT": "Some fields are missing or invalid. Check the form and try again.",
+    "PROCUREMENT_SELF_APPROVAL": "You cannot approve your own request. Another approver has to approve it.",
+    "NO_ELIGIBLE_APPROVER": "Nobody else can approve this: there is no other active manager assigned to this facility and no other active admin. Assign a manager to the facility.",
+    "NO_ELIGIBLE_COMMERCIAL_APPROVER": "Nobody else can give the commercial approval for this purchase order: there is no other active manager assigned to this facility and no other active admin. Assign a manager to the facility.",
+    "PROCUREMENT_DRAFT_REQUIRED": "Only a draft purchase order can be edited.",
+    "PROCUREMENT_CANCEL_RECEIPT_EXISTS": "Material has already been received on this purchase order, so it cannot be cancelled.",
+    "PROCUREMENT_OVER_RECEIPT": "You are receiving more than is still open on the order. Check the quantity.",
+    "MATERIAL_REQUEST_ALREADY_CONVERTED": "This request already has a purchase order.",
+    "INVENTORY_MAPPING_REQUIRED": "Link each stock line to a stock item before receiving it.",
+    "PROCUREMENT_RECEIPT_STATE_CONFLICT": "This purchase order can no longer be received. Refresh the page.",
+    "PROCUREMENT_DUPLICATE_ITEM": "Each item can be on the list only once.",
+    "CERTIFICATE_NOT_FOUND": "Certificate not found.",
+    "CERTIFICATE_FORBIDDEN": "You do not have access to this certificate.",
+    "CERTIFICATE_EXPIRY_BEFORE_ISSUE": "The expiry date must be after the issue date.",
+    "CERTIFICATE_RENEWED_LOCKED": "This certificate has been renewed, so its history cannot be changed. Edit the new certificate instead.",
+    "CERTIFICATE_ALREADY_RENEWED": "This certificate has already been renewed. Open the new certificate.",
+    "CERTIFICATE_RENEWAL_DELETE_FORBIDDEN": "A certificate that is part of a renewal history cannot be deleted.",
+    "CERTIFICATE_RENEWAL_CONFLICT": "This certificate was renewed in the meantime. Refresh the page.",
+    "SURVEY_NOT_FOUND": "Survey not found.",
+    "SURVEY_STATUS_FOLLOWS_DUE_DATE": "Scheduled, due soon and overdue follow the due date, so they cannot be chosen by hand.",
+    "SURVEY_COMPLETED": "A completed survey cannot be reopened.",
+    "FILE_REQUIRED": "Choose a file to upload.",
+    "DOCUMENT_NOT_FOUND": "Document not found.",
+    "DOCUMENT_FILE_TOO_LARGE": "The file is too large. Files can be up to 10 MB.",
+    "DOCUMENT_UPLOAD_INVALID": "The upload could not be read. Choose the file again.",
+    "DOCUMENT_WRITE_FORBIDDEN": "You cannot add files to this record.",
+    "DOCUMENT_DELETE_FORBIDDEN": "You cannot delete this document. Only the person who uploaded it or an admin can, and manuals and company-wide documents only an admin.",
+    "DOCUMENT_MALWARE_SCAN_REQUIRED": "This file is still being checked for viruses or did not pass the check. Try again in a few minutes.",
+    "MANUAL_NOT_FOUND": "Document not found.",
+    "MANUAL_ACCESS_DENIED": "You do not have access to this document.",
+    "MANUAL_FILE_REQUIRED": "Choose a file to upload.",
+    "MANUAL_FIELDS_REQUIRED": "Enter a title and choose a category.",
+    "MANUAL_FILE_INVALID": "This file cannot be uploaded: its type is not allowed or its content does not match its type. Check the file and try again.",
+    "MANUAL_MOVE_ADMIN_REQUIRED": "Only an admin can move a document to another facility.",
+    "EMAIL_ALREADY_IN_USE": "This email address is already in use. Use a different address.",
+    "PERSONNEL_STATE_CHANGED": "This person's account changed in the meantime. Reload the page and try again.",
+    "STALE_VERSION": "This account changed in the meantime. Reload the page and try again.",
+    "INVALID_RANK": "The selected duty (rank) is not valid. Choose another one.",
+    "OPERATIONAL_RANK_REQUIRED": "Managers and technicians need a personnel duty (rank). Choose one.",
+    "LAST_ACTIVE_ADMIN_REQUIRED": "At least one active admin must remain. Make another person admin first.",
+    "SELF_ACCOUNT_CHANGE_FORBIDDEN": "You cannot change your own role or deactivate your own account.",
+    "PERSONNEL_INACTIVE": "This account is deactivated. Activate it first.",
+    "INVALID_PERSONNEL_STATUS": "This is only possible for people who have not confirmed their account yet.",
+    "PERSONNEL_NOT_FOUND_OR_NOT_PENDING": "Some of the selected people have already confirmed their account or no longer exist. Refresh the list.",
+    "PERSONNEL_NOT_FOUND_OR_ACTIVE": "Some of the selected people are already active or no longer exist. Refresh the list.",
+    "PERSONNEL_FACILITY_SCOPE_FORBIDDEN": "You can only manage people in the facilities assigned to you.",
+    "PERSONNEL_DELETED": "Restore this account before changing its access.",
+    "PART_FACILITY_MISMATCH": "Assigned parts must belong to one of the person's facilities.",
+    "DEMO_ALREADY_SEEDED": "This workspace already has data, so demo data cannot be loaded. If it is demo data, clear it first in Settings.",
+    "TRIAL_EXPIRED": "Your trial period has ended, so this action is not available. Contact Neryth support at support.neryth@gmail.com to continue.",
+    "SUBSCRIPTION_EXPIRED": "Your subscription has ended, so this action is not available. Contact Neryth support at support.neryth@gmail.com to renew it.",
+    "TENANT_SUSPENDED": "This workspace is suspended. Contact Neryth support at support.neryth@gmail.com.",
+    "FACILITY_INACTIVE": "This facility is inactive, so it cannot be used. Choose another facility. A company admin decides which facilities are active.",
+    "FEATURE_DISABLED": "This feature is not turned on for this facility. It depends on the facility's sector and settings, which a company admin can change.",
+    "AI_QUOTA_EXCEEDED": "The AI usage limit for your account is reached. Try again later or contact Neryth support.",
+    "API_ACCESS_UNAVAILABLE": "API access is not included in your plan. Contact Neryth support.",
+    "WEBHOOK_ACCESS_UNAVAILABLE": "Webhooks are not included in your plan. Contact Neryth support.",
+    "CURRENT_PASSWORD_INVALID": "The password is not correct. Enter your current password.",
+    "REAUTHENTICATION_FAILED": "Your password could not be confirmed. Try again.",
+    "NO_FACILITY_ACCESS": "You do not have access to this facility.",
+    "MATERIAL_ACTOR_ROLE_CHANGED": "Your role or permissions changed in the meantime. Reload the page and try again; if it keeps happening, sign in again.",
+    "FACILITY_ACTOR_STATE_CHANGED": "Your role or permissions changed in the meantime. Reload the page and try again; if it keeps happening, sign in again.",
+    "PERSONNEL_ACTOR_STATE_CHANGED": "Your role or permissions changed in the meantime. Reload the page and try again; if it keeps happening, sign in again.",
+    "NOTIFICATION_ACTION_FORBIDDEN": "The record in this notification is no longer available to you.",
+    "NOTIFICATION_ACTION_SCOPE_CHANGED": "The record in this notification is no longer available to you.",
+    "API_KEY_LIMIT_REACHED": "You can have at most 10 active API keys. Revoke one you no longer use first.",
+    "WEBHOOK_LIMIT_REACHED": "You can have at most 20 webhook subscriptions. Remove one first.",
+    "API_KEY_SCOPE_MIGRATION_REQUIRED": "Give this older key its permissions and facilities before rotating it.",
+    "BOM_SCOPE_CONFLICT": "An inventory item in the part's materials list (BOM) is not active in this work order's facility. Check the list on the part.",
+    "DOCUMENT_REVISION_IMMUTABLE": "This document is part of a revision history, so it cannot be deleted.",
+    "EMAIL_UNCHANGED": "The new email address must be different from the current one.",
+    "PASSWORD_REUSE_NOT_ALLOWED": "The new password must be different from the current one.",
+    "FACILITY_REQUIRED_FOR_EMBEDDING": "Assign the document to a facility before it can be indexed for search.",
+    "INVENTORY_FACILITY_IMMUTABLE": "An inventory item's facility cannot be changed once it is set.",
+    "INVENTORY_FACILITY_UNASSIGNED": "Assign the inventory item to a facility first.",
+    "INVENTORY_MAPPING_NOT_FOUND": "The linked inventory item is not available in this facility. Link another one.",
+    "INVENTORY_STOCK_OVERFLOW": "The resulting stock would be too large. Check the quantity.",
+    "MALWARE_SCAN_ACTIVE": "The virus check for this file is already running. Wait a few minutes.",
+    "MALWARE_SCAN_TERMINAL": "The virus check for this file has finished and cannot be run again.",
+    "MANUAL_MALWARE_SCAN_REQUIRED": "The document must pass the virus check before it can be indexed for search. Try again later.",
+    "MATERIAL_COMMAND_IN_PROGRESS": "The same material entry is still being processed. Wait a moment, then refresh the page.",
+    "MATERIAL_REQUEST_INVENTORY_SCOPE": "An inventory item in this request is no longer active in this facility. Remove it or choose another one.",
+    "RAG_INDEX_ALREADY_ACTIVE": "This document is already being indexed for search. Wait for it to finish.",
+    "UNSUPPORTED_DOCUMENT_FORMAT": "This file format cannot be indexed for search.",
+    "WORK_ORDER_FACILITY_REQUIRED": "The work order must belong to a facility first.",
+    "WORK_ORDER_NOT_EXECUTABLE": "Checklist answers cannot be sent after the work is finished.",
+    "WORK_ORDER_EDIT_FORBIDDEN": "Only the work order's creator, its assignee or someone with the permission to manage work orders can edit it.",
+    "COMPANY_INACTIVE": "This company's Neryth account is not active: the trial or subscription has ended, or the account is suspended. Contact Neryth support at support.neryth@gmail.com.",
+    "CUTOVER_WRITES_BLOCKED": "Saving is paused for a short time while Neryth is being updated. Try again in a few minutes."
   },
   "photos": {
     "title": "Photos",
@@ -2120,6 +2261,115 @@
       "surveyOverdue": {
         "title": "Survey overdue: {{name}}",
         "message": "{{name}} ({{facility}}) was due on {{date}}."
+      }
+    },
+    "events": {
+      "maintenanceDue": {
+        "title": "Maintenance due: {{part}}",
+        "message": "{{part}} maintenance is due in {{days}} days ({{facility}} → {{system}})."
+      },
+      "maintenanceOverdue": {
+        "title": "Maintenance overdue: {{part}}",
+        "message": "{{part}} maintenance is {{days}} days overdue ({{facility}} → {{system}})."
+      },
+      "runningHoursDue": {
+        "title": "Maintenance due by running hours: {{part}}",
+        "message": "{{part}} maintenance is due in {{hours}} running hours ({{facility}} → {{system}})."
+      },
+      "runningHoursOverdue": {
+        "title": "Running hours overdue: {{part}}",
+        "message": "{{part}} maintenance is {{hours}} running hours overdue ({{facility}} → {{system}})."
+      },
+      "workOrderAssigned": {
+        "title": "Work order assigned to you"
+      },
+      "workOrderCompleted": {
+        "title": "Work order completed"
+      },
+      "workOrderOverdue": {
+        "title": "Work order overdue"
+      },
+      "plannedWorkOrder": {
+        "title": "Planned work order created",
+        "message": "{{number}} – planned maintenance of {{part}}"
+      },
+      "plannedWorkOrderDays": {
+        "title": "Planned work order created",
+        "message": "{{number}} – planned maintenance of {{part}} ({{days}} days left)"
+      },
+      "plannedWorkOrderHours": {
+        "title": "Planned work order created",
+        "message": "{{number}} – planned maintenance of {{part}} ({{hours}} running hours left)"
+      },
+      "plannedWorkOrderOverdue": {
+        "title": "Planned work order created",
+        "message": "{{number}} – planned maintenance of {{part}} (overdue)"
+      },
+      "maintenanceApproved": {
+        "title": "Maintenance approved: {{part}}",
+        "message": "{{reviewer}} approved the {{part}} maintenance record."
+      },
+      "maintenanceRejected": {
+        "title": "Maintenance rejected: {{part}}",
+        "message": "{{reviewer}} rejected the {{part}} maintenance record."
+      },
+      "lowStock": {
+        "title": "Low stock: {{item}}",
+        "message": "{{item}} stock is {{stock}} (minimum {{minimum}})."
+      },
+      "materialRequestSubmitted": {
+        "title": "Material request needs approval",
+        "message": "{{requester}} requested material."
+      },
+      "materialRequestApproved": {
+        "title": "Material request approved",
+        "message": "Your material request was approved."
+      },
+      "materialRequestRejected": {
+        "title": "Material request rejected"
+      },
+      "purchaseOrderApprovalRequired": {
+        "title": "Purchase order needs approval",
+        "message": "Purchase order {{number}} is ready for approval."
+      },
+      "purchaseOrderApproved": {
+        "title": "Purchase order approved",
+        "message": "Purchase order {{number}} was approved."
+      },
+      "purchaseOrderRejected": {
+        "title": "Purchase order rejected"
+      },
+      "purchaseOrderReceived": {
+        "title": "Purchase order received",
+        "message": "All ordered material was received."
+      },
+      "purchaseOrderPartiallyReceived": {
+        "title": "Purchase order partially received",
+        "message": "A partial receipt was recorded."
+      },
+      "materialRequestReopened": {
+        "title": "Material request reopened",
+        "message": "Your rejected material request was reopened as a draft."
+      },
+      "materialRequestCancelled": {
+        "title": "Material request cancelled",
+        "message": "Your material request was cancelled."
+      },
+      "materialRequestConverted": {
+        "title": "Material request converted",
+        "message": "Your material request was converted to purchase order {{number}}."
+      },
+      "purchaseOrderReopened": {
+        "title": "Purchase order reopened",
+        "message": "Purchase order {{number}} was reopened as a draft."
+      },
+      "purchaseOrderCancelled": {
+        "title": "Purchase order cancelled",
+        "message": "Purchase order {{number}} was cancelled."
+      },
+      "supportReply": {
+        "title": "Neryth support replied",
+        "message": "Neryth support replied to your support message. Open your support request to read the answer."
       }
     }
   },

@@ -819,7 +819,7 @@ describe('Facilities Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(400);
-            expect(res.body.error).toBe('Identifier already exists');
+            expect(res.body.error).toEqual({ code: 'FACILITY_IDENTIFIER_EXISTS', message: 'Identifier already exists' });
         });
 
         it('returns 500 on general creation error', async () => {
@@ -1046,7 +1046,7 @@ describe('Facilities Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Facility not found');
+            expect(res.body.error).toEqual({ code: 'FACILITY_NOT_FOUND', message: 'Facility not found' });
         });
 
         it('returns 400 when validation fails on update', async () => {
@@ -1085,7 +1085,7 @@ describe('Facilities Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(400);
-            expect(res.body.error).toBe('Identifier already exists');
+            expect(res.body.error).toEqual({ code: 'FACILITY_IDENTIFIER_EXISTS', message: 'Identifier already exists' });
         });
 
         describe('facilityTypeId ownership (TEN-01)', () => {
@@ -1225,7 +1225,7 @@ describe('Facilities Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Facility not found');
+            expect(res.body.error).toEqual({ code: 'FACILITY_NOT_FOUND', message: 'Facility not found' });
         });
 
         it('returns 500 on unexpected delete error', async () => {

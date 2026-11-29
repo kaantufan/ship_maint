@@ -588,7 +588,11 @@ async function notifyLowStock(tx: any, actor: MaterialActor, item: { id: string;
             type: NotificationType.LOW_STOCK,
             title: 'Low Stock Warning',
             message: `${item.name} stock is at ${newStock} (minimum ${item.minimumStock})`,
-            metadata: { inventoryItemId: item.id, facilityId: item.facilityId, commandId },
+            metadata: {
+                inventoryItemId: item.id, facilityId: item.facilityId, commandId,
+                i18nKey: 'notifications.events.lowStock',
+                i18nParams: { item: item.name, stock: String(newStock), minimum: String(item.minimumStock) },
+            },
             userId: id,
             companyId: actor.companyId,
         })),

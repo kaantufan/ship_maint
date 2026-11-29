@@ -39,7 +39,7 @@ router.post('/', authenticate, requireRole('ADMIN'), validateMaintenanceTypeCrea
             res.status(201).json({ success: true, data: type });
         } catch (error: any) {
             if (error.code === 'P2002') {
-                res.status(400).json({ success: false, error: 'Maintenance type name already exists' });
+                res.status(400).json({ success: false, error: { code: 'NAME_ALREADY_EXISTS', message: 'Maintenance type name already exists' } });
                 return;
             }
             res.status(500).json({ success: false, error: 'Failed to create maintenance type' });
@@ -73,7 +73,7 @@ router.put('/:id', authenticate, requireRole('ADMIN'), validateMaintenanceTypeUp
             res.json({ success: true, data: type });
         } catch (error: any) {
             if (error.code === 'P2002') {
-                res.status(400).json({ success: false, error: 'Maintenance type name already exists' });
+                res.status(400).json({ success: false, error: { code: 'NAME_ALREADY_EXISTS', message: 'Maintenance type name already exists' } });
                 return;
             }
             res.status(500).json({ success: false, error: 'Failed to update maintenance type' });
@@ -95,7 +95,7 @@ router.delete('/:id', authenticate, requireRole('ADMIN'),
                 return;
             }
             if (existing._count.maintenanceRecords > 0) {
-                res.status(400).json({ success: false, error: 'Cannot delete: maintenance type is in use' });
+                res.status(400).json({ success: false, error: { code: 'MAINTENANCE_TYPE_IN_USE', message: 'Cannot delete: maintenance type is in use' } });
                 return;
             }
             await db.maintenanceType.delete({ where: { id: req.params.id } });

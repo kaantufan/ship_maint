@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import i18next from 'i18next';
 import en from '../i18n/locales/en.json';
 import tr from '../i18n/locales/tr.json';
+import { SUPPORT_EMAIL } from '../config/contact';
 import { aiFailureKey, apiErrorCode, apiErrorMessage, apiErrorReason, localizeApiErrorMessage } from './apiError';
 
 describe('apiError helpers', () => {
@@ -94,6 +95,79 @@ describe('localizeApiErrorMessage', () => {
             expect((en.errors as Record<string, string>)[code]).not.toMatch(/upgrade/i);
         },
     );
+});
+
+describe('localizeApiErrorMessage status fallback', () => {
+    it.each([
+        [403, 'FORBIDDEN'],
+        [404, 'NOT_FOUND'],
+        [409, 'CONFLICT'],
+        [500, 'INTERNAL_ERROR'],
+        [503, 'INTERNAL_ERROR'],
+    ])('uses the %i text for an untranslated code outside English', async (status, generic) => {
+        await i18next.changeLanguage('tr');
+        expect(localizeApiErrorMessage('SOME_UNMAPPED_CODE', 'English text', status))
+            .toBe((tr.errors as Record<string, string>)[generic]);
+    });
+
+    it.each(['TRIAL_EXPIRED', 'SUBSCRIPTION_EXPIRED', 'TENANT_SUSPENDED', 'FACILITY_INACTIVE', 'FEATURE_DISABLED'])(
+        'gives the non-permission 403 code %s its own text instead of "no permission"',
+        async (code) => {
+            await i18next.changeLanguage('tr');
+            const text = localizeApiErrorMessage(code, 'English text', 403);
+            expect(text).toBe((tr.errors as Record<string, string>)[code]);
+            expect(text).not.toBe(tr.errors.FORBIDDEN);
+        },
+    );
+
+    it.each(['TRIAL_EXPIRED', 'SUBSCRIPTION_EXPIRED', 'TENANT_SUSPENDED', 'COMPANY_INACTIVE'])(
+        'tells a locked-out tenant how to reach Neryth in %s, with the address the app already publishes',
+        (code) => {
+            for (const locale of [en, tr]) {
+                expect((locale.errors as Record<string, string>)[code]).toContain(SUPPORT_EMAIL);
+                // Nobody in a locked-out workspace can sign in, so no text may send them to an in-app page.
+                expect((locale.errors as Record<string, string>)[code]).not.toContain(locale.nav.subscription);
+            }
+        },
+    );
+
+    it('keeps the generic text for other statuses and the English text in English', async () => {
+        await i18next.changeLanguage('tr');
+        expect(localizeApiErrorMessage('SOME_UNMAPPED_CODE', 'English text', 422)).toBe(tr.errors.generic);
+        await i18next.changeLanguage('en');
+        expect(localizeApiErrorMessage('SOME_UNMAPPED_CODE', 'English text', 404)).toBe('English text');
+    });
+
+    it('prefers the caller text that names the action on a server failure, and the server text on a refusal', () => {
+        expect(apiErrorMessage({ response: { status: 500, data: { error: 'Server-side text' } } }, 'Could not delete survey'))
+            .toBe('Could not delete survey');
+        expect(apiErrorMessage({ response: { status: 503, data: { error: { code: 'X', message: 'Down' } } } }, 'Could not delete survey'))
+            .toBe('Could not delete survey');
+        expect(apiErrorMessage({ request: {} }, 'Could not delete survey')).toBe('Could not delete survey');
+        expect(apiErrorMessage({ response: { status: 409, data: { error: 'A completed survey cannot be reopened.' } } }, 'Could not delete survey'))
+            .toBe('A completed survey cannot be reopened.');
+    });
+
+    it('still shows a 5xx that carries its own translated code, and the caller text for a generic one', async () => {
+        await i18next.changeLanguage('tr');
+        // The interceptor has replaced the body by then; the code stays in errorCode.
+        const blocked = { response: { status: 503, data: { error: 'translated', errorCode: 'CUTOVER_WRITES_BLOCKED' } } };
+        expect(apiErrorMessage(blocked, 'İş emri oluşturulamadı')).toBe((tr.errors as Record<string, string>).CUTOVER_WRITES_BLOCKED);
+        expect(apiErrorMessage({ response: { status: 503, data: { error: { code: 'CUTOVER_WRITES_BLOCKED', message: 'Writes are blocked' } } } }, 'x'))
+            .toBe((tr.errors as Record<string, string>).CUTOVER_WRITES_BLOCKED);
+        for (const code of ['INTERNAL_ERROR', 'SERVICE_UNAVAILABLE', 'SOME_UNTRANSLATED_CODE']) {
+            expect(apiErrorMessage({ response: { status: 500, data: { error: 'x', errorCode: code } } }, 'İş emri oluşturulamadı'))
+                .toBe('İş emri oluşturulamadı');
+        }
+        await i18next.changeLanguage('en');
+    });
+
+    it('translates a structured message that apiErrorMessage reads from a 2xx body', async () => {
+        await i18next.changeLanguage('tr');
+        expect(apiErrorMessage({ response: { status: 200, data: { error: { code: 'WORK_ORDER_CLOSED', message: 'Closed' } } } }, 'Fallback'))
+            .toBe((tr.errors as Record<string, string>).WORK_ORDER_CLOSED);
+        await i18next.changeLanguage('en');
+    });
 });
 
 describe('aiFailureKey', () => {

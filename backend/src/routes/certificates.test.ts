@@ -45,6 +45,7 @@ vi.mock('../services/certificateService', async (importOriginal) => {
 import router from './certificates';
 import {
     BusinessRuleError,
+    CertificateNotFoundError,
     createCertificate,
     deleteCertificate,
     getCertificateById,
@@ -272,5 +273,48 @@ describe('certificate role floor', () => {
         expect(res.statusCode).toBe(403);
         expect(res.body.error.code).toBe('INSUFFICIENT_ROLE');
         expect(next).not.toHaveBeenCalled();
+    });
+});
+
+describe('certificate refusal codes for the translated client message', () => {
+    it.each([
+        ['Certificate renewal lineage cannot be deleted', 'CERTIFICATE_RENEWAL_DELETE_FORBIDDEN'],
+        ['Renewed certificate history is immutable', 'CERTIFICATE_RENEWED_LOCKED'],
+        ['Expiry date must be after issued date', 'CERTIFICATE_EXPIRY_BEFORE_ISSUE'],
+        ['Facility not found or access denied', 'FACILITY_NOT_FOUND'],
+        ['Some other certificate rule', 'BUSINESS_RULE'],
+    ])('answers "%s" with 400 %s', async (message, code) => {
+        db.facilityAssignment.findFirst.mockResolvedValue({ id: 'assignment-1' });
+        vi.mocked(getCertificateById).mockResolvedValue({ id: 'cert-1', facilityId: 'facility-a' } as never);
+        vi.mocked(deleteCertificate).mockRejectedValue(new BusinessRuleError(message));
+        const req = createMockReq({ user: createMockUser({ role: UserRole.MANAGER }), params: { id: 'cert-1' } });
+        const res = createMockRes();
+
+        await handler('delete', '/:id')(req, res);
+
+        expect(res.statusCode).toBe(400);
+        expect(res.body.error).toEqual({ code, message });
+    });
+
+    it('answers a missing certificate with 404 CERTIFICATE_NOT_FOUND', async () => {
+        vi.mocked(getCertificateById).mockRejectedValue(new CertificateNotFoundError('cert-x'));
+        const req = createMockReq({ user: createMockUser({ role: UserRole.ADMIN }), params: { id: 'cert-x' } });
+        const res = createMockRes();
+
+        await handler('delete', '/:id')(req, res);
+
+        expect(res.statusCode).toBe(404);
+        expect(res.body.error.code).toBe('CERTIFICATE_NOT_FOUND');
+    });
+
+    it('answers a list for an unassigned facility with 403 FACILITY_ACCESS_DENIED', async () => {
+        db.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'facility-a' }]);
+        const req = createMockReq({ user: createMockUser({ role: UserRole.MANAGER }), query: { facilityId: 'facility-z' } });
+        const res = createMockRes();
+
+        await handler('get', '/')(req, res);
+
+        expect(res.statusCode).toBe(403);
+        expect(res.body.error.code).toBe('FACILITY_ACCESS_DENIED');
     });
 });

@@ -1426,11 +1426,11 @@
     "SYSTEM_NOT_FOUND": "系统未找到",
     "WORK_ORDER_NOT_FOUND": "工单未找到",
     "WORK_ORDER_FETCH_FAILED": "获取工单信息失败",
-    "WORK_ORDER_WAITING_FORBIDDEN": "只有被分配人员或工单管理员可以设置等待原因",
+    "WORK_ORDER_WAITING_FORBIDDEN": "只有被分配人员或拥有“管理工单”权限的人员可以设置等待原因。",
     "WORK_ORDER_PLANNED_EQUIPMENT_LOCKED": "已设置部件的计划维护工单必须保留部件并保持为计划维护。",
     "WORK_ORDER_MATERIALS_NOT_RETURNED": "此工单记录了已用物料，因此无法删除。请保留工单（如不再施工可取消），并在“已用物料”中退回未使用的物料。",
-    "WORK_ORDER_EXECUTION_FORBIDDEN": "只有被分配人员或工单管理员可以开始、暂停、完成此工单或更改其检查清单。",
-    "WORK_ORDER_CANCEL_FORBIDDEN": "只有工单管理员可以取消或重新打开工单。",
+    "WORK_ORDER_EXECUTION_FORBIDDEN": "只有被分配人员或拥有“管理工单”权限的人员可以开始、暂停、完成此工单或更改其检查清单。",
+    "WORK_ORDER_CANCEL_FORBIDDEN": "只有拥有“管理工单”权限的人员可以取消或重新打开工单。",
     "WORK_ORDER_ASSIGN_FORBIDDEN": "分配工单需要您的人员职责（职级）包含管理工单的权限。请联系管理员。",
     "WORK_ORDER_ALREADY_TAKEN": "此工单已被其他人承接。",
     "WORK_ORDER_NOT_CLAIMABLE": "只能承接未分配的待处理工单。",
@@ -1461,13 +1461,154 @@
     "SUBSCRIPTION_AI_LIMIT_REACHED": "最近 30 天的 AI 辅助次数已达上限。如需提高上限，请联系 Neryth 支持。",
     "AI_BURST_LIMIT": "短时间内提问过多，请等待一分钟后重试。",
     "AI_DAILY_LIMIT": "今日的 AI 提问次数已达上限，请明天再试。",
-    "FACILITY_LIMIT_REACHED": "已达到当前套餐的设施数量上限。如需增加，请联系 Neryth 支持。",
-    "USER_LIMIT_REACHED": "已达到当前套餐的用户数量上限。请停用一位用户，或联系 Neryth 支持。",
-    "SUBSCRIPTION_LIMIT_REACHED": "已达到当前套餐的上限。如需提高，请联系 Neryth 支持。",
-    "SUBSCRIPTION_STORAGE_LIMIT_REACHED": "已达到当前套餐的存储空间上限。请删除文件，或联系 Neryth 支持。",
+    "FACILITY_LIMIT_REACHED": "已达到当前套餐的设施数量上限。管理员可在“订阅”页面查看上限和当前用量；如需增加，请联系 Neryth 支持。",
+    "USER_LIMIT_REACHED": "已达到当前套餐的用户数量上限。请停用一位用户，或联系 Neryth 支持。管理员可在“订阅”页面查看各项上限。",
+    "SUBSCRIPTION_LIMIT_REACHED": "已达到当前套餐的上限。管理员可在“订阅”页面查看各项上限；如需提高，请联系 Neryth 支持。",
+    "SUBSCRIPTION_STORAGE_LIMIT_REACHED": "已达到当前套餐的存储空间上限。请删除不再需要的文件，或联系 Neryth 支持。管理员可在“订阅”页面查看存储用量。",
     "SUBSCRIPTION_INACTIVE": "您的订阅未处于有效状态，请联系 Neryth 支持。",
     "FEATURE_NOT_AVAILABLE": "您的套餐不包含此功能，请联系 Neryth 支持。",
-    "DEMO_CLEAR_NOT_ALLOWED": "只有在仅包含演示数据的试用账户中才能清除演示数据。请联系 Neryth 支持。"
+    "DEMO_CLEAR_NOT_ALLOWED": "只有在仅包含演示数据的试用账户中才能清除演示数据。请联系 Neryth 支持。",
+    "ALREADY_EXISTS": "该记录已存在。请检查名称或编号后重试。",
+    "CONFLICT": "该记录在此期间已被更改，或与另一条记录冲突。请刷新页面后重试。",
+    "BUSINESS_RULE": "该记录当前的状态不允许此操作。请刷新页面并检查该记录。",
+    "OPTIMISTIC_LOCK": "该记录在此期间已被他人修改。请刷新页面后重试。",
+    "INVALID_STATUS_TRANSITION": "无法从当前状态变更为此状态。请刷新页面查看当前状态。",
+    "PLAN_LIMIT_REACHED": "已达到套餐的某项上限。管理员可在“订阅”页面查看各项上限；如需提高，请联系 Neryth 支持。",
+    "SERVICE_UNAVAILABLE": "服务暂时不可用。请几分钟后重试。",
+    "FACILITY_REQUIRED": "请先选择一个设施。",
+    "WORK_ORDER_FORBIDDEN": "您无权访问此工单。",
+    "WORK_ORDER_CLOSED": "此工单已完成或已取消，无法更改。",
+    "WORK_ORDER_COMPLETED_LOCKED": "已完成的工单无法删除。",
+    "WORK_ORDER_EQUIPMENT_MISMATCH": "所选系统或部件不属于所选设施，或所选部件不属于所选系统。请检查您的选择。",
+    "WORK_ORDER_ASSIGNEE_INVALID": "所选人员未激活或未分配到此设施。请选择其他人员，或先将其分配到该设施。",
+    "WORK_ORDER_NOT_IN_PROGRESS": "请先开始工单，再将其完成。",
+    "RUNNING_HOURS_BELOW_CURRENT": "计数读数不能低于当前计数。请检查读数。",
+    "INVALID_CONTENT": "请先填写评论。",
+    "CONTENT_TOO_LONG": "评论过长。请控制在 5,000 个字符以内。",
+    "COMMENT_FORBIDDEN": "您只能编辑或删除自己的评论。",
+    "INVALID_ATTACHMENTS": "其中一个附件不属于此工单。请将其移除后重试。",
+    "INSUFFICIENT_STOCK": "库存不足。请检查现有数量。",
+    "MATERIAL_RETURN_EXCEEDS_ISSUED": "退回数量不能超过已发放且尚未退回的数量。",
+    "WORK_ORDER_NOT_MATERIAL_READY": "只能在仍处于开放状态的工单中使用物料。",
+    "BOM_NOT_DEFINED": "此部件尚未设置物料清单（BOM）。请逐个添加物料，或先在部件中设置清单。",
+    "BOM_ALREADY_APPLIED": "该部件的物料清单（BOM）已添加到此工单。",
+    "WORK_ORDER_PART_REQUIRED": "添加物料清单（BOM）前，请先在工单中选择部件。",
+    "MATERIAL_MUTATION_FORBIDDEN": "只有被分配的技术员、经理或管理员可以更改此工单的物料；工单完成后，只有经理或管理员可以更改。",
+    "MATERIAL_LINE_NOT_FOUND": "此物料尚未发放到此工单。",
+    "MAINTENANCE_NOT_FOUND": "未找到维护记录。",
+    "MAINTENANCE_NOT_OWN_RECORD": "您只能更改自己录入的维护记录。",
+    "MAINTENANCE_ALREADY_REVIEWED": "此维护记录已被批准或驳回，无法更改。",
+    "MAINTENANCE_EDIT_WINDOW_EXPIRED": "维护记录只能在 24 小时内编辑。请联系管理员进行更正。",
+    "MAINTENANCE_IMMUTABLE": "此维护记录已批准，无法更改或删除。",
+    "MAINTENANCE_PHOTO_WRITE_FORBIDDEN": "您无法更改此维护记录的照片。",
+    "PHOTO_TOO_LARGE": "照片过大。请使用不超过 10 MB 的照片。",
+    "UNSUPPORTED_PHOTO_TYPE": "不支持此文件类型。请上传 JPEG、PNG 或 WebP 格式的照片。",
+    "PHOTO_REQUIRED": "请选择要上传的照片。",
+    "BOM_ENTRY_EXISTS": "此库存物料已在该部件的物料清单（BOM）中。",
+    "INVALID_DECIMAL": "某个数量或金额无效。请检查数字：数量必须大于零，且不接受过大的数值。",
+    "INVENTORY_ITEM_NOT_FOUND": "未找到库存物料。",
+    "FACILITY_IDENTIFIER_EXISTS": "贵公司已有其他设施使用此标识符。请输入其他标识符。",
+    "INVALID_FACILITY_TYPE": "所选设施类型已不存在。请选择其他类型。",
+    "NAME_ALREADY_EXISTS": "此名称已被使用。请选择其他名称。",
+    "FACILITY_TYPE_IN_USE": "仍有设施设置了此设施类型，因此无法删除。已删除的设施也计算在内。请先更改活跃设施的类型；如果只有已删除的设施使用此类型，请保留该类型或将其重命名。",
+    "MAINTENANCE_TYPE_IN_USE": "此维护类型已被维护记录使用，因此无法删除。",
+    "RANK_IN_USE": "此人员职责（职级）仍分配给人员，因此无法删除。已停用和已删除的账户也计算在内。请先为活跃人员分配其他职级；如果只有已删除的账户使用此职级，请保留该职级或将其重命名。",
+    "RANK_LEVEL_FORBIDDEN": "您只能管理低于自己级别的职级。",
+    "RANK_PERMISSION_FORBIDDEN": "您只能为职级授予您自己职级拥有的权限。",
+    "RANK_APPROVAL_ADMIN_ONLY": "只有管理员可以为职级授予审批权限。",
+    "PART_NUMBER_CONFLICT": "此设施中已有另一个库存物料使用此零件编号。",
+    "INVENTORY_ITEM_IN_USE": "此库存物料在某个部件的物料清单（BOM）中，因此无法删除。请先将其从清单中移除。",
+    "INVALID_INVENTORY_COMMAND": "部分库存信息缺失或无效。请检查数量和原因后重试。",
+    "INVALID_PURCHASE_ORDER_STATUS": "采购订单当前的状态不允许此操作。请刷新页面。",
+    "PROCUREMENT_INVALID_INPUT": "部分字段缺失或无效。请检查表单后重试。",
+    "PROCUREMENT_SELF_APPROVAL": "您不能审批自己的申请。需要由其他审批人审批。",
+    "NO_ELIGIBLE_APPROVER": "没有其他人可以审批此项：此设施没有分配其他活跃经理，也没有其他活跃管理员。请为该设施分配一名经理。",
+    "NO_ELIGIBLE_COMMERCIAL_APPROVER": "没有其他人可以对此采购订单进行商务审批：此设施没有分配其他活跃经理，也没有其他活跃管理员。请为该设施分配一名经理。",
+    "PROCUREMENT_DRAFT_REQUIRED": "只能编辑草稿状态的采购订单。",
+    "PROCUREMENT_CANCEL_RECEIPT_EXISTS": "此采购订单已有物料收货，因此无法取消。",
+    "PROCUREMENT_OVER_RECEIPT": "收货数量超过了订单的未收数量。请检查数量。",
+    "MATERIAL_REQUEST_ALREADY_CONVERTED": "此申请已有对应的采购订单。",
+    "INVENTORY_MAPPING_REQUIRED": "收货前，请将每个库存行关联到一个库存物料。",
+    "PROCUREMENT_RECEIPT_STATE_CONFLICT": "此采购订单已无法收货。请刷新页面。",
+    "PROCUREMENT_DUPLICATE_ITEM": "每个项目在列表中只能出现一次。",
+    "CERTIFICATE_NOT_FOUND": "未找到证书。",
+    "CERTIFICATE_FORBIDDEN": "您无权访问此证书。",
+    "CERTIFICATE_EXPIRY_BEFORE_ISSUE": "到期日期必须晚于签发日期。",
+    "CERTIFICATE_RENEWED_LOCKED": "此证书已续期，因此其历史记录无法更改。请改为编辑新证书。",
+    "CERTIFICATE_ALREADY_RENEWED": "此证书已续期。请打开新证书。",
+    "CERTIFICATE_RENEWAL_DELETE_FORBIDDEN": "属于续期历史的证书无法删除。",
+    "CERTIFICATE_RENEWAL_CONFLICT": "此证书在此期间已被续期。请刷新页面。",
+    "SURVEY_NOT_FOUND": "未找到检验。",
+    "SURVEY_STATUS_FOLLOWS_DUE_DATE": "“已计划”“即将到期”和“已逾期”状态根据到期日确定，无法手动选择。",
+    "SURVEY_COMPLETED": "已完成的检验无法重新打开。",
+    "FILE_REQUIRED": "请选择要上传的文件。",
+    "DOCUMENT_NOT_FOUND": "未找到文档。",
+    "DOCUMENT_FILE_TOO_LARGE": "文件过大。文件最大为 10 MB。",
+    "DOCUMENT_UPLOAD_INVALID": "无法读取上传的文件。请重新选择文件。",
+    "DOCUMENT_WRITE_FORBIDDEN": "您无法向此记录添加文件。",
+    "DOCUMENT_DELETE_FORBIDDEN": "您无法删除此文档。只有上传者或管理员可以删除；手册和公司通用文档只有管理员可以删除。",
+    "DOCUMENT_MALWARE_SCAN_REQUIRED": "此文件仍在进行病毒扫描，或未通过扫描。请几分钟后重试。",
+    "MANUAL_NOT_FOUND": "未找到文档。",
+    "MANUAL_ACCESS_DENIED": "您无权访问此文档。",
+    "MANUAL_FILE_REQUIRED": "请选择要上传的文件。",
+    "MANUAL_FIELDS_REQUIRED": "请输入标题并选择类别。",
+    "MANUAL_FILE_INVALID": "无法上传此文件：文件类型不被允许，或内容与类型不符。请检查文件后重试。",
+    "MANUAL_MOVE_ADMIN_REQUIRED": "只有管理员可以将文档移至其他设施。",
+    "EMAIL_ALREADY_IN_USE": "此邮箱地址已被使用。请使用其他地址。",
+    "PERSONNEL_STATE_CHANGED": "此人员的账户在此期间已更改。请重新加载页面后重试。",
+    "STALE_VERSION": "此账户在此期间已更改。请重新加载页面后重试。",
+    "INVALID_RANK": "所选人员职责（职级）无效。请选择其他职责。",
+    "OPERATIONAL_RANK_REQUIRED": "经理和技术员需要设置人员职责（职级）。请选择一个。",
+    "LAST_ACTIVE_ADMIN_REQUIRED": "必须至少保留一名活跃管理员。请先将其他人设为管理员。",
+    "SELF_ACCOUNT_CHANGE_FORBIDDEN": "您不能更改自己的角色，也不能停用自己的账户。",
+    "PERSONNEL_INACTIVE": "此账户已停用。请先启用。",
+    "INVALID_PERSONNEL_STATUS": "此操作仅适用于尚未确认账户的人员。",
+    "PERSONNEL_NOT_FOUND_OR_NOT_PENDING": "部分所选人员已确认账户或已不存在。请刷新列表。",
+    "PERSONNEL_NOT_FOUND_OR_ACTIVE": "部分所选人员已处于活跃状态或已不存在。请刷新列表。",
+    "PERSONNEL_FACILITY_SCOPE_FORBIDDEN": "您只能管理分配给您的设施中的人员。",
+    "PERSONNEL_DELETED": "更改此账户的访问权限前，请先恢复该账户。",
+    "PART_FACILITY_MISMATCH": "分配的部件必须属于该人员的某个设施。",
+    "DEMO_ALREADY_SEEDED": "此工作区已有数据，因此无法加载演示数据。如果这些是演示数据，请先在“设置”中清除。",
+    "TRIAL_EXPIRED": "您的试用期已结束，因此无法执行此操作。如需继续使用，请联系 Neryth 支持（support.neryth@gmail.com）。",
+    "SUBSCRIPTION_EXPIRED": "您的订阅已结束，因此无法执行此操作。如需续订，请联系 Neryth 支持（support.neryth@gmail.com）。",
+    "TENANT_SUSPENDED": "此工作区已被暂停。请联系 Neryth 支持（support.neryth@gmail.com）。",
+    "FACILITY_INACTIVE": "此设施未启用，因此无法使用。请选择其他设施。哪些设施处于启用状态由公司管理员决定。",
+    "FEATURE_DISABLED": "此设施未开启此功能。这取决于设施的行业和设置，公司管理员可以更改这些设置。",
+    "AI_QUOTA_EXCEEDED": "您账户的 AI 使用量已达上限。请稍后重试，或联系 Neryth 支持。",
+    "API_ACCESS_UNAVAILABLE": "您的套餐不包含 API 访问。请联系 Neryth 支持。",
+    "WEBHOOK_ACCESS_UNAVAILABLE": "您的套餐不包含 webhook 功能。请联系 Neryth 支持。",
+    "CURRENT_PASSWORD_INVALID": "密码不正确。请输入您当前的密码。",
+    "REAUTHENTICATION_FAILED": "无法确认您的密码。请重试。",
+    "NO_FACILITY_ACCESS": "您无权访问此设施。",
+    "MATERIAL_ACTOR_ROLE_CHANGED": "您的角色或权限在此期间已更改。请重新加载页面后重试；如果问题持续，请重新登录。",
+    "FACILITY_ACTOR_STATE_CHANGED": "您的角色或权限在此期间已更改。请重新加载页面后重试；如果问题持续，请重新登录。",
+    "PERSONNEL_ACTOR_STATE_CHANGED": "您的角色或权限在此期间已更改。请重新加载页面后重试；如果问题持续，请重新登录。",
+    "NOTIFICATION_ACTION_FORBIDDEN": "您已无法访问此通知中的记录。",
+    "NOTIFICATION_ACTION_SCOPE_CHANGED": "您已无法访问此通知中的记录。",
+    "API_KEY_LIMIT_REACHED": "最多只能有 10 个有效的 API 密钥。请先撤销一个不再使用的密钥。",
+    "WEBHOOK_LIMIT_REACHED": "最多只能有 20 个 webhook 订阅。请先删除一个。",
+    "API_KEY_SCOPE_MIGRATION_REQUIRED": "重新生成此旧密钥前，请先为其分配权限和设施。",
+    "BOM_SCOPE_CONFLICT": "该部件物料清单（BOM）中的某个库存物料在此工单所属设施中未启用。请检查部件上的清单。",
+    "DOCUMENT_REVISION_IMMUTABLE": "此文档属于修订历史的一部分，因此无法删除。",
+    "EMAIL_UNCHANGED": "新电子邮件地址必须与当前地址不同。",
+    "PASSWORD_REUSE_NOT_ALLOWED": "新密码必须与当前密码不同。",
+    "FACILITY_REQUIRED_FOR_EMBEDDING": "请先将文档分配到一个设施，然后才能为搜索建立索引。",
+    "INVENTORY_FACILITY_IMMUTABLE": "库存物料的设施一经设定便无法更改。",
+    "INVENTORY_FACILITY_UNASSIGNED": "请先将库存物料分配到一个设施。",
+    "INVENTORY_MAPPING_NOT_FOUND": "关联的库存物料在此设施中不可用。请关联其他库存物料。",
+    "INVENTORY_STOCK_OVERFLOW": "调整后的库存将过大。请检查数量。",
+    "MALWARE_SCAN_ACTIVE": "此文件的病毒扫描已在进行中。请等待几分钟。",
+    "MALWARE_SCAN_TERMINAL": "此文件的病毒扫描已完成，无法再次运行。",
+    "MANUAL_MALWARE_SCAN_REQUIRED": "文档必须先通过病毒扫描，才能为搜索建立索引。请稍后重试。",
+    "MATERIAL_COMMAND_IN_PROGRESS": "相同的物料记录仍在处理中。请稍候，然后刷新页面。",
+    "MATERIAL_REQUEST_INVENTORY_SCOPE": "此申请中的某个库存物料在此设施中已不再启用。请将其移除或选择其他物料。",
+    "RAG_INDEX_ALREADY_ACTIVE": "此文档已在为搜索建立索引。请等待完成。",
+    "UNSUPPORTED_DOCUMENT_FORMAT": "无法为此文件格式建立搜索索引。",
+    "WORK_ORDER_FACILITY_REQUIRED": "工单必须先归属于一个设施。",
+    "WORK_ORDER_NOT_EXECUTABLE": "工作完成后无法再提交检查清单答案。",
+    "WORK_ORDER_EDIT_FORBIDDEN": "只有工单的创建人、被分配人员或拥有“管理工单”权限的人员可以编辑此工单。",
+    "COMPANY_INACTIVE": "该公司的 Neryth 账户未激活：试用期或订阅已结束，或账户已被暂停。请联系 Neryth 支持：support.neryth@gmail.com。",
+    "CUTOVER_WRITES_BLOCKED": "Neryth 正在更新，保存功能暂时停用。请几分钟后重试。"
   },
   "chat": {
     "helpAssistant": "帮助助手",
@@ -2455,6 +2596,115 @@
       "surveyOverdue": {
         "title": "检验已逾期：{{name}}",
         "message": "{{name}}（{{facility}}）应于 {{date}} 完成。"
+      }
+    },
+    "events": {
+      "maintenanceDue": {
+        "title": "维护即将到期：{{part}}",
+        "message": "{{part}} 的维护将在 {{days}} 天后到期（{{facility}} → {{system}}）。"
+      },
+      "maintenanceOverdue": {
+        "title": "维护已逾期：{{part}}",
+        "message": "{{part}} 的维护已逾期 {{days}} 天（{{facility}} → {{system}}）。"
+      },
+      "runningHoursDue": {
+        "title": "按运行小时维护即将到期：{{part}}",
+        "message": "距 {{part}} 的维护还剩 {{hours}} 运行小时（{{facility}} → {{system}}）。"
+      },
+      "runningHoursOverdue": {
+        "title": "运行小时已超限：{{part}}",
+        "message": "{{part}} 的维护已超出 {{hours}} 运行小时（{{facility}} → {{system}}）。"
+      },
+      "workOrderAssigned": {
+        "title": "有工单分配给您"
+      },
+      "workOrderCompleted": {
+        "title": "工单已完成"
+      },
+      "workOrderOverdue": {
+        "title": "工单已逾期"
+      },
+      "plannedWorkOrder": {
+        "title": "已创建计划工单",
+        "message": "{{number}} – {{part}} 的计划维护"
+      },
+      "plannedWorkOrderDays": {
+        "title": "已创建计划工单",
+        "message": "{{number}} – {{part}} 的计划维护（剩余 {{days}} 天）"
+      },
+      "plannedWorkOrderHours": {
+        "title": "已创建计划工单",
+        "message": "{{number}} – {{part}} 的计划维护（剩余 {{hours}} 运行小时）"
+      },
+      "plannedWorkOrderOverdue": {
+        "title": "已创建计划工单",
+        "message": "{{number}} – {{part}} 的计划维护（已逾期）"
+      },
+      "maintenanceApproved": {
+        "title": "维护已批准：{{part}}",
+        "message": "{{reviewer}} 已批准 {{part}} 的维护记录。"
+      },
+      "maintenanceRejected": {
+        "title": "维护已驳回：{{part}}",
+        "message": "{{reviewer}} 已驳回 {{part}} 的维护记录。"
+      },
+      "lowStock": {
+        "title": "库存不足：{{item}}",
+        "message": "{{item}} 的库存为 {{stock}}（最低 {{minimum}}）。"
+      },
+      "materialRequestSubmitted": {
+        "title": "物料申请待审批",
+        "message": "{{requester}} 提交了物料申请。"
+      },
+      "materialRequestApproved": {
+        "title": "物料申请已批准",
+        "message": "您的物料申请已获批准。"
+      },
+      "materialRequestRejected": {
+        "title": "物料申请已驳回"
+      },
+      "purchaseOrderApprovalRequired": {
+        "title": "采购订单待审批",
+        "message": "采购订单 {{number}} 已可以审批。"
+      },
+      "purchaseOrderApproved": {
+        "title": "采购订单已批准",
+        "message": "采购订单 {{number}} 已获批准。"
+      },
+      "purchaseOrderRejected": {
+        "title": "采购订单已驳回"
+      },
+      "purchaseOrderReceived": {
+        "title": "采购订单已收货",
+        "message": "订购的物料已全部收货。"
+      },
+      "purchaseOrderPartiallyReceived": {
+        "title": "采购订单部分收货",
+        "message": "已记录一次部分收货。"
+      },
+      "materialRequestReopened": {
+        "title": "物料申请已重新打开",
+        "message": "您被驳回的物料申请已作为草稿重新打开。"
+      },
+      "materialRequestCancelled": {
+        "title": "物料申请已取消",
+        "message": "您的物料申请已取消。"
+      },
+      "materialRequestConverted": {
+        "title": "物料申请已转为采购订单",
+        "message": "您的物料申请已转为采购订单 {{number}}。"
+      },
+      "purchaseOrderReopened": {
+        "title": "采购订单已重新打开",
+        "message": "采购订单 {{number}} 已作为草稿重新打开。"
+      },
+      "purchaseOrderCancelled": {
+        "title": "采购订单已取消",
+        "message": "采购订单 {{number}} 已取消。"
+      },
+      "supportReply": {
+        "title": "Neryth 支持已回复",
+        "message": "Neryth 支持已回复您的支持消息。请打开您的支持请求查看回复。"
       }
     }
   },

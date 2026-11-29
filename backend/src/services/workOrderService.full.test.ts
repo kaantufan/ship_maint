@@ -460,7 +460,7 @@ describe('updateWorkOrder', () => {
         it('lets a create-only editor change an order they created or are assigned, nothing else', async () => {
             db.workOrder.findFirst.mockResolvedValueOnce(buildWorkOrder({ type: 'CORRECTIVE', version: 1, createdById: 'someone', assignedToId: 'other' }));
             await expect(updateWorkOrder(db, 'wo-1', { version: 1, title: 'X' }, technician, { ownOnly: true }))
-                .rejects.toBeInstanceOf(WorkOrderAuthorizationError);
+                .rejects.toMatchObject({ name: 'WorkOrderAuthorizationError', code: 'WORK_ORDER_EDIT_FORBIDDEN' });
             expect(db.workOrder.updateMany).not.toHaveBeenCalled();
 
             stubUpdated(buildWorkOrder({ type: 'CORRECTIVE', version: 1, createdById: 'tech-1' }));
@@ -653,6 +653,8 @@ describe('updateWorkOrder', () => {
                 actionUrl: `/work-orders/${existing.id}`,
                 ...(existing.facilityId ? { facilityId: existing.facilityId } : {}),
                 workOrderNumber: existing.workOrderNumber,
+                // The web bell translates the title from this key.
+                i18nKey: 'notifications.events.workOrderAssigned',
             },
             testUser.companyId
         );

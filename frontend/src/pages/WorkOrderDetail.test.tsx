@@ -655,6 +655,20 @@ describe('WorkOrderDetail', () => {
             expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.workOrders.all() });
         });
 
+        it('shows the API client translated refusal when a comment is rejected', async () => {
+            mockAuthState.user = { id: 'technician-1', role: 'TECHNICIAN' };
+            mockWorkOrdersAPI.getById.mockResolvedValue({ data: buildWorkOrder({ status: 'IN_PROGRESS', assignedToId: 'technician-1' }) });
+            // The interceptor has already replaced the coded body with the reader-language text.
+            mockWorkOrdersAPI.addComment.mockRejectedValue({ response: { status: 400, data: { error: 'Yorum çok uzun.', errorCode: 'CONTENT_TOO_LONG' } } });
+            renderWorkOrder();
+            await screen.findByRole('button', { name: 'workOrders.complete' });
+
+            await act(async () => {
+                await commentInputProps.current!.onSubmit('x'.repeat(5001), []).catch(() => undefined);
+            });
+            expect(mockToast.error).toHaveBeenCalledWith('Yorum çok uzun.');
+        });
+
         it('does not offer photos to a technician who may comment but not upload', async () => {
             mockAuthState.user = { id: 'technician-2', role: 'TECHNICIAN' };
             mockWorkOrdersAPI.getById.mockResolvedValue({ data: buildWorkOrder({ status: 'OPEN', assignedToId: 'technician-1' }) });

@@ -791,7 +791,7 @@ router.delete('/:id',
                 }
             });
             if (!existingDel) {
-                res.status(404).json({ success: false, error: 'Part not found' });
+                res.status(404).json({ success: false, error: { code: 'PART_NOT_FOUND', message: 'Part not found' } });
                 return;
             }
 

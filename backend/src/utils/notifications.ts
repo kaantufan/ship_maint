@@ -241,7 +241,11 @@ export async function checkMaintenanceNotifications() {
                         type: NotificationType.MAINTENANCE_OVERDUE,
                         title: `Overdue: ${part.name}`,
                         message: `${part.name} maintenance is ${Math.abs(daysUntilDue)} days overdue (${facilityName} -> ${systemName})`,
-                        metadata,
+                        metadata: {
+                            ...metadata,
+                            i18nKey: 'notifications.events.maintenanceOverdue',
+                            i18nParams: { part: part.name, facility: facilityName, system: systemName, days: Math.abs(daysUntilDue) },
+                        },
                         companyId
                     });
                 }
@@ -254,7 +258,11 @@ export async function checkMaintenanceNotifications() {
                         type: NotificationType.MAINTENANCE_DUE,
                         title: `Upcoming: ${part.name}`,
                         message: `${part.name} maintenance due in ${daysUntilDue} days (${facilityName} -> ${systemName})`,
-                        metadata,
+                        metadata: {
+                            ...metadata,
+                            i18nKey: 'notifications.events.maintenanceDue',
+                            i18nParams: { part: part.name, facility: facilityName, system: systemName, days: daysUntilDue },
+                        },
                         companyId
                     });
                 }
@@ -347,7 +355,11 @@ export async function checkMaintenanceNotifications() {
                         type: NotificationType.RUNNING_HOURS_OVERDUE,
                         title: `Hours Overdue: ${part.name}`,
                         message: `${part.name} running hours maintenance is ${Math.abs(Math.round(hoursRemaining))} hours overdue (${facilityName} -> ${systemName})`,
-                        metadata,
+                        metadata: {
+                            ...metadata,
+                            i18nKey: 'notifications.events.runningHoursOverdue',
+                            i18nParams: { part: part.name, facility: facilityName, system: systemName, hours: Math.abs(Math.round(hoursRemaining)) },
+                        },
                         companyId
                     });
                 }
@@ -360,7 +372,11 @@ export async function checkMaintenanceNotifications() {
                         type: NotificationType.RUNNING_HOURS_DUE,
                         title: `Upcoming (Hours): ${part.name}`,
                         message: `${part.name} running hours maintenance due in ${Math.round(hoursRemaining)} hours (${facilityName} -> ${systemName})`,
-                        metadata,
+                        metadata: {
+                            ...metadata,
+                            i18nKey: 'notifications.events.runningHoursDue',
+                            i18nParams: { part: part.name, facility: facilityName, system: systemName, hours: Math.round(hoursRemaining) },
+                        },
                         companyId
                     });
                 }

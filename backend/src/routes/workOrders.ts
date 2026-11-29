@@ -83,6 +83,33 @@ function serializeWorkOrderForRole<T extends Record<string, unknown>>(workOrder:
 
 // ─── Error helper ──────────────────────────────────────────────────────
 
+// shortcut: keyed by the service's English BusinessRuleError text, so a reworded message falls back
+// to the generic code; move the codes onto the service errors when that service is next changed.
+const WORK_ORDER_RULE_CODES: Record<string, string> = {
+    'Work order not found': 'WORK_ORDER_NOT_FOUND',
+    'Facility not found': 'FACILITY_NOT_FOUND',
+    'System not found': 'SYSTEM_NOT_FOUND',
+    'Part not found': 'PART_NOT_FOUND',
+    'Facility access denied': 'FACILITY_ACCESS_DENIED',
+    'Select a facility before assigning a technician': 'FACILITY_REQUIRED',
+    'System must belong to the selected facility': 'WORK_ORDER_EQUIPMENT_MISMATCH',
+    'Part must belong to the selected facility': 'WORK_ORDER_EQUIPMENT_MISMATCH',
+    'Part must belong to the selected system': 'WORK_ORDER_EQUIPMENT_MISMATCH',
+    'Assignee must be active and assigned to the selected facility': 'WORK_ORDER_ASSIGNEE_INVALID',
+    'Assignee must be active and assigned to the work order facility': 'WORK_ORDER_ASSIGNEE_INVALID',
+    'Cannot modify checklist on completed or cancelled work order': 'WORK_ORDER_CLOSED',
+    'Cannot edit completed or cancelled work order': 'WORK_ORDER_CLOSED',
+    'Cannot assign completed or cancelled work order': 'WORK_ORDER_CLOSED',
+    'Cannot set waiting reason on completed or cancelled work order': 'WORK_ORDER_CLOSED',
+    'Work order must be IN_PROGRESS to complete': 'WORK_ORDER_NOT_IN_PROGRESS',
+    'status must be DRAFT or OPEN': 'VALIDATION_ERROR',
+};
+
+function workOrderRuleCode(message: string, fallback: string): string {
+    if (message.startsWith('Cannot record a running-hours reading')) return 'RUNNING_HOURS_BELOW_CURRENT';
+    return WORK_ORDER_RULE_CODES[message] ?? fallback;
+}
+
 function handleServiceError(res: Response, error: unknown, fallbackMessage: string) {
     if (error instanceof WorkOrderAuthorizationError) {
         res.status(403).json({ error: { code: error.code, message: error.message } });
@@ -93,18 +120,18 @@ function handleServiceError(res: Response, error: unknown, fallbackMessage: stri
     } else if (error instanceof WorkOrderPlannedEquipmentLockedError) {
         res.status(400).json({ success: false, error: { code: error.code, message: error.message } });
     } else if (error instanceof OptimisticLockError) {
-        res.status(409).json({ success: false, error: error.message });
+        res.status(409).json({ success: false, error: { code: 'OPTIMISTIC_LOCK', message: error.message } });
     } else if (error instanceof InvalidStatusTransitionError) {
-        res.status(400).json({ success: false, error: error.message });
+        res.status(400).json({ success: false, error: { code: 'INVALID_STATUS_TRANSITION', message: error.message } });
     } else if (error instanceof BusinessRuleError) {
         // Map business errors to appropriate HTTP status
         const msg = error.message;
         if (msg.includes('not found')) {
-            res.status(404).json({ success: false, error: msg });
+            res.status(404).json({ success: false, error: { code: workOrderRuleCode(msg, 'NOT_FOUND'), message: msg } });
         } else if (msg.includes('Cannot') || msg.includes('must be')) {
-            res.status(400).json({ success: false, error: msg });
+            res.status(400).json({ success: false, error: { code: workOrderRuleCode(msg, 'BUSINESS_RULE'), message: msg } });
         } else {
-            res.status(422).json({ success: false, error: msg });
+            res.status(422).json({ success: false, error: { code: workOrderRuleCode(msg, 'BUSINESS_RULE'), message: msg } });
         }
     } else {
         logger.error(fallbackMessage, { error });
@@ -864,12 +891,12 @@ router.delete('/:id',
             });
 
             if (!workOrder) {
-                res.status(404).json({ success: false, error: 'Work order not found' });
+                res.status(404).json({ success: false, error: { code: 'WORK_ORDER_NOT_FOUND', message: 'Work order not found' } });
                 return;
             }
 
             if (workOrder.status === 'COMPLETED') {
-                res.status(400).json({ success: false, error: 'Cannot delete completed work order' });
+                res.status(400).json({ success: false, error: { code: 'WORK_ORDER_COMPLETED_LOCKED', message: 'Cannot delete completed work order' } });
                 return;
             }
 

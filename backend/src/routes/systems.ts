@@ -228,7 +228,7 @@ router.put('/:id',
                 where: { id: req.params.id, deletedAt: null }
             });
             if (!existing) {
-                res.status(404).json({ success: false, error: 'System not found' });
+                res.status(404).json({ success: false, error: { code: 'SYSTEM_NOT_FOUND', message: 'System not found' } });
                 return;
             }
 
@@ -259,7 +259,7 @@ router.delete('/:id',
                 where: { id: req.params.id, deletedAt: null }
             });
             if (!existing) {
-                res.status(404).json({ success: false, error: 'System not found' });
+                res.status(404).json({ success: false, error: { code: 'SYSTEM_NOT_FOUND', message: 'System not found' } });
                 return;
             }
 

@@ -488,7 +488,7 @@ router.post('/',
                 return;
             }
             if (error.code === 'P2002') {
-                res.status(400).json({ success: false, error: 'Identifier already exists' });
+                res.status(400).json({ success: false, error: { code: 'FACILITY_IDENTIFIER_EXISTS', message: 'Identifier already exists' } });
                 return;
             }
             logger.error('Error creating facility', { error });
@@ -554,7 +554,7 @@ router.put('/:id',
             });
 
             if (!facility) {
-                res.status(404).json({ success: false, error: 'Facility not found' });
+                res.status(404).json({ success: false, error: { code: 'FACILITY_NOT_FOUND', message: 'Facility not found' } });
                 return;
             }
 
@@ -585,7 +585,7 @@ router.put('/:id',
                 return;
             }
             if (error.code === 'P2002') {
-                res.status(400).json({ success: false, error: 'Identifier already exists' });
+                res.status(400).json({ success: false, error: { code: 'FACILITY_IDENTIFIER_EXISTS', message: 'Identifier already exists' } });
                 return;
             }
             res.status(500).json({ success: false, error: 'Failed to update facility' });
@@ -608,7 +608,7 @@ router.delete('/:id',
                 }
             });
             if (!existing) {
-                res.status(404).json({ success: false, error: 'Facility not found' });
+                res.status(404).json({ success: false, error: { code: 'FACILITY_NOT_FOUND', message: 'Facility not found' } });
                 return;
             }
 
