@@ -1,10 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
 import { SurveyStatus } from '@prisma/client';
 
-vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma: vi.fn() }));
+const tenantDb = vi.hoisted(() => ({
+    survey: { count: vi.fn(), groupBy: vi.fn() },
+}));
+
+vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma: vi.fn(() => tenantDb) }));
 vi.mock('../config/logger', () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 
-import { checkSurveyDueStatus, surveyStatusWhere } from './surveyService';
+import { checkSurveyDueStatus, getSurveyStats, surveyStatusWhere } from './surveyService';
 
 const DAY = 24 * 60 * 60 * 1000;
 const now = new Date('2026-11-29T10:00:00.000Z');
@@ -54,5 +58,25 @@ describe('checkSurveyDueStatus', () => {
             expect(args.where.status.in).not.toContain(SurveyStatus.IN_PROGRESS);
             expect(args.where.status.in).not.toContain(SurveyStatus.POSTPONED);
         }
+    });
+});
+
+describe('getSurveyStats', () => {
+    it('counts overdue and due-soon surveys from the due date, whatever status the job last stored', async () => {
+        tenantDb.survey.count.mockResolvedValueOnce(7).mockResolvedValueOnce(2).mockResolvedValueOnce(3);
+        tenantDb.survey.groupBy
+            .mockResolvedValueOnce([{ status: SurveyStatus.OVERDUE, _count: { status: 2 } }])
+            .mockResolvedValueOnce([{ surveyType: 'ANNUAL', _count: { surveyType: 7 } }]);
+
+        const stats = await getSurveyStats('company-1', 'facility-1');
+
+        expect(stats).toEqual({ total: 7, byStatus: { OVERDUE: 2 }, byType: { ANNUAL: 7 }, overdue: 2, dueSoon: 3 });
+        const [, overdue, dueSoon] = tenantDb.survey.count.mock.calls.map(([args]) => args.where);
+        for (const where of [overdue, dueSoon]) {
+            expect(where).toMatchObject({ companyId: 'company-1', facilityId: 'facility-1' });
+            expect(where.status).toEqual({ in: [SurveyStatus.SCHEDULED, SurveyStatus.DUE_SOON, SurveyStatus.OVERDUE] });
+        }
+        expect(Object.keys(overdue.dueDate)).toEqual(['lte']);
+        expect(Object.keys(dueSoon.dueDate)).toEqual(['gt', 'lte']);
     });
 });

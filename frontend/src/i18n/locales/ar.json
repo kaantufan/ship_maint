@@ -398,6 +398,7 @@
     "projectMilestones": "معالم المشروع",
     "complianceRatio": "{{compliant}} من {{total}} متوافق",
     "noUpcomingExpirations": "لا توجد تواريخ انتهاء صلاحية قادمة",
+    "expiredCerts": "منتهية الصلاحية بالفعل: {{count}}",
     "slaMet": "SLA محقق",
     "atRisk": "في خطر",
     "breach": "خرق",

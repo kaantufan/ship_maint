@@ -398,6 +398,7 @@
     "projectMilestones": "Marcos do Projeto",
     "complianceRatio": "{{compliant}} de {{total}} em conformidade",
     "noUpcomingExpirations": "Nenhum vencimento próximo",
+    "expiredCerts": "Já expirados: {{count}}",
     "slaMet": "SLA Cumprido",
     "atRisk": "Em Risco",
     "breach": "Violação",

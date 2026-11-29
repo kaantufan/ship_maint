@@ -667,6 +667,7 @@ export async function getSurveyStats(
     if (facilityId) {
         where.facilityId = Array.isArray(facilityId) ? { in: facilityId } : facilityId;
     }
+    const now = new Date();
 
     const [
         total,
@@ -686,23 +687,9 @@ export async function getSurveyStats(
             where,
             _count: { surveyType: true },
         }),
-        db.survey.count({
-            where: {
-                ...where,
-                status: { in: [SurveyStatus.SCHEDULED, SurveyStatus.DUE_SOON] },
-                dueDate: { lt: new Date() },
-            },
-        }),
-        db.survey.count({
-            where: {
-                ...where,
-                status: SurveyStatus.SCHEDULED,
-                dueDate: {
-                    gte: new Date(),
-                    lte: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000), // 30 days
-                },
-            },
-        }),
+        // From the due date, so the counts hold before (and after) the daily job moves statuses.
+        db.survey.count({ where: { ...where, ...surveyStatusWhere(SurveyStatus.OVERDUE, now) } }),
+        db.survey.count({ where: { ...where, ...surveyStatusWhere(SurveyStatus.DUE_SOON, now) } }),
     ]);
 
     return {

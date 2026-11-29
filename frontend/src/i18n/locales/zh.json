@@ -398,6 +398,7 @@
     "projectMilestones": "项目里程碑",
     "complianceRatio": "{{total}} 项中 {{compliant}} 项合规",
     "noUpcomingExpirations": "暂无即将到期项",
+    "expiredCerts": "已过期：{{count}} 项",
     "slaMet": "SLA 已达标",
     "atRisk": "有风险",
     "breach": "违约",

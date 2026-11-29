@@ -442,6 +442,7 @@
     "projectMilestones": "Project Milestones",
     "complianceRatio": "{{compliant}} of {{total}} compliant",
     "noUpcomingExpirations": "No upcoming expirations",
+    "expiredCerts": "{{count}} already expired",
     "slaMet": "SLA Met",
     "atRisk": "At Risk",
     "breach": "Breach",

@@ -398,6 +398,7 @@
     "projectMilestones": "Projektmeilensteine",
     "complianceRatio": "{{compliant}} von {{total}} konform",
     "noUpcomingExpirations": "Keine bevorstehenden Ablauftermine",
+    "expiredCerts": "Bereits abgelaufen: {{count}}",
     "slaMet": "SLA Erfüllt",
     "atRisk": "Gefährdet",
     "breach": "Verletzung",

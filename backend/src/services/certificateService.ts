@@ -143,7 +143,8 @@ export async function listCertificates(
     }
 
     if (status) {
-        whereClause.status = status as CertificateStatus;
+        // Same date rule as the statistic cards, so a filter shows what its card counts.
+        Object.assign(whereClause, certificateStatusWhere(status as CertificateStatus));
     }
 
     if (facilityId) {
@@ -549,6 +550,8 @@ export async function getCertificateStats(
         companyId,
         ...(facilityId && { facilityId: Array.isArray(facilityId) ? { in: facilityId } : facilityId }),
     };
+    // Counted from the expiry date, so the cards are right before the daily job has run.
+    const now = new Date();
 
     const [
         total,
@@ -559,13 +562,13 @@ export async function getCertificateStats(
     ] = await Promise.all([
         prisma.certificate.count({ where: whereClause }),
         prisma.certificate.count({
-            where: { ...whereClause, status: CertificateStatus.ACTIVE },
+            where: { ...whereClause, ...certificateStatusWhere(CertificateStatus.ACTIVE, now) },
         }),
         prisma.certificate.count({
-            where: { ...whereClause, status: CertificateStatus.EXPIRING_SOON },
+            where: { ...whereClause, ...certificateStatusWhere(CertificateStatus.EXPIRING_SOON, now) },
         }),
         prisma.certificate.count({
-            where: { ...whereClause, status: CertificateStatus.EXPIRED },
+            where: { ...whereClause, ...certificateStatusWhere(CertificateStatus.EXPIRED, now) },
         }),
         prisma.certificate.groupBy({
             by: ['classSociety'],

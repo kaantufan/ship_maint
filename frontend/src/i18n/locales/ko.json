@@ -398,6 +398,7 @@
     "projectMilestones": "프로젝트 마일스톤",
     "complianceRatio": "{{total}}개 중 {{compliant}}개 준수",
     "noUpcomingExpirations": "예정된 만료 없음",
+    "expiredCerts": "이미 만료됨: {{count}}건",
     "slaMet": "SLA 충족",
     "atRisk": "위험 상태",
     "breach": "위반",

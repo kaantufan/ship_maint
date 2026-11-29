@@ -398,6 +398,7 @@
     "projectMilestones": "Вехи проекта",
     "complianceRatio": "{{compliant}} из {{total}} соответствуют",
     "noUpcomingExpirations": "Нет предстоящих истечений срока",
+    "expiredCerts": "Уже истекли: {{count}}",
     "slaMet": "SLA соблюдён",
     "atRisk": "Под угрозой",
     "breach": "Нарушение",

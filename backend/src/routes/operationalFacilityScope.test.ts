@@ -688,7 +688,14 @@ describe('operational facility scope', () => {
         expect(db.certificate.count).toHaveBeenCalledWith({
             where: expect.objectContaining({
                 facilityId: { in: ['facility-1'] },
-                status: { in: ['ACTIVE', 'EXPIRING_SOON'] },
+                status: { in: ['ACTIVE', 'EXPIRING_SOON', 'EXPIRED'] },
+                expiryDate: { lte: expect.any(Date) },
+            }),
+        });
+        expect(db.certificate.count).toHaveBeenCalledWith({
+            where: expect.objectContaining({
+                facilityId: { in: ['facility-1'] },
+                expiryDate: { gt: expect.any(Date), lte: expect.any(Date) },
             }),
         });
         expect(db.$queryRaw).toHaveBeenCalledTimes(1);

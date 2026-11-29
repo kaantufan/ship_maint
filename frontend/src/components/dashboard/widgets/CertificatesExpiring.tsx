@@ -10,9 +10,11 @@ interface CertItem { id: string; name: string; expiresIn: number; facility: stri
 interface Props {
     items?: CertItem[];
     count?: number;
+    /** Already expired and not renewed; shown so an expired certificate never reads as "nothing due". */
+    expiredCount?: number;
 }
 
-export default function CertificatesExpiring({ items, count }: Props) {
+export default function CertificatesExpiring({ items, count, expiredCount = 0 }: Props) {
     const { t } = useTranslation();
     const list = items ?? [];
     const totalCount = count ?? list.length;
@@ -26,7 +28,12 @@ export default function CertificatesExpiring({ items, count }: Props) {
             <CardContent className="flex-1">
                 <div className="space-y-2">
                     <div className="text-3xl font-bold tabular-nums">{totalCount}</div>
-                    {list.length === 0 && totalCount === 0 ? (
+                    {expiredCount > 0 && (
+                        <p className="text-xs font-medium text-[rgb(var(--n-crit))]">
+                            {t('dashboard.expiredCerts', { count: expiredCount })}
+                        </p>
+                    )}
+                    {list.length === 0 && totalCount === 0 && expiredCount === 0 ? (
                         <p className="text-xs text-[rgb(var(--n-muted))]">{t('dashboard.noUpcomingExpirations')}</p>
                     ) : list.length > 0 && (
                         <ul className="space-y-1.5">

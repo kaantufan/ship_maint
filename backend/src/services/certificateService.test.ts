@@ -3,7 +3,13 @@ import { CertificateStatus } from '@prisma/client';
 
 vi.mock('../config/logger', () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 
-import { calculateCertificateStatus, certificateStatusWhere, checkExpiryStatus } from './certificateService';
+import {
+    calculateCertificateStatus,
+    certificateStatusWhere,
+    checkExpiryStatus,
+    getCertificateStats,
+    listCertificates,
+} from './certificateService';
 
 const DAY = 24 * 60 * 60 * 1000;
 const now = new Date('2026-11-29T10:00:00.000Z');
@@ -71,5 +77,42 @@ describe('checkExpiryStatus', () => {
             expect(args.where.status.in).not.toContain(CertificateStatus.SUSPENDED);
             expect(args.where.status.in).not.toContain(args.data.status);
         }
+    });
+});
+
+describe('certificate counts and filters follow the expiry date', () => {
+    it('counts the statistic cards from dates within the tenant and facility scope', async () => {
+        const prisma = {
+            certificate: {
+                count: vi.fn().mockResolvedValueOnce(9).mockResolvedValueOnce(5).mockResolvedValueOnce(3).mockResolvedValueOnce(1),
+                groupBy: vi.fn().mockResolvedValue([{ classSociety: null, _count: { id: 9 } }]),
+            },
+        };
+
+        const stats = await getCertificateStats(prisma as never, 'company-1', ['facility-1']);
+
+        expect(stats).toMatchObject({ total: 9, active: 5, expiringSoon: 3, expired: 1, byClassSociety: [{ classSociety: 'OTHER', count: 9 }] });
+        const [, active, soon, expired] = prisma.certificate.count.mock.calls.map(([args]) => args.where);
+        for (const where of [active, soon, expired]) {
+            expect(where).toMatchObject({ companyId: 'company-1', facilityId: { in: ['facility-1'] } });
+            expect(where.status).toEqual({ in: [CertificateStatus.ACTIVE, CertificateStatus.EXPIRING_SOON, CertificateStatus.EXPIRED] });
+        }
+        expect(Object.keys(active.expiryDate)).toEqual(['gt']);
+        expect(Object.keys(soon.expiryDate)).toEqual(['gt', 'lte']);
+        expect(Object.keys(expired.expiryDate)).toEqual(['lte']);
+    });
+
+    it('filters the list by the same date rule, and by stored status for RENEWED', async () => {
+        const prisma = { certificate: { findMany: vi.fn().mockResolvedValue([]), count: vi.fn().mockResolvedValue(0) } };
+
+        await listCertificates(prisma as never, 'company-1', { status: CertificateStatus.EXPIRED });
+        expect(prisma.certificate.findMany.mock.calls[0][0].where).toMatchObject({
+            companyId: 'company-1',
+            status: { in: [CertificateStatus.ACTIVE, CertificateStatus.EXPIRING_SOON, CertificateStatus.EXPIRED] },
+            expiryDate: { lte: expect.any(Date) },
+        });
+
+        await listCertificates(prisma as never, 'company-1', { status: CertificateStatus.RENEWED });
+        expect(prisma.certificate.findMany.mock.calls[1][0].where).toEqual({ companyId: 'company-1', status: CertificateStatus.RENEWED });
     });
 });

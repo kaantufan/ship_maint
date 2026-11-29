@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { authenticate } from '../middleware';
 import { UserRole, Sector, CertificateStatus } from '@prisma/client';
+import { certificateStatusWhere } from '../services/certificateService';
 import logger from '../config/logger';
 import { parsePositiveInteger } from '../utils/queryParams';
 import cache, { cacheKey } from '../config/cache';
@@ -112,10 +113,6 @@ router.get('/stats', authenticate, async (req: Request, res: Response) => {
             if (f?.sector) sector = f.sector;
         }
 
-        // 30 gün içinde dolan sertifika penceresi
-        const certExpiryWindow = new Date();
-        certExpiryWindow.setDate(certExpiryWindow.getDate() + 30);
-
         const hasOperationalInventoryScope = accessibleFacilityIds === null
             || accessibleFacilityIds.length > 0;
         const lowStockPromise = hasOperationalInventoryScope
@@ -179,7 +176,17 @@ router.get('/stats', authenticate, async (req: Request, res: Response) => {
                 })
             : Promise.resolve(0);
 
-        const [facilityCount, partCount, pendingCount, overdueCount, upcomingCount, lowStockCount, quarantinedInventoryCount, openWorkOrderCount, overdueWorkOrderCount, expiringCertsCount, personnelCount, slaCount] = await Promise.all([
+        const certificateFacilityWhere = facilityId
+            ? { facilityId }
+            : (accessibleFacilityIds !== null
+                ? { facilityId: { in: accessibleFacilityIds } }
+                : {});
+        // Counted from the expiry date, so the numbers are right before the daily job has run.
+        const certificateCount = (status: CertificateStatus) => db.certificate.count({
+            where: { ...certificateStatusWhere(status, now), ...certificateFacilityWhere },
+        }).catch((err: unknown) => { logger.warn('certificate count failed', { err: String(err) }); return 0; });
+
+        const [facilityCount, partCount, pendingCount, overdueCount, upcomingCount, lowStockCount, quarantinedInventoryCount, openWorkOrderCount, overdueWorkOrderCount, expiringCertsCount, expiredCertsCount, personnelCount, slaCount] = await Promise.all([
             db.facility.count({ where: facilityWhere }),
             db.part.count({ where: partWhere }),
             db.maintenanceRecord.count({ where: { ...recordWhere, status: 'PENDING' } }),
@@ -205,19 +212,9 @@ router.get('/stats', authenticate, async (req: Request, res: Response) => {
                 }
             }),
             db.workOrder.count({ where: buildOverdueWorkOrderWhere(accessibleFacilityIds, facilityId, now) }),
-            // V7.1 — Sertifika expiry (sektörel KPI: MARITIME/AVIATION/ENERGY/WATER)
-            db.certificate.count({
-                where: {
-                    expiryDate: { gte: now, lte: certExpiryWindow },
-                    // Same live set as getExpiringCertificates; renewed/suspended records no longer expire.
-                    status: { in: [CertificateStatus.ACTIVE, CertificateStatus.EXPIRING_SOON] },
-                    ...(facilityId
-                        ? { facilityId }
-                        : (accessibleFacilityIds !== null
-                            ? { facilityId: { in: accessibleFacilityIds } }
-                            : {}))
-                }
-            }).catch((err: any) => { logger.warn('certificate count failed', { err: String(err) }); return 0; }),
+            // V7.1 — Sertifika expiry (sektörel KPI: MARITIME/AVIATION/ENERGY/WATER); renewed/suspended never count.
+            certificateCount(CertificateStatus.EXPIRING_SOON),
+            certificateCount(CertificateStatus.EXPIRED),
             // v7.4 A10 — SetupChecklist real counts (company-wide; tenant extension scopes companyId).
             // Promise.resolve wrapper: tolerates partial prisma mocks in tests.
             isAdmin ? Promise.resolve()
@@ -258,6 +255,7 @@ router.get('/stats', authenticate, async (req: Request, res: Response) => {
             // Sektör-spesifik KPI alanlari
             sector,
             expiringCerts: expiringCertsCount,
+            expiredCerts: expiredCertsCount,
             criticalAlarms: criticalCount,
             // No source query exists for these sector KPIs yet. Null prevents
             // the UI from presenting an unmeasured metric as a real zero.

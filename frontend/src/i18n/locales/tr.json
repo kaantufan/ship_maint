@@ -442,6 +442,7 @@
     "projectMilestones": "Proje Dönüm Noktaları",
     "complianceRatio": "{{total}} içinden {{compliant}} uyumlu",
     "noUpcomingExpirations": "Yaklaşan sona erme yok",
+    "expiredCerts": "Süresi dolmuş: {{count}}",
     "slaMet": "SLA Karşılandı",
     "atRisk": "Risk Altında",
     "breach": "İhlal",

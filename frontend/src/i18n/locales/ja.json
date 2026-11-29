@@ -398,6 +398,7 @@
     "projectMilestones": "プロジェクトマイルストーン",
     "complianceRatio": "{{total}}件中{{compliant}}件が準拠",
     "noUpcomingExpirations": "近日中の期限切れはありません",
+    "expiredCerts": "期限切れ: {{count}} 件",
     "slaMet": "SLA達成",
     "atRisk": "リスクあり",
     "breach": "違反",
