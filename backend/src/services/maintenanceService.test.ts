@@ -974,9 +974,9 @@ describe('maintenanceService', () => {
                     .mockResolvedValueOnce({ count: 1 })
                     .mockResolvedValueOnce({ count: counterRaised ? 1 : 0 });
 
-                await reviewMaintenanceRecord(db as any, 'mr-1', { status: 'APPROVED' }, buildAdminUser());
+                await reviewMaintenanceRecord(db as unknown as Parameters<typeof reviewMaintenanceRecord>[0], 'mr-1', { status: 'APPROVED' }, buildAdminUser());
 
-                const [schedule, counter] = db.part.updateMany.mock.calls.map((call: any[]) => call[0]);
+                const [schedule, counter] = db.part.updateMany.mock.calls.map((call) => call[0]);
                 expect(schedule.data).toMatchObject({ lastMaintenanceHours: reading, nextMaintenanceHours: reading + 500 });
                 expect(schedule.data).not.toHaveProperty('currentRunningHours');
                 expect(counter).toEqual({
