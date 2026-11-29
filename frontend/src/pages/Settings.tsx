@@ -287,6 +287,7 @@ function FacilityTypesTab() {
 // Only permissions something checks. Retired ids (WORK_ORDER_APPROVE, MAINTENANCE_APPROVE,
 // INVENTORY_*, FACILITY_MANAGE, PERSONNEL_MANAGE, REPORT_*, SETTINGS_VIEW) are not offered,
 // but a rank's stored values are kept and sent back unchanged on save.
+// Existing ranks may still hold them: before enforcing a retired id anywhere, review existing ranks.
 const RANK_PERMISSIONS = [
     { id: 'WORK_ORDER_CREATE', label: 'Create Work Orders', description: 'Can create new work orders' },
     { id: 'WORK_ORDER_MANAGE', label: 'Manage Work Orders', description: 'Can edit and delete work orders' },
