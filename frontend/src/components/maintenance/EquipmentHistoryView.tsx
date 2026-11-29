@@ -56,7 +56,7 @@ export function historyRow(event: HistoryEvent, t: Translate) {
         default:
             return {
                 date: isoDateTime(event.at), entry: t('equipmentHistory.kind.document'), details: event.name, workOrder: null,
-                by: null, counter: null, status: '', approval: '', files: [{ id: event.id, name: event.name }],
+                by: null, counter: null, status: '', approval: '', files: [{ id: event.id, name: event.name, scan: event.scan }],
             };
     }
 }

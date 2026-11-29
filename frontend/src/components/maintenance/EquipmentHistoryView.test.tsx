@@ -53,7 +53,7 @@ const events: HistoryEvent[] = [
     { kind: 'workOrder', id: 'wo-1', partId: 'pump', at: '2026-08-01T11:00:00', workOrderNumber: 'WO-1', title: 'Oil change', type: 'PLANNED', completedBy: 'Ali', documents: [] },
     { kind: 'reading', id: 'rh-1', partId: 'pump', at: '2026-10-01T08:00:00', reading: 1200, previousReading: 1000, correction: false, notes: 'noon report', recordedBy: 'Ali' },
     { kind: 'reading', id: 'rh-2', partId: 'pump', at: '2026-10-05T08:00:00', reading: 1180, previousReading: 1200, correction: true, notes: 'Meter replaced', recordedBy: null },
-    { kind: 'document', id: 'doc-9', partId: 'pump', at: '2026-07-01T08:00:00', name: 'Manual' },
+    { kind: 'document', id: 'doc-9', partId: 'pump', at: '2026-07-01T08:00:00', name: 'Manual', scan: 'CLEAN' },
 ];
 
 const history = (extra: Partial<EquipmentHistory> = {}): { data: EquipmentHistory } => ({
@@ -209,6 +209,17 @@ describe('EquipmentHistoryView', () => {
         expect(mocks.saveCsv.mock.calls[0][1]).toContain('"report.pdf; virus.pdf (manuals.malwareStatus.INFECTED); seal.jpg"');
     });
 
+    it('keeps the scan state of a document attached directly to the item: not clickable, state in the CSV', async () => {
+        mocks.getHistory.mockResolvedValueOnce(history({ events: [...events, { kind: 'document', id: 'doc-10', partId: 'pump', at: '2026-07-02T08:00:00', name: 'Old drawing', scan: 'PENDING' }] }));
+        renderView('/maintenance?view=history&partId=pump');
+        const pending = (await screen.findAllByTitle('manuals.downloadBlocked')).find((element) => element.textContent?.includes('Old drawing'))!;
+        expect(pending).toHaveTextContent('Old drawingmanuals.malwareStatus.PENDING');
+        expect(pending.closest('button')).toBeNull();
+        expect(screen.queryByRole('button', { name: /Old drawing/ })).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /Manual/ })).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: /maintenancePlan.exportCsv/ }));
+        expect(mocks.saveCsv.mock.calls[0][1]).toContain('"Old drawing (manuals.malwareStatus.PENDING)"');
+    });
     it('says the facility is not accessible, without a Retry', async () => {
         mocks.getHistory.mockRejectedValue({ response: { status: 403 } });
         renderView('/maintenance?view=history&facilityId=facility-9');
@@ -227,7 +238,7 @@ describe('historyRow', () => {
     const t = (key: string, options?: Record<string, unknown>) => `${key}${options ? `:${options.value}` : ''}`;
     it('keeps a plain reading note and a document entry', () => {
         expect(historyRow(events[3], t)).toMatchObject({ entry: 'equipmentHistory.kind.reading', details: 'noon report', counter: 1200, by: 'Ali' });
-        expect(historyRow(events[5], t)).toMatchObject({ entry: 'equipmentHistory.kind.document', files: [{ id: 'doc-9', name: 'Manual' }] });
+        expect(historyRow(events[5], t)).toMatchObject({ entry: 'equipmentHistory.kind.document', files: [{ id: 'doc-9', name: 'Manual', scan: 'CLEAN' }] });
         expect(historyRow(events[2], t)).toMatchObject({ status: 'status.COMPLETED', workOrder: { id: 'wo-1', workOrderNumber: 'WO-1' } });
     });
 });

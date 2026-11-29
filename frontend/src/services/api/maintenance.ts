@@ -77,7 +77,7 @@ export type HistoryEvent = { id: string; partId: string; at: string } & (
     }
     | { kind: 'workOrder'; workOrderNumber: string; title: string; type: string; completedBy: string | null; documents: HistoryFile[] }
     | { kind: 'reading'; reading: number; previousReading: number | null; correction: boolean; notes: string | null; recordedBy: string | null }
-    | { kind: 'document'; name: string }
+    | { kind: 'document'; name: string; scan: HistoryFile['scan'] }
 );
 
 export interface EquipmentHistory {
