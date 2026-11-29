@@ -23,6 +23,7 @@ import { useTerminology } from '../hooks/useTerminology';
 import Modal from '../components/Modal';
 import { safeExternalUrl } from '../lib/safeNavigation';
 import toast from 'react-hot-toast';
+import { format } from 'date-fns';
 import ExpiryBadge, { CertificateStatusBadge } from '../components/certificates/ExpiryBadge';
 import { ClassSocietyBadge } from '../components/certificates/ClassSocietySelector';
 import { formatDate } from '../lib/format';
@@ -198,7 +199,7 @@ export default function CertificateDetail() {
               onClick={() => setRenewForm({
                 certificateNo: '',
                 issuedBy: certificate.issuedBy,
-                issuedDate: new Date().toISOString().slice(0, 10),
+                issuedDate: format(new Date(), 'yyyy-MM-dd'), // the user's local day, not UTC's
                 expiryDate: '',
                 notes: '',
               })}

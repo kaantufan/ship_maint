@@ -34,7 +34,9 @@ import {
 const DAY = 24 * 60 * 60 * 1000;
 const now = new Date('2026-11-29T05:00:00.000Z');
 const inDays = (days: number) => new Date(now.getTime() + days * DAY);
-const companies = (count: number, offset = 0) => Array.from({ length: count }, (_, index) => ({ id: `company-${offset + index}` }));
+const companies = (count: number, offset = 0) => Array.from({ length: count }, (_, index) => ({
+    id: `company-${offset + index}`, isActive: true, status: 'active', subscriptionEndDate: null, trialEndsAt: null,
+}));
 
 // A signed-in user as isUserAuthenticationEligible sees it.
 const person = (id: string, name: string, overrides: Record<string, unknown> = {}) => ({
@@ -314,7 +316,7 @@ describe('runExpiryCheck', () => {
         expect(totals).toMatchObject({ companies: EXPIRY_COMPANY_BATCH_SIZE + 1, failedCompanies: 0, certificates: EXPIRY_COMPANY_BATCH_SIZE + 1, reminders: 0 });
         expect(mocks.companyFindMany).toHaveBeenCalledTimes(2);
         const [first, second] = mocks.companyFindMany.mock.calls.map(([args]) => args);
-        expect(first).toMatchObject({ take: EXPIRY_COMPANY_BATCH_SIZE, orderBy: { id: 'asc' }, where: { isActive: true, status: { not: 'suspended' } } });
+        expect(first).toMatchObject({ take: EXPIRY_COMPANY_BATCH_SIZE, orderBy: { id: 'asc' }, select: { id: true, trialEndsAt: true } });
         expect(first.where.id).toBeUndefined();
         expect(second.where).toMatchObject({ id: { gt: `company-${EXPIRY_COMPANY_BATCH_SIZE - 1}` } });
         expect(second.cursor).toBeUndefined();
@@ -327,6 +329,20 @@ describe('runExpiryCheck', () => {
 
         await expect(runExpiryCheck(now, controller.signal)).rejects.toThrow('stopped after 1 tenants');
         expect(mocks.checkExpiryStatus).toHaveBeenCalledTimes(1);
+    });
+
+    it('skips tenants that cannot sign in: inactive, suspended, subscription or trial ended', async () => {
+        const [live, ...rest] = companies(5);
+        mocks.companyFindMany.mockResolvedValueOnce([
+            live,
+            { ...rest[0], isActive: false },
+            { ...rest[1], status: 'suspended' },
+            { ...rest[2], subscriptionEndDate: new Date(now.getTime() - DAY) },
+            { ...rest[3], status: 'trial', trialEndsAt: new Date(now.getTime() - DAY) },
+        ]);
+
+        await expect(runExpiryCheck(now)).resolves.toMatchObject({ companies: 1 });
+        expect(mocks.getTenantPrisma.mock.calls.map(([id]) => id)).toEqual(['company-0']);
     });
 
     it('stops on an empty page', async () => {

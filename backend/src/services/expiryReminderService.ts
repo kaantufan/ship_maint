@@ -3,7 +3,11 @@ import { prisma } from '../config/database';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import type { TenantPrismaClient } from '../config/tenantPrisma';
 import logger from '../config/logger';
-import { isUserAuthenticationEligible } from '../utils/userAuthorizationVersion';
+import {
+    COMPANY_AUTHENTICATION_STATE_SELECT,
+    isCompanyAuthenticationEligible,
+    isUserAuthenticationEligible,
+} from '../utils/userAuthorizationVersion';
 import { checkExpiryStatus, DATE_DERIVED_CERTIFICATE_STATUSES } from './certificateService';
 import { checkSurveyDueStatus, DATE_DERIVED_SURVEY_STATUSES } from './surveyService';
 
@@ -260,21 +264,17 @@ export async function runExpiryCheck(now = new Date(), signal?: AbortSignal) {
     const totals = { companies: 0, failedCompanies: 0, certificates: 0, surveys: 0, reminders: 0 };
     let cursor: string | undefined;
     for (;;) {
-        const companies = await prisma.company.findMany({
-            where: {
-                ...(cursor ? { id: { gt: cursor } } : {}),
-                isActive: true,
-                status: { not: 'suspended' },
-                OR: [{ subscriptionEndDate: null }, { subscriptionEndDate: { gte: now } }],
-            },
-            select: { id: true },
+        const page = await prisma.company.findMany({
+            where: cursor ? { id: { gt: cursor } } : {},
+            select: { id: true, ...COMPANY_AUTHENTICATION_STATE_SELECT },
             orderBy: { id: 'asc' },
             take: EXPIRY_COMPANY_BATCH_SIZE,
         });
-        if (companies.length === 0) break;
-        cursor = companies[companies.length - 1].id;
+        if (page.length === 0) break;
+        cursor = page[page.length - 1].id;
 
-        for (const company of companies) {
+        // Same rule as sign-in: active, not suspended, subscription and trial not ended.
+        for (const company of page.filter((candidate) => isCompanyAuthenticationEligible(candidate, now))) {
             if (signal?.aborted) {
                 throw new Error(`Expiry check stopped after ${totals.companies} tenants: the job timed out`);
             }
@@ -289,7 +289,7 @@ export async function runExpiryCheck(now = new Date(), signal?: AbortSignal) {
                 logger.error('Expiry check failed for tenant', { companyId: company.id, error });
             }
         }
-        if (companies.length < EXPIRY_COMPANY_BATCH_SIZE) break;
+        if (page.length < EXPIRY_COMPANY_BATCH_SIZE) break;
     }
 
     logger.info('Expiry check finished', totals);

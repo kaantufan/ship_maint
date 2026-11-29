@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { format } from 'date-fns';
 
 const mocks = vi.hoisted(() => ({
     navigate: vi.fn(),
@@ -113,6 +114,7 @@ describe('CertificateDetail renewal', () => {
     it('renews through the backend endpoint and opens the new certificate', async () => {
         mocks.certificatesAPI.renew.mockResolvedValue({ data: { id: 'certificate-next' } });
         open();
+        expect(screen.getByLabelText(/certificates\.issuedDate/)).toHaveValue(format(new Date(), 'yyyy-MM-dd'));
         fireEvent.change(screen.getByLabelText(/certificates\.issuedDate/), { target: { value: '2026-12-01' } });
         fireEvent.change(screen.getByLabelText(/certificates\.expiryDate/), { target: { value: '2031-12-01' } });
         fireEvent.change(screen.getByLabelText('certificates.certificateNo'), { target: { value: ' CERT-200 ' } });
