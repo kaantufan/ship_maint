@@ -177,6 +177,22 @@ describe('job queue procurement outbox worker', () => {
             'Failed to initialize pg-boss',
             expect.objectContaining({ error: expect.any(Error) }),
         );
+        // The started instance is stopped so no worker or cron outlives the 'failed' state.
+        expect(mocks.boss.stop).toHaveBeenCalledWith({ graceful: true, timeout: 10000 });
+        mocks.queryRaw.mockResolvedValueOnce([]);
+        await expect(getJobQueueHealth()).resolves.toMatchObject({ state: 'failed' });
+    });
+
+    it('still reports failed when stopping the partly started instance also fails', async () => {
+        mocks.boss.schedule.mockRejectedValueOnce(new Error('schedule unavailable'));
+        mocks.boss.stop.mockRejectedValueOnce(new Error('stop failed'));
+
+        await initJobQueue();
+
+        expect(mocks.logger.error).toHaveBeenCalledWith(
+            'Failed to stop partially started pg-boss',
+            expect.objectContaining({ error: expect.any(Error) }),
+        );
         mocks.queryRaw.mockResolvedValueOnce([]);
         await expect(getJobQueueHealth()).resolves.toMatchObject({ state: 'failed' });
     });

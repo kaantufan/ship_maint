@@ -91,6 +91,15 @@ export async function initJobQueue(): Promise<void> {
 
     } catch (error) {
         queueState = 'failed';
+        // A partly started instance keeps its workers and cron running; stop it
+        // so 'failed' is true and nothing is left that stopJobQueue cannot reach.
+        if (boss) {
+            try {
+                await boss.stop({ graceful: true, timeout: 10000 });
+            } catch (stopError) {
+                logger.error('Failed to stop partially started pg-boss', { error: stopError });
+            }
+        }
         try {
             await setSendGridMonitorReady(false);
         } catch (stateError) {
