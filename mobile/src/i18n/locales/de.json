@@ -184,7 +184,7 @@
     },
     "partialUpload": {
       "title": "Upload unvollständig",
-      "description": "Lokaler Nachweis ist sicher; der Rest benötigt eine Verbindung."
+      "description": "Lokaler Nachweis ist sicher; der Rest wird nur hochgeladen, während Neryth geöffnet ist und eine Verbindung besteht."
     },
     "conflict": {
       "title": "Prüfung erforderlich",
@@ -228,7 +228,8 @@
       "tileLabel": "{{label}}: {{count}}",
       "filterHint": "Zeigt nur diese Aufträge. Erneut tippen, um alle zu zeigen.",
       "clearHint": "Filter ist aktiv. Tippen, um alle Aufträge zu zeigen."
-    }
+    },
+    "syncWhileOpen": "Arbeit wird nur gesendet, während Neryth geöffnet und entsperrt ist. Lassen Sie die App nach dem Verbinden geöffnet."
   },
   "workExecution": {
     "unlock": {
@@ -399,11 +400,11 @@
       },
       "PENDING_EVIDENCE": {
         "label": "Upload des Nachweises ausstehend",
-        "description": "Auf dem Gerät gespeichert; der Nachweis muss vor dem Servervorgang hochgeladen werden."
+        "description": "Auf diesem Gerät gespeichert. Nachweise werden nur hochgeladen, während Neryth geöffnet und entsperrt ist und eine Verbindung besteht."
       },
       "QUEUED": {
         "label": "Warten auf den Versand",
-        "description": "Dauerhaft lokal gespeichert; der Server hat es noch nicht erhalten."
+        "description": "Auf diesem Gerät gespeichert. Gesendet wird nur, während Neryth geöffnet und entsperrt ist und eine Verbindung besteht."
       },
       "SYNCING": {
         "label": "Wird gesendet",
@@ -419,7 +420,7 @@
       },
       "RETRYABLE": {
         "label": "Wiederholung geplant",
-        "description": "Lokale Daten sind sicher und werden automatisch erneut gesendet."
+        "description": "Lokale Daten sind sicher. Erneut versucht wird nur, während Neryth geöffnet und entsperrt ist und eine Verbindung besteht."
       },
       "CONFLICT": {
         "label": "Konflikt",
@@ -431,7 +432,7 @@
       },
       "QUARANTINED": {
         "label": "Quarantäne",
-        "description": "Sync wartet auf Integritäts- oder Berechtigungsprüfung."
+        "description": "Dieser Eintrag konnte nicht gesendet werden. Grund und eine teilbare Zusammenfassung stehen in Ihrer Auftragsliste und unter Synchronisierung."
       }
     },
     "preview": {

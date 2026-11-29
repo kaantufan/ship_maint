@@ -184,7 +184,7 @@
     },
     "partialUpload": {
       "title": "Carga incompleta",
-      "description": "La evidencia local está segura; el resto requiere conexión."
+      "description": "La evidencia local está segura; el resto solo se sube mientras Neryth está abierta y hay conexión."
     },
     "conflict": {
       "title": "Revisión necesaria",
@@ -228,7 +228,8 @@
       "tileLabel": "{{label}}: {{count}}",
       "filterHint": "Muestra solo estos trabajos. Toca de nuevo para ver todos.",
       "clearHint": "El filtro está activo. Toca para ver todos los trabajos."
-    }
+    },
+    "syncWhileOpen": "El trabajo solo se envía mientras Neryth está abierta y desbloqueada. Manténgala abierta al recuperar la conexión."
   },
   "workExecution": {
     "unlock": {
@@ -399,11 +400,11 @@
       },
       "PENDING_EVIDENCE": {
         "label": "Pendiente de subir la evidencia",
-        "description": "Guardado en el dispositivo; la evidencia debe subirse antes de enviar la operación."
+        "description": "Guardado en este dispositivo. La evidencia solo se sube mientras Neryth está abierta y desbloqueada y hay conexión."
       },
       "QUEUED": {
         "label": "Esperando para enviarse",
-        "description": "Guardado localmente; el servidor aún no lo recibió."
+        "description": "Guardado en este dispositivo. Solo se envía mientras Neryth está abierta y desbloqueada y hay conexión."
       },
       "SYNCING": {
         "label": "Enviando",
@@ -419,7 +420,7 @@
       },
       "RETRYABLE": {
         "label": "Reintento programado",
-        "description": "Los datos locales están seguros y se reintentará automáticamente."
+        "description": "Los datos locales están seguros. Solo se reintenta mientras Neryth está abierta y desbloqueada y hay conexión."
       },
       "CONFLICT": {
         "label": "Conflicto",
@@ -431,7 +432,7 @@
       },
       "QUARANTINED": {
         "label": "En cuarentena",
-        "description": "La sincronización espera revisión de integridad o permisos."
+        "description": "No se pudo enviar este elemento. El motivo y un resumen para compartir aparecen en su lista de trabajos y en Sincronización."
       }
     },
     "preview": {

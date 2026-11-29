@@ -184,7 +184,7 @@
     },
     "partialUpload": {
       "title": "Envoi incomplet",
-      "description": "La preuve locale est sûre ; la suite nécessite une connexion."
+      "description": "La preuve locale est sûre ; la suite est transférée uniquement lorsque Neryth est ouverte et connectée."
     },
     "conflict": {
       "title": "Examen requis",
@@ -228,7 +228,8 @@
       "tileLabel": "{{label}}: {{count}}",
       "filterHint": "Affiche uniquement ces tâches. Touchez à nouveau pour tout afficher.",
       "clearHint": "Le filtre est actif. Touchez pour afficher toutes les tâches."
-    }
+    },
+    "syncWhileOpen": "Le travail n’est envoyé que lorsque Neryth est ouverte et déverrouillée. Laissez-la ouverte une fois la connexion revenue."
   },
   "workExecution": {
     "unlock": {
@@ -399,11 +400,11 @@
       },
       "PENDING_EVIDENCE": {
         "label": "Envoi de la preuve en attente",
-        "description": "Enregistré sur l’appareil; la preuve doit être transférée avant l’envoi au serveur."
+        "description": "Enregistré sur cet appareil. Les preuves sont transférées uniquement lorsque Neryth est ouverte, déverrouillée et connectée."
       },
       "QUEUED": {
         "label": "En attente d’envoi",
-        "description": "Enregistré localement ; pas encore reçu par le serveur."
+        "description": "Enregistré sur cet appareil. L’envoi se fait uniquement lorsque Neryth est ouverte, déverrouillée et connectée."
       },
       "SYNCING": {
         "label": "Envoi en cours",
@@ -419,7 +420,7 @@
       },
       "RETRYABLE": {
         "label": "Nouvelle tentative prévue",
-        "description": "Les données locales sont sûres et seront renvoyées."
+        "description": "Les données locales sont sûres. Une nouvelle tentative a lieu uniquement lorsque Neryth est ouverte, déverrouillée et connectée."
       },
       "CONFLICT": {
         "label": "Conflit",
@@ -431,7 +432,7 @@
       },
       "QUARANTINED": {
         "label": "En quarantaine",
-        "description": "La synchronisation attend un contrôle d’intégrité ou d’autorisation."
+        "description": "Cet élément n’a pas pu être envoyé. La raison et un résumé à partager figurent dans votre liste d’interventions et sous Synchronisation."
       }
     },
     "preview": {

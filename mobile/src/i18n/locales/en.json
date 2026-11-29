@@ -184,7 +184,7 @@
     },
     "partialUpload": {
       "title": "Upload incomplete",
-      "description": "Local evidence is safe; the remaining upload needs a connection."
+      "description": "Local evidence is safe; the rest uploads only while Neryth is open with a connection."
     },
     "conflict": {
       "title": "Review required",
@@ -228,7 +228,8 @@
       "tileLabel": "{{label}}: {{count}}",
       "filterHint": "Shows only these items. Tap again to show all.",
       "clearHint": "Filter is on. Tap to show all work."
-    }
+    },
+    "syncWhileOpen": "Work is sent only while Neryth is open and unlocked. Keep it open after you reconnect."
   },
   "workExecution": {
     "unlock": {
@@ -399,11 +400,11 @@
       },
       "PENDING_EVIDENCE": {
         "label": "Uploading evidence",
-        "description": "Saved on this device. Your evidence is still uploading."
+        "description": "Saved on this device. Evidence uploads only while Neryth is open and unlocked with a connection."
       },
       "QUEUED": {
         "label": "Waiting to send",
-        "description": "Saved on this device. It will be sent when you are online."
+        "description": "Saved on this device. It is sent only while Neryth is open and unlocked with a connection."
       },
       "SYNCING": {
         "label": "Sending",
@@ -419,7 +420,7 @@
       },
       "RETRYABLE": {
         "label": "Retry scheduled",
-        "description": "Local data is safe and will retry automatically when allowed."
+        "description": "Local data is safe. It is tried again only while Neryth is open and unlocked with a connection."
       },
       "CONFLICT": {
         "label": "Conflict",
@@ -431,7 +432,7 @@
       },
       "QUARANTINED": {
         "label": "Needs attention",
-        "description": "This item could not be sent. Open it to see what to do."
+        "description": "This item could not be sent. The reason and a summary you can share are shown in your work list and under Sync."
       }
     },
     "preview": {

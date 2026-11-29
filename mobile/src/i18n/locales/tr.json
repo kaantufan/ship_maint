@@ -184,7 +184,7 @@
     },
     "partialUpload": {
       "title": "Yükleme tamamlanmadı",
-      "description": "Yerel kanıt güvende; kalan yükleme için bağlantı gerekli."
+      "description": "Yerel kanıt güvende; kalanı yalnız Neryth açık ve bağlantı varken yüklenir."
     },
     "conflict": {
       "title": "İnceleme gerekli",
@@ -228,7 +228,8 @@
       "tileLabel": "{{label}}: {{count}}",
       "filterHint": "Yalnızca bu işleri gösterir. Tümünü görmek için tekrar dokun.",
       "clearHint": "Filtre açık. Tüm işleri göstermek için dokun."
-    }
+    },
+    "syncWhileOpen": "İş yalnız Neryth açık ve kilidi açıkken gönderilir. Bağlantı gelince uygulamayı açık tutun."
   },
   "workExecution": {
     "unlock": {
@@ -399,11 +400,11 @@
       },
       "PENDING_EVIDENCE": {
         "label": "Kanıt yükleniyor",
-        "description": "Bu cihaza kaydedildi. Kanıt hâlâ yükleniyor."
+        "description": "Bu cihaza kaydedildi. Kanıt yalnız Neryth açık, kilidi açık ve bağlantı varken yüklenir."
       },
       "QUEUED": {
         "label": "Gönderilmeyi bekliyor",
-        "description": "Bu cihaza kaydedildi. Çevrimiçi olduğunda gönderilecek."
+        "description": "Bu cihaza kaydedildi. Yalnız Neryth açık, kilidi açık ve bağlantı varken gönderilir."
       },
       "SYNCING": {
         "label": "Gönderiliyor",
@@ -419,7 +420,7 @@
       },
       "RETRYABLE": {
         "label": "Yeniden deneme planlandı",
-        "description": "Yerel veri güvende; izin verildiğinde otomatik denenecek."
+        "description": "Yerel veri güvende. Yalnız Neryth açık, kilidi açık ve bağlantı varken yeniden denenir."
       },
       "CONFLICT": {
         "label": "Çakışma",
@@ -431,7 +432,7 @@
       },
       "QUARANTINED": {
         "label": "Dikkat gerekiyor",
-        "description": "Bu kayıt gönderilemedi. Ne yapılacağını görmek için aç."
+        "description": "Bu öğe gönderilemedi. Nedeni ve paylaşabileceğiniz özet iş listenizde ve Eşitleme bölümünde görünür."
       }
     },
     "preview": {

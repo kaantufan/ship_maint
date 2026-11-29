@@ -184,7 +184,7 @@
     },
     "partialUpload": {
       "title": "上传未完成",
-      "description": "本地证据安全；其余上传需要连接。"
+      "description": "本地证据安全；其余部分仅在 Neryth 打开且有网络连接时上传。"
     },
     "conflict": {
       "title": "需要检查",
@@ -228,7 +228,8 @@
       "tileLabel": "{{label}}: {{count}}",
       "filterHint": "仅显示这些工作。再次点按可显示全部。",
       "clearHint": "筛选已开启。点按可显示所有工作。"
-    }
+    },
+    "syncWhileOpen": "工作仅在 Neryth 打开且已解锁时发送。恢复连接后请保持应用打开。"
   },
   "workExecution": {
     "unlock": {
@@ -399,11 +400,11 @@
       },
       "PENDING_EVIDENCE": {
         "label": "等待上传证据",
-        "description": "已保存到设备；服务器操作前必须上传证据。"
+        "description": "已保存到此设备。证据仅在 Neryth 打开、已解锁且有网络连接时上传。"
       },
       "QUEUED": {
         "label": "等待发送",
-        "description": "已持久保存到设备，服务器尚未收到。"
+        "description": "已保存到此设备。仅在 Neryth 打开、已解锁且有网络连接时发送。"
       },
       "SYNCING": {
         "label": "正在发送",
@@ -419,7 +420,7 @@
       },
       "RETRYABLE": {
         "label": "已安排重试",
-        "description": "本地数据安全，将自动重试。"
+        "description": "本地数据安全。仅在 Neryth 打开、已解锁且有网络连接时重试。"
       },
       "CONFLICT": {
         "label": "冲突",
@@ -431,7 +432,7 @@
       },
       "QUARANTINED": {
         "label": "已隔离",
-        "description": "同步因完整性或权限检查而停止。"
+        "description": "此项目无法发送。原因和可分享的摘要显示在您的工作列表和“同步”部分。"
       }
     },
     "preview": {

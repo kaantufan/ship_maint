@@ -184,7 +184,7 @@
     },
     "partialUpload": {
       "title": "Envio incompleto",
-      "description": "A evidência local está segura; o restante precisa de conexão."
+      "description": "A evidência local está segura; o restante só é enviado enquanto o Neryth está aberto e há conexão."
     },
     "conflict": {
       "title": "Revisão necessária",
@@ -228,7 +228,8 @@
       "tileLabel": "{{label}}: {{count}}",
       "filterHint": "Mostra apenas estes trabalhos. Toque de novo para ver todos.",
       "clearHint": "O filtro está ativo. Toque para ver todos os trabalhos."
-    }
+    },
+    "syncWhileOpen": "O trabalho só é enviado enquanto o Neryth está aberto e desbloqueado. Mantenha-o aberto ao recuperar a conexão."
   },
   "workExecution": {
     "unlock": {
@@ -399,11 +400,11 @@
       },
       "PENDING_EVIDENCE": {
         "label": "Aguardando envio da evidência",
-        "description": "Salvo no dispositivo; a evidência deve ser enviada antes da operação."
+        "description": "Salvo neste dispositivo. A evidência só é enviada enquanto o Neryth está aberto e desbloqueado e há conexão."
       },
       "QUEUED": {
         "label": "Aguardando envio",
-        "description": "Salvo localmente; o servidor ainda não recebeu."
+        "description": "Salvo neste dispositivo. Só é enviado enquanto o Neryth está aberto e desbloqueado e há conexão."
       },
       "SYNCING": {
         "label": "Enviando",
@@ -419,7 +420,7 @@
       },
       "RETRYABLE": {
         "label": "Nova tentativa agendada",
-        "description": "Os dados locais estão seguros e serão reenviados."
+        "description": "Os dados locais estão seguros. Só é tentado novamente enquanto o Neryth está aberto e desbloqueado e há conexão."
       },
       "CONFLICT": {
         "label": "Conflito",
@@ -431,7 +432,7 @@
       },
       "QUARANTINED": {
         "label": "Em quarentena",
-        "description": "A sincronização aguarda revisão de integridade ou autorização."
+        "description": "Não foi possível enviar este item. O motivo e um resumo para compartilhar aparecem na sua lista de trabalhos e em Sincronização."
       }
     },
     "preview": {

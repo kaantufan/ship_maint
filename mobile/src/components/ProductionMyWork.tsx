@@ -266,6 +266,7 @@ export function ProductionMyWork() {
         if (localId !== selectedWork?.localId) await runtime.selectWork(localId);
         setNavigation({ scope: selectedScope, browsing: false, evidenceBusy: false });
       }}
+      lastSuccessfulSync={snapshot.lastSuccessfulSync}
       localStates={localStates}
       selectedDraft={selectedDraft}
       selectedWorkLocalId={snapshot.selectedWorkLocalId}
