@@ -110,6 +110,8 @@ describe('dashboard lists and counts equipment due by running hours (audit task 
             trackedPart('hours-overdue', 1520, 1500, new Date(now + 5 * DAY)),
             trackedPart('date-soon', 100, 1500, new Date(now + 5 * DAY)),
             trackedPart('far', 100, 1500, new Date(now + 200 * DAY)),
+            // Reviewer probe: date yesterday, counter 980 of 1000, warning 50: overdue wins.
+            trackedPart('date-overdue-hours-soon', 980, 1000, new Date(now - DAY)),
         ]);
         const res = response();
 

@@ -384,11 +384,12 @@ router.get('/upcoming', authenticate, async (req: Request, res: Response) => {
 
         const inDateWindow = (date: Date | null) =>
             !!date && date.getTime() >= now.getTime() && date.getTime() <= futureDate.getTime();
-        // A part already overdue by hours is listed under /overdue, not here.
+        // A part overdue by date or by hours is listed under /overdue only (overdue wins).
         const calendarEvents = parts.flatMap(part => {
             const due = hoursDue(part);
             const dateDue = inDateWindow(part.nextMaintenanceDate);
-            if (due.hoursOverdue || (!dateDue && !due.hoursUpcoming)) return [];
+            const dateOverdue = !!part.nextMaintenanceDate && part.nextMaintenanceDate.getTime() < now.getTime();
+            if (dateOverdue || due.hoursOverdue || (!dateDue && !due.hoursUpcoming)) return [];
             return [{
                 id: part.id,
                 title: `${part.name} Maintenance`,
