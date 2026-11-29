@@ -139,6 +139,56 @@ test('job scheduler query measures age from completion or registration and repor
   assert.match(functionSource, /SELECT state FROM pgboss\.job WHERE name = s\.name AND state IN \('completed', 'failed'\) ORDER BY completed_on DESC LIMIT 1/);
 });
 
+function runEmailDeliveryCheck({ psql = '', probeStatus = 0 } = {}) {
+  const functionSource = monitorSource.match(/^check_email_delivery_failures\(\) \{[\s\S]*?^\}/m)?.[0];
+  assert.ok(functionSource, 'check_email_delivery_failures is missing from monitor.sh');
+  return spawnSync('bash', ['-c', `set -euo pipefail
+COMPOSE_FILE=docker-compose.prod.yml
+log() { printf '%s\\n' "$1"; }
+run_monitor_local_probe() { printf '%s\\n' "$*" > "$HARNESS_ARGS"; printf '%s' "$HARNESS_PSQL"; return "$HARNESS_PROBE_STATUS"; }
+${functionSource}
+check_email_delivery_failures`], {
+    cwd: root,
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      HARNESS_PSQL: psql,
+      HARNESS_PROBE_STATUS: String(probeStatus),
+      HARNESS_ARGS: path.join(os.tmpdir(), `monitor-email-args-${process.pid}`),
+    },
+  });
+}
+
+test('e-mail delivery check fails on any dead-lettered or quarantined e-mail and counts as readiness', () => {
+  const clean = runEmailDeliveryCheck({ psql: '0' });
+  assert.equal(clean.status, 0, clean.stdout + clean.stderr);
+  assert.match(clean.stdout, /✅ E-mail delivery: no dead-lettered or quarantined e-mail in the last 24 hours/);
+
+  const failed = runEmailDeliveryCheck({ psql: '3' });
+  assert.equal(failed.status, 1);
+  assert.match(failed.stdout, /❌ E-mail delivery: 3 e-mail\(s\) dead-lettered or quarantined in the last 24 hours/);
+
+  for (const unavailable of [runEmailDeliveryCheck({ probeStatus: 1 }), runEmailDeliveryCheck({ psql: '' }), runEmailDeliveryCheck({ psql: 'ERROR' })]) {
+    assert.equal(unavailable.status, 1);
+    assert.match(unavailable.stdout, /outbox counts unavailable/);
+  }
+
+  assert.ok(monitorSource.includes('check_email_delivery_failures || monitor_record_readiness_failure'));
+  assert.doesNotMatch(monitorSource, /check_email_delivery_failures \|\| monitor_record_availability_failure/);
+});
+
+test('e-mail delivery query reads only e-mail rows of the last 24 hours that really failed', () => {
+  runEmailDeliveryCheck({ psql: '0' });
+  const args = fs.readFileSync(path.join(os.tmpdir(), `monitor-email-args-${process.pid}`), 'utf8');
+  fs.rmSync(path.join(os.tmpdir(), `monitor-email-args-${process.pid}`), { force: true });
+  assert.match(args, /^docker compose -f docker-compose\.prod\.yml exec -T db psql -U \S+ -d \S+ -At -c SELECT count\(\*\) FROM "notification_outbox" WHERE /);
+  assert.doesNotMatch(args, /\b(?:INSERT|UPDATE|DELETE|ALTER|DROP|TRUNCATE)\b/);
+  assert.match(args, /"channel" = 'EMAIL'/);
+  assert.match(args, /"createdAt" >= CURRENT_TIMESTAMP - INTERVAL '24 hours'/);
+  // Quarantined (submission result unknown) always counts; a dead letter only for a submission failure.
+  assert.match(args, /"status" = 'QUARANTINED' OR \("status" = 'DEAD_LETTER' AND "lastError" ~ '\^EMAIL_\|SUBMISSION_FAILED\$' AND "lastError" <> 'EMAIL_COMPLAINT_SUPPRESSED'\)/);
+});
+
 test('deploy and rollback gates report a stale scheduler without failing the monitor, whatever .env says', () => {
   const snapshot = monitorSource.match(/^# Snapshot the caller[\s\S]*?^if \[ -f "\$\{PROJECT_DIR\}\/\.env" \]; then[\s\S]*?^fi$/m)?.[0];
   const gate = monitorSource.match(/^# Deploy gates[\s\S]*?^fi$/m)?.[0];

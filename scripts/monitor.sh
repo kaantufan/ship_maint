@@ -788,6 +788,23 @@ check_sendgrid_monitor_freshness() {
     log "✅ SendGrid monitor: fresh (${age}s)"
 }
 
+# A refused or ambiguous submission ends DEAD_LETTER or QUARANTINED and nobody is told (a password
+# reset answers "queued" either way), so any such e-mail row of the last 24 hours is a failure.
+# Routine endings (an expired or superseded action, a complaint suppression) do not count.
+check_email_delivery_failures() {
+    local count
+    count=$(run_monitor_local_probe docker compose -f "$COMPOSE_FILE" exec -T db \
+        psql -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-neryth}" -At -c \
+        "SELECT count(*) FROM \"notification_outbox\" WHERE \"channel\" = 'EMAIL' AND \"createdAt\" >= CURRENT_TIMESTAMP - INTERVAL '24 hours' AND (\"status\" = 'QUARANTINED' OR (\"status\" = 'DEAD_LETTER' AND \"lastError\" ~ '^EMAIL_|SUBMISSION_FAILED\$' AND \"lastError\" <> 'EMAIL_COMPLAINT_SUPPRESSED'));" \
+        2>/dev/null) || { log "❌ E-mail delivery: outbox counts unavailable"; return 1; }
+    [[ "$count" =~ ^[0-9]+$ ]] || { log "❌ E-mail delivery: outbox counts unavailable"; return 1; }
+    if [ "$count" -gt 0 ]; then
+        log "❌ E-mail delivery: ${count} e-mail(s) dead-lettered or quarantined in the last 24 hours"
+        return 1
+    fi
+    log "✅ E-mail delivery: no dead-lettered or quarantined e-mail in the last 24 hours"
+}
+
 # pg-boss runs inside the API process and a failed start is only logged, so judge
 # the scheduler by its own history: every scheduled job needs a completed run
 # within its cron period plus slack. pg-boss rewrites pgboss.schedule.updated_on
@@ -942,6 +959,7 @@ check_tls_certificate || monitor_record_availability_failure
 check_queue_lag || monitor_record_readiness_failure
 check_clamav_signatures || monitor_record_readiness_failure
 check_sendgrid_monitor_freshness || monitor_record_readiness_failure
+check_email_delivery_failures || monitor_record_readiness_failure
 # Deploy gates (expected SHA) and the rollback gate (no release identity) must
 # not roll back or block on a scheduler the previous release already left stale.
 # Decided by the pre-.env snapshot, never by values .env can set.
