@@ -48,11 +48,12 @@ const { mockPrisma } = vi.hoisted(() => {
                 create: vi.fn(),
                 findMany: vi.fn(),
                 update: vi.fn(),
+                count: vi.fn(),
                 deleteMany: createDeleteMany(),
             },
             activityLog: { create: vi.fn().mockResolvedValue({}), deleteMany: createDeleteMany() },
             workOrderChecklist: { deleteMany: createDeleteMany() },
-            runningHoursLog: { deleteMany: createDeleteMany() },
+            runningHoursLog: { count: vi.fn(), deleteMany: createDeleteMany() },
             billOfMaterial: { deleteMany: createDeleteMany() },
             partAssignment: { deleteMany: createDeleteMany() },
             facilityAssignment: { deleteMany: createDeleteMany() },
@@ -61,8 +62,8 @@ const { mockPrisma } = vi.hoisted(() => {
                 findMany: vi.fn().mockResolvedValue([]),
                 updateMany: vi.fn().mockResolvedValue({ count: 1 }),
             },
-            photo: { deleteMany: createDeleteMany() },
-            document: { deleteMany: createDeleteMany() },
+            photo: { count: vi.fn(), deleteMany: createDeleteMany() },
+            document: { count: vi.fn(), deleteMany: createDeleteMany() },
             complianceFramework: {
                 findUnique: vi.fn(),
                 create: vi.fn(),
@@ -607,7 +608,40 @@ describe('clearDemoData', () => {
             { name: 'MV Demo Star', identifier: 'IMO-1234567' },
             { name: 'Main Workshop', identifier: 'WSH-DEMO-001' },
         ]);
+        for (const model of ['document', 'photo', 'survey', 'runningHoursLog'] as const) {
+            mockPrisma[model].count.mockResolvedValue(0);
+        }
         (getTenantPrisma as any).mockReturnValue(mockPrisma);
+    });
+
+    it.each(['document', 'photo', 'survey', 'runningHoursLog'] as const)(
+        'refuses when the tenant holds a %s, which demo seeding never creates',
+        async (model) => {
+            mockPrisma[model].count.mockResolvedValue(1);
+
+            await expect(clearDemoData(companyId, actor)).rejects.toMatchObject({ code: 'DEMO_CLEAR_NOT_ALLOWED' });
+
+            expect(mockPrisma[model].count).toHaveBeenCalledWith({ where: { companyId } });
+            expect(mockPrisma.stockMovement.deleteMany).not.toHaveBeenCalled();
+            expect(mockPrisma.facility.deleteMany).not.toHaveBeenCalled();
+        },
+    );
+
+    it('keeps the load-then-clear flow: every unseeded model is checked and found empty', async () => {
+        await clearDemoData(companyId, actor);
+
+        for (const model of ['document', 'photo', 'survey', 'runningHoursLog'] as const) {
+            expect(mockPrisma[model].count).toHaveBeenCalledWith({ where: { companyId } });
+        }
+        expect(mockPrisma.facility.deleteMany).toHaveBeenCalledWith({ where: { companyId } });
+    });
+
+    it('seeding writes none of the models the clear treats as real data', () => {
+        const source = readFileSync(path.resolve(__dirname, './demoSeedService.ts'), 'utf8');
+        const seed = source.slice(source.indexOf('export async function seedDemoData'), source.indexOf('export interface DemoClearActor'));
+        for (const model of ['document', 'photo', 'survey', 'runningHoursLog']) {
+            expect(seed).not.toMatch(new RegExp(`\\.${model}\\.(create|createMany|upsert)\\(`));
+        }
     });
 
     it('checks every facility, soft-deleted ones included, under the tenant lock before deleting', async () => {

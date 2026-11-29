@@ -351,6 +351,9 @@ const demoFacilityKey = (f: { name: string; identifier: string | null }) => `${f
 const DEMO_FACILITY_KEYS = new Set(
     Object.values(DEMO_TEMPLATES).flatMap((template) => template.facilities.map(demoFacilityKey)),
 );
+// Irreplaceable records seedDemoData never creates (uploaded files first).
+// Personnel assignments are left out: exploring demo data legitimately makes them.
+const DEMO_UNSEEDED_MODELS = ['document', 'photo', 'survey', 'runningHoursLog'] as const;
 
 const FACILITY_TYPE_NAME_CANDIDATES: Record<DemoSector, string[]> = {
     MARITIME: ['Vessel', 'Gemi'],
@@ -617,7 +620,8 @@ export interface DemoClearActor {
  *
  * The wipe is company-wide, so unless `allowNonDemoData` is set it refuses
  * (code DEMO_CLEAR_NOT_ALLOWED) when any facility, soft-deleted ones included,
- * is not an untouched demo facility.
+ * is not an untouched demo facility, or when the tenant holds any row of a
+ * model that seeding never writes (DEMO_UNSEEDED_MODELS).
  *
  * Activity log rows are never deleted: they are the tenant's audit trail and
  * must survive a demo reset. The clear itself is recorded in the same
@@ -638,7 +642,14 @@ export async function clearDemoData(
                 where: { companyId, _includeDeleted: true },
                 select: { name: true, identifier: true },
             });
-            if (facilities.length === 0 || facilities.some((f) => !DEMO_FACILITY_KEYS.has(demoFacilityKey(f)))) {
+            let realData = facilities.length === 0 || facilities.some((f) => !DEMO_FACILITY_KEYS.has(demoFacilityKey(f)));
+            // seedDemoData never writes these, so any row was entered by a person,
+            // even under a demo facility: uploaded files, surveys, meter readings.
+            for (const model of DEMO_UNSEEDED_MODELS) {
+                if (realData) break;
+                realData = await tx[model].count({ where: { companyId } }) > 0;
+            }
+            if (realData) {
                 throw Object.assign(new Error('Tenant holds data that is not demo data'), { code: 'DEMO_CLEAR_NOT_ALLOWED' });
             }
         }
