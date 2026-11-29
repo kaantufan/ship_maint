@@ -21,13 +21,11 @@ import {
     Plus,
     Wrench,
     Pulse as Activity,
-    Lightning as Zap,
     Calendar,
     ShieldCheck,
 } from '@phosphor-icons/react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useCapabilities } from '../hooks/useCapabilities';
-import { useFacilityFeatures } from '../hooks/useFacilityFeatures';
 import { resolveIdentityLabel } from '../config/routeLabelRegistry';
 
 // Neryth 4.0 UI Components
@@ -55,47 +53,23 @@ const PredictiveWidgets = lazy(() => import('../components/dashboard/PredictiveW
 // DASHBOARD V7.4 — Sector-Aware Premium Layout
 // ============================================
 
-// Sektörel KPI #4 (sağ üst KPI kartı) etiketi/değer kaynağı
-function getHealthKpi(sector: Sector | undefined, t: (k: string) => string, stats: any) {
-    switch (sector) {
-        case 'MANUFACTURING':
-            return { label: t('dashboard.oeeScore'), value: stats.oee != null ? `${stats.oee}%` : '—', icon: <Activity size={18} /> };
-        case 'ENERGY':
-            return { label: t('dashboard.gridUptime'), value: stats.gridUptime != null ? `${stats.gridUptime}%` : '—', icon: <Zap size={18} /> };
-        case 'TELECOMMUNICATIONS':
-            return { label: t('dashboard.networkUptime'), value: stats.networkUptime != null ? `${stats.networkUptime}%` : '—', icon: <Activity size={18} /> };
-        case 'WATER_WASTEWATER':
-            return { label: t('dashboard.processUptime'), value: stats.processUptime != null ? `${stats.processUptime}%` : '—', icon: <Activity size={18} /> };
-        case 'TRANSPORTATION':
-            return { label: t('dashboard.fleetReadiness'), value: stats.fleetReadiness != null ? `${stats.fleetReadiness}%` : '—', icon: <Activity size={18} /> };
-        case 'AGRICULTURE':
-        case 'CONSTRUCTION':
-            return { label: t('dashboard.equipmentReadiness'), value: stats.equipmentReadiness != null ? `${stats.equipmentReadiness}%` : '—', icon: <Activity size={18} /> };
-        case 'MARITIME':
-        case 'AVIATION':
-        default:
-            return { label: t('dashboard.healthScore'), value: stats.healthScore != null ? `${stats.healthScore}%` : '—', icon: <Activity size={18} /> };
-    }
+// KPI #4 (sağ üst kart). Sector variants (OEE, grid/network/process uptime,
+// fleet/equipment readiness) are hidden until the API has a source for them;
+// the overdue-based health score is computed for every sector.
+function getHealthKpi(t: (k: string) => string, stats: Record<string, number | null | undefined>) {
+    return { label: t('dashboard.healthScore'), value: stats.healthScore != null ? `${stats.healthScore}%` : '—', icon: <Activity size={18} /> };
 }
 
-// Sektörel KPI #3 (kritik) etiketi/değer kaynağı
-function getCriticalKpi(sector: Sector | undefined, t: (k: string) => string, stats: any, overdueLen: number, slaEnabled: boolean) {
+// Sektörel KPI #3 (kritik) etiketi/değer kaynağı. SLA breach risk, regulatory
+// due, seasonal tasks and site risks have no source yet, so those sectors use
+// the default critical-alerts count.
+function getCriticalKpi(sector: Sector | undefined, t: (k: string) => string, stats: Record<string, number | null | undefined>, overdueLen: number) {
     switch (sector) {
         case 'MARITIME':
         case 'AVIATION':
             return { label: t('dashboard.expiringCerts'), value: stats.expiringCerts ?? 0, icon: <ShieldCheck size={18} /> };
-        case 'TELECOMMUNICATIONS':
-            return slaEnabled
-                ? { label: t('dashboard.slaBreachRisk'), value: stats.slaBreachRisk ?? '—', icon: <AlertTriangle size={18} /> }
-                : { label: t('dashboard.criticalAlerts'), value: stats.criticalAlerts ?? overdueLen, icon: <AlertTriangle size={18} /> };
         case 'ENERGY':
             return { label: t('dashboard.criticalAlarms'), value: stats.criticalAlarms ?? overdueLen, icon: <AlertTriangle size={18} /> };
-        case 'WATER_WASTEWATER':
-            return { label: t('dashboard.regulatoryDue'), value: stats.regulatoryDue ?? '—', icon: <ShieldCheck size={18} /> };
-        case 'AGRICULTURE':
-            return { label: t('dashboard.seasonalTasks'), value: stats.seasonalTasks ?? '—', icon: <Calendar size={18} /> };
-        case 'CONSTRUCTION':
-            return { label: t('dashboard.siteRisks'), value: stats.siteRisks ?? '—', icon: <AlertTriangle size={18} /> };
         case 'TRANSPORTATION':
             return { label: t('dashboard.overdueServices'), value: stats.overdueServices ?? overdueLen, icon: <AlertTriangle size={18} /> };
         case 'FACILITY_MANAGEMENT':
@@ -139,10 +113,6 @@ export default function Dashboard() {
     const actorId = user?.id ?? null;
     const authzEpoch = user?.authzEpoch ?? null;
     const { can: canCapability } = useCapabilities(null);
-    const {
-        features: facilityFeatures,
-        hasAuthoritativeSnapshot: hasAuthoritativeFacilityFeatures,
-    } = useFacilityFeatures();
 
     const { data: statsData, isLoading: statsLoading } = useQuery({
         queryKey: queryKeys.dashboard.stats(facilityId),
@@ -184,15 +154,8 @@ export default function Dashboard() {
     const procurementApprovalCount = procurementCountData?.data?.count ?? 0;
 
     // V7.4: Sektörel KPI çözümleyiciler
-    const healthKpi = getHealthKpi(sector, t, stats);
-    // The persisted facility object is display metadata and can be stale after
-    // an admin changes the module toggle or the selected facility is revoked.
-    // A dashboard KPI must never disclose SLA state until the current server
-    // snapshot is fresh, active, and facility-scoped.  The backend `slas`
-    // aggregate remains untouched; this gate only controls its SLA-specific
-    // presentation path.
-    const dashboardSlaEnabled = hasAuthoritativeFacilityFeatures && facilityFeatures.SLA === true;
-    const criticalKpi = getCriticalKpi(sector, t, stats, overdue.length, dashboardSlaEnabled);
+    const healthKpi = getHealthKpi(t, stats);
+    const criticalKpi = getCriticalKpi(sector, t, stats, overdue.length);
     const criticalValue = Number(criticalKpi.value);
     const hasCriticalValue = Number.isFinite(criticalValue);
     const activeWorkKpi = getActiveWorkKpi(sector, t, stats);

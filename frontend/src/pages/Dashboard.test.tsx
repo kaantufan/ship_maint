@@ -221,19 +221,33 @@ describe('Dashboard exception-first IA and role gates', () => {
         expect(screen.queryByTestId('predictive-widgets')).not.toBeInTheDocument();
     });
 
-    it('renders unmeasured telecom KPIs as neutral instead of inventing a zero', () => {
+    it('renders an unmeasured health score as neutral instead of inventing a zero', () => {
         queryState.stats = { data: {} };
-        featureSnapshot.features = { SLA: true };
-        featureSnapshot.slaEnabled = true;
-        featureSnapshot.hasAuthoritativeSnapshot = true;
         renderPage(makeUser('VIEWER'), 'TELECOMMUNICATIONS', true);
 
-        const critical = screen.getByTestId('stat-dashboard.slaBreachRisk');
-        expect(within(critical).getByText('—')).toBeInTheDocument();
-        expect(critical).toHaveAttribute('data-icon-color', 'default');
-        const health = screen.getByTestId('stat-dashboard.networkUptime');
+        const health = screen.getByTestId('stat-dashboard.healthScore');
         expect(within(health).getByText('—')).toBeInTheDocument();
         expect(health).toHaveAttribute('data-icon-color', 'default');
+    });
+
+    it.each([
+        ['MANUFACTURING', 'dashboard.oeeScore', 'dashboard.criticalAlerts'],
+        ['ENERGY', 'dashboard.gridUptime', 'dashboard.criticalAlarms'],
+        ['TELECOMMUNICATIONS', 'dashboard.networkUptime', 'dashboard.criticalAlerts'],
+        ['WATER_WASTEWATER', 'dashboard.processUptime', 'dashboard.criticalAlerts'],
+        ['TRANSPORTATION', 'dashboard.fleetReadiness', 'dashboard.overdueServices'],
+        ['AGRICULTURE', 'dashboard.equipmentReadiness', 'dashboard.criticalAlerts'],
+        ['CONSTRUCTION', 'dashboard.equipmentReadiness', 'dashboard.criticalAlerts'],
+    ] as const)('%s hides sector KPI tiles that have no data source', (sector, sourcelessHealth, critical) => {
+        queryState.stats = { data: { healthScore: 80, criticalAlerts: 2, criticalAlarms: 2, overdueServices: 2 } };
+        renderPage(makeUser('VIEWER'), sector);
+
+        expect(screen.queryByTestId(`stat-${sourcelessHealth}`)).not.toBeInTheDocument();
+        for (const sourceless of ['dashboard.slaBreachRisk', 'dashboard.regulatoryDue', 'dashboard.seasonalTasks', 'dashboard.siteRisks']) {
+            expect(screen.queryByTestId(`stat-${sourceless}`)).not.toBeInTheDocument();
+        }
+        expect(within(screen.getByTestId('stat-dashboard.healthScore')).getByText('80%')).toBeInTheDocument();
+        expect(within(screen.getByTestId(`stat-${critical}`)).getByText('2')).toBeInTheDocument();
     });
 
     it.each(['loading', 'error', 'stale', 'inactive'] as const)(
@@ -264,7 +278,7 @@ describe('Dashboard exception-first IA and role gates', () => {
         expect(screen.getByTestId('stat-dashboard.criticalAlerts')).toBeInTheDocument();
     });
 
-    it('uses the authoritative enabled snapshot for ADMIN even when persisted metadata is disabled', () => {
+    it('never shows the SLA breach tile, even for ADMIN with an enabled snapshot', () => {
         queryState.stats = { data: { slaBreachRisk: 3 } };
         featureSnapshot.features = { SLA: true };
         featureSnapshot.slaEnabled = true;
@@ -272,9 +286,8 @@ describe('Dashboard exception-first IA and role gates', () => {
 
         renderPage(makeUser('ADMIN'), 'TELECOMMUNICATIONS', false);
 
-        const critical = screen.getByTestId('stat-dashboard.slaBreachRisk');
-        expect(within(critical).getByText('3')).toBeInTheDocument();
-        expect(screen.queryByTestId('stat-dashboard.criticalAlerts')).not.toBeInTheDocument();
+        expect(screen.queryByTestId('stat-dashboard.slaBreachRisk')).not.toBeInTheDocument();
+        expect(screen.getByTestId('stat-dashboard.criticalAlerts')).toBeInTheDocument();
     });
 
     it('shows the facility-scoped procurement approval queue only to approvers', () => {

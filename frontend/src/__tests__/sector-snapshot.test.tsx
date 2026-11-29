@@ -186,29 +186,18 @@ describe('Sidebar — REFERENCE section per sector', () => {
 });
 
 describe('Widget registry — sector composition', () => {
-    it('MANUFACTURING gets OEEDashboard', () => {
-        const ids = getWidgetsForSector('MANUFACTURING').map((w) => w.id);
-        expect(ids).toContain('oee');
+    // OEE, network uptime, seasonal tasks, project milestones and compliance
+    // status have no data source yet, so no sector shows them.
+    it.each(SECTORS)('%s shows no widget that only has an empty state', (sector) => {
+        const ids = getWidgetsForSector(sector).map((w) => w.id);
+        for (const id of ['oee', 'network-uptime', 'seasonal-tasks', 'project-milestones', 'compliance-status']) {
+            expect(ids).not.toContain(id);
+        }
     });
 
-    it('TELECOMMUNICATIONS gets NetworkUptimeBoard', () => {
-        const ids = getWidgetsForSector('TELECOMMUNICATIONS').map((w) => w.id);
-        expect(ids).toContain('network-uptime');
-    });
-
-    it('AGRICULTURE gets SeasonalTaskBoard', () => {
-        const ids = getWidgetsForSector('AGRICULTURE').map((w) => w.id);
-        expect(ids).toContain('seasonal-tasks');
-    });
-
-    it('CONSTRUCTION gets ProjectMilestones', () => {
-        const ids = getWidgetsForSector('CONSTRUCTION').map((w) => w.id);
-        expect(ids).toContain('project-milestones');
-    });
-
-    it('MARITIME gets CertificatesExpiring + ComplianceStatus', () => {
+    it('MARITIME gets CertificatesExpiring only', () => {
         const ids = getWidgetsForSector('MARITIME').map((w) => w.id);
-        expect(ids).toEqual(expect.arrayContaining(['certs-expiring', 'compliance-status']));
+        expect(ids).toEqual(['certs-expiring']);
     });
 
     it('DEFAULT gets no sector-specific widgets', () => {
