@@ -198,6 +198,23 @@ describe('operator error reports', () => {
         await waitFor(() => expect(mocks.adminErrorsAPI.groups).toHaveBeenLastCalledWith({ source: 'browser', days: 7, limit: 50 }));
     });
 
+    it('changes the period, refreshes, and reports a failed detail with a retry', async () => {
+        mocks.adminErrorsAPI.groups.mockResolvedValue([group]);
+        mocks.adminErrorsAPI.get.mockRejectedValue(new Error('offline'));
+        renderPage(<AdminErrors />, '/admin/errors');
+
+        fireEvent.click(await screen.findByText(HOSTILE));
+        const alert = await screen.findByRole('alert');
+        expect(alert).toHaveTextContent('admin.errorReports.loadFailed');
+        fireEvent.click(within(alert).getByRole('button', { name: 'common.retry' }));
+        await waitFor(() => expect(mocks.adminErrorsAPI.get).toHaveBeenCalledTimes(2));
+
+        fireEvent.click(screen.getByRole('button', { name: 'common.refresh' }));
+        await waitFor(() => expect(mocks.adminErrorsAPI.groups.mock.calls.length).toBeGreaterThanOrEqual(2));
+        fireEvent.change(screen.getByLabelText('admin.errorReports.period'), { target: { value: '30' } });
+        await waitFor(() => expect(mocks.adminErrorsAPI.groups).toHaveBeenLastCalledWith({ source: 'all', days: 30, limit: 50 }));
+    });
+
     it('shows empty and retryable error states', async () => {
         mocks.adminErrorsAPI.groups.mockRejectedValueOnce(new Error('offline')).mockResolvedValue([]);
         renderPage(<AdminErrors />, '/admin/errors');
