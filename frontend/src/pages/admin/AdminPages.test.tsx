@@ -754,4 +754,18 @@ describe('Platform dashboard', () => {
         expect(await screen.findByRole('alert')).toHaveTextContent('admin.dashboard.loadError');
         expect(screen.getByRole('button', { name: 'common.retry' })).toBeInTheDocument();
     });
+
+    it('keeps an open landing page under half of the analytics limit (30 requests per 15 minutes)', async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+        try {
+            renderQuery(<UltraPremiumDashboard />);
+            await vi.advanceTimersByTimeAsync(15 * 60 * 1000);
+            const analytics = mocks.analyticsAPI as Record<string, { mock: { calls: unknown[] } }>;
+            const calls = Object.values(analytics).reduce((sum, fn) => sum + fn.mock.calls.length, 0);
+            expect(mocks.analyticsAPI.getActivityLogs.mock.calls.length).toBeGreaterThan(1);
+            expect(calls).toBeLessThanOrEqual(30);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
 });

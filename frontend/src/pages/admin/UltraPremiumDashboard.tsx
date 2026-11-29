@@ -24,6 +24,14 @@ import AdminOperatorSignals from './AdminOperatorSignals';
 
 type Period = '7d' | '30d' | '90d';
 
+// The analytics API allows 60 requests per 15 minutes per IP; one open landing page must stay
+// under half of that (about 2 a minute): 5 reads on load, then overview and health every 3
+// minutes, activity every 2 minutes, trends only when 5 minutes stale. TanStack Query does not
+// run refetchInterval while the tab is hidden (refetchIntervalInBackground is false).
+const SLOW_POLL_MS = 180_000;
+const ACTIVITY_POLL_MS = 120_000;
+const TREND_STALE_MS = 300_000;
+
 interface OverviewData {
     totalUsers: number;
     activeUsers24h: number;
@@ -204,25 +212,30 @@ export default function UltraPremiumDashboard() {
     const overviewQuery = useQuery<OverviewData>({
         queryKey: ['admin', 'overview'],
         queryFn: () => analyticsAPI.getOverview(),
-        refetchInterval: 30000,
+        refetchInterval: SLOW_POLL_MS,
+        staleTime: SLOW_POLL_MS,
     });
     const usersQuery = useQuery<UsersAnalytics>({
         queryKey: ['admin', 'users', period],
         queryFn: () => analyticsAPI.getUsers(period),
+        staleTime: TREND_STALE_MS,
     });
     const worksQuery = useQuery<WorksAnalytics>({
         queryKey: ['admin', 'works', period],
         queryFn: () => analyticsAPI.getWorks(period),
+        staleTime: TREND_STALE_MS,
     });
     const logsQuery = useQuery<unknown>({
         queryKey: ['admin', 'logs'],
         queryFn: () => analyticsAPI.getActivityLogs({ limit: 8 }),
-        refetchInterval: 15000,
+        refetchInterval: ACTIVITY_POLL_MS,
+        staleTime: ACTIVITY_POLL_MS,
     });
     const healthQuery = useQuery<SystemHealth>({
         queryKey: ['admin', 'system-health'],
         queryFn: () => analyticsAPI.getSystemHealth(),
-        refetchInterval: 30000,
+        refetchInterval: SLOW_POLL_MS,
+        staleTime: SLOW_POLL_MS,
     });
 
     const overview = overviewQuery.data;
