@@ -251,7 +251,7 @@ router.post(
                         title: 'Neryth support replied',
                         message: 'Neryth support replied to your support message.',
                         // The bell opens /support after authorize-action re-checks it.
-                        metadata: { source: 'SUPPORT_THREAD', threadId: thread.id, actionUrl: '/support' },
+                        metadata: { source: 'SUPPORT_THREAD', threadId: thread.id, actionUrl: '/support', i18nKey: 'notifications.events.supportReply', i18nParams: {} },
                     },
                 });
                 await auditSupportMutation(req, {

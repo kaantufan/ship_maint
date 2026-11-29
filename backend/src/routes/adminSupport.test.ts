@@ -182,7 +182,7 @@ describe('admin support authorization and tenant writes', () => {
                 userId: 'user-1',
                 title: 'Neryth support replied',
                 message: 'Neryth support replied to your support message.',
-                metadata: { source: 'SUPPORT_THREAD', threadId: 'thread-1', actionUrl: '/support' },
+                metadata: { source: 'SUPPORT_THREAD', threadId: 'thread-1', actionUrl: '/support', i18nKey: 'notifications.events.supportReply', i18nParams: {} },
             }),
         }));
         expect(mockTx.supportThread.updateMany).toHaveBeenCalledWith(expect.objectContaining({
