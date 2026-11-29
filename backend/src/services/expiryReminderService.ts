@@ -242,7 +242,7 @@ export async function runCompanyExpiryCheck(companyId: string, now = new Date())
  * skipped; the run still throws at the end so pg-boss records the failure (and retries;
  * every step is idempotent).
  */
-export async function runExpiryCheck(now = new Date()) {
+export async function runExpiryCheck(now = new Date(), signal?: AbortSignal) {
     const totals = { companies: 0, failedCompanies: 0, certificates: 0, surveys: 0, reminders: 0 };
     let cursor: string | undefined;
     for (;;) {
@@ -261,6 +261,9 @@ export async function runExpiryCheck(now = new Date()) {
         cursor = companies[companies.length - 1].id;
 
         for (const company of companies) {
+            if (signal?.aborted) {
+                throw new Error(`Expiry check stopped after ${totals.companies} tenants: the job timed out`);
+            }
             totals.companies += 1;
             try {
                 const result = await runCompanyExpiryCheck(company.id, now);

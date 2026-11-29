@@ -38,6 +38,15 @@ const JOBS = {
 } as const;
 
 /**
+ * Queues that need more than pg-boss's defaults (15 min active limit, 2 retries, no delay).
+ * The expiry check walks every tenant: give it an hour, and space its retries so a retry
+ * never starts while a timed-out run is still stopping.
+ */
+const QUEUE_OPTIONS: Partial<Record<string, { expireInSeconds: number; retryLimit: number; retryDelay: number }>> = {
+    [JOBS.CERTIFICATE_SURVEY_EXPIRY]: { expireInSeconds: 3600, retryLimit: 2, retryDelay: 900 },
+};
+
+/**
  * Initialize pg-boss and register all job handlers.
  * Uses the same DATABASE_URL as Prisma — pg-boss creates its own schema.
  */
@@ -140,7 +149,14 @@ async function createQueues(): Promise<void> {
 
     for (const queue of allQueues) {
         try {
-            await boss.createQueue(queue);
+            const options = QUEUE_OPTIONS[queue];
+            if (options) {
+                await boss.createQueue(queue, options);
+                // createQueue ignores options for a queue that already exists.
+                await boss.updateQueue(queue, options);
+            } else {
+                await boss.createQueue(queue);
+            }
         } catch (error: unknown) {
             // Queue already exists — safe to ignore
             if (error instanceof Error && error.message.includes('already exists')) {
@@ -250,9 +266,10 @@ async function registerJobHandlers(): Promise<void> {
         }
     });
 
-    await boss.work(JOBS.CERTIFICATE_SURVEY_EXPIRY, { localConcurrency: 1 }, async () => {
+    await boss.work(JOBS.CERTIFICATE_SURVEY_EXPIRY, { localConcurrency: 1 }, async ([job]) => {
         try {
-            const result = await runExpiryCheck();
+            // pg-boss aborts the signal when the hour runs out; the walk stops at the next tenant.
+            const result = await runExpiryCheck(new Date(), job?.signal);
             logger.info('Job completed: certificate and survey expiry', { result });
         } catch (error) {
             logger.error('Job failed: certificate and survey expiry', { error });

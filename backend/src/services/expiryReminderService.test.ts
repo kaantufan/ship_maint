@@ -290,6 +290,15 @@ describe('runExpiryCheck', () => {
         expect(second).toMatchObject({ cursor: { id: `company-${EXPIRY_COMPANY_BATCH_SIZE - 1}` }, skip: 1 });
     });
 
+    it('stops at the next tenant once pg-boss aborts a timed-out run', async () => {
+        mocks.companyFindMany.mockResolvedValueOnce(companies(3));
+        const controller = new AbortController();
+        mocks.checkExpiryStatus.mockImplementationOnce(async () => { controller.abort(); return 1; });
+
+        await expect(runExpiryCheck(now, controller.signal)).rejects.toThrow('stopped after 1 tenants');
+        expect(mocks.checkExpiryStatus).toHaveBeenCalledTimes(1);
+    });
+
     it('stops on an empty page', async () => {
         mocks.companyFindMany.mockResolvedValueOnce([]);
         await expect(runExpiryCheck(now)).resolves.toMatchObject({ companies: 0 });

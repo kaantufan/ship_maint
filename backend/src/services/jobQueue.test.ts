@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => {
         on: vi.fn(),
         start: vi.fn().mockResolvedValue(undefined),
         createQueue: vi.fn().mockResolvedValue(undefined),
+        updateQueue: vi.fn().mockResolvedValue(undefined),
         work: vi.fn().mockResolvedValue(undefined),
         schedule: vi.fn().mockResolvedValue(undefined),
         send: vi.fn().mockResolvedValue('job-1'),
@@ -145,16 +146,20 @@ describe('job queue procurement outbox worker', () => {
         await retentionCall![2]();
         expect(mocks.purgeExpiredErrorTrackingLogs).toHaveBeenCalledOnce();
 
-        expect(mocks.boss.createQueue).toHaveBeenCalledWith(JOBS.CERTIFICATE_SURVEY_EXPIRY);
+        const expiryOptions = { expireInSeconds: 3600, retryLimit: 2, retryDelay: 900 };
+        expect(mocks.boss.createQueue).toHaveBeenCalledWith(JOBS.CERTIFICATE_SURVEY_EXPIRY, expiryOptions);
+        expect(mocks.boss.updateQueue).toHaveBeenCalledWith(JOBS.CERTIFICATE_SURVEY_EXPIRY, expiryOptions);
+        expect(mocks.boss.updateQueue).toHaveBeenCalledTimes(1);
         expect(mocks.boss.schedule).toHaveBeenCalledWith(JOBS.CERTIFICATE_SURVEY_EXPIRY, '0 5 * * *', {}, { tz: 'UTC' });
         const expiryCall = mocks.boss.work.mock.calls.find(
             (call: unknown[]) => call[0] === JOBS.CERTIFICATE_SURVEY_EXPIRY,
         );
         expect(expiryCall?.[1]).toEqual({ localConcurrency: 1 });
-        await expiryCall![2]();
-        expect(mocks.runExpiryCheck).toHaveBeenCalledOnce();
+        const signal = new AbortController().signal;
+        await expiryCall![2]([{ data: {}, signal }]);
+        expect(mocks.runExpiryCheck).toHaveBeenCalledWith(expect.any(Date), signal);
         mocks.runExpiryCheck.mockRejectedValueOnce(new Error('one tenant failed'));
-        await expect(expiryCall![2]()).rejects.toThrow('one tenant failed');
+        await expect(expiryCall![2]([{ data: {}, signal }])).rejects.toThrow('one tenant failed');
         expect(mocks.logger.error).toHaveBeenCalledWith('Job failed: certificate and survey expiry', expect.any(Object));
 
         const outboxCall = mocks.boss.work.mock.calls.find((call: any[]) => call[0] === JOBS.PROCUREMENT_OUTBOX_DRAIN);
