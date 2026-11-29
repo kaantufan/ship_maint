@@ -552,7 +552,7 @@ describe('Documents Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(400);
-            expect(res.body.error).toBe('No file uploaded');
+            expect(res.body.error).toEqual({ code: 'FILE_REQUIRED', message: 'No file uploaded' });
         });
 
         it('rejects a spoofed PDF before writing it to storage', async () => {
@@ -599,7 +599,7 @@ describe('Documents Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Maintenance record not found');
+            expect(res.body.error).toEqual({ code: 'MAINTENANCE_NOT_FOUND', message: 'Maintenance record not found' });
         });
 
         it('rejects a technician who neither owns nor manages the maintenance record', async () => {
@@ -832,7 +832,7 @@ describe('Documents Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(400);
-            expect(res.body.error).toBe('No file uploaded');
+            expect(res.body.error).toEqual({ code: 'FILE_REQUIRED', message: 'No file uploaded' });
         });
 
         it('returns 404 when work order not found', async () => {
@@ -851,7 +851,7 @@ describe('Documents Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Work order not found');
+            expect(res.body.error).toEqual({ code: 'WORK_ORDER_NOT_FOUND', message: 'Work order not found' });
         });
 
         it('allows the assigned technician to upload a work-order document', async () => {
@@ -983,7 +983,7 @@ describe('Documents Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Work order not found');
+            expect(res.body.error).toEqual({ code: 'WORK_ORDER_NOT_FOUND', message: 'Work order not found' });
             expect(mockDb.document.create).not.toHaveBeenCalled();
         });
 
@@ -1129,7 +1129,7 @@ describe('Documents Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Document not found');
+            expect(res.body.error).toEqual({ code: 'DOCUMENT_NOT_FOUND', message: 'Document not found' });
         });
 
         it('fails closed when a linked parent cannot resolve a facility', async () => {
@@ -1328,7 +1328,7 @@ describe('Documents Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(409);
-            expect(res.body.error).toBe('Approved maintenance records cannot be modified');
+            expect(res.body.error).toEqual({ code: 'MAINTENANCE_IMMUTABLE', message: 'Approved maintenance records cannot be modified' });
             expect(mockDb.$queryRaw).toHaveBeenCalledTimes(2);
             expect(mockDb.$queryRaw.mock.calls[0][0].values).toEqual([
                 'doc-maintenance',
@@ -1359,7 +1359,7 @@ describe('Documents Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(403);
-            expect(res.body.error).toBe('Cannot delete this document');
+            expect(res.body.error).toEqual({ code: 'DOCUMENT_DELETE_FORBIDDEN', message: 'Cannot delete this document' });
         });
 
         it('returns 404 when document to delete not found', async () => {
@@ -1373,7 +1373,7 @@ describe('Documents Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Document not found');
+            expect(res.body.error).toEqual({ code: 'DOCUMENT_NOT_FOUND', message: 'Document not found' });
         });
 
         it('returns 500 on internal error during delete', async () => {
@@ -1541,7 +1541,7 @@ describe('Documents Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Document not found');
+            expect(res.body.error).toEqual({ code: 'DOCUMENT_NOT_FOUND', message: 'Document not found' });
         });
 
         it('denies a document in an unassigned active facility', async () => {

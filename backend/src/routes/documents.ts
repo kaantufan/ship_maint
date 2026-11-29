@@ -195,7 +195,7 @@ function hasRankPermission(user: AuthenticatedUser, permission: string): boolean
 
 function sendDocumentScopeError(res: Response, error: unknown, fallback: string): boolean {
     if (!(error instanceof FacilityScopeError)) return false;
-    res.status(error.status).json({ success: false, error: error.message || fallback });
+    res.status(error.status).json({ success: false, error: { code: error.code, message: error.message || fallback } });
     return true;
 }
 
@@ -290,7 +290,7 @@ router.post(
             const db = getTenantPrisma(user.companyId);
 
             if (!file) {
-                res.status(400).json({ success: false, error: 'No file uploaded' });
+                res.status(400).json({ success: false, error: { code: 'FILE_REQUIRED', message: 'No file uploaded' } });
                 return;
             }
 
@@ -393,7 +393,7 @@ router.post(
             const db = getTenantPrisma(user.companyId);
 
             if (!file) {
-                res.status(400).json({ success: false, error: 'No file uploaded' });
+                res.status(400).json({ success: false, error: { code: 'FILE_REQUIRED', message: 'No file uploaded' } });
                 return;
             }
 
@@ -533,7 +533,7 @@ router.get(
         });
 
         if (!document) {
-            res.status(404).json({ success: false, error: 'Document not found' });
+            res.status(404).json({ success: false, error: { code: 'DOCUMENT_NOT_FOUND', message: 'Document not found' } });
             return;
         }
 
@@ -598,7 +598,7 @@ router.get(
         });
 
         if (!document) {
-            res.status(404).json({ success: false, error: 'Document not found' });
+            res.status(404).json({ success: false, error: { code: 'DOCUMENT_NOT_FOUND', message: 'Document not found' } });
             return;
         }
 
