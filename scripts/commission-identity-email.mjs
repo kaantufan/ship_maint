@@ -211,6 +211,7 @@ async function runProvision() {
     'COMMISSION_ADMIN_IDENTIFIER', 'COMMISSION_ADMIN_PASSWORD', 'COMMISSION_ORGANIZATION',
     'COMMISSION_MEMBER_NAME', 'COMMISSION_MEMBER_EMAIL', 'COMMISSION_MEMBER_ROLE',
   ]);
+  const memberRankId = process.env.COMMISSION_MEMBER_RANK_ID ?? '';
   addDomain(process.env.COMMISSION_ADMIN_IDENTIFIER);
   addDomain(process.env.COMMISSION_MEMBER_EMAIL);
   const adminToken = await login(process.env.COMMISSION_ADMIN_IDENTIFIER, process.env.COMMISSION_ADMIN_PASSWORD);
@@ -232,6 +233,7 @@ async function runProvision() {
       name: process.env.COMMISSION_MEMBER_NAME,
       email: process.env.COMMISSION_MEMBER_EMAIL,
       accessRole: process.env.COMMISSION_MEMBER_ROLE,
+      ...(memberRankId ? { operationalRankId: memberRankId } : {}),
       facilityIds: (process.env.COMMISSION_MEMBER_FACILITY_IDS ?? '').split(',').filter(Boolean),
       partIds: [],
     },
@@ -336,6 +338,11 @@ if (mode === 'live') {
   const localHttp = parsed.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(parsed.hostname)
     && process.env.COMMISSION_ALLOW_HTTP_LOCALHOST === 'true';
   if (parsed.protocol !== 'https:' && !localHttp) throw new Error('Live commissioning requires HTTPS.');
+  // The API rejects MANAGER/TECHNICIAN invites without a personnel duty (OPERATIONAL_RANK_REQUIRED).
+  if (phase === 'provision' && ['MANAGER', 'TECHNICIAN'].includes((process.env.COMMISSION_MEMBER_ROLE ?? '').trim().toUpperCase())
+    && !process.env.COMMISSION_MEMBER_RANK_ID) {
+    throw new Error('COMMISSION_MEMBER_RANK_ID is required when COMMISSION_MEMBER_ROLE is MANAGER or TECHNICIAN.');
+  }
   if (phase === 'reset' && (!requireManualAssertions || !manualAssertionsPass)) {
     throw new Error('Live reset commissioning requires every manual mail assertion to be pass and COMMISSION_REQUIRE_MANUAL_ASSERTIONS=true.');
   }
