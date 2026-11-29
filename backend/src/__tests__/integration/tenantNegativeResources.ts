@@ -31,6 +31,8 @@ export interface Resource {
      * against an F2 row of the SAME tenant, which must be refused.
      */
     facilityScoped?: Verb[];
+    /** Error code the same-tenant F2 refusal must carry, proving it came from facility scope and not another rule. */
+    facilityDeniedCode?: string;
     /** Documented, reproduced leak: the facility-isolation checks of this resource run as `it.fails` until it is fixed. */
     knownLeak?: string;
     /** false when a route is hard-rate-limited so tightly (api-keys: 5/h) that the attacker's own-row control would trip it. */
@@ -72,10 +74,13 @@ async function seedWorkOrder(t: SeededTenant, f = t.f1) {
     const wo = await addWorkOrder(t, f, { id, title: `${t.marker} wo ${id}` });
     return { id: wo.id };
 }
-/** Checklist changes need the assignee or WORK_ORDER_MANAGE; the seeded F1 manager has no rank, so F1 orders are theirs. */
+/**
+ * Checklist changes need the assignee or WORK_ORDER_MANAGE and the seeded manager has no rank, so every order is
+ * assigned to them, in F2 too: a refusal there can then only come from facility scope, never from the assignee rule.
+ */
 async function seedManagerWorkOrder(t: SeededTenant, f = t.f1) {
     const id = uuid();
-    const wo = await addWorkOrder(t, f, { id, title: `${t.marker} wo ${id}`, ...(f === t.f1 ? { assignedToId: t.users.MANAGER } : {}) });
+    const wo = await addWorkOrder(t, f, { id, title: `${t.marker} wo ${id}`, assignedToId: t.users.MANAGER });
     return { id: wo.id };
 }
 
@@ -109,6 +114,7 @@ export const resources: Resource[] = [
     {
         name: 'work-orders',
         facilityScoped: ['read', 'list', 'child'],
+        facilityDeniedCode: 'WORK_ORDER_FORBIDDEN',
         seed: seedManagerWorkOrder,
         fingerprint: async (v) => snap(await prisma.workOrder.findUnique({ where: { id: v.id } })),
         read: (v) => ({ method: 'GET', path: `/api/v1/work-orders/${v.id}` }),
@@ -142,6 +148,7 @@ export const resources: Resource[] = [
     {
         name: 'work-order-checklist-items',
         facilityScoped: ['update', 'remove'],
+        facilityDeniedCode: 'WORK_ORDER_FORBIDDEN',
         async seed(t, f = t.f1) {
             const wo = await seedManagerWorkOrder(t, f);
             const id = uuid();
