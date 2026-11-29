@@ -2226,7 +2226,6 @@
     "filter": "Filter",
     "finding": "Finding",
     "findings": "Findings",
-    "findingsPlural": "Findings",
     "loadError": "Failed to load surveys",
     "loadErrorDesc": "Check your connection and try again.",
     "markCompleted": "Mark Completed",
@@ -2249,7 +2248,6 @@
       "POSTPONED": "Postponed",
       "SCHEDULED": "Scheduled"
     },
-    "subtitle": "survey records",
     "surveyType": "Survey Type",
     "surveyor": "Surveyor",
     "surveyorEmail": "Surveyor Email",

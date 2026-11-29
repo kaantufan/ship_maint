@@ -2093,7 +2093,6 @@
   },
   "surveys": {
     "title": "Sörveyler",
-    "subtitle": "anket kayıtlı",
     "create": "Yeni Anket",
     "edit": "Anketi Düzenle",
     "filter": "Filtrele",
@@ -2124,7 +2123,6 @@
     "notesPlaceholder": "Ek notlar...",
     "findings": "Bulgular",
     "finding": "bulgu",
-    "findingsPlural": "bulgu",
     "noDescription": "Açıklama yok",
     "surveyor": "Denetçi",
     "daysOverdue": "gün gecikmiş",

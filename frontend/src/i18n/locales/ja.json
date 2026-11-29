@@ -1458,7 +1458,6 @@
       "COMPLETED": "完了",
       "IN_PROGRESS": "進行中"
     },
-    "findingsPlural": "件の指摘事項",
     "addFirst": "最初のサーベイを追加",
     "notesPlaceholder": "追加メモ...",
     "classSocietyRequired": "船級協会は必須です",
@@ -1482,7 +1481,6 @@
     "statusUpdated": "ステータスが更新されました",
     "noSurveysHint": "新しいサーベイを追加して始めましょう",
     "estimatedCost": "見積コスト",
-    "subtitle": "件のサーベイ記録",
     "surveyorNamePlaceholder": "検査員の氏名",
     "deleteTitle": "サーベイを削除",
     "delete": "削除",
