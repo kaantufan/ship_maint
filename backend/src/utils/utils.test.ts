@@ -1135,6 +1135,19 @@ describe('generatePlannedWorkOrders', () => {
             expect(data.description).toBe('MV Atlantic › Cooling › Pump Seal\n2026-01-22 → 2026-02-24 (30 d)');
         });
 
+        it('cuts an over-long title on whole characters with an ellipsis', async () => {
+            mockPrisma.part.findMany.mockResolvedValue([schedulerPart({ name: `${'A'.repeat(253)}😀😀` } as never)]);
+            mockPrisma.maintenanceRecord.findFirst.mockResolvedValue({
+                maintenanceType: { name: 'Periodic', companyId: 'comp-wo' },
+            });
+
+            await generatePlannedWorkOrders();
+
+            const title: string = mockPrisma.workOrder.create.mock.calls[0][0].data.title;
+            expect(title.length).toBeLessThanOrEqual(255);
+            expect(title).toBe(`${'A'.repeat(253)}…`);
+        });
+
         it('adds the counter line for an hours-tracked part', async () => {
             const part = {
                 ...schedulerPart(), runningHoursEnabled: true, currentRunningHours: 1490.4, nextMaintenanceHours: 1500,

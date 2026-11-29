@@ -13,6 +13,8 @@ import logger from '../config/logger';
 
 /** How long a cancelled planned order keeps an hours-due part from getting a new one. */
 const HOURS_CANCEL_COOL_OFF_DAYS = 14;
+/** Work-order title limit of the API validators. */
+const TITLE_MAX_LENGTH = 255;
 
 // ON_HOLD is paused but still open work, so it blocks a duplicate planned work order
 // (the same view getWorkOrderStats takes). It is never reported overdue, hence the
@@ -93,7 +95,14 @@ function plannedPriority(due: ReturnType<typeof plannedMaintenanceDue>): Priorit
 // The order's PLANNED type is shown translated by every client.
 function plannedTitle(partName: string, maintenanceType: { name: string; companyId: string } | null | undefined, companyId: string) {
     const title = maintenanceType && maintenanceType.companyId === companyId ? `${partName} - ${maintenanceType.name}` : partName;
-    return title;
+    if (title.length <= TITLE_MAX_LENGTH) return title;
+    // Cut on whole code points (never half a surrogate pair) and keep room for the ellipsis.
+    let cut = '';
+    for (const char of title) {
+        if (cut.length + char.length > TITLE_MAX_LENGTH - 1) break;
+        cut += char;
+    }
+    return `${cut}…`;
 }
 
 const isoDay = (date: Date | null) => (date ? date.toISOString().slice(0, 10) : '—');
