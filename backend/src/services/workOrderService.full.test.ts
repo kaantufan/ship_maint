@@ -17,6 +17,7 @@ import {
     WorkOrderCompletionRequiredError,
     WorkOrderAuthorizationError,
     WorkOrderMaterialsNotReturnedError,
+    assertNoUnreturnedMaterials,
     CreateWorkOrderInput,
     UpdateWorkOrderInput,
     CompleteWorkOrderInput,
@@ -816,45 +817,33 @@ describe('changeWorkOrderStatus', () => {
         expect(notifyMobileRecordChanged).not.toHaveBeenCalled();
     });
 
-    describe('cancel with issued stock', () => {
+    describe('stock on cancel and delete', () => {
         const line = (issued: string, returned: string) => ({
             issuedQuantity: new Prisma.Decimal(issued), returnedQuantity: new Prisma.Decimal(returned),
         });
 
-        it('refuses to cancel while issued material is not fully returned, after claiming the row', async () => {
+        it('cancels with used material recorded; used parts stay consumed', async () => {
             const existing = buildWorkOrder({ status: 'IN_PROGRESS', version: 2 });
-            db.workOrder.findFirst.mockResolvedValue(existing);
-            db.workOrderMaterialLine.findMany.mockResolvedValue([line('2', '2'), line('1.5', '0.5')]);
+            db.workOrder.findFirst
+                .mockResolvedValueOnce(existing)
+                .mockResolvedValueOnce({ ...existing, status: 'CANCELLED', version: 3 });
+            db.workOrderMaterialLine.findMany.mockResolvedValue([line('1.5', '0.5')]);
 
-            await expect(changeWorkOrderStatus(db, existing.id, WorkOrderStatus.CANCELLED, 2, testUser))
-                .rejects.toBeInstanceOf(WorkOrderMaterialsNotReturnedError);
-            expect(db.workOrder.updateMany.mock.invocationCallOrder[0])
-                .toBeLessThan(db.workOrderMaterialLine.findMany.mock.invocationCallOrder[0]);
+            const result = await changeWorkOrderStatus(db, existing.id, WorkOrderStatus.CANCELLED, 2, testUser);
+            expect(result.status).toBe('CANCELLED');
+            expect(db.workOrderMaterialLine.findMany).not.toHaveBeenCalled();
+        });
+
+        it('delete guard: blocks only while some used quantity is not returned', async () => {
+            db.workOrderMaterialLine.findMany.mockResolvedValue([line('2', '2'), line('1.5', '0.5')]);
+            await expect(assertNoUnreturnedMaterials(db, 'wo-1')).rejects.toBeInstanceOf(WorkOrderMaterialsNotReturnedError);
             expect(db.workOrderMaterialLine.findMany).toHaveBeenCalledWith({
-                where: { workOrderId: existing.id },
+                where: { workOrderId: 'wo-1' },
                 select: { issuedQuantity: true, returnedQuantity: true },
             });
-            expect(db.workOrderAudit.create).not.toHaveBeenCalled();
-        });
 
-        it('cancels once every issued quantity has been returned', async () => {
-            const existing = buildWorkOrder({ status: 'OPEN', version: 1 });
-            db.workOrder.findFirst
-                .mockResolvedValueOnce(existing)
-                .mockResolvedValueOnce({ ...existing, status: 'CANCELLED', version: 2 });
             db.workOrderMaterialLine.findMany.mockResolvedValue([line('3', '3')]);
-
-            const result = await changeWorkOrderStatus(db, existing.id, WorkOrderStatus.CANCELLED, 1, testUser);
-            expect(result.status).toBe('CANCELLED');
-        });
-
-        it('does not look at materials for other transitions', async () => {
-            const existing = buildWorkOrder({ status: 'OPEN', version: 1 });
-            db.workOrder.findFirst
-                .mockResolvedValueOnce(existing)
-                .mockResolvedValueOnce({ ...existing, status: 'IN_PROGRESS', version: 2 });
-            await changeWorkOrderStatus(db, existing.id, WorkOrderStatus.IN_PROGRESS, 1, testUser);
-            expect(db.workOrderMaterialLine.findMany).not.toHaveBeenCalled();
+            await expect(assertNoUnreturnedMaterials(db, 'wo-1')).resolves.toBeUndefined();
         });
     });
 

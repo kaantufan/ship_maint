@@ -479,7 +479,32 @@ describe('work-order material ledger', () => {
         }, actor)).rejects.toMatchObject({ code: 'IDEMPOTENCY_KEY_REUSED' });
     });
 
-    it('maps return line, CAS, and cancelled-work-order conflicts before stock mutation', async () => {
+    it('accepts a versioned, audited return on a cancelled work order', async () => {
+        db.workOrder.findFirst.mockResolvedValue({ id: workOrderId, companyId: actor.companyId, facilityId, status: WorkOrderStatus.CANCELLED, assignedToId: actor.id, title: 'Cancelled' });
+        db.workOrderMaterialLine.findFirst.mockResolvedValue({
+            id: 'line-1', companyId: actor.companyId, workOrderId, inventoryItemId: itemId,
+            issuedQuantity: decimal(2), returnedQuantity: decimal(0), version: 1,
+        });
+
+        const result = await returnWorkOrderMaterial(db, workOrderId, {
+            inventoryItemId: itemId, quantity: quantity(1), lineExpectedVersion: 1, inventoryExpectedVersion: 1,
+            idempotencyKey: 'return-after-cancel', reason: 'Not fitted',
+        }, actor);
+
+        expect(result).toEqual(expect.objectContaining({ kind: 'WORK_ORDER_RETURN', replayed: false }));
+        expect(db.stockMovement.create).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({ type: 'IN', source: 'WORK_ORDER_RETURN', inventoryCommandId: 'command-1' }),
+        }));
+    });
+
+    it('still refuses to consume on a cancelled work order', async () => {
+        db.workOrder.findFirst.mockResolvedValue({ id: workOrderId, companyId: actor.companyId, facilityId, status: WorkOrderStatus.CANCELLED, assignedToId: actor.id, title: 'Cancelled' });
+        await expect(consumeWorkOrderMaterials(db, workOrderId, {
+            items: [{ inventoryItemId: itemId, quantity: quantity(1), expectedVersion: 1 }], idempotencyKey: 'consume-cancelled',
+        }, actor)).rejects.toMatchObject({ status: 409, code: 'WORK_ORDER_NOT_MATERIAL_READY' });
+    });
+
+    it('maps return line and CAS conflicts before stock mutation', async () => {
         await expect(returnWorkOrderMaterial(db, workOrderId, {
             inventoryItemId: itemId, quantity: quantity(1), lineExpectedVersion: 1, inventoryExpectedVersion: 1,
             idempotencyKey: 'return-missing', reason: 'Return',
@@ -490,12 +515,6 @@ describe('work-order material ledger', () => {
             inventoryItemId: itemId, quantity: quantity(1), lineExpectedVersion: 1, inventoryExpectedVersion: 1,
             idempotencyKey: 'return-version', reason: 'Return',
         }, actor)).rejects.toMatchObject({ code: 'MATERIAL_LINE_VERSION_CONFLICT' });
-
-        db.workOrder.findFirst.mockResolvedValueOnce({ id: workOrderId, companyId: actor.companyId, facilityId, status: WorkOrderStatus.CANCELLED, assignedToId: actor.id, title: 'Cancelled' });
-        await expect(returnWorkOrderMaterial(db, workOrderId, {
-            inventoryItemId: itemId, quantity: quantity(1), lineExpectedVersion: 1, inventoryExpectedVersion: 1,
-            idempotencyKey: 'return-cancelled', reason: 'Return',
-        }, actor)).rejects.toMatchObject({ code: 'WORK_ORDER_NOT_MATERIAL_READY' });
     });
 
     it('handles missing inventory, existing material lines, and low-stock notifications', async () => {

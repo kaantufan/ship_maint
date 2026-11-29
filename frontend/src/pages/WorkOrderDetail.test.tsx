@@ -495,6 +495,16 @@ describe('WorkOrderDetail', () => {
             await waitFor(() => expect(mockWorkOrdersAPI.changeStatus).toHaveBeenCalledWith('wo-1', 'CANCELLED', 1));
         });
 
+        it('warns in the cancel confirmation that used materials stay deducted', async () => {
+            mockWorkOrdersAPI.getById.mockResolvedValue({
+                data: { ...inProgressWithChecklist(), stockMovements: [{ id: 'move-1', type: 'OUT' }] },
+            });
+            renderWorkOrder();
+            fireEvent.click(await screen.findByRole('button', { name: 'workOrders.cancelAction' }));
+            const dialog = await screen.findByRole('dialog', { name: 'workOrders.cancelConfirmTitle' });
+            expect(within(dialog).getByText('workOrders.cancelConfirmMessage workOrders.cancelMaterialsNote')).toBeInTheDocument();
+        });
+
         it('names the icon-only controls and exposes the checklist toggle as a checkbox (A11Y-01)', async () => {
             renderWorkOrder();
             const toggle = await screen.findByRole('checkbox', { name: 'Inspect seal' });

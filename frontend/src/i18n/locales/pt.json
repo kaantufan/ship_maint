@@ -575,6 +575,7 @@
     "confirmDeleteTimeEntryTitle": "Excluir o registro de tempo?",
     "totalTime": "Tempo total",
     "checklistStepRemoved": "Etapa removida",
+    "cancelMaterialsNote": "Os materiais usados continuam descontados do estoque; devolva os não usados em Materiais usados.",
     "saveAsDraft": "Salvar como rascunho",
     "commentPhotos": {
       "invalid": "{{name}}: só é possível anexar fotos JPEG, PNG, GIF ou WebP",
@@ -1284,7 +1285,7 @@
     "WORK_ORDER_NOT_FOUND": "Ordem de serviço não encontrada",
     "WORK_ORDER_FETCH_FAILED": "Falha ao obter ordem de serviço",
     "WORK_ORDER_WAITING_FORBIDDEN": "Somente o responsável ou administrador pode definir o motivo de espera",
-    "WORK_ORDER_MATERIALS_NOT_RETURNED": "Foram retirados materiais para esta ordem de trabalho. Devolva-os em Materiais usados antes de cancelá-la ou excluí-la.",
+    "WORK_ORDER_MATERIALS_NOT_RETURNED": "Esta ordem de trabalho tem materiais registrados como usados, por isso não pode ser excluída. Mantenha-a (cancele-a se o trabalho não for feito) e devolva os materiais não usados em Materiais usados.",
     "PERSONNEL_NOT_FOUND": "Pessoal não encontrado",
     "PERSONNEL_RANK_FORBIDDEN": "Você não tem permissão para gerenciar pessoal com esta classificação",
     "PERSONNEL_FETCH_FAILED": "Falha ao obter pessoal",

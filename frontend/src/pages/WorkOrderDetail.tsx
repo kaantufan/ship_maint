@@ -543,6 +543,7 @@ export default function WorkOrderDetail() {
                         partId={workOrder.partId}
                         canEdit={canEdit}
                         isFinished={isFinished}
+                        canReturn={!isFinished || workOrder.status === 'CANCELLED'}
                     />
 
                     {/* Documents */}
@@ -914,7 +915,9 @@ export default function WorkOrderDetail() {
                     await handleStatusChange('CANCELLED');
                 }}
                 title={i18t('workOrders.cancelConfirmTitle')}
-                message={i18t('workOrders.cancelConfirmMessage')}
+                message={workOrder.stockMovements?.length
+                    ? `${i18t('workOrders.cancelConfirmMessage')} ${i18t('workOrders.cancelMaterialsNote')}`
+                    : i18t('workOrders.cancelConfirmMessage')}
                 confirmText={i18t('workOrders.cancelConfirmAction')}
                 cancelText={i18t('workOrders.cancelKeep')}
                 isDestructive

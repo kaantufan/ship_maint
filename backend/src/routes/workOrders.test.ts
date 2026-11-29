@@ -81,7 +81,7 @@ vi.mock('../services/workOrderService', () => {
     };
     const _WorkOrderMaterialsNotReturnedError = class extends _BusinessRuleError {
         readonly code = 'WORK_ORDER_MATERIALS_NOT_RETURNED';
-        constructor(m = 'Return the issued materials before cancelling or deleting this work order') {
+        constructor(m = 'Materials are recorded as used on this work order, so it cannot be deleted.') {
             super(m);
             this.name = 'WorkOrderMaterialsNotReturnedError';
         }
@@ -1189,19 +1189,6 @@ describe('PUT /:id - update work order', () => {
 // =====================================================================
 describe('PATCH /:id/status - change status', () => {
     const handler = getRouteHandler(router, 'patch', '/:id/status');
-
-    it('answers a coded 422 when cancelling with unreturned material', async () => {
-        vi.mocked(changeWorkOrderStatus).mockRejectedValue(new WorkOrderMaterialsNotReturnedError());
-        const res = createMockRes();
-
-        await handler(createMockReq({ user: createMockUser(), params: { id: 'wo-1' }, body: { status: 'CANCELLED', version: 1 } }), res);
-
-        expect(res.statusCode).toBe(422);
-        expect(res.body.error).toEqual({
-            code: 'WORK_ORDER_MATERIALS_NOT_RETURNED',
-            message: 'Return the issued materials before cancelling or deleting this work order',
-        });
-    });
 
     it('should change status successfully', async () => {
         const updated = buildWorkOrder({ id: 'wo-1', status: 'OPEN' });

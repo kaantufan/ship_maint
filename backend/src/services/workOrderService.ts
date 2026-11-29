@@ -94,7 +94,7 @@ export class WorkOrderAuthorizationError extends BusinessRuleError {
 export class WorkOrderMaterialsNotReturnedError extends BusinessRuleError {
     readonly code = 'WORK_ORDER_MATERIALS_NOT_RETURNED';
 
-    constructor(message = 'Return the issued materials before cancelling or deleting this work order') {
+    constructor(message = 'Materials are recorded as used on this work order, so it cannot be deleted. Keep it (cancel it if the job is not going ahead) and return any unused materials') {
         super(message);
         this.name = 'WorkOrderMaterialsNotReturnedError';
     }
@@ -264,9 +264,10 @@ async function lockAuthorizedWorkOrderExecution(
 }
 
 /**
- * Cancel and delete never move stock: like every other stock change they leave that to the
- * explicit, versioned "return material" command. Call after the work-order row is claimed
- * (locked) so a concurrent consume either committed first or waits and then sees the new state.
+ * Delete never moves stock and must not hide consumption: an order with used material stays.
+ * Unused parts go back through the explicit, versioned "return material" command (also allowed
+ * on cancelled orders). Call after the work-order row is claimed (locked) so a concurrent
+ * consume either committed first or waits and then sees the new state.
  */
 export async function assertNoUnreturnedMaterials(tx: WorkOrderTransactionClient, workOrderId: string): Promise<void> {
     const lines = await tx.workOrderMaterialLine.findMany({
@@ -805,9 +806,6 @@ export async function changeWorkOrderStatus(
         });
         if (claimed.count !== 1) {
             throw new OptimisticLockError();
-        }
-        if (newStatus === 'CANCELLED') {
-            await assertNoUnreturnedMaterials(tx, id);
         }
 
         await recordWorkOrderAudit(tx, {

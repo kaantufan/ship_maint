@@ -401,9 +401,7 @@ function assertCanMutateWorkOrder(
     if (operation === 'consume' && !materialReadyStatuses.includes(workOrder.status)) {
         fail(409, 'WORK_ORDER_NOT_MATERIAL_READY', 'Materials can only be consumed from an open work order');
     }
-    if (operation === 'return' && workOrder.status === WorkOrderStatus.CANCELLED) {
-        fail(409, 'WORK_ORDER_NOT_MATERIAL_READY', 'Cancelled work orders cannot receive material returns');
-    }
+    // Returns stay allowed after a cancel so unused parts can go back on the shelf.
     if (workOrder.status === WorkOrderStatus.COMPLETED && !isManagerOrAbove(actor.role)) {
         fail(403, 'MATERIAL_MUTATION_FORBIDDEN', 'Only a manager may correct completed work-order materials');
     }

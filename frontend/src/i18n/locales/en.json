@@ -619,6 +619,7 @@
     "confirmDeleteTimeEntryTitle": "Delete time entry?",
     "totalTime": "Total Time",
     "checklistStepRemoved": "Step removed",
+    "cancelMaterialsNote": "Used materials stay deducted from stock; return unused ones under Materials Used.",
     "saveAsDraft": "Save as draft",
     "commentPhotos": {
       "invalid": "{{name}}: only JPEG, PNG, GIF or WebP photos can be attached",
@@ -1632,7 +1633,7 @@
     "WORK_ORDER_NOT_FOUND": "Work order not found",
     "WORK_ORDER_FETCH_FAILED": "Failed to fetch work order",
     "WORK_ORDER_WAITING_FORBIDDEN": "Only the assignee or an admin can set the waiting reason",
-    "WORK_ORDER_MATERIALS_NOT_RETURNED": "Materials were issued to this work order. Return them under Materials Used before cancelling or deleting it.",
+    "WORK_ORDER_MATERIALS_NOT_RETURNED": "Materials are recorded as used on this work order, so it cannot be deleted. Keep it (cancel it if the job is not going ahead) and return any unused materials under Materials Used.",
     "PERSONNEL_NOT_FOUND": "Personnel not found",
     "PERSONNEL_RANK_FORBIDDEN": "You do not have permission to manage this personnel rank",
     "PERSONNEL_FETCH_FAILED": "Failed to fetch personnel",

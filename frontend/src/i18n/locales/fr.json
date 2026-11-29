@@ -575,6 +575,7 @@
     "confirmDeleteTimeEntryTitle": "Supprimer l'entrée de temps ?",
     "totalTime": "Temps total",
     "checklistStepRemoved": "Étape supprimée",
+    "cancelMaterialsNote": "Les matériaux utilisés restent déduits du stock ; retournez ceux non utilisés dans Matériaux utilisés.",
     "saveAsDraft": "Enregistrer comme brouillon",
     "commentPhotos": {
       "invalid": "{{name}} : seules les photos JPEG, PNG, GIF ou WebP peuvent être jointes",
@@ -1284,7 +1285,7 @@
     "WORK_ORDER_NOT_FOUND": "Ordre de travail introuvable",
     "WORK_ORDER_FETCH_FAILED": "Impossible de récupérer l'ordre de travail",
     "WORK_ORDER_WAITING_FORBIDDEN": "Seul l'assigné ou un administrateur peut définir la raison d'attente",
-    "WORK_ORDER_MATERIALS_NOT_RETURNED": "Des matériaux ont été sortis pour cet ordre de travail. Retournez-les dans Matériaux utilisés avant de l'annuler ou de le supprimer.",
+    "WORK_ORDER_MATERIALS_NOT_RETURNED": "Des matériaux sont enregistrés comme utilisés sur cet ordre de travail, il ne peut donc pas être supprimé. Conservez-le (annulez-le si le travail n'a pas lieu) et retournez les matériaux non utilisés dans Matériaux utilisés.",
     "PERSONNEL_NOT_FOUND": "Personnel introuvable",
     "PERSONNEL_RANK_FORBIDDEN": "Vous n'avez pas la permission de gérer le personnel avec ce rang",
     "PERSONNEL_FETCH_FAILED": "Impossible de récupérer le personnel",
