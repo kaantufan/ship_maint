@@ -482,6 +482,37 @@ function checklistNoFindings(items: ReadonlyArray<{ description: string }>): str
     return lines.join('\n');
 }
 
+/**
+ * The counter as of a mobile completion's (device) date: this batch's own applied reading of the
+ * part; else the latest logged reading at or before that date; else the current counter. A
+ * colleague's later, higher reading, or a sync days after the work, must not be credited to it.
+ */
+async function counterAtCompletion(
+    tx: TenantPrismaClient,
+    operation: MobileSyncOperation,
+    actor: MobileActor,
+    partId: string,
+    completedAt: Date,
+    currentRunningHours: number,
+): Promise<number> {
+    const ownReading = await tx.mobileSyncOperation.findFirst({
+        where: {
+            companyId: actor.companyId, batchId: operation.batchId, operationType: 'MEASUREMENT_APPEND',
+            entityId: partId, status: 'APPLIED',
+        },
+        orderBy: { batchOrder: 'desc' },
+        select: { payload: true },
+    });
+    const own = Number((ownReading?.payload as { reading?: unknown } | null | undefined)?.reading);
+    if (ownReading && Number.isFinite(own)) return own;
+    const logged = await tx.runningHoursLog.findFirst({
+        where: { companyId: actor.companyId, partId, recordedAt: { lte: completedAt } },
+        orderBy: { recordedAt: 'desc' },
+        select: { reading: true },
+    });
+    return logged?.reading ?? currentRunningHours;
+}
+
 async function applyCompletion(
     tx: TenantPrismaClient,
     operation: MobileSyncOperation,
@@ -538,7 +569,9 @@ async function applyCompletion(
                 partId: workOrder.partId,
                 performedDate: completedAt,
                 workDescription,
-                runningHoursReading: meteredPart?.runningHoursEnabled ? meteredPart.currentRunningHours : null,
+                runningHoursReading: meteredPart?.runningHoursEnabled
+                    ? await counterAtCompletion(tx, operation, actor, workOrder.partId, completedAt, meteredPart.currentRunningHours)
+                    : null,
                 // The finding leads, so an approver reads it first.
                 notes: findings ? [findings, notes].filter(Boolean).join('\n\n') : notes,
                 performedById: actor.id,

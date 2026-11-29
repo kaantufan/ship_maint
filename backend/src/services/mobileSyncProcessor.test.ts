@@ -85,7 +85,7 @@ function domainDb(workOrderOverrides: Record<string, unknown> = {}) {
             findFirst: vi.fn().mockResolvedValue({ id: ENTITY_ID, version: 4, currentRunningHours: 10, runningHoursEnabled: true }),
             updateMany: vi.fn().mockResolvedValue({ count: 1 }),
         },
-        runningHoursLog: { create: vi.fn().mockResolvedValue({ id: 'reading-id' }) },
+        runningHoursLog: { create: vi.fn().mockResolvedValue({ id: 'reading-id' }), findFirst: vi.fn().mockResolvedValue(null) },
         workOrderComment: { create: vi.fn().mockResolvedValue({ id: 'comment-id', createdAt: new Date('2026-08-12T10:01:00.000Z') }) },
         timeEntry: { findFirst: vi.fn().mockResolvedValue(null), create: vi.fn().mockResolvedValue({ id: 'time-entry-id' }) },
         mobileAttachmentUpload: {
@@ -325,6 +325,64 @@ describe('mobile durable-sync processor', () => {
         await applyMobileOperation(unmetered as never, operation('WORK_ORDER_COMPLETION_SUBMIT', { expectedVersion: 4 }) as never, actor);
 
         expect(unmetered.maintenanceRecord.create.mock.calls[0][0].data.runningHoursReading).toBeNull();
+    });
+
+    it('pairs the record date with the counter as of that date (review: device date, server counter)', async () => {
+        vi.useFakeTimers();
+        try {
+            vi.setSystemTime(new Date('2026-08-12T12:00:00.000Z'));
+            const window = { offlineWindowDays: 7 };
+            const complete = async (clientTimestamp: string, setUp: (tx: ReturnType<typeof domainDb>) => void) => {
+                const tx = domainDb({ status: 'IN_PROGRESS', partId: 'part-id', createdAt: new Date('2026-08-01T00:00:00.000Z') });
+                tx.workOrderChecklist.findFirst.mockResolvedValue(null);
+                setUp(tx);
+                await applyMobileOperation(tx as never, operation('WORK_ORDER_COMPLETION_SUBMIT', { expectedVersion: 4 }, {
+                    clientTimestamp: new Date(clientTimestamp), createdAt: new Date('2026-08-12T11:59:00.000Z'),
+                }) as never, actor, window);
+                const data = tx.maintenanceRecord.create.mock.calls[0][0].data;
+                return { tx, pair: [data.performedDate.toISOString(), data.runningHoursReading] };
+            };
+
+            // The batch's own reading was applied first: the record keeps that reading.
+            const sameBatch = await complete('2026-08-12T10:00:00.000Z', (tx) => {
+                tx.part.findFirst.mockResolvedValue({ runningHoursEnabled: true, currentRunningHours: 1030 } as never);
+                tx.mobileSyncOperation.findFirst.mockImplementation(async (input: { where?: { operationType?: string } }) => (
+                    input?.where?.operationType === 'MEASUREMENT_APPEND' ? { payload: { reading: 1010, expectedVersion: 4 } } : null
+                ));
+                tx.runningHoursLog.findFirst.mockResolvedValue({ reading: 1005 });
+            });
+            expect(sameBatch.pair).toEqual(['2026-08-12T10:00:00.000Z', 1010]);
+            expect(sameBatch.tx.mobileSyncOperation.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+                where: expect.objectContaining({ operationType: 'MEASUREMENT_APPEND', entityId: 'part-id', status: 'APPLIED' }),
+            }));
+
+            // A colleague logged 1050 after the work; this technician's 1012 was refused as backwards.
+            const colleague = await complete('2026-08-12T10:00:00.000Z', (tx) => {
+                tx.part.findFirst.mockResolvedValue({ runningHoursEnabled: true, currentRunningHours: 1050 } as never);
+                tx.runningHoursLog.findFirst.mockResolvedValue({ reading: 1000 });
+            });
+            expect(colleague.pair).toEqual(['2026-08-12T10:00:00.000Z', 1000]);
+            expect(colleague.tx.runningHoursLog.findFirst).toHaveBeenCalledWith({
+                where: { companyId: COMPANY_ID, partId: 'part-id', recordedAt: { lte: new Date('2026-08-12T10:00:00.000Z') } },
+                orderBy: { recordedAt: 'desc' },
+                select: { reading: true },
+            });
+
+            // Synced three days late, no reading in the batch: the counter logged before the work.
+            const late = await complete('2026-08-09T12:00:00.000Z', (tx) => {
+                tx.part.findFirst.mockResolvedValue({ runningHoursEnabled: true, currentRunningHours: 1100 } as never);
+                tx.runningHoursLog.findFirst.mockResolvedValue({ reading: 980 });
+            });
+            expect(late.pair).toEqual(['2026-08-09T12:00:00.000Z', 980]);
+
+            // Nothing logged before the work: the current counter, as before.
+            const unlogged = await complete('2026-08-09T12:00:00.000Z', (tx) => {
+                tx.part.findFirst.mockResolvedValue({ runningHoursEnabled: true, currentRunningHours: 1100 } as never);
+            });
+            expect(unlogged.pair).toEqual(['2026-08-09T12:00:00.000Z', 1100]);
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it('applies every supported typed domain operation with authoritative CAS and append semantics', async () => {
