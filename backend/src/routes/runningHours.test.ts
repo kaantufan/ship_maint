@@ -317,6 +317,60 @@ describe('a reading that makes the part due opens the planned work order (audit 
     });
 });
 
+describe('hours notices only when a reading crosses a threshold', () => {
+    // Part counter 1250, due at 1500 with a 50-hour warning window (due soon from 1450).
+    beforeEach(() => {
+        db.user.findMany.mockResolvedValue([{ id: 'admin-1' }]);
+    });
+    const at = (currentRunningHours: number) => db.part.findFirst.mockResolvedValue({ ...part, currentRunningHours, nextMaintenanceHours: 1500 });
+    const noticeTypes = () => vi.mocked(createBulkNotifications).mock.calls.map((call) => call[1]);
+
+    it('notifies nobody and runs no planned-order check for a re-sent reading equal to the counter', async () => {
+        at(1600);
+        expect((await post(UserRole.TECHNICIAN, { reading: 1600 })).statusCode).toBe(201);
+        at(1460);
+        expect((await post(UserRole.TECHNICIAN, { reading: 1460 })).statusCode).toBe(201);
+
+        expect(createBulkNotifications).not.toHaveBeenCalled();
+        expect(mockGenerateForPart).not.toHaveBeenCalled();
+    });
+
+    it('notifies once when a reading crosses into the warning window or past the due point', async () => {
+        at(1400);
+        await post(UserRole.TECHNICIAN, { reading: 1460 });
+        at(1460);
+        await post(UserRole.TECHNICIAN, { reading: 1520 });
+
+        expect(noticeTypes()).toEqual(['RUNNING_HOURS_DUE', 'RUNNING_HOURS_OVERDUE']);
+        expect(mockGenerateForPart).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not notify again for a later reading already past the threshold', async () => {
+        at(1460);
+        await post(UserRole.TECHNICIAN, { reading: 1470 });
+        at(1520);
+        await post(UserRole.TECHNICIAN, { reading: 1600 });
+
+        expect(createBulkNotifications).not.toHaveBeenCalled();
+        // The counter moved, so the planned-order rule still runs (it de-duplicates itself).
+        expect(mockGenerateForPart).toHaveBeenCalledTimes(2);
+    });
+
+    it('applies the same rule to bulk rows: a re-sent request notifies nobody', async () => {
+        at(1600);
+        const req = createMockReq({
+            user: createMockPersonnel({ role: UserRole.TECHNICIAN }),
+            body: { facilityId: 'facility-1', readings: [{ partId: 'part-1', reading: 1600 }] },
+        });
+        const res = createMockRes();
+        await routeHandler('post', '/running-hours/bulk')(req, res);
+
+        expect(res.statusCode).toBe(200);
+        expect(createBulkNotifications).not.toHaveBeenCalled();
+        expect(mockGenerateForPart).not.toHaveBeenCalled();
+    });
+});
+
 describe('bulk running-hours entry (UX task 5)', () => {
     const bulkHandler = () => routeHandler('post', '/running-hours/bulk');
     function bulk(body: Record<string, unknown>, role: UserRole = UserRole.TECHNICIAN) {

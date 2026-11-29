@@ -200,12 +200,19 @@ async function recordRunningHoursReading(
         return created;
     });
 
+    // The counter before this reading. A forward reading notifies only when it crosses a threshold,
+    // so re-sending the same or a later reading past it notifies nobody again. A correction (admin,
+    // guarded by the counter it saw, so it cannot be replayed) notifies on the state it leaves.
+    // shortcut: read before the write, so two concurrent readings crossing together may both notify.
+    const previousHours = part.currentRunningHours;
+    const crosses = (threshold: number) => isCorrection || previousHours < threshold;
+
     // Check if maintenance is due based on hours (fire-and-forget)
     try {
         if (nextMaintenanceHours !== null && nextMaintenanceHours !== undefined) {
             const hoursRemaining = nextMaintenanceHours - reading;
 
-            if (hoursRemaining <= 0) {
+            if (hoursRemaining <= 0 && crosses(nextMaintenanceHours)) {
                 // OVERDUE by hours
                 const assignedUserIds = part.assignments.map(a => a.userId);
                 const companyAdmins = await db.user.findMany({
@@ -237,7 +244,8 @@ async function recordRunningHoursReading(
                         user.companyId
                     );
                 }
-            } else if (hoursRemaining <= part.warningHoursBefore) {
+            } else if (hoursRemaining > 0 && hoursRemaining <= part.warningHoursBefore
+                && crosses(nextMaintenanceHours - part.warningHoursBefore)) {
                 // WARNING — approaching hours threshold
                 const assignedUserIds = part.assignments.map(a => a.userId);
                 const companyAdmins = await db.user.findMany({
@@ -280,7 +288,8 @@ async function recordRunningHoursReading(
     let workOrder: { id: string; workOrderNumber: string } | null = null;
     const hoursRemaining = nextMaintenanceHours != null ? nextMaintenanceHours - reading : null;
     const due = hoursRemaining !== null && hoursRemaining <= part.warningHoursBefore;
-    if (due) {
+    // An unchanged counter cannot make the part newly due; the scheduler covers it as before.
+    if (due && reading !== previousHours) {
         try {
             workOrder = await generatePlannedWorkOrderForPart(user.companyId, partId);
         } catch (scheduleErr) {
