@@ -11,6 +11,7 @@ import {
     getFacilityCapabilities,
 } from '../services/capabilityService';
 import { seedFacilityDefaults } from '../services/facilityService';
+import { getAccessibleFacilityIds } from '../services/facilityScopeService';
 import logger from '../config/logger';
 import {
     COMPANY_AUTHENTICATION_STATE_SELECT,
@@ -263,7 +264,10 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
         const user = req.user!;
         const db = getTenantPrisma(user.companyId);
 
-        const facility = await db.facility.findFirst({
+        // Non-admins: only an active facility they are assigned to, and the same 404 as a missing one.
+        const accessibleIds = await getAccessibleFacilityIds(db, user);
+        const hidden = accessibleIds !== null && !accessibleIds.includes(req.params.id);
+        const facility = hidden ? null : await db.facility.findFirst({
             where: {
                 id: req.params.id,
                 companyId: user.companyId,
@@ -323,25 +327,6 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
                 error: { code: 'FACILITY_NOT_FOUND', message: 'Facility not found' },
             });
             return;
-        }
-
-        // Non-admin must be assigned to this facility
-        if (!isAdminRole(user.role)) {
-            const hasAccess = await db.facilityAssignment.findFirst({
-                where: {
-                    userId: user.id,
-                    facilityId: facility.id
-                }
-            });
-            if (!hasAccess) {
-                res.status(403).json({
-                    error: {
-                        code: 'FACILITY_ACCESS_DENIED',
-                        message: 'No access to this facility',
-                    },
-                });
-                return;
-            }
         }
 
         res.json({ success: true, data: facility });

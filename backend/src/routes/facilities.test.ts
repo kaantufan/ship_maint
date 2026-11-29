@@ -617,10 +617,11 @@ describe('Facilities Routes', () => {
             });
         });
 
-        it('returns 403 when personnel has no assignment to facility', async () => {
+        it('answers personnel outside the facility exactly like a missing facility and reads nothing', async () => {
             const facility = buildFacility({ id: 'fac-1' });
             mockPrisma.facility.findFirst.mockResolvedValue(facility);
-            mockPrisma.facilityAssignment.findFirst.mockResolvedValue(null);
+            // Assigned elsewhere only (inactive/deleted facilities are already excluded by this lookup).
+            mockPrisma.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'fac-2' }]);
 
             const req = createMockReq({
                 user: createMockPersonnel(),
@@ -630,25 +631,24 @@ describe('Facilities Routes', () => {
 
             await handler(req, res);
 
-            expect(res.statusCode).toBe(403);
+            expect(res.statusCode).toBe(404);
             expect(res.body).toEqual({
-                error: {
-                    code: 'FACILITY_ACCESS_DENIED',
-                    message: 'No access to this facility',
-                },
+                error: { code: 'FACILITY_NOT_FOUND', message: 'Facility not found' },
+            });
+            expect(mockPrisma.facility.findFirst).not.toHaveBeenCalled();
+            expect(mockPrisma.facilityAssignment.findMany).toHaveBeenCalledWith({
+                where: { userId: 'user-2', facility: { deletedAt: null, isActive: true } },
+                select: { facilityId: true },
             });
         });
 
         it('returns facility when personnel IS assigned', async () => {
-            const personnel = createMockPersonnel();
             const facility = buildFacility({ id: 'fac-1' });
             mockPrisma.facility.findFirst.mockResolvedValue(facility);
-            mockPrisma.facilityAssignment.findFirst.mockResolvedValue({
-                userId: personnel.id,
-                facilityId: 'fac-1'});
+            mockPrisma.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'fac-1' }]);
 
             const req = createMockReq({
-                user: personnel,
+                user: createMockPersonnel(),
                 params: { id: 'fac-1' },
                 query: {}});
             const res = createMockRes();

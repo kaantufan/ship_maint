@@ -87,7 +87,12 @@ async function seedManagerWorkOrder(t: SeededTenant, f = t.f1) {
 export const resources: Resource[] = [
     {
         name: 'facilities',
-        async seed(t) {
+        // Detail of an unassigned facility answers like a missing one.
+        facilityScoped: ['read'],
+        facilityDeniedCode: 'FACILITY_NOT_FOUND',
+        async seed(t, facilityId) {
+            // The facility-isolation run passes the tenant's own F1/F2 (MANAGER is assigned to F1 only).
+            if (facilityId) return { id: facilityId };
             const id = uuid();
             await prisma.facility.create({ data: { id, companyId: t.companyId, name: `${t.marker} fac ${id.slice(0, 6)}`, sector: 'MARITIME', isActive: true } });
             return { id };
