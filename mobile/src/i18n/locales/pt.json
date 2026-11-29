@@ -184,7 +184,7 @@
     },
     "partialUpload": {
       "title": "Envio incompleto",
-      "description": "A evidência local está segura; o restante precisa de conexão."
+      "description": "A evidência local está segura; o restante só é enviado enquanto o Neryth está aberto e há conexão."
     },
     "conflict": {
       "title": "Revisão necessária",
@@ -228,7 +228,8 @@
       "tileLabel": "{{label}}: {{count}}",
       "filterHint": "Mostra apenas estes trabalhos. Toque de novo para ver todos.",
       "clearHint": "O filtro está ativo. Toque para ver todos os trabalhos."
-    }
+    },
+    "syncWhileOpen": "O trabalho só é enviado enquanto o Neryth está aberto e desbloqueado. Mantenha-o aberto ao recuperar a conexão."
   },
   "workExecution": {
     "unlock": {
@@ -378,6 +379,18 @@
         "DEFERRED": "Adiado",
         "CORRECTION_REQUIRED": "Correção pronta para editar",
         "OMITTED": "Omitido"
+      },
+      "unknownJob": "Um trabalho que não está mais neste telefone",
+      "reasons": {
+        "RETRY": "O envio não terminou. Será tentado de novo automaticamente enquanto o Neryth estiver aberto.",
+        "CHANGED": "O trabalho foi alterado no escritório depois que este telefone o leu. Toque em “Corrigir alteração local” para enviá-lo de novo sobre o trabalho atual.",
+        "INCOMPLETE": "O escritório ainda vê itens do checklist abertos ou um cronômetro em andamento neste trabalho.",
+        "TIME_OVERLAP": "O tempo registrado se sobrepõe a um tempo já lançado para você.",
+        "NOT_FOUND": "O trabalho ou item não está mais atribuído a você ou não existe mais.",
+        "DEPENDENCY": "Uma etapa anterior deste trabalho não foi aceita, por isso esta etapa não foi aplicada.",
+        "ACCESS": "Seu acesso mudou, a conta está somente leitura ou você saiu antes de isto ser enviado.",
+        "EVIDENCE": "Uma foto ou arquivo ainda não passou nas verificações do servidor.",
+        "OTHER": "O servidor não aceitou esta etapa. Avise o escritório se continuar aqui."
       }
     },
     "receipts": {
@@ -387,11 +400,11 @@
       },
       "PENDING_EVIDENCE": {
         "label": "Aguardando envio da evidência",
-        "description": "Salvo no dispositivo; a evidência deve ser enviada antes da operação."
+        "description": "Salvo neste dispositivo. A evidência só é enviada enquanto o Neryth está aberto e desbloqueado e há conexão."
       },
       "QUEUED": {
         "label": "Aguardando envio",
-        "description": "Salvo localmente; o servidor ainda não recebeu."
+        "description": "Salvo neste dispositivo. Só é enviado enquanto o Neryth está aberto e desbloqueado e há conexão."
       },
       "SYNCING": {
         "label": "Enviando",
@@ -407,7 +420,7 @@
       },
       "RETRYABLE": {
         "label": "Nova tentativa agendada",
-        "description": "Os dados locais estão seguros e serão reenviados."
+        "description": "Os dados locais estão seguros. Só é tentado novamente enquanto o Neryth está aberto e desbloqueado e há conexão."
       },
       "CONFLICT": {
         "label": "Conflito",
@@ -419,7 +432,7 @@
       },
       "QUARANTINED": {
         "label": "Em quarentena",
-        "description": "A sincronização aguarda revisão de integridade ou autorização."
+        "description": "Não foi possível enviar este item. O motivo e um resumo para compartilhar aparecem na sua lista de trabalhos e em Sincronização."
       }
     },
     "preview": {
@@ -623,7 +636,8 @@
       "checkOpen": "Pendente",
       "commentsValue": "Comentários: {{count}}",
       "facilityEmptyTitle": "Nenhuma ordem de serviço",
-      "reviewReceived": "Sua decisão foi recebida pelo servidor."
+      "reviewReceived": "Sua decisão foi recebida pelo servidor.",
+      "executionForbidden": "Só a pessoa atribuída, um gestor de ordens de serviço ou um administrador pode alterar este trabalho."
     },
     "approvals": {
       "pending": "Aguardando revisão",
@@ -719,7 +733,11 @@
         "appearance": "Aparência e idioma",
         "security": "Segurança e dispositivos",
         "privacy": "Privacidade e exclusão da conta"
-      }
+      },
+      "signOutUnsentTitle": "Trabalho ainda não enviado",
+      "signOutUnsentBody": "Ainda não enviado ao escritório ({{count}}): {{names}}. Se você sair agora, este trabalho pode nunca ser enviado.",
+      "signOutCheckFailed": "Este telefone não conseguiu verificar se há trabalho não enviado. Se você sair agora, o trabalho não enviado pode nunca ser enviado.",
+      "signOutAnyway": "Sair mesmo assim"
     },
     "delivery": {
       "disabled": "Desativado",
@@ -940,5 +958,27 @@
         "description": "A Neryth não conseguiu confirmar com segurança o estado da conta. O acesso operacional permanece bloqueado."
       }
     }
+  },
+  "unsentWork": {
+    "title": "Trabalho não enviado ao escritório",
+    "count": "Não enviado: {{count}}",
+    "share": "Compartilhar resumo",
+    "reasons": {
+      "FROZEN": "Seu acesso mudou ou você saiu antes de isto ser enviado. Fica guardado neste telefone, mas não pode mais ser enviado. Compartilhe o resumo com o escritório.",
+      "REMOVED": "O escritório reatribuiu, cancelou ou encerrou este trabalho antes de este telefone confirmar o envio. Pergunte ao escritório se chegou e compartilhe o resumo.",
+      "FAILED": "O servidor não aceitou isto. Abra a Central de sincronização para corrigir ou compartilhe o resumo com o escritório.",
+      "WAITING": "Aguardando envio. É enviado enquanto o Neryth está aberto e desbloqueado e há conexão.",
+      "NOT_SUBMITTED": "Iniciado neste telefone, mas não concluído."
+    },
+    "summary": {
+      "finished": "Concluído: {{time}}",
+      "notFinished": "Não concluído",
+      "checklist": "Lista de verificação:",
+      "unanswered": "sem resposta",
+      "meter": "Leitura do medidor: {{value}}",
+      "comment": "Comentário: {{comment}}",
+      "evidence": "Fotos e arquivos guardados neste telefone: {{count}}"
+    },
+    "shareLeavesApp": "O resumo sairá do Neryth: qualquer pessoa para quem você o enviar poderá lê-lo."
   }
 }

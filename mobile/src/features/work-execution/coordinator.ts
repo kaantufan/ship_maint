@@ -260,7 +260,7 @@ async function correctionOperation(
     baseVersion: String(version),
     payload: { expectedVersion: version, actualHours: Math.max(0, draft.elapsedSeconds / 3600) },
     dependencyIds: [],
-    clientTimestamp: now,
+    clientTimestamp: draft.completedAt ?? now,
   };
 }
 
@@ -283,6 +283,8 @@ export async function queueWorkDraftOffline(
     evidenceItems: workDraftEvidenceItems(draft),
     activeSegmentStartedAt: null,
     elapsedSeconds: activeElapsedSecondsAt(draft, queuedAt),
+    // A correction re-queues finished work; it keeps the time the work was finished.
+    completedAt: draft.completedAt ?? queuedAt,
     updatedAt: queuedAt,
   };
   validateCompletionDraft(completed);
@@ -393,6 +395,8 @@ export async function sealQueuedWorkForSync(
   }
   const randomId = context.randomId ?? Crypto.randomUUID;
   const now = (context.now?.() ?? new Date()).toISOString();
+  // Operations carry when the work happened on the device, not when this batch is sealed.
+  const workedAt = draft.completedAt ?? now;
   const startingWorkOrderVersion = workOrderVersion(draft);
   const correction = draft.correctionForOpId !== null;
   const expectedOperationCount = correction ? 1 : draft.checklist.length + 1 + finalOperationCount(draft);
@@ -495,7 +499,7 @@ export async function sealQueuedWorkForSync(
   if (correction) {
     operations = [await correctionOperation(context, prepared, currentOperationIds[0]!, now)];
   } else if (currentStage === 0) {
-    operations = [operation(() => currentOperationIds[0]!, now, prepared, 'WORK_ORDER_START', 'WorkOrder', {
+    operations = [operation(() => currentOperationIds[0]!, draft.startedAt ?? workedAt, prepared, 'WORK_ORDER_START', 'WorkOrder', {
       expectedVersion: startingWorkOrderVersion,
     }, [])];
   } else if (currentStage <= checklistStages) {
@@ -503,7 +507,7 @@ export async function sealQueuedWorkForSync(
     operations = draft.checklist
       .slice(checklistStart, checklistStart + CHECKLIST_OPERATIONS_PER_STAGE)
       .map((item, index) => ({
-        ...operation(() => currentOperationIds[index]!, now, prepared, 'CHECKLIST_ITEM_CAS', 'WorkOrderChecklist', {
+        ...operation(() => currentOperationIds[index]!, workedAt, prepared, 'CHECKLIST_ITEM_CAS', 'WorkOrderChecklist', {
           workOrderId: draft.workOrderId,
           expectedCompleted: item.expectedCompleted,
           newCompleted: item.answer === 'YES',
@@ -515,7 +519,7 @@ export async function sealQueuedWorkForSync(
     const appendOnly: OperationDraft[] = [];
     if (draft.meter) {
       appendOnly.push({
-        ...operation(() => currentOperationIds[nextId++]!, now, prepared, 'MEASUREMENT_APPEND', 'Part', {
+        ...operation(() => currentOperationIds[nextId++]!, workedAt, prepared, 'MEASUREMENT_APPEND', 'Part', {
           reading: Number(draft.meter.value.replace(',', '.')),
           expectedVersion: draft.meter.expectedVersion,
         }, [], String(draft.meter.expectedVersion)),
@@ -523,19 +527,20 @@ export async function sealQueuedWorkForSync(
       });
     }
     if (draft.captureTimeEntry && draft.elapsedSeconds > 0) {
-      const end = new Date(now);
+      // Pauses are not kept per segment, so the entry is the active time ending when the work was finished.
+      const end = new Date(workedAt);
       const start = new Date(end.getTime() - (draft.elapsedSeconds * 1_000));
-      appendOnly.push(operation(() => currentOperationIds[nextId++]!, now, prepared, 'TIME_ENTRY_APPEND', 'WorkOrder', {
+      appendOnly.push(operation(() => currentOperationIds[nextId++]!, workedAt, prepared, 'TIME_ENTRY_APPEND', 'WorkOrder', {
         startTime: start.toISOString(), endTime: end.toISOString(),
       }, []));
     }
     if (draft.comment.trim()) {
-      appendOnly.push(operation(() => currentOperationIds[nextId++]!, now, prepared, 'COMMENT_APPEND', 'WorkOrder', {
+      appendOnly.push(operation(() => currentOperationIds[nextId++]!, workedAt, prepared, 'COMMENT_APPEND', 'WorkOrder', {
         content: draft.comment.trim(),
       }, []));
     }
     if (draft.inventoryConsumptions.length > 0) {
-      appendOnly.push(operation(() => currentOperationIds[nextId++]!, now, prepared, 'INVENTORY_CONSUMPTION_APPEND', 'WorkOrder', {
+      appendOnly.push(operation(() => currentOperationIds[nextId++]!, workedAt, prepared, 'INVENTORY_CONSUMPTION_APPEND', 'WorkOrder', {
         items: draft.inventoryConsumptions.map(({ inventoryItemId, quantity, expectedVersion }) => ({
           inventoryItemId, quantity, expectedVersion,
         })),
@@ -544,7 +549,7 @@ export async function sealQueuedWorkForSync(
     }
     const evidenceOperations = attachmentBindings.map((binding, index) => operation(
       () => currentOperationIds[nextId++]!,
-      now,
+      workedAt,
       prepared,
       'EVIDENCE_DESCRIPTOR_APPEND',
       'WorkOrder',
@@ -554,7 +559,7 @@ export async function sealQueuedWorkForSync(
       },
       appendOnly.map((entry) => entry.opId!),
     ));
-    const completion = operation(() => currentOperationIds[nextId++]!, now, prepared, 'WORK_ORDER_COMPLETION_SUBMIT', 'WorkOrder', {
+    const completion = operation(() => currentOperationIds[nextId++]!, workedAt, prepared, 'WORK_ORDER_COMPLETION_SUBMIT', 'WorkOrder', {
       expectedVersion: startingWorkOrderVersion + 1,
       actualHours: Math.max(0, draft.elapsedSeconds / 3600),
     }, evidenceOperations.map((entry) => entry.opId!), String(startingWorkOrderVersion + 1));

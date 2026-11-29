@@ -10,6 +10,7 @@ import { config } from '../config';
 import { getTenantPrisma, type TenantPrismaClient } from '../config/tenantPrisma';
 import { getFacilityCapabilities } from './capabilityService';
 import { mobileAllowedOperationTypes } from './mobileAuthorizationService';
+import { mobileExecutesAnyWorkOrder } from './mobileFieldAccessService';
 import { mobileAuthService, MobileApiError, type MobileAuthContext } from './mobileAuthService';
 import { toMobileWireAuthzVersion, type MobileTokenService } from './mobileTokenService';
 import {
@@ -80,6 +81,11 @@ function deterministicSnapshotId(scope: string): string {
 }
 
 function myWorkVisibility(auth: MobileAuthContext): Record<string, unknown> {
+    // My Work is what the app lets the user execute: a manager without WORK_ORDER_MANAGE only
+    // executes assigned work, like on the web. The facility board still shows them everything.
+    if (auth.user.role === UserRole.MANAGER && !mobileExecutesAnyWorkOrder(auth.user)) {
+        return { assignedToId: auth.user.id };
+    }
     const allFacilityWork = new Set<UserRole>([
         UserRole.ADMIN,
         UserRole.SUPER_ADMIN,

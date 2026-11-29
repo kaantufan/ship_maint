@@ -184,7 +184,7 @@
     },
     "partialUpload": {
       "title": "Yükleme tamamlanmadı",
-      "description": "Yerel kanıt güvende; kalan yükleme için bağlantı gerekli."
+      "description": "Yerel kanıt güvende; kalanı yalnız Neryth açık ve bağlantı varken yüklenir."
     },
     "conflict": {
       "title": "İnceleme gerekli",
@@ -228,7 +228,8 @@
       "tileLabel": "{{label}}: {{count}}",
       "filterHint": "Yalnızca bu işleri gösterir. Tümünü görmek için tekrar dokun.",
       "clearHint": "Filtre açık. Tüm işleri göstermek için dokun."
-    }
+    },
+    "syncWhileOpen": "İş yalnız Neryth açık ve kilidi açıkken gönderilir. Bağlantı gelince uygulamayı açık tutun."
   },
   "workExecution": {
     "unlock": {
@@ -378,6 +379,18 @@
         "DEFERRED": "Ertelendi",
         "CORRECTION_REQUIRED": "Düzeltme düzenlemeye hazır",
         "OMITTED": "Atlandı"
+      },
+      "unknownJob": "Artık bu telefonda olmayan bir iş",
+      "reasons": {
+        "RETRY": "Gönderim tamamlanmadı. Neryth açıkken kendiliğinden yeniden denenecek.",
+        "CHANGED": "Bu telefon işi okuduktan sonra iş ofiste değiştirildi. Güncel işe göre yeniden göndermek için “Yerel değişikliği düzelt”e dokunun.",
+        "INCOMPLETE": "Ofis bu işte hâlâ açık kontrol maddesi ya da çalışan bir süre sayacı görüyor.",
+        "TIME_OVERLAP": "Kaydedilen süre, sizin için daha önce girilmiş bir süreyle çakışıyor.",
+        "NOT_FOUND": "İş ya da kalem artık size atanmış değil ya da artık yok.",
+        "DEPENDENCY": "Bu işin önceki bir adımı kabul edilmedi, bu yüzden bu adım uygulanmadı.",
+        "ACCESS": "Yetkiniz değişti, hesap salt okunur ya da bu gönderilmeden önce çıkış yaptınız.",
+        "EVIDENCE": "Bir fotoğraf ya da dosya sunucu denetimlerinden henüz geçmedi.",
+        "OTHER": "Sunucu bu adımı kabul etmedi. Burada kalırsa ofise bildirin."
       }
     },
     "receipts": {
@@ -387,11 +400,11 @@
       },
       "PENDING_EVIDENCE": {
         "label": "Kanıt yükleniyor",
-        "description": "Bu cihaza kaydedildi. Kanıt hâlâ yükleniyor."
+        "description": "Bu cihaza kaydedildi. Kanıt yalnız Neryth açık, kilidi açık ve bağlantı varken yüklenir."
       },
       "QUEUED": {
         "label": "Gönderilmeyi bekliyor",
-        "description": "Bu cihaza kaydedildi. Çevrimiçi olduğunda gönderilecek."
+        "description": "Bu cihaza kaydedildi. Yalnız Neryth açık, kilidi açık ve bağlantı varken gönderilir."
       },
       "SYNCING": {
         "label": "Gönderiliyor",
@@ -407,7 +420,7 @@
       },
       "RETRYABLE": {
         "label": "Yeniden deneme planlandı",
-        "description": "Yerel veri güvende; izin verildiğinde otomatik denenecek."
+        "description": "Yerel veri güvende. Yalnız Neryth açık, kilidi açık ve bağlantı varken yeniden denenir."
       },
       "CONFLICT": {
         "label": "Çakışma",
@@ -419,7 +432,7 @@
       },
       "QUARANTINED": {
         "label": "Dikkat gerekiyor",
-        "description": "Bu kayıt gönderilemedi. Ne yapılacağını görmek için aç."
+        "description": "Bu öğe gönderilemedi. Nedeni ve paylaşabileceğiniz özet iş listenizde ve Eşitleme bölümünde görünür."
       }
     },
     "preview": {
@@ -623,7 +636,8 @@
       "checkOpen": "Yapılmadı",
       "commentsValue": "Yorumlar: {{count}}",
       "facilityEmptyTitle": "İş emri yok",
-      "reviewReceived": "Kararın sunucu tarafından alındı."
+      "reviewReceived": "Kararın sunucu tarafından alındı.",
+      "executionForbidden": "Bu işi yalnız atanan kişi, iş emri yöneticisi ya da yönetici değiştirebilir."
     },
     "approvals": {
       "pending": "İnceleme bekliyor",
@@ -719,7 +733,11 @@
         "appearance": "Görünüm ve dil",
         "security": "Güvenlik ve cihazlar",
         "privacy": "Gizlilik ve hesap silme"
-      }
+      },
+      "signOutUnsentTitle": "Gönderilmemiş iş var",
+      "signOutUnsentBody": "Henüz ofise ulaşmadı ({{count}}): {{names}}. Şimdi çıkış yaparsanız bu iş hiç gönderilemeyebilir.",
+      "signOutCheckFailed": "Bu telefon gönderilmemiş işi denetleyemedi. Şimdi çıkış yaparsanız gönderilmemiş iş hiç gönderilemeyebilir.",
+      "signOutAnyway": "Yine de çıkış yap"
     },
     "delivery": {
       "disabled": "Kapalı",
@@ -940,5 +958,27 @@
         "description": "Neryth hesap durumunu güvenli biçimde doğrulayamadı. Operasyonel erişim kilitli kalacak."
       }
     }
+  },
+  "unsentWork": {
+    "title": "Ofise gönderilmemiş iş",
+    "count": "Gönderilmedi: {{count}}",
+    "share": "Özeti paylaş",
+    "reasons": {
+      "FROZEN": "Bu iş gönderilmeden önce yetkiniz değişti ya da çıkış yaptınız. Telefonda saklanıyor ama artık gönderilemez. Özeti ofisle paylaşın.",
+      "REMOVED": "Bu telefon gönderildiğini doğrulamadan önce ofis işi başkasına verdi, iptal etti ya da kapattı. Ulaşıp ulaşmadığını ofise sorun ve özeti paylaşın.",
+      "FAILED": "Sunucu bunu kabul etmedi. Düzeltmek için Eşitleme Merkezi'ni açın ya da özeti ofisle paylaşın.",
+      "WAITING": "Gönderilmeyi bekliyor. Neryth açık, kilidi açık ve bağlantı varken gönderilir.",
+      "NOT_SUBMITTED": "Bu telefonda başlandı ama bitirilmedi."
+    },
+    "summary": {
+      "finished": "Bitiş: {{time}}",
+      "notFinished": "Bitirilmedi",
+      "checklist": "Kontrol listesi:",
+      "unanswered": "cevaplanmadı",
+      "meter": "Sayaç okuması: {{value}}",
+      "comment": "Yorum: {{comment}}",
+      "evidence": "Bu telefonda saklanan fotoğraf ve dosya: {{count}}"
+    },
+    "shareLeavesApp": "Özet Neryth'in dışına çıkacak: gönderdiğiniz herkes okuyabilir."
   }
 }

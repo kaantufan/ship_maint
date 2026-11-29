@@ -879,8 +879,18 @@ describe('P0 work execution adapter', () => {
     expect(operationTypes.slice(-2)).toEqual(['EVIDENCE_DESCRIPTOR_APPEND', 'WORK_ORDER_COMPLETION_SUBMIT']);
     expect(finalBatch.operations.find((entry: any) => entry.operationType === 'COMMENT_APPEND').payload)
       .toEqual({ content: 'Seal replaced and area cleaned.' });
+    // Sealed at 01:00 (the sync), but the work was finished when it was queued at 00:02.
+    expect(pending.completedAt).toBe('2026-08-05T00:02:00.000Z');
     expect(finalBatch.operations.find((entry: any) => entry.operationType === 'TIME_ENTRY_APPEND').payload)
-      .toEqual({ startTime: '2026-08-05T00:58:00.000Z', endTime: '2026-08-05T01:00:00.000Z' });
+      .toEqual({ startTime: '2026-08-05T00:00:00.000Z', endTime: '2026-08-05T00:02:00.000Z' });
+    expect(new Set(finalBatch.operations.map((entry: any) => entry.clientTimestamp)))
+      .toEqual(new Set(['2026-08-05T00:02:00.000Z']));
+    const startBatch = database.runs
+      .filter(({ sql }) => sql.includes('INSERT INTO sync_batch_wire'))
+      .map(({ params }) => JSON.parse(params[3]))[0];
+    expect(startBatch.operations[0]).toMatchObject({
+      operationType: 'WORK_ORDER_START', clientTimestamp: '2026-08-05T00:00:00.000Z',
+    });
     expect(finalBatch.operations.find((entry: any) => entry.operationType === 'INVENTORY_CONSUMPTION_APPEND').payload.items)
       .toEqual([{ inventoryItemId: '00000000-0000-4000-8000-000000000031', quantity: '1.5', expectedVersion: 6 }]);
   });

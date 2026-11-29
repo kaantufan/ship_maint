@@ -184,7 +184,7 @@
     },
     "partialUpload": {
       "title": "업로드 미완료",
-      "description": "로컬 증거는 안전하며 나머지는 연결이 필요합니다."
+      "description": "로컬 증거는 안전하며 나머지는 Neryth가 열려 있고 연결된 동안에만 업로드됩니다."
     },
     "conflict": {
       "title": "검토 필요",
@@ -228,7 +228,8 @@
       "tileLabel": "{{label}}: {{count}}",
       "filterHint": "이 작업만 표시합니다. 다시 탭하면 모두 표시합니다.",
       "clearHint": "필터가 켜져 있습니다. 탭하면 모든 작업을 표시합니다."
-    }
+    },
+    "syncWhileOpen": "작업은 Neryth가 열려 있고 잠금 해제된 동안에만 전송됩니다. 연결이 돌아오면 앱을 열어 두세요."
   },
   "workExecution": {
     "unlock": {
@@ -378,6 +379,18 @@
         "DEFERRED": "연기됨",
         "CORRECTION_REQUIRED": "수정 항목 편집 가능",
         "OMITTED": "생략됨"
+      },
+      "unknownJob": "더 이상 이 휴대폰에 없는 작업",
+      "reasons": {
+        "RETRY": "전송이 끝나지 않았습니다. Neryth가 열려 있는 동안 자동으로 다시 시도합니다.",
+        "CHANGED": "이 휴대폰이 작업을 읽은 뒤 사무실에서 작업이 변경되었습니다. ‘로컬 변경 수정’을 눌러 현재 작업 기준으로 다시 보내세요.",
+        "INCOMPLETE": "사무실에서는 이 작업에 아직 열린 체크리스트 항목이나 실행 중인 타이머가 보입니다.",
+        "TIME_OVERLAP": "기록한 시간이 이미 기록된 본인의 시간과 겹칩니다.",
+        "NOT_FOUND": "작업 또는 항목이 더 이상 배정되어 있지 않거나 존재하지 않습니다.",
+        "DEPENDENCY": "이 작업의 이전 단계가 승인되지 않아 이 단계는 적용되지 않았습니다.",
+        "ACCESS": "권한이 바뀌었거나, 계정이 읽기 전용이거나, 전송 전에 로그아웃했습니다.",
+        "EVIDENCE": "사진 또는 파일이 아직 서버 검사를 통과하지 않았습니다.",
+        "OTHER": "서버가 이 단계를 받아들이지 않았습니다. 계속 남아 있으면 사무실에 알리세요."
       }
     },
     "receipts": {
@@ -387,11 +400,11 @@
       },
       "PENDING_EVIDENCE": {
         "label": "증거 업로드 대기 중",
-        "description": "기기에 저장됨. 서버 작업 전에 증거를 업로드해야 합니다."
+        "description": "이 기기에 저장됨. 증거는 Neryth가 열려 있고 잠금 해제되어 있으며 연결된 동안에만 업로드됩니다."
       },
       "QUEUED": {
         "label": "전송 대기 중",
-        "description": "기기에 영구 저장되었지만 서버는 아직 받지 못했습니다."
+        "description": "이 기기에 저장됨. Neryth가 열려 있고 잠금 해제되어 있으며 연결된 동안에만 전송됩니다."
       },
       "SYNCING": {
         "label": "전송 중",
@@ -407,7 +420,7 @@
       },
       "RETRYABLE": {
         "label": "재시도 예정",
-        "description": "로컬 데이터는 안전하며 자동 재시도됩니다."
+        "description": "로컬 데이터는 안전합니다. Neryth가 열려 있고 잠금 해제되어 있으며 연결된 동안에만 다시 시도합니다."
       },
       "CONFLICT": {
         "label": "충돌",
@@ -419,7 +432,7 @@
       },
       "QUARANTINED": {
         "label": "격리됨",
-        "description": "무결성 또는 권한 검토를 위해 동기화가 중지되었습니다."
+        "description": "이 항목을 보내지 못했습니다. 이유와 공유할 수 있는 요약은 작업 목록과 동기화 항목에 표시됩니다."
       }
     },
     "preview": {
@@ -623,7 +636,8 @@
       "checkOpen": "미완료",
       "commentsValue": "댓글: {{count}}",
       "facilityEmptyTitle": "작업 지시서가 없습니다",
-      "reviewReceived": "결정이 서버에 수신되었습니다."
+      "reviewReceived": "결정이 서버에 수신되었습니다.",
+      "executionForbidden": "이 작업은 담당자, 작업 지시 관리자 또는 관리자만 변경할 수 있습니다."
     },
     "approvals": {
       "pending": "검토 대기 중",
@@ -719,7 +733,11 @@
         "appearance": "화면 및 언어",
         "security": "보안 및 기기",
         "privacy": "개인정보 및 계정 삭제"
-      }
+      },
+      "signOutUnsentTitle": "아직 보내지 않은 작업",
+      "signOutUnsentBody": "아직 사무실에 도착하지 않음({{count}}): {{names}}. 지금 로그아웃하면 이 작업이 전송되지 않을 수 있습니다.",
+      "signOutCheckFailed": "이 휴대폰에서 미전송 작업을 확인하지 못했습니다. 지금 로그아웃하면 미전송 작업이 전송되지 않을 수 있습니다.",
+      "signOutAnyway": "그래도 로그아웃"
     },
     "delivery": {
       "disabled": "사용 안 함",
@@ -940,5 +958,27 @@
         "description": "Neryth가 계정 상태를 안전하게 확인하지 못했습니다. 운영 접근은 잠긴 상태로 유지됩니다."
       }
     }
+  },
+  "unsentWork": {
+    "title": "사무실로 보내지 않은 작업",
+    "count": "미전송: {{count}}",
+    "share": "요약 공유",
+    "reasons": {
+      "FROZEN": "전송 전에 권한이 바뀌었거나 로그아웃했습니다. 이 휴대폰에 보관되지만 더 이상 보낼 수 없습니다. 요약을 사무실과 공유하세요.",
+      "REMOVED": "이 휴대폰이 전송을 확인하기 전에 사무실이 이 작업을 재배정, 취소 또는 종료했습니다. 도착했는지 사무실에 확인하고 요약을 공유하세요.",
+      "FAILED": "서버가 받아들이지 않았습니다. 동기화 센터를 열어 수정하거나 요약을 사무실과 공유하세요.",
+      "WAITING": "전송 대기 중입니다. Neryth가 열려 있고 잠금 해제되어 있으며 연결된 동안 전송됩니다.",
+      "NOT_SUBMITTED": "이 휴대폰에서 시작했지만 완료하지 않았습니다."
+    },
+    "summary": {
+      "finished": "완료: {{time}}",
+      "notFinished": "완료되지 않음",
+      "checklist": "체크리스트:",
+      "unanswered": "응답 없음",
+      "meter": "계기 판독값: {{value}}",
+      "comment": "코멘트: {{comment}}",
+      "evidence": "이 휴대폰에 보관된 사진 및 파일: {{count}}"
+    },
+    "shareLeavesApp": "요약이 Neryth 밖으로 나갑니다. 받는 사람은 누구나 읽을 수 있습니다."
   }
 }

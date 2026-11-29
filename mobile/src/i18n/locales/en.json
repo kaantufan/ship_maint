@@ -184,7 +184,7 @@
     },
     "partialUpload": {
       "title": "Upload incomplete",
-      "description": "Local evidence is safe; the remaining upload needs a connection."
+      "description": "Local evidence is safe; the rest uploads only while Neryth is open with a connection."
     },
     "conflict": {
       "title": "Review required",
@@ -228,7 +228,8 @@
       "tileLabel": "{{label}}: {{count}}",
       "filterHint": "Shows only these items. Tap again to show all.",
       "clearHint": "Filter is on. Tap to show all work."
-    }
+    },
+    "syncWhileOpen": "Work is sent only while Neryth is open and unlocked. Keep it open after you reconnect."
   },
   "workExecution": {
     "unlock": {
@@ -378,6 +379,18 @@
         "DEFERRED": "Deferred",
         "CORRECTION_REQUIRED": "Correction ready to edit",
         "OMITTED": "Omitted"
+      },
+      "unknownJob": "A job that is no longer on this phone",
+      "reasons": {
+        "RETRY": "Sending did not finish. It will be tried again automatically while Neryth is open.",
+        "CHANGED": "The job was changed in the office after this phone read it. Tap “Correct local change” to send it again against the current job.",
+        "INCOMPLETE": "The office still sees open checklist items or a running timer on this job.",
+        "TIME_OVERLAP": "The recorded time overlaps time already logged for you.",
+        "NOT_FOUND": "The job or item is no longer assigned to you, or no longer exists.",
+        "DEPENDENCY": "An earlier step of this job was not accepted, so this step was not applied.",
+        "ACCESS": "Your access changed, the account is read-only, or you signed out before this was sent.",
+        "EVIDENCE": "A photo or file has not passed the server checks yet.",
+        "OTHER": "The server did not accept this step. Tell the office if it stays here."
       }
     },
     "receipts": {
@@ -387,11 +400,11 @@
       },
       "PENDING_EVIDENCE": {
         "label": "Uploading evidence",
-        "description": "Saved on this device. Your evidence is still uploading."
+        "description": "Saved on this device. Evidence uploads only while Neryth is open and unlocked with a connection."
       },
       "QUEUED": {
         "label": "Waiting to send",
-        "description": "Saved on this device. It will be sent when you are online."
+        "description": "Saved on this device. It is sent only while Neryth is open and unlocked with a connection."
       },
       "SYNCING": {
         "label": "Sending",
@@ -407,7 +420,7 @@
       },
       "RETRYABLE": {
         "label": "Retry scheduled",
-        "description": "Local data is safe and will retry automatically when allowed."
+        "description": "Local data is safe. It is tried again only while Neryth is open and unlocked with a connection."
       },
       "CONFLICT": {
         "label": "Conflict",
@@ -419,7 +432,7 @@
       },
       "QUARANTINED": {
         "label": "Needs attention",
-        "description": "This item could not be sent. Open it to see what to do."
+        "description": "This item could not be sent. The reason and a summary you can share are shown in your work list and under Sync."
       }
     },
     "preview": {
@@ -623,7 +636,8 @@
       "checkOpen": "Not done",
       "commentsValue": "Comments: {{count}}",
       "facilityEmptyTitle": "No work orders",
-      "reviewReceived": "Your decision was received by the server."
+      "reviewReceived": "Your decision was received by the server.",
+      "executionForbidden": "Only the assigned person, a work-order manager or an administrator can change this job."
     },
     "approvals": {
       "pending": "Awaiting review",
@@ -719,7 +733,11 @@
         "appearance": "Appearance and language",
         "security": "Security and devices",
         "privacy": "Privacy and account deletion"
-      }
+      },
+      "signOutUnsentTitle": "Work not sent yet",
+      "signOutUnsentBody": "Not yet sent to the office ({{count}}): {{names}}. If you sign out now, this work may never be sent.",
+      "signOutCheckFailed": "This phone could not check for unsent work. If you sign out now, unsent work may never be sent.",
+      "signOutAnyway": "Sign out anyway"
     },
     "delivery": {
       "disabled": "Disabled",
@@ -940,5 +958,27 @@
         "description": "Neryth could not safely confirm the account state. Operational access remains locked."
       }
     }
+  },
+  "unsentWork": {
+    "title": "Work not sent to the office",
+    "count": "Not sent: {{count}}",
+    "share": "Share summary",
+    "reasons": {
+      "FROZEN": "Your access changed or you signed out before this was sent. It is kept on this phone but can no longer be sent. Share the summary with the office.",
+      "REMOVED": "The office reassigned, cancelled or closed this job before this phone confirmed it was sent. Ask the office whether it arrived, and share the summary.",
+      "FAILED": "The server did not accept this. Open the Sync Center to fix it, or share the summary with the office.",
+      "WAITING": "Waiting to be sent. It is sent while Neryth is open and unlocked with a connection.",
+      "NOT_SUBMITTED": "Started on this phone but not finished."
+    },
+    "summary": {
+      "finished": "Finished: {{time}}",
+      "notFinished": "Not finished",
+      "checklist": "Checklist:",
+      "unanswered": "not answered",
+      "meter": "Meter reading: {{value}}",
+      "comment": "Comment: {{comment}}",
+      "evidence": "Photos and files kept on this phone: {{count}}"
+    },
+    "shareLeavesApp": "The summary will leave Neryth: anyone you send it to can read it."
   }
 }

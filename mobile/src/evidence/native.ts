@@ -1,6 +1,7 @@
 import * as Crypto from 'expo-crypto';
 import { Directory, File, Paths } from 'expo-file-system';
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
+import { Image } from 'react-native';
 import { expoSecureSecretStore } from '@/security/secureStore';
 import { isOwnedNativeCaptureUri } from './captureOwnership';
 import {
@@ -84,10 +85,22 @@ export const nativeEvidenceCrypto: EvidenceCrypto = {
   },
 };
 
+// Evidence size for a ship's link: 1600 px on the long edge at JPEG quality 0.7 keeps nameplates and
+// gauges legible and lands around 250-450 KB, one upload part that fits the server's 30 s part window.
+export const EVIDENCE_PHOTO_MAX_EDGE = 1600;
+export const EVIDENCE_PHOTO_QUALITY = 0.7;
+
+export function evidencePhotoResize(width: number, height: number): { width: number } | { height: number } | null {
+  if (!(width > 0 && height > 0) || Math.max(width, height) <= EVIDENCE_PHOTO_MAX_EDGE) return null;
+  return width >= height ? { width: EVIDENCE_PHOTO_MAX_EDGE } : { height: EVIDENCE_PHOTO_MAX_EDGE };
+}
+
 export async function reencodeCapturedJpeg(uri: string): Promise<string> {
-  const result = await manipulateAsync(uri, [], {
+  const { width, height } = await Image.getSize(uri);
+  const resize = evidencePhotoResize(width, height);
+  const result = await manipulateAsync(uri, resize ? [{ resize }] : [], {
     base64: false,
-    compress: 0.9,
+    compress: EVIDENCE_PHOTO_QUALITY,
     format: SaveFormat.JPEG,
   });
   return result.uri;

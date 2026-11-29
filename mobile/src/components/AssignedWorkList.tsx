@@ -95,6 +95,9 @@ export function WorkCard({
   );
 }
 
+// Submitted work that still needs the app open (and online) to reach the server.
+const SENDING_STATES: ReadonlySet<WorkExecutionReceiptState> = new Set(['PENDING_EVIDENCE', 'QUEUED', 'SYNCING', 'ACCEPTED', 'RETRYABLE']);
+
 // Overdue is judged against the time the list mounted; a list left open across the due time updates on next mount.
 function classifyDue(dueDate: string | null | undefined, now: number): 'overdue' | 'today' | 'later' | 'none' {
   const due = dueDate ? Date.parse(dueDate) : Number.NaN;
@@ -111,6 +114,8 @@ export function AssignedWorkList({
   stale = false,
   showSelectionHint = true,
   selectedDraft = null,
+  localStates = {},
+  lastSuccessfulSync,
 }: {
   workItems: readonly CachedAssignedWork[];
   selectedWorkLocalId: string | null;
@@ -118,8 +123,12 @@ export function AssignedWorkList({
   loading?: boolean;
   stale?: boolean;
   showSelectionHint?: boolean;
-  // Progress and local state are only known for the open draft, so only its row shows them.
+  // Progress is only known for the open draft, so only its row shows it.
   selectedDraft?: WorkExecutionDraft | null;
+  /** Local send state of every other job with a draft on this phone, by localId. */
+  localStates?: Readonly<Record<string, WorkExecutionReceiptState>>;
+  /** When given, the list says when it last synced and that sending needs the app open. */
+  lastSuccessfulSync?: string | null | undefined;
 }) {
   const { t, i18n } = useTranslation();
   const { palette, tokens } = useAppTheme();
@@ -166,10 +175,24 @@ export function AssignedWorkList({
     overdue: workItems.filter((work) => due.get(work.localId) === 'overdue').length,
   };
   const filter = requestedFilter !== null && counts[requestedFilter] > 0 ? requestedFilter : null;
+  const lastSyncAt = lastSuccessfulSync ? formatLocalizedDateTime(lastSuccessfulSync, locale) : INVALID_LOCALIZED_VALUE;
+  const lastSyncText = lastSyncAt === INVALID_LOCALIZED_VALUE ? t('context.neverSynced') : t('context.lastSyncValue', { time: lastSyncAt });
   const visible = filter === null ? byDue : byDue.filter((work) => due.get(work.localId) === filter);
   return (
     <View style={styles.stack} testID="assigned-work-list">
       <WorkSummaryTiles active={filter} counts={counts} onToggle={(key) => setFilter((current) => (current === key ? null : key))} />
+      {lastSuccessfulSync !== undefined ? (
+        <View style={styles.syncNote} testID="assigned-work-last-sync">
+          <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[tokens.typography.footnote, styles.body, { color: palette.mutedText }]}>
+            {lastSyncText}
+          </Text>
+          {Object.values(localStates).some((state) => SENDING_STATES.has(state)) ? (
+            <Text maxFontSizeMultiplier={tokens.type.maximumScale} style={[tokens.typography.footnote, styles.body, { color: palette.warning }]} testID="assigned-work-sync-while-open">
+              {t('assignedWorkList.syncWhileOpen')}
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
       {showSelectionHint && selectedWorkLocalId === null ? (
         <Text accessibilityLiveRegion="polite" maxFontSizeMultiplier={tokens.type.maximumScale}
           style={[styles.body, { color: palette.mutedText }]} testID="assigned-work-selection-required">
@@ -222,7 +245,7 @@ export function AssignedWorkList({
                 busy={selectingLocalId === work.localId}
                 chips={chips}
                 disabled={selectingLocalId !== null}
-                localState={draft?.status ?? null}
+                localState={draft?.status ?? localStates[work.localId] ?? null}
                 onPress={() => {
                   if (selecting.current) return;
                   selecting.current = true;
@@ -260,6 +283,7 @@ const styles = StyleSheet.create({
   selectedRow: { alignItems: 'center', flexDirection: 'row', gap: 4, marginTop: 4 },
   separator: { height: StyleSheet.hairlineWidth, marginStart: 68 },
   stack: { gap: 16 },
+  syncNote: { gap: 2 },
   subtitle: { textAlign: 'auto', writingDirection: 'auto' },
   title: { fontWeight: '600', textAlign: 'auto', writingDirection: 'auto' },
 });

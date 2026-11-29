@@ -13,12 +13,14 @@ import {
 } from './types';
 
 const UuidSchema = z.string().uuid();
+// Drafts and cache rows are read with .loose(): every known field keeps its exact rule, and fields a
+// newer build added are kept as written instead of setting the whole row aside for ever.
 const TimestampSchema = z.string().datetime({ offset: true });
 const ChecklistItemSchema = z.object({
   id: UuidSchema,
   description: z.string().min(1).max(5_000),
   expectedCompleted: z.boolean(),
-}).strict();
+}).loose();
 
 // Optional: rows cached before the snapshot carried these facts must keep parsing.
 const WorkOfflineFactsShape = {
@@ -43,7 +45,7 @@ const CachedAssignedWorkSchema = z.object({
   meterExpectedVersion: z.number().int().min(1).max(2_147_483_647).nullable(),
   ...WorkOfflineFactsShape,
   updatedAt: TimestampSchema,
-}).strict().superRefine((value, context) => {
+}).loose().superRefine((value, context) => {
   if ((value.meteredPartId === null) !== (value.meterExpectedVersion === null)) {
     context.addIssue({ code: z.ZodIssueCode.custom, message: 'Meter contract is inconsistent' });
   }
@@ -87,12 +89,12 @@ const WorkExecutionDraftSchema = z.object({
   assetName: z.string().min(1).max(500),
   checklist: z.array(ChecklistItemSchema.extend({
     answer: z.enum(['YES', 'NO']).nullable(),
-  }).strict()).max(MAX_WORK_CHECKLIST_ITEMS),
+  }).loose()).max(MAX_WORK_CHECKLIST_ITEMS),
   meter: z.object({
     partId: UuidSchema,
     expectedVersion: z.number().int().min(1).max(2_147_483_647),
     value: z.string().max(100),
-  }).strict().nullable(),
+  }).loose().nullable(),
   comment: z.string().max(10_000).default(''),
   ...WorkOfflineFactsShape,
   captureTimeEntry: z.boolean().default(false),
@@ -101,13 +103,14 @@ const WorkExecutionDraftSchema = z.object({
     name: z.string().min(1).max(500),
     quantity: z.string().regex(/^\d+(?:\.\d{1,6})?$/),
     expectedVersion: z.number().int().min(1).max(2_147_483_647),
-  }).strict()).max(50).default([]),
+  }).loose()).max(50).default([]),
   evidenceItems: z.array(EvidenceRecordSchema).max(MAX_EVIDENCE_ITEMS).default([]),
   evidence: EvidenceRecordSchema.nullable().optional(),
   startedAt: TimestampSchema.nullable(),
   activeSegmentStartedAt: TimestampSchema.nullable(),
   pausedAt: TimestampSchema.nullable(),
   elapsedSeconds: z.number().int().nonnegative(),
+  completedAt: TimestampSchema.optional(),
   status: z.enum(['LOCAL_DRAFT', 'PENDING_EVIDENCE', 'QUEUED', 'SYNCING', 'ACCEPTED', 'APPLIED', 'RETRYABLE', 'CONFLICT', 'REJECTED', 'QUARANTINED']),
   batchId: UuidSchema.nullable(),
   submissionOperationIds: z.array(UuidSchema).min(1).max(MAX_WORK_SUBMISSION_OPERATION_IDS).nullable(),
@@ -117,10 +120,10 @@ const WorkExecutionDraftSchema = z.object({
   remoteAttachmentIds: z.array(z.object({
     evidenceLocalId: UuidSchema,
     attachmentId: UuidSchema,
-  }).strict()).max(10).nullable().default(null),
+  }).loose()).max(10).nullable().default(null),
   correctionForOpId: UuidSchema.nullable(),
   updatedAt: TimestampSchema,
-}).strict().superRefine((value, context) => {
+}).loose().superRefine((value, context) => {
   const evidenceItems = value.evidenceItems.length > 0
     ? value.evidenceItems
     : value.evidence ? [value.evidence] : [];
@@ -388,6 +391,113 @@ export async function loadDurableWorkDrafts(input: {
     } else {
       await quarantineInvalidCachedWork({ ...input, localId: row.local_id });
     }
+  }
+  return result;
+}
+
+export type UnsentWorkReason =
+  /** Started on this device, not submitted yet. */
+  | 'NOT_SUBMITTED'
+  /** Submitted and waiting to be sent or confirmed. */
+  | 'WAITING'
+  /** The server refused it or it needs attention. */
+  | 'FAILED'
+  /** Frozen by an authorization change or a sign-out; it can no longer be sent. */
+  | 'FROZEN'
+  /** The job was reassigned, cancelled or closed in the office before it was sent. */
+  | 'REMOVED';
+
+export type UnsentWork = Readonly<{
+  localId: string;
+  facilityId: string;
+  workOrderId: string | null;
+  title: string;
+  assetName: string | null;
+  status: WorkExecutionReceiptState;
+  reason: UnsentWorkReason;
+  completedAt: string | null;
+  checklist: readonly Readonly<{ description: string; answer: 'YES' | 'NO' | null }>[];
+  meterValue: string | null;
+  comment: string;
+  evidenceCount: number;
+}>;
+
+const RECEIPT_STATES: readonly WorkExecutionReceiptState[] = [
+  'LOCAL_DRAFT', 'PENDING_EVIDENCE', 'QUEUED', 'SYNCING', 'ACCEPTED', 'APPLIED', 'RETRYABLE', 'CONFLICT', 'REJECTED', 'QUARANTINED',
+];
+
+function text(value: unknown): string | null {
+  return typeof value === 'string' && value.trim().length > 0 ? value : null;
+}
+
+/**
+ * Every draft of this principal the server has not confirmed, across facilities and
+ * authorization versions, read-only. Frozen and removed rows stay immutable; this only
+ * lets the user see them and keep a copy.
+ */
+export async function loadUnsentWork(input: {
+  database: SqlDatabase;
+  companyId: string;
+  principalId: string;
+  authzVersion: number;
+}): Promise<UnsentWork[]> {
+  const rows = await input.database.getAllAsync<{
+    local_id: string;
+    facility_id: string;
+    authz_version: number;
+    server_id: string | null;
+    sync_state: string;
+    tombstone: number;
+    quarantine_reason: string | null;
+    batch_state: string | null;
+    payload_json: string;
+  }>(
+    `SELECT w.local_id,w.facility_id,w.authz_version,w.server_id,w.sync_state,w.tombstone,w.quarantine_reason,
+       r.state AS batch_state,w.payload_json
+     FROM work_item w
+     LEFT JOIN sync_batch_runtime r ON r.batch_id=json_extract(w.payload_json,'$.batchId')
+     WHERE w.company_id=? AND w.principal_id=? AND w.sync_state NOT IN ('CACHED','APPLIED')
+       AND json_valid(w.payload_json)=1
+       AND json_type(w.payload_json,'$.status')='text'
+       AND json_extract(w.payload_json,'$.status')<>'APPLIED'
+     ORDER BY w.updated_at DESC,w.local_id ASC`,
+    input.companyId, input.principalId,
+  );
+  const result: UnsentWork[] = [];
+  for (const row of rows) {
+    let payload: Record<string, unknown>;
+    try { payload = JSON.parse(row.payload_json) as Record<string, unknown>; } catch { continue; }
+    const status = RECEIPT_STATES.find((state) => state === payload.status) ?? 'QUARANTINED';
+    const reason: UnsentWorkReason = row.tombstone === 1 && row.quarantine_reason === 'SERVER_TOMBSTONE'
+      ? 'REMOVED'
+      : row.sync_state === 'FROZEN' || row.batch_state === 'FROZEN' || row.authz_version !== input.authzVersion
+        ? 'FROZEN'
+        : row.sync_state === 'QUARANTINED' || status === 'CONFLICT' || status === 'REJECTED' || status === 'QUARANTINED'
+          ? 'FAILED'
+          : status === 'LOCAL_DRAFT' ? 'NOT_SUBMITTED' : 'WAITING';
+    const checklist: unknown[] = Array.isArray(payload.checklist) ? payload.checklist : [];
+    const evidenceItems: unknown[] = Array.isArray(payload.evidenceItems) ? payload.evidenceItems : [];
+    const evidence = evidenceItems.length > 0 ? evidenceItems.length : payload.evidence ? 1 : 0;
+    const meter = payload.meter && typeof payload.meter === 'object' ? payload.meter as Record<string, unknown> : null;
+    result.push({
+      localId: row.local_id,
+      facilityId: row.facility_id,
+      workOrderId: row.server_id ?? text(payload.workOrderId),
+      title: text(payload.title) ?? row.local_id,
+      assetName: text(payload.assetName),
+      status,
+      reason,
+      completedAt: text(payload.completedAt),
+      checklist: checklist.flatMap((item) => {
+        const entry = item && typeof item === 'object' ? item as Record<string, unknown> : null;
+        const description = entry ? text(entry.description) : null;
+        if (!entry || !description) return [];
+        return [{ description, answer: entry.answer === 'YES' || entry.answer === 'NO' ? entry.answer : null }];
+      }),
+      meterValue: meter ? text(meter.value) : null,
+      comment: typeof payload.comment === 'string' ? payload.comment.trim() : '',
+      evidenceCount: evidence,
+    });
   }
   return result;
 }

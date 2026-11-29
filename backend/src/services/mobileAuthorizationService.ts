@@ -67,7 +67,7 @@ function featureRecord(value: unknown): Record<string, unknown> {
     return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
 
-function configuredLeaseDays(features: Record<string, unknown>): number {
+export function configuredLeaseDays(features: Record<string, unknown>): number {
     const mobile = featureRecord(features.mobile);
     const candidate = mobile.offlineLeaseDays ?? features.mobileOfflineLeaseDays;
     if (typeof candidate !== 'number' || !Number.isInteger(candidate)) return MOBILE_DEFAULT_OFFLINE_LEASE_DAYS;
