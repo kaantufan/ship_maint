@@ -660,7 +660,7 @@
     "missingRequiredFields": "Veuillez remplir tous les champs obligatoires",
     "createFailed": "Échec de la création de l'enregistrement",
     "updateFailed": "Échec de la mise à jour de l'enregistrement",
-    "hint": "Vous pouvez suivre ici tous les enregistrements des opérations de maintenance. Vous pouvez créer de nouveaux enregistrements de maintenance, filtrer les enregistrements existants ; les utilisateurs autorisés peuvent approuver ou rejeter les enregistrements."
+    "hint": "Le plan montre ce qui arrive à échéance et quand, les retards en premier, pour cette installation ou toutes les vôtres, avec l’ordre de travail de chaque élément. Enregistrements est le journal de maintenance, où les utilisateurs autorisés approuvent ou refusent les entrées. Historique montre tout ce qui a été enregistré pour un élément, un système ou une installation, prêt à imprimer ou exporter pour une inspection."
   },
   "maintenancePlan": {
     "tab": {
@@ -713,6 +713,7 @@
     "emptyNoIntervalsDesc": "Donnez à chaque élément un intervalle de maintenance et la date de sa dernière maintenance, ou un intervalle en heures, sur la page {{facility}}.",
     "openFacility": "Ouvrir la page {{facility}}",
     "emptyFilteredTitle": "Rien ne correspond à ces filtres",
+    "unscheduled": "{{value}} éléments n’ont pas encore de plan de maintenance ; ils n’apparaissent donc pas dans le plan.",
     "clearFilters": "Effacer les filtres"
   },
   "equipmentHistory": {
@@ -742,7 +743,7 @@
     "details": "Détails",
     "by": "Par",
     "counter": "Compteur (h)",
-    "approval": "Approbation",
+    "approval": "Examiné par",
     "attachments": "Pièces jointes",
     "previous": "précédent {{value}}",
     "reason": "Motif : {{value}}",

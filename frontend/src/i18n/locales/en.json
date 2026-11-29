@@ -704,7 +704,7 @@
     "missingRequiredFields": "Please fill all required fields",
     "createFailed": "Failed to create record",
     "updateFailed": "Failed to update record",
-    "hint": "You can track all maintenance operation records here. You can create new maintenance records, filter existing records, and authorized users can approve or reject records."
+    "hint": "Plan shows what is due and when, overdue first, for this facility or all of yours, with a work order for each item. Records holds the maintenance log, where authorized users approve or reject entries. History shows everything recorded for an item, a system or a facility, ready to print or export for an inspection."
   },
   "maintenancePlan": {
     "tab": {
@@ -757,6 +757,7 @@
     "emptyNoIntervalsDesc": "Give each item a maintenance interval and its last maintenance date, or a running-hours interval, on the {{facility}} page.",
     "openFacility": "Open the {{facility}} page",
     "emptyFilteredTitle": "Nothing matches these filters",
+    "unscheduled": "{{value}} items have no maintenance schedule yet, so they are not in the plan.",
     "clearFilters": "Clear filters"
   },
   "equipmentHistory": {
@@ -786,7 +787,7 @@
     "details": "Details",
     "by": "By",
     "counter": "Counter (h)",
-    "approval": "Approval",
+    "approval": "Reviewed by",
     "attachments": "Attachments",
     "previous": "previous {{value}}",
     "reason": "Reason: {{value}}",

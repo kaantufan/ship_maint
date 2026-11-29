@@ -43,7 +43,7 @@ const events: HistoryEvent[] = [
         kind: 'maintenance', id: 'rec-1', partId: 'pump', at: '2026-08-01T00:00:00.000Z', performedTime: '09:30', status: 'APPROVED',
         description: 'Oil change', notes: 'ok', reviewComment: null, counter: 1000, maintenanceType: 'PM', performedBy: 'Ali',
         approvedBy: 'Chief', approvedAt: '2026-08-02T10:00:00', workOrder: { id: 'wo-1', workOrderNumber: 'WO-1' },
-        documents: [{ id: 'doc-1', name: 'report.pdf' }], photos: [{ id: 'ph-1', name: 'seal.jpg', url: '/api/maintenance/rec-1/photos/ph-1/download' }],
+        documents: [{ id: 'doc-1', name: 'report.pdf', scan: 'CLEAN' }, { id: 'doc-2', name: 'virus.pdf', scan: 'INFECTED' }], photos: [{ id: 'ph-1', name: 'seal.jpg', url: '/api/maintenance/rec-1/photos/ph-1/download' }],
     },
     {
         kind: 'maintenance', id: 'rec-2', partId: 'pump', at: '2026-09-01T00:00:00.000Z', performedTime: null, status: 'REJECTED',
@@ -148,7 +148,7 @@ describe('EquipmentHistoryView', () => {
         expect(lines[0]).toBe('"Equipment","equipmentHistory.date","equipmentHistory.entry","equipmentHistory.details","maintenancePlan.workOrder","equipmentHistory.by","equipmentHistory.counter","common.status","equipmentHistory.approval","equipmentHistory.attachments"');
         expect(lines).toHaveLength(7);
         expect(lines[1]).toContain('"MV One › Cooling › Pump (#P-1)","2026-08-01 09:30"');
-        expect(lines[1]).toContain('"report.pdf; seal.jpg"');
+        expect(lines[1]).toContain('"report.pdf; virus.pdf (manuals.malwareStatus.INFECTED); seal.jpg"');
         expect(lines[2]).toContain(`"'=cmd — maintenance.reviewNote: Photo missing"`);
 
         fireEvent.click(screen.getByRole('button', { name: /maintenancePlan.print/ }));
@@ -199,6 +199,22 @@ describe('EquipmentHistoryView', () => {
         expect(await screen.findByText('equipmentHistory.noParts')).toBeInTheDocument();
     });
 
+    it('lists a document that has not passed its scan with its state, not as a download, also in the CSV', async () => {
+        renderView('/maintenance?view=history&partId=pump');
+        const blocked = await screen.findByText('virus.pdf');
+        expect(blocked.closest('button')).toBeNull();
+        expect(blocked.closest('span')).toHaveAttribute('title', 'manuals.downloadBlocked');
+        expect(screen.getByText('manuals.malwareStatus.INFECTED')).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: /maintenancePlan.exportCsv/ }));
+        expect(mocks.saveCsv.mock.calls[0][1]).toContain('"report.pdf; virus.pdf (manuals.malwareStatus.INFECTED); seal.jpg"');
+    });
+
+    it('says the facility is not accessible, without a Retry', async () => {
+        mocks.getHistory.mockRejectedValue({ response: { status: 403 } });
+        renderView('/maintenance?view=history&facilityId=facility-9');
+        expect(await screen.findByText('errors.FACILITY_ACCESS_DENIED')).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /common.retry/ })).not.toBeInTheDocument();
+    });
     it('shows a retry after a load error', async () => {
         mocks.getHistory.mockRejectedValueOnce(new Error('down'));
         renderView('/maintenance?view=history&partId=pump');

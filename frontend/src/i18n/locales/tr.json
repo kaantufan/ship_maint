@@ -704,7 +704,7 @@
     "missingRequiredFields": "Lütfen tüm zorunlu alanları doldurun",
     "createFailed": "Kayıt oluşturulamadı",
     "updateFailed": "Kayıt güncellenemedi",
-    "hint": "Tüm bakım işlem kayıtlarını buradan takip edebilirsiniz. Yeni bakım kayıtları oluşturabilir, mevcut kayıtları filtreleyebilir; yetkili kullanıcılar kayıtları onaylayabilir veya reddedebilir."
+    "hint": "Plan, bu tesis ya da bütün tesisleriniz için neyin bakımının ne zaman geldiğini gecikenler en üstte olacak şekilde ve her ekipmanın iş emriyle gösterir. Kayıtlar, yetkili kullanıcıların kayıtları onayladığı ya da reddettiği bakım günlüğüdür. Geçmiş, bir ekipman, sistem ya da tesis için kaydedilen her şeyi denetim için yazdırılabilir ve dışa aktarılabilir biçimde gösterir."
   },
   "maintenancePlan": {
     "tab": {
@@ -717,7 +717,7 @@
     "hoursOnly": "Yalnızca çalışma saatiyle izlenenler",
     "orderRule": "Sıra: önce gecikenler (en çok geciken en üstte), sonra vadesi en yakın olanlar. Çalışma saati, makine günde 24 saat çalışıyormuş gibi sayılır; böylece tarihe ve saate göre vadesi gelenler tek sırada durur.",
     "status": {
-      "OVERDUE": "Gecikti",
+      "OVERDUE": "Gecikmiş",
       "DUE_SOON": "Yaklaşıyor",
       "PLANNED": "Planlı"
     },
@@ -726,8 +726,8 @@
     "intervalHours": "Aralık (saat)",
     "lastDone": "Son bakım",
     "lastDoneHours": "Son bakım (saat)",
-    "nextDue": "Sonraki vade",
-    "nextDueHours": "Sonraki vade (saat)",
+    "nextDue": "Sonraki bakım",
+    "nextDueHours": "Sonraki bakım (saat)",
     "remaining": "Kalan",
     "partNumber": "Parça numarası",
     "workOrder": "İş emri",
@@ -735,10 +735,10 @@
     "hours": "{{value}} sa",
     "daysLeft": "{{value}} gün kaldı",
     "hoursLeft": "{{value}} sa kaldı",
-    "overdueDays": "{{value}} gün gecikti",
-    "overdueHours": "{{value}} sa gecikti",
+    "overdueDays": "{{value}} gün gecikmiş",
+    "overdueHours": "{{value}} sa gecikmiş",
     "dueToday": "Bugün",
-    "dueNow": "Vadesi şimdi",
+    "dueNow": "Vadesi geldi",
     "createWorkOrder": "İş emri aç",
     "awaitingApproval": "Yapıldı, onay bekliyor",
     "openRecord": "Kaydı aç",
@@ -747,7 +747,7 @@
     "exportCsv": "CSV olarak indir",
     "print": "Yazdır",
     "printTitle": "Bakım planı",
-    "exportFailed": "Dışa aktarma başarısız oldu. Süzgeci daraltıp yeniden deneyin.",
+    "exportFailed": "Dışa aktarma başarısız oldu. Filtreyi daraltıp yeniden deneyin.",
     "exportTruncated": "Bu dışa aktarma {{total}} ekipmandan yalnızca ilk {{value}} tanesini içeriyor. Geri kalanı için filtreyi daraltın.",
     "printBlocked": "Yazdırma penceresi engellendi. Bu site için açılır pencerelere izin verip yeniden deneyin.",
     "loadFailed": "Bakım planı yüklenemedi.",
@@ -756,8 +756,9 @@
     "emptyNoIntervalsTitle": "Bakım aralığı girilmemiş",
     "emptyNoIntervalsDesc": "Her ekipmana {{facility}} sayfasında bir bakım aralığı ve son bakım tarihini ya da çalışma saati aralığını girin.",
     "openFacility": "{{facility}} sayfasını aç",
-    "emptyFilteredTitle": "Bu süzgeçlere uyan kayıt yok",
-    "clearFilters": "Süzgeçleri temizle"
+    "emptyFilteredTitle": "Bu filtrelere uyan kayıt yok",
+    "unscheduled": "{{value}} ekipmanın henüz bakım planı yok; bu yüzden planda görünmüyorlar.",
+    "clearFilters": "Filtreleri temizle"
   },
   "equipmentHistory": {
     "tab": "Geçmiş",
@@ -786,7 +787,7 @@
     "details": "Ayrıntı",
     "by": "Yapan",
     "counter": "Sayaç (sa)",
-    "approval": "Onay",
+    "approval": "İnceleyen",
     "attachments": "Ekler",
     "previous": "önceki {{value}}",
     "reason": "Gerekçe: {{value}}",

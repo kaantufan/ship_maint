@@ -11,7 +11,7 @@ import { canWriteWithPermission, hasPermission, useAuthStore } from '../../store
 import { useFacilityStore } from '../../store/facilityStore';
 import { useTerminology } from '../../hooks/useTerminology';
 import { formatDate, formatNumber, lowerCase } from '../../lib/format';
-import { exportFileName, isoDate, openPrintDocument, saveCsv, toCsv, type ExportTable } from '../../lib/maintenanceExport';
+import { calendarDay, exportFileName, isoDate, openPrintDocument, saveCsv, toCsv, type ExportTable } from '../../lib/maintenanceExport';
 import DataTable from '../DataTable';
 import EmptyState from '../EmptyState';
 import ErrorState from '../ui/ErrorState';
@@ -45,6 +45,9 @@ export function statusLabel(row: MaintenancePlanRow, t: Translate): string {
     const due = t(`maintenancePlan.status.${row.status}`);
     return row.openWorkOrder?.awaitingApproval ? `${t('maintenancePlan.awaitingApproval')} (${due})` : due;
 }
+
+/** A 403: the facility is not (or no longer) the caller's. */
+export const isForbidden = (error: unknown) => (error as { response?: { status?: number } } | null)?.response?.status === 403;
 
 const hoursText = (t: Translate, hours: number | null) => (hours === null ? null : t('maintenancePlan.hours', { value: formatNumber(Math.round(hours)) }));
 
@@ -162,15 +165,15 @@ export default function MaintenancePlanView() {
         { key: 'system', title: term.system, sortable: true, render: (row: MaintenancePlanRow) => row.system.name },
         {
             key: 'interval', title: t('maintenancePlan.interval'), sortable: true,
-            render: (row: MaintenancePlanRow) => <Lines lines={[t('maintenancePlan.days', { value: row.intervalDays }), hoursText(t, row.intervalHours)]} />,
+            render: (row: MaintenancePlanRow) => <Lines lines={[row.intervalDays === null ? null : t('maintenancePlan.days', { value: row.intervalDays }), hoursText(t, row.intervalHours)]} />,
         },
         {
             key: 'lastMaintenance', title: t('maintenancePlan.lastDone'), sortable: true,
-            render: (row: MaintenancePlanRow) => <Lines lines={[row.lastMaintenanceDate ? formatDate(row.lastMaintenanceDate) : null, hoursText(t, row.lastMaintenanceHours)]} />,
+            render: (row: MaintenancePlanRow) => <Lines lines={[row.lastMaintenanceDate ? formatDate(calendarDay(row.lastMaintenanceDate)) : null, hoursText(t, row.lastMaintenanceHours)]} />,
         },
         {
             key: 'nextDue', title: t('maintenancePlan.nextDue'), sortable: true,
-            render: (row: MaintenancePlanRow) => <Lines lines={[row.nextMaintenanceDate ? formatDate(row.nextMaintenanceDate) : null, hoursText(t, row.nextMaintenanceHours)]} />,
+            render: (row: MaintenancePlanRow) => <Lines lines={[row.nextMaintenanceDate ? formatDate(calendarDay(row.nextMaintenanceDate)) : null, hoursText(t, row.nextMaintenanceHours)]} />,
         },
         {
             key: 'remaining', title: t('maintenancePlan.remaining'), sortable: true,
@@ -224,7 +227,10 @@ export default function MaintenancePlanView() {
 
     let body: JSX.Element;
     if (planQuery.isError) {
-        body = <div className="card"><ErrorState message={t('maintenancePlan.loadFailed')} onRetry={() => void planQuery.refetch()} /></div>;
+        // A refused facility cannot succeed on retry: say so, without a Retry button.
+        body = isForbidden(planQuery.error)
+            ? <div className="card"><ErrorState message={t('errors.FACILITY_ACCESS_DENIED')} /></div>
+            : <div className="card"><ErrorState message={t('maintenancePlan.loadFailed')} onRetry={() => void planQuery.refetch()} /></div>;
     } else if (plan && plan.scope.equipment === 0) {
         body = (
             <div className="card">
@@ -345,6 +351,14 @@ export default function MaintenancePlanView() {
                     </div>
                 </div>
                 <p className="text-xs text-n-muted">{t('maintenancePlan.orderRule')}</p>
+                {plan && plan.scope.scheduled > 0 && plan.scope.equipment > plan.scope.scheduled && (
+                    <p className="text-sm text-n-text-sub" role="status">
+                        {t('maintenancePlan.unscheduled', { value: plan.scope.equipment - plan.scope.scheduled })}{' '}
+                        <Link to={facilityPage} className="inline-flex min-h-11 items-center text-n-accent hover:underline">
+                            {t('maintenancePlan.openFacility', { facility: facilityWord })}
+                        </Link>
+                    </p>
+                )}
             </div>
 
             {body}

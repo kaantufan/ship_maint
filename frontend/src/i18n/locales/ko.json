@@ -660,7 +660,7 @@
     "missingRequiredFields": "모든 필수 필드를 입력하십시오",
     "createFailed": "기록을 생성할 수 없습니다",
     "updateFailed": "기록을 업데이트할 수 없습니다",
-    "hint": "여기서 모든 유지보수 작업 기록을 추적할 수 있습니다. 새로운 유지보수 기록을 생성하고 기존 기록을 필터링할 수 있으며, 권한이 있는 사용자는 기록을 승인하거나 거부할 수 있습니다."
+    "hint": "계획은 이 시설 또는 모든 시설에 대해 무엇이 언제 도래하는지 기한 초과 항목부터, 항목별 작업 지시와 함께 보여 줍니다. 기록은 권한 있는 사용자가 기록을 승인하거나 반려하는 정비 일지입니다. 이력은 항목, 시스템 또는 시설에 기록된 모든 내용을 검사용으로 인쇄하거나 내보낼 수 있게 보여 줍니다."
   },
   "maintenancePlan": {
     "tab": {
@@ -713,6 +713,7 @@
     "emptyNoIntervalsDesc": "{{facility}} 페이지에서 각 항목에 정비 주기와 최근 정비일, 또는 운전 시간 주기를 지정하세요.",
     "openFacility": "{{facility}} 페이지 열기",
     "emptyFilteredTitle": "이 필터에 맞는 항목이 없습니다",
+    "unscheduled": "{{value}}개 항목은 아직 정비 일정이 없어 계획에 표시되지 않습니다.",
     "clearFilters": "필터 지우기"
   },
   "equipmentHistory": {
@@ -742,7 +743,7 @@
     "details": "세부 내용",
     "by": "담당",
     "counter": "계수기(시간)",
-    "approval": "승인",
+    "approval": "검토자",
     "attachments": "첨부",
     "previous": "이전 {{value}}",
     "reason": "사유: {{value}}",

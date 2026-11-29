@@ -146,6 +146,26 @@ describe('GET /maintenance-plan scope', () => {
         expect(res.body.data[0].openWorkOrder).toBeNull();
     });
 
+    it('serves a REQUESTER from assigned facilities only, with no personnel or cost fields', async () => {
+        db.part.findMany.mockResolvedValue([byDate('a', DAY)]);
+        const res = await plan(requester);
+        expect(res.statusCode).toBe(200);
+        expect(db.facilityAssignment.findMany.mock.calls[0][0].where.userId).toBe('req-1');
+        expect(db.part.findMany.mock.calls[0][0].where.system.facilityId).toEqual({ in: ['facility-1'] });
+        expect(JSON.stringify(res.body)).not.toMatch(/assigned|performedBy|completedBy|Cost/i);
+    });
+
+    it('gives hours-only items no day interval and sorts them by hours at 24 h a day', async () => {
+        db.part.findMany.mockResolvedValue([
+            byHours('hours-only-480h', 0, 5000, { maintenanceIntervalHours: 480 }),
+            byDate('dated-30d', 60 * DAY, { maintenanceIntervalDays: 30 }),
+        ]);
+        const res = await plan(admin, { sort: 'interval' });
+        expect(res.body.data.map((row: Row) => [row.id, row.intervalDays, row.intervalHours])).toEqual([
+            ['hours-only-480h', null, 480],
+            ['dated-30d', 30, null],
+        ]);
+    });
     it('returns no rows for a user with no facility', async () => {
         db.facilityAssignment.findMany.mockResolvedValue([]);
         await plan(technician);
@@ -364,7 +384,7 @@ describe('GET /maintenance-plan/history', () => {
             {
                 id: 'rec-1', partId: 'pump', performedDate: new Date(now - 30 * DAY), performedTime: null, workDescription: 'Oil change', notes: 'ok',
                 status: 'APPROVED', reviewComment: null, runningHoursReading: 1000, approvedAt: new Date(now - 29 * DAY),
-                maintenanceType: { name: 'PM' }, workOrder: { id: 'wo-1', workOrderNumber: 'WO-1', deletedAt: null },
+                maintenanceType: { name: 'PM' }, workOrder: { id: 'wo-1', workOrderNumber: 'WO-1', deletedAt: null, facilityId: 'facility-1' },
                 photos: [{ id: 'ph-1', fileName: 'a.jpg', caption: null }],
                 performedBy: null, performedByNameSnapshot: 'Former crew', approvedBy: { name: 'Chief' }, approvedByNameSnapshot: null,
             },
@@ -408,6 +428,28 @@ describe('GET /maintenance-plan/history', () => {
         expect(db.workOrder.findMany.mock.calls[0][0].where).toMatchObject({ partId: { in: ['pump'] }, deletedAt: null, status: 'COMPLETED', facilityId: { in: ['facility-1'] } });
     });
 
+    it('attaches a work-order document to its order, marks a document that failed its scan, and hides an out-of-scope order link', async () => {
+        db.part.findMany.mockResolvedValue([tracked]);
+        db.maintenanceRecord.findMany.mockResolvedValue([{
+            id: 'rec-1', partId: 'pump', performedDate: new Date(now - 2 * DAY), performedTime: null, workDescription: 'Survey', notes: null,
+            status: 'APPROVED', reviewComment: null, runningHoursReading: null, approvedAt: null, maintenanceType: null, photos: [],
+            // The part moved to facility-1; its old order is in facility-2, which the technician cannot see.
+            workOrder: { id: 'wo-old', workOrderNumber: 'WO-OLD', deletedAt: null, facilityId: 'facility-2' },
+        }]);
+        db.workOrder.findMany.mockResolvedValue([
+            { id: 'wo-1', partId: 'pump', facilityId: 'facility-1', workOrderNumber: 'WO-1', title: 'Fix', type: 'CORRECTIVE', completedDate: new Date(now - DAY), updatedAt: new Date(), maintenanceRecordId: null, completedBy: null, completedByNameSnapshot: null },
+        ]);
+        db.document.findMany.mockResolvedValue([
+            { id: 'doc-wo', title: 'Job card', fileName: 'card.pdf', createdAt: new Date(now - DAY), facilityId: null, partId: null, systemId: null, maintenanceRecordId: null, workOrderId: 'wo-1', malwareScanStatus: 'CLEAN', system: null, part: null, maintenanceRecord: null, workOrder: { facilityId: 'facility-1' } },
+            { id: 'doc-bad', title: null, fileName: 'scan.pdf', createdAt: new Date(now - 2 * DAY), facilityId: null, partId: null, systemId: null, maintenanceRecordId: 'rec-1', workOrderId: null, malwareScanStatus: 'INFECTED', system: null, part: null, maintenanceRecord: { part: { system: { facilityId: 'facility-1' } } }, workOrder: null },
+        ]);
+        const res = await history(technician, { partId: 'pump' });
+        const byId = Object.fromEntries(res.body.data.events.map((event: Row) => [event.id, event]));
+        expect(byId['wo-1']).toMatchObject({ documents: [{ id: 'doc-wo', name: 'Job card', scan: 'CLEAN' }] });
+        expect(byId['rec-1']).toMatchObject({ workOrder: null, documents: [{ id: 'doc-bad', name: 'scan.pdf', scan: 'INFECTED' }] });
+        expect(db.document.findMany.mock.calls[0][0].select).toMatchObject({ malwareScanStatus: true });
+        expect(db.document.findMany.mock.calls[0][0].where.OR).toContainEqual({ workOrderId: { in: ['wo-1'] } });
+    });
     it('never reads or returns personnel names for a REQUESTER', async () => {
         db.part.findMany.mockResolvedValue([tracked]);
         db.runningHoursLog.findMany.mockResolvedValue([{ id: 'rh-1', partId: 'pump', reading: 1000, notes: null, recordedAt: new Date(now - DAY) }]);

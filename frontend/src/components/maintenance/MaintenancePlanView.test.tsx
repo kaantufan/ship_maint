@@ -245,6 +245,24 @@ describe('MaintenancePlanView', () => {
         expect(screen.getByTestId('location').textContent).toBe('/maintenance');
     });
 
+    it('says the facility is not accessible, without a Retry that cannot succeed', async () => {
+        mocks.getPlan.mockRejectedValue({ response: { status: 403 } });
+        renderView();
+        expect(await screen.findByText('errors.FACILITY_ACCESS_DENIED')).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /common.retry/ })).not.toBeInTheDocument();
+    });
+
+    it('shows how many items have no schedule, with a link to set one, and hours-only items without a day interval', async () => {
+        mocks.getPlan.mockResolvedValue(response([
+            row('h', { intervalDays: null, intervalHours: 480, hoursTracked: true, nextMaintenanceDate: null, daysRemaining: null, hoursRemaining: 120, nextMaintenanceHours: 5000 }),
+        ], { scope: { equipment: 12, scheduled: 9 } }));
+        renderView();
+        const line = (await screen.findByText('Item h')).closest('tr')!;
+        expect(within(line).getByText('maintenancePlan.hours:480')).toBeInTheDocument();
+        expect(within(line).queryByText(/maintenancePlan.days:/)).not.toBeInTheDocument();
+        expect(screen.getByText(/maintenancePlan.unscheduled:3/)).toBeInTheDocument();
+        expect(screen.getByRole('link', { name: 'maintenancePlan.openFacility:vessel' })).toHaveAttribute('href', '/facilities/facility-1');
+    });
     it('shows an error with a retry', async () => {
         mocks.getPlan.mockRejectedValueOnce(new Error('down'));
         renderView();

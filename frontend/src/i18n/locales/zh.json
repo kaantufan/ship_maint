@@ -660,7 +660,7 @@
     "missingRequiredFields": "请填写所有必填字段",
     "createFailed": "创建记录失败",
     "updateFailed": "更新记录失败",
-    "hint": "您可以在此跟踪所有维护作业记录。您可以创建新的维护记录、筛选现有记录，具有相应权限的用户还可以批准或拒绝记录。"
+    "hint": "计划显示本设施或您所有设施中哪些项目何时到期（逾期优先），并附每个项目的工单。记录是保养日志，授权用户在此审批或驳回记录。历史显示某个项目、系统或设施的全部记录，可打印或导出用于检验。"
   },
   "maintenancePlan": {
     "tab": {
@@ -713,6 +713,7 @@
     "emptyNoIntervalsDesc": "请在{{facility}}页面为每个项目设置保养间隔和上次保养日期，或设置运行小时间隔。",
     "openFacility": "打开{{facility}}页面",
     "emptyFilteredTitle": "没有符合这些筛选条件的项目",
+    "unscheduled": "{{value}} 个项目尚无保养计划，因此未出现在计划中。",
     "clearFilters": "清除筛选"
   },
   "equipmentHistory": {
@@ -742,7 +743,7 @@
     "details": "详情",
     "by": "执行人",
     "counter": "计数器（小时）",
-    "approval": "审批",
+    "approval": "审核人",
     "attachments": "附件",
     "previous": "之前 {{value}}",
     "reason": "原因：{{value}}",

@@ -660,7 +660,7 @@
     "missingRequiredFields": "Bitte füllen Sie alle Pflichtfelder aus",
     "createFailed": "Datensatz konnte nicht erstellt werden",
     "updateFailed": "Datensatz konnte nicht aktualisiert werden",
-    "hint": "Hier können Sie alle Wartungsvorgänge verfolgen. Sie können neue Wartungsdatensätze erstellen, vorhandene Datensätze filtern, und autorisierte Benutzer können Datensätze genehmigen oder ablehnen."
+    "hint": "Der Plan zeigt, was wann fällig ist, Überfälliges zuerst, für diese oder alle Ihre Anlagen, mit dem Arbeitsauftrag jeder Position. Einträge ist das Wartungsprotokoll, in dem berechtigte Benutzer Einträge freigeben oder ablehnen. Der Verlauf zeigt alles, was für eine Position, ein System oder eine Anlage erfasst wurde, zum Drucken oder Exportieren für eine Inspektion."
   },
   "maintenancePlan": {
     "tab": {
@@ -713,6 +713,7 @@
     "emptyNoIntervalsDesc": "Geben Sie jeder Position auf der Seite {{facility}} ein Wartungsintervall und das Datum der letzten Wartung oder ein Betriebsstundenintervall.",
     "openFacility": "Seite {{facility}} öffnen",
     "emptyFilteredTitle": "Nichts passt zu diesen Filtern",
+    "unscheduled": "{{value}} Positionen haben noch keinen Wartungsplan und erscheinen deshalb nicht im Plan.",
     "clearFilters": "Filter zurücksetzen"
   },
   "equipmentHistory": {
@@ -742,7 +743,7 @@
     "details": "Details",
     "by": "Von",
     "counter": "Zähler (h)",
-    "approval": "Freigabe",
+    "approval": "Geprüft von",
     "attachments": "Anhänge",
     "previous": "vorher {{value}}",
     "reason": "Grund: {{value}}",

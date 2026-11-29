@@ -586,6 +586,20 @@ export const resources: Resource[] = [
         list: (v) => ({ method: 'GET', path: `/api/v1/maintenance/${v.recordId}/photos` }),
         update: (v) => ({ method: 'PATCH', path: `/api/v1/maintenance/${v.recordId}/photos/${v.id}`, body: { caption: 'edited-by-attacker' } }),
     },
+    // Read-only maintenance plan and equipment history: a scheduled part (the plan lists only those).
+    {
+        name: 'maintenance-plan',
+        facilityScoped: ['read', 'list'],
+        async seed(t, f = t.f1) {
+            const p = await seedPart(t, f);
+            await prisma.part.update({ where: { id: p.id }, data: { nextMaintenanceDate: new Date(Date.now() + 86_400_000 * 30) } });
+            return { id: p.id, systemId: p.systemId };
+        },
+        fingerprint: async (v) => snap(await prisma.part.findUnique({ where: { id: v.id } })),
+        // The part name embeds the first six id characters; searching by them keeps the row on page one.
+        list: (v) => ({ method: 'GET', path: `/api/v1/maintenance-plan?q=${v.id.slice(0, 6)}` }),
+        read: (v) => ({ method: 'GET', path: `/api/v1/maintenance-plan/history?partId=${v.id}` }),
+    },
 ];
 
 async function seedInventoryItem(t: SeededTenant, f = t.f1): Promise<string> {

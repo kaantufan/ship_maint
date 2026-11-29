@@ -55,7 +55,8 @@ export const maintenanceAPI = {
     },
 };
 
-export interface HistoryFile { id: string; name: string; url?: string }
+/** scan: the document's malware-scan state; only CLEAN documents can be downloaded. Photos have none. */
+export interface HistoryFile { id: string; name: string; url?: string; scan?: 'NOT_SCANNED' | 'PENDING' | 'CLEAN' | 'INFECTED' | 'FAILED' }
 
 export type HistoryEvent = { id: string; partId: string; at: string } & (
     | {
@@ -86,7 +87,7 @@ export interface EquipmentHistory {
         partNumber: string | null;
         facility: { id: string; name: string };
         system: { id: string; name: string };
-        intervalDays: number;
+        intervalDays: number | null;
         intervalHours: number | null;
         lastMaintenanceDate: string | null;
         nextMaintenanceDate: string | null;
@@ -107,7 +108,8 @@ export interface MaintenancePlanRow {
     facility: { id: string; name: string };
     system: { id: string; name: string };
     hoursTracked: boolean;
-    intervalDays: number;
+    /** Null for items scheduled by running hours only. */
+    intervalDays: number | null;
     intervalHours: number | null;
     lastMaintenanceDate: string | null;
     lastMaintenanceHours: number | null;

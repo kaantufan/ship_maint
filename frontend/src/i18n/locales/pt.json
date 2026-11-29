@@ -660,7 +660,7 @@
     "missingRequiredFields": "Preencha todos os campos obrigatórios",
     "createFailed": "Falha ao criar registro",
     "updateFailed": "Falha ao atualizar registro",
-    "hint": "Aqui você pode acompanhar todos os registros de operações de manutenção. É possível criar novos registros de manutenção, filtrar registros existentes, e usuários autorizados podem aprovar ou rejeitar registros."
+    "hint": "Plano mostra o que vence e quando, atrasados primeiro, para esta instalação ou todas as suas, com a ordem de serviço de cada item. Registros é o diário de manutenção, onde usuários autorizados aprovam ou rejeitam entradas. Histórico mostra tudo o que foi registrado para um item, sistema ou instalação, pronto para imprimir ou exportar para uma inspeção."
   },
   "maintenancePlan": {
     "tab": {
@@ -713,6 +713,7 @@
     "emptyNoIntervalsDesc": "Dê a cada item um intervalo de manutenção e a data da última manutenção, ou um intervalo de horas, na página de {{facility}}.",
     "openFacility": "Abrir a página de {{facility}}",
     "emptyFilteredTitle": "Nada corresponde a estes filtros",
+    "unscheduled": "{{value}} itens ainda não têm plano de manutenção, por isso não aparecem no plano.",
     "clearFilters": "Limpar filtros"
   },
   "equipmentHistory": {
@@ -742,7 +743,7 @@
     "details": "Detalhes",
     "by": "Por",
     "counter": "Contador (h)",
-    "approval": "Aprovação",
+    "approval": "Revisado por",
     "attachments": "Anexos",
     "previous": "anterior {{value}}",
     "reason": "Motivo: {{value}}",

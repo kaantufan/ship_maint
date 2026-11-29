@@ -16,8 +16,17 @@ export interface ExportTable {
     notice?: string;
 }
 
-/** Calendar date in ISO form (yyyy-MM-dd, local): unambiguous in every locale and spreadsheet. */
-export const isoDate = (value: string | Date | null | undefined) => (value ? format(new Date(value), 'yyyy-MM-dd') : '');
+/**
+ * Due, last-maintenance and performed dates are calendar days stored at 00:00 UTC. Read them as
+ * that day in every time zone (local formatting would show the day before west of UTC).
+ */
+export function calendarDay(value: string | Date): Date {
+    const date = new Date(value);
+    return new Date(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
+}
+
+/** Calendar date in ISO form (yyyy-MM-dd): unambiguous in every locale and spreadsheet. */
+export const isoDate = (value: string | Date | null | undefined) => (value ? format(calendarDay(value), 'yyyy-MM-dd') : '');
 export const isoDateTime = (value: string | Date | null | undefined) => (value ? format(new Date(value), 'yyyy-MM-dd HH:mm') : '');
 
 export const exportFileName = (base: string, now = new Date()) => `${base}-${format(now, 'yyyy-MM-dd')}.csv`;

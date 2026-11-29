@@ -8,7 +8,8 @@ import type { EquipmentHistory, HistoryEvent, HistoryFile } from '../../services
 import { queryKeys } from '../../services/queryKeys';
 import { useTerminology } from '../../hooks/useTerminology';
 import { formatDate, formatDateTime, formatNumber, lowerCase } from '../../lib/format';
-import { exportFileName, isoDate, isoDateTime, openPrintDocument, saveCsv, toCsv, type ExportCell, type PrintSection } from '../../lib/maintenanceExport';
+import { calendarDay, exportFileName, isoDate, isoDateTime, openPrintDocument, saveCsv, toCsv, type ExportCell, type PrintSection } from '../../lib/maintenanceExport';
+import { isForbidden } from './MaintenancePlanView';
 import EmptyState from '../EmptyState';
 import ErrorState from '../ui/ErrorState';
 import StatusBadge from '../StatusBadge';
@@ -60,6 +61,10 @@ export function historyRow(event: HistoryEvent, t: Translate) {
     }
 }
 
+/** A document that has not passed its malware scan (photos carry no scan state). */
+const blocked = (file: HistoryFile) => file.scan !== undefined && file.scan !== 'CLEAN';
+const fileLabel = (file: HistoryFile, t: Translate) => (blocked(file) ? `${file.name} (${t(`manuals.malwareStatus.${file.scan}`)})` : file.name);
+
 function partLabel(part: Part) {
     return `${part.facility.name} › ${part.system.name} › ${part.name}${part.partNumber ? ` (#${part.partNumber})` : ''}`;
 }
@@ -67,7 +72,7 @@ function partLabel(part: Part) {
 function partMeta(part: Part, t: Translate) {
     const hours = (value: number | null) => (value === null ? '' : ` / ${t('maintenancePlan.hours', { value: formatNumber(Math.round(value)) })}`);
     return [
-        `${t('maintenancePlan.interval')}: ${t('maintenancePlan.days', { value: part.intervalDays })}${hours(part.intervalHours)}`,
+        `${t('maintenancePlan.interval')}: ${[part.intervalDays === null ? null : t('maintenancePlan.days', { value: part.intervalDays }), part.intervalHours === null ? null : t('maintenancePlan.hours', { value: formatNumber(Math.round(part.intervalHours)) })].filter(Boolean).join(' / ')}`,
         `${t('maintenancePlan.lastDone')}: ${isoDate(part.lastMaintenanceDate) || '—'}`,
         `${t('maintenancePlan.nextDue')}: ${isoDate(part.nextMaintenanceDate) || '—'}${hours(part.nextMaintenanceHours)}`,
         part.currentRunningHours === null ? null : `${t('runningHours.currentCounter')}: ${formatNumber(Math.round(part.currentRunningHours))}`,
@@ -98,7 +103,11 @@ export default function EquipmentHistoryView() {
             </div>
         );
     }
-    if (query.isError) return <div className="card"><ErrorState message={t('equipmentHistory.loadFailed')} onRetry={() => void query.refetch()} /></div>;
+    if (query.isError) {
+        return isForbidden(query.error)
+            ? <div className="card"><ErrorState message={t('errors.FACILITY_ACCESS_DENIED')} /></div>
+            : <div className="card"><ErrorState message={t('equipmentHistory.loadFailed')} onRetry={() => void query.refetch()} /></div>;
+    }
     if (query.isLoading || !query.data) return <div className="card p-6"><div className="h-24 skeleton rounded-lg" /></div>;
 
     const history = query.data.data;
@@ -120,7 +129,7 @@ export default function EquipmentHistoryView() {
     const emptyText = history.truncated.events ? t('equipmentHistory.olderNotShown') : t('equipmentHistory.empty');
     const exportCells = (event: HistoryEvent): ExportCell[] => {
         const row = historyRow(event, t);
-        return [row.date, row.entry, row.details, row.workOrder?.workOrderNumber, row.by, row.counter, row.status, row.approval, row.files.map((file) => file.name).join('; ')];
+        return [row.date, row.entry, row.details, row.workOrder?.workOrderNumber, row.by, row.counter, row.status, row.approval, row.files.map((file) => fileLabel(file, t)).join('; ')];
     };
     const exportCsv = () => {
         const nameOf = new Map(history.parts.map((part) => [part.id, partLabel(part)]));
@@ -192,7 +201,7 @@ export default function EquipmentHistoryView() {
                                         return (
                                             <tr key={`${event.kind}-${event.id}`} className="align-top">
                                                 <td className="px-4 py-3 whitespace-nowrap text-n-text">
-                                                    {event.kind === 'maintenance' ? formatDate(event.at) : formatDateTime(event.at)}
+                                                    {event.kind === 'maintenance' ? formatDate(calendarDay(event.at)) : formatDateTime(event.at)}
                                                 </td>
                                                 <td className="px-4 py-3 text-n-text">{row.entry}</td>
                                                 <td className="px-4 py-3 text-n-text-sub min-w-[14rem]">{row.details}</td>
@@ -209,11 +218,17 @@ export default function EquipmentHistoryView() {
                                                 <td className="px-4 py-3 text-n-text-sub">{row.approval || '—'}</td>
                                                 <td className="px-4 py-3">
                                                     <div className="flex flex-col items-start">
-                                                        {row.files.map((file) => (
+                                                        {row.files.map((file) => (blocked(file) ? (
+                                                            // Like the documents list: shown with its scan state, not downloadable.
+                                                            <span key={file.id} className="inline-flex min-h-11 items-center gap-1.5 text-n-muted" title={t('manuals.downloadBlocked')}>
+                                                                <Paperclip size={14} /> {file.name}
+                                                                <span className={`badge text-xs ${file.scan === 'INFECTED' ? 'badge-danger' : 'badge-warning'}`}>{t(`manuals.malwareStatus.${file.scan}`)}</span>
+                                                            </span>
+                                                        ) : (
                                                             <button key={file.id} type="button" onClick={() => openFile(file)} className="inline-flex min-h-11 items-center gap-1.5 text-left text-n-accent hover:underline">
                                                                 {file.url ? <Image size={14} /> : <Paperclip size={14} />} {file.name}
                                                             </button>
-                                                        ))}
+                                                        )))}
                                                     </div>
                                                 </td>
                                             </tr>

@@ -93,7 +93,8 @@ const SORTERS: Record<string, (row: PlanRow) => string | number | null> = {
     system: (row) => text(row.system.name),
     name: (row) => text(row.name),
     partNumber: (row) => (row.partNumber ? text(row.partNumber) : null),
-    interval: (row) => row.maintenanceIntervalDays,
+    // Hours-only items have no day interval (the 90-day default is not theirs): by hours at 24 h a day.
+    interval: (row) => (row.nextMaintenanceDate ? row.maintenanceIntervalDays : row.maintenanceIntervalHours === null ? null : row.maintenanceIntervalHours / 24),
     lastMaintenance: (row) => time(row.lastMaintenanceDate),
     nextDue: (row) => time(row.nextMaintenanceDate),
 };
@@ -237,7 +238,7 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
                     facility: row.system.facility,
                     system: { id: row.system.id, name: row.system.name },
                     hoursTracked: tracked,
-                    intervalDays: row.maintenanceIntervalDays,
+                    intervalDays: row.nextMaintenanceDate ? row.maintenanceIntervalDays : null,
                     intervalHours: tracked ? row.maintenanceIntervalHours : null,
                     lastMaintenanceDate: row.lastMaintenanceDate,
                     lastMaintenanceHours: tracked ? row.lastMaintenanceHours : null,
@@ -327,6 +328,7 @@ router.get('/history', authenticate, async (req: Request, res: Response) => {
         const parts = found.slice(0, HISTORY_MAX_PARTS);
         const ids = parts.map((part) => part.id);
         const facilityOf = new Map(parts.map((part) => [part.id, part.system.facility.id]));
+        const inScope = (id: string | null) => id !== null && (accessibleFacilityIds === null || accessibleFacilityIds.includes(id));
         const take = HISTORY_MAX_EVENTS + 1;
 
         const [records, workOrders, readings] = await Promise.all([
@@ -336,7 +338,7 @@ router.get('/history', authenticate, async (req: Request, res: Response) => {
                     id: true, partId: true, performedDate: true, performedTime: true, workDescription: true,
                     notes: true, status: true, reviewComment: true, runningHoursReading: true, approvedAt: true,
                     maintenanceType: { select: { name: true } },
-                    workOrder: { select: { id: true, workOrderNumber: true, deletedAt: true } },
+                    workOrder: { select: { id: true, workOrderNumber: true, deletedAt: true, facilityId: true } },
                     photos: { select: { id: true, fileName: true, caption: true }, orderBy: { createdAt: 'asc' } },
                     ...(hidePeople ? {} : {
                         performedBy: { select: { name: true } }, performedByNameSnapshot: true,
@@ -379,7 +381,7 @@ router.get('/history', authenticate, async (req: Request, res: Response) => {
                 ],
             },
             select: {
-                id: true, title: true, fileName: true, createdAt: true, facilityId: true,
+                id: true, title: true, fileName: true, createdAt: true, facilityId: true, malwareScanStatus: true,
                 partId: true, systemId: true, maintenanceRecordId: true, workOrderId: true,
                 ...DOCUMENT_FACILITY_INCLUDE,
             },
@@ -398,7 +400,7 @@ router.get('/history', authenticate, async (req: Request, res: Response) => {
         });
         const docsOf = (key: 'maintenanceRecordId' | 'workOrderId', id: string) => documents
             .filter((document) => document[key] === id)
-            .map((document) => ({ id: document.id, name: document.title || document.fileName }));
+            .map((document) => ({ id: document.id, name: document.title || document.fileName, scan: document.malwareScanStatus }));
 
         // Downward corrections: a reading below the one before it (the reason is its note).
         const previous = new Map<string, number>();
@@ -434,7 +436,8 @@ router.get('/history', authenticate, async (req: Request, res: Response) => {
                 performedBy: hidePeople ? null : personName(record.performedBy, record.performedByNameSnapshot),
                 approvedBy: hidePeople ? null : personName(record.approvedBy, record.approvedByNameSnapshot),
                 approvedAt: record.approvedAt,
-                workOrder: record.workOrder && !record.workOrder.deletedAt
+                // Linked only when the order is live and in the caller's scope (a part may have moved).
+                workOrder: record.workOrder && !record.workOrder.deletedAt && inScope(record.workOrder.facilityId)
                     ? { id: record.workOrder.id, workOrderNumber: record.workOrder.workOrderNumber }
                     : null,
                 documents: docsOf('maintenanceRecordId', record.id),
@@ -465,6 +468,7 @@ router.get('/history', authenticate, async (req: Request, res: Response) => {
                     partId: document.owner,
                     at: document.createdAt,
                     name: document.title || document.fileName,
+                    scan: document.malwareScanStatus,
                 })),
         ].sort((a, b) => b.at.getTime() - a.at.getTime() || b.id.localeCompare(a.id));
 
@@ -484,7 +488,7 @@ router.get('/history', authenticate, async (req: Request, res: Response) => {
                         partNumber: part.partNumber,
                         facility: part.system.facility,
                         system: { id: part.system.id, name: part.system.name },
-                        intervalDays: part.maintenanceIntervalDays,
+                        intervalDays: part.nextMaintenanceDate ? part.maintenanceIntervalDays : null,
                         intervalHours: tracked ? part.maintenanceIntervalHours : null,
                         lastMaintenanceDate: part.lastMaintenanceDate,
                         nextMaintenanceDate: part.nextMaintenanceDate,

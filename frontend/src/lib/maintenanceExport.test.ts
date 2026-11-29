@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ClientReportExportLimitError } from '../pages/Reports';
-import { buildPrintDocument, exportFileName, isoDate, isoDateTime, openPrintDocument, saveCsv, toCsv } from './maintenanceExport';
+import { buildPrintDocument, calendarDay, exportFileName, isoDate, isoDateTime, openPrintDocument, saveCsv, toCsv } from './maintenanceExport';
 
 afterEach(() => {
     vi.restoreAllMocks();
@@ -40,6 +40,18 @@ describe('maintenance export', () => {
         expect(exportFileName('maintenance-plan', new Date(2026, 10, 29))).toBe('maintenance-plan-2026-11-29.csv');
     });
 
+    it.each(['Europe/Istanbul', 'America/New_York', 'UTC'])('reads a stored calendar day as that day in %s', (zone) => {
+        const original = process.env.TZ;
+        process.env.TZ = zone;
+        try {
+            // Stored at 00:00 UTC: local formatting would give 30 Nov in New York.
+            expect(isoDate('2026-12-01T00:00:00.000Z')).toBe('2026-12-01');
+            expect(calendarDay('2026-12-01T00:00:00.000Z').getDate()).toBe(1);
+        } finally {
+            if (original === undefined) delete process.env.TZ;
+            else process.env.TZ = original;
+        }
+    });
     it('builds a print page with every value escaped and one section per item', () => {
         const html = buildPrintDocument({
             title: 'History <b>',
