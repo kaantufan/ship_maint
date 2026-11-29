@@ -1333,7 +1333,7 @@
     "SYSTEM_NOT_FOUND": "Sistema no encontrado",
     "WORK_ORDER_NOT_FOUND": "Orden de trabajo no encontrada",
     "WORK_ORDER_FETCH_FAILED": "No se pudo obtener la orden de trabajo",
-    "WORK_ORDER_WAITING_FORBIDDEN": "Solo el asignado o un administrador puede establecer el motivo de espera",
+    "WORK_ORDER_WAITING_FORBIDDEN": "Solo la persona asignada o un gestor de órdenes de trabajo puede establecer el motivo de espera",
     "WORK_ORDER_PLANNED_EQUIPMENT_LOCKED": "Una orden de mantenimiento planificado con pieza debe conservar una pieza y seguir siendo planificada.",
     "WORK_ORDER_MATERIALS_NOT_RETURNED": "Esta orden de trabajo tiene materiales registrados como usados, por lo que no se puede eliminar. Consérvela (cancélela si el trabajo no se hará) y devuelva los materiales no usados en Materiales usados.",
     "WORK_ORDER_EXECUTION_FORBIDDEN": "Solo la persona asignada o un gestor de órdenes de trabajo puede iniciar, pausar o completar esta orden de trabajo, o cambiar su lista de verificación.",

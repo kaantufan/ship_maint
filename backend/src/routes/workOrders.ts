@@ -745,7 +745,7 @@ router.patch('/:id/waiting-reason',
             const user = req.user!;
             const db = getTenantPrisma(user.companyId);
 
-            // Check permission: assignee or manager
+            // Same rule as carrying out the work: the assignee, WORK_ORDER_MANAGE or an admin (super admin too).
             const workOrder = await db.workOrder.findFirst({
                 where: { id: req.params.id, deletedAt: null }
             });
@@ -754,10 +754,8 @@ router.patch('/:id/waiting-reason',
                 return;
             }
 
-            const isAssignee = workOrder.assignedToId === user.id;
-            const isAdmin = user.role === UserRole.ADMIN;
-            if (!isAssignee && !isAdmin) {
-                res.status(403).json({ error: { code: 'WORK_ORDER_WAITING_FORBIDDEN', message: 'Only assignee or admin can set waiting reason' } });
+            if (workOrder.assignedToId !== user.id && !canManageWorkOrders(user)) {
+                res.status(403).json({ error: { code: 'WORK_ORDER_WAITING_FORBIDDEN', message: 'Only the assignee or a work-order manager can set the waiting reason' } });
                 return;
             }
 

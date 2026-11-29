@@ -1532,7 +1532,19 @@ describe('PATCH /:id/waiting-reason - set waiting reason', () => {
 
         expect(res.statusCode).toBe(403);
         expect(res.body.error.code).toBe('WORK_ORDER_WAITING_FORBIDDEN');
-        expect(res.body.error.message).toBe('Only assignee or admin can set waiting reason');
+        expect(res.body.error.message).toBe('Only the assignee or a work-order manager can set the waiting reason');
+    });
+
+    it.each([
+        ['a work-order manager', createMockPersonnel({ id: 'mgr-1', rank: { ...createMockPersonnel().rank!, permissions: ['WORK_ORDER_MANAGE'] } })],
+        ['a super admin', createMockUser({ id: 'root-1', role: 'SUPER_ADMIN' as never })],
+    ])('lets %s set the waiting reason of an order assigned to someone else', async (_label, user) => {
+        const wo = buildWorkOrder({ id: 'wo-1', assignedToId: 'other-user' });
+        mockPrisma.workOrder.findFirst.mockResolvedValue(wo);
+        vi.mocked(updateWaitingReason).mockResolvedValue({ ...wo, waitReasonCode: 'WAITING_PART' } as never);
+        const res = createMockRes();
+        await handler(createMockReq({ user, params: { id: 'wo-1' }, body: { waitReasonCode: 'WAITING_PART' } }), res);
+        expect(res.statusCode).toBe(200);
     });
 
     it('should return 404 when work order not found', async () => {
