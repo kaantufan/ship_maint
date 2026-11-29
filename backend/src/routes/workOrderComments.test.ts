@@ -126,6 +126,26 @@ describe('work-order comment live authorization boundary', () => {
         expect(res.body.data.pagination).toMatchObject({ total: 1, limit: 20, offset: 0 });
     });
 
+    it('never selects the author e-mail, on the history a REQUESTER reads or on any write', async () => {
+        const id = '11111111-1111-4111-8111-111111111111';
+        await invoke('get', '/:id/comments', createMockReq({
+            user: createMockUser({ id: 'requester-1', role: UserRole.REQUESTER }), params: { id }, query: {},
+        }), createMockRes(), vi.fn());
+        await invoke('post', '/:id/comments', createMockReq({
+            user: createMockUser({ id: 'user-1', role: UserRole.TECHNICIAN }), params: { id }, body: { content: 'hello' },
+        }), createMockRes(), vi.fn());
+        await invoke('put', '/:id/comments/:commentId', createMockReq({
+            user: createMockUser({ id: 'user-1', role: UserRole.TECHNICIAN }),
+            params: { id, commentId: '22222222-2222-4222-8222-222222222222' },
+            body: { content: 'updated' },
+        }), createMockRes(), vi.fn());
+
+        const authorSelect = { user: { select: { id: true, name: true } } };
+        expect(mocks.commentFindMany).toHaveBeenCalledWith(expect.objectContaining({ include: authorSelect }));
+        expect(mocks.commentCreate).toHaveBeenCalledWith(expect.objectContaining({ include: authorSelect }));
+        expect(mocks.commentUpdate).toHaveBeenCalledWith(expect.objectContaining({ include: authorSelect }));
+    });
+
     it('creates and broadcasts only after the locked callback succeeds', async () => {
         const req = createMockReq({
             user: createMockUser({ id: 'user-1', role: UserRole.TECHNICIAN }),

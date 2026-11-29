@@ -568,10 +568,14 @@ describe('disconnectPersonnelSockets', () => {
                 attachments: [],
             },
             include: {
-                user: { select: { id: true, name: true, email: true } },
+                user: { select: { id: true, name: true } },
             },
         });
         expect(socketMocks.legacyCreateComment).not.toHaveBeenCalled();
+        // The room may hold a REQUESTER: the payload carries the author's name, never an e-mail.
+        const [event, payload] = socketMocks.io.to.mock.results.at(-1)?.value.emit.mock.calls[0] ?? [];
+        expect(event).toBe('comment:new');
+        expect(payload.user).toEqual({ id: 'user-room', name: 'user-room' });
     });
 
     it('preserves exact comment and deletion discriminants for REST broadcasts', () => {
@@ -586,7 +590,7 @@ describe('disconnectPersonnelSockets', () => {
             createdAt: new Date(),
             updatedAt: new Date(),
             isUpdate: true,
-            user: { id: 'user-comment', name: 'Commenter', email: 'commenter@test.com' },
+            user: { id: 'user-comment', name: 'Commenter' },
         };
 
         broadcastComment('company-1', 'facility-1', updated.workOrderId, updated);

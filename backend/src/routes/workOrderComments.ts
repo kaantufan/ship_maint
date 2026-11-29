@@ -73,7 +73,8 @@ router.get('/:id/comments', async (req, res, next) => {
                     tx.workOrderComment.findMany({
                         where: { companyId, workOrderId },
                         include: {
-                            user: { select: { id: true, name: true, email: true } },
+                            // Name only: REQUESTER reads this list, and an e-mail is personnel data.
+                            user: { select: { id: true, name: true } },
                         },
                         orderBy: { createdAt: 'asc' },
                         take: limit,
@@ -155,7 +156,7 @@ router.post(
                             attachments: await resolveAttachments(tx, companyId, workOrderId, attachmentIds),
                         },
                         include: {
-                            user: { select: { id: true, name: true, email: true } },
+                            user: { select: { id: true, name: true } },
                         },
                     }),
                 }),
@@ -222,7 +223,7 @@ router.put(
                             ...(attachmentIds ? { attachments: await resolveAttachments(tx, companyId, workOrderId, attachmentIds) } : {}),
                         },
                         include: {
-                            user: { select: { id: true, name: true, email: true } },
+                            user: { select: { id: true, name: true } },
                         },
                     });
                     return { facilityId: access.facilityId, comment };
