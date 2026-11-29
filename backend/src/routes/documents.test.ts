@@ -169,9 +169,6 @@ vi.mock('../config/database', () => {
             user: mockUser}};
 });
 
-vi.mock('../services/emailService', () => ({
-    sendDeviceDeletionConfirmation: vi.fn().mockResolvedValue(undefined)}));
-
 vi.mock('multer', () => {
     const multerMock: any = () => ({
         single: () => {
@@ -199,7 +196,6 @@ vi.mock('fs', () => ({
 // ─── Now import modules under test ──────────────────────────────────────────
 
 import { getTenantPrisma } from '../config/tenantPrisma';
-import { sendDeviceDeletionConfirmation } from '../services/emailService';
 
 import documentsRouter from './documents';
 import manualsRouter from './manuals';
@@ -1993,7 +1989,6 @@ describe('Devices Routes', () => {
             expect(deviceAuthMocks.requestDeviceSessionRemoval).toHaveBeenCalledWith(
                 'company-1', 'user-1', 'ds-1',
             );
-            expect(sendDeviceDeletionConfirmation).not.toHaveBeenCalled();
         });
 
         it('returns 404 when device session not found', async () => {

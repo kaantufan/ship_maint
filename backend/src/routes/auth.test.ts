@@ -4,7 +4,7 @@ import { createMockReq, createMockRes, createMockUser, createMockPersonnel } fro
 // ============================================
 // Hoisted mocks — available inside vi.mock factories
 // ============================================
-const { mockPrisma, mockGetTenantPrisma, mockAuthService, mockWorkspaceLoginService, mockBcrypt, mockJwt, mockLogger, mockEmailService, mockPasswordUtil, mockDisconnectPersonnelSockets, mockInvalidateUserCache, MockDeviceLimitReachedError, MockRefreshAlreadyRotatedError, MockRevocationStoreUnavailableError } = vi.hoisted(() => {
+const { mockPrisma, mockGetTenantPrisma, mockAuthService, mockWorkspaceLoginService, mockBcrypt, mockJwt, mockLogger, mockPasswordUtil, mockDisconnectPersonnelSockets, mockInvalidateUserCache, MockDeviceLimitReachedError, MockRefreshAlreadyRotatedError, MockRevocationStoreUnavailableError } = vi.hoisted(() => {
     class MockDeviceLimitReachedError extends Error {
         readonly code = 'DEVICE_LIMIT_REACHED';
         constructor(readonly maxDevices: number) {
@@ -105,13 +105,6 @@ const { mockPrisma, mockGetTenantPrisma, mockAuthService, mockWorkspaceLoginServ
         error: vi.fn(),
         debug: vi.fn()};
 
-    const mockEmailService = {
-        sendNewDeviceAlert: vi.fn().mockResolvedValue(true),
-        sendVerificationEmail: vi.fn().mockResolvedValue(true),
-        sendPasswordEmail: vi.fn().mockResolvedValue(true),
-        sendPasswordResetEmail: vi.fn().mockResolvedValue(true),
-        sendWelcomeEmailWithDetails: vi.fn().mockResolvedValue(true)};
-
     const mockPasswordUtil = {
         generateSecurePassword: vi.fn().mockReturnValue('SecureP@ss123')};
 
@@ -123,7 +116,6 @@ const { mockPrisma, mockGetTenantPrisma, mockAuthService, mockWorkspaceLoginServ
         mockBcrypt,
         mockJwt,
         mockLogger,
-        mockEmailService,
         mockPasswordUtil,
         mockDisconnectPersonnelSockets: vi.fn(),
         mockInvalidateUserCache: vi.fn(),
@@ -189,13 +181,6 @@ vi.mock('../middleware/auth', () => ({
     hasPermission: vi.fn(),
     requireAdminStepUp: vi.fn((_req: any, _res: any, next: any) => next()),
 }));
-
-vi.mock('../services/emailService', () => ({
-    sendNewDeviceAlert: mockEmailService.sendNewDeviceAlert,
-    sendVerificationEmail: mockEmailService.sendVerificationEmail,
-    sendPasswordEmail: mockEmailService.sendPasswordEmail,
-    sendPasswordResetEmail: mockEmailService.sendPasswordResetEmail,
-    sendWelcomeEmailWithDetails: mockEmailService.sendWelcomeEmailWithDetails}));
 
 const { mockCheckEmailDeliverability } = vi.hoisted(() => ({ mockCheckEmailDeliverability: vi.fn() }));
 vi.mock('../utils/emailDeliverability', () => ({ checkEmailDeliverability: mockCheckEmailDeliverability }));
@@ -936,7 +921,6 @@ describe('Auth Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(200);
-            expect(mockEmailService.sendNewDeviceAlert).not.toHaveBeenCalled();
         });
 
         it('should update existing device session on same device login', async () => {
@@ -961,8 +945,6 @@ describe('Auth Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(200);
-            // No new device alert
-            expect(mockEmailService.sendNewDeviceAlert).not.toHaveBeenCalled();
         });
 
         it('drops the user sockets and cached authorization when the login invalidated the access of a retired session', async () => {
@@ -2355,7 +2337,6 @@ describe('Auth Routes', () => {
             expect(res.body.expiresIn).toBe(1800);
             // No password generated and no credential email sent anymore
             expect(mockPasswordUtil.generateSecurePassword).not.toHaveBeenCalled();
-            expect(mockEmailService.sendWelcomeEmailWithDetails).not.toHaveBeenCalled();
             // User updated: emailVerified true, verification token cleared, NO passwordHash
             expect(mockPrisma.user.updateMany).toHaveBeenCalledWith(
                 expect.objectContaining({
@@ -2989,7 +2970,6 @@ describe('Auth Routes', () => {
             expect(res.body.success).toBe(true);
             expect(res.body.message).toContain('If an account exists');
             // No reset email sent
-            expect(mockEmailService.sendPasswordResetEmail).not.toHaveBeenCalled();
         });
 
         it('should return success for inactive user without sending email', async () => {
@@ -3004,7 +2984,6 @@ describe('Auth Routes', () => {
 
             expect(res.statusCode).toBe(200);
             expect(res.body.success).toBe(true);
-            expect(mockEmailService.sendPasswordResetEmail).not.toHaveBeenCalled();
         });
 
         it('atomically stores a reset digest and queues the durable security event', async () => {
@@ -3052,7 +3031,6 @@ describe('Auth Routes', () => {
                     payload: expect.anything(),
                 }),
             }));
-            expect(mockEmailService.sendPasswordResetEmail).not.toHaveBeenCalled();
         });
 
         it('reuses one still-valid durable reset intent without mutating or duplicating outbox state', async () => {
@@ -3114,7 +3092,6 @@ describe('Auth Routes', () => {
             expect(mockPrisma.user.updateMany).not.toHaveBeenCalled();
             expect(mockPrisma.notificationOutbox.updateMany).not.toHaveBeenCalled();
             expect(mockPrisma.notificationOutbox.create).not.toHaveBeenCalled();
-            expect(mockEmailService.sendPasswordResetEmail).not.toHaveBeenCalled();
         });
 
         it('should use tenant-scoped lookup when tenantId present', async () => {
@@ -3575,7 +3552,6 @@ describe('Auth Routes', () => {
             expect(res.body.success).toBe(true);
             expect(res.body.setupToken).toBeTruthy();
             // No credential email sent regardless of username being null
-            expect(mockEmailService.sendWelcomeEmailWithDetails).not.toHaveBeenCalled();
         });
         it('keeps the pre-cutover verified-state compatibility marker in a legacy login response', async () => {
             const user = buildMockDbUser({ emailVerified: false });
