@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import type { SqlDatabase } from '@/db/types';
 import { migrateVault } from '@/db/migrations';
-import { loadUnsentWork } from '@/features/work-execution';
+import { loadUnsentWork, restoreWorkDraft, startDraft } from '@/features/work-execution';
 
 class RealSqliteDatabase implements SqlDatabase {
   private readonly connection = new DatabaseSync(':memory:');
@@ -87,5 +87,38 @@ describe('unsent work listing on real SQLite', () => {
       completedAt: '2026-08-05T10:00:00.000Z', checklist: [{ description: 'Check seal', answer: 'NO' }],
       meterValue: '1200', comment: 'Seal worn', evidenceCount: 2,
     });
+  });
+});
+
+describe('drafts written by a newer build', () => {
+  let database: RealSqliteDatabase;
+  beforeEach(async () => {
+    database = new RealSqliteDatabase();
+    await migrateVault(database);
+  });
+  afterEach(async () => { await database.closeAsync(); });
+
+  it('are read with unknown fields kept instead of being set aside', async () => {
+    const localId = '00000000-0000-4000-8000-000000000010';
+    const draft = startDraft({
+      companyId, principalId, authzVersion: 7, facilityId, localId,
+      workOrderId: '00000000-0000-4000-8000-000000000011', baseVersion: '3', title: 'Bilge pump', assetName: 'Pump',
+      checklistItems: [{ id: '00000000-0000-4000-8000-000000000012', description: 'Seal', expectedCompleted: false }],
+      meteredPartId: null, meterExpectedVersion: null, updatedAt: '2026-08-05T00:00:00.000Z',
+    }, '2026-08-05T00:00:00.000Z');
+    const future = {
+      ...draft,
+      futureField: { kept: true },
+      checklist: draft.checklist.map((item) => ({ ...item, futureNote: 'n' })),
+    };
+    await database.runAsync(
+      `INSERT INTO work_item(company_id,principal_id,authz_version,facility_id,local_id,server_id,base_version,server_version,
+        tombstone,sync_state,quarantine_reason,payload_json,updated_at) VALUES (?,?,?,?,?,?,'3',NULL,0,'LOCAL_DRAFT',NULL,?,?)`,
+      companyId, principalId, 7, facilityId, localId, draft.workOrderId, JSON.stringify(future), draft.updatedAt,
+    );
+    const restored = await restoreWorkDraft({ database, companyId, principalId, authzVersion: 7, facilityId, localId });
+    expect(restored).toMatchObject({ localId, title: 'Bilge pump', futureField: { kept: true } });
+    await expect(database.getFirstAsync<{ sync_state: string }>('SELECT sync_state FROM work_item WHERE local_id=?', localId))
+      .resolves.toEqual({ sync_state: 'LOCAL_DRAFT' });
   });
 });

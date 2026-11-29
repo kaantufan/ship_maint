@@ -13,12 +13,14 @@ import {
 } from './types';
 
 const UuidSchema = z.string().uuid();
+// Drafts and cache rows are read with .loose(): every known field keeps its exact rule, and fields a
+// newer build added are kept as written instead of setting the whole row aside for ever.
 const TimestampSchema = z.string().datetime({ offset: true });
 const ChecklistItemSchema = z.object({
   id: UuidSchema,
   description: z.string().min(1).max(5_000),
   expectedCompleted: z.boolean(),
-}).strict();
+}).loose();
 
 // Optional: rows cached before the snapshot carried these facts must keep parsing.
 const WorkOfflineFactsShape = {
@@ -43,7 +45,7 @@ const CachedAssignedWorkSchema = z.object({
   meterExpectedVersion: z.number().int().min(1).max(2_147_483_647).nullable(),
   ...WorkOfflineFactsShape,
   updatedAt: TimestampSchema,
-}).strict().superRefine((value, context) => {
+}).loose().superRefine((value, context) => {
   if ((value.meteredPartId === null) !== (value.meterExpectedVersion === null)) {
     context.addIssue({ code: z.ZodIssueCode.custom, message: 'Meter contract is inconsistent' });
   }
@@ -87,12 +89,12 @@ const WorkExecutionDraftSchema = z.object({
   assetName: z.string().min(1).max(500),
   checklist: z.array(ChecklistItemSchema.extend({
     answer: z.enum(['YES', 'NO']).nullable(),
-  }).strict()).max(MAX_WORK_CHECKLIST_ITEMS),
+  }).loose()).max(MAX_WORK_CHECKLIST_ITEMS),
   meter: z.object({
     partId: UuidSchema,
     expectedVersion: z.number().int().min(1).max(2_147_483_647),
     value: z.string().max(100),
-  }).strict().nullable(),
+  }).loose().nullable(),
   comment: z.string().max(10_000).default(''),
   ...WorkOfflineFactsShape,
   captureTimeEntry: z.boolean().default(false),
@@ -101,7 +103,7 @@ const WorkExecutionDraftSchema = z.object({
     name: z.string().min(1).max(500),
     quantity: z.string().regex(/^\d+(?:\.\d{1,6})?$/),
     expectedVersion: z.number().int().min(1).max(2_147_483_647),
-  }).strict()).max(50).default([]),
+  }).loose()).max(50).default([]),
   evidenceItems: z.array(EvidenceRecordSchema).max(MAX_EVIDENCE_ITEMS).default([]),
   evidence: EvidenceRecordSchema.nullable().optional(),
   startedAt: TimestampSchema.nullable(),
@@ -118,10 +120,10 @@ const WorkExecutionDraftSchema = z.object({
   remoteAttachmentIds: z.array(z.object({
     evidenceLocalId: UuidSchema,
     attachmentId: UuidSchema,
-  }).strict()).max(10).nullable().default(null),
+  }).loose()).max(10).nullable().default(null),
   correctionForOpId: UuidSchema.nullable(),
   updatedAt: TimestampSchema,
-}).strict().superRefine((value, context) => {
+}).loose().superRefine((value, context) => {
   const evidenceItems = value.evidenceItems.length > 0
     ? value.evidenceItems
     : value.evidence ? [value.evidence] : [];
