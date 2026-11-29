@@ -1,7 +1,18 @@
 import crypto from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { tenantNegativeConfigured } from './tenantNegativeGate';
 import { bindPrisma, prisma } from './tenantNegativeDb';
+
+// Count the SQL statements the app's client sends, so the batched-lookup tests can prove that
+// Prisma really merged the calls. Lazy like the rest of the suite: built only when imported.
+const sqlLog = vi.hoisted(() => ({ statements: 0 }));
+vi.mock('../../config/database', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('../../config/database')>();
+    const { PrismaClient } = await import('@prisma/client');
+    const counted = new PrismaClient({ log: [{ emit: 'event', level: 'query' }] });
+    counted.$on('query', () => { sqlLog.statements += 1; });
+    return { ...actual, prisma: counted };
+});
 
 /**
  * TEN-03 / TEN-10: every Prisma model operation exposed by the tenant extension
@@ -99,26 +110,66 @@ if (!tenantNegativeConfigured) {
             await prisma.facility.delete({ where: { id } });
         });
 
-        // LIVE-PATH SECURITY CHECK. Prisma batches findUnique/findUniqueOrThrow calls made in one tick
-        // into a single query, keyed on model, argument field names and selection, not values. The
-        // tenant client adds companyId/deletedAt beside the unique selector. If this test fails on a
-        // real database, a tenant can receive another tenant's (or a deleted) row: a LIVE vulnerability.
-        it('batched findUniqueOrThrow lookups in one tick keep each tenant and the soft-delete filter apart', async () => {
-            const dbB = (await import('../../config/tenantPrisma')).getTenantPrisma(companyB);
+        // Five copies of one trio in a single Promise.all, so Prisma's per-tick batching of unique
+        // lookups (keyed on model, argument field names and selection, not values) has to merge them.
+        const ROUNDS = 5;
+        async function inOneTick(trio: (deletedA: string) => Array<Promise<string>>) {
             const deletedA = crypto.randomUUID();
-            await prisma.facility.create({ data: { id: deletedA, companyId: companyA, name: `tn-batch-sd-${suffix}`, sector: 'MARITIME', deletedAt: new Date() } });
+            await prisma.facility.create({ data: { id: deletedA, companyId: companyA, name: `tn-batch-sd-${suffix}-${deletedA.slice(0, 6)}`, sector: 'MARITIME', deletedAt: new Date() } });
             try {
-                const trio = () => [
-                    dbA.facility.findUniqueOrThrow({ where: { id: facilityB } }).then(() => 'leak', () => 'rejected'),
-                    dbB.facility.findUniqueOrThrow({ where: { id: facilityB } }).then((row) => row.id, () => 'missing'),
-                    dbA.facility.findUniqueOrThrow({ where: { id: deletedA } }).then(() => 'leak', () => 'rejected'),
-                ];
-                const results = await Promise.all(Array.from({ length: 5 }, trio).flat());
-                expect(results).toEqual(Array.from({ length: 5 }, () => ['rejected', facilityB, 'rejected']).flat());
+                const before = sqlLog.statements;
+                const results = await Promise.all(Array.from({ length: ROUNDS }, () => trio(deletedA)).flat());
+                return { results, statements: sqlLog.statements - before, calls: ROUNDS * 3 };
             } finally {
                 await prisma.facility.delete({ where: { id: deletedA } });
             }
+        }
+        const expected = () => Array.from({ length: ROUNDS }, () => ['rejected', facilityB, 'rejected']).flat();
+        const tenantTrio = (deletedA: string) => {
+            const dbB = tenantB();
+            return [
+                dbA.facility.findUniqueOrThrow({ where: { id: facilityB } }).then(() => 'leak', () => 'rejected'),
+                dbB.facility.findUniqueOrThrow({ where: { id: facilityB } }).then((row) => row.id, () => 'missing'),
+                dbA.facility.findUniqueOrThrow({ where: { id: deletedA } }).then(() => 'leak', () => 'rejected'),
+            ];
+        };
+        // The exact statement a scoped findUnique would send, on the base client.
+        const scopedFindUniqueTrio = (deletedA: string) => [
+            prisma.facility.findUnique({ where: { id: facilityB, companyId: companyA, deletedAt: null } }).then((row) => (row ? 'leak' : 'rejected')),
+            prisma.facility.findUnique({ where: { id: facilityB, companyId: companyB, deletedAt: null } }).then((row) => row?.id ?? 'missing'),
+            prisma.facility.findUnique({ where: { id: deletedA, companyId: companyA, deletedAt: null } }).then((row) => (row ? 'leak' : 'rejected')),
+        ];
+        let tenantB: () => TenantDb;
+        beforeAll(async () => {
+            const { getTenantPrisma } = await import('../../config/tenantPrisma');
+            tenantB = () => getTenantPrisma(companyB);
         });
+
+        // LIVE-PATH SECURITY CHECK. The tenant client adds companyId/deletedAt beside the unique
+        // selector of findUniqueOrThrow, which is how it runs in production today. If this test fails
+        // on a real database, a tenant can receive another tenant's (or a deleted) row: a LIVE
+        // vulnerability.
+        it('LIVE PATH: batched findUniqueOrThrow lookups in one tick keep each tenant and the soft-delete filter apart', async () => {
+            const run = await inOneTick(tenantTrio);
+            expect(run.results).toEqual(expected());
+        });
+
+        // GATE for moving findUnique off the base-client findFirst path (see the shortcut comment in
+        // config/tenantPrisma.ts): this must pass on a real database first.
+        it('GATE for scoped findUnique: batched base-client findUnique with companyId and deletedAt beside the id keeps rows apart', async () => {
+            const run = await inOneTick(scopedFindUniqueTrio);
+            expect(run.results).toEqual(expected());
+        });
+
+        // Without this, the two tests above would pass trivially if Prisma sent one statement per call.
+        // A failure here is not a leak; it means those tests did not exercise batching on this Prisma version.
+        it.each([['findUniqueOrThrow on the tenant client', tenantTrio], ['findUnique on the base client', scopedFindUniqueTrio]] as const)(
+            'the batched-lookup trio really goes out batched: %s',
+            async (_label, trio) => {
+                const run = await inOneTick(trio);
+                expect(run.statements, `${run.statements} SQL statements for ${run.calls} lookups`).toBeLessThan(run.calls);
+            },
+        );
 
         it('count, aggregate and groupBy leave soft-deleted rows out of the totals', async () => {
             const name = `tn-totals-${suffix}`;
