@@ -4,7 +4,7 @@ import { prisma } from './database';
  * Models that are scoped to a tenant (have companyId field).
  * These get automatic where filtering and create injection.
  */
-const TENANT_SCOPED_MODELS = new Set([
+export const TENANT_SCOPED_MODELS = new Set([
     'user',
     'rank',
     'facility',
@@ -49,6 +49,8 @@ const TENANT_SCOPED_MODELS = new Set([
     'apiKey',
     'webhookSubscription',
     'feedback',
+    // No companyId column: listed on purpose so a tenant client can never read or write the
+    // platform audit log (Prisma rejects the injected companyId). Platform code uses the base client.
     'godAuditLog',
     'errorTrackingLog',
     'externalIntegration',
@@ -92,8 +94,17 @@ const TENANT_SCOPED_MODELS = new Set([
     'aiUsageQuota',
     'supportThread',
     'supportMessage',
-    // PurchaseOrderItem has no companyId and is scoped through its parent PurchaseOrder.
-    // LoginAttempt.companyId is nullable, so it cannot be safely auto-scoped here.
+    // Commercial and usage records. Platform jobs and the operator plane read them across
+    // tenants through the base client; tenant-client callers already filter by companyId.
+    'subscription',
+    'subscriptionEvent',
+    'subscriptionUsageSnapshot',
+    'selfServiceEnrollment',
+    'inventoryBalanceCheckpoint',
+    'usageThreshold',
+    'usageAlert',
+    // LoginAttempt.companyId is nullable (unknown-tenant attempts), so it cannot be auto-scoped;
+    // it is only ever queried through the base client. Keep in sync with tenantPrisma.schemaSync.test.ts.
 ].map((name) => name.toLowerCase()));
 
 /**
