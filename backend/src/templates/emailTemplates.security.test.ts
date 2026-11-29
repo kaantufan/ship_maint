@@ -17,7 +17,7 @@ const templateIds: EmailTemplateId[] = [
 const validPayload = {
   userName: 'Owner', companyName: 'Fleet Co', loginUrl: 'https://example.test/login',
   verificationUrl: 'https://example.test/verify', resetUrl: 'https://example.test/reset',
-  confirmUrl: 'https://example.test/confirm', actionUrl: '/work-orders/1',
+  confirmUrl: 'https://example.test/confirm', actionUrl: 'https://example.test/work-orders/1',
   browser: 'Browser', os: 'OS', deviceType: 'Laptop', alertType: 'System', severity: 'warning',
   message: 'Message', title: 'Title', period: 'August', stats: { woCompleted: 3 },
 };
@@ -25,8 +25,8 @@ const validPayload = {
 describe('security email templates', () => {
   it.each([
     ['SECURITY_PASSWORD_CHANGED', { userName: '<Owner>' }, 'password was changed'],
-    ['SECURITY_EMAIL_CHANGE_NEW', { userName: '<Owner>', confirmUrl: 'https://example.test/confirm?a=1&b=2', expiresIn: '30 minutes' }, 'confirm your new Neryth email'],
-    ['SECURITY_EMAIL_CHANGE_OLD', { userName: '<Owner>', newEmail: 'new+owner@example.test' }, 'email change'],
+    ['SECURITY_EMAIL_CHANGE_NEW', { userName: '<Owner>', confirmUrl: 'https://example.test/confirm?a=1&b=2', expiresIn: '30 minutes' }, 'https://example.test/confirm?a=1&b=2'],
+    ['SECURITY_EMAIL_CHANGE_OLD', { userName: '<Owner>', newEmail: 'new+owner@example.test' }, 'change the email address on your Neryth account to new+owner@example.test'],
     ['SECURITY_ACCOUNT_DEACTIVATED', { userName: '<Owner>' }, 'account was deactivated'],
   ] as const)('renders %s with escaped HTML and a plain-text fallback', (templateId, data, textFragment) => {
     const rendered = renderEmailTemplate(templateId, data);
@@ -75,20 +75,33 @@ describe('security email templates', () => {
   });
 
   it('preserves representative valid template output and omits invalid action URLs', () => {
-    expect(renderEmailTemplate('PROCUREMENT_EVENT', validPayload)).toMatchObject({
-      subject: 'Title',
-      text: 'Message Open in Neryth: /work-orders/1',
-    });
-    expect(renderEmailTemplate('WELCOME', validPayload)).toMatchObject({
-      subject: 'Welcome to Neryth, Owner!',
-      text: 'Welcome to Neryth, Owner! Your account for Fleet Co is ready. Log in: https://example.test/login',
-    });
+    const footer = [
+      '\u00a9 2026 Neryth. All rights reserved.',
+      'You received this email because of activity on your Neryth account.',
+    ];
+    const procurement = renderEmailTemplate('PROCUREMENT_EVENT', validPayload);
+    expect(procurement.subject).toBe('Title');
+    expect(procurement.text.split('\n')).toEqual([
+      'Neryth', 'Title', 'Message', 'Open in Neryth:', 'https://example.test/work-orders/1', ...footer,
+    ]);
+    const welcome = renderEmailTemplate('WELCOME', validPayload);
+    expect(welcome.subject).toBe('Welcome to Neryth, Owner!');
+    expect(welcome.text.split('\n')).toEqual([
+      'Neryth', 'Welcome to Neryth', 'Hi Owner,',
+      'Your account has been created for Fleet Co. You can now log in and start managing your maintenance operations.',
+      'Log In to Neryth:', 'https://example.test/login',
+      'If you have any questions, reach out to your administrator.', ...footer,
+    ]);
+    // A relative path is not a mail link: it is dropped from both parts.
+    const relative = renderEmailTemplate('PROCUREMENT_EVENT', { title: 'Title', message: 'Message', actionUrl: '/work-orders/1' });
+    expect(relative.html).not.toContain('href=');
+    expect(relative.text).not.toContain('/work-orders/1');
 
     const unsafeUrl = renderEmailTemplate('PROCUREMENT_EVENT', {
       title: 'Title', message: 'Message', actionUrl: 'javascript:alert(1)',
     });
     expect(unsafeUrl.html).not.toContain('href=');
-    expect(unsafeUrl.text).toBe('Message');
+    expect(unsafeUrl.text.split('\n')).toEqual(['Neryth', 'Title', 'Message', ...footer]);
   });
 
   it('delimits the plain-text verification URL so punctuation cannot become part of the token', () => {
@@ -100,9 +113,16 @@ describe('security email templates', () => {
     });
 
     expect(rendered.text.split('\n')).toEqual([
-      'Hi Owner, verify your email address:',
+      'Neryth',
+      'Email Verification',
+      'Hi Owner,',
+      'Use the secure link below to confirm your email address:',
+      'Verify Email Address:',
       verificationUrl,
       'This link expires in 24 hours.',
+      'If you did not request this, you can safely ignore this email.',
+      '\u00a9 2026 Neryth. All rights reserved.',
+      'You received this email because of activity on your Neryth account.',
     ]);
     expect(rendered.text).not.toContain(`${verificationUrl}.`);
   });

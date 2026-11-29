@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import nodemailer, { type Transporter } from 'nodemailer';
 import logger from './logger';
 import {
@@ -442,6 +443,8 @@ export async function sendMail(
     const recipients = await deliverableRecipients(requestedRecipients, profile);
     const gateRejectedCount = requestedRecipients.length - recipients.length;
     const correlationMessageId = buildEmailTransportMessageId(options.correlationId, profile);
+    // Without a correlation the Message-ID still carries the sender's domain, never the envelope's.
+    const messageId = correlationMessageId ?? `<${crypto.randomUUID()}@${safeEmailDomain(selectedPolicy.from.address)}>`;
     if (options.transportMessageId !== undefined && options.transportMessageId !== correlationMessageId) {
         throw new EmailConfigurationError('EMAIL_TRANSPORT_MESSAGE_ID_MISMATCH');
     }
@@ -460,10 +463,12 @@ export async function sendMail(
                 subject: options.subject,
                 html: options.html,
                 ...(options.text !== undefined ? { text: options.text } : {}),
-                ...(correlationMessageId ? { messageId: correlationMessageId } : {}),
-                ...(profile === 'sendgrid_invitation'
-                    ? { headers: { 'X-SMTPAPI': SENDGRID_INVITATION_SMTP_API } }
-                    : {}),
+                messageId,
+                headers: {
+                    // RFC 3834: tells auto-responders and filters this is automated, not personal, mail.
+                    'Auto-Submitted': 'auto-generated',
+                    ...(profile === 'sendgrid_invitation' ? { 'X-SMTPAPI': SENDGRID_INVITATION_SMTP_API } : {}),
+                },
                 // Nodemailer normalizes mailbox objects in place. Keep the
                 // immutable internal sender policy private and give each
                 // transport submission fresh, mutable address structures.

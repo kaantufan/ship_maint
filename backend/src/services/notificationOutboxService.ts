@@ -410,7 +410,8 @@ async function deliverEmail(row: ClaimedOutboxRow, policyType: string, correlati
   const rendered = renderEmailTemplate('PROCUREMENT_EVENT', {
     title: row.title,
     message: row.message,
-    actionUrl: row.actionUrl,
+    // The row stores an in-app path (validActionUrl); a mail needs it absolute on the configured app origin.
+    actionUrl: new URL(row.actionUrl, config.appUrl).toString(),
     eventType: policyType,
     payload: row.payload,
   });
