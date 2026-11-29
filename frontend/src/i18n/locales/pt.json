@@ -1453,6 +1453,7 @@
     "FACILITY_NOT_FOUND": "Instalação não encontrada.",
     "NO_FACILITY_CONTEXT": "Selecione primeiro uma instalação.",
     "RATE_LIMITED": "Muitas solicitações. Aguarde um momento e tente novamente.",
+    "SUPPORT_THREAD_RATE_LIMITED": "Você enviou vários pedidos de suporte na última hora. Tente novamente mais tarde ou responda em um dos seus pedidos abertos.",
     "NOT_AUTHENTICATED": "Sua sessão terminou. Entre novamente.",
     "INVENTORY_VERSION_CONFLICT": "Este registro foi alterado por outra pessoa. Atualize e tente novamente.",
     "FACILITY_FORBIDDEN": "Você não tem acesso a esta instalação.",
@@ -2612,6 +2613,7 @@
     "offlineBody": "Instale esta atualização para usar a versão mais recente."
   },
   "feedback": {
+    "contactSupport": "Contactar o suporte Neryth",
     "title": "Enviar feedback",
     "subtitle": "Ajude-nos a melhorar sua experiência",
     "type": {
@@ -2634,8 +2636,9 @@
     },
     "submitError": "Falha ao enviar feedback",
     "support": {
-      "title": "Mensagens de suporte",
-      "newThread": "Contactar administrador",
+      "intro": "Sua mensagem vai para a equipe de suporte da Neryth. A resposta aparece nesta página.",
+      "title": "Suporte",
+      "newThread": "Contactar o suporte Neryth",
       "subject": "Assunto",
       "subjectPlaceholder": "Com o que precisa de ajuda?",
       "message": "Mensagem",
@@ -3108,6 +3111,63 @@
     "handoffFailed": "Este link de personificação é inválido, já foi usado ou expirou. Inicie a personificação novamente no console de administração."
   },
   "admin": {
+    "inbox": {
+      "threadsTab": "Pedidos de suporte",
+      "feedbackTab": "Feedback",
+      "threadStatus": {
+        "OPEN": "Sem resposta",
+        "WAITING_FOR_USER": "Respondido",
+        "CLOSED": "Tratado"
+      },
+      "feedbackStatus": {
+        "NEW": "Novo",
+        "REVIEWED": "Analisado",
+        "IN_PROGRESS": "Em andamento",
+        "RESOLVED": "Resolvido",
+        "DISMISSED": "Descartado"
+      },
+      "unread": "Não lidas: {{count}}",
+      "markHandled": "Marcar como tratado",
+      "reopen": "Reabrir",
+      "loadFailed": "Não foi possível carregar.",
+      "noFeedback": "Nenhum feedback encontrado."
+    },
+    "errorReports": {
+      "clientReported": "informado pelo cliente",
+      "title": "Relatórios de erros",
+      "subtitle": "Erros do navegador e do servidor, agrupados por mensagem. Mantidos por 30 dias.",
+      "source": "Origem",
+      "sources": {
+        "all": "Navegador e servidor",
+        "browser": "Navegador",
+        "server": "Servidor"
+      },
+      "period": "Período",
+      "firstSeen": "Visto pela primeira vez",
+      "lastSeen": "Visto pela última vez",
+      "tenants": "Empresas",
+      "users": "Usuários",
+      "release": "Versão",
+      "count": "Ocorrências",
+      "stack": "Rastreamento de pilha",
+      "context": "Contexto",
+      "occurrences": "Ocorrências recentes",
+      "select": "Selecione um erro para ver os detalhes.",
+      "empty": "Nenhum relatório de erro neste período.",
+      "loadFailed": "Não foi possível carregar os relatórios de erros.",
+      "unknown": "desconhecido"
+    },
+    "signals": {
+      "title": "Precisa de atenção",
+      "openThreads": "Pedidos de suporte sem resposta",
+      "unreadThreads": "Pedidos de suporte não lidos",
+      "newFeedback": "Feedback novo",
+      "newErrorGroups": "Grupos de erros do servidor (24 h)",
+      "release": "Versão em execução",
+      "backend": "Servidor",
+      "frontend": "Aplicativo web",
+      "mismatch": "O servidor e o aplicativo web estão em versões diferentes. Recarregue a página; se continuar, verifique a implantação."
+    },
     "errors": {
       "stepUpRequired": "Para sua segurança, entre novamente para confirmar esta ação.",
       "mfaRateLimited": "Muitas tentativas de verificação. Aguarde alguns minutos e tente novamente.",

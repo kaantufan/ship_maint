@@ -488,8 +488,8 @@ export const analyticsAPI = {
     },
 
     // Feedback data
-    getFeedback: async (page: number = 1, limit: number = 50) => {
-        const { data } = await adminApi.get('/admin/analytics/feedback', { params: { page, limit } });
+    getFeedback: async (page: number = 1, limit: number = 50, filters: { companyId?: string; status?: AdminFeedbackStatus } = {}): Promise<AdminFeedbackPage> => {
+        const { data } = await adminApi.get('/admin/analytics/feedback', { params: { page, limit, ...filters } });
         return data?.data ?? data;
     },
 
@@ -599,10 +599,81 @@ export const adminAiUsageAPI = {
 };
 
 export const adminSupportAPI = {
-    list: async (params: { companyId?: string; status?: string } = {}) => extractAdminData<Array<{ id: string; subject: string; status: string; lastMessageAt: string; company: { id: string; name: string }; createdByUser: { id: string; name: string; email: string }; messages: Array<{ body: string; createdAt: string }> }>>((await adminApi.get('/admin/support/threads', { params })).data),
+    list: async (params: { companyId?: string; status?: string } = {}) => extractAdminData<Array<{ id: string; subject: string; status: string; lastMessageAt: string; company: { id: string; name: string }; createdByUser: { id: string; name: string; email: string }; messages: Array<{ body: string; createdAt: string }>; _count?: { messages: number } }>>((await adminApi.get('/admin/support/threads', { params })).data),
+    summary: async () => extractAdminData<AdminSupportSummary>((await adminApi.get('/admin/support/summary')).data),
+    updateFeedbackStatus: async (id: string, status: AdminFeedbackStatus) => { await adminApi.patch(`/admin/support/feedback/${id}`, { status }); },
     get: async (id: string) => extractAdminData<any>((await adminApi.get(`/admin/support/threads/${id}`)).data),
     reply: async (id: string, body: string) => extractAdminData<any>((await adminApi.post(`/admin/support/threads/${id}/reply`, { body })).data),
     updateStatus: async (id: string, status: string) => { await adminApi.patch(`/admin/support/threads/${id}`, { status }); },
+};
+
+export interface AdminSupportSummary { openThreads: number; unreadThreads: number; newFeedback: number | null }
+export const ADMIN_FEEDBACK_STATUSES = ['NEW', 'REVIEWED', 'IN_PROGRESS', 'RESOLVED', 'DISMISSED'] as const;
+export type AdminFeedbackStatus = typeof ADMIN_FEEDBACK_STATUSES[number];
+export interface AdminFeedbackItem {
+    id: string;
+    type: string;
+    title: string;
+    description: string;
+    status: AdminFeedbackStatus;
+    createdAt: string;
+    user: { id: string; name: string } | null;
+    company: { id: string; name: string } | null;
+}
+export interface AdminFeedbackPage { feedbacks: AdminFeedbackItem[]; totalCount: number; page: number; totalPages: number }
+
+export type AdminErrorSource = 'server' | 'browser';
+export interface AdminErrorGroup {
+    id: string | null;
+    type: string | null;
+    severity: string | null;
+    message: string | null;
+    count: number;
+    firstSeen: string;
+    lastSeen: string;
+    source: AdminErrorSource;
+    release: string | null;
+    releaseSource: 'server' | 'client';
+    tenantCount: number;
+    tenants: Array<{ id: string; name: string | null }>;
+    userCount: number;
+}
+export interface AdminErrorDetail {
+    id: string;
+    type: string | null;
+    severity: string;
+    message: string | null;
+    stackTrace: string | null;
+    endpoint: string | null;
+    method: string | null;
+    statusCode: number | null;
+    createdAt: string;
+    userAgent: string | null;
+    source: AdminErrorSource;
+    release: string | null;
+    releaseSource: 'server' | 'client';
+    context: { url: string | null; componentStack: string | null; errorCode: string | null; requestId: string | null };
+    company: { id: string; name: string | null } | null;
+    user: { id: string; name: string } | null;
+    stats: { count: number; firstSeen: string | null; lastSeen: string | null };
+    occurrences: Array<{ id: string; createdAt: string; company: { id: string; name: string | null } | null; endpoint: string | null; statusCode: number | null; release: string | null }>;
+}
+export interface AdminErrorSummary { serverGroups24h: number; capped: boolean }
+
+export const adminErrorsAPI = {
+    summary: async () => extractAdminData<AdminErrorSummary>((await adminApi.get('/admin/errors/summary')).data),
+    groups: async (params: { source?: AdminErrorSource; days?: number; limit?: number } = {}) => extractAdminData<AdminErrorGroup[]>((await adminApi.get('/admin/errors/groups', { params })).data),
+    get: async (id: string) => extractAdminData<AdminErrorDetail>((await adminApi.get(`/admin/errors/${id}`)).data),
+};
+
+export interface AdminReleaseIdentity { sha: string | null; builtAt: string | null }
+
+export const adminReleaseAPI = {
+    // /health/detailed answers 503 while degraded but still carries the release.
+    backend: async (): Promise<AdminReleaseIdentity> => {
+        const { data } = await adminApi.get('/health/detailed', { validateStatus: (status) => status === 200 || status === 503 });
+        return { sha: data?.release?.sha ?? null, builtAt: data?.release?.builtAt ?? null };
+    },
 };
 
 // ============================================
@@ -651,7 +722,7 @@ export const tenantsAPI = {
         const { data } = await adminApi.post(`/admin/tenants/${id}/activate`);
         return data;
     },
-    impersonate: async (id: string, payload: { confirmPassword: string; targetUserId?: string }) => {
+    impersonate: async (id: string, payload: { confirmPassword: string; reason: string; targetUserId?: string }) => {
         const { data } = await adminApi.post(`/admin/tenants/${id}/impersonate`, payload);
         return data;
     },

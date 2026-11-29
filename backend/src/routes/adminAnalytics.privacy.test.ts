@@ -61,4 +61,28 @@ describe('legacy admin analytics privacy boundary', () => {
         expect(res.body.error.code).toBe('ADMIN_PERMISSION_DENIED');
         expect(mockAnalytics.getUserDetails).not.toHaveBeenCalled();
     });
+
+    it('filters feedback by tenant and state, keeps the support role out, and audits the read', async () => {
+        mockAnalytics.getFeedbackAnalytics.mockResolvedValue({ feedbacks: [], totalCount: 0, page: 1, totalPages: 0 });
+        const adminUser = { id: 'admin-1', email: 'admin@example.invalid', name: 'Admin', role: 'PLATFORM_ADMIN' as const };
+        const companyId = '550e8400-e29b-41d4-a716-446655440000';
+        const res = createMockRes();
+
+        await runRoute('get', '/feedback', createMockReq({ adminUser, query: { companyId, status: 'NEW', page: '2', limit: '20' } }), res);
+
+        expect(res.statusCode).toBe(200);
+        expect(mockAnalytics.getFeedbackAnalytics).toHaveBeenCalledWith(2, 20, { companyId, status: 'NEW' });
+        expect(mockPrisma.adminAuditLog.create).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({ action: 'ANALYTICS_FEEDBACK', metadata: expect.objectContaining({ companyId, status: 'NEW' }) }),
+        }));
+
+        const invalid = createMockRes();
+        await runRoute('get', '/feedback', createMockReq({ adminUser, query: { status: 'OPEN', limit: '101' } }), invalid);
+        expect(invalid.statusCode).toBe(400);
+
+        const support = createMockRes();
+        await runRoute('get', '/feedback', createMockReq({ adminUser: { ...adminUser, role: 'PLATFORM_SUPPORT' as const }, query: {} }), support);
+        expect(support.statusCode).toBe(403);
+        expect(mockAnalytics.getFeedbackAnalytics).toHaveBeenCalledTimes(1);
+    });
 });

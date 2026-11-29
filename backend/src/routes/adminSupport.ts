@@ -1,6 +1,6 @@
-import { Router } from 'express';
+import { Request, Router } from 'express';
 import { body, param, query, validationResult } from 'express-validator';
-import { AdminAuthLevel, NotificationType, SupportThreadStatus } from '@prisma/client';
+import { AdminAuthLevel, FeedbackStatus, NotificationType, SupportThreadStatus } from '@prisma/client';
 import { prisma } from '../config/database';
 import { requireAdminPermission, requireAuditedAdminPermission, requireAuditedAdminStepUp } from '../middleware/adminAuthorization';
 import { AdminAuditClient, writeAdminAudit } from '../services/adminAuditService';
@@ -48,6 +48,7 @@ async function auditSupportMutation(req: any, details: {
     companyId?: string;
     threadId: string;
     targetUserId?: string;
+    targetMetadata?: Record<string, unknown>;
     before?: Record<string, unknown>;
     after?: Record<string, unknown>;
     result: Record<string, unknown>;
@@ -77,7 +78,7 @@ async function auditSupportMutation(req: any, details: {
             companyId: details.companyId,
             userId: details.targetUserId,
             description: `${details.action} ${details.threadId}`,
-            metadata: { threadId: details.threadId },
+            metadata: details.targetMetadata ?? { threadId: details.threadId },
         },
         before: details.before,
         after: details.after,
@@ -89,9 +90,9 @@ async function auditSupportMutation(req: any, details: {
     }
 }
 
-async function auditSupportFailure(req: any, action: string, threadId: string, code: string, outcome: 'failure' | 'denied' = 'failure'): Promise<boolean> {
+async function auditSupportFailure(req: Request, action: string, threadId: string, code: string, outcome: 'failure' | 'denied' = 'failure', targetMetadata?: Record<string, unknown>): Promise<boolean> {
     try {
-        await auditSupportMutation(req, { action, threadId, result: { outcome, code } });
+        await auditSupportMutation(req, { action, threadId, targetMetadata, result: { outcome, code } });
         return true;
     } catch {
         return false;
@@ -110,7 +111,30 @@ const threadInclude = {
     company: { select: { id: true, name: true } },
     createdByUser: { select: { id: true, name: true, email: true } },
     messages: { orderBy: { createdAt: 'desc' as const }, take: 1 },
+    // Tenant messages the operator has not opened yet (opening a thread marks them read).
+    _count: { select: { messages: { where: { senderAdminId: null, readAt: null } } } },
 };
+
+const UNREAD_THREAD_WHERE = { messages: { some: { senderAdminId: null, readAt: null } } };
+
+// Counts only, no tenant content, so this read is not audited (like the tenant list counts).
+router.get(
+    '/summary',
+    requireAdminPermission('support.read'),
+    async (req, res) => {
+        try {
+            const [openThreads, unreadThreads, newFeedback] = await Promise.all([
+                prisma.supportThread.count({ where: visibleThreadWhere(req, { status: SupportThreadStatus.OPEN }) }),
+                prisma.supportThread.count({ where: visibleThreadWhere(req, UNREAD_THREAD_WHERE) }),
+                // Feedback has no assignment, so the assignment-scoped support role does not see it.
+                isPlatformSupport(req) ? Promise.resolve(null) : prisma.feedback.count({ where: { status: FeedbackStatus.NEW } }),
+            ]);
+            res.json({ data: { openThreads, unreadThreads, newFeedback } });
+        } catch {
+            res.status(500).json({ error: { code: 'SUPPORT_SUMMARY_FAILED', message: 'Support summary could not be loaded.' } });
+        }
+    },
+);
 
 router.get(
     '/threads',
@@ -120,16 +144,20 @@ router.get(
     async (req, res) => {
         if (invalid(req, res)) return;
 
-        const threads = await prisma.supportThread.findMany({
-            where: visibleThreadWhere(req, {
-                companyId: (req.query.companyId as string) || undefined,
-                status: (req.query.status as SupportThreadStatus) || undefined,
-            }),
-            orderBy: { lastMessageAt: 'desc' },
-            take: 200,
-            include: threadInclude,
-        });
-        res.json({ data: threads });
+        try {
+            const threads = await prisma.supportThread.findMany({
+                where: visibleThreadWhere(req, {
+                    companyId: (req.query.companyId as string) || undefined,
+                    status: (req.query.status as SupportThreadStatus) || undefined,
+                }),
+                orderBy: { lastMessageAt: 'desc' },
+                take: 200,
+                include: threadInclude,
+            });
+            res.json({ data: threads });
+        } catch {
+            res.status(500).json({ error: { code: 'SUPPORT_THREAD_LIST_FAILED', message: 'Support threads could not be loaded.' } });
+        }
     },
 );
 
@@ -220,9 +248,10 @@ router.post(
                         userId: thread.createdByUserId,
                         companyId: thread.companyId,
                         type: NotificationType.SYSTEM_ALERT,
-                        title: 'Support reply',
-                        message: 'An admin replied to your support message.',
-                        metadata: { source: 'SUPPORT_THREAD', threadId: thread.id },
+                        title: 'Neryth support replied',
+                        message: 'Neryth support replied to your support message.',
+                        // The bell opens /support after authorize-action re-checks it.
+                        metadata: { source: 'SUPPORT_THREAD', threadId: thread.id, actionUrl: '/support' },
                     },
                 });
                 await auditSupportMutation(req, {
@@ -321,6 +350,59 @@ router.patch(
             }
             const code = error instanceof SupportMutationError ? error.code : 'SUPPORT_MUTATION_FAILED';
             if (!await auditSupportFailure(req, 'SUPPORT_THREAD_UPDATE', req.params.id, code)) {
+                res.status(500).json({ error: { code: 'ADMIN_AUDIT_FAILED', message: 'The admin operation could not be audited.' } });
+                return;
+            }
+            sendSupportMutationError(res, error);
+        }
+    },
+);
+
+router.patch(
+    '/feedback/:id',
+    requireAuditedAdminPermission('support.reply', 'FEEDBACK_UPDATE'),
+    requireAuditedAdminStepUp('FEEDBACK_UPDATE'),
+    param('id').isUUID(),
+    body('status').isIn(Object.values(FeedbackStatus)),
+    async (req, res) => {
+        if (invalid(req, res)) return;
+        const targetMetadata = { feedbackId: req.params.id };
+        // Same boundary as the feedback list: the assignment-scoped support role has no feedback scope.
+        if (isPlatformSupport(req)) {
+            if (!await auditSupportFailure(req, 'FEEDBACK_UPDATE', req.params.id, 'ADMIN_PERMISSION_DENIED', 'denied', targetMetadata)) {
+                res.status(500).json({ error: { code: 'ADMIN_AUDIT_FAILED', message: 'The admin operation could not be audited.' } });
+                return;
+            }
+            res.status(403).json({ error: { code: 'ADMIN_PERMISSION_DENIED', message: 'Support admins cannot change feedback.' } });
+            return;
+        }
+        try {
+            await prisma.$transaction(async (tx) => {
+                const feedback = await tx.feedback.findFirst({
+                    where: { id: req.params.id },
+                    select: { id: true, companyId: true, userId: true, status: true },
+                });
+                if (!feedback) throw new SupportMutationError(404, 'FEEDBACK_NOT_FOUND', 'Feedback not found.');
+                const updated = await tx.feedback.updateMany({
+                    where: { id: feedback.id, companyId: feedback.companyId },
+                    data: { status: req.body.status as FeedbackStatus },
+                });
+                if (updated.count !== 1) throw new SupportMutationError(404, 'FEEDBACK_NOT_FOUND', 'Feedback not found.');
+                await auditSupportMutation(req, {
+                    action: 'FEEDBACK_UPDATE', companyId: feedback.companyId, threadId: feedback.id,
+                    targetUserId: feedback.userId ?? undefined, targetMetadata,
+                    before: { status: feedback.status }, after: { status: req.body.status },
+                    result: { outcome: 'success' },
+                }, tx);
+            });
+            res.status(204).send();
+        } catch (error) {
+            if (error instanceof AdminAuditPersistenceError) {
+                res.status(500).json({ error: { code: 'ADMIN_AUDIT_FAILED', message: 'The admin operation could not be audited.' } });
+                return;
+            }
+            const code = error instanceof SupportMutationError ? error.code : 'SUPPORT_MUTATION_FAILED';
+            if (!await auditSupportFailure(req, 'FEEDBACK_UPDATE', req.params.id, code, 'failure', targetMetadata)) {
                 res.status(500).json({ error: { code: 'ADMIN_AUDIT_FAILED', message: 'The admin operation could not be audited.' } });
                 return;
             }

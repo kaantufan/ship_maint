@@ -1453,6 +1453,7 @@
     "FACILITY_NOT_FOUND": "Site introuvable.",
     "NO_FACILITY_CONTEXT": "Sélectionnez d'abord un site.",
     "RATE_LIMITED": "Trop de requêtes. Patientez un instant puis réessayez.",
+    "SUPPORT_THREAD_RATE_LIMITED": "Vous avez envoyé plusieurs demandes d'assistance au cours de la dernière heure. Réessayez plus tard ou répondez dans une de vos demandes ouvertes.",
     "NOT_AUTHENTICATED": "Votre session a expiré. Veuillez vous reconnecter.",
     "INVENTORY_VERSION_CONFLICT": "Cet enregistrement a été modifié par quelqu'un d'autre. Actualisez et réessayez.",
     "FACILITY_FORBIDDEN": "Vous n'avez pas accès à ce site.",
@@ -2612,6 +2613,7 @@
     "offlineBody": "Installez cette mise à jour pour utiliser la dernière version."
   },
   "feedback": {
+    "contactSupport": "Contacter l'assistance Neryth",
     "title": "Envoyer un commentaire",
     "subtitle": "Aidez-nous à améliorer votre expérience",
     "type": {
@@ -2634,8 +2636,9 @@
     },
     "submitError": "Échec de l'envoi du commentaire",
     "support": {
-      "title": "Messages d'assistance",
-      "newThread": "Contacter l'administrateur",
+      "intro": "Votre message est envoyé à l'équipe d'assistance Neryth. La réponse s'affiche sur cette page.",
+      "title": "Assistance",
+      "newThread": "Contacter l'assistance Neryth",
       "subject": "Objet",
       "subjectPlaceholder": "De quelle aide avez-vous besoin ?",
       "message": "Message",
@@ -3108,6 +3111,63 @@
     "handoffFailed": "Ce lien d’usurpation est invalide, déjà utilisé ou expiré. Relancez l’usurpation depuis la console d’administration."
   },
   "admin": {
+    "inbox": {
+      "threadsTab": "Demandes de support",
+      "feedbackTab": "Retours",
+      "threadStatus": {
+        "OPEN": "Sans réponse",
+        "WAITING_FOR_USER": "Répondue",
+        "CLOSED": "Traitée"
+      },
+      "feedbackStatus": {
+        "NEW": "Nouveau",
+        "REVIEWED": "Examiné",
+        "IN_PROGRESS": "En cours",
+        "RESOLVED": "Résolu",
+        "DISMISSED": "Écarté"
+      },
+      "unread": "Non lus : {{count}}",
+      "markHandled": "Marquer comme traitée",
+      "reopen": "Rouvrir",
+      "loadFailed": "Chargement impossible.",
+      "noFeedback": "Aucun retour."
+    },
+    "errorReports": {
+      "clientReported": "déclaré par le client",
+      "title": "Rapports d'erreurs",
+      "subtitle": "Erreurs du navigateur et du serveur, groupées par message. Conservées 30 jours.",
+      "source": "Source",
+      "sources": {
+        "all": "Navigateur et serveur",
+        "browser": "Navigateur",
+        "server": "Serveur"
+      },
+      "period": "Période",
+      "firstSeen": "Vu pour la première fois",
+      "lastSeen": "Vu pour la dernière fois",
+      "tenants": "Entreprises",
+      "users": "Utilisateurs",
+      "release": "Version",
+      "count": "Occurrences",
+      "stack": "Trace d'appels",
+      "context": "Contexte",
+      "occurrences": "Occurrences récentes",
+      "select": "Sélectionnez une erreur pour voir ses détails.",
+      "empty": "Aucun rapport d'erreur sur cette période.",
+      "loadFailed": "Les rapports d'erreurs n'ont pas pu être chargés.",
+      "unknown": "inconnu"
+    },
+    "signals": {
+      "title": "À traiter",
+      "openThreads": "Demandes de support sans réponse",
+      "unreadThreads": "Demandes de support non lues",
+      "newFeedback": "Nouveaux retours",
+      "newErrorGroups": "Groupes d'erreurs serveur (24 h)",
+      "release": "Version en service",
+      "backend": "Serveur",
+      "frontend": "Application web",
+      "mismatch": "Le serveur et l'application web ne sont pas sur la même version. Rechargez la page ; si cela persiste, vérifiez le déploiement."
+    },
     "errors": {
       "stepUpRequired": "Pour votre sécurité, reconnectez-vous pour confirmer cette action.",
       "mfaRateLimited": "Trop de tentatives de vérification. Patientez quelques minutes puis réessayez.",

@@ -1453,6 +1453,7 @@
     "FACILITY_NOT_FOUND": "施設が見つかりません。",
     "NO_FACILITY_CONTEXT": "先に施設を選択してください。",
     "RATE_LIMITED": "リクエストが多すぎます。しばらく待ってからもう一度お試しください。",
+    "SUPPORT_THREAD_RATE_LIMITED": "直近 1 時間に複数のサポート依頼を送信しました。しばらくしてから再試行するか、開いている依頼に返信してください。",
     "NOT_AUTHENTICATED": "セッションが終了しました。もう一度サインインしてください。",
     "INVENTORY_VERSION_CONFLICT": "このレコードは他のユーザーによって変更されました。更新してもう一度お試しください。",
     "FACILITY_FORBIDDEN": "この施設へのアクセス権がありません。",
@@ -2612,6 +2613,7 @@
     "offlineBody": "最新バージョンを使用するには、この更新をインストールしてください。"
   },
   "feedback": {
+    "contactSupport": "Neryth サポートに連絡",
     "title": "フィードバックを送信",
     "subtitle": "より良いエクスペリエンスのためにご協力ください",
     "type": {
@@ -2634,8 +2636,9 @@
     },
     "submitError": "フィードバックの送信に失敗しました",
     "support": {
-      "title": "サポートメッセージ",
-      "newThread": "管理者に連絡",
+      "intro": "メッセージは Neryth サポートチームに届きます。返信はこのページに表示されます。",
+      "title": "サポート",
+      "newThread": "Neryth サポートに連絡",
       "subject": "件名",
       "subjectPlaceholder": "どのようなサポートが必要ですか？",
       "message": "メッセージ",
@@ -3108,6 +3111,63 @@
     "handoffFailed": "この代理ログインリンクは無効、使用済み、または期限切れです。管理コンソールから代理ログインをやり直してください。"
   },
   "admin": {
+    "inbox": {
+      "threadsTab": "サポート依頼",
+      "feedbackTab": "フィードバック",
+      "threadStatus": {
+        "OPEN": "未回答",
+        "WAITING_FOR_USER": "回答済み",
+        "CLOSED": "対応済み"
+      },
+      "feedbackStatus": {
+        "NEW": "新規",
+        "REVIEWED": "確認済み",
+        "IN_PROGRESS": "対応中",
+        "RESOLVED": "解決済み",
+        "DISMISSED": "却下"
+      },
+      "unread": "未読: {{count}}",
+      "markHandled": "対応済みにする",
+      "reopen": "再オープン",
+      "loadFailed": "読み込めませんでした。",
+      "noFeedback": "フィードバックはありません。"
+    },
+    "errorReports": {
+      "clientReported": "クライアント申告",
+      "title": "エラーレポート",
+      "subtitle": "ブラウザーとサーバーのエラーをメッセージ別にまとめています。30 日間保存されます。",
+      "source": "ソース",
+      "sources": {
+        "all": "ブラウザーとサーバー",
+        "browser": "ブラウザー",
+        "server": "サーバー"
+      },
+      "period": "期間",
+      "firstSeen": "初回発生",
+      "lastSeen": "最終発生",
+      "tenants": "会社",
+      "users": "ユーザー",
+      "release": "リリース",
+      "count": "発生回数",
+      "stack": "スタックトレース",
+      "context": "コンテキスト",
+      "occurrences": "最近の発生",
+      "select": "詳細を見るエラーを選択してください。",
+      "empty": "この期間のエラーレポートはありません。",
+      "loadFailed": "エラーレポートを読み込めませんでした。",
+      "unknown": "不明"
+    },
+    "signals": {
+      "title": "対応が必要",
+      "openThreads": "未回答のサポート依頼",
+      "unreadThreads": "未読のサポート依頼",
+      "newFeedback": "新しいフィードバック",
+      "newErrorGroups": "サーバーエラーグループ (24 時間)",
+      "release": "稼働中のバージョン",
+      "backend": "サーバー",
+      "frontend": "Web アプリ",
+      "mismatch": "サーバーと Web アプリのバージョンが異なります。ページを再読み込みし、続く場合はデプロイを確認してください。"
+    },
     "errors": {
       "stepUpRequired": "セキュリティのため、この操作を確認するには再度サインインしてください。",
       "mfaRateLimited": "検証の試行回数が多すぎます。数分待ってから再度お試しください。",

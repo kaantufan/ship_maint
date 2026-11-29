@@ -24,6 +24,8 @@ import {
     adminActivityAPI,
     adminAiUsageAPI,
     adminAuthAPI,
+    adminErrorsAPI,
+    adminReleaseAPI,
     adminSupportAPI,
     adminUsageAPI,
     adminUsersAPI,
@@ -168,7 +170,7 @@ describe('remaining platform control-plane adapters', () => {
         await tenantsAPI.update('company-1', { name: 'Northwind Updated' });
         await tenantsAPI.suspend('company-1', 'Review');
         await tenantsAPI.activate('company-1');
-        await tenantsAPI.impersonate('company-1', { confirmPassword: 'password' });
+        await tenantsAPI.impersonate('company-1', { confirmPassword: 'password', reason: 'Ticket 42' });
         await tenantsAPI.addDomain('company-1', 'ops.example.com');
         await tenantsAPI.removeDomain('company-1', 'domain-1');
         await tenantsAPI.verifyDomain('company-1', 'domain-1');
@@ -184,6 +186,34 @@ describe('remaining platform control-plane adapters', () => {
         expect(transport.post).toHaveBeenCalledWith('/admin/usage/alerts/alert-1/notify', { title: 'Usage', message: 'Threshold exceeded', userId: 'user-1' });
         expect(transport.post).toHaveBeenCalledWith('/admin/tenants', { name: 'Northwind', plan: 'basic' });
         expect(transport.delete).toHaveBeenCalledWith('/admin/users/admin-1');
+    });
+
+    it('calls the operator inbox, error-report and release endpoints', async () => {
+        transport.get.mockResolvedValue({ data: { data: [] } });
+        transport.patch.mockResolvedValue({ data: {} });
+
+        await adminSupportAPI.summary();
+        await adminSupportAPI.updateFeedbackStatus('feedback-1', 'RESOLVED');
+        await analyticsAPI.getFeedback(1, 25, { companyId: 'company-1', status: 'NEW' });
+        await adminErrorsAPI.summary();
+        await adminErrorsAPI.groups({ source: 'browser', days: 7, limit: 50 });
+        await adminErrorsAPI.get('error-1');
+
+        expect(transport.get).toHaveBeenCalledWith('/admin/support/summary');
+        expect(transport.patch).toHaveBeenCalledWith('/admin/support/feedback/feedback-1', { status: 'RESOLVED' });
+        expect(transport.get).toHaveBeenCalledWith('/admin/analytics/feedback', { params: { page: 1, limit: 25, companyId: 'company-1', status: 'NEW' } });
+        expect(transport.get).toHaveBeenCalledWith('/admin/errors/summary');
+        expect(transport.get).toHaveBeenCalledWith('/admin/errors/groups', { params: { source: 'browser', days: 7, limit: 50 } });
+        expect(transport.get).toHaveBeenCalledWith('/admin/errors/error-1');
+
+        // A degraded (503) detailed health still carries the release, so it is read, not thrown.
+        transport.get.mockResolvedValueOnce({ data: { status: 'degraded', release: { sha: 'a'.repeat(40), builtAt: null } } });
+        await expect(adminReleaseAPI.backend()).resolves.toEqual({ sha: 'a'.repeat(40), builtAt: null });
+        const [path, options] = transport.get.mock.calls[transport.get.mock.calls.length - 1] as [string, { validateStatus: (status: number) => boolean }];
+        expect(path).toBe('/health/detailed');
+        expect([200, 503, 401, 500].map(options.validateStatus)).toEqual([true, true, false, false]);
+        transport.get.mockResolvedValueOnce({ data: {} });
+        await expect(adminReleaseAPI.backend()).resolves.toEqual({ sha: null, builtAt: null });
     });
 });
 

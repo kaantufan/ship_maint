@@ -1803,6 +1803,7 @@
     "FACILITY_NOT_FOUND": "Facility not found.",
     "NO_FACILITY_CONTEXT": "Select a facility first.",
     "RATE_LIMITED": "Too many requests. Wait a moment and try again.",
+    "SUPPORT_THREAD_RATE_LIMITED": "You have sent several support requests in the last hour. Try again later, or reply in one of your open threads.",
     "NOT_AUTHENTICATED": "Your session has ended. Please sign in again.",
     "INVENTORY_VERSION_CONFLICT": "This record was changed by someone else. Refresh and try again.",
     "FACILITY_FORBIDDEN": "You do not have access to this facility.",
@@ -2612,6 +2613,7 @@
     "offlineBody": "Install this update to use the latest version."
   },
   "feedback": {
+    "contactSupport": "Contact Neryth support",
     "title": "Send Feedback",
     "subtitle": "Help us improve your experience",
     "type": {
@@ -2634,8 +2636,9 @@
     },
     "submitError": "Failed to submit feedback",
     "support": {
-      "title": "Support messages",
-      "newThread": "Contact admin",
+      "intro": "Your message goes to the Neryth support team. The reply appears on this page.",
+      "title": "Support",
+      "newThread": "Contact Neryth support",
       "subject": "Subject",
       "subjectPlaceholder": "What do you need help with?",
       "message": "Message",
@@ -3108,6 +3111,63 @@
     "handoffFailed": "This impersonation link is invalid, already used or expired. Start impersonation again from the admin console."
   },
   "admin": {
+    "inbox": {
+      "threadsTab": "Support threads",
+      "feedbackTab": "Feedback",
+      "threadStatus": {
+        "OPEN": "Unanswered",
+        "WAITING_FOR_USER": "Answered",
+        "CLOSED": "Handled"
+      },
+      "feedbackStatus": {
+        "NEW": "New",
+        "REVIEWED": "Reviewed",
+        "IN_PROGRESS": "In progress",
+        "RESOLVED": "Resolved",
+        "DISMISSED": "Dismissed"
+      },
+      "unread": "Unread: {{count}}",
+      "markHandled": "Mark handled",
+      "reopen": "Reopen",
+      "loadFailed": "Could not be loaded.",
+      "noFeedback": "No feedback found."
+    },
+    "errorReports": {
+      "clientReported": "client-reported",
+      "title": "Error reports",
+      "subtitle": "Browser and server errors, grouped by message. Kept for 30 days.",
+      "source": "Source",
+      "sources": {
+        "all": "Browser and server",
+        "browser": "Browser",
+        "server": "Server"
+      },
+      "period": "Period",
+      "firstSeen": "First seen",
+      "lastSeen": "Last seen",
+      "tenants": "Tenants",
+      "users": "Users",
+      "release": "Release",
+      "count": "Occurrences",
+      "stack": "Stack trace",
+      "context": "Context",
+      "occurrences": "Recent occurrences",
+      "select": "Select an error to see its details.",
+      "empty": "No error reports in this period.",
+      "loadFailed": "Error reports could not be loaded.",
+      "unknown": "unknown"
+    },
+    "signals": {
+      "title": "Needs attention",
+      "openThreads": "Unanswered support threads",
+      "unreadThreads": "Unread support threads",
+      "newFeedback": "New feedback",
+      "newErrorGroups": "Server error groups (24 h)",
+      "release": "Running version",
+      "backend": "Server",
+      "frontend": "Web app",
+      "mismatch": "Server and web app are on different versions. Reload the page; if it persists, check the deploy."
+    },
     "errors": {
       "stepUpRequired": "For your security, sign in again to confirm this action.",
       "mfaRateLimited": "Too many verification attempts. Wait a few minutes and try again.",

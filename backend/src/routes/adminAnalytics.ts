@@ -7,6 +7,7 @@ import { Router, Request, Response } from 'express';
 import rateLimit from 'express-rate-limit';
 import { createRateLimitStore } from '../middleware/redisRateLimitStore';
 import { query, param, validationResult } from 'express-validator';
+import { FeedbackStatus } from '@prisma/client';
 import { prisma } from '../config/database';
 import logger from '../config/logger';
 import { authenticateAdmin } from '../middleware/auth';
@@ -281,20 +282,24 @@ router.get('/feedback',
         .isInt({ min: 1 })
         .withMessage('page must be a positive integer')
         .toInt(),
+    query('companyId').optional().isUUID(),
+    query('status').optional().isIn(Object.values(FeedbackStatus)),
     async (req: Request, res: Response) => {
         if (handleValidationErrors(req, res)) return;
 
         try {
             const limit = Math.max(1, Math.min(100, parseInt(req.query.limit as string) || 50));
             const page = Math.max(1, Math.min(10000, parseInt(req.query.page as string) || 1));
+            const companyId = (req.query.companyId as string) || undefined;
+            const status = (req.query.status as FeedbackStatus) || undefined;
 
-            const data = await getFeedbackAnalytics(page, limit);
+            const data = await getFeedbackAnalytics(page, limit, { companyId, status });
 
             await logAdminAnalyticsAccess(
                 req,
                 'ANALYTICS_FEEDBACK',
                 `Accessed feedback analytics (page ${page}, limit ${limit})`,
-                { page, limit, totalCount: data.totalCount }
+                { page, limit, companyId: companyId ?? null, status: status ?? null, totalCount: data.totalCount }
             );
 
             res.json({

@@ -1453,6 +1453,7 @@
     "FACILITY_NOT_FOUND": "未找到设施。",
     "NO_FACILITY_CONTEXT": "请先选择一个设施。",
     "RATE_LIMITED": "请求过多。请稍候再试。",
+    "SUPPORT_THREAD_RATE_LIMITED": "您在过去一小时内已发送多个支持请求。请稍后再试，或在已打开的请求中回复。",
     "NOT_AUTHENTICATED": "您的会话已结束，请重新登录。",
     "INVENTORY_VERSION_CONFLICT": "该记录已被他人修改。请刷新后重试。",
     "FACILITY_FORBIDDEN": "您无权访问此设施。",
@@ -2612,6 +2613,7 @@
     "offlineBody": "安装此更新以使用最新版本。"
   },
   "feedback": {
+    "contactSupport": "联系 Neryth 支持",
     "title": "发送反馈",
     "subtitle": "帮助我们改善您的体验",
     "type": {
@@ -2634,8 +2636,9 @@
     },
     "submitError": "提交反馈失败",
     "support": {
-      "title": "支持消息",
-      "newThread": "联系管理员",
+      "intro": "您的消息将发送给 Neryth 支持团队。回复会显示在此页面。",
+      "title": "支持",
+      "newThread": "联系 Neryth 支持",
       "subject": "主题",
       "subjectPlaceholder": "您需要什么帮助？",
       "message": "消息",
@@ -3108,6 +3111,63 @@
     "handoffFailed": "此模拟链接无效、已使用或已过期。请从管理控制台重新开始模拟。"
   },
   "admin": {
+    "inbox": {
+      "threadsTab": "支持请求",
+      "feedbackTab": "反馈",
+      "threadStatus": {
+        "OPEN": "未回复",
+        "WAITING_FOR_USER": "已回复",
+        "CLOSED": "已处理"
+      },
+      "feedbackStatus": {
+        "NEW": "新建",
+        "REVIEWED": "已查看",
+        "IN_PROGRESS": "处理中",
+        "RESOLVED": "已解决",
+        "DISMISSED": "已驳回"
+      },
+      "unread": "未读：{{count}}",
+      "markHandled": "标记为已处理",
+      "reopen": "重新打开",
+      "loadFailed": "无法加载。",
+      "noFeedback": "暂无反馈。"
+    },
+    "errorReports": {
+      "clientReported": "客户端上报",
+      "title": "错误报告",
+      "subtitle": "浏览器和服务器错误，按消息分组。保留 30 天。",
+      "source": "来源",
+      "sources": {
+        "all": "浏览器和服务器",
+        "browser": "浏览器",
+        "server": "服务器"
+      },
+      "period": "期间",
+      "firstSeen": "首次出现",
+      "lastSeen": "最近出现",
+      "tenants": "公司",
+      "users": "用户",
+      "release": "版本",
+      "count": "出现次数",
+      "stack": "堆栈跟踪",
+      "context": "上下文",
+      "occurrences": "最近出现",
+      "select": "选择一个错误以查看详情。",
+      "empty": "此期间没有错误报告。",
+      "loadFailed": "无法加载错误报告。",
+      "unknown": "未知"
+    },
+    "signals": {
+      "title": "需要处理",
+      "openThreads": "未回复的支持请求",
+      "unreadThreads": "未读的支持请求",
+      "newFeedback": "新反馈",
+      "newErrorGroups": "服务器错误组（24 小时）",
+      "release": "运行中的版本",
+      "backend": "服务器",
+      "frontend": "Web 应用",
+      "mismatch": "服务器和 Web 应用版本不一致。请刷新页面；如仍存在，请检查部署。"
+    },
     "errors": {
       "stepUpRequired": "为了您的安全，请重新登录以确认此操作。",
       "mfaRateLimited": "验证尝试次数过多。请等待几分钟后重试。",

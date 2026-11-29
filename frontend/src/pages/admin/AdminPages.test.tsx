@@ -54,6 +54,7 @@ const mocks = vi.hoisted(() => {
             update: vi.fn(),
             resetPassword: vi.fn(),
         },
+        adminReleaseAPI: { backend: vi.fn() },
         toast: { success: vi.fn(), error: vi.fn() },
     };
 });
@@ -68,6 +69,7 @@ vi.mock('../../services/adminApi', async (importOriginal) => {
         tenantsAPI: mocks.tenantsAPI,
         adminTenantUsersAPI: mocks.adminTenantUsersAPI,
         adminUsersAPI: mocks.adminUsersAPI,
+        adminReleaseAPI: mocks.adminReleaseAPI,
     };
 });
 
@@ -157,6 +159,7 @@ beforeEach(() => {
     resetStores();
 
     mocks.adminAuthAPI.me.mockResolvedValue(adminUser);
+    mocks.adminReleaseAPI.backend.mockResolvedValue({ sha: null, builtAt: null });
     mocks.analyticsAPI.getOverview.mockResolvedValue({ totalUsers: 128, activeUsers24h: 42, totalTenants: 18, totalWorks: 940, worksThisMonth: 86 });
     mocks.analyticsAPI.getUsers.mockResolvedValue({ dailyActive: [{ date: '2026-07-10', count: 12 }], newUsers: [] });
     mocks.analyticsAPI.getWorks.mockResolvedValue({ creationTrend: [{ date: '2026-07-10', count: 8 }], statusDistribution: [{ status: 'open', count: 4 }, { status: 'completed', count: 3 }] });
@@ -406,6 +409,17 @@ describe('Admin authentication shell', () => {
         expect(screen.getByText('common.unknownUser')).toBeInTheDocument();
     });
 
+    it('lists error reports only for roles that can read them', async () => {
+        renderQuery(<Routes><Route path="/admin/*" element={<AdminLayout />}><Route index element={<p>dashboard outlet</p>} /></Route></Routes>, ['/admin']);
+        await screen.findByText('dashboard outlet');
+        expect(screen.queryByRole('link', { name: 'admin.errorReports.title' })).toBeNull();
+        expect(screen.getAllByRole('link', { name: 'feedback.support.inbox' }).length).toBeGreaterThan(0);
+
+        const withErrors = { ...adminUser, permissions: [...adminUser.permissions, 'security.read'] as const };
+        useAdminStore.setState({ adminUser: withErrors });
+        expect((await screen.findAllByRole('link', { name: 'admin.errorReports.title' })).length).toBeGreaterThan(0);
+    });
+
     it('validates an in-memory bootstrap session before attempting refresh', async () => {
         mocks.adminAuthAPI.me.mockResolvedValue({ user: adminUser, authLevel: 'RECOVERY', sessionId: 'session-bootstrap' });
         mocks.adminAuthAPI.refreshSession.mockRejectedValue(new Error('refresh should not run after login'));
@@ -580,11 +594,15 @@ describe('Tenant detail', () => {
         fireEvent.click(screen.getByRole('button', { name: 'admin.tenants.detail.impersonate' }));
         const impersonateDialog = screen.getByRole('dialog');
         fireEvent.change(within(impersonateDialog).getByLabelText('auth.password'), { target: { value: 'ConfirmPassword123' } });
+        fireEvent.click(within(impersonateDialog).getByRole('button', { name: 'admin.tenants.detail.impersonate' }));
+        expect(within(impersonateDialog).getByRole('alert')).toHaveTextContent('admin.tenants.detail.userActionReasonHelp');
+        expect(mocks.tenantsAPI.impersonate).not.toHaveBeenCalled();
+        fireEvent.change(within(impersonateDialog).getByLabelText('admin.tenants.detail.userActionReason'), { target: { value: 'Ticket 42: pump alarm' } });
         const assign = vi.fn();
         vi.stubGlobal('location', { ...window.location, assign });
         try {
             fireEvent.click(within(impersonateDialog).getByRole('button', { name: 'admin.tenants.detail.impersonate' }));
-            await waitFor(() => expect(mocks.tenantsAPI.impersonate).toHaveBeenCalledWith('tenant-1', { confirmPassword: 'ConfirmPassword123' }));
+            await waitFor(() => expect(mocks.tenantsAPI.impersonate).toHaveBeenCalledWith('tenant-1', { confirmPassword: 'ConfirmPassword123', reason: 'Ticket 42: pump alarm' }));
             // The admin origin hands off to the tenant app and never stores the tenant session itself.
             await waitFor(() => expect(assign).toHaveBeenCalledWith('https://app.neryth.test/impersonate#code=one-time-code'));
             expect(useAuthStore.getState().token).toBeNull();
@@ -746,5 +764,19 @@ describe('Platform dashboard', () => {
         renderQuery(<UltraPremiumDashboard />);
         expect(await screen.findByRole('alert')).toHaveTextContent('admin.dashboard.loadError');
         expect(screen.getByRole('button', { name: 'common.retry' })).toBeInTheDocument();
+    });
+
+    it('keeps an open landing page under half of the analytics limit (30 requests per 15 minutes)', async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+        try {
+            renderQuery(<UltraPremiumDashboard />);
+            await vi.advanceTimersByTimeAsync(15 * 60 * 1000);
+            const analytics = mocks.analyticsAPI as Record<string, { mock: { calls: unknown[] } }>;
+            const calls = Object.values(analytics).reduce((sum, fn) => sum + fn.mock.calls.length, 0);
+            expect(mocks.analyticsAPI.getActivityLogs.mock.calls.length).toBeGreaterThan(1);
+            expect(calls).toBeLessThanOrEqual(30);
+        } finally {
+            vi.useRealTimers();
+        }
     });
 });

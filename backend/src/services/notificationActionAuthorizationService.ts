@@ -134,6 +134,11 @@ export async function authorizeNotificationAction(
     return { notificationId: notification.id, actionUrl };
   }
 
+  // Support replies: the page lists only the caller's own threads, so any signed-in tenant user may open it.
+  if (actionUrl === '/support') {
+    return { notificationId: notification.id, actionUrl };
+  }
+
   if (actionUrl === '/procurement-inbox') {
     await authorizeFacilityOnlyAction(db, actor, snapshotFacilityId, UserRole.MANAGER);
     return { notificationId: notification.id, actionUrl };

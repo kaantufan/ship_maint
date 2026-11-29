@@ -59,6 +59,18 @@ describe('notification action-time authorization', () => {
     scope.assertEntityFacilityAccess.mockResolvedValue(undefined);
   });
 
+  it('opens the Support page for a support reply without any facility check', async () => {
+    const tenant = db(notification({ type: 'SYSTEM_ALERT', metadata: { source: 'SUPPORT_THREAD', threadId: 'thread-1', actionUrl: '/support' } }));
+
+    await expect(authorizeNotificationAction(tenant, { ...actor, role: UserRole.REQUESTER }, 'notification-1')).resolves.toEqual({
+      actionUrl: '/support',
+      notificationId: 'notification-1',
+    });
+    expect(scope.assertEntityFacilityAccess).not.toHaveBeenCalled();
+    // Only the exact path: anything appended is still refused.
+    await expect(authorizeNotificationAction(db(notification({ metadata: { actionUrl: '/support/../admin' } })), actor, 'notification-1')).rejects.toBeInstanceOf(NotificationActionAuthorizationError);
+  });
+
   it('returns a work-order deep link only after current tenant, user and facility revalidation', async () => {
     const tenant = db();
 

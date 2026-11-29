@@ -13,7 +13,7 @@ export const errorTracker = async (
     res: Response,
     next: NextFunction
 ): Promise<void> => {
-    const statusCode = res.statusCode >= 400 ? res.statusCode : 500;
+    const statusCode = trackedStatus(err, res);
 
     try {
         await prisma.errorTrackingLog.create({
@@ -33,7 +33,9 @@ export const errorTracker = async (
                     errorCode: (err as any).code,
                     requestId: (req as any).requestId,
                     isGodSession: req.isGodSession || false,
-                    godAdminId: req.godAdminId || undefined
+                    godAdminId: req.godAdminId || undefined,
+                    // Lets the operator error view tell which deploy produced the error.
+                    release: process.env.NERYTH_RELEASE_SHA || undefined
                 }
             }
         });
@@ -44,6 +46,31 @@ export const errorTracker = async (
 
     next(err);
 };
+
+/** Value too long, unique, foreign key, invalid value, null/missing value, out of range, malformed id, record not found. */
+const INPUT_CAUSED_PRISMA_CODES = new Set(['P2000', 'P2002', 'P2003', 'P2006', 'P2011', 'P2012', 'P2019', 'P2020', 'P2023', 'P2025']);
+
+/**
+ * The status the response will get. The tracker runs before errorHandler sets it, so
+ * res.statusCode is usually still 200: use the error's own status first, then the
+ * client-caused classes errorHandler answers with 4xx. Otherwise a malformed JSON body
+ * from anyone would be stored as SERVER_ERROR and fill the operator's server view.
+ */
+export function trackedStatus(err: unknown, res: Pick<Response, 'statusCode'>): number {
+    const e = (err ?? {}) as { status?: unknown; statusCode?: unknown; name?: unknown; message?: unknown; code?: unknown };
+    const own = typeof e.status === 'number' ? e.status : e.statusCode;
+    if (typeof own === 'number' && own >= 400 && own < 600) return own;
+    if (res.statusCode >= 400) return res.statusCode;
+    const message = typeof e.message === 'string' ? e.message : '';
+    if (err instanceof SyntaxError) return 400; // body parser
+    if (message.includes('not allowed by CORS') || message.startsWith('Origin not allowed')) return 403;
+    if (e.code === 'ENOENT' || /ENOENT/.test(message)) return 404;
+    if (e.name === 'ValidationError') return 400;
+    // errorHandler answers every Prisma known error with 400, but only these are caused by the caller's input.
+    // A missing table or column, a pool timeout or a deadlock is a server fault the operator must see.
+    if (e.name === 'PrismaClientKnownRequestError' && INPUT_CAUSED_PRISMA_CODES.has(String(e.code))) return 400;
+    return 500;
+}
 
 function categorizeError(statusCode: number): string {
     if (statusCode === 401) return 'AUTH_FAILED';

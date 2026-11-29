@@ -1453,6 +1453,7 @@
     "FACILITY_NOT_FOUND": "Standort nicht gefunden.",
     "NO_FACILITY_CONTEXT": "Wählen Sie zuerst einen Standort aus.",
     "RATE_LIMITED": "Zu viele Anfragen. Warten Sie einen Moment und versuchen Sie es erneut.",
+    "SUPPORT_THREAD_RATE_LIMITED": "Sie haben in der letzten Stunde mehrere Supportanfragen gesendet. Versuchen Sie es später erneut oder antworten Sie in einer offenen Anfrage.",
     "NOT_AUTHENTICATED": "Ihre Sitzung ist abgelaufen. Bitte melden Sie sich erneut an.",
     "INVENTORY_VERSION_CONFLICT": "Dieser Datensatz wurde von jemand anderem geändert. Aktualisieren Sie und versuchen Sie es erneut.",
     "FACILITY_FORBIDDEN": "Sie haben keinen Zugriff auf diesen Standort.",
@@ -2612,6 +2613,7 @@
     "offlineBody": "Installieren Sie dieses Update, um die neueste Version zu verwenden."
   },
   "feedback": {
+    "contactSupport": "Neryth-Support kontaktieren",
     "title": "Feedback senden",
     "subtitle": "Helfen Sie uns, Ihre Erfahrung zu verbessern",
     "type": {
@@ -2634,8 +2636,9 @@
     },
     "submitError": "Feedback konnte nicht gesendet werden",
     "support": {
-      "title": "Support-Nachrichten",
-      "newThread": "Admin kontaktieren",
+      "intro": "Ihre Nachricht geht an das Neryth-Supportteam. Die Antwort erscheint auf dieser Seite.",
+      "title": "Support",
+      "newThread": "Neryth-Support kontaktieren",
       "subject": "Betreff",
       "subjectPlaceholder": "Wobei benötigen Sie Hilfe?",
       "message": "Nachricht",
@@ -3108,6 +3111,63 @@
     "handoffFailed": "Dieser Imitationslink ist ungültig, bereits verwendet oder abgelaufen. Starten Sie die Imitation erneut in der Admin-Konsole."
   },
   "admin": {
+    "inbox": {
+      "threadsTab": "Supportanfragen",
+      "feedbackTab": "Feedback",
+      "threadStatus": {
+        "OPEN": "Unbeantwortet",
+        "WAITING_FOR_USER": "Beantwortet",
+        "CLOSED": "Erledigt"
+      },
+      "feedbackStatus": {
+        "NEW": "Neu",
+        "REVIEWED": "Geprüft",
+        "IN_PROGRESS": "In Bearbeitung",
+        "RESOLVED": "Gelöst",
+        "DISMISSED": "Verworfen"
+      },
+      "unread": "Ungelesen: {{count}}",
+      "markHandled": "Als erledigt markieren",
+      "reopen": "Wieder öffnen",
+      "loadFailed": "Konnte nicht geladen werden.",
+      "noFeedback": "Kein Feedback gefunden."
+    },
+    "errorReports": {
+      "clientReported": "vom Client gemeldet",
+      "title": "Fehlerberichte",
+      "subtitle": "Browser- und Serverfehler, nach Meldung gruppiert. 30 Tage aufbewahrt.",
+      "source": "Quelle",
+      "sources": {
+        "all": "Browser und Server",
+        "browser": "Browser",
+        "server": "Server"
+      },
+      "period": "Zeitraum",
+      "firstSeen": "Zuerst gesehen",
+      "lastSeen": "Zuletzt gesehen",
+      "tenants": "Mandanten",
+      "users": "Benutzer",
+      "release": "Version",
+      "count": "Vorkommen",
+      "stack": "Stacktrace",
+      "context": "Kontext",
+      "occurrences": "Letzte Vorkommen",
+      "select": "Wählen Sie einen Fehler, um Details zu sehen.",
+      "empty": "Keine Fehlerberichte in diesem Zeitraum.",
+      "loadFailed": "Fehlerberichte konnten nicht geladen werden.",
+      "unknown": "unbekannt"
+    },
+    "signals": {
+      "title": "Braucht Aufmerksamkeit",
+      "openThreads": "Unbeantwortete Supportanfragen",
+      "unreadThreads": "Ungelesene Supportanfragen",
+      "newFeedback": "Neues Feedback",
+      "newErrorGroups": "Serverfehlergruppen (24 h)",
+      "release": "Laufende Version",
+      "backend": "Server",
+      "frontend": "Web-App",
+      "mismatch": "Server und Web-App laufen in verschiedenen Versionen. Seite neu laden; wenn es bleibt, das Deployment prüfen."
+    },
     "errors": {
       "stepUpRequired": "Melden Sie sich zu Ihrer Sicherheit erneut an, um diese Aktion zu bestätigen.",
       "mfaRateLimited": "Zu viele Verifizierungsversuche. Warten Sie einige Minuten und versuchen Sie es erneut.",

@@ -1112,6 +1112,12 @@ router.post('/tenants/:id/impersonate', requireAuditedAdminPermission('tenant.im
             res.status(400).json({ success: false, error: { code: 'IMPERSONATE_PASSWORD_REQUIRED', message: 'Password confirmation required for impersonation' } });
             return;
         }
+        // Why the operator enters a tenant's data; kept with the impersonation audit entry.
+        const reason = typeof req.body.reason === 'string' ? req.body.reason.trim() : '';
+        if (reason.length < 3 || reason.length > 500) {
+            res.status(400).json({ success: false, error: { code: 'IMPERSONATE_REASON_REQUIRED', message: 'A reason between 3 and 500 characters is required for impersonation' } });
+            return;
+        }
 
         const adminRecord = await prisma.adminUser.findUnique({
             where: { id: req.adminUser!.id },
@@ -1225,13 +1231,15 @@ router.post('/tenants/:id/impersonate', requireAuditedAdminPermission('tenant.im
                 action: 'IMPERSONATE',
                 targetCompanyId: company.id,
                 targetUserId: targetUser.id,
-                description: `Shadow session: impersonated ${targetUser.email} (${targetUser.role}) in ${company.name}`,
+                // The reason also goes in the description: that is the field the audit readers show.
+                description: `Shadow session: impersonated ${targetUser.email} (${targetUser.role}) in ${company.name}. Reason: ${reason}`,
                 ipAddress: req.ip || 'unknown',
                 userAgent: req.headers['user-agent'] || undefined,
                 metadata: {
                     impersonatedAs: targetUser.id,
                     targetRole: targetUser.role,
-                    targetRank: targetUser.rank?.name || null
+                    targetRank: targetUser.rank?.name || null,
+                    reason
                 }
             }
         });

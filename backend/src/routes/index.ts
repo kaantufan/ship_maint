@@ -67,6 +67,7 @@ import supportRoutes from './support';
 import mobileRoutes from './mobile';
 import adminSupportRoutes from './adminSupport';
 import adminProviderIncidentRoutes from './adminProviderIncidents';
+import adminErrorRoutes from './adminErrors';
 import { authenticateAdmin, requireNonRecoveryAdminSession, authenticate, facilityResolver, checkFacilityFeature } from '../middleware';
 import { requireRole } from '../middleware/requireRole';
 import { UserRole } from '@prisma/client';
@@ -89,12 +90,29 @@ router.get('/health', async (req, res) => {
     }
 });
 
+const RELEASE_SHA = /^[0-9a-f]{40}$/;
+
+/**
+ * Build identity for the operator console: commit SHA and build time only, each
+ * null unless well formed. deploy.sh exports NERYTH_RELEASE_SHA (compose passes it
+ * to the backend); nothing sets NERYTH_RELEASE_BUILT_AT yet, so it reads null.
+ */
+export function releaseIdentity(env: NodeJS.ProcessEnv = process.env): { sha: string | null; builtAt: string | null } {
+    const sha = env.NERYTH_RELEASE_SHA;
+    const builtAt = env.NERYTH_RELEASE_BUILT_AT ? new Date(env.NERYTH_RELEASE_BUILT_AT) : null;
+    return {
+        sha: sha && RELEASE_SHA.test(sha) ? sha : null,
+        builtAt: builtAt && Number.isFinite(builtAt.getTime()) ? builtAt.toISOString() : null,
+    };
+}
+
 // Admin-only detailed health: full metrics for ops dashboards.
 router.get('/health/detailed', authenticateAdmin, async (req, res) => {
     const pkg = require('../../package.json');
     const checks: Record<string, any> = {
         status: 'ok',
         version: pkg.version,
+        release: releaseIdentity(),
         uptime: Math.floor((Date.now() - startTime) / 1000),
         timestamp: new Date().toISOString(),
         memory: {
@@ -168,6 +186,7 @@ v1.use('/admin/usage', authenticateAdmin, requireNonRecoveryAdminSession, requir
 v1.use('/admin/ai-usage', authenticateAdmin, requireNonRecoveryAdminSession, requireAdminBootstrapEnrollment, adminAiUsageRoutes);
 v1.use('/admin/support', authenticateAdmin, requireNonRecoveryAdminSession, requireAdminBootstrapEnrollment, adminSupportRoutes);
 v1.use('/admin/provider-incidents', authenticateAdmin, requireNonRecoveryAdminSession, requireAdminBootstrapEnrollment, adminProviderIncidentRoutes);
+v1.use('/admin/errors', authenticateAdmin, requireNonRecoveryAdminSession, requireAdminBootstrapEnrollment, adminErrorRoutes);
 v1.use('/admin/analytics', authenticateAdmin, requireNonRecoveryAdminSession, requireAdminBootstrapEnrollment, adminAnalyticsRoutes);
 v1.use('/admin/god', authenticateAdmin, requireNonRecoveryAdminSession, requireAdminBootstrapEnrollment, godDashboardRoutes);
 v1.use('/admin', authenticateAdmin, requireNonRecoveryAdminSession, requireAdminBootstrapEnrollment, adminRoutes);
