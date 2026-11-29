@@ -145,7 +145,7 @@ function FacilityRoute() {
     );
 }
 
-function renderPage() {
+function renderPage(path = '/facilities/facility-1') {
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
@@ -153,7 +153,7 @@ function renderPage() {
     const rendered = render(
         <QueryClientProvider client={queryClient}>
             <MemoryRouter
-                initialEntries={['/facilities/facility-1']}
+                initialEntries={[path]}
             >
                 <Routes>
                     <Route path="/facilities/:id" element={<FacilityRoute />} />
@@ -793,5 +793,52 @@ describe('FacilityDetail running-hours counter changes (audit item 3)', () => {
         fireEvent.click(within(dialog).getByRole('button', { name: 'common.update' }));
 
         await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith('Counter changed'));
+    });
+});
+
+describe('FacilityDetail QR scan landing (audit item 4)', () => {
+    const part = facility.systems[0].parts[0];
+    let scrollIntoView: ReturnType<typeof vi.fn>;
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mockAuthState.user.role = 'ADMIN';
+        mockFacilitiesAPI.getById.mockResolvedValue({ data: facility });
+        scrollIntoView = vi.fn();
+        Element.prototype.scrollIntoView = scrollIntoView as unknown as Element['scrollIntoView'];
+    });
+
+    it('opens the system of a scanned part, marks the part and scrolls to it once', async () => {
+        renderPage(`/facilities/facility-1?scan=part&scanId=${part.id}`);
+
+        const toggle = await screen.findByRole('button', { expanded: true });
+        expect(toggle).toHaveTextContent(facility.systems[0].name);
+        const row = screen.getByText(part.name).closest('[aria-current="true"]');
+        expect(row).not.toBeNull();
+        expect(row).toHaveClass('ring-2');
+        await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1));
+        expect(scrollIntoView.mock.instances[0]).toBe(row);
+
+        fireEvent.click(toggle);
+        fireEvent.click(screen.getByRole('button', { expanded: false }));
+        expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    });
+
+    it('marks a scanned system', async () => {
+        renderPage('/facilities/facility-1?scan=system&scanId=system-1');
+
+        await screen.findByRole('button', { expanded: true });
+        const marked = document.querySelector('[aria-current="true"]');
+        expect(marked).toHaveClass('ring-inset');
+        expect(within(marked as HTMLElement).getByText(facility.systems[0].name)).toBeInTheDocument();
+        await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1));
+    });
+
+    it('leaves the page as it was for a facility scan or an unknown part', async () => {
+        renderPage('/facilities/facility-1?scan=part&scanId=missing-part');
+
+        await screen.findByRole('button', { expanded: false });
+        expect(document.querySelector('[aria-current="true"]')).toBeNull();
+        expect(scrollIntoView).not.toHaveBeenCalled();
     });
 });

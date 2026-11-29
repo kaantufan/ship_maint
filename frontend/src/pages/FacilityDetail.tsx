@@ -1,5 +1,5 @@
-import { useEffect, useId, useState } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useEffect, useId, useRef, useState } from 'react';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { facilitiesAPI, systemsAPI, partsAPI, runningHoursAPI, bomAPI, inventoryAPI } from '../services/api';
@@ -164,6 +164,28 @@ export default function FacilityDetail() {
         setBomNewNotes('');
         setBomLoading(false);
     }, [facilityId]);
+
+    // QR scan landing (?scan=system|part&scanId=…, see lib/scanResolver): open, scroll to and mark the scanned item.
+    const [searchParams] = useSearchParams();
+    const scanType = searchParams.get('scan');
+    const scanId = searchParams.get('scanId');
+    const scannedSystemId: string | undefined = scanType === 'system'
+        ? scanId ?? undefined
+        : scanType === 'part'
+            ? facility?.data?.systems?.find((system: { id: string; parts?: Array<{ id: string }> }) => system.parts?.some((part) => part.id === scanId))?.id
+            : undefined;
+    const scrolledScanIdRef = useRef<string | null>(null);
+    const scanTargetRef = (element: HTMLElement | null) => {
+        if (!element || !scanId || scrolledScanIdRef.current === scanId) return;
+        scrolledScanIdRef.current = scanId;
+        element.scrollIntoView?.({ block: 'center' });
+    };
+    const isScanTarget = (type: 'system' | 'part', entityId: string) => scanType === type && scanId === entityId;
+
+    useEffect(() => {
+        if (!scannedSystemId) return;
+        setExpandedSystems((prev) => (prev.has(scannedSystemId) ? prev : new Set(prev).add(scannedSystemId)));
+    }, [scannedSystemId]);
 
     useEffect(() => {
         if (bomNewItemId && !inventoryItems.some((item) => item.id === bomNewItemId)) {
@@ -555,7 +577,12 @@ export default function FacilityDetail() {
                         </div>
                     ) : (
                         f.systems.map((system: any) => (
-                            <div key={system.id} className="px-4 py-4 sm:px-5">
+                            <div
+                                key={system.id}
+                                ref={isScanTarget('system', system.id) ? scanTargetRef : undefined}
+                                aria-current={isScanTarget('system', system.id) ? 'true' : undefined}
+                                className={`px-4 py-4 sm:px-5${isScanTarget('system', system.id) ? ' ring-2 ring-inset ring-n-accent' : ''}`}
+                            >
                                 {/* System Row */}
                                 <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                                     <button
@@ -594,7 +621,12 @@ export default function FacilityDetail() {
                                             <p className="text-sm text-n-muted py-2">{i18t('facilities.noParts', { part: lowerCase(t.part) })}</p>
                                         ) : (
                                             system.parts.map((part: any) => (
-                                                <div key={part.id} className="flex flex-col gap-2 rounded-[var(--n-radius-card)] bg-n-panel-alt px-3 py-2 sm:flex-row sm:items-start sm:justify-between">
+                                                <div
+                                                    key={part.id}
+                                                    ref={isScanTarget('part', part.id) ? scanTargetRef : undefined}
+                                                    aria-current={isScanTarget('part', part.id) ? 'true' : undefined}
+                                                    className={`flex flex-col gap-2 rounded-[var(--n-radius-card)] bg-n-panel-alt px-3 py-2 sm:flex-row sm:items-start sm:justify-between${isScanTarget('part', part.id) ? ' ring-2 ring-n-accent' : ''}`}
+                                                >
                                                     <div className="flex min-w-0 flex-wrap items-center gap-2 py-1.5">
                                                         <Wrench className="w-4 h-4 text-n-ok" />
                                                         <span className={`w-2 h-2 rounded-full ${
