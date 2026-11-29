@@ -1081,6 +1081,23 @@ describe('mobile durable-sync processor', () => {
             },
         );
 
+        it('keeps holding the completion while the reading waits for a retry, and releases it when the reading fails for good', async () => {
+            const retrying = batchOf('measurement-first');
+            retrying.state.db.part.findFirst.mockRejectedValue(new Error('database briefly unavailable'));
+            await createMobileSyncProcessor({
+                tenantDb: () => retrying.state.db as never, now: () => new Date('2026-08-12T10:00:00.000Z'), random: () => 0, concurrency: 4,
+            }).processBatch(COMPANY_ID, 'batch-id');
+            expect(retrying.events).toContain('load:MEASUREMENT_APPEND');
+            expect(retrying.events).not.toContain('load:WORK_ORDER_COMPLETION_SUBMIT');
+
+            const rejected = batchOf('measurement-first');
+            rejected.state.db.part.findFirst.mockResolvedValue({ id: PART_ID, version: 4, currentRunningHours: 10, runningHoursEnabled: false });
+            await createMobileSyncProcessor({
+                tenantDb: () => rejected.state.db as never, now: () => new Date('2026-08-12T10:00:00.000Z'), concurrency: 4,
+            }).processBatch(COMPANY_ID, 'batch-id');
+            expect(rejected.events).toContain('load:WORK_ORDER_COMPLETION_SUBMIT');
+        });
+
         it('runs the planned-work-order rule for the measured part once the reading has committed', async () => {
             const { state } = batchOf('measurement-first');
             const processor = createMobileSyncProcessor({

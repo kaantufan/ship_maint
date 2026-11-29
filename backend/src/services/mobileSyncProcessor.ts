@@ -1208,8 +1208,10 @@ export function createMobileSyncProcessor(dependencies: {
             for (const operation of pending.values()) {
                 const dependencyIds = durableDependencyIds(operation.dependencyIds);
                 if (dependencyIds.some((id: string) => !['APPLIED', 'CONFLICT', 'REJECTED', 'QUARANTINED'].includes(String(states.get(id))))) continue;
-                // Completion stores the counter on the record: earlier operations (a meter reading) land first.
-                if (operation.operationType === 'WORK_ORDER_COMPLETION_SUBMIT' && [...pending.values()].some((other) => other.batchOrder < operation.batchOrder)) continue;
+                // Completion stores the counter on the record: earlier operations land first, and an
+                // earlier meter reading waiting for a retry holds it until applied or failed for good.
+                if (operation.operationType === 'WORK_ORDER_COMPLETION_SUBMIT' && operations.some((other) => other.batchOrder < operation.batchOrder
+                    && (pending.has(other.opId) || (other.operationType === 'MEASUREMENT_APPEND' && states.get(other.opId) === 'RETRYABLE')))) continue;
                 const entityKey = `${operation.entityType}\u0000${operation.entityId}`;
                 if (entityKeys.has(entityKey)) continue;
                 selected.push(operation);
