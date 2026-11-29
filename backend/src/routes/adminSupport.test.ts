@@ -177,7 +177,13 @@ describe('admin support authorization and tenant writes', () => {
             data: expect.objectContaining({ companyId: 'company-1', threadId: 'thread-1', senderAdminId: 'admin-1' }),
         }));
         expect(mockTx.notification.create).toHaveBeenCalledWith(expect.objectContaining({
-            data: expect.objectContaining({ companyId: 'company-1', userId: 'user-1' }),
+            data: expect.objectContaining({
+                companyId: 'company-1',
+                userId: 'user-1',
+                title: 'Neryth support replied',
+                message: 'Neryth support replied to your support message.',
+                metadata: { source: 'SUPPORT_THREAD', threadId: 'thread-1', actionUrl: '/support' },
+            }),
         }));
         expect(mockTx.supportThread.updateMany).toHaveBeenCalledWith(expect.objectContaining({
             where: expect.objectContaining({ id: 'thread-1', companyId: 'company-1' }),

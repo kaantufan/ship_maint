@@ -248,9 +248,10 @@ router.post(
                         userId: thread.createdByUserId,
                         companyId: thread.companyId,
                         type: NotificationType.SYSTEM_ALERT,
-                        title: 'Support reply',
-                        message: 'An admin replied to your support message.',
-                        metadata: { source: 'SUPPORT_THREAD', threadId: thread.id },
+                        title: 'Neryth support replied',
+                        message: 'Neryth support replied to your support message.',
+                        // The bell opens /support after authorize-action re-checks it.
+                        metadata: { source: 'SUPPORT_THREAD', threadId: thread.id, actionUrl: '/support' },
                     },
                 });
                 await auditSupportMutation(req, {
