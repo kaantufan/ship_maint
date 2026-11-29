@@ -975,3 +975,61 @@ describe('FacilityDetail part form limits and clearing (review points 5 and 7)',
         expect(mockPartsAPI.update.mock.calls[0][1]).toMatchObject({ runningHoursEnabled: true, currentRunningHours: 0 });
     });
 });
+
+describe('FacilityDetail part retry after a 409 (review point A)', () => {
+    const stored = { ...facility.systems[0].parts[0], version: 1, lastMaintenanceDate: '2026-06-01T00:00:00.000Z' };
+    const withPart = (part: Record<string, unknown>) => ({ data: { ...facility, systems: [{ ...facility.systems[0], parts: [part] }] } });
+    const conflict = { response: { status: 409, data: { errorCode: 'OPTIMISTIC_LOCK', error: 'Part changed; refresh and retry' } } };
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mockAuthState.user.role = 'ADMIN';
+    });
+
+    async function renameAndHitConflict(refreshed: Record<string, unknown>, editDate?: string) {
+        mockFacilitiesAPI.getById.mockResolvedValueOnce(withPart(stored)).mockResolvedValue(withPart(refreshed));
+        mockPartsAPI.update.mockRejectedValueOnce(conflict).mockResolvedValue({ success: true, data: {} });
+        renderPage();
+        fireEvent.click(await screen.findByRole('button', { expanded: false }));
+        fireEvent.click(screen.getByRole('button', { name: `Edit: ${stored.name}` }));
+        const nameInput = screen.getByPlaceholderText('facilities.partNamePlaceholder');
+        fireEvent.change(nameInput, { target: { value: 'Renamed pump' } });
+        if (editDate) fireEvent.change(screen.getByLabelText('parts.lastMaintenanceDate'), { target: { value: editDate } });
+        fireEvent.submit(nameInput.closest('form')!);
+        await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith('Part changed elsewhere. Latest data loaded; review and retry.'));
+        return nameInput;
+    }
+
+    it('takes the last maintenance an approval set meanwhile and can save again', async () => {
+        const nameInput = await renameAndHitConflict({
+            ...stored, version: 2, lastMaintenanceDate: '2026-11-20T00:00:00.000Z', maintenanceRecords: [{ id: 'record-1' }],
+        });
+
+        const dateInput = screen.getByLabelText('parts.lastMaintenanceDate');
+        await waitFor(() => expect(dateInput).toHaveValue('2026-11-20'));
+        expect(dateInput).toHaveAttribute('readonly');
+        expect(nameInput).toHaveValue('Renamed pump');
+        fireEvent.submit(nameInput.closest('form')!);
+
+        await waitFor(() => expect(mockPartsAPI.update).toHaveBeenCalledTimes(2));
+        const retry = mockPartsAPI.update.mock.calls[1][1];
+        expect(retry).toMatchObject({ name: 'Renamed pump', expectedVersion: 2 });
+        expect(retry.lastMaintenanceDate).toBeUndefined();
+    });
+
+    it('does not revert another admin last maintenance the user did not touch', async () => {
+        const nameInput = await renameAndHitConflict({ ...stored, version: 2, lastMaintenanceDate: '2026-10-01T00:00:00.000Z' });
+        await waitFor(() => expect(screen.getByLabelText('parts.lastMaintenanceDate')).toHaveValue('2026-10-01'));
+        fireEvent.submit(nameInput.closest('form')!);
+        await waitFor(() => expect(mockPartsAPI.update).toHaveBeenCalledTimes(2));
+        expect(mockPartsAPI.update.mock.calls[1][1].lastMaintenanceDate).toBeUndefined();
+    });
+
+    it('keeps the date the user typed through the refresh', async () => {
+        const nameInput = await renameAndHitConflict({ ...stored, version: 2, lastMaintenanceDate: '2026-10-01T00:00:00.000Z' }, '2026-07-15');
+        expect(screen.getByLabelText('parts.lastMaintenanceDate')).toHaveValue('2026-07-15');
+        fireEvent.submit(nameInput.closest('form')!);
+        await waitFor(() => expect(mockPartsAPI.update).toHaveBeenCalledTimes(2));
+        expect(mockPartsAPI.update.mock.calls[1][1].lastMaintenanceDate).toBe('2026-07-15');
+    });
+});

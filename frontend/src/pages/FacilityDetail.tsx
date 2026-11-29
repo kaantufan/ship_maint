@@ -43,6 +43,32 @@ import { lowerCase } from '../lib/format';
 const EMPTY_INVENTORY_ITEMS: InventoryItem[] = [];
 const EMPTY_BOM_ENTRIES: BillOfMaterial[] = [];
 
+type PartFormSource = Record<string, unknown> & {
+    runningHoursEnabled?: boolean;
+    currentRunningHours?: number;
+    maintenanceIntervalHours?: number | null;
+    warningHoursBefore?: number;
+    substitutePartNumber?: string | null;
+    substitutePartNote?: string | null;
+    lastMaintenanceDate?: string | null;
+    lastMaintenanceHours?: number | null;
+};
+
+/** Edit-form values for a stored part (used on open and to refresh untouched fields after a 409). */
+function partFormValues(part: PartFormSource) {
+    return {
+        ...part,
+        runningHoursEnabled: part.runningHoursEnabled || false,
+        currentRunningHours: part.currentRunningHours || 0,
+        maintenanceIntervalHours: part.maintenanceIntervalHours || undefined,
+        warningHoursBefore: part.warningHoursBefore || 50,
+        substitutePartNumber: part.substitutePartNumber || '',
+        substitutePartNote: part.substitutePartNote || '',
+        lastMaintenanceDate: part.lastMaintenanceDate ? String(part.lastMaintenanceDate).slice(0, 10) : '',
+        lastMaintenanceHours: part.lastMaintenanceHours ?? undefined,
+    };
+}
+
 /** Server rule: not after now + 1 day. The field shows the stored UTC day, so the limit is a UTC day as well. */
 function lastMaintenanceMaxDate(): string {
     return new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
@@ -254,6 +280,9 @@ export default function FacilityDetail() {
                         ?.flatMap((system: any) => system.parts ?? [])
                         .find((part: any) => part.id === variables.partId);
                     if (refreshedPart) {
+                        // Fields the user did not touch take the stored values, so the retry does not
+                        // send stale data back (e.g. a last maintenance an approval has since set).
+                        partForm.reset(partFormValues(refreshedPart), { keepDirtyValues: true });
                         setPartModal((current) => (
                             current.isOpen && current.editing?.id === variables.partId
                                 ? { ...current, editing: refreshedPart }
@@ -315,17 +344,7 @@ export default function FacilityDetail() {
 
     const openPartModal = (systemId: string, part?: any) => {
         if (part) {
-            partForm.reset({
-                ...part,
-                runningHoursEnabled: part.runningHoursEnabled || false,
-                currentRunningHours: part.currentRunningHours || 0,
-                maintenanceIntervalHours: part.maintenanceIntervalHours || undefined,
-                warningHoursBefore: part.warningHoursBefore || 50,
-                substitutePartNumber: part.substitutePartNumber || '',
-                substitutePartNote: part.substitutePartNote || '',
-                lastMaintenanceDate: part.lastMaintenanceDate ? String(part.lastMaintenanceDate).slice(0, 10) : '',
-                lastMaintenanceHours: part.lastMaintenanceHours ?? undefined,
-            });
+            partForm.reset(partFormValues(part));
             setPartModal({ isOpen: true, editing: part, systemId });
         } else {
             partForm.reset({ name: '', partNumber: '', description: '', criticality: 'MEDIUM', maintenanceIntervalDays: 90, warningDaysBefore: 7, runningHoursEnabled: false, currentRunningHours: 0, maintenanceIntervalHours: undefined, warningHoursBefore: 50, substitutePartNumber: '', substitutePartNote: '', lastMaintenanceDate: '', lastMaintenanceHours: undefined });
