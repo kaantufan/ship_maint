@@ -1283,6 +1283,7 @@
     "WORK_ORDER_NOT_FOUND": "Ordre de travail introuvable",
     "WORK_ORDER_FETCH_FAILED": "Impossible de récupérer l'ordre de travail",
     "WORK_ORDER_WAITING_FORBIDDEN": "Seul l'assigné ou un administrateur peut définir la raison d'attente",
+    "WORK_ORDER_MATERIALS_NOT_RETURNED": "Des matériaux ont été sortis pour cet ordre de travail. Retournez-les dans Matériaux utilisés avant de l'annuler ou de le supprimer.",
     "PERSONNEL_NOT_FOUND": "Personnel introuvable",
     "PERSONNEL_RANK_FORBIDDEN": "Vous n'avez pas la permission de gérer le personnel avec ce rang",
     "PERSONNEL_FETCH_FAILED": "Impossible de récupérer le personnel",

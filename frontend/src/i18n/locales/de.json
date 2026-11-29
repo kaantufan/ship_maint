@@ -1283,6 +1283,7 @@
     "WORK_ORDER_NOT_FOUND": "Arbeitsauftrag nicht gefunden",
     "WORK_ORDER_FETCH_FAILED": "Arbeitsauftrag konnte nicht abgerufen werden",
     "WORK_ORDER_WAITING_FORBIDDEN": "Nur der Zugewiesene oder ein Administrator kann den Wartegrund festlegen",
+    "WORK_ORDER_MATERIALS_NOT_RETURNED": "Für diesen Arbeitsauftrag wurde Material ausgegeben. Buchen Sie es unter Verwendete Materialien zurück, bevor Sie ihn stornieren oder löschen.",
     "PERSONNEL_NOT_FOUND": "Personal nicht gefunden",
     "PERSONNEL_RANK_FORBIDDEN": "Sie sind nicht berechtigt, Personal mit diesem Rang zu verwalten",
     "PERSONNEL_FETCH_FAILED": "Personal konnte nicht abgerufen werden",

@@ -1631,6 +1631,7 @@
     "WORK_ORDER_NOT_FOUND": "Work order not found",
     "WORK_ORDER_FETCH_FAILED": "Failed to fetch work order",
     "WORK_ORDER_WAITING_FORBIDDEN": "Only the assignee or an admin can set the waiting reason",
+    "WORK_ORDER_MATERIALS_NOT_RETURNED": "Materials were issued to this work order. Return them under Materials Used before cancelling or deleting it.",
     "PERSONNEL_NOT_FOUND": "Personnel not found",
     "PERSONNEL_RANK_FORBIDDEN": "You do not have permission to manage this personnel rank",
     "PERSONNEL_FETCH_FAILED": "Failed to fetch personnel",

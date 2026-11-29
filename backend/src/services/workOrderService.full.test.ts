@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { UserRole, WorkOrderStatus } from '@prisma/client';
+import { Prisma, UserRole, WorkOrderStatus } from '@prisma/client';
 import {
     createWorkOrder,
     updateWorkOrder,
@@ -16,6 +16,7 @@ import {
     BusinessRuleError,
     WorkOrderCompletionRequiredError,
     WorkOrderAuthorizationError,
+    WorkOrderMaterialsNotReturnedError,
     CreateWorkOrderInput,
     UpdateWorkOrderInput,
     CompleteWorkOrderInput,
@@ -75,6 +76,9 @@ function createMockDb() {
         },
         timeEntry: {
             findFirst: vi.fn().mockResolvedValue(null),
+        },
+        workOrderMaterialLine: {
+            findMany: vi.fn().mockResolvedValue([]),
         },
         facility: {
             findFirst: vi.fn().mockResolvedValue(null),
@@ -794,6 +798,48 @@ describe('changeWorkOrderStatus', () => {
         await expect(changeWorkOrderStatus(db, 'wo-1', WorkOrderStatus.OPEN, 0, testUser))
             .rejects.toThrow(InvalidStatusTransitionError);
         expect(notifyMobileRecordChanged).not.toHaveBeenCalled();
+    });
+
+    describe('cancel with issued stock', () => {
+        const line = (issued: string, returned: string) => ({
+            issuedQuantity: new Prisma.Decimal(issued), returnedQuantity: new Prisma.Decimal(returned),
+        });
+
+        it('refuses to cancel while issued material is not fully returned, after claiming the row', async () => {
+            const existing = buildWorkOrder({ status: 'IN_PROGRESS', version: 2 });
+            db.workOrder.findFirst.mockResolvedValue(existing);
+            db.workOrderMaterialLine.findMany.mockResolvedValue([line('2', '2'), line('1.5', '0.5')]);
+
+            await expect(changeWorkOrderStatus(db, existing.id, WorkOrderStatus.CANCELLED, 2, testUser))
+                .rejects.toBeInstanceOf(WorkOrderMaterialsNotReturnedError);
+            expect(db.workOrder.updateMany.mock.invocationCallOrder[0])
+                .toBeLessThan(db.workOrderMaterialLine.findMany.mock.invocationCallOrder[0]);
+            expect(db.workOrderMaterialLine.findMany).toHaveBeenCalledWith({
+                where: { workOrderId: existing.id },
+                select: { issuedQuantity: true, returnedQuantity: true },
+            });
+            expect(db.workOrderAudit.create).not.toHaveBeenCalled();
+        });
+
+        it('cancels once every issued quantity has been returned', async () => {
+            const existing = buildWorkOrder({ status: 'OPEN', version: 1 });
+            db.workOrder.findFirst
+                .mockResolvedValueOnce(existing)
+                .mockResolvedValueOnce({ ...existing, status: 'CANCELLED', version: 2 });
+            db.workOrderMaterialLine.findMany.mockResolvedValue([line('3', '3')]);
+
+            const result = await changeWorkOrderStatus(db, existing.id, WorkOrderStatus.CANCELLED, 1, testUser);
+            expect(result.status).toBe('CANCELLED');
+        });
+
+        it('does not look at materials for other transitions', async () => {
+            const existing = buildWorkOrder({ status: 'OPEN', version: 1 });
+            db.workOrder.findFirst
+                .mockResolvedValueOnce(existing)
+                .mockResolvedValueOnce({ ...existing, status: 'IN_PROGRESS', version: 2 });
+            await changeWorkOrderStatus(db, existing.id, WorkOrderStatus.IN_PROGRESS, 1, testUser);
+            expect(db.workOrderMaterialLine.findMany).not.toHaveBeenCalled();
+        });
     });
 
     it('allows OPEN -> IN_PROGRESS transition', async () => {

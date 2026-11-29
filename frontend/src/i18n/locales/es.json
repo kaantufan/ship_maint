@@ -1283,6 +1283,7 @@
     "WORK_ORDER_NOT_FOUND": "Orden de trabajo no encontrada",
     "WORK_ORDER_FETCH_FAILED": "No se pudo obtener la orden de trabajo",
     "WORK_ORDER_WAITING_FORBIDDEN": "Solo el asignado o un administrador puede establecer el motivo de espera",
+    "WORK_ORDER_MATERIALS_NOT_RETURNED": "Se entregaron materiales a esta orden de trabajo. Devuélvalos en Materiales usados antes de cancelarla o eliminarla.",
     "PERSONNEL_NOT_FOUND": "Personal no encontrado",
     "PERSONNEL_RANK_FORBIDDEN": "No tiene permiso para gestionar personal con este rango",
     "PERSONNEL_FETCH_FAILED": "No se pudo obtener el personal",

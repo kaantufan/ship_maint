@@ -1631,6 +1631,7 @@
     "WORK_ORDER_NOT_FOUND": "İş emri bulunamadı",
     "WORK_ORDER_FETCH_FAILED": "İş emri bilgileri alınamadı",
     "WORK_ORDER_WAITING_FORBIDDEN": "Yalnızca atanan kişi veya yönetici bekleme nedeni belirleyebilir",
+    "WORK_ORDER_MATERIALS_NOT_RETURNED": "Bu iş emrine stoktan malzeme düşüldü. İptal etmeden ya da silmeden önce Kullanılan Malzemeler bölümünden iade edin.",
     "PERSONNEL_NOT_FOUND": "Personel bulunamadı",
     "PERSONNEL_RANK_FORBIDDEN": "Bu rütbedeki personeli yönetme yetkiniz bulunmamaktadır",
     "PERSONNEL_FETCH_FAILED": "Personel bilgileri alınamadı",

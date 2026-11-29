@@ -1283,6 +1283,7 @@
     "WORK_ORDER_NOT_FOUND": "أمر العمل غير موجود",
     "WORK_ORDER_FETCH_FAILED": "فشل جلب بيانات أمر العمل",
     "WORK_ORDER_WAITING_FORBIDDEN": "يمكن للمُكلَّف أو المشرف فقط تحديد سبب الانتظار",
+    "WORK_ORDER_MATERIALS_NOT_RETURNED": "تم صرف مواد لأمر العمل هذا. أعدها من قسم المواد المستخدمة قبل إلغائه أو حذفه.",
     "PERSONNEL_NOT_FOUND": "الموظف غير موجود",
     "PERSONNEL_RANK_FORBIDDEN": "ليس لديك صلاحية لإدارة موظفين بهذا الرتبة",
     "PERSONNEL_FETCH_FAILED": "فشل جلب بيانات الموظف",

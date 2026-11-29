@@ -89,6 +89,15 @@ export class WorkOrderAuthorizationError extends BusinessRuleError {
     }
 }
 
+export class WorkOrderMaterialsNotReturnedError extends BusinessRuleError {
+    readonly code = 'WORK_ORDER_MATERIALS_NOT_RETURNED';
+
+    constructor(message = 'Return the issued materials before cancelling or deleting this work order') {
+        super(message);
+        this.name = 'WorkOrderMaterialsNotReturnedError';
+    }
+}
+
 type WorkOrderActor = { id: string; companyId: string; role: UserRole };
 type WorkOrderExecutionActor = Pick<WorkOrderActor, 'id' | 'companyId'> &
     Partial<Pick<WorkOrderActor, 'role'>>;
@@ -250,6 +259,21 @@ async function lockAuthorizedWorkOrderExecution(
     }
 
     return { liveWorkOrder, liveActor };
+}
+
+/**
+ * Cancel and delete never move stock: like every other stock change they leave that to the
+ * explicit, versioned "return material" command. Call after the work-order row is claimed
+ * (locked) so a concurrent consume either committed first or waits and then sees the new state.
+ */
+export async function assertNoUnreturnedMaterials(tx: WorkOrderTransactionClient, workOrderId: string): Promise<void> {
+    const lines = await tx.workOrderMaterialLine.findMany({
+        where: { workOrderId },
+        select: { issuedQuantity: true, returnedQuantity: true },
+    });
+    if (lines.some((line) => line.issuedQuantity.greaterThan(line.returnedQuantity))) {
+        throw new WorkOrderMaterialsNotReturnedError();
+    }
 }
 
 function assertChecklistMutable(status: WorkOrderStatus): void {
@@ -776,6 +800,9 @@ export async function changeWorkOrderStatus(
         });
         if (claimed.count !== 1) {
             throw new OptimisticLockError();
+        }
+        if (newStatus === 'CANCELLED') {
+            await assertNoUnreturnedMaterials(tx, id);
         }
 
         await recordWorkOrderAudit(tx, {

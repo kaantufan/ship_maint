@@ -1283,6 +1283,7 @@
     "WORK_ORDER_NOT_FOUND": "工单未找到",
     "WORK_ORDER_FETCH_FAILED": "获取工单信息失败",
     "WORK_ORDER_WAITING_FORBIDDEN": "只有被分配人员或管理员才能设置等待原因",
+    "WORK_ORDER_MATERIALS_NOT_RETURNED": "此工单已领用物料。取消或删除前，请在“已用物料”中退回。",
     "PERSONNEL_NOT_FOUND": "人员未找到",
     "PERSONNEL_RANK_FORBIDDEN": "您没有权限管理此职级的人员",
     "PERSONNEL_FETCH_FAILED": "获取人员信息失败",

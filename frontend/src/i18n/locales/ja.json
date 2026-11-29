@@ -1283,6 +1283,7 @@
     "WORK_ORDER_NOT_FOUND": "作業指示書が見つかりません",
     "WORK_ORDER_FETCH_FAILED": "作業指示書の取得に失敗しました",
     "WORK_ORDER_WAITING_FORBIDDEN": "担当者または管理者のみが待機理由を設定できます",
+    "WORK_ORDER_MATERIALS_NOT_RETURNED": "この作業指示書には資材が払い出されています。キャンセルまたは削除する前に、使用資材から返却してください。",
     "PERSONNEL_NOT_FOUND": "担当者が見つかりません",
     "PERSONNEL_RANK_FORBIDDEN": "このランクの人員を管理する権限がありません",
     "PERSONNEL_FETCH_FAILED": "担当者情報の取得に失敗しました",

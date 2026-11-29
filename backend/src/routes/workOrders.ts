@@ -23,6 +23,8 @@ import {
     InvalidStatusTransitionError,
     BusinessRuleError,
     WorkOrderAuthorizationError,
+    WorkOrderMaterialsNotReturnedError,
+    assertNoUnreturnedMaterials,
     addWorkOrderChecklistItem,
     toggleWorkOrderChecklistItem,
     deleteWorkOrderChecklistItem,
@@ -82,6 +84,8 @@ function serializeWorkOrderForRole<T extends Record<string, unknown>>(workOrder:
 function handleServiceError(res: Response, error: unknown, fallbackMessage: string) {
     if (error instanceof WorkOrderAuthorizationError) {
         res.status(403).json({ error: { code: error.code, message: error.message } });
+    } else if (error instanceof WorkOrderMaterialsNotReturnedError) {
+        res.status(422).json({ success: false, error: { code: error.code, message: error.message } });
     } else if (error instanceof OptimisticLockError) {
         res.status(409).json({ success: false, error: error.message });
     } else if (error instanceof InvalidStatusTransitionError) {
@@ -821,12 +825,21 @@ router.delete('/:id',
             }
 
             // Soft delete only: the checklist stays with the row as part of its history.
-            await db.workOrder.update({
-                where: { id: req.params.id },
-                data: { deletedAt: new Date() }
+            // Claim and stock check share one transaction, so issued stock blocks the delete.
+            await db.$transaction(async (tx) => {
+                const claimed = await tx.workOrder.updateMany({
+                    where: { id: req.params.id, companyId: user.companyId, deletedAt: null, status: { not: 'COMPLETED' } },
+                    data: { deletedAt: new Date() }
+                });
+                if (claimed.count !== 1) throw new OptimisticLockError();
+                await assertNoUnreturnedMaterials(tx, req.params.id);
             });
             res.json({ success: true, message: 'Work order deleted' });
-        } catch {
+        } catch (error) {
+            if (error instanceof WorkOrderMaterialsNotReturnedError || error instanceof OptimisticLockError) {
+                handleServiceError(res, error, 'Failed to delete work order');
+                return;
+            }
             res.status(500).json({ success: false, error: 'Failed to delete work order' });
         }
     }
