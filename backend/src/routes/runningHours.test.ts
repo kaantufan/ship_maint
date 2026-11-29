@@ -479,3 +479,57 @@ describe('running-hours overview for one facility (UX task 5)', () => {
         expect((await overview({ facilityId: 'facility-1' })).statusCode).toBe(500);
     });
 });
+
+describe('running-hours history of one part', () => {
+    const historyHandler = () => routeHandler('get', '/:partId/running-hours');
+    function history(role: UserRole) {
+        const res = createMockRes();
+        const req = createMockReq({ user: createMockPersonnel({ role }), params: { partId: 'part-1' }, query: {} });
+        return historyHandler()(req, res).then(() => res);
+    }
+
+    beforeEach(() => {
+        Object.assign(db.runningHoursLog, {
+            findMany: vi.fn().mockResolvedValue([{ id: 'log-1', reading: 1250 }]),
+            count: vi.fn().mockResolvedValue(1),
+        });
+    });
+
+    it('hides who recorded each reading from a REQUESTER without fetching it', async () => {
+        const res = await history(UserRole.REQUESTER);
+
+        expect(res.statusCode).toBe(200);
+        const query = (db.runningHoursLog as unknown as { findMany: ReturnType<typeof vi.fn> }).findMany.mock.calls[0][0];
+        expect(query.include).toBeUndefined();
+        expect(query.select).toEqual({
+            id: true, reading: true, notes: true, recordedAt: true, createdAt: true, partId: true, companyId: true,
+        });
+    });
+
+    it('shows the recorder to the other roles', async () => {
+        await history(UserRole.TECHNICIAN);
+
+        const query = (db.runningHoursLog as unknown as { findMany: ReturnType<typeof vi.fn> }).findMany.mock.calls[0][0];
+        expect(query.include).toEqual({ recordedBy: { select: { id: true, name: true } } });
+    });
+
+    it('answers 404 for a part outside the actor scope, like the part detail', async () => {
+        db.part.findFirst.mockResolvedValueOnce(null);
+
+        const res = await history(UserRole.REQUESTER);
+
+        expect(res.statusCode).toBe(404);
+        expect(res.body.error.code).toBe('PART_NOT_FOUND');
+    });
+
+    it('answers a refused scope with its own code instead of 500', async () => {
+        db.part.findFirst.mockRejectedValueOnce(
+            new FacilityScopeError(403, 'FACILITY_ACCESS_DENIED', 'You do not have access to this facility'),
+        );
+
+        const res = await history(UserRole.TECHNICIAN);
+
+        expect(res.statusCode).toBe(403);
+        expect(res.body.error.code).toBe('FACILITY_ACCESS_DENIED');
+    });
+});

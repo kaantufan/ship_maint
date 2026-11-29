@@ -3,7 +3,7 @@ import { requireRole } from '../middleware/requireRole';
 import { validationResult } from 'express-validator';
 import { getTenantPrisma, type TenantPrismaClient } from '../config/tenantPrisma';
 import { authenticate, validateRunningHoursLog } from '../middleware';
-import { LogAction, NotificationType } from '@prisma/client';
+import { LogAction, NotificationType, UserRole } from '@prisma/client';
 import logger from '../config/logger';
 import { parsePositiveInteger } from '../utils/queryParams';
 import { createBulkNotifications } from '../utils/notifications';
@@ -528,13 +528,15 @@ router.get('/:partId/running-hours', authenticate, async (req: Request, res: Res
         }
 
         const skip = (page - 1) * limit;
+        // Who recorded a reading is personnel data; REQUESTER sees the readings only (as in the history).
+        const hidePeople = user.role === UserRole.REQUESTER;
 
         const [logs, total] = await Promise.all([
             db.runningHoursLog.findMany({
                 where: { partId },
-                include: {
-                    recordedBy: { select: { id: true, name: true } }
-                },
+                ...(hidePeople
+                    ? { select: { id: true, reading: true, notes: true, recordedAt: true, createdAt: true, partId: true, companyId: true } }
+                    : { include: { recordedBy: { select: { id: true, name: true } } } }),
                 orderBy: { recordedAt: 'desc' },
                 skip,
                 take: Number(limit)
@@ -553,6 +555,10 @@ router.get('/:partId/running-hours', authenticate, async (req: Request, res: Res
             }
         });
     } catch (error) {
+        if (error instanceof FacilityScopeError) {
+            sendRunningHoursError(res, error.status, error.code, error.message);
+            return;
+        }
         logger.error('Error fetching running hours logs', { error });
         sendRunningHoursError(
             res,
