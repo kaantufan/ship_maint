@@ -3640,7 +3640,11 @@
     "bulkRowSaved": "Saved",
     "bulkRowTooLow": "Lower than the stored counter; refresh and check",
     "bulkRowChanged": "The counter changed meanwhile; refresh and enter it again",
-    "bulkRowGone": "This equipment no longer tracks running hours"
+    "bulkRowGone": "This equipment no longer tracks running hours",
+    "bulkProgress": "Saving {{done}} of {{total}}...",
+    "implausibleTitle": "Check the counter",
+    "implausibleMessage": "{{parts}}: the counter would rise by more than 24 hours per day since the last reading. Save anyway?",
+    "implausibleConfirm": "Save anyway"
   },
   "bom": {
     "qtyMin": "Quantity must be a positive decimal value",

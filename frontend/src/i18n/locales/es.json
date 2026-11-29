@@ -3640,7 +3640,11 @@
     "bulkRowSaved": "Guardado",
     "bulkRowTooLow": "Menor que el contador guardado; actualice y revise",
     "bulkRowChanged": "El contador cambió mientras tanto; actualice e introdúzcalo de nuevo",
-    "bulkRowGone": "Este equipo ya no registra horas de funcionamiento"
+    "bulkRowGone": "Este equipo ya no registra horas de funcionamiento",
+    "bulkProgress": "Guardando {{done}} de {{total}}...",
+    "implausibleTitle": "Revise el contador",
+    "implausibleMessage": "{{parts}}: el contador subiría más de 24 horas por día desde la última lectura. ¿Guardar de todos modos?",
+    "implausibleConfirm": "Guardar de todos modos"
   },
   "bom": {
     "qtyMin": "La cantidad debe ser un valor decimal positivo",

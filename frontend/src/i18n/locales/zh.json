@@ -3640,7 +3640,11 @@
     "bulkRowSaved": "已保存",
     "bulkRowTooLow": "低于已保存的计数；请刷新后核对",
     "bulkRowChanged": "计数在此期间已变化；请刷新后重新输入",
-    "bulkRowGone": "该设备已不再记录运行小时"
+    "bulkRowGone": "该设备已不再记录运行小时",
+    "bulkProgress": "正在保存：{{done}} / {{total}}...",
+    "implausibleTitle": "请核对计数",
+    "implausibleMessage": "{{parts}}：自上次读数以来，计数每天增加将超过 24 小时。仍要保存吗？",
+    "implausibleConfirm": "仍然保存"
   },
   "bom": {
     "qtyMin": "数量必须是正的小数值",

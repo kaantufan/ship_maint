@@ -3640,7 +3640,11 @@
     "bulkRowSaved": "Enregistré",
     "bulkRowTooLow": "Inférieur au compteur enregistré ; actualisez et vérifiez",
     "bulkRowChanged": "Le compteur a changé entre-temps ; actualisez et saisissez-le à nouveau",
-    "bulkRowGone": "Cet équipement ne suit plus les heures de marche"
+    "bulkRowGone": "Cet équipement ne suit plus les heures de marche",
+    "bulkProgress": "Enregistrement : {{done}} sur {{total}}...",
+    "implausibleTitle": "Vérifiez le compteur",
+    "implausibleMessage": "{{parts}} : le compteur augmenterait de plus de 24 heures par jour depuis le dernier relevé. Enregistrer quand même ?",
+    "implausibleConfirm": "Enregistrer quand même"
   },
   "bom": {
     "qtyMin": "La quantité doit être une valeur décimale positive",

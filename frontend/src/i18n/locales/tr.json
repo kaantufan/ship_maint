@@ -3640,7 +3640,11 @@
     "bulkRowSaved": "Kaydedildi",
     "bulkRowTooLow": "Kayıtlı sayaçtan düşük; sayfayı yenileyip kontrol edin",
     "bulkRowChanged": "Sayaç bu arada değişti; yenileyip tekrar girin",
-    "bulkRowGone": "Bu ekipmanda artık çalışma saati takibi yok"
+    "bulkRowGone": "Bu ekipmanda artık çalışma saati takibi yok",
+    "bulkProgress": "Kaydediliyor: {{done}} / {{total}}...",
+    "implausibleTitle": "Sayacı kontrol edin",
+    "implausibleMessage": "{{parts}}: sayaç son okumadan bu yana günde 24 saatten fazla artmış olur. Yine de kaydedilsin mi?",
+    "implausibleConfirm": "Yine de kaydet"
   },
   "bom": {
     "qtyMin": "Miktar pozitif bir ondalık değer olmalıdır",

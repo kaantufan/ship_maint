@@ -39,6 +39,7 @@ import Decimal from 'decimal.js';
 import type { BillOfMaterial, InventoryItem } from '@shared/types';
 import { parseQuantityDecimalString } from '../lib/decimalString';
 import { lowerCase } from '../lib/format';
+import { isImplausibleRise } from '../lib/runningHoursPlausibility';
 
 const EMPTY_INVENTORY_ITEMS: InventoryItem[] = [];
 const EMPTY_BOM_ENTRIES: BillOfMaterial[] = [];
@@ -128,6 +129,7 @@ export default function FacilityDetail() {
     const [rhLoading, setRhLoading] = useState(false);
     const [rhError, setRhError] = useState('');
     const [rhCorrection, setRhCorrection] = useState(false);
+    const [rhConfirmRise, setRhConfirmRise] = useState(false);
 
     // Manual measurement modal state
     const [measurementModal, setMeasurementModal] = useState<{ isOpen: boolean; part?: any }>({ isOpen: false });
@@ -417,7 +419,7 @@ export default function FacilityDetail() {
     };
 
     // Running hours submit
-    const handleRunningHoursSubmit = async () => {
+    const handleRunningHoursSubmit = async (riseConfirmed = false) => {
         if (!runningHoursModal.part || !rhReading) return;
         const reading = parseFloat(rhReading);
         if (isNaN(reading) || reading < 0) {
@@ -435,6 +437,20 @@ export default function FacilityDetail() {
         }
         setRhError('');
         setRhLoading(true);
+        if (!isCorrection && !riseConfirmed) {
+            // A likely typo (10120 for 1012) is confirmed first; the server accepts it either way.
+            let lastReadingAt: string | null = null;
+            try {
+                lastReadingAt = (await runningHoursAPI.getHistory(runningHoursModal.part.id, { limit: 1 }))?.data?.[0]?.recordedAt ?? null;
+            } catch {
+                lastReadingAt = null;
+            }
+            if (isImplausibleRise(runningHoursModal.part.currentRunningHours || 0, reading, lastReadingAt)) {
+                setRhLoading(false);
+                setRhConfirmRise(true);
+                return;
+            }
+        }
         try {
             await runningHoursAPI.update(
                 runningHoursModal.part.id,
@@ -984,7 +1000,7 @@ export default function FacilityDetail() {
                     </div>
                     <div className="flex justify-end gap-3 pt-2">
                         <button onClick={() => setRunningHoursModal({ isOpen: false })} className="btn-secondary">{i18t('common.cancel')}</button>
-                        <button onClick={handleRunningHoursSubmit} disabled={rhLoading || !rhReading} className="btn-primary">
+                        <button onClick={() => handleRunningHoursSubmit()} disabled={rhLoading || !rhReading} className="btn-primary">
                             {rhLoading ? i18t('common.saving') : i18t('common.update')}
                         </button>
                     </div>
@@ -1125,6 +1141,16 @@ export default function FacilityDetail() {
             </Modal>
 
             {/* Delete Confirmation */}
+            <ConfirmDialog
+                isOpen={rhConfirmRise}
+                onClose={() => setRhConfirmRise(false)}
+                onConfirm={() => { setRhConfirmRise(false); void handleRunningHoursSubmit(true); }}
+                title={i18t('runningHours.implausibleTitle')}
+                message={i18t('runningHours.implausibleMessage', { parts: runningHoursModal.part?.name ?? '' })}
+                confirmText={i18t('runningHours.implausibleConfirm')}
+                variant="warning"
+            />
+
             <ConfirmDialog
                 isOpen={!!deleteDialog}
                 onClose={() => setDeleteDialog(null)}

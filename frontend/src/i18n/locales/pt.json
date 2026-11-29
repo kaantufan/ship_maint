@@ -3640,7 +3640,11 @@
     "bulkRowSaved": "Salvo",
     "bulkRowTooLow": "Menor que o contador salvo; atualize e verifique",
     "bulkRowChanged": "O contador mudou nesse meio-tempo; atualize e digite de novo",
-    "bulkRowGone": "Este equipamento não registra mais horas de funcionamento"
+    "bulkRowGone": "Este equipamento não registra mais horas de funcionamento",
+    "bulkProgress": "Salvando {{done}} de {{total}}...",
+    "implausibleTitle": "Confira o contador",
+    "implausibleMessage": "{{parts}}: o contador subiria mais de 24 horas por dia desde a última leitura. Salvar mesmo assim?",
+    "implausibleConfirm": "Salvar mesmo assim"
   },
   "bom": {
     "qtyMin": "A quantidade deve ser um valor decimal positivo",

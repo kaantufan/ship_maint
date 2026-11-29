@@ -3640,7 +3640,11 @@
     "bulkRowSaved": "Gespeichert",
     "bulkRowTooLow": "Niedriger als der gespeicherte Zählerstand; neu laden und prüfen",
     "bulkRowChanged": "Der Zähler hat sich inzwischen geändert; neu laden und erneut eingeben",
-    "bulkRowGone": "Dieses Gerät erfasst keine Betriebsstunden mehr"
+    "bulkRowGone": "Dieses Gerät erfasst keine Betriebsstunden mehr",
+    "bulkProgress": "Speichern: {{done}} von {{total}}...",
+    "implausibleTitle": "Zählerstand prüfen",
+    "implausibleMessage": "{{parts}}: Der Zähler stiege seit der letzten Ablesung um mehr als 24 Stunden pro Tag. Trotzdem speichern?",
+    "implausibleConfirm": "Trotzdem speichern"
   },
   "bom": {
     "qtyMin": "Die Menge muss ein positiver Dezimalwert sein",

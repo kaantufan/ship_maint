@@ -8,7 +8,12 @@ import type { RunningHoursBulkResult, RunningHoursOverviewRow } from '../service
 import { queryKeys } from '../services/queryKeys';
 import { useTerminology } from '../hooks/useTerminology';
 import ErrorState from '../components/ui/ErrorState';
+import ConfirmDialog from '../components/ConfirmDialog';
 import { formatDate } from '../lib/format';
+import { isImplausibleRise } from '../lib/runningHoursPlausibility';
+
+/** Rows per request, so each request stays well inside the client timeout. */
+const BULK_CHUNK_SIZE = 25;
 
 /** "N hours left" / "N hours overdue" for a part's distance to its next maintenance. */
 export function HoursDue({ hours }: { hours: number | null }) {
@@ -43,6 +48,8 @@ export default function RunningHoursEntry() {
     const [rowErrors, setRowErrors] = useState<Record<string, string>>({});
     const [results, setResults] = useState<RunningHoursBulkResult[] | null>(null);
     const [saving, setSaving] = useState(false);
+    const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+    const [unconfirmed, setUnconfirmed] = useState<Array<{ partId: string; reading: number }> | null>(null);
 
     const { data: facility } = useQuery({
         queryKey: queryKeys.facilities.detail(facilityId),
@@ -73,24 +80,40 @@ export default function RunningHoursEntry() {
             if (Object.keys(errors).length === 0) setRowErrors({ _form: t('runningHours.bulkNothingToSave') });
             return;
         }
+        const rowOf = (partId: string) => rows.find((row) => row.id === partId)!;
+        if (readings.some(({ partId, reading }) => isImplausibleRise(rowOf(partId).currentRunningHours, reading, rowOf(partId).lastReadingAt))) {
+            setUnconfirmed(readings);
+            return;
+        }
+        await send(readings);
+    };
+
+    // Chunk by chunk; each saved row leaves the inputs at once, so a retry never sends it again.
+    const send = async (readings: Array<{ partId: string; reading: number }>) => {
         setSaving(true);
+        setResults([]);
+        setProgress({ done: 0, total: readings.length });
         try {
-            const response = await runningHoursAPI.bulkUpdate(facilityId, readings);
-            const saved = response.data.results;
-            setResults(saved);
-            setValues((current) => {
-                const next = { ...current };
-                for (const result of saved) if (result.ok) delete next[result.partId];
-                return next;
-            });
-            await Promise.all([
-                queryClient.invalidateQueries({ queryKey: queryKeys.facilities.runningHours(facilityId) }),
-                queryClient.invalidateQueries({ queryKey: queryKeys.facilities.detail(facilityId) }),
-            ]);
+            for (let start = 0; start < readings.length; start += BULK_CHUNK_SIZE) {
+                const response = await runningHoursAPI.bulkUpdate(facilityId, readings.slice(start, start + BULK_CHUNK_SIZE));
+                const saved = response.data.results;
+                setResults((current) => [...(current ?? []), ...saved]);
+                setValues((current) => {
+                    const next = { ...current };
+                    for (const result of saved) if (result.ok) delete next[result.partId];
+                    return next;
+                });
+                setProgress({ done: Math.min(start + BULK_CHUNK_SIZE, readings.length), total: readings.length });
+            }
         } catch {
             setRowErrors({ _form: t('runningHours.updateFailed') });
         } finally {
             setSaving(false);
+            setProgress(null);
+            await Promise.all([
+                queryClient.invalidateQueries({ queryKey: queryKeys.facilities.runningHours(facilityId) }),
+                queryClient.invalidateQueries({ queryKey: queryKeys.facilities.detail(facilityId) }),
+            ]);
         }
     };
 
@@ -210,11 +233,31 @@ export default function RunningHoursEntry() {
                     {rowErrors._form && <p role="alert" className="text-sm text-n-crit">{rowErrors._form}</p>}
                     <div className="flex justify-end">
                         <button type="button" onClick={handleSave} disabled={saving} className="btn-primary min-h-11">
-                            {saving ? t('runningHours.bulkSaving') : t('runningHours.bulkSave')}
+                            {progress
+                                ? t('runningHours.bulkProgress', { done: progress.done, total: progress.total })
+                                : saving ? t('runningHours.bulkSaving') : t('runningHours.bulkSave')}
                         </button>
                     </div>
                 </>
             )}
+
+            <ConfirmDialog
+                isOpen={unconfirmed !== null}
+                onClose={() => setUnconfirmed(null)}
+                onConfirm={() => { const readings = unconfirmed ?? []; setUnconfirmed(null); void send(readings); }}
+                title={t('runningHours.implausibleTitle')}
+                message={t('runningHours.implausibleMessage', {
+                    parts: (unconfirmed ?? [])
+                        .filter(({ partId, reading }) => {
+                            const row = rows.find((candidate) => candidate.id === partId);
+                            return !!row && isImplausibleRise(row.currentRunningHours, reading, row.lastReadingAt);
+                        })
+                        .map(({ partId }) => nameOf(partId))
+                        .join(', '),
+                })}
+                confirmText={t('runningHours.implausibleConfirm')}
+                variant="warning"
+            />
         </div>
     );
 }

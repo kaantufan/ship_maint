@@ -163,4 +163,53 @@ describe('RunningHoursEntry', () => {
         fireEvent.click(screen.getByRole('button', { name: 'common.retry' }));
         expect(await screen.findByText('Main engine')).toBeInTheDocument();
     });
+
+    it('sends many rows in chunks of 25 and never sends a saved row again after a failed chunk', async () => {
+        const many = Array.from({ length: 30 }, (_, i) => ({
+            id: `p${i}`, name: `Machine ${i}`, partNumber: null, systemId: 's1', systemName: 'Power',
+            currentRunningHours: 100, nextMaintenanceHours: null, warningHoursBefore: 50, hoursRemaining: null, lastReadingAt: null,
+        }));
+        mockRunningHoursAPI.getOverview.mockResolvedValue({ data: many });
+        const ok = (chunk: Array<{ partId: string; reading: number }>) => ({
+            data: { results: chunk.map(({ partId, reading }) => ({ partId, ok: true, reading, hoursRemaining: null, due: false, workOrder: null })) },
+        });
+        mockRunningHoursAPI.bulkUpdate
+            .mockImplementationOnce(async (_facility: string, chunk: Array<{ partId: string; reading: number }>) => ok(chunk))
+            .mockRejectedValueOnce(new Error('timeout'));
+        renderPage();
+        await screen.findByText('Machine 0');
+        for (const row of many) fireEvent.change(input(row.name), { target: { value: '110' } });
+
+        fireEvent.click(screen.getByRole('button', { name: 'runningHours.bulkSave' }));
+
+        expect(await screen.findByRole('alert')).toHaveTextContent('runningHours.updateFailed');
+        expect(mockRunningHoursAPI.bulkUpdate.mock.calls[0][1]).toHaveLength(25);
+        expect(mockRunningHoursAPI.bulkUpdate.mock.calls[1][1]).toHaveLength(5);
+        expect(input('Machine 0')).toHaveValue(null);
+
+        mockRunningHoursAPI.bulkUpdate.mockImplementationOnce(async (_facility: string, chunk: Array<{ partId: string; reading: number }>) => ok(chunk));
+        fireEvent.click(screen.getByRole('button', { name: 'runningHours.bulkSave' }));
+
+        await waitFor(() => expect(mockRunningHoursAPI.bulkUpdate).toHaveBeenCalledTimes(3));
+        expect(mockRunningHoursAPI.bulkUpdate.mock.calls[2][1].map((row: { partId: string }) => row.partId))
+            .toEqual(['p25', 'p26', 'p27', 'p28', 'p29']);
+    });
+
+    it('asks before saving a counter that rises more than 24 hours per day since the last reading', async () => {
+        mockRunningHoursAPI.bulkUpdate.mockResolvedValue({ data: { results: [] } });
+        renderPage();
+        await screen.findByText('Main engine');
+
+        fireEvent.change(input('Main engine'), { target: { value: '14500' } });
+        fireEvent.click(screen.getByRole('button', { name: 'runningHours.bulkSave' }));
+
+        expect(await screen.findByText('runningHours.implausibleMessage:{"parts":"Main engine"}')).toBeInTheDocument();
+        expect(mockRunningHoursAPI.bulkUpdate).not.toHaveBeenCalled();
+        fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }));
+        expect(mockRunningHoursAPI.bulkUpdate).not.toHaveBeenCalled();
+
+        fireEvent.click(screen.getByRole('button', { name: 'runningHours.bulkSave' }));
+        fireEvent.click(await screen.findByRole('button', { name: 'runningHours.implausibleConfirm' }));
+        await waitFor(() => expect(mockRunningHoursAPI.bulkUpdate).toHaveBeenCalledWith('fac-1', [{ partId: 'engine', reading: 14500 }]));
+    });
 });

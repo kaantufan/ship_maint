@@ -3640,7 +3640,11 @@
     "bulkRowSaved": "保存済み",
     "bulkRowTooLow": "保存済みのカウンターより小さい値です。更新して確認してください",
     "bulkRowChanged": "その間にカウンターが変わりました。更新して再入力してください",
-    "bulkRowGone": "この機器は稼働時間を記録しなくなりました"
+    "bulkRowGone": "この機器は稼働時間を記録しなくなりました",
+    "bulkProgress": "保存中: {{done}} / {{total}}...",
+    "implausibleTitle": "カウンターを確認してください",
+    "implausibleMessage": "{{parts}}: 前回の読み取りから1日あたり24時間を超えて増えることになります。保存しますか？",
+    "implausibleConfirm": "このまま保存"
   },
   "bom": {
     "qtyMin": "数量は正の小数値である必要があります",
