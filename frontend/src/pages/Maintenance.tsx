@@ -37,9 +37,10 @@ import { useCreateQueryModal } from '../hooks/useCreateQueryModal';
 import { offlineMutationMessage } from '../db/offlinePolicy';
 import { Tabs, TabsList, TabsTrigger } from '../components/ui/tabs';
 import MaintenancePlanView from '../components/maintenance/MaintenancePlanView';
+import EquipmentHistoryView from '../components/maintenance/EquipmentHistoryView';
 
 // The menu entry opens the plan (what is due); the record log is the second tab.
-const MAINTENANCE_VIEWS = ['plan', 'records'] as const;
+const MAINTENANCE_VIEWS = ['plan', 'records', 'history'] as const;
 type MaintenanceView = typeof MAINTENANCE_VIEWS[number];
 
 interface MaintenanceForm {
@@ -397,7 +398,7 @@ export default function Maintenance() {
                         <h1 className="page-title">{pageHeading}</h1>
                         <HintButton hint={i18t('maintenance.hint')} />
                     </div>
-                    <p className="page-subtitle">{i18t(view === 'plan' ? 'maintenancePlan.subtitle' : 'maintenance.subtitle')}</p>
+                    <p className="page-subtitle">{i18t(view === 'plan' ? 'maintenancePlan.subtitle' : view === 'history' ? 'equipmentHistory.subtitle' : 'maintenance.subtitle')}</p>
                 </div>
                 {canCreateMaintenance && (
                     <motion.button
@@ -413,12 +414,13 @@ export default function Maintenance() {
             <Tabs value={view} onValueChange={changeView}>
                 <TabsList aria-label={pageHeading}>
                     {MAINTENANCE_VIEWS.map((value) => (
-                        <TabsTrigger key={value} value={value} className="min-h-11">{i18t(`maintenancePlan.tab.${value}`)}</TabsTrigger>
+                        <TabsTrigger key={value} value={value} className="min-h-11">{i18t(value === 'history' ? 'equipmentHistory.tab' : `maintenancePlan.tab.${value}`)}</TabsTrigger>
                     ))}
                 </TabsList>
             </Tabs>
 
             {view === 'plan' && <MaintenancePlanView />}
+            {view === 'history' && <EquipmentHistoryView />}
 
             {view === 'records' && <>
             {/* Filters Bar */}

@@ -49,7 +49,54 @@ export const maintenanceAPI = {
         const { data } = await api.get('/maintenance-plan', { params });
         return data;
     },
+    getHistory: async (params: Record<string, string>): Promise<{ data: EquipmentHistory }> => {
+        const { data } = await api.get('/maintenance-plan/history', { params });
+        return data;
+    },
 };
+
+export interface HistoryFile { id: string; name: string; url?: string }
+
+export type HistoryEvent = { id: string; partId: string; at: string } & (
+    | {
+        kind: 'maintenance';
+        performedTime: string | null;
+        status: 'PENDING' | 'APPROVED' | 'REJECTED';
+        description: string;
+        notes: string | null;
+        reviewComment: string | null;
+        counter: number | null;
+        maintenanceType: string | null;
+        performedBy: string | null;
+        approvedBy: string | null;
+        approvedAt: string | null;
+        workOrder: { id: string; workOrderNumber: string } | null;
+        documents: HistoryFile[];
+        photos: HistoryFile[];
+    }
+    | { kind: 'workOrder'; workOrderNumber: string; title: string; type: string; completedBy: string | null; documents: HistoryFile[] }
+    | { kind: 'reading'; reading: number; previousReading: number | null; correction: boolean; notes: string | null; recordedBy: string | null }
+    | { kind: 'document'; name: string }
+);
+
+export interface EquipmentHistory {
+    parts: Array<{
+        id: string;
+        name: string;
+        partNumber: string | null;
+        facility: { id: string; name: string };
+        system: { id: string; name: string };
+        intervalDays: number;
+        intervalHours: number | null;
+        lastMaintenanceDate: string | null;
+        nextMaintenanceDate: string | null;
+        currentRunningHours: number | null;
+        nextMaintenanceHours: number | null;
+    }>;
+    events: HistoryEvent[];
+    truncated: { parts: boolean; events: boolean };
+    limits: { parts: number; events: number };
+}
 
 export type MaintenancePlanStatus = 'OVERDUE' | 'DUE_SOON' | 'PLANNED';
 
