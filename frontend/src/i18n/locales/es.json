@@ -575,7 +575,39 @@
     "confirmDeleteTimeEntry": "¿Eliminar este registro de tiempo?",
     "confirmDeleteTimeEntryTitle": "¿Eliminar el registro de tiempo?",
     "totalTime": "Tiempo total",
-    "checklistStepRemoved": "Paso eliminado"
+    "checklistStepRemoved": "Paso eliminado",
+    "editNotices": {
+      "conflict": "Otra persona cambió esta orden de trabajo. Sus cambios se conservan y los demás campos se actualizaron; revíselos y guarde de nuevo.",
+      "sameField": "Usted y la otra persona cambiaron estos campos; al guardar se reemplaza su valor:",
+      "plannedEquipmentLocked": "Una orden de mantenimiento planificado debe conservar una pieza; la pieza no puede quedar vacía."
+    },
+    "cancelMaterialsNote": "Los materiales usados siguen descontados del stock; devuelva los no usados en Materiales usados.",
+    "saveAsDraft": "Guardar como borrador",
+    "commentPhotos": {
+      "invalid": "{{name}}: solo se pueden adjuntar fotos JPEG, PNG, GIF o WebP",
+      "tooLarge": "{{name}} supera los 10 MB y no se adjuntó",
+      "rateLimited": "Demasiadas subidas. Espere unos minutos y vuelva a añadir {{name}}",
+      "failed": "No se pudo subir {{name}}. Inténtelo de nuevo",
+      "uploading": "Subiendo foto…",
+      "unavailable": "no disponible"
+    },
+    "quickFilters": {
+      "label": "Filtros rápidos",
+      "mine": "Asignadas a mí",
+      "overdue": "Vencida",
+      "week": "Vencen esta semana"
+    },
+    "edit": {
+      "title": "Editar orden de trabajo",
+      "saved": "Orden de trabajo actualizada",
+      "failed": "No se pudo actualizar la orden de trabajo"
+    },
+    "assign": {
+      "assign": "Asignar",
+      "reassign": "Reasignar",
+      "saved": "Orden de trabajo asignada",
+      "failed": "No se pudo asignar la orden de trabajo"
+    }
   },
   "maintenance": {
     "title": "Registros de mantenimiento",
@@ -1299,6 +1331,8 @@
     "WORK_ORDER_NOT_FOUND": "Orden de trabajo no encontrada",
     "WORK_ORDER_FETCH_FAILED": "No se pudo obtener la orden de trabajo",
     "WORK_ORDER_WAITING_FORBIDDEN": "Solo el asignado o un administrador puede establecer el motivo de espera",
+    "WORK_ORDER_PLANNED_EQUIPMENT_LOCKED": "Una orden de mantenimiento planificado con pieza debe conservar una pieza y seguir siendo planificada.",
+    "WORK_ORDER_MATERIALS_NOT_RETURNED": "Esta orden de trabajo tiene materiales registrados como usados, por lo que no se puede eliminar. Consérvela (cancélela si el trabajo no se hará) y devuelva los materiales no usados en Materiales usados.",
     "PERSONNEL_NOT_FOUND": "Personal no encontrado",
     "PERSONNEL_RANK_FORBIDDEN": "No tiene permiso para gestionar personal con este rango",
     "PERSONNEL_FETCH_FAILED": "No se pudo obtener el personal",

@@ -5,9 +5,11 @@ import { ChatCircle as MessageCircle } from '@phosphor-icons/react';
 import { CommentItem } from './CommentItem';
 
 interface Attachment {
-    url: string;
-    type: string;
-    name: string;
+    documentId?: string;
+    url?: string;
+    type?: string;
+    name?: string;
+    fileName?: string;
 }
 
 interface Comment {

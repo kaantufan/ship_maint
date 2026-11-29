@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { Request, Response } from 'express';
 import { UserRole } from '@prisma/client';
 
@@ -79,7 +79,24 @@ vi.mock('../services/workOrderService', () => {
             this.name = 'WorkOrderAuthorizationError';
         }
     };
+    const _WorkOrderMaterialsNotReturnedError = class extends _BusinessRuleError {
+        readonly code = 'WORK_ORDER_MATERIALS_NOT_RETURNED';
+        constructor(m = 'Materials are recorded as used on this work order, so it cannot be deleted.') {
+            super(m);
+            this.name = 'WorkOrderMaterialsNotReturnedError';
+        }
+    };
+    const _WorkOrderPlannedEquipmentLockedError = class extends _BusinessRuleError {
+        readonly code = 'WORK_ORDER_PLANNED_EQUIPMENT_LOCKED';
+        constructor(m = 'The system and part of a planned maintenance work order cannot be changed') {
+            super(m);
+            this.name = 'WorkOrderPlannedEquipmentLockedError';
+        }
+    };
     return {
+        WorkOrderPlannedEquipmentLockedError: _WorkOrderPlannedEquipmentLockedError,
+        assertNoUnreturnedMaterials: vi.fn(),
+        WorkOrderMaterialsNotReturnedError: _WorkOrderMaterialsNotReturnedError,
         createWorkOrder: vi.fn(),
         updateWorkOrder: vi.fn(),
         changeWorkOrderStatus: vi.fn(),
@@ -115,7 +132,10 @@ import {
     deleteWorkOrderChecklistItem,
     OptimisticLockError,
     InvalidStatusTransitionError,
-    BusinessRuleError} from '../services/workOrderService';
+    BusinessRuleError,
+    WorkOrderMaterialsNotReturnedError,
+    WorkOrderPlannedEquipmentLockedError,
+    assertNoUnreturnedMaterials} from '../services/workOrderService';
 import { createMockReq, createMockRes, createMockUser, createMockPersonnel } from '../__tests__/helpers';
 import { createMockPrisma } from '../__tests__/helpers/mockPrisma';
 import { buildWorkOrder, buildFacility } from '../__tests__/helpers/factories';
@@ -383,6 +403,58 @@ describe('GET / - list work orders', () => {
         const callArgs = mockPrisma.workOrder.findMany.mock.calls[0][0];
         expect(callArgs.where.AND).toBeDefined();
         expect(callArgs.where.AND).toHaveLength(2);
+    });
+
+    describe('quick due filters', () => {
+        const NOW = new Date('2026-11-29T10:00:00.000Z');
+        beforeEach(() => {
+            vi.useFakeTimers({ toFake: ['Date'] });
+            vi.setSystemTime(NOW);
+            mockPrisma.workOrder.findMany.mockResolvedValue([]);
+            mockPrisma.workOrder.count.mockResolvedValue(0);
+        });
+        afterEach(() => vi.useRealTimers());
+
+        it('limits overdue to open or in-progress work past its due date, on both queries, next to the status filter', async () => {
+            const res = createMockRes();
+            await handler(createMockReq({ user: createMockUser(), query: { due: 'overdue', status: 'OPEN', assignedToId: 'tech-1' } }), res);
+
+            expect(res.statusCode).toBe(200);
+            const where = mockPrisma.workOrder.findMany.mock.calls[0][0].where;
+            expect(where.status).toBe('OPEN');
+            expect(where.assignedToId).toBe('tech-1');
+            expect(where.AND).toEqual([{ status: { in: ['OPEN', 'IN_PROGRESS'] }, dueDate: { lt: NOW } }]);
+            expect(mockPrisma.workOrder.count).toHaveBeenCalledWith({ where });
+        });
+
+        it('limits week to unfinished work due within the next 7 days', async () => {
+            await handler(createMockReq({ user: createMockUser(), query: { due: 'week' } }), createMockRes());
+
+            const where = mockPrisma.workOrder.findMany.mock.calls[0][0].where;
+            expect(where.AND).toEqual([{
+                status: { notIn: ['COMPLETED', 'CANCELLED'] },
+                dueDate: { gte: NOW, lte: new Date('2026-12-06T10:00:00.000Z') },
+            }]);
+        });
+
+        it('keeps the personnel scope and search when a due filter is added', async () => {
+            const personnelUser = createMockPersonnel();
+            await handler(createMockReq({ user: personnelUser, query: { due: 'overdue', search: 'pump' } }), createMockRes());
+
+            const where = mockPrisma.workOrder.findMany.mock.calls[0][0].where;
+            expect(where.AND).toHaveLength(3);
+            expect(where.AND[1].OR).toEqual(expect.arrayContaining([{ facilityId: null, assignedToId: personnelUser.id }]));
+            expect(where.AND[2]).toEqual({ status: { in: ['OPEN', 'IN_PROGRESS'] }, dueDate: { lt: NOW } });
+        });
+
+        it('rejects an unknown due filter before querying', async () => {
+            const res = createMockRes();
+            await handler(createMockReq({ user: createMockUser(), query: { due: 'month' } }), res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error.code).toBe('INVALID_DUE_FILTER');
+            expect(mockPrisma.workOrder.findMany).not.toHaveBeenCalled();
+        });
     });
 
     it('should handle pagination parameters', async () => {
@@ -1025,6 +1097,24 @@ describe('PUT /:id - update work order', () => {
         expect(next).not.toHaveBeenCalled();
     });
 
+    it.each([
+        ['a create-only technician, limited to own orders', createMockPersonnel({ rank: { ...createMockPersonnel().rank!, permissions: ['WORK_ORDER_CREATE'] } }), true],
+        ['a work-order manager', createMockPersonnel({ rank: { ...createMockPersonnel().rank!, permissions: ['WORK_ORDER_MANAGE'] } }), false],
+        ['an admin', createMockUser(), false],
+    ])('passes the edit scope for %s', async (_label, user, ownOnly) => {
+        vi.mocked(updateWorkOrder).mockResolvedValue(buildWorkOrder({ id: 'wo-1' }) as never);
+        await handler(createMockReq({ user, params: { id: 'wo-1' }, body: { title: 'T', version: 1 } }), createMockRes());
+        expect(updateWorkOrder).toHaveBeenCalledWith(mockPrisma, 'wo-1', { title: 'T', version: 1 }, user, { ownOnly });
+    });
+
+    it('answers a coded 400 when a planned order would move to another part', async () => {
+        vi.mocked(updateWorkOrder).mockRejectedValue(new WorkOrderPlannedEquipmentLockedError());
+        const res = createMockRes();
+        await handler(createMockReq({ user: createMockUser(), params: { id: 'wo-1' }, body: { partId: 'p2', version: 1 } }), res);
+        expect(res.statusCode).toBe(400);
+        expect(res.body.error.code).toBe('WORK_ORDER_PLANNED_EQUIPMENT_LOCKED');
+    });
+
     it('should update work order successfully', async () => {
         const updated = buildWorkOrder({ id: 'wo-1', title: 'Updated' });
         (updateWorkOrder as any).mockResolvedValue(updated);
@@ -1576,8 +1666,7 @@ describe('DELETE /:id - soft delete work order', () => {
     it('should soft delete work order successfully', async () => {
         const wo = buildWorkOrder({ id: 'wo-1', status: 'DRAFT' });
         mockPrisma.workOrder.findFirst.mockResolvedValue(wo);
-        mockPrisma.workOrderChecklist.deleteMany.mockResolvedValue({ count: 0 });
-        mockPrisma.workOrder.update.mockResolvedValue({ ...wo, deletedAt: new Date() });
+        mockPrisma.workOrder.updateMany.mockResolvedValue({ count: 1 });
 
         const req = createMockReq({
             user: createMockUser(),
@@ -1618,28 +1707,55 @@ describe('DELETE /:id - soft delete work order', () => {
         expect(res.body.error).toBe('Cannot delete completed work order');
     });
 
-    it('should delete checklist items before soft-deleting the work order', async () => {
+    it('keeps the checklist of a soft-deleted work order as history', async () => {
         const wo = buildWorkOrder({ id: 'wo-1', status: 'OPEN' });
         mockPrisma.workOrder.findFirst.mockResolvedValue(wo);
-        mockPrisma.workOrderChecklist.deleteMany.mockResolvedValue({ count: 3 });
-        mockPrisma.workOrder.update.mockResolvedValue({ ...wo, deletedAt: new Date() });
+        mockPrisma.workOrder.updateMany.mockResolvedValue({ count: 1 });
+        const user = createMockUser();
 
         const req = createMockReq({
-            user: createMockUser(),
+            user,
             params: { id: 'wo-1' }});
         const res = createMockRes();
 
         await handler(req, res);
 
-        expect(mockPrisma.workOrderChecklist.deleteMany).toHaveBeenCalledWith({
-            where: { workOrderId: 'wo-1' }});
-        expect(mockPrisma.workOrder.update).toHaveBeenCalled();
+        expect(res.statusCode).toBe(200);
+        expect(mockPrisma.workOrderChecklist.deleteMany).not.toHaveBeenCalled();
+        expect(mockPrisma.workOrder.updateMany).toHaveBeenCalledWith({
+            where: { id: 'wo-1', companyId: user.companyId, deletedAt: null, status: { not: 'COMPLETED' } },
+            data: { deletedAt: expect.any(Date) } });
+        expect(assertNoUnreturnedMaterials).toHaveBeenCalledWith(mockPrisma, 'wo-1');
+    });
+
+    it('refuses to delete, in the same transaction, while issued material is not returned', async () => {
+        mockPrisma.workOrder.findFirst.mockResolvedValue(buildWorkOrder({ id: 'wo-1', status: 'IN_PROGRESS' }));
+        mockPrisma.workOrder.updateMany.mockResolvedValue({ count: 1 });
+        vi.mocked(assertNoUnreturnedMaterials).mockRejectedValueOnce(new WorkOrderMaterialsNotReturnedError());
+        const res = createMockRes();
+
+        await handler(createMockReq({ user: createMockUser(), params: { id: 'wo-1' } }), res);
+
+        expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
+        expect(res.statusCode).toBe(422);
+        expect(res.body.error.code).toBe('WORK_ORDER_MATERIALS_NOT_RETURNED');
+    });
+
+    it('answers 409 when the work order changed before the delete was claimed', async () => {
+        mockPrisma.workOrder.findFirst.mockResolvedValue(buildWorkOrder({ id: 'wo-1', status: 'OPEN' }));
+        mockPrisma.workOrder.updateMany.mockResolvedValue({ count: 0 });
+        const res = createMockRes();
+
+        await handler(createMockReq({ user: createMockUser(), params: { id: 'wo-1' } }), res);
+
+        expect(res.statusCode).toBe(409);
+        expect(assertNoUnreturnedMaterials).not.toHaveBeenCalled();
     });
 
     it('should return 500 when database throws', async () => {
         const wo = buildWorkOrder({ id: 'wo-1', status: 'DRAFT' });
         mockPrisma.workOrder.findFirst.mockResolvedValue(wo);
-        mockPrisma.workOrderChecklist.deleteMany.mockRejectedValue(new Error('DB fail'));
+        mockPrisma.workOrder.updateMany.mockRejectedValue(new Error('DB fail'));
 
         const req = createMockReq({
             user: createMockUser(),
@@ -1691,6 +1807,14 @@ describe('GET /stats/summary - work order stats', () => {
 // =====================================================================
 describe('handleServiceError - BusinessRuleError mapping', () => {
     const handler = getRouteHandler(router, 'put', '/:id');
+
+    it('answers 400 (not 422) for an invalid creation status, like the other create validation errors', async () => {
+        const create = getRouteHandler(router, 'post', '/');
+        vi.mocked(createWorkOrder).mockRejectedValue(new BusinessRuleError('status must be DRAFT or OPEN'));
+        const res = createMockRes();
+        await create(createMockReq({ user: createMockUser(), body: { title: 'T', status: 'COMPLETED' } }), res);
+        expect(res.statusCode).toBe(400);
+    });
 
     it('should map BusinessRuleError with "must be" to 400', async () => {
         (updateWorkOrder as any).mockRejectedValue(

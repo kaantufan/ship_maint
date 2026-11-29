@@ -619,7 +619,39 @@
     "confirmDeleteTimeEntry": "Bu zaman kaydını sil?",
     "confirmDeleteTimeEntryTitle": "Zaman kaydı silinsin mi?",
     "totalTime": "Toplam Süre",
-    "checklistStepRemoved": "Adım kaldırıldı"
+    "checklistStepRemoved": "Adım kaldırıldı",
+    "editNotices": {
+      "conflict": "Bu iş emrini başka biri değiştirdi. Sizin değişiklikleriniz korundu, diğer alanlar yenilendi; kontrol edip yeniden kaydedin.",
+      "sameField": "Bu alanları siz de diğer kişi de değiştirdiniz; kaydederseniz onun değeri sizinkiyle değişir:",
+      "plannedEquipmentLocked": "Planlı bakım iş emrinin bir parçası olmalıdır; parça boş bırakılamaz."
+    },
+    "cancelMaterialsNote": "Kullanılan malzemeler stoktan düşülmüş olarak kalır; kullanılmayanları Kullanılan Malzemeler bölümünden iade edin.",
+    "saveAsDraft": "Taslak olarak kaydet",
+    "commentPhotos": {
+      "invalid": "{{name}}: yalnızca JPEG, PNG, GIF veya WebP fotoğraf eklenebilir",
+      "tooLarge": "{{name}} 10 MB'tan büyük olduğu için eklenmedi",
+      "rateLimited": "Çok fazla yükleme yapıldı. Birkaç dakika bekleyip {{name}} dosyasını yeniden ekleyin",
+      "failed": "{{name}} yüklenemedi. Yeniden deneyin",
+      "uploading": "Fotoğraf yükleniyor…",
+      "unavailable": "açılamıyor"
+    },
+    "quickFilters": {
+      "label": "Hızlı süzgeçler",
+      "mine": "Bana atananlar",
+      "overdue": "Gecikmiş",
+      "week": "Bu hafta yapılacaklar"
+    },
+    "edit": {
+      "title": "İş emrini düzenle",
+      "saved": "İş emri güncellendi",
+      "failed": "İş emri güncellenemedi"
+    },
+    "assign": {
+      "assign": "Ata",
+      "reassign": "Yeniden ata",
+      "saved": "İş emri atandı",
+      "failed": "İş emri atanamadı"
+    }
   },
   "maintenance": {
     "title": "Bakım Kayıtları",
@@ -1649,6 +1681,8 @@
     "WORK_ORDER_NOT_FOUND": "İş emri bulunamadı",
     "WORK_ORDER_FETCH_FAILED": "İş emri bilgileri alınamadı",
     "WORK_ORDER_WAITING_FORBIDDEN": "Yalnızca atanan kişi veya yönetici bekleme nedeni belirleyebilir",
+    "WORK_ORDER_PLANNED_EQUIPMENT_LOCKED": "Parçası olan planlı bakım iş emri bir parçaya bağlı ve planlı kalmalıdır.",
+    "WORK_ORDER_MATERIALS_NOT_RETURNED": "Bu iş emrinde kullanılmış malzeme kayıtlı olduğu için silinemez. İş emrini saklayın (iş yapılmayacaksa iptal edin) ve kullanılmayan malzemeleri Kullanılan Malzemeler bölümünden iade edin.",
     "PERSONNEL_NOT_FOUND": "Personel bulunamadı",
     "PERSONNEL_RANK_FORBIDDEN": "Bu rütbedeki personeli yönetme yetkiniz bulunmamaktadır",
     "PERSONNEL_FETCH_FAILED": "Personel bilgileri alınamadı",

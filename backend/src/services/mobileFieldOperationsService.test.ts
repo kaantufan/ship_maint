@@ -2,6 +2,7 @@ import { Department, Prisma, UserRole } from '@prisma/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { TenantPrismaClient } from '../config/tenantPrisma';
+import { MobileWorkOrderDetailResponseSchema } from '@neryth/shared/mobile';
 import { MobileApiError, type MobileAuthContext } from './mobileAuthService';
 import { createMobileFieldOperationsService } from './mobileFieldOperationsService';
 import type { MobileAuthorizedFacility } from './mobileFieldAccessService';
@@ -1613,6 +1614,15 @@ describe('mobile field request boundary', () => {
             timer: { id: 'timer-1' },
             inventoryItems: [{ id: 'stock-1', currentStock: '4' }],
         });
+        // A web photo-only comment is stored with empty text; the app schema requires content.
+        vi.mocked(db.workOrder.findFirst).mockResolvedValueOnce({
+            ...workOrder,
+            comments: [{ id: '66666666-6666-4666-8666-666666666666', content: '', userNameSnapshot: 'Chief', createdAt: timestamp }],
+        } as never);
+        const photoOnly = await service.getWorkOrder(admin, FACILITY_ID, REQUEST_ID);
+        // The fixture's other ids are not UUIDs, so check the comments against the shipped app schema.
+        const comments = MobileWorkOrderDetailResponseSchema.shape.workOrder.shape.comments.parse(photoOnly.workOrder.comments);
+        expect(comments).toEqual([expect.objectContaining({ content: 'Photo attached', authorName: 'Chief' })]);
         await expect(service.commandWorkOrder(admin, REQUEST_ID, {
             protocolVersion: 2, schemaVersion: 1,
             facilityId: FACILITY_ID, command: 'DEFER', expectedVersion: 3, reasonCode: 'WAIT_PART', note: 'Seal ordered',

@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
     commentCreate: vi.fn(),
     commentUpdate: vi.fn(),
     commentDelete: vi.fn(),
+    documentFindMany: vi.fn(),
     legacyCreate: vi.fn(),
     legacyList: vi.fn(),
     legacyUpdate: vi.fn(),
@@ -79,6 +80,7 @@ function transactionClient() {
             update: mocks.commentUpdate,
             delete: mocks.commentDelete,
         },
+        document: { findMany: mocks.documentFindMany },
     };
 }
 
@@ -226,5 +228,93 @@ describe('work-order comment live authorization boundary', () => {
             { id: 'comment-1', isDeleted: true },
         );
         expect(next).not.toHaveBeenCalled();
+    });
+
+    describe('photo attachments are work-order documents', () => {
+        const WO = '11111111-1111-4111-8111-111111111111';
+        const DOC_A = '22222222-2222-4222-8222-222222222222';
+        const DOC_B = '33333333-3333-4333-8333-333333333333';
+        const post = async (body: unknown) => {
+            const req = createMockReq({ user: createMockUser({ id: 'user-1', role: UserRole.TECHNICIAN }), params: { id: WO }, body });
+            const res = createMockRes();
+            const next = vi.fn();
+            await invoke('post', '/:id/comments', req, res, next);
+            return { res, next };
+        };
+
+        it('stores name and type from the document rows of this work order, and allows a photo-only comment', async () => {
+            mocks.documentFindMany.mockResolvedValue([
+                { id: DOC_B, fileName: 'seal.jpg', fileType: 'image/jpeg' },
+                { id: DOC_A, fileName: 'pump.png', fileType: 'image/png' },
+            ]);
+            const { res } = await post({ attachments: [{ documentId: DOC_A, name: 'spoofed.exe', type: 'text/html' }, { documentId: DOC_B }, { documentId: DOC_A }] });
+
+            expect(res.statusCode).toBe(201);
+            expect(mocks.documentFindMany).toHaveBeenCalledWith(expect.objectContaining({
+                where: { companyId: 'company-1', workOrderId: WO, id: { in: [DOC_A, DOC_B] } },
+            }));
+            expect(mocks.commentCreate).toHaveBeenCalledWith(expect.objectContaining({
+                data: expect.objectContaining({
+                    content: '',
+                    attachments: [
+                        { documentId: DOC_A, name: 'pump.png', type: 'image/png' },
+                        { documentId: DOC_B, name: 'seal.jpg', type: 'image/jpeg' },
+                    ],
+                }),
+            }));
+        });
+
+        it('rejects a document that does not belong to this work order inside the lock', async () => {
+            mocks.documentFindMany.mockResolvedValue([]);
+            const { next } = await post({ content: 'see photo', attachments: [{ documentId: DOC_A }] });
+
+            expect(next).toHaveBeenCalledWith(expect.objectContaining({ code: 'INVALID_ATTACHMENTS', statusCode: 400 }));
+            expect(mocks.commentCreate).not.toHaveBeenCalled();
+            expect(mocks.broadcastComment).not.toHaveBeenCalled();
+        });
+
+        it.each([
+            ['a browser blob URL', [{ url: 'blob:https://app/x', type: 'image/png', name: 'x.png' }]],
+            ['a non-array value', { documentId: DOC_A }],
+            ['too many attachments', Array.from({ length: 11 }, () => ({ documentId: DOC_A }))],
+        ])('rejects %s before touching the database', async (_label, attachments) => {
+            const { res } = await post({ content: 'hello', attachments });
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error.code).toBe('INVALID_ATTACHMENTS');
+            expect(mocks.withLockedWorkOrderAccess).not.toHaveBeenCalled();
+        });
+
+        it('still requires text when there is no attachment', async () => {
+            const { res } = await post({ content: '   ', attachments: [] });
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error.code).toBe('INVALID_CONTENT');
+        });
+
+        it('keeps stored attachments when an edit sends none and validates them when it does', async () => {
+            const put = async (body: unknown) => {
+                const req = createMockReq({
+                    user: createMockUser({ id: 'user-1', role: UserRole.TECHNICIAN }),
+                    params: { id: WO, commentId: 'comment-1' },
+                    body,
+                });
+                const res = createMockRes();
+                const next = vi.fn();
+                await invoke('put', '/:id/comments/:commentId', req, res, next);
+                return { res, next };
+            };
+
+            await put({ content: 'text only' });
+            expect(mocks.commentUpdate).toHaveBeenLastCalledWith(expect.objectContaining({ data: { content: 'text only' } }));
+
+            const bad = await put({ content: 'x', attachments: [{ url: 'blob:x' }] });
+            expect(bad.res.statusCode).toBe(400);
+
+            mocks.documentFindMany.mockResolvedValue([{ id: DOC_A, fileName: 'pump.png', fileType: 'image/png' }]);
+            await put({ content: 'with photo', attachments: [{ documentId: DOC_A }] });
+            expect(mocks.commentUpdate).toHaveBeenLastCalledWith(expect.objectContaining({
+                data: { content: 'with photo', attachments: [{ documentId: DOC_A, name: 'pump.png', type: 'image/png' }] },
+            }));
+        });
     });
 });

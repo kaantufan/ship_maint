@@ -25,6 +25,8 @@ export interface CreateWorkOrderInput {
     partId?: string;
     assignedToId?: string;
     checklist?: { description: string }[];
+    /** Web form choice; omitted keeps the historical DRAFT default for other API callers. */
+    status?: 'DRAFT' | 'OPEN';
 }
 
 export interface UpdateWorkOrderInput {
@@ -86,6 +88,28 @@ export class WorkOrderAuthorizationError extends BusinessRuleError {
     constructor(message = 'Work order completion access denied') {
         super(message);
         this.name = 'WorkOrderAuthorizationError';
+    }
+}
+
+export class WorkOrderMaterialsNotReturnedError extends BusinessRuleError {
+    readonly code = 'WORK_ORDER_MATERIALS_NOT_RETURNED';
+
+    constructor(message = 'Materials are recorded as used on this work order, so it cannot be deleted. Keep it (cancel it if the job is not going ahead) and return any unused materials') {
+        super(message);
+        this.name = 'WorkOrderMaterialsNotReturnedError';
+    }
+}
+
+/**
+ * The scheduler treats any PLANNED order on a part as covering that part. Clearing the part, or
+ * changing the type away from PLANNED, would make the next run create a duplicate for it.
+ */
+export class WorkOrderPlannedEquipmentLockedError extends BusinessRuleError {
+    readonly code = 'WORK_ORDER_PLANNED_EQUIPMENT_LOCKED';
+
+    constructor(message = 'A planned maintenance work order with a part must keep a part and stay planned') {
+        super(message);
+        this.name = 'WorkOrderPlannedEquipmentLockedError';
     }
 }
 
@@ -250,6 +274,22 @@ async function lockAuthorizedWorkOrderExecution(
     }
 
     return { liveWorkOrder, liveActor };
+}
+
+/**
+ * Delete never moves stock and must not hide consumption: an order with used material stays.
+ * Unused parts go back through the explicit, versioned "return material" command (also allowed
+ * on cancelled orders). Call after the work-order row is claimed (locked) so a concurrent
+ * consume either committed first or waits and then sees the new state.
+ */
+export async function assertNoUnreturnedMaterials(tx: WorkOrderTransactionClient, workOrderId: string): Promise<void> {
+    const lines = await tx.workOrderMaterialLine.findMany({
+        where: { workOrderId },
+        select: { issuedQuantity: true, returnedQuantity: true },
+    });
+    if (lines.some((line) => line.issuedQuantity.greaterThan(line.returnedQuantity))) {
+        throw new WorkOrderMaterialsNotReturnedError();
+    }
 }
 
 function assertChecklistMutable(status: WorkOrderStatus): void {
@@ -453,6 +493,9 @@ export async function createWorkOrder(
     input: CreateWorkOrderInput,
     user: WorkOrderActor
 ) {
+    if (input.status !== undefined && input.status !== 'DRAFT' && input.status !== 'OPEN') {
+        throw new BusinessRuleError('status must be DRAFT or OPEN');
+    }
     await validateWorkOrderRelations(db, input, user);
 
     // Snapshot lookups (fire before create)
@@ -477,7 +520,7 @@ export async function createWorkOrder(
             workOrderNumber,
             type: input.type || 'PLANNED',
             priority: input.priority || 'MEDIUM',
-            status: 'DRAFT',
+            status: input.status ?? 'DRAFT',
             title: input.title,
             description: input.description,
             scheduledDate: input.scheduledDate ? new Date(input.scheduledDate) : null,
@@ -526,7 +569,9 @@ export async function updateWorkOrder(
     db: TenantPrismaClient,
     id: string,
     input: UpdateWorkOrderInput,
-    user: WorkOrderActor
+    user: WorkOrderActor,
+    /** Set for a WORK_ORDER_CREATE-only editor: they may edit orders they created or are assigned. */
+    options: { ownOnly?: boolean } = {},
 ) {
     const existing = await db.workOrder.findFirst({
         where: { id, deletedAt: null }
@@ -534,6 +579,10 @@ export async function updateWorkOrder(
 
     if (!existing) {
         throw new BusinessRuleError('Work order not found');
+    }
+
+    if (options.ownOnly && existing.createdById !== user.id && existing.assignedToId !== user.id) {
+        throw new WorkOrderAuthorizationError('Only its creator, its assignee or a work-order manager may edit this work order');
     }
 
     if (['COMPLETED', 'CANCELLED'].includes(existing.status)) {
@@ -545,11 +594,28 @@ export async function updateWorkOrder(
         throw new OptimisticLockError();
     }
 
+    const changes = (value: string | null | undefined, current: string | null) => value !== undefined && (value || null) !== current;
+    const facilityMoved = changes(input.facilityId, existing.facilityId);
+    const systemChanged = changes(input.systemId, existing.systemId);
+    const partChanged = changes(input.partId, existing.partId);
+    const assigneeChanged = changes(input.assignedToId, existing.assignedToId);
+
+    // Moving to another part or adding one is fine: the old part is regenerated only when it is due.
+    if (existing.type === 'PLANNED' && existing.partId
+        && ((input.partId !== undefined && !input.partId) || (input.type !== undefined && input.type !== 'PLANNED'))) {
+        throw new WorkOrderPlannedEquipmentLockedError();
+    }
+
+    // Re-check only what this request changes (a moved facility re-checks everything that must
+    // belong to it), so a since-deactivated assignee does not block an unrelated edit.
+    const target = <K extends 'facilityId' | 'systemId' | 'partId' | 'assignedToId'>(key: K) =>
+        (input[key] === undefined ? existing[key] : input[key]) || undefined;
+    const equipmentChanged = facilityMoved || systemChanged || partChanged;
     await validateWorkOrderRelations(db, {
-        facilityId: input.facilityId === undefined ? (existing.facilityId || undefined) : (input.facilityId || undefined),
-        systemId: input.systemId === undefined ? (existing.systemId || undefined) : (input.systemId || undefined),
-        partId: input.partId === undefined ? (existing.partId || undefined) : (input.partId || undefined),
-        assignedToId: input.assignedToId === undefined ? (existing.assignedToId || undefined) : (input.assignedToId || undefined),
+        facilityId: target('facilityId'),
+        systemId: equipmentChanged ? target('systemId') : undefined,
+        partId: equipmentChanged ? target('partId') : undefined,
+        assignedToId: facilityMoved || assigneeChanged ? target('assignedToId') : undefined,
     }, user);
 
     const updateData: any = { version: { increment: 1 } };

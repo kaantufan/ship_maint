@@ -575,7 +575,39 @@
     "confirmDeleteTimeEntry": "この作業時間記録を削除しますか？",
     "confirmDeleteTimeEntryTitle": "作業時間記録を削除しますか？",
     "totalTime": "合計時間",
-    "checklistStepRemoved": "ステップを削除しました"
+    "checklistStepRemoved": "ステップを削除しました",
+    "editNotices": {
+      "conflict": "この作業指示書は他のユーザーによって変更されました。あなたの変更は保持され、他の項目は更新されました。確認してからもう一度保存してください。",
+      "sameField": "これらの項目はあなたと他のユーザーの両方が変更しました。保存すると相手の値が置き換えられます:",
+      "plannedEquipmentLocked": "計画保全の作業指示書には部品が必要なため、部品を空にすることはできません。"
+    },
+    "cancelMaterialsNote": "使用した資材は在庫から差し引かれたままです。未使用の資材は使用資材から返却してください。",
+    "saveAsDraft": "下書きとして保存",
+    "commentPhotos": {
+      "invalid": "{{name}}: 添付できるのは JPEG、PNG、GIF、WebP の写真のみです",
+      "tooLarge": "{{name}} は 10 MB を超えているため添付されませんでした",
+      "rateLimited": "アップロードが多すぎます。数分待ってから {{name}} をもう一度追加してください",
+      "failed": "{{name}} をアップロードできませんでした。もう一度お試しください",
+      "uploading": "写真をアップロードしています…",
+      "unavailable": "表示できません"
+    },
+    "quickFilters": {
+      "label": "クイックフィルター",
+      "mine": "自分の担当",
+      "overdue": "期限切れ",
+      "week": "今週期限"
+    },
+    "edit": {
+      "title": "作業指示書を編集",
+      "saved": "作業指示書を更新しました",
+      "failed": "作業指示書を更新できませんでした"
+    },
+    "assign": {
+      "assign": "割り当て",
+      "reassign": "再割り当て",
+      "saved": "作業指示書を割り当てました",
+      "failed": "作業指示書を割り当てられませんでした"
+    }
   },
   "maintenance": {
     "title": "メンテナンス記録",
@@ -1299,6 +1331,8 @@
     "WORK_ORDER_NOT_FOUND": "作業指示書が見つかりません",
     "WORK_ORDER_FETCH_FAILED": "作業指示書の取得に失敗しました",
     "WORK_ORDER_WAITING_FORBIDDEN": "担当者または管理者のみが待機理由を設定できます",
+    "WORK_ORDER_PLANNED_EQUIPMENT_LOCKED": "部品が設定された計画保全の作業指示書は、部品を保持し計画保全のままである必要があります。",
+    "WORK_ORDER_MATERIALS_NOT_RETURNED": "この作業指示書には使用済み資材が記録されているため削除できません。作業指示書は残し（作業を行わない場合はキャンセル）、未使用の資材は使用資材から返却してください。",
     "PERSONNEL_NOT_FOUND": "担当者が見つかりません",
     "PERSONNEL_RANK_FORBIDDEN": "このランクの人員を管理する権限がありません",
     "PERSONNEL_FETCH_FAILED": "担当者情報の取得に失敗しました",

@@ -23,6 +23,9 @@ import {
     InvalidStatusTransitionError,
     BusinessRuleError,
     WorkOrderAuthorizationError,
+    WorkOrderMaterialsNotReturnedError,
+    WorkOrderPlannedEquipmentLockedError,
+    assertNoUnreturnedMaterials,
     addWorkOrderChecklistItem,
     toggleWorkOrderChecklistItem,
     deleteWorkOrderChecklistItem,
@@ -82,6 +85,10 @@ function serializeWorkOrderForRole<T extends Record<string, unknown>>(workOrder:
 function handleServiceError(res: Response, error: unknown, fallbackMessage: string) {
     if (error instanceof WorkOrderAuthorizationError) {
         res.status(403).json({ error: { code: error.code, message: error.message } });
+    } else if (error instanceof WorkOrderMaterialsNotReturnedError) {
+        res.status(422).json({ success: false, error: { code: error.code, message: error.message } });
+    } else if (error instanceof WorkOrderPlannedEquipmentLockedError) {
+        res.status(400).json({ success: false, error: { code: error.code, message: error.message } });
     } else if (error instanceof OptimisticLockError) {
         res.status(409).json({ success: false, error: error.message });
     } else if (error instanceof InvalidStatusTransitionError) {
@@ -160,8 +167,14 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
             assignedToId,
             page: rawPage,
             limit: rawLimit,
-            search
+            search,
+            due
         } = req.query;
+
+        if (due !== undefined && due !== 'overdue' && due !== 'week') {
+            res.status(400).json({ success: false, error: { code: 'INVALID_DUE_FILTER', message: 'due must be overdue or week' } });
+            return;
+        }
 
         const whereClause: any = { deletedAt: null };
 
@@ -222,6 +235,19 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
             } else {
                 whereClause.OR = personnelFilter;
             }
+        }
+
+        // Quick filters. Overdue matches the overdue stat (drafts and paused orders are not overdue);
+        // "week" is still-open work due within the next 7 days. AND keeps status/search/scope intact.
+        if (due) {
+            const now = new Date();
+            const dueFilter = due === 'overdue'
+                ? { status: { in: ['OPEN', 'IN_PROGRESS'] }, dueDate: { lt: now } }
+                : {
+                    status: { notIn: ['COMPLETED', 'CANCELLED'] },
+                    dueDate: { gte: now, lte: new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000) },
+                };
+            whereClause.AND = [...(whereClause.AND ?? []), dueFilter];
         }
 
         const page = parsePositiveInteger(rawPage, 1, 1_000_000);
@@ -561,15 +587,14 @@ router.put('/:id',
             }
 
             const user = req.user!;
+            const canManage = isAdminRole(user.role) || Boolean(user.rank?.permissions?.includes('WORK_ORDER_MANAGE'));
             // Reassigning is a WORK_ORDER_MANAGE action (PATCH /:id/assign); CREATE alone must not reach it through PUT.
-            if (req.body.assignedToId !== undefined
-                && !isAdminRole(user.role)
-                && !user.rank?.permissions?.includes('WORK_ORDER_MANAGE')) {
+            if (req.body.assignedToId !== undefined && !canManage) {
                 res.status(403).json({ success: false, error: 'Insufficient permissions' });
                 return;
             }
             const db = getTenantPrisma(user.companyId);
-            const updated = await updateWorkOrder(db, req.params.id, req.body, user);
+            const updated = await updateWorkOrder(db, req.params.id, req.body, user, { ownOnly: !canManage });
             res.json({ success: true, data: updated });
         } catch (error) {
             handleServiceError(res, error, 'Failed to update work order');
@@ -801,17 +826,22 @@ router.delete('/:id',
                 return;
             }
 
-            // Delete checklist items first (cascade should handle, but being explicit)
-            await db.workOrderChecklist.deleteMany({
-                where: { workOrderId: req.params.id }
-            });
-
-            await db.workOrder.update({
-                where: { id: req.params.id },
-                data: { deletedAt: new Date() }
+            // Soft delete only: the checklist stays with the row as part of its history.
+            // Claim and stock check share one transaction, so issued stock blocks the delete.
+            await db.$transaction(async (tx) => {
+                const claimed = await tx.workOrder.updateMany({
+                    where: { id: req.params.id, companyId: user.companyId, deletedAt: null, status: { not: 'COMPLETED' } },
+                    data: { deletedAt: new Date() }
+                });
+                if (claimed.count !== 1) throw new OptimisticLockError();
+                await assertNoUnreturnedMaterials(tx, req.params.id);
             });
             res.json({ success: true, message: 'Work order deleted' });
-        } catch {
+        } catch (error) {
+            if (error instanceof WorkOrderMaterialsNotReturnedError || error instanceof OptimisticLockError) {
+                handleServiceError(res, error, 'Failed to delete work order');
+                return;
+            }
             res.status(500).json({ success: false, error: 'Failed to delete work order' });
         }
     }

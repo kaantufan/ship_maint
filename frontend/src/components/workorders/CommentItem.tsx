@@ -1,12 +1,20 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { PencilSimple as Edit2, Trash as Trash2, Check, X, Paperclip } from '@phosphor-icons/react';
+import toast from 'react-hot-toast';
 import { formatDate } from '../../lib/format';
+import { documentsAPI } from '../../services/api';
 
+/**
+ * Web photos are `{ documentId, name, type }`. Older web comments hold a browser-only
+ * `blob:` url and mobile evidence a `fileName`; neither can be opened here.
+ */
 interface Attachment {
-    url: string;
-    type: string;
-    name: string;
+    documentId?: string;
+    url?: string;
+    type?: string;
+    name?: string;
+    fileName?: string;
 }
 
 interface Comment {
@@ -155,18 +163,29 @@ export function CommentItem({ comment, isOwn, onEdit, onDelete }: CommentItemPro
                             {/* Attachments */}
                             {hasAttachments && (
                                 <div className="flex flex-wrap gap-2 mt-2">
-                                    {comment.attachments.map((attachment, index) => (
-                                        <a
-                                            key={index}
-                                            href={attachment.url}
-                                            target="_blank"
-                                            rel="noopener noreferrer"
-                                            className="flex items-center gap-1 text-xs opacity-80 hover:opacity-100 underline"
-                                        >
-                                            <Paperclip size={12} />
-                                            {attachment.name}
-                                        </a>
-                                    ))}
+                                    {comment.attachments.map((attachment, index) => {
+                                        const label = attachment.name ?? attachment.fileName ?? '';
+                                        const { documentId } = attachment;
+                                        return documentId ? (
+                                            <button
+                                                key={index}
+                                                type="button"
+                                                onClick={() => {
+                                                    void documentsAPI.openDownload(documentId)
+                                                        .catch(() => toast.error(t('common.downloadFailed')));
+                                                }}
+                                                className="min-h-11 flex items-center gap-1 text-xs opacity-80 hover:opacity-100 underline"
+                                            >
+                                                <Paperclip size={12} />
+                                                {label}
+                                            </button>
+                                        ) : (
+                                            <span key={index} className="flex items-center gap-1 text-xs opacity-70">
+                                                <Paperclip size={12} />
+                                                {label} ({t('workOrders.commentPhotos.unavailable')})
+                                            </span>
+                                        );
+                                    })}
                                 </div>
                             )}
                         </>

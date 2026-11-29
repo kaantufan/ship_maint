@@ -16,6 +16,8 @@ interface WorkOrderMaterialsProps {
     partId?: string | null;
     canEdit: boolean;
     isFinished: boolean;
+    /** Returns stay possible after a cancel (unused parts go back to stock); defaults to !isFinished. */
+    canReturn?: boolean;
 }
 
 function newIdempotencyKey(prefix: string): string {
@@ -39,7 +41,7 @@ function isPositiveDecimal(value: unknown): boolean {
     }
 }
 
-export default function WorkOrderMaterials({ workOrderId, facilityId, partId, canEdit, isFinished }: WorkOrderMaterialsProps) {
+export default function WorkOrderMaterials({ workOrderId, facilityId, partId, canEdit, isFinished, canReturn = !isFinished }: WorkOrderMaterialsProps) {
     const { t } = useTranslation();
     const queryClient = useQueryClient();
     const [showConsume, setShowConsume] = useState(false);
@@ -275,7 +277,7 @@ export default function WorkOrderMaterials({ workOrderId, facilityId, partId, ca
                                         <p className="text-n-text-sub truncate">{line.itemNameSnapshot}</p>
                                         <p className="text-xs text-n-muted">{line.issuedQuantity} {line.unitSnapshot} · {line.returnedQuantity} {t('common.returned', 'returned')} · {outstanding.toString()} {t('common.remaining', 'remaining')}</p>
                                     </div>
-                                    {canEdit && outstanding.greaterThan(0) && !isFinished && (
+                                    {canEdit && outstanding.greaterThan(0) && canReturn && (
                                         <button type="button" className="btn-secondary btn-sm" onClick={() => startReturn(line)}>{t('common.update', 'Return')}</button>
                                     )}
                                 </div>

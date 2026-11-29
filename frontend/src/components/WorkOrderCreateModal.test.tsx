@@ -560,6 +560,39 @@ describe('WorkOrderCreateModal deterministic component cascade', () => {
         expect(screen.queryByText('workOrders.requiredFieldsHint')).not.toBeInTheDocument();
     });
 
+    it('creates an open work order by default and opens it', async () => {
+        const user = userEvent.setup();
+        const onCreated = vi.fn();
+        mocks.create.mockResolvedValue({ data: { id: 'wo-new' } });
+        mocks.clientGet.mockResolvedValue({ data: { data: [] } });
+        renderModal({ onCreated });
+
+        await user.type(screen.getByLabelText(/^workOrders\.workOrderTitle/), 'Leak at pump');
+        await user.selectOptions(screen.getByLabelText(/^Facility/), 'facility-1');
+        await user.click(screen.getByRole('button', { name: 'common.create' }));
+
+        await waitFor(() => expect(onCreated).toHaveBeenCalledWith('wo-new'));
+        expect(mocks.create.mock.calls[0][0]).toMatchObject({ status: 'OPEN' });
+    });
+
+    it('saves a draft only when the user picks "save as draft"', async () => {
+        const user = userEvent.setup();
+        const onCreated = vi.fn();
+        mocks.create.mockResolvedValue({ data: { id: 'wo-draft' } });
+        mocks.clientGet.mockResolvedValue({ data: { data: [] } });
+        renderModal({ onCreated });
+
+        const draft = screen.getByRole('button', { name: 'workOrders.saveAsDraft' });
+        expect(draft).toBeDisabled();
+        await user.type(screen.getByLabelText(/^workOrders\.workOrderTitle/), 'Plan overhaul');
+        await user.selectOptions(screen.getByLabelText(/^Facility/), 'facility-1');
+        await user.click(draft);
+
+        await waitFor(() => expect(mocks.create).toHaveBeenCalledTimes(1));
+        expect(mocks.create.mock.calls[0][0]).toMatchObject({ status: 'DRAFT' });
+        await waitFor(() => expect(onCreated).toHaveBeenCalledWith('wo-draft'));
+    });
+
     it('submits the type, priority, dates and estimate chosen through the labelled controls', async () => {
         const user = userEvent.setup();
         mocks.create.mockResolvedValue({});

@@ -575,7 +575,39 @@
     "confirmDeleteTimeEntry": "Diesen Zeiteintrag löschen?",
     "confirmDeleteTimeEntryTitle": "Zeiteintrag löschen?",
     "totalTime": "Gesamtzeit",
-    "checklistStepRemoved": "Schritt entfernt"
+    "checklistStepRemoved": "Schritt entfernt",
+    "editNotices": {
+      "conflict": "Jemand anderes hat diesen Arbeitsauftrag geändert. Ihre Änderungen bleiben erhalten, die übrigen Felder wurden aktualisiert; prüfen Sie sie und speichern Sie erneut.",
+      "sameField": "Diese Felder haben Sie und die andere Person geändert; Speichern ersetzt deren Wert:",
+      "plannedEquipmentLocked": "Ein geplanter Wartungsauftrag muss ein Teil behalten; das Teil darf nicht leer bleiben."
+    },
+    "cancelMaterialsNote": "Verbrauchtes Material bleibt vom Bestand abgebucht; nicht verwendetes unter Verwendete Materialien zurückbuchen.",
+    "saveAsDraft": "Als Entwurf speichern",
+    "commentPhotos": {
+      "invalid": "{{name}}: Es können nur JPEG-, PNG-, GIF- oder WebP-Fotos angehängt werden",
+      "tooLarge": "{{name}} ist größer als 10 MB und wurde nicht angehängt",
+      "rateLimited": "Zu viele Uploads. Warten Sie einige Minuten und fügen Sie {{name}} dann erneut hinzu",
+      "failed": "{{name}} konnte nicht hochgeladen werden. Bitte erneut versuchen",
+      "uploading": "Foto wird hochgeladen…",
+      "unavailable": "nicht verfügbar"
+    },
+    "quickFilters": {
+      "label": "Schnellfilter",
+      "mine": "Mir zugewiesen",
+      "overdue": "Überfällig",
+      "week": "Diese Woche fällig"
+    },
+    "edit": {
+      "title": "Arbeitsauftrag bearbeiten",
+      "saved": "Arbeitsauftrag aktualisiert",
+      "failed": "Arbeitsauftrag konnte nicht aktualisiert werden"
+    },
+    "assign": {
+      "assign": "Zuweisen",
+      "reassign": "Neu zuweisen",
+      "saved": "Arbeitsauftrag zugewiesen",
+      "failed": "Arbeitsauftrag konnte nicht zugewiesen werden"
+    }
   },
   "maintenance": {
     "title": "Wartungsaufzeichnungen",
@@ -1299,6 +1331,8 @@
     "WORK_ORDER_NOT_FOUND": "Arbeitsauftrag nicht gefunden",
     "WORK_ORDER_FETCH_FAILED": "Arbeitsauftrag konnte nicht abgerufen werden",
     "WORK_ORDER_WAITING_FORBIDDEN": "Nur der Zugewiesene oder ein Administrator kann den Wartegrund festlegen",
+    "WORK_ORDER_PLANNED_EQUIPMENT_LOCKED": "Ein geplanter Wartungsauftrag mit Teil muss ein Teil behalten und geplant bleiben.",
+    "WORK_ORDER_MATERIALS_NOT_RETURNED": "Für diesen Arbeitsauftrag ist verbrauchtes Material erfasst, daher kann er nicht gelöscht werden. Behalten Sie ihn (stornieren Sie ihn, wenn die Arbeit entfällt) und buchen Sie nicht verwendetes Material unter Verwendete Materialien zurück.",
     "PERSONNEL_NOT_FOUND": "Personal nicht gefunden",
     "PERSONNEL_RANK_FORBIDDEN": "Sie sind nicht berechtigt, Personal mit diesem Rang zu verwalten",
     "PERSONNEL_FETCH_FAILED": "Personal konnte nicht abgerufen werden",
