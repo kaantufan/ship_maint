@@ -260,8 +260,6 @@ async function generateForPart(part: SchedulerPart, now: Date, companyAdminIds: 
                             auditTrail: {
                                 some: {
                                     action: 'STATUS_CHANGE',
-                                    // An order that had been opened; a withdrawn draft was never published.
-                                    oldValue: { in: ['OPEN', 'IN_PROGRESS'] },
                                     newValue: 'CANCELLED',
                                     createdAt: { gte: new Date(now.getTime() - HOURS_CANCEL_COOL_OFF_DAYS * 24 * 60 * 60 * 1000) },
                                 },

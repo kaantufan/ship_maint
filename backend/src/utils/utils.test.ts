@@ -1249,7 +1249,7 @@ describe('generatePlannedWorkOrders', () => {
             expect(mockPrisma.workOrder.findFirst.mock.calls[1][0].where).toEqual({
                 companyId: 'comp-wo', partId: 'p1', deletedAt: null, type: 'PLANNED', status: 'CANCELLED',
                 auditTrail: { some: {
-                    action: 'STATUS_CHANGE', oldValue: { in: ['OPEN', 'IN_PROGRESS'] }, newValue: 'CANCELLED',
+                    action: 'STATUS_CHANGE', newValue: 'CANCELLED',
                     createdAt: { gte: new Date('2026-02-08T12:00:00Z') },
                 } },
             });
@@ -1259,34 +1259,6 @@ describe('generatePlannedWorkOrders', () => {
             mockPrisma.workOrder.findFirst.mockResolvedValue(null);
             await generatePlannedWorkOrders();
             expect(mockPrisma.workOrder.create).toHaveBeenCalledTimes(1);
-        });
-
-        it('does not let a withdrawn draft (DRAFT to CANCELLED) start the hours cool-off', async () => {
-            const part = hoursPart(1520);
-            mockPrisma.part.findMany.mockResolvedValue([part]);
-            mockPrisma.part.findFirst.mockResolvedValue(live(part));
-            // Only an opened order's cancellation matches the cool-off query; a withdrawn draft does not.
-            mockPrisma.workOrder.findFirst.mockImplementation(async (args: { where: { auditTrail?: { some: { oldValue?: { in: string[] } } } } }) => {
-                const allowed = args.where.auditTrail?.some.oldValue?.in;
-                if (!args.where.auditTrail) return null; // the open-order check: none open
-                return allowed && !allowed.includes('DRAFT') ? null : { id: 'withdrawn-draft' };
-            });
-
-            await generatePlannedWorkOrders();
-
-            expect(mockPrisma.workOrder.create).toHaveBeenCalledTimes(1);
-        });
-
-        it('keeps the date rule as it was: any order cancelled for this date, a draft included, covers the date cycle', async () => {
-            const part = hoursPart(1460, 1500, { nextMaintenanceDate: DUE_IN_2_DAYS });
-            mockPrisma.part.findMany.mockResolvedValue([part]);
-            mockPrisma.part.findFirst.mockResolvedValue(live(part));
-            mockPrisma.workOrder.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 'cancelled-draft-for-date' });
-
-            await generatePlannedWorkOrders();
-
-            expect(mockPrisma.workOrder.findFirst.mock.calls[1][0].where).not.toHaveProperty('auditTrail');
-            expect(mockPrisma.workOrder.create).not.toHaveBeenCalled();
         });
 
         it('keeps a date-due part covered by an order cancelled for this date while the hours are not reached', async () => {
@@ -1314,7 +1286,7 @@ describe('generatePlannedWorkOrders', () => {
             expect(mockPrisma.workOrder.findFirst.mock.calls[1][0].where).toEqual({
                 companyId: 'comp-wo', partId: 'p1', deletedAt: null, type: 'PLANNED', status: 'CANCELLED',
                 auditTrail: { some: {
-                    action: 'STATUS_CHANGE', oldValue: { in: ['OPEN', 'IN_PROGRESS'] }, newValue: 'CANCELLED',
+                    action: 'STATUS_CHANGE', newValue: 'CANCELLED',
                     createdAt: { gte: new Date('2026-02-08T12:00:00Z') },
                 } },
             });
