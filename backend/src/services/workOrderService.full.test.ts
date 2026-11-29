@@ -1394,6 +1394,45 @@ describe('assignWorkOrder', () => {
         db = createMockDb();
     });
 
+    describe('take this job (self-claim)', () => {
+        const tech = { id: 'tech-1', companyId: 'company-1' };
+
+        it('claims an unassigned open order with the versioned claim bound to "still unassigned"', async () => {
+            const existing = buildWorkOrder({ status: 'OPEN', version: 2, facilityId: 'facility-1', assignedToId: null });
+            db.workOrder.findFirst
+                .mockResolvedValueOnce(existing)
+                .mockResolvedValueOnce({ ...existing, assignedToId: 'tech-1', version: 3 });
+            db.user.findFirst.mockResolvedValue({ name: 'Tech One' });
+
+            await assignWorkOrder(db, existing.id, 'tech-1', 2, tech, { selfClaim: true });
+
+            expect(db.workOrder.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+                where: expect.objectContaining({ status: 'OPEN', version: 2, assignedToId: null }),
+                data: expect.objectContaining({ assignedToId: 'tech-1', status: 'OPEN' }),
+            }));
+        });
+
+        it.each([
+            ['already has an assignee', { status: 'OPEN', assignedToId: 'tech-2' }, 'WORK_ORDER_ALREADY_TAKEN'],
+            ['is still a draft', { status: 'DRAFT', assignedToId: null }, 'WORK_ORDER_NOT_CLAIMABLE'],
+            ['is in progress', { status: 'IN_PROGRESS', assignedToId: null }, 'WORK_ORDER_NOT_CLAIMABLE'],
+        ])('refuses an order that %s', async (_label, overrides, code) => {
+            db.workOrder.findFirst.mockResolvedValue(buildWorkOrder({ version: 2, facilityId: 'facility-1', ...overrides }));
+
+            await expect(assignWorkOrder(db, 'wo-1', 'tech-1', 2, tech, { selfClaim: true })).rejects.toMatchObject({ code });
+            expect(db.workOrder.updateMany).not.toHaveBeenCalled();
+        });
+
+        it('reports a lost race as taken by someone else', async () => {
+            db.workOrder.findFirst.mockResolvedValue(buildWorkOrder({ status: 'OPEN', version: 2, facilityId: 'facility-1', assignedToId: null }));
+            db.user.findFirst.mockResolvedValue({ name: 'Tech One' });
+            db.workOrder.updateMany.mockResolvedValue({ count: 0 });
+
+            await expect(assignWorkOrder(db, 'wo-1', 'tech-1', 2, tech, { selfClaim: true }))
+                .rejects.toMatchObject({ code: 'WORK_ORDER_ALREADY_TAKEN' });
+        });
+    });
+
     it('throws BusinessRuleError when work order not found', async () => {
         db.workOrder.findFirst.mockResolvedValue(null);
 

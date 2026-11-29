@@ -101,6 +101,19 @@ export class WorkOrderMaterialsNotReturnedError extends BusinessRuleError {
     }
 }
 
+/** "Take this job": the order is no longer an unassigned open one (someone took it, or it moved on). */
+export class WorkOrderClaimError extends BusinessRuleError {
+    constructor(
+        readonly code: 'WORK_ORDER_ALREADY_TAKEN' | 'WORK_ORDER_NOT_CLAIMABLE',
+        message = code === 'WORK_ORDER_ALREADY_TAKEN'
+            ? 'Someone else has already taken this work order'
+            : 'Only an open, unassigned work order can be taken',
+    ) {
+        super(message);
+        this.name = 'WorkOrderClaimError';
+    }
+}
+
 /**
  * The scheduler treats any PLANNED order on a part as covering that part. Clearing the part, or
  * changing the type away from PLANNED, would make the next run create a duplicate for it.
@@ -1135,7 +1148,9 @@ export async function assignWorkOrder(
     id: string,
     assignedToId: string | null,
     expectedVersion: number,
-    user: { id: string; companyId: string }
+    user: { id: string; companyId: string },
+    /** A technician without WORK_ORDER_MANAGE taking an unassigned OPEN order for themselves. */
+    options: { selfClaim?: boolean } = {},
 ) {
     const existing = await db.workOrder.findFirst({
         where: { id, deletedAt: null }
@@ -1143,6 +1158,11 @@ export async function assignWorkOrder(
 
     if (!existing) {
         throw new BusinessRuleError('Work order not found');
+    }
+
+    if (options.selfClaim) {
+        if (existing.assignedToId) throw new WorkOrderClaimError('WORK_ORDER_ALREADY_TAKEN');
+        if (existing.status !== 'OPEN') throw new WorkOrderClaimError('WORK_ORDER_NOT_CLAIMABLE');
     }
 
     if (['COMPLETED', 'CANCELLED'].includes(existing.status)) {
@@ -1184,6 +1204,7 @@ export async function assignWorkOrder(
                 deletedAt: null,
                 status: existing.status,
                 version: expectedVersion,
+                ...(options.selfClaim ? { assignedToId: null } : {}),
             },
             data: {
                 assignedToId: assignedToId || null,
@@ -1193,7 +1214,7 @@ export async function assignWorkOrder(
             } as any
         });
         if (claimed.count !== 1) {
-            throw new OptimisticLockError();
+            throw options.selfClaim ? new WorkOrderClaimError('WORK_ORDER_ALREADY_TAKEN') : new OptimisticLockError();
         }
 
         await recordWorkOrderAudit(tx, {

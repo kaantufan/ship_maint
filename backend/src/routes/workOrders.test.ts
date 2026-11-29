@@ -93,7 +93,11 @@ vi.mock('../services/workOrderService', () => {
             this.name = 'WorkOrderPlannedEquipmentLockedError';
         }
     };
+    const _WorkOrderClaimError = class extends _BusinessRuleError {
+        constructor(readonly code: string) { super('claim'); this.name = 'WorkOrderClaimError'; }
+    };
     return {
+        WorkOrderClaimError: _WorkOrderClaimError,
         WorkOrderPlannedEquipmentLockedError: _WorkOrderPlannedEquipmentLockedError,
         assertNoUnreturnedMaterials: vi.fn(),
         WorkOrderMaterialsNotReturnedError: _WorkOrderMaterialsNotReturnedError,
@@ -135,6 +139,7 @@ import {
     BusinessRuleError,
     WorkOrderMaterialsNotReturnedError,
     WorkOrderPlannedEquipmentLockedError,
+    WorkOrderClaimError,
     assertNoUnreturnedMaterials} from '../services/workOrderService';
 import { createMockReq, createMockRes, createMockUser, createMockPersonnel } from '../__tests__/helpers';
 import { createMockPrisma } from '../__tests__/helpers/mockPrisma';
@@ -1408,8 +1413,43 @@ describe('PATCH /:id/assign - assign work order', () => {
         expect(res.statusCode).toBe(200);
         expect(res.body.data.assignedToId).toBe('tech-1');
         expect(assignWorkOrder).toHaveBeenCalledWith(
-            mockPrisma, 'wo-1', 'tech-1', 0, expect.any(Object),
+            mockPrisma, 'wo-1', 'tech-1', 0, expect.any(Object), { selfClaim: false },
         );
+    });
+
+    describe('take this job', () => {
+        const ranked = () => createMockPersonnel({ rank: { ...createMockPersonnel().rank!, permissions: ['WORK_ORDER_CREATE'] } });
+
+        it('lets a technician with a rank take the job through the self-claim branch', async () => {
+            vi.mocked(assignWorkOrder).mockResolvedValue(buildWorkOrder({ id: 'wo-1', assignedToId: 'user-2' }) as never);
+            const user = ranked();
+            const res = createMockRes();
+            await handler(createMockReq({ user, params: { id: 'wo-1' }, body: { assignedToId: 'user-2', version: 3 } }), res);
+
+            expect(res.statusCode).toBe(200);
+            expect(assignWorkOrder).toHaveBeenCalledWith(mockPrisma, 'wo-1', 'user-2', 3, user, { selfClaim: true });
+        });
+
+        it.each([
+            ['assigns someone else', ranked(), 'tech-9', 'WORK_ORDER_ASSIGN_FORBIDDEN'],
+            ['has no rank', createMockPersonnel({ rank: null }), 'user-2', 'NO_OPERATIONAL_RANK'],
+        ])('refuses a technician who %s', async (_label, user, assignedToId, code) => {
+            const res = createMockRes();
+            await handler(createMockReq({ user, params: { id: 'wo-1' }, body: { assignedToId, version: 3 } }), res);
+
+            expect(res.statusCode).toBe(403);
+            expect(res.body.error.code).toBe(code);
+            expect(assignWorkOrder).not.toHaveBeenCalled();
+        });
+
+        it('answers a coded 409 when someone else got there first', async () => {
+            vi.mocked(assignWorkOrder).mockRejectedValue(new WorkOrderClaimError('WORK_ORDER_ALREADY_TAKEN'));
+            const res = createMockRes();
+            await handler(createMockReq({ user: ranked(), params: { id: 'wo-1' }, body: { assignedToId: 'user-2', version: 3 } }), res);
+
+            expect(res.statusCode).toBe(409);
+            expect(res.body.error.code).toBe('WORK_ORDER_ALREADY_TAKEN');
+        });
     });
 
     it('rejects a missing assignee instead of silently unassigning', async () => {

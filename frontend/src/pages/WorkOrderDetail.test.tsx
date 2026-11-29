@@ -24,7 +24,7 @@ const { mockWorkOrdersAPI, mockDocumentsAPI, mockToast, mockNavigate, mockAuthSt
     },
     mockToast: { success: vi.fn(), error: vi.fn(), custom: vi.fn(), dismiss: vi.fn() },
     mockNavigate: vi.fn(),
-    mockAuthState: { user: { id: 'viewer-1', role: 'VIEWER' } as { id: string; role: string; permissions?: string[] } },
+    mockAuthState: { user: { id: 'viewer-1', role: 'VIEWER' } as { id: string; role: string; permissions?: string[]; rank?: { id: string } } },
 }));
 
 vi.mock('../services/api', () => ({
@@ -694,6 +694,37 @@ describe('WorkOrderDetail', () => {
             fireEvent.change(input, { target: { value: 'Late step' } });
             fireEvent.keyDown(input, { key: 'Enter' });
             await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith('Only the assignee or a work-order manager may carry out this work order'));
+        });
+
+        it('lets a technician with a rank take an unassigned open job, and only that', async () => {
+            mockAuthState.user = { id: 'tech-5', role: 'TECHNICIAN', rank: { id: 'rank-1' } };
+            mockWorkOrdersAPI.getById.mockResolvedValue({ data: buildWorkOrder({ status: 'OPEN', version: 6 }) });
+            mockWorkOrdersAPI.assign.mockRejectedValueOnce({ response: { status: 409, data: { error: 'Someone else has already taken this work order' } } });
+            const first = renderWorkOrder();
+            fireEvent.click(await screen.findByRole('button', { name: 'workOrders.takeJob' }));
+            await waitFor(() => expect(mockWorkOrdersAPI.assign).toHaveBeenCalledWith('wo-1', 'tech-5', 6));
+            await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith('Someone else has already taken this work order'));
+            first.unmount();
+
+            mockWorkOrdersAPI.assign.mockResolvedValueOnce({ data: { assignedToId: 'tech-5' } });
+            const second = renderWorkOrder();
+            fireEvent.click(await screen.findByRole('button', { name: 'workOrders.takeJob' }));
+            await waitFor(() => expect(mockToast.success).toHaveBeenCalledWith('workOrders.takeJobDone'));
+            second.unmount();
+
+            for (const order of [buildWorkOrder({ status: 'OPEN', assignedToId: 'other' }), buildWorkOrder({ status: 'DRAFT' }), buildWorkOrder({ status: 'IN_PROGRESS' })]) {
+                mockWorkOrdersAPI.getById.mockResolvedValue({ data: order });
+                const view = renderWorkOrder();
+                await screen.findByText('Inspect pump');
+                expect(screen.queryByRole('button', { name: 'workOrders.takeJob' })).not.toBeInTheDocument();
+                view.unmount();
+            }
+
+            mockAuthState.user = { id: 'tech-6', role: 'TECHNICIAN' };
+            mockWorkOrdersAPI.getById.mockResolvedValue({ data: buildWorkOrder({ status: 'OPEN' }) });
+            renderWorkOrder();
+            await screen.findByText('Inspect pump');
+            expect(screen.queryByRole('button', { name: 'workOrders.takeJob' })).not.toBeInTheDocument();
         });
 
         it('hides edit and assignment from a technician without manage or create permission', async () => {

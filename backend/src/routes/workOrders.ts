@@ -25,6 +25,7 @@ import {
     WorkOrderAuthorizationError,
     WorkOrderMaterialsNotReturnedError,
     WorkOrderPlannedEquipmentLockedError,
+    WorkOrderClaimError,
     assertNoUnreturnedMaterials,
     addWorkOrderChecklistItem,
     toggleWorkOrderChecklistItem,
@@ -87,6 +88,8 @@ function handleServiceError(res: Response, error: unknown, fallbackMessage: stri
         res.status(403).json({ error: { code: error.code, message: error.message } });
     } else if (error instanceof WorkOrderMaterialsNotReturnedError) {
         res.status(422).json({ success: false, error: { code: error.code, message: error.message } });
+    } else if (error instanceof WorkOrderClaimError) {
+        res.status(409).json({ success: false, error: { code: error.code, message: error.message } });
     } else if (error instanceof WorkOrderPlannedEquipmentLockedError) {
         res.status(400).json({ success: false, error: { code: error.code, message: error.message } });
     } else if (error instanceof OptimisticLockError) {
@@ -693,7 +696,6 @@ router.patch('/:id/assign',
     authenticate,
     requireRole('TECHNICIAN'),
     requireWorkOrderFacilityAccess,
-    hasPermission('WORK_ORDER_MANAGE'),
     validateWorkOrderAssign,
     async (req: Request, res: Response) => {
         try {
@@ -706,7 +708,17 @@ router.patch('/:id/assign',
             const user = req.user!;
             const db = getTenantPrisma(user.companyId);
             const { assignedToId, version } = req.body;
-            const updated = await assignWorkOrder(db, req.params.id, assignedToId, version || 0, user);
+            // Without WORK_ORDER_MANAGE the only assignment is "take this job": yourself, needing a rank.
+            const selfClaim = !canManageWorkOrders(user);
+            if (selfClaim && !user.rank) {
+                res.status(403).json({ error: { code: 'NO_OPERATIONAL_RANK', message: 'No personnel duty (rank) is assigned to your account. Ask an administrator to assign one.' } });
+                return;
+            }
+            if (selfClaim && assignedToId !== user.id) {
+                res.status(403).json({ success: false, error: ASSIGN_FORBIDDEN });
+                return;
+            }
+            const updated = await assignWorkOrder(db, req.params.id, assignedToId, version || 0, user, { selfClaim });
             res.json({ success: true, data: updated });
         } catch (error) {
             handleServiceError(res, error, 'Failed to assign work order');
