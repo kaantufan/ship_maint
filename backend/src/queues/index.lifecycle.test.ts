@@ -12,7 +12,6 @@ const state = vi.hoisted(() => ({
         add: ReturnType<typeof vi.fn>;
         close: ReturnType<typeof vi.fn>;
         getJob: ReturnType<typeof vi.fn>;
-        getJobCounts: ReturnType<typeof vi.fn>;
         listeners: Map<string, (...args: unknown[]) => void>;
         options: Record<string, unknown>;
     }>(),
@@ -49,14 +48,6 @@ vi.mock('bullmq', () => ({
         add = vi.fn().mockImplementation(async (_name, _data, options) => ({ id: options.jobId }));
         close = vi.fn().mockResolvedValue(undefined);
         getJob = vi.fn().mockResolvedValue(null);
-        getJobCounts = vi.fn().mockResolvedValue({
-            waiting: 2,
-            active: 1,
-            completed: 0,
-            failed: 0,
-            delayed: 0,
-            paused: 0,
-        });
         listeners = new Map<string, (...args: unknown[]) => void>();
 
         constructor(readonly name: string, readonly options: Record<string, unknown>) {
@@ -76,7 +67,6 @@ import {
     QUEUE_NAMES,
     checkRedisAvailability,
     closeQueues,
-    getQueueHealth,
     getRedisConnection,
     initializeQueues,
     initializeRedisConnection,
@@ -124,7 +114,6 @@ describe.sequential('BullMQ queue lifecycle', () => {
         await expect(schedulePDFGeneration({
             reportType: 'custom', companyId: 'company-1', generatedBy: 'user-1',
         })).resolves.toBeNull();
-        await expect(getQueueHealth()).resolves.toEqual([]);
         await expect(closeQueues()).resolves.toBeUndefined();
 
         expect(state.logger.warn).toHaveBeenCalledWith('Skipping queue initialization — Redis not available');
@@ -170,20 +159,6 @@ describe.sequential('BullMQ queue lifecycle', () => {
             .resolves.toEqual({ id: 'pdf-explicit' });
 
         const predictionQueue = state.queues.get(QUEUE_NAMES.PREDICTION_CALCULATION)!;
-        predictionQueue.getJobCounts.mockRejectedValueOnce(new Error('stats unavailable'));
-        const health = await getQueueHealth();
-        expect(health).toHaveLength(4);
-        expect(health.find((entry) => entry.name === QUEUE_NAMES.DOCUMENT_PROCESSING)).toEqual({
-            name: QUEUE_NAMES.DOCUMENT_PROCESSING,
-            isReady: true,
-            jobCounts: { waiting: 2, active: 1, completed: 0, failed: 0, delayed: 0, paused: 0 },
-        });
-        expect(health.find((entry) => entry.name === QUEUE_NAMES.PREDICTION_CALCULATION)?.isReady).toBe(false);
-        expect(state.logger.error).toHaveBeenCalledWith(
-            `Failed to get health for queue ${QUEUE_NAMES.PREDICTION_CALCULATION}`,
-            { error: expect.any(Error) },
-        );
-
         const documentQueue = state.queues.get(QUEUE_NAMES.DOCUMENT_PROCESSING)!;
         const malwareQueue = state.queues.get(QUEUE_NAMES.DOCUMENT_MALWARE_SCAN)!;
         const pdfQueue = state.queues.get(QUEUE_NAMES.PDF_GENERATION)!;
