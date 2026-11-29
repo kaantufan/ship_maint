@@ -61,8 +61,9 @@ const queuedRows = (db: ReturnType<typeof tenantDb>): OutboxRow[] =>
     db.notificationOutbox.createMany.mock.calls.flatMap(([args]) => args.data as OutboxRow[]);
 
 describe('reminderStep', () => {
-    it('returns the nearest step reached: 60, 30, 7 days, then 0 once expired', () => {
-        expect([61, 60, 31, 30, 8, 7, 1, 0, -1, -400].map(reminderStep)).toEqual([null, 60, 60, 30, 30, 7, 7, 7, 0, 0]);
+    it('returns the nearest step reached: 60, 30, 7 days, then 0 once expired, for 30 days only', () => {
+        expect([61, 60, 31, 30, 8, 7, 1, 0, -1, -29, -30, -400].map(reminderStep))
+            .toEqual([null, 60, 60, 30, 30, 7, 7, 7, 0, 0, null, null]);
     });
 });
 
@@ -133,7 +134,7 @@ describe('enqueueCompanyExpiryReminders', () => {
             where: {
                 companyId: 'company-1',
                 status: { in: [CertificateStatus.ACTIVE, CertificateStatus.EXPIRING_SOON, CertificateStatus.EXPIRED] },
-                expiryDate: { lte: inDays(60) },
+                expiryDate: { gt: inDays(-30), lte: inDays(60) },
                 facility: { deletedAt: null, isActive: true },
             },
             take: EXPIRY_REMINDER_BATCH_SIZE,
@@ -142,7 +143,7 @@ describe('enqueueCompanyExpiryReminders', () => {
             where: {
                 companyId: 'company-1',
                 status: { in: [SurveyStatus.SCHEDULED, SurveyStatus.DUE_SOON, SurveyStatus.OVERDUE] },
-                dueDate: { lte: inDays(60) },
+                dueDate: { gt: inDays(-30), lte: inDays(60) },
                 facility: { deletedAt: null, isActive: true },
             },
         });
@@ -198,6 +199,39 @@ describe('enqueueCompanyExpiryReminders', () => {
             title: 'Survey due: Hull',
             payload: { i18nKey: 'notifications.reminders.surveyDue', i18nParams: { name: 'Hull', days: 20 }, reminderDays: 30 },
         });
+    });
+
+    it('sends no backlog on a first run: only items expired or overdue in the last 30 days', async () => {
+        const db = tenantDb();
+        // Even if an old item reached the producer, it would get no row.
+        db.certificate.findMany.mockResolvedValueOnce([
+            certificate('c-year-old', inDays(-365)),
+            certificate('c-31-days', inDays(-31)),
+            certificate('c-recent', inDays(-10)),
+        ]);
+        db.survey.findMany.mockResolvedValueOnce([
+            { id: 's-old', surveyType: 'ANNUAL', description: null, dueDate: inDays(-200), facilityId: 'facility-1', facility: { name: 'Vessel One' } },
+        ]);
+
+        await enqueueCompanyExpiryReminders(db as never, 'company-1', now);
+
+        expect(new Set(queuedRows(db).map((row) => row.actionUrl))).toEqual(new Set(['/certificates/c-recent']));
+    });
+
+    it('gives a recipient added later no old backlog', async () => {
+        const items = () => [certificate('c-old', inDays(-90)), certificate('c-soon', inDays(20))];
+        const first = tenantDb();
+        first.certificate.findMany.mockResolvedValueOnce(items());
+        await enqueueCompanyExpiryReminders(first as never, 'company-1', now);
+
+        // A week later a new admin exists; the old certificate is still unrenewed.
+        const later = tenantDb({ user: { findMany: vi.fn().mockResolvedValue([admin, { id: 'admin-new', name: 'New Admin' }]) } });
+        later.certificate.findMany.mockResolvedValueOnce(items());
+        await enqueueCompanyExpiryReminders(later as never, 'company-1', new Date(now.getTime() + 7 * DAY));
+
+        const forNewAdmin = queuedRows(later).filter((row) => row.recipientId === 'admin-new');
+        expect(forNewAdmin.map((row) => row.actionUrl)).toEqual(['/certificates/c-soon']);
+        expect(queuedRows(first).some((row) => row.actionUrl === '/certificates/c-old')).toBe(false);
     });
 
     it('pages through large tenants and skips items nobody can receive or that are not yet due', async () => {

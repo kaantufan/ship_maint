@@ -12,6 +12,12 @@ export const EXPIRY_COMPANY_BATCH_SIZE = 100;
 export const EXPIRY_REMINDER_BATCH_SIZE = 500;
 /** Reminder steps in days before the expiry or due date; step 0 is "expired" / "overdue". */
 export const EXPIRY_REMINDER_DAYS = [60, 30, 7] as const;
+/**
+ * The expired / overdue step is only for items that crossed the line in this many days.
+ * Older ones are not reminded (the dashboard and list filters still show them), so a first
+ * run or a newly added recipient never receives a backlog.
+ */
+export const EXPIRED_REMINDER_WINDOW_DAYS = 30;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const ADMIN_ROLES = [UserRole.ADMIN, UserRole.SUPER_ADMIN];
@@ -44,6 +50,8 @@ function daysLeft(date: Date, now: Date): number {
  * days only go down, a step already passed is never sent later.
  */
 export function reminderStep(days: number): number | null {
+    // days <= -30 is exactly "date <= now - 30 days", the queries' lower bound.
+    if (days <= -EXPIRED_REMINDER_WINDOW_DAYS) return null;
     if (days < 0) return 0;
     const reached = EXPIRY_REMINDER_DAYS.filter((step) => days <= step);
     return reached.length > 0 ? Math.min(...reached) : null;
@@ -132,6 +140,7 @@ export async function enqueueCompanyExpiryReminders(
     });
     const managersByFacility = new Map<string, Recipient[]>();
     const horizon = new Date(now.getTime() + Math.max(...EXPIRY_REMINDER_DAYS) * DAY_MS);
+    const dateWindow = { gt: new Date(now.getTime() - EXPIRED_REMINDER_WINDOW_DAYS * DAY_MS), lte: horizon };
     const liveFacility = { deletedAt: null, isActive: true };
     let queued = 0;
 
@@ -164,7 +173,7 @@ export async function enqueueCompanyExpiryReminders(
             where: {
                 companyId,
                 status: { in: DATE_DERIVED_CERTIFICATE_STATUSES },
-                expiryDate: { lte: horizon },
+                expiryDate: dateWindow,
                 facility: liveFacility,
             },
             select: { id: true, name: true, expiryDate: true, facilityId: true, facility: { select: { name: true } } },
@@ -191,7 +200,7 @@ export async function enqueueCompanyExpiryReminders(
             where: {
                 companyId,
                 status: { in: DATE_DERIVED_SURVEY_STATUSES },
-                dueDate: { lte: horizon },
+                dueDate: dateWindow,
                 facility: liveFacility,
             },
             select: { id: true, surveyType: true, description: true, dueDate: true, facilityId: true, facility: { select: { name: true } } },
