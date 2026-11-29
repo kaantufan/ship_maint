@@ -545,7 +545,8 @@ describe('response interceptor error translation', () => {
             await i18next.init({ lng: 'tr', fallbackLng: 'en', resources: { en: { translation: en }, tr: { translation: tr } } });
         }
         const client = await import('./client');
-        const rejected = (client.default.interceptors.response as any).handlers.find(Boolean)?.rejected as (e: unknown) => Promise<never>;
+        type Handlers = { handlers: Array<{ rejected: (e: unknown) => Promise<never> } | null> };
+        const rejected = (client.default.interceptors.response as unknown as Handlers).handlers.find(Boolean)!.rejected;
         const axiosError = { config: { url: '/work-orders/wo-1' }, response: { status, data: { success: false, error } } };
         await rejected(axiosError).catch(() => undefined);
         return { data: axiosError.response.data as Record<string, unknown>, en, tr, i18next };

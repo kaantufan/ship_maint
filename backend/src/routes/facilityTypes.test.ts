@@ -23,8 +23,10 @@ vi.mock('express-validator', () => ({
 
 import router from './facilityTypes';
 
+type RouteLayer = { route?: { path: string; methods: Record<string, boolean>; stack: Array<{ handle: (...args: unknown[]) => unknown }> } };
+
 function getRouteHandler(method: string, path: string) {
-    for (const layer of (router as any).stack) {
+    for (const layer of (router as unknown as { stack: RouteLayer[] }).stack) {
         if (layer.route?.path === path && layer.route.methods[method]) {
             return layer.route.stack[layer.route.stack.length - 1].handle;
         }
