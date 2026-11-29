@@ -1515,7 +1515,8 @@
     "RAG_INDEX_ALREADY_ACTIVE": "هذا المستند قيد الفهرسة للبحث بالفعل. انتظر حتى تنتهي.",
     "UNSUPPORTED_DOCUMENT_FORMAT": "لا يمكن فهرسة صيغة هذا الملف للبحث.",
     "WORK_ORDER_FACILITY_REQUIRED": "يجب أن يتبع أمر العمل منشأةً أولًا.",
-    "WORK_ORDER_NOT_EXECUTABLE": "لا يمكن إرسال إجابات قائمة التحقق بعد انتهاء العمل."
+    "WORK_ORDER_NOT_EXECUTABLE": "لا يمكن إرسال إجابات قائمة التحقق بعد انتهاء العمل.",
+    "WORK_ORDER_EDIT_FORBIDDEN": "لا يمكن إلا لمنشئ أمر العمل أو للشخص المكلَّف به أو لمدير أوامر العمل تعديله."
   },
   "chat": {
     "helpAssistant": "مساعد المساعدة",

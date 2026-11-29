@@ -1515,7 +1515,8 @@
     "RAG_INDEX_ALREADY_ACTIVE": "Este documento ya se está indexando para la búsqueda. Espere a que termine.",
     "UNSUPPORTED_DOCUMENT_FORMAT": "Este formato de archivo no se puede indexar para la búsqueda.",
     "WORK_ORDER_FACILITY_REQUIRED": "La orden de trabajo debe pertenecer primero a una instalación.",
-    "WORK_ORDER_NOT_EXECUTABLE": "No se pueden enviar respuestas de la lista de verificación después de terminar el trabajo."
+    "WORK_ORDER_NOT_EXECUTABLE": "No se pueden enviar respuestas de la lista de verificación después de terminar el trabajo.",
+    "WORK_ORDER_EDIT_FORBIDDEN": "Solo quien creó la orden de trabajo, la persona asignada o un gestor de órdenes de trabajo puede editarla."
   },
   "chat": {
     "helpAssistant": "Asistente de ayuda",

@@ -1515,7 +1515,8 @@
     "RAG_INDEX_ALREADY_ACTIVE": "Dieses Dokument wird bereits für die Suche indexiert. Warten Sie, bis der Vorgang abgeschlossen ist.",
     "UNSUPPORTED_DOCUMENT_FORMAT": "Dieses Dateiformat kann nicht für die Suche indexiert werden.",
     "WORK_ORDER_FACILITY_REQUIRED": "Der Arbeitsauftrag muss zuerst einer Anlage zugeordnet sein.",
-    "WORK_ORDER_NOT_EXECUTABLE": "Checklistenantworten können nach Abschluss der Arbeit nicht mehr gesendet werden."
+    "WORK_ORDER_NOT_EXECUTABLE": "Checklistenantworten können nach Abschluss der Arbeit nicht mehr gesendet werden.",
+    "WORK_ORDER_EDIT_FORBIDDEN": "Nur die Person, die den Arbeitsauftrag erstellt hat, die zugewiesene Person oder ein Arbeitsauftragsverwalter kann ihn bearbeiten."
   },
   "chat": {
     "helpAssistant": "Hilfe-Assistent",

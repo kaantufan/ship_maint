@@ -140,6 +140,7 @@ import {
     WorkOrderMaterialsNotReturnedError,
     WorkOrderPlannedEquipmentLockedError,
     WorkOrderClaimError,
+    WorkOrderAuthorizationError,
     assertNoUnreturnedMaterials} from '../services/workOrderService';
 import { createMockReq, createMockRes, createMockUser, createMockPersonnel } from '../__tests__/helpers';
 import { createMockPrisma } from '../__tests__/helpers/mockPrisma';
@@ -1161,6 +1162,17 @@ describe('PUT /:id - update work order', () => {
         vi.mocked(updateWorkOrder).mockResolvedValue(buildWorkOrder({ id: 'wo-1' }) as never);
         await handler(createMockReq({ user, params: { id: 'wo-1' }, body: { title: 'T', version: 1 } }), createMockRes());
         expect(updateWorkOrder).toHaveBeenCalledWith(mockPrisma, 'wo-1', { title: 'T', version: 1 }, user, { ownOnly });
+    });
+
+    it('answers 403 WORK_ORDER_EDIT_FORBIDDEN when a create-only editor edits an order that is not theirs', async () => {
+        vi.mocked(updateWorkOrder).mockRejectedValue(Object.assign(
+            new WorkOrderAuthorizationError('Only its creator, its assignee or a work-order manager may edit this work order'),
+            { code: 'WORK_ORDER_EDIT_FORBIDDEN' },
+        ));
+        const res = createMockRes();
+        await handler(createMockReq({ user: createMockUser(), params: { id: 'wo-1' }, body: { title: 'T', version: 1 } }), res);
+        expect(res.statusCode).toBe(403);
+        expect(res.body.error.code).toBe('WORK_ORDER_EDIT_FORBIDDEN');
     });
 
     it('answers a coded 400 when a planned order would move to another part', async () => {

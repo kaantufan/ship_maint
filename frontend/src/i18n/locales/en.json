@@ -1865,7 +1865,8 @@
     "RAG_INDEX_ALREADY_ACTIVE": "This document is already being indexed for search. Wait for it to finish.",
     "UNSUPPORTED_DOCUMENT_FORMAT": "This file format cannot be indexed for search.",
     "WORK_ORDER_FACILITY_REQUIRED": "The work order must belong to a facility first.",
-    "WORK_ORDER_NOT_EXECUTABLE": "Checklist answers cannot be sent after the work is finished."
+    "WORK_ORDER_NOT_EXECUTABLE": "Checklist answers cannot be sent after the work is finished.",
+    "WORK_ORDER_EDIT_FORBIDDEN": "Only the work order's creator, its assignee or a work-order manager can edit it."
   },
   "photos": {
     "title": "Photos",

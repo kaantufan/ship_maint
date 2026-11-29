@@ -618,7 +618,10 @@ export async function updateWorkOrder(
     }
 
     if (options.ownOnly && existing.createdById !== user.id && existing.assignedToId !== user.id) {
-        throw new WorkOrderAuthorizationError('Only its creator, its assignee or a work-order manager may edit this work order');
+        throw new WorkOrderAuthorizationError(
+            'Only its creator, its assignee or a work-order manager may edit this work order',
+            'WORK_ORDER_EDIT_FORBIDDEN',
+        );
     }
 
     if (['COMPLETED', 'CANCELLED'].includes(existing.status)) {

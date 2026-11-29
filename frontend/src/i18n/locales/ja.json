@@ -1515,7 +1515,8 @@
     "RAG_INDEX_ALREADY_ACTIVE": "このドキュメントは、すでに検索用のインデックスを作成中です。完了するまでお待ちください。",
     "UNSUPPORTED_DOCUMENT_FORMAT": "このファイル形式は、検索用のインデックスを作成できません。",
     "WORK_ORDER_FACILITY_REQUIRED": "先に作業指示書を施設に紐付ける必要があります。",
-    "WORK_ORDER_NOT_EXECUTABLE": "作業の完了後は、チェックリストの回答を送信できません。"
+    "WORK_ORDER_NOT_EXECUTABLE": "作業の完了後は、チェックリストの回答を送信できません。",
+    "WORK_ORDER_EDIT_FORBIDDEN": "この作業指示書を編集できるのは、作成者、担当者、または作業指示書の管理者だけです。"
   },
   "chat": {
     "helpAssistant": "ヘルプアシスタント",

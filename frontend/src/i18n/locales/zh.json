@@ -1515,7 +1515,8 @@
     "RAG_INDEX_ALREADY_ACTIVE": "此文档已在为搜索建立索引。请等待完成。",
     "UNSUPPORTED_DOCUMENT_FORMAT": "无法为此文件格式建立搜索索引。",
     "WORK_ORDER_FACILITY_REQUIRED": "工单必须先归属于一个设施。",
-    "WORK_ORDER_NOT_EXECUTABLE": "工作完成后无法再提交检查清单答案。"
+    "WORK_ORDER_NOT_EXECUTABLE": "工作完成后无法再提交检查清单答案。",
+    "WORK_ORDER_EDIT_FORBIDDEN": "只有工单的创建人、被分配人员或工单管理员可以编辑此工单。"
   },
   "chat": {
     "helpAssistant": "帮助助手",

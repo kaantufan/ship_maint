@@ -1865,7 +1865,8 @@
     "RAG_INDEX_ALREADY_ACTIVE": "Bu belge zaten arama için dizinleniyor. Bitmesini bekleyin.",
     "UNSUPPORTED_DOCUMENT_FORMAT": "Bu dosya biçimi arama için dizinlenemez.",
     "WORK_ORDER_FACILITY_REQUIRED": "İş emrinin önce bir tesise bağlı olması gerekir.",
-    "WORK_ORDER_NOT_EXECUTABLE": "İş tamamlandıktan sonra kontrol listesi yanıtları gönderilemez."
+    "WORK_ORDER_NOT_EXECUTABLE": "İş tamamlandıktan sonra kontrol listesi yanıtları gönderilemez.",
+    "WORK_ORDER_EDIT_FORBIDDEN": "Bu iş emrini yalnızca oluşturan kişi, atanan kişi ya da bir iş emri yöneticisi düzenleyebilir."
   },
   "photos": {
     "title": "Fotoğraflar",
