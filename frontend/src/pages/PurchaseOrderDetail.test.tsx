@@ -56,6 +56,15 @@ vi.mock('../components/ui', () => {
     return { Button, Card, CardHeader, CardContent, Badge, Dialog, DialogContent, DialogHeader, DialogTitle };
 });
 
+vi.mock('./PurchaseOrderCreate', () => ({
+    default: ({ purchaseOrder, onClose }: { purchaseOrder: { id: string; version: number }; onClose: () => void }) => (
+        <div data-testid="purchase-order-edit-form">
+            {purchaseOrder.id}@{purchaseOrder.version}
+            <button onClick={onClose}>close-edit</button>
+        </div>
+    ),
+}));
+
 import PurchaseOrderDetail from './PurchaseOrderDetail';
 
 function deferred<T>() {
@@ -183,6 +192,26 @@ describe('PurchaseOrderDetail procurement workflow', () => {
         const confirmDialog = await screen.findByRole('dialog', { name: 'purchaseOrders.confirmCancelTitle' });
         await user.click(within(confirmDialog).getByRole('button', { name: 'purchaseOrders.confirmCancelAction' }));
         await waitFor(() => expect(state.purchaseOrdersAPI.cancel).toHaveBeenCalledWith('po-1', { expectedVersion: 4, idempotencyKey: 'purchase-order-cancel:test-key' }));
+    });
+
+    it('opens the create form in edit mode for a draft, for managers only', async () => {
+        const user = userEvent.setup();
+        renderPage();
+        await user.click(await screen.findByRole('button', { name: 'purchaseOrders.actions.edit' }));
+        expect(screen.getByTestId('purchase-order-edit-form')).toHaveTextContent('po-1@4');
+        await user.click(screen.getByRole('button', { name: 'close-edit' }));
+        expect(await screen.findByText('PO-2026-001')).toBeInTheDocument();
+    });
+
+    it.each([
+        ['to a draft viewer who cannot see prices', 'DRAFT', false],
+        ['outside the draft state', 'PENDING_APPROVAL', true],
+    ])('offers no edit %s', async (_label, status, canManage) => {
+        state.canManage = canManage;
+        state.purchaseOrdersAPI.getById.mockResolvedValue({ data: makeOrder(status) });
+        renderPage();
+        await screen.findByText('PO-2026-001');
+        expect(screen.queryByRole('button', { name: 'purchaseOrders.actions.edit' })).not.toBeInTheDocument();
     });
 
     it('keeps the purchase order when the cancellation dialog is dismissed', async () => {
