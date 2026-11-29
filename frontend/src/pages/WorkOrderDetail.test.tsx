@@ -697,8 +697,8 @@ describe('WorkOrderDetail', () => {
             await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith('Only the assignee or a work-order manager may carry out this work order'));
         });
 
-        it('lets a technician with a rank take an unassigned open job, and only that', async () => {
-            mockAuthState.user = { id: 'tech-5', role: 'TECHNICIAN', rank: { id: 'rank-1' } };
+        it('lets a technician whose rank may create take an unassigned open job, and only that', async () => {
+            mockAuthState.user = { id: 'tech-5', role: 'TECHNICIAN', rank: { id: 'rank-1' }, permissions: ['WORK_ORDER_CREATE'] };
             mockWorkOrdersAPI.getById.mockResolvedValue({ data: buildWorkOrder({ status: 'OPEN', version: 6 }) });
             mockWorkOrdersAPI.assign.mockRejectedValueOnce({ response: { status: 409, data: { error: 'Someone else has already taken this work order' } } });
             const first = renderWorkOrder();
@@ -721,11 +721,15 @@ describe('WorkOrderDetail', () => {
                 view.unmount();
             }
 
-            mockAuthState.user = { id: 'tech-6', role: 'TECHNICIAN' };
-            mockWorkOrdersAPI.getById.mockResolvedValue({ data: buildWorkOrder({ status: 'OPEN' }) });
-            renderWorkOrder();
-            await screen.findByText('Inspect pump');
-            expect(screen.queryByRole('button', { name: 'workOrders.takeJob' })).not.toBeInTheDocument();
+            // A rank without WORK_ORDER_CREATE (e.g. view-only) and no rank at all may not take it either.
+            for (const user of [{ id: 'tech-6', role: 'TECHNICIAN', rank: { id: 'viewer-rank' }, permissions: ['WORK_ORDER_VIEW'] }, { id: 'tech-7', role: 'TECHNICIAN' }]) {
+                mockAuthState.user = user;
+                mockWorkOrdersAPI.getById.mockResolvedValue({ data: buildWorkOrder({ status: 'OPEN' }) });
+                const view = renderWorkOrder();
+                await screen.findByText('Inspect pump');
+                expect(screen.queryByRole('button', { name: 'workOrders.takeJob' })).not.toBeInTheDocument();
+                view.unmount();
+            }
         });
 
         it('hides edit and assignment from a technician without manage or create permission', async () => {

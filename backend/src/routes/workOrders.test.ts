@@ -1420,7 +1420,7 @@ describe('PATCH /:id/assign - assign work order', () => {
     describe('take this job', () => {
         const ranked = () => createMockPersonnel({ rank: { ...createMockPersonnel().rank!, permissions: ['WORK_ORDER_CREATE'] } });
 
-        it('lets a technician with a rank take the job through the self-claim branch', async () => {
+        it('lets a technician whose rank may create work orders take the job through the self-claim branch', async () => {
             vi.mocked(assignWorkOrder).mockResolvedValue(buildWorkOrder({ id: 'wo-1', assignedToId: 'user-2' }) as never);
             const user = ranked();
             const res = createMockRes();
@@ -1433,6 +1433,7 @@ describe('PATCH /:id/assign - assign work order', () => {
         it.each([
             ['assigns someone else', ranked(), 'tech-9', 'WORK_ORDER_ASSIGN_FORBIDDEN'],
             ['has no rank', createMockPersonnel({ rank: null }), 'user-2', 'NO_OPERATIONAL_RANK'],
+            ['has a view-only rank', createMockPersonnel(), 'user-2', 'INSUFFICIENT_PERMISSION'],
         ])('refuses a technician who %s', async (_label, user, assignedToId, code) => {
             const res = createMockRes();
             await handler(createMockReq({ user, params: { id: 'wo-1' }, body: { assignedToId, version: 3 } }), res);

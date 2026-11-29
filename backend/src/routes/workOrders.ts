@@ -708,10 +708,14 @@ router.patch('/:id/assign',
             const user = req.user!;
             const db = getTenantPrisma(user.companyId);
             const { assignedToId, version } = req.body;
-            // Without WORK_ORDER_MANAGE the only assignment is "take this job": yourself, needing a rank.
+            // Without WORK_ORDER_MANAGE the only assignment is "take this job": yourself, needing WORK_ORDER_CREATE.
             const selfClaim = !canManageWorkOrders(user);
             if (selfClaim && !user.rank) {
                 res.status(403).json({ error: { code: 'NO_OPERATIONAL_RANK', message: 'No personnel duty (rank) is assigned to your account. Ask an administrator to assign one.' } });
+                return;
+            }
+            if (selfClaim && !user.rank!.permissions.includes('WORK_ORDER_CREATE')) {
+                res.status(403).json({ error: { code: 'INSUFFICIENT_PERMISSION', message: 'Your personnel duty (rank) does not include permission for this action.' } });
                 return;
             }
             if (selfClaim && assignedToId !== user.id) {

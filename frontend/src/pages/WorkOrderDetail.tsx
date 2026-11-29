@@ -182,8 +182,8 @@ export default function WorkOrderDetail() {
     const canEditDetails = isRoleAtLeast(user, 'TECHNICIAN') && (canManage
         || (hasPermission(user, 'WORK_ORDER_CREATE') && (isAssignee || workOrder?.createdById === user?.id)));
     const canAssign = isRoleAtLeast(user, 'TECHNICIAN') && canManage && Boolean(workOrder?.facilityId);
-    // "Take this job": a technician with a rank may assign an unassigned open order to themselves (PATCH /assign self-claim).
-    const canTakeJob = !canAssign && user?.role === 'TECHNICIAN' && Boolean(user?.rank)
+    // "Take this job": a technician whose rank may create work orders may take an unassigned open one (PATCH /assign self-claim).
+    const canTakeJob = !canAssign && user?.role === 'TECHNICIAN' && hasPermission(user, 'WORK_ORDER_CREATE')
         && workOrder?.status === 'OPEN' && !workOrder?.assignedToId;
 
     const { data: personnelData, isLoading: personnelLoading } = useQuery({
