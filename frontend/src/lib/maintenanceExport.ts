@@ -5,7 +5,7 @@ import { escapeHtml } from './qrPrintDocument';
 /**
  * CSV and print output for the maintenance plan and equipment history. CSV cells go through the
  * Reports page serializer (formula-injection neutralised, 5 MB bound); print is a popup document
- * like the QR sheets, every value HTML-escaped.
+ * like the QR sheets, every value HTML-escaped, with no inline script or handler (CSP).
  */
 export type ExportCell = string | number | null | undefined;
 export interface ExportTable {
@@ -71,7 +71,7 @@ export function buildPrintDocument(input: { title: string; subtitle: string; sec
     @media print { thead { display: table-header-group; } }
 </style>
 </head>
-<body onload="window.print()">
+<body>
 <h1>${escapeHtml(input.title)}</h1>
 <p class="meta">${escapeHtml(input.subtitle)} · ${escapeHtml(format(now, 'yyyy-MM-dd HH:mm'))}</p>
 ${sections}
@@ -85,5 +85,8 @@ export function openPrintDocument(input: { title: string; subtitle: string; sect
     if (!printWindow) return false;
     printWindow.document.write(buildPrintDocument(input));
     printWindow.document.close();
+    // From the opener: the app's Content-Security-Policy blocks inline handlers in the popup.
+    printWindow.focus();
+    printWindow.print();
     return true;
 }

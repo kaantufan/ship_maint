@@ -54,13 +54,28 @@ describe('maintenance export', () => {
         expect(html.match(/<section>/g)).toHaveLength(2);
     });
 
-    it('opens the print popup, or reports that it was blocked', () => {
-        const write = vi.fn();
-        const close = vi.fn();
-        const open = vi.spyOn(window, 'open').mockReturnValueOnce({ document: { write, close } } as unknown as Window).mockReturnValueOnce(null);
+    it('has no inline script or event handler, which the Content-Security-Policy would block', () => {
+        const html = buildPrintDocument({
+            title: '<img src=x onerror=alert(1)>',
+            subtitle: '<script>alert(1)</script>',
+            sections: [{ heading: '" onmouseover="x', table: { title: 't', columns: ['<b onclick=x>'], rows: [['<svg onload=x>']] } }],
+        });
+        const doc = new DOMParser().parseFromString(html, 'text/html');
+        expect(doc.querySelectorAll('script')).toHaveLength(0);
+        const handlers = [...doc.querySelectorAll('*')].flatMap((element) => [...element.attributes].filter((attribute) => /^on/i.test(attribute.name)));
+        expect(handlers).toEqual([]);
+        expect(doc.querySelectorAll('img, svg, b')).toHaveLength(0);
+    });
+
+    it('opens the print popup and prints from the opener, or reports that it was blocked', () => {
+        const calls: string[] = [];
+        const write = vi.fn(() => calls.push('write'));
+        const close = vi.fn(() => calls.push('close'));
+        const popup = { document: { write, close }, focus: vi.fn(() => calls.push('focus')), print: vi.fn(() => calls.push('print')) };
+        const open = vi.spyOn(window, 'open').mockReturnValueOnce(popup as unknown as Window).mockReturnValueOnce(null);
         expect(openPrintDocument({ title: 'T', subtitle: '', sections: [] })).toBe(true);
         expect(write).toHaveBeenCalledWith(expect.stringContaining('<h1>T</h1>'));
-        expect(close).toHaveBeenCalled();
+        expect(calls).toEqual(['write', 'close', 'focus', 'print']);
         expect(openPrintDocument({ title: 'T', subtitle: '', sections: [] })).toBe(false);
         expect(open).toHaveBeenCalledTimes(2);
     });
