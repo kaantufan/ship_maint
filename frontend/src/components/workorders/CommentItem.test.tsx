@@ -50,6 +50,35 @@ describe('CommentItem attachments', () => {
         await waitFor(() => expect(mocks.toast.error).toHaveBeenCalledWith('common.downloadFailed'));
     });
 
+    it('edits the text of an own comment and keeps its attachments on the object passed back', () => {
+        const onEdit = vi.fn();
+        const attachments = [{ documentId: 'doc-1', name: 'pump.jpg', type: 'image/jpeg' }];
+        render(<CommentItem comment={{ ...baseComment, attachments }} isOwn onEdit={onEdit} onDelete={vi.fn()} />);
+
+        fireEvent.click(screen.getByTitle('common.edit'));
+        fireEvent.change(screen.getByRole('textbox'), { target: { value: '  Seal replaced ' } });
+        fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+        expect(onEdit).toHaveBeenCalledWith(expect.objectContaining({ id: 'c-1', content: 'Seal replaced' }));
+
+        fireEvent.click(screen.getByTitle('common.edit'));
+        fireEvent.change(screen.getByRole('textbox'), { target: { value: 'discard me' } });
+        fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }));
+        expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+        expect(onEdit).toHaveBeenCalledTimes(1);
+    });
+
+    it('deletes an own comment only after confirmation', () => {
+        const onDelete = vi.fn();
+        render(<CommentItem comment={{ ...baseComment, attachments: [] }} isOwn onEdit={vi.fn()} onDelete={onDelete} />);
+
+        fireEvent.click(screen.getByTitle('common.delete'));
+        fireEvent.click(screen.getByRole('button', { name: 'common.no' }));
+        expect(onDelete).not.toHaveBeenCalled();
+        fireEvent.click(screen.getByTitle('common.delete'));
+        fireEvent.click(screen.getByRole('button', { name: 'common.yes' }));
+        expect(onDelete).toHaveBeenCalledWith('c-1');
+    });
+
     it('shows legacy browser-only photos and mobile evidence as unavailable text, never as links', () => {
         renderItem([
             { url: 'blob:https://app.example/123', type: 'image/png', name: 'old.png' },
