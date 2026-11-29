@@ -703,7 +703,8 @@ describe('mobile field request boundary', () => {
     });
 
     it('notifies assignee and creator after a committed mobile DEFER and nobody on a version conflict', async () => {
-        const row = pendingReviewWorkOrder({ status: 'OPEN', version: 3, createdById: 'requester-1', assignedToId: 'crew-1' });
+        // The locked principal is the assigned technician; pausing is execution (assignee only).
+        const row = pendingReviewWorkOrder({ status: 'OPEN', version: 3, createdById: 'requester-1', assignedToId: USER_ID });
         const command = {
             protocolVersion: 2, schemaVersion: 1, facilityId: FACILITY_ID,
             command: 'DEFER', expectedVersion: 3, reasonCode: 'WAIT_PART', note: 'Seal ordered',
@@ -725,11 +726,16 @@ describe('mobile field request boundary', () => {
             companyId: COMPANY_ID,
             facilityId: FACILITY_ID,
             workOrderId: REQUEST_ID,
-            userIds: ['crew-1', 'requester-1'],
+            userIds: [USER_ID, 'requester-1'],
             actorId: USER_ID,
         });
 
         vi.mocked(notifyMobileRecordChanged).mockClear();
+        vi.mocked(db.workOrder.findFirst).mockResolvedValueOnce({ ...row, assignedToId: 'crew-1' } as never);
+        await expect(service.commandWorkOrder(mobileAuth(UserRole.ADMIN), REQUEST_ID, command))
+            .rejects.toMatchObject({ statusCode: 403, code: 'MOBILE_WORK_EXECUTION_FORBIDDEN' });
+        expect(notifyMobileRecordChanged).not.toHaveBeenCalled();
+
         vi.mocked(db.workOrder.updateMany).mockResolvedValueOnce({ count: 0 });
         await expect(service.commandWorkOrder(mobileAuth(UserRole.ADMIN), REQUEST_ID, command))
             .rejects.toMatchObject({ code: 'MOBILE_VERSION_CONFLICT' });

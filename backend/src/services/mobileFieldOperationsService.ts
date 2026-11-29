@@ -33,6 +33,7 @@ import {
     assertMobileWorkReviewRole,
     assertMobileWorkReadRole,
     MOBILE_FIELD_CAPABILITIES,
+    mobileExecutesAnyWorkOrder,
     mobileRequestScope,
     mobileWorkOrderScope,
     requireMobileCapability,
@@ -1047,6 +1048,10 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
                     throw new MobileApiError(409, 'MOBILE_VERSION_CONFLICT', 'Work order changed before the command was submitted');
                 }
                 if (command.command === 'DEFER' || command.command === 'RESUME') {
+                    // Pausing and resuming is execution: the web rule (assignee, WORK_ORDER_MANAGE, admin).
+                    if (!mobileExecutesAnyWorkOrder(currentAuth.user) && loaded.row.assignedToId !== currentAuth.user.id) {
+                        throw new MobileApiError(403, 'MOBILE_WORK_EXECUTION_FORBIDDEN', 'Only the assignee or a work-order manager can change this work order');
+                    }
                     const updated = await tx.workOrder.updateMany({
                         where: {
                             ...mobileWorkOrderScope(currentAuth, command.facilityId, workOrderId),

@@ -1274,6 +1274,17 @@ describe('mobile durable-sync reads', () => {
                 where: expect.objectContaining({ status: { notIn: ['DRAFT', 'COMPLETED', 'CANCELLED'] } }),
             }));
         }
+
+        // A manager's My Work is what the app lets them execute: assigned work unless the rank manages work orders.
+        for (const [rank, assigneeOnly] of [[null, true], [{ permissions: ['WORK_ORDER_MANAGE'] }, false]] as const) {
+            const managerState = changesDatabase();
+            const managerService = createMobileSyncService({ tenantDb: () => managerState.db, tokenService: fixture.tokenService, cursorSecret: 'cursor-secret-at-least-32-characters', now: () => NOW });
+            const manager = context(UserRole.MANAGER);
+            await managerService.getMyWork({ ...manager, user: { ...manager.user, rank: rank as never } }, ids.facility, {});
+            const where = ((managerState.db as unknown as { workOrder: { findMany: ReturnType<typeof vi.fn> } })
+                .workOrder.findMany.mock.calls[0]![0] as { where: Record<string, unknown> }).where;
+            expect('assignedToId' in where).toBe(assigneeOnly);
+        }
     });
 
     it('reprojects incremental operation events into strict My Work payloads and truthful tombstones', async () => {
