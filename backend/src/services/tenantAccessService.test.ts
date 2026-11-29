@@ -1078,6 +1078,8 @@ describe('tenant access email and account lifecycle mutations', () => {
             await createTenantAccess(db, actor, { name: 'Mehmet Yılmaz', email: 'mehmet2@example.com', operationalRankId: 'rank-1' });
             expect(baseUserLookup).toHaveBeenCalledWith({
                 where: { username_companyId: { username: 'mehmet.yilmaz', companyId: actor.companyId } },
+                // Existence only: a base-client lookup never loads the password hash.
+                select: { id: true },
             });
             return db.user.create.mock.calls[0][0].data.username;
         };

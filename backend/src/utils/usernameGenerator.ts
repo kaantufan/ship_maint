@@ -50,6 +50,7 @@ export async function generateUsername(
     // Check if base username is available
     const existing = await db.user.findUnique({
         where: { username_companyId: { username: base, companyId } },
+        select: { id: true },
     });
 
     if (!existing) return base;
@@ -59,6 +60,7 @@ export async function generateUsername(
         const candidate = `${base}${i}`;
         const exists = await db.user.findUnique({
             where: { username_companyId: { username: candidate, companyId } },
+            select: { id: true },
         });
         if (!exists) return candidate;
     }
@@ -109,6 +111,7 @@ export async function generateUsernameFromEmail(
     // Check if base username is available
     const existing = await db.user.findUnique({
         where: { username_companyId: { username: base, companyId } },
+        select: { id: true },
     });
 
     if (!existing) return base;
@@ -118,6 +121,7 @@ export async function generateUsernameFromEmail(
         const candidate = `${base}${i}`;
         const exists = await db.user.findUnique({
             where: { username_companyId: { username: candidate, companyId } },
+            select: { id: true },
         });
         if (!exists) return candidate;
     }

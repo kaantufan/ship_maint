@@ -334,13 +334,14 @@ describe('generateUsername', () => {
         expect(result).toBe('john.doe');
     });
 
-    it('passes companyId to the uniqueness check', async () => {
+    it('passes companyId to the uniqueness check and selects only the id', async () => {
         mockDb.user.findUnique.mockResolvedValue(null);
 
         await generateUsername('Test User', 'comp-xyz', mockDb);
 
         expect(mockDb.user.findUnique).toHaveBeenCalledWith({
             where: { username_companyId: { username: 'test.user', companyId: 'comp-xyz' } },
+            select: { id: true },
         });
     });
 });
