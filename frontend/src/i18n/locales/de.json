@@ -575,6 +575,7 @@
     "confirmDeleteTimeEntryTitle": "Zeiteintrag löschen?",
     "totalTime": "Gesamtzeit",
     "checklistStepRemoved": "Schritt entfernt",
+    "saveAsDraft": "Als Entwurf speichern",
     "commentPhotos": {
       "invalid": "{{name}}: Es können nur JPEG-, PNG-, GIF- oder WebP-Fotos angehängt werden",
       "tooLarge": "{{name}} ist größer als 10 MB und wurde nicht angehängt",

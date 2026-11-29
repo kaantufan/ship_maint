@@ -47,6 +47,8 @@ interface WorkOrderCreateModalProps {
     canAssign: boolean;
     currentFacilityId: string | null;
     defaultFacilityId?: string;
+    /** Called with the new work order id, e.g. to open it. */
+    onCreated?: (id: string) => void;
 }
 
 interface CreateForm {
@@ -72,6 +74,7 @@ function WorkOrderCreateModal({
     canAssign,
     currentFacilityId,
     defaultFacilityId,
+    onCreated,
 }: WorkOrderCreateModalProps) {
     const { t: i18t } = useTranslation();
     const t = useTerminology();
@@ -239,7 +242,8 @@ function WorkOrderCreateModal({
     const assignablePersonnelIds = new Set(personnel.map((person) => person.id));
     const scopedTechSuggestions = techSuggestions.filter((tech) => assignablePersonnelIds.has(tech.id));
 
-    const handleCreate = async () => {
+    // Open by default so the job can be started at once; a draft is an explicit choice.
+    const handleCreate = async (asDraft = false) => {
         if (!form.title.trim()) return;
         if (cascadeSubmissionBlocked) return;
         // B3: facility is mandatory — otherwise the WO is invisible in facility-filtered lists
@@ -254,6 +258,7 @@ function WorkOrderCreateModal({
                 type: form.type,
                 priority: form.priority,
                 facilityId: form.facilityId,
+                status: asDraft ? 'DRAFT' : 'OPEN',
             };
             if (form.description) payload.description = form.description;
             if (form.scheduledDate) payload.scheduledDate = form.scheduledDate;
@@ -274,6 +279,7 @@ function WorkOrderCreateModal({
                 toast(`Repeat issue: this part had ${result.repeatIssueAlert.count} similar issue(s) in the last 90 days`, { icon: '⚠️', duration: 6000 });
             }
             queryClient.invalidateQueries({ queryKey: ['workOrders'] });
+            if (result?.data?.id) onCreated?.(result.data.id);
         } catch (error: any) {
             console.error('Failed to create work order:', error);
             const offlineMessage = offlineMutationMessage(error, (key, defaultValue) => i18t(key, defaultValue));
@@ -583,7 +589,15 @@ function WorkOrderCreateModal({
                 <button type="button" onClick={onClose} className="btn-secondary">{i18t('common.cancel')}</button>
                 <button
                     type="button"
-                    onClick={handleCreate}
+                    onClick={() => handleCreate(true)}
+                    disabled={submitting || cascadeSubmissionBlocked || !form.title.trim() || !form.facilityId}
+                    className="btn-secondary"
+                >
+                    {i18t('workOrders.saveAsDraft')}
+                </button>
+                <button
+                    type="button"
+                    onClick={() => handleCreate()}
                     disabled={submitting || cascadeSubmissionBlocked || !form.title.trim() || !form.facilityId}
                     aria-describedby={!form.title.trim() || !form.facilityId ? fid('required-hint') : undefined}
                     className="btn-primary"

@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueries } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import {
@@ -97,6 +97,7 @@ export default function WorkOrders() {
         i18t,
     ) || t.workOrders;
     const [searchParams, setSearchParams] = useSearchParams();
+    const navigate = useNavigate();
     const [viewMode, setViewMode] = useState<'list' | 'kanban'>('list');
     const [filtersOpen, setFiltersOpen] = useState(false);
     const [searchQuery, setSearchQuery] = useState('');
@@ -609,6 +610,7 @@ export default function WorkOrders() {
                 canAssign={isAdmin(user)}
                 currentFacilityId={currentFacility?.id || null}
                 defaultFacilityId={(user as any)?.primaryFacilityId}
+                onCreated={(id) => navigate(`/work-orders/${id}`)}
             />
         </div>
     );

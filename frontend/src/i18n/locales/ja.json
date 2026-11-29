@@ -575,6 +575,7 @@
     "confirmDeleteTimeEntryTitle": "作業時間記録を削除しますか？",
     "totalTime": "合計時間",
     "checklistStepRemoved": "ステップを削除しました",
+    "saveAsDraft": "下書きとして保存",
     "commentPhotos": {
       "invalid": "{{name}}: 添付できるのは JPEG、PNG、GIF、WebP の写真のみです",
       "tooLarge": "{{name}} は 10 MB を超えているため添付されませんでした",

@@ -25,6 +25,8 @@ export interface CreateWorkOrderInput {
     partId?: string;
     assignedToId?: string;
     checklist?: { description: string }[];
+    /** Web form choice; omitted keeps the historical DRAFT default for other API callers. */
+    status?: 'DRAFT' | 'OPEN';
 }
 
 export interface UpdateWorkOrderInput {
@@ -477,6 +479,9 @@ export async function createWorkOrder(
     input: CreateWorkOrderInput,
     user: WorkOrderActor
 ) {
+    if (input.status !== undefined && input.status !== 'DRAFT' && input.status !== 'OPEN') {
+        throw new BusinessRuleError('status must be DRAFT or OPEN');
+    }
     await validateWorkOrderRelations(db, input, user);
 
     // Snapshot lookups (fire before create)
@@ -501,7 +506,7 @@ export async function createWorkOrder(
             workOrderNumber,
             type: input.type || 'PLANNED',
             priority: input.priority || 'MEDIUM',
-            status: 'DRAFT',
+            status: input.status ?? 'DRAFT',
             title: input.title,
             description: input.description,
             scheduledDate: input.scheduledDate ? new Date(input.scheduledDate) : null,

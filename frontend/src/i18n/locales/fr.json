@@ -575,6 +575,7 @@
     "confirmDeleteTimeEntryTitle": "Supprimer l'entrée de temps ?",
     "totalTime": "Temps total",
     "checklistStepRemoved": "Étape supprimée",
+    "saveAsDraft": "Enregistrer comme brouillon",
     "commentPhotos": {
       "invalid": "{{name}} : seules les photos JPEG, PNG, GIF ou WebP peuvent être jointes",
       "tooLarge": "{{name}} dépasse 10 Mo et n'a pas été joint",

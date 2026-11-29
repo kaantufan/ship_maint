@@ -575,6 +575,7 @@
     "confirmDeleteTimeEntryTitle": "시간 기록을 삭제하시겠습니까?",
     "totalTime": "총 시간",
     "checklistStepRemoved": "단계가 삭제되었습니다",
+    "saveAsDraft": "임시 저장",
     "commentPhotos": {
       "invalid": "{{name}}: JPEG, PNG, GIF 또는 WebP 사진만 첨부할 수 있습니다",
       "tooLarge": "{{name}}은(는) 10MB를 초과하여 첨부되지 않았습니다",

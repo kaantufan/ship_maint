@@ -575,6 +575,7 @@
     "confirmDeleteTimeEntryTitle": "¿Eliminar el registro de tiempo?",
     "totalTime": "Tiempo total",
     "checklistStepRemoved": "Paso eliminado",
+    "saveAsDraft": "Guardar como borrador",
     "commentPhotos": {
       "invalid": "{{name}}: solo se pueden adjuntar fotos JPEG, PNG, GIF o WebP",
       "tooLarge": "{{name}} supera los 10 MB y no se adjuntó",

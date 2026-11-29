@@ -575,6 +575,7 @@
     "confirmDeleteTimeEntryTitle": "要删除此工时记录吗？",
     "totalTime": "总工时",
     "checklistStepRemoved": "步骤已移除",
+    "saveAsDraft": "保存为草稿",
     "commentPhotos": {
       "invalid": "{{name}}：只能附加 JPEG、PNG、GIF 或 WebP 照片",
       "tooLarge": "{{name}} 超过 10 MB，未附加",

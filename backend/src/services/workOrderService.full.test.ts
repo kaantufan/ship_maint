@@ -225,6 +225,22 @@ describe('createWorkOrder', () => {
         );
     });
 
+    it('creates an open work order when the form asks for it', async () => {
+        db.workOrder.create.mockResolvedValue(buildWorkOrder({ status: 'OPEN' }));
+
+        await createWorkOrder(db, { title: 'Fix pump', status: 'OPEN' }, testUser);
+
+        expect(db.workOrder.create).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({ status: 'OPEN' }),
+        }));
+    });
+
+    it('rejects any other creation status before writing', async () => {
+        await expect(createWorkOrder(db, { title: 'Fix pump', status: 'COMPLETED' as never }, testUser))
+            .rejects.toThrow('status must be DRAFT or OPEN');
+        expect(db.workOrder.create).not.toHaveBeenCalled();
+    });
+
     it('creates a work order with custom type, priority and dates', async () => {
         const created = buildWorkOrder({ type: 'EMERGENCY', priority: 'CRITICAL' });
         db.workOrder.findFirst.mockResolvedValue(null);

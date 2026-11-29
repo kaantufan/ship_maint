@@ -619,6 +619,7 @@
     "confirmDeleteTimeEntryTitle": "Zaman kaydı silinsin mi?",
     "totalTime": "Toplam Süre",
     "checklistStepRemoved": "Adım kaldırıldı",
+    "saveAsDraft": "Taslak olarak kaydet",
     "commentPhotos": {
       "invalid": "{{name}}: yalnızca JPEG, PNG, GIF veya WebP fotoğraf eklenebilir",
       "tooLarge": "{{name}} 10 MB'tan büyük olduğu için eklenmedi",

@@ -575,6 +575,7 @@
     "confirmDeleteTimeEntryTitle": "هل تريد حذف إدخال الوقت؟",
     "totalTime": "إجمالي الوقت",
     "checklistStepRemoved": "تمت إزالة الخطوة",
+    "saveAsDraft": "حفظ كمسودة",
     "commentPhotos": {
       "invalid": "{{name}}: يمكن إرفاق صور JPEG أو PNG أو GIF أو WebP فقط",
       "tooLarge": "حجم {{name}} أكبر من 10 ميغابايت ولم يتم إرفاقه",
