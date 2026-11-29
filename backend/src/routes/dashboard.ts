@@ -36,6 +36,32 @@ function buildActivePartScope(
     };
 }
 
+/** Parts that can fall due by running hours. */
+const HOURS_TRACKED_WHERE = { runningHoursEnabled: true, nextMaintenanceHours: { not: null } };
+
+type HoursDueFields = {
+    runningHoursEnabled?: boolean;
+    currentRunningHours?: number;
+    nextMaintenanceHours?: number | null;
+    warningHoursBefore?: number;
+};
+
+/**
+ * Running-hours due state, with the window the planned-work-order scheduler opens orders in:
+ * overdue once the counter reaches nextMaintenanceHours, upcoming within warningHoursBefore.
+ */
+function hoursDue(part: HoursDueFields) {
+    if (!part.runningHoursEnabled || part.nextMaintenanceHours == null) {
+        return { hoursRemaining: null, hoursOverdue: false, hoursUpcoming: false };
+    }
+    const hoursRemaining = part.nextMaintenanceHours - (part.currentRunningHours ?? 0);
+    return {
+        hoursRemaining,
+        hoursOverdue: hoursRemaining <= 0,
+        hoursUpcoming: hoursRemaining > 0 && hoursRemaining <= (part.warningHoursBefore ?? 0),
+    };
+}
+
 /** Open work orders past their due date (ON_HOLD is paused, drafts are not yet released). */
 function buildOverdueWorkOrderWhere(
     accessibleFacilityIds: string[] | null,
@@ -227,13 +253,43 @@ router.get('/stats', authenticate, async (req: Request, res: Response) => {
             slaCountPromise
         ]);
 
+        // A part is overdue when its date or its counter is past due, upcoming otherwise when
+        // either falls in its window; each part counts once.
+        // shortcut: hours-tracked parts are read and evaluated in memory (three columns cannot be
+        // compared in a Prisma filter); fine for fleet-sized tenants, move to SQL past thousands.
+        const hoursTracked = await db.part.findMany({
+            where: { ...partWhere, ...HOURS_TRACKED_WHERE },
+            select: {
+                nextMaintenanceDate: true,
+                runningHoursEnabled: true,
+                currentRunningHours: true,
+                nextMaintenanceHours: true,
+                warningHoursBefore: true,
+            },
+        });
+        const weekEnd = now.getTime() + 7 * 24 * 60 * 60 * 1000;
+        let overdueMaintenanceCount = overdueCount;
+        let upcomingMaintenanceCount = upcomingCount;
+        for (const part of hoursTracked ?? []) {
+            const due = hoursDue(part);
+            const date = part.nextMaintenanceDate?.getTime();
+            const dateOverdue = date !== undefined && date < now.getTime();
+            const dateUpcoming = date !== undefined && date >= now.getTime() && date <= weekEnd;
+            if (due.hoursOverdue && !dateOverdue) {
+                overdueMaintenanceCount += 1;
+                if (dateUpcoming) upcomingMaintenanceCount -= 1;
+            } else if (due.hoursUpcoming && !dateOverdue && !dateUpcoming) {
+                upcomingMaintenanceCount += 1;
+            }
+        }
+
         // V7.1 — Basit healthScore: (1 - overdueOrani) * 100
         const healthScore = partCount > 0
-            ? Math.max(0, Math.min(100, Math.round((1 - overdueCount / partCount) * 100)))
+            ? Math.max(0, Math.min(100, Math.round((1 - overdueMaintenanceCount / partCount) * 100)))
             : null;
 
         // Overdue parts and overdue work orders are both "needs attention now".
-        const criticalCount = overdueCount + overdueWorkOrderCount;
+        const criticalCount = overdueMaintenanceCount + overdueWorkOrderCount;
 
         // V7.1 — Sektör-aware response (Dashboard.tsx getHealthKpi/getCriticalKpi/getActiveWorkKpi resolverleri buna bakar)
         const data = {
@@ -241,9 +297,9 @@ router.get('/stats', authenticate, async (req: Request, res: Response) => {
             facilities: facilityCount,
             parts: partCount,
             pendingApprovals: pendingCount,
-            overdueMaintenance: overdueCount,
+            overdueMaintenance: overdueMaintenanceCount,
             overdueWorkOrders: overdueWorkOrderCount,
-            upcomingMaintenance: upcomingCount,
+            upcomingMaintenance: upcomingMaintenanceCount,
             lowStockItems: lowStockCount,
             quarantinedInventoryItems: quarantinedInventoryCount,
             openWorkOrders: openWorkOrderCount,
@@ -307,7 +363,11 @@ router.get('/upcoming', authenticate, async (req: Request, res: Response) => {
 
         const partWhere: any = {
             ...buildActivePartScope(accessibleFacilityIds, facilityId as string | undefined),
-            nextMaintenanceDate: { gte: now, lte: futureDate }
+            // Hours-tracked parts are read too and kept below only when due by hours.
+            OR: [
+                { nextMaintenanceDate: { gte: now, lte: futureDate } },
+                HOURS_TRACKED_WHERE,
+            ]
         };
 
         const parts = await db.part.findMany({
@@ -322,24 +382,32 @@ router.get('/upcoming', authenticate, async (req: Request, res: Response) => {
             orderBy: { nextMaintenanceDate: 'asc' }
         });
 
-        const calendarEvents = parts.map(part => ({
-            id: part.id,
-            title: `${part.name} Maintenance`,
-            date: part.nextMaintenanceDate,
-            facility: part.system.facility.name,
-            system: part.system.name,
-            criticality: part.criticality,
-            daysRemaining: part.nextMaintenanceDate
-                ? Math.ceil((part.nextMaintenanceDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24))
-                : null,
-            // Running hours info
-            runningHoursEnabled: (part as any).runningHoursEnabled || false,
-            currentRunningHours: (part as any).currentRunningHours || 0,
-            nextMaintenanceHours: (part as any).nextMaintenanceHours || null,
-            hoursRemaining: (part as any).runningHoursEnabled && (part as any).nextMaintenanceHours != null
-                ? Math.round((part as any).nextMaintenanceHours - (part as any).currentRunningHours)
-                : null
-        }));
+        const inDateWindow = (date: Date | null) =>
+            !!date && date.getTime() >= now.getTime() && date.getTime() <= futureDate.getTime();
+        // A part overdue by date or by hours is listed under /overdue only (overdue wins).
+        const calendarEvents = parts.flatMap(part => {
+            const due = hoursDue(part);
+            const dateDue = inDateWindow(part.nextMaintenanceDate);
+            const dateOverdue = !!part.nextMaintenanceDate && part.nextMaintenanceDate.getTime() < now.getTime();
+            if (dateOverdue || due.hoursOverdue || (!dateDue && !due.hoursUpcoming)) return [];
+            return [{
+                id: part.id,
+                title: `${part.name} Maintenance`,
+                date: part.nextMaintenanceDate,
+                facility: part.system.facility.name,
+                system: part.system.name,
+                criticality: part.criticality,
+                daysRemaining: dateDue
+                    ? Math.ceil((part.nextMaintenanceDate!.getTime() - now.getTime()) / (1000 * 60 * 60 * 24))
+                    : null,
+                // Running hours info
+                runningHoursEnabled: part.runningHoursEnabled || false,
+                currentRunningHours: part.currentRunningHours || 0,
+                nextMaintenanceHours: part.nextMaintenanceHours ?? null,
+                hoursRemaining: due.hoursRemaining === null ? null : Math.round(due.hoursRemaining),
+                dueByHours: due.hoursUpcoming,
+            }];
+        });
 
         res.json({ success: true, data: calendarEvents });
     } catch (error) {
@@ -365,7 +433,8 @@ router.get('/overdue', authenticate, async (req: Request, res: Response) => {
 
         const partWhere: any = {
             ...buildActivePartScope(accessibleFacilityIds, facilityId as string | undefined),
-            nextMaintenanceDate: { lt: now }
+            // Hours-tracked parts are read too and kept below only when overdue by hours.
+            OR: [{ nextMaintenanceDate: { lt: now } }, HOURS_TRACKED_WHERE]
         };
 
         const parts = await db.part.findMany({
@@ -380,24 +449,28 @@ router.get('/overdue', authenticate, async (req: Request, res: Response) => {
             orderBy: { nextMaintenanceDate: 'asc' }
         });
 
-        const overdueItems = parts.map(part => ({
-            id: part.id,
-            name: part.name,
-            facility: part.system.facility.name,
-            system: part.system.name,
-            dueDate: part.nextMaintenanceDate,
-            daysOverdue: part.nextMaintenanceDate
-                ? Math.abs(Math.ceil((now.getTime() - part.nextMaintenanceDate.getTime()) / (1000 * 60 * 60 * 24)))
-                : null,
-            criticality: part.criticality,
-            // Running hours info
-            runningHoursEnabled: (part as any).runningHoursEnabled || false,
-            currentRunningHours: (part as any).currentRunningHours || 0,
-            nextMaintenanceHours: (part as any).nextMaintenanceHours || null,
-            hoursOverdue: (part as any).runningHoursEnabled && (part as any).nextMaintenanceHours != null
-                ? Math.round((part as any).currentRunningHours - (part as any).nextMaintenanceHours)
-                : null
-        }));
+        const overdueItems = parts.flatMap(part => {
+            const due = hoursDue(part);
+            const dateOverdue = !!part.nextMaintenanceDate && part.nextMaintenanceDate.getTime() < now.getTime();
+            if (!dateOverdue && !due.hoursOverdue) return [];
+            return [{
+                id: part.id,
+                name: part.name,
+                facility: part.system.facility.name,
+                system: part.system.name,
+                dueDate: part.nextMaintenanceDate,
+                daysOverdue: dateOverdue
+                    ? Math.abs(Math.ceil((now.getTime() - part.nextMaintenanceDate!.getTime()) / (1000 * 60 * 60 * 24)))
+                    : null,
+                criticality: part.criticality,
+                // Running hours info
+                runningHoursEnabled: part.runningHoursEnabled || false,
+                currentRunningHours: part.currentRunningHours || 0,
+                nextMaintenanceHours: part.nextMaintenanceHours ?? null,
+                hoursOverdue: due.hoursRemaining === null ? null : Math.round(-due.hoursRemaining),
+                dueByHours: due.hoursOverdue,
+            }];
+        });
 
         res.json({ success: true, data: overdueItems });
     } catch (error) {

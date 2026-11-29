@@ -242,6 +242,76 @@ describe('WorkOrderDetail', () => {
         expect(client.getQueryState(listKey)?.isInvalidated).toBe(true);
     });
 
+    it('asks for the counter on a metered part, prefilled and not below the current value', async () => {
+        mockAuthState.user = { id: 'manager-1', role: 'MANAGER' };
+        mockWorkOrdersAPI.getById.mockResolvedValue({
+            data: buildWorkOrder({
+                status: 'IN_PROGRESS',
+                part: { id: 'part-1', name: 'Main engine', runningHoursEnabled: true, currentRunningHours: 1500 },
+            }),
+        });
+        renderWorkOrder();
+
+        fireEvent.click(await screen.findByRole('button', { name: 'workOrders.complete' }));
+        const dialog = await screen.findByRole('dialog', { name: 'workOrders.completeModalTitle' });
+        const counter = within(dialog).getByLabelText('workOrders.completionCounter');
+        expect(counter).toHaveValue(1500);
+
+        fireEvent.change(counter, { target: { value: '1400' } });
+        fireEvent.click(within(dialog).getByRole('button', { name: 'workOrders.complete' }));
+        expect(await within(dialog).findByRole('alert')).toHaveTextContent('runningHours.valueTooLow');
+        expect(mockWorkOrdersAPI.complete).not.toHaveBeenCalled();
+
+        fireEvent.change(counter, { target: { value: '1520' } });
+        fireEvent.click(within(dialog).getByRole('button', { name: 'workOrders.complete' }));
+        await waitFor(() => expect(mockWorkOrdersAPI.complete).toHaveBeenCalledWith('wo-1', expect.objectContaining({
+            runningHoursReading: 1520,
+            version: 1,
+        })));
+    });
+
+    it('leaves an untouched counter to the server, so a reading recorded meanwhile cannot make it too low', async () => {
+        mockAuthState.user = { id: 'manager-1', role: 'MANAGER' };
+        mockWorkOrdersAPI.getById.mockResolvedValue({
+            data: buildWorkOrder({
+                status: 'IN_PROGRESS',
+                part: { id: 'part-1', name: 'Main engine', runningHoursEnabled: true, currentRunningHours: 1500 },
+            }),
+        });
+        renderWorkOrder();
+
+        fireEvent.click(await screen.findByRole('button', { name: 'workOrders.complete' }));
+        const dialog = await screen.findByRole('dialog', { name: 'workOrders.completeModalTitle' });
+        fireEvent.click(within(dialog).getByRole('button', { name: 'workOrders.complete' }));
+
+        await waitFor(() => expect(mockWorkOrdersAPI.complete).toHaveBeenCalled());
+        expect(mockWorkOrdersAPI.complete.mock.calls[0][1].runningHoursReading).toBeUndefined();
+    });
+
+    it('refreshes the counter and says what it is now when the server finds the typed value too low', async () => {
+        mockAuthState.user = { id: 'manager-1', role: 'MANAGER' };
+        const atLoad = buildWorkOrder({
+            status: 'IN_PROGRESS',
+            part: { id: 'part-1', name: 'Main engine', runningHoursEnabled: true, currentRunningHours: 1000 },
+        });
+        mockWorkOrdersAPI.getById.mockResolvedValue({ data: atLoad });
+        mockWorkOrdersAPI.complete.mockRejectedValue({ response: { status: 400, data: { success: false, error: 'Cannot record' } } });
+        renderWorkOrder();
+
+        fireEvent.click(await screen.findByRole('button', { name: 'workOrders.complete' }));
+        const dialog = await screen.findByRole('dialog', { name: 'workOrders.completeModalTitle' });
+        const counter = within(dialog).getByLabelText('workOrders.completionCounter');
+        fireEvent.change(counter, { target: { value: '1005' } });
+        mockWorkOrdersAPI.getById.mockResolvedValue({
+            data: { ...atLoad, part: { id: 'part-1', name: 'Main engine', runningHoursEnabled: true, currentRunningHours: 1012 } },
+        });
+        fireEvent.click(within(dialog).getByRole('button', { name: 'workOrders.complete' }));
+
+        expect(await within(dialog).findByRole('alert')).toHaveTextContent('runningHours.valueTooLow');
+        expect(counter).toHaveValue(1012);
+        expect(mockToast.error).not.toHaveBeenCalled();
+    });
+
     it.each([400, 403])('renders the canonical completion error message for HTTP %s', async (status) => {
         mockAuthState.user = { id: 'manager-1', role: 'MANAGER' };
         mockWorkOrdersAPI.getById.mockResolvedValue({

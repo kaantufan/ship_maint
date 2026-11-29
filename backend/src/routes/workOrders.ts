@@ -483,7 +483,9 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
                 part: {
                     select: {
                         id: true, name: true, partNumber: true, criticality: true,
-                        maintenanceIntervalDays: true, lastMaintenanceDate: true, nextMaintenanceDate: true
+                        maintenanceIntervalDays: true, lastMaintenanceDate: true, nextMaintenanceDate: true,
+                        // The completion dialog asks for the counter, prefilled with the current one.
+                        runningHoursEnabled: true, currentRunningHours: true
                     }
                 },
                 assignedTo: { select: { id: true, name: true, email: true, rank: { select: { name: true } } } },

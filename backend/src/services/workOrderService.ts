@@ -49,6 +49,8 @@ export interface CompleteWorkOrderInput {
     workDescription?: string;
     actualHours?: number;
     notes?: string;
+    /** Counter at completion for a part with running-hours tracking; omitted keeps the current counter. */
+    runningHoursReading?: number;
     version: number;
 }
 
@@ -926,6 +928,46 @@ export async function changeWorkOrderStatus(
 }
 
 /**
+ * The counter at completion for a part with running-hours tracking (null otherwise): the value
+ * the technician entered or, when omitted, the current counter. It may not be below the counter;
+ * a higher value is recorded as a reading with the same forward-only compare-and-set as
+ * POST /parts/:partId/running-hours. Approval then sets last maintenance and the next due point.
+ */
+async function recordCompletionCounter(
+    tx: WorkOrderTransactionClient,
+    part: { id: string; runningHoursEnabled: boolean; currentRunningHours: number } | null | undefined,
+    entered: number | undefined,
+    user: WorkOrderExecutionActor,
+    actorName: string | null,
+): Promise<number | null> {
+    if (!part?.runningHoursEnabled) return null;
+    const reading = entered ?? part.currentRunningHours;
+    if (!Number.isFinite(reading) || reading < part.currentRunningHours) {
+        throw new BusinessRuleError(
+            `Cannot record a running-hours reading (${reading}) below the current counter (${part.currentRunningHours})`
+        );
+    }
+    if (reading === part.currentRunningHours) return reading;
+    const advanced = await tx.part.updateMany({
+        where: { id: part.id, companyId: user.companyId, currentRunningHours: { lte: reading } },
+        data: { currentRunningHours: reading },
+    });
+    // A larger reading committed meanwhile: the counter the dialog showed is stale.
+    if (advanced.count !== 1) throw new OptimisticLockError();
+    await tx.runningHoursLog.create({
+        data: {
+            reading,
+            notes: null,
+            partId: part.id,
+            recordedById: user.id,
+            recordedByNameSnapshot: actorName,
+            companyId: user.companyId,
+        },
+    });
+    return reading;
+}
+
+/**
  * Complete a work order and optionally create a linked maintenance record.
  * This is an atomic operation — both the work order update and 
  * maintenance record creation happen in a single transaction.
@@ -984,12 +1026,16 @@ export async function completeWorkOrder(
 
         // Create maintenance record if part is linked
         if (liveWorkOrder.partId) {
+            const runningHoursReading = await recordCompletionCounter(
+                tx, liveWorkOrder.part, input.runningHoursReading, user, liveActor.name,
+            );
             const record = await tx.maintenanceRecord.create({
                 data: {
                     partId: liveWorkOrder.partId,
                     performedDate: new Date(),
                     workDescription: input.workDescription || liveWorkOrder.title,
                     notes: input.notes || liveWorkOrder.description,
+                    runningHoursReading,
                     performedById: user.id,
                     performedByNameSnapshot: liveActor.name,
                     status: 'PENDING',

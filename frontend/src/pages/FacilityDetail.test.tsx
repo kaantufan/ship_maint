@@ -289,6 +289,25 @@ describe('FacilityDetail responsive hierarchy actions', () => {
         await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     });
 
+    it('asks before saving a counter that rises more than 24 hours per day since the last reading', async () => {
+        mockRunningHoursAPI.update.mockResolvedValue({ success: true });
+        Object.assign(mockRunningHoursAPI, {
+            getHistory: vi.fn().mockResolvedValue({ data: [{ recordedAt: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString() }] }),
+        });
+        renderPage();
+        fireEvent.click(await screen.findByRole('button', { expanded: false }));
+        fireEvent.click(await screen.findByRole('button', { name: `Update counter: ${facility.systems[0].parts[0].name}` }));
+        const dialog = await screen.findByRole('dialog');
+
+        fireEvent.change(within(dialog).getByLabelText(/^runningHours\.newValueLabel/), { target: { value: '5000' } });
+        fireEvent.click(within(dialog).getByRole('button', { name: 'common.update' }));
+
+        fireEvent.click(await screen.findByRole('button', { name: 'runningHours.implausibleConfirm' }));
+        await waitFor(() => expect(mockRunningHoursAPI.update).toHaveBeenCalledWith('part-1', 5000, undefined, undefined));
+        expect(mockRunningHoursAPI.update).toHaveBeenCalledTimes(1);
+        delete (mockRunningHoursAPI as { getHistory?: unknown }).getHistory;
+    });
+
     it('opens the QR label sheet for the facility and closes it again', async () => {
         renderPage();
 

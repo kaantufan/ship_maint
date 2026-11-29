@@ -169,13 +169,14 @@ export default function Dashboard() {
         id: item.id, title: item.title || item.name, date: item.date,
         facility: item.facility, system: item.system, type: 'upcoming' as const,
         daysRemaining: item.daysRemaining,
-    })), [upcoming]);
+    // The calendar places items on their date; parts due only by running hours have none there.
+    })).filter((event: { daysRemaining?: number | null }) => event.daysRemaining != null), [upcoming]);
 
     const calendarOverdue = useMemo(() => overdue.map((item: any) => ({
         id: item.id, title: item.name, date: item.dueDate,
         facility: item.facility, system: item.system, type: 'overdue' as const,
         daysOverdue: item.daysOverdue,
-    })), [overdue]);
+    })).filter((event: { daysOverdue?: number | null }) => event.daysOverdue != null), [overdue]);
 
     const showActionQueue = isRoleAtLeast(user, 'TECHNICIAN');
     const actionableActivities = useMemo(() => {
@@ -199,7 +200,8 @@ export default function Dashboard() {
     const setupComplete = isAdmin(user) && (stats.facilities ?? 0) > 0 && (stats.parts ?? 0) > 0;
     const approaching = useMemo(
         () => upcoming.filter((item: any) =>
-            typeof item.daysRemaining === 'number' && item.daysRemaining >= 0 && item.daysRemaining <= 30
+            item.dueByHours === true
+            || (typeof item.daysRemaining === 'number' && item.daysRemaining >= 0 && item.daysRemaining <= 30)
         ),
         [upcoming]
     );

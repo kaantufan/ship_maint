@@ -1223,6 +1223,69 @@ describe('completeWorkOrder', () => {
         expect(db.maintenanceRecord.create).not.toHaveBeenCalled();
     });
 
+    describe('counter at completion on a part with running-hours tracking (audit finding 22)', () => {
+        const meteredPart = { id: 'part-42', runningHoursEnabled: true, currentRunningHours: 1500 };
+        const metered = () => buildWorkOrder({ status: 'IN_PROGRESS', version: 1, partId: 'part-42', part: meteredPart });
+
+        beforeEach(() => {
+            db.part.updateMany = vi.fn().mockResolvedValue({ count: 1 });
+            db.runningHoursLog = { create: vi.fn().mockResolvedValue({ id: 'log-1' }) };
+        });
+
+        it('stores the current counter on the record when none is entered, without a new reading', async () => {
+            db.workOrder.findFirst.mockResolvedValue(metered());
+
+            await completeWorkOrder(db, 'wo-1', { version: 1 }, testUser);
+
+            expect(db.maintenanceRecord.create.mock.calls[0][0].data.runningHoursReading).toBe(1500);
+            expect(db.runningHoursLog.create).not.toHaveBeenCalled();
+        });
+
+        it('records a higher entered counter as a forward-only reading and stores it on the record', async () => {
+            db.workOrder.findFirst.mockResolvedValue(metered());
+
+            await completeWorkOrder(db, 'wo-1', { version: 1, runningHoursReading: 1520 }, testUser);
+
+            expect(db.part.updateMany).toHaveBeenCalledWith({
+                where: { id: 'part-42', companyId: testUser.companyId, currentRunningHours: { lte: 1520 } },
+                data: { currentRunningHours: 1520 },
+            });
+            expect(db.runningHoursLog.create).toHaveBeenCalledWith({
+                data: expect.objectContaining({ reading: 1520, partId: 'part-42', recordedById: testUser.id, companyId: testUser.companyId }),
+            });
+            expect(db.maintenanceRecord.create.mock.calls[0][0].data.runningHoursReading).toBe(1520);
+        });
+
+        it('refuses a counter below the current one', async () => {
+            db.workOrder.findFirst.mockResolvedValue(metered());
+
+            await expect(completeWorkOrder(db, 'wo-1', { version: 1, runningHoursReading: 1400 }, testUser))
+                .rejects.toThrow(BusinessRuleError);
+            expect(db.maintenanceRecord.create).not.toHaveBeenCalled();
+            expect(db.workOrder.updateMany).not.toHaveBeenCalled();
+        });
+
+        it('answers a conflict when a larger reading committed meanwhile', async () => {
+            db.workOrder.findFirst.mockResolvedValue(metered());
+            db.part.updateMany.mockResolvedValue({ count: 0 });
+
+            await expect(completeWorkOrder(db, 'wo-1', { version: 1, runningHoursReading: 1520 }, testUser))
+                .rejects.toThrow(OptimisticLockError);
+            expect(db.runningHoursLog.create).not.toHaveBeenCalled();
+        });
+
+        it('stores no counter for a part without tracking', async () => {
+            db.workOrder.findFirst.mockResolvedValue(buildWorkOrder({
+                status: 'IN_PROGRESS', version: 1, partId: 'part-42', part: { ...meteredPart, runningHoursEnabled: false },
+            }));
+
+            await completeWorkOrder(db, 'wo-1', { version: 1, runningHoursReading: 1520 }, testUser);
+
+            expect(db.maintenanceRecord.create.mock.calls[0][0].data.runningHoursReading).toBeNull();
+            expect(db.part.updateMany).not.toHaveBeenCalled();
+        });
+    });
+
     it('rechecks that the facility is active before completing inside the transaction', async () => {
         const existing = buildWorkOrder({
             status: 'IN_PROGRESS',

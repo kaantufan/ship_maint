@@ -65,7 +65,9 @@ export default function WorkOrderDetail() {
     const [assigneeDraft, setAssigneeDraft] = useState<string | null>(null);
     const [assignSaving, setAssignSaving] = useState(false);
     const completeFieldId = useId();
-    const [completionForm, setCompletionForm] = useState({ workDescription: '', actualHours: '', notes: '' });
+    const [completionForm, setCompletionForm] = useState({ workDescription: '', actualHours: '', notes: '', runningHoursReading: '' });
+    const [completionCounterError, setCompletionCounterError] = useState('');
+    const [counterPrefill, setCounterPrefill] = useState('');
     const [submitting, setSubmitting] = useState(false);
 
     // Waiting reason state
@@ -243,13 +245,41 @@ export default function WorkOrderDetail() {
         }
     };
 
+    const meteredPart = workOrder?.part?.runningHoursEnabled ? workOrder.part : null;
+    const openCompleteModal = () => {
+        const prefill = meteredPart ? String(meteredPart.currentRunningHours ?? 0) : '';
+        setCounterPrefill(prefill);
+        setCompletionForm((form) => ({ ...form, runningHoursReading: prefill }));
+        setCompletionCounterError('');
+        setShowCompleteModal(true);
+    };
+
     const handleComplete = async () => {
+        let runningHoursReading: number | undefined;
+        const typedCounter = completionForm.runningHoursReading.trim();
+        // Sent only when the technician changed it: left as shown, the server takes the counter it
+        // holds now, which may have moved since this page loaded.
+        if (meteredPart && typedCounter !== '' && typedCounter !== counterPrefill) {
+            const current = meteredPart.currentRunningHours ?? 0;
+            const entered = Number(typedCounter);
+            if (!Number.isFinite(entered) || entered < 0) {
+                setCompletionCounterError(i18t('runningHours.invalidValue'));
+                return;
+            }
+            if (entered < current) {
+                setCompletionCounterError(i18t('runningHours.valueTooLow', { current }));
+                return;
+            }
+            runningHoursReading = entered;
+        }
+        setCompletionCounterError('');
         try {
             setSubmitting(true);
             await workOrdersAPI.complete(id!, {
                 workDescription: completionForm.workDescription || workOrder.title,
                 actualHours: completionForm.actualHours ? Number(completionForm.actualHours) : undefined,
                 notes: completionForm.notes || undefined,
+                runningHoursReading,
                 version: workOrder?.version
             });
             setShowCompleteModal(false);
@@ -261,6 +291,18 @@ export default function WorkOrderDetail() {
                 await invalidate();
                 setShowCompleteModal(false);
                 return;
+            }
+            if (runningHoursReading !== undefined && error.response?.status === 400) {
+                // A reading recorded meanwhile may have moved the counter past the typed value.
+                const detailKey = queryKeys.workOrders.detail(id!);
+                await queryClient.refetchQueries({ queryKey: detailKey, exact: true });
+                const fresh = queryClient.getQueryData<{ part?: { currentRunningHours?: number } }>(detailKey)?.part?.currentRunningHours;
+                if (fresh !== undefined && fresh > runningHoursReading) {
+                    setCounterPrefill(String(fresh));
+                    setCompletionForm((form) => ({ ...form, runningHoursReading: String(fresh) }));
+                    setCompletionCounterError(i18t('runningHours.valueTooLow', { current: fresh }));
+                    return;
+                }
             }
             toast.error(apiErrorMessage(error, i18t('workOrders.completeFailed')));
         } finally {
@@ -426,7 +468,7 @@ export default function WorkOrderDetail() {
                             </button>
                         )}
                         {canEdit && workOrder.status === 'IN_PROGRESS' && (
-                            <button onClick={() => setShowCompleteModal(true)} className="btn-success flex items-center gap-1.5 text-sm">
+                            <button onClick={openCompleteModal} className="btn-success flex items-center gap-1.5 text-sm">
                                 <CheckCircle2 size={14} /> {i18t('workOrders.complete')}
                             </button>
                         )}
@@ -904,6 +946,26 @@ export default function WorkOrderDetail() {
                             className="input w-full"
                         />
                     </div>
+                    {meteredPart && (
+                        <div>
+                            <label htmlFor={`${completeFieldId}-counter`} className="label">{i18t('workOrders.completionCounter')}</label>
+                            <input
+                                id={`${completeFieldId}-counter`}
+                                type="number"
+                                inputMode="decimal"
+                                step="0.1"
+                                min={meteredPart.currentRunningHours ?? 0}
+                                value={completionForm.runningHoursReading}
+                                onChange={(e) => { setCompletionForm({ ...completionForm, runningHoursReading: e.target.value }); setCompletionCounterError(''); }}
+                                className="input w-full"
+                                aria-invalid={completionCounterError ? true : undefined}
+                                aria-describedby={`${completeFieldId}-counter-hint`}
+                            />
+                            <p id={`${completeFieldId}-counter-hint`} className={`text-xs mt-1 ${completionCounterError ? 'text-n-crit' : 'text-n-muted'}`} role={completionCounterError ? 'alert' : undefined}>
+                                {completionCounterError || i18t('workOrders.completionCounterHint', { hours: meteredPart.currentRunningHours ?? 0 })}
+                            </p>
+                        </div>
+                    )}
                     <div>
                         <label htmlFor={`${completeFieldId}-notes`} className="label">{i18t('common.notes')}</label>
                         <textarea

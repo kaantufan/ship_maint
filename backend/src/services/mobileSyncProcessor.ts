@@ -10,6 +10,8 @@ import { applyLinkedStockDelta, InventoryServiceError } from './inventoryService
 import { getFacilityCapabilities } from './capabilityService';
 import { mobileAllowedOperationTypes } from './mobileAuthorizationService';
 import { notifyMobileRecordChanged, type MobileRecordChange } from './mobileDeliveryNotifier';
+import { generatePlannedWorkOrderForPart } from '../utils/workOrderScheduler';
+import logger from '../config/logger';
 import {
     lockMobileAccountAuthority,
     type MobileAccountAuthority,
@@ -313,11 +315,18 @@ async function applyCompletion(tx: TenantPrismaClient, operation: MobileSyncOper
         const workDescription = payload.workDescription === undefined
             ? workOrder.title
             : boundedString(payload.workDescription, 'workDescription', 10_000)!;
+        // The app records the counter as its own reading; the record keeps the counter at
+        // completion, as the web completion does, so approval moves the hours cycle.
+        const meteredPart = await tx.part.findFirst({
+            where: { id: workOrder.partId },
+            select: { runningHoursEnabled: true, currentRunningHours: true },
+        });
         const record = await tx.maintenanceRecord.create({
             data: {
                 partId: workOrder.partId,
                 performedDate: new Date(),
                 workDescription,
+                runningHoursReading: meteredPart?.runningHoursEnabled ? meteredPart.currentRunningHours : null,
                 notes: payload.notes === undefined ? workOrder.description : boundedString(payload.notes, 'notes', 10_000, false),
                 performedById: actor.id,
                 performedByNameSnapshot: actor.name,
@@ -939,6 +948,7 @@ export function createMobileSyncProcessor(dependencies: {
         // Filled inside the transaction, sent only after it commits. Cleared per attempt so a
         // rolled-back or quarantined run, or a replay that never claims, notifies nobody.
         const committedNotices: MobileRecordChange[] = [];
+        let measuredPartId: string | null = null;
         try {
             const outcome = await db.$transaction(async (tx) => {
                 committedNotices.length = 0;
@@ -1074,9 +1084,16 @@ export function createMobileSyncProcessor(dependencies: {
                         actorId: actor.id,
                     });
                 }
+                measuredPartId = operation.operationType === 'MEASUREMENT_APPEND' ? operation.entityId : null;
                 return { state: 'APPLIED', opId: operation.opId };
             });
             for (const notice of committedNotices) notifyMobileRecordChanged(notice);
+            // Same as a web reading: a counter that made the part due opens its planned order now.
+            if (measuredPartId) {
+                void generatePlannedWorkOrderForPart(companyId, measuredPartId).catch((error) => {
+                    logger.error('Failed to open planned work order after mobile reading', { error, partId: measuredPartId });
+                });
+            }
             return outcome;
         } catch (error) {
             const terminal = expectedOutcome(error);
@@ -1191,6 +1208,11 @@ export function createMobileSyncProcessor(dependencies: {
             for (const operation of pending.values()) {
                 const dependencyIds = durableDependencyIds(operation.dependencyIds);
                 if (dependencyIds.some((id: string) => !['APPLIED', 'CONFLICT', 'REJECTED', 'QUARANTINED'].includes(String(states.get(id))))) continue;
+                // Completion stores the counter on the record: earlier operations land first, and an
+                // earlier meter reading waiting for a retry holds it until applied or failed for good,
+                // for at most 5 attempts: a completion matters more than counter precision.
+                if (operation.operationType === 'WORK_ORDER_COMPLETION_SUBMIT' && operations.some((other) => other.batchOrder < operation.batchOrder
+                    && (pending.has(other.opId) || (other.operationType === 'MEASUREMENT_APPEND' && states.get(other.opId) === 'RETRYABLE' && other.attemptCount < 5)))) continue;
                 const entityKey = `${operation.entityType}\u0000${operation.entityId}`;
                 if (entityKeys.has(entityKey)) continue;
                 selected.push(operation);

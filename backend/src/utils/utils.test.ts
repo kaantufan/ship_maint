@@ -1,13 +1,15 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 // ─── Hoisted mocks ─────────────────────────────────────────────────────
-const { mockPrisma, mockGenerateWorkOrderNumber } = vi.hoisted(() => ({
+const { mockPrisma, mockGenerateWorkOrderNumber, mockNotifyMobile } = vi.hoisted(() => ({
+    mockNotifyMobile: vi.fn(),
     mockPrisma: {
         part: { findMany: vi.fn(), findFirst: vi.fn() },
         user: { findMany: vi.fn(), findFirst: vi.fn(), findUnique: vi.fn() },
         notification: { findMany: vi.fn(), findFirst: vi.fn(), create: vi.fn(), createMany: vi.fn() },
-        workOrder: { findMany: vi.fn(), findFirst: vi.fn(), create: vi.fn() },
-        maintenanceRecord: { findUnique: vi.fn() },
+        workOrder: { findMany: vi.fn(), findFirst: vi.fn(), create: vi.fn(), updateMany: vi.fn() },
+        workOrderAudit: { create: vi.fn() },
+        maintenanceRecord: { findUnique: vi.fn(), findFirst: vi.fn() },
         $transaction: vi.fn(),
         $executeRaw: vi.fn(),
     },
@@ -21,6 +23,8 @@ vi.mock('../config/database', () => ({
 vi.mock('../config/logger', () => ({
     default: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
 }));
+
+vi.mock('../services/mobileDeliveryNotifier', () => ({ notifyMobileRecordChanged: mockNotifyMobile }));
 
 vi.mock('../services/workOrderService', () => ({
     generateWorkOrderNumber: mockGenerateWorkOrderNumber,
@@ -44,7 +48,7 @@ import {
     notifyMaintenanceReview,
     PART_SCAN_BATCH_SIZE,
 } from './notifications';
-import { generatePlannedWorkOrders } from './workOrderScheduler';
+import { generatePlannedWorkOrders, generatePlannedWorkOrderForPart } from './workOrderScheduler';
 import { parseUserAgent, isSameDevice, DeviceInfo } from './deviceParser';
 import { generateUsername, validateUsername } from './usernameGenerator';
 
@@ -935,20 +939,31 @@ describe('generatePlannedWorkOrders', () => {
         expect(mockPrisma.workOrder.create).not.toHaveBeenCalled();
     });
 
-    it('skips a part that already has an open, awaiting-decision or cancelled-this-cycle planned order', async () => {
+    it('skips a part that already has an open or awaiting-decision planned order', async () => {
         mockPrisma.part.findMany.mockResolvedValue([schedulerPart()]);
-        mockPrisma.workOrder.findFirst.mockResolvedValue({ id: 'existing-wo' });
+        mockPrisma.workOrder.findFirst.mockResolvedValue({ id: 'existing-wo', status: 'IN_PROGRESS', version: 1, dueDate: null });
 
         await generatePlannedWorkOrders();
 
         expect(mockPrisma.workOrder.create).not.toHaveBeenCalled();
-        expect(mockPrisma.workOrder.findFirst.mock.calls[0][0].where).toMatchObject({
+        expect(mockPrisma.workOrder.findFirst.mock.calls[0][0].where).toEqual({
             companyId: 'comp-wo', partId: 'p1', deletedAt: null, type: 'PLANNED',
             OR: [
                 { status: { in: ['DRAFT', 'OPEN', 'IN_PROGRESS', 'ON_HOLD'] } },
                 { status: 'COMPLETED', maintenanceRecord: { companyId: 'comp-wo', status: 'PENDING' } },
-                { status: 'CANCELLED', scheduledDate: DUE_IN_2_DAYS },
             ],
+        });
+    });
+
+    it('skips a date-due part whose planned order of this due date was cancelled', async () => {
+        mockPrisma.part.findMany.mockResolvedValue([schedulerPart()]);
+        mockPrisma.workOrder.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 'cancelled-wo' });
+
+        await generatePlannedWorkOrders();
+
+        expect(mockPrisma.workOrder.create).not.toHaveBeenCalled();
+        expect(mockPrisma.workOrder.findFirst.mock.calls[1][0].where).toEqual({
+            companyId: 'comp-wo', partId: 'p1', deletedAt: null, type: 'PLANNED', status: 'CANCELLED', scheduledDate: DUE_IN_2_DAYS,
         });
     });
 
@@ -966,11 +981,13 @@ describe('generatePlannedWorkOrders', () => {
         const order: string[] = [];
         mockPrisma.$executeRaw.mockImplementation(async () => { order.push('lock'); return 1; });
         mockPrisma.workOrder.findFirst.mockImplementation(async () => { order.push('check'); return null; });
+        mockPrisma.part.findFirst.mockImplementation(async () => { order.push('part'); return { nextMaintenanceDate: DUE_IN_2_DAYS }; });
         mockPrisma.workOrder.create.mockImplementation(async () => { order.push('create'); return { id: 'w', workOrderNumber: 'N' }; });
 
         await generatePlannedWorkOrders();
 
-        expect(order).toEqual(['lock', 'check', 'create']);
+        // Open orders are read before the part: an approval committing in between cannot slip a duplicate through.
+        expect(order).toEqual(['lock', 'check', 'part', 'check', 'create']);
     });
 
     it('reads parts in keyset-paginated batches', async () => {
@@ -1088,5 +1105,353 @@ describe('generatePlannedWorkOrders', () => {
         await generatePlannedWorkOrders();
 
         expect(mockPrisma.workOrder.create).not.toHaveBeenCalled();
+    });
+
+    describe('language-neutral generated text (audit: titles were fixed English)', () => {
+        beforeEach(() => {
+            mockPrisma.part.findMany.mockResolvedValue([schedulerPart()]);
+        });
+
+        it('titles the order with the part name and the tenant maintenance type of its last approved record', async () => {
+            mockPrisma.maintenanceRecord.findFirst.mockResolvedValue({
+                approvedAt: new Date('2026-01-22T00:00:00Z'),
+                maintenanceType: { name: 'Periyodik Bakım', companyId: 'comp-wo' },
+            });
+
+            await generatePlannedWorkOrders();
+
+            expect(mockPrisma.workOrder.create.mock.calls[0][0].data.title).toBe('Pump Seal - Periyodik Bakım');
+        });
+
+        it('uses the part name alone without a type of this tenant, and a description of names, dates and units', async () => {
+            mockPrisma.maintenanceRecord.findFirst.mockResolvedValue({
+                approvedAt: new Date('2026-01-22T00:00:00Z'),
+                maintenanceType: { name: 'Foreign', companyId: 'other-company' },
+            });
+
+            await generatePlannedWorkOrders();
+
+            const data = mockPrisma.workOrder.create.mock.calls[0][0].data;
+            expect(data.title).toBe('Pump Seal');
+            expect(data.description).toBe('MV Atlantic › Cooling › Pump Seal\n2026-01-22 → 2026-02-24 (30 d)');
+        });
+
+        it('cuts an over-long title on whole characters with an ellipsis', async () => {
+            mockPrisma.part.findMany.mockResolvedValue([schedulerPart({ name: `${'A'.repeat(253)}😀😀` } as never)]);
+            mockPrisma.maintenanceRecord.findFirst.mockResolvedValue({
+                maintenanceType: { name: 'Periodic', companyId: 'comp-wo' },
+            });
+
+            await generatePlannedWorkOrders();
+
+            const title: string = mockPrisma.workOrder.create.mock.calls[0][0].data.title;
+            expect(title.length).toBeLessThanOrEqual(255);
+            expect(title).toBe(`${'A'.repeat(253)}…`);
+        });
+
+        it('adds the counter line for an hours-tracked part', async () => {
+            const part = {
+                ...schedulerPart(), runningHoursEnabled: true, currentRunningHours: 1490.4, nextMaintenanceHours: 1500,
+                warningHoursBefore: 50, lastMaintenanceHours: 1000, maintenanceIntervalHours: 500,
+            };
+            mockPrisma.part.findMany.mockResolvedValue([part]);
+            mockPrisma.maintenanceRecord.findFirst.mockResolvedValue(null);
+
+            await generatePlannedWorkOrders();
+
+            expect(mockPrisma.workOrder.create.mock.calls[0][0].data.description.split('\n')[2]).toBe('1490 h / 1500 h (500 h)');
+        });
+    });
+
+    describe('due by running hours (audit finding 22)', () => {
+        const FAR_DATE = new Date('2026-12-01T00:00:00Z');
+        const hoursPart = (current: number, next: number | null = 1500, overrides: Record<string, unknown> = {}) => ({
+            ...schedulerPart({ nextMaintenanceDate: FAR_DATE }),
+            runningHoursEnabled: true,
+            currentRunningHours: current,
+            nextMaintenanceHours: next,
+            warningHoursBefore: 50,
+            ...overrides,
+        });
+        const live = (part: ReturnType<typeof hoursPart>) => ({
+            nextMaintenanceDate: part.nextMaintenanceDate, warningDaysBefore: part.warningDaysBefore,
+            runningHoursEnabled: part.runningHoursEnabled, currentRunningHours: part.currentRunningHours,
+            nextMaintenanceHours: part.nextMaintenanceHours, warningHoursBefore: part.warningHoursBefore,
+        });
+
+        beforeEach(() => {
+            mockPrisma.maintenanceRecord.findFirst.mockResolvedValue(null);
+        });
+
+        it('scans parts that have a date or an hours threshold', async () => {
+            mockPrisma.part.findMany.mockResolvedValue([]);
+
+            await generatePlannedWorkOrders();
+
+            expect(mockPrisma.part.findMany.mock.calls[0][0].where.OR).toEqual([
+                { nextMaintenanceDate: { not: null } },
+                { runningHoursEnabled: true, nextMaintenanceHours: { not: null } },
+            ]);
+        });
+
+        it('opens a CRITICAL planned order due now when the counter has passed the threshold', async () => {
+            const part = hoursPart(1520);
+            mockPrisma.part.findMany.mockResolvedValue([part]);
+            mockPrisma.part.findFirst.mockResolvedValue(live(part));
+
+            await generatePlannedWorkOrders();
+
+            const data = mockPrisma.workOrder.create.mock.calls[0][0].data;
+            expect(data).toMatchObject({ type: 'PLANNED', partId: 'p1', priority: 'CRITICAL', companyId: 'comp-wo' });
+            expect(data.scheduledDate).toEqual(new Date('2026-02-22T12:00:00Z'));
+            expect(data.dueDate).toEqual(new Date('2026-02-22T12:00:00Z'));
+            expect(mockPrisma.notification.createMany.mock.calls[0][0].data[0].message).toContain('OVERDUE');
+        });
+
+        it('opens it warningHoursBefore early, like the calendar warning window, with the date as deadline', async () => {
+            const part = hoursPart(1460);
+            mockPrisma.part.findMany.mockResolvedValue([part]);
+            mockPrisma.part.findFirst.mockResolvedValue(live(part));
+
+            await generatePlannedWorkOrders();
+
+            const data = mockPrisma.workOrder.create.mock.calls[0][0].data;
+            expect(data.priority).toBe('MEDIUM');
+            expect(data.dueDate).toEqual(FAR_DATE);
+            expect(mockPrisma.notification.createMany.mock.calls[0][0].data[0].message).toContain('40 hours remaining');
+        });
+
+        it('does nothing while the counter is outside the warning window', async () => {
+            mockPrisma.part.findMany.mockResolvedValue([hoursPart(1400)]);
+
+            await generatePlannedWorkOrders();
+
+            expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+        });
+
+        it('ignores hours on a part whose tracking is off', async () => {
+            mockPrisma.part.findMany.mockResolvedValue([hoursPart(1600, 1500, { runningHoursEnabled: false })]);
+
+            await generatePlannedWorkOrders();
+
+            expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+        });
+
+        it('lets a cancellation keep an hours-only due part quiet for 14 days, then opens a new order', async () => {
+            const part = hoursPart(1520);
+            mockPrisma.part.findMany.mockResolvedValue([part]);
+            mockPrisma.part.findFirst.mockResolvedValue(live(part));
+            mockPrisma.workOrder.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 'cancelled-wo' });
+
+            await generatePlannedWorkOrders();
+
+            expect(mockPrisma.workOrder.create).not.toHaveBeenCalled();
+            expect(mockPrisma.workOrder.findFirst.mock.calls[1][0].where).toEqual({
+                companyId: 'comp-wo', partId: 'p1', deletedAt: null, type: 'PLANNED', status: 'CANCELLED',
+                auditTrail: { some: {
+                    action: 'STATUS_CHANGE', newValue: 'CANCELLED',
+                    createdAt: { gte: new Date('2026-02-08T12:00:00Z') },
+                } },
+            });
+
+            // Older cancellations (the query finds none): a never-approved part still gets its order.
+            vi.clearAllMocks();
+            mockPrisma.workOrder.findFirst.mockResolvedValue(null);
+            await generatePlannedWorkOrders();
+            expect(mockPrisma.workOrder.create).toHaveBeenCalledTimes(1);
+        });
+
+        it('keeps a date-due part covered by an order cancelled for this date while the hours are not reached', async () => {
+            const part = hoursPart(1460, 1500, { nextMaintenanceDate: DUE_IN_2_DAYS });
+            mockPrisma.part.findMany.mockResolvedValue([part]);
+            mockPrisma.part.findFirst.mockResolvedValue(live(part));
+            mockPrisma.workOrder.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 'cancelled-for-date' });
+
+            await generatePlannedWorkOrders();
+
+            expect(mockPrisma.workOrder.findFirst.mock.calls[1][0].where).toEqual({
+                companyId: 'comp-wo', partId: 'p1', deletedAt: null, type: 'PLANNED', status: 'CANCELLED', scheduledDate: DUE_IN_2_DAYS,
+            });
+            expect(mockPrisma.workOrder.create).not.toHaveBeenCalled();
+        });
+
+        it('no longer lets an old calendar cancellation cover a part whose counter reached its threshold', async () => {
+            // Order for this date cancelled long ago, never approved; the counter now at 1000 of 1000.
+            const part = hoursPart(1000, 1000, { nextMaintenanceDate: new Date('2026-02-01T00:00:00Z') });
+            mockPrisma.part.findMany.mockResolvedValue([part]);
+            mockPrisma.part.findFirst.mockResolvedValue(live(part));
+
+            await generatePlannedWorkOrders();
+
+            expect(mockPrisma.workOrder.findFirst.mock.calls[1][0].where).toEqual({
+                companyId: 'comp-wo', partId: 'p1', deletedAt: null, type: 'PLANNED', status: 'CANCELLED',
+                auditTrail: { some: {
+                    action: 'STATUS_CHANGE', newValue: 'CANCELLED',
+                    createdAt: { gte: new Date('2026-02-08T12:00:00Z') },
+                } },
+            });
+            expect(mockPrisma.workOrder.create).toHaveBeenCalledTimes(1);
+            expect(mockPrisma.workOrder.create.mock.calls[0][0].data.priority).toBe('CRITICAL');
+        });
+
+        it('opens an order due now for an hours-only part that has no calendar date', async () => {
+            const part = hoursPart(1520, 1500, { nextMaintenanceDate: null });
+            mockPrisma.part.findMany.mockResolvedValue([part]);
+            mockPrisma.part.findFirst.mockResolvedValue(live(part));
+
+            await generatePlannedWorkOrders();
+
+            expect(mockPrisma.workOrder.create.mock.calls[0][0].data.dueDate).toEqual(new Date('2026-02-22T12:00:00Z'));
+        });
+
+        const earlyOrder = {
+            id: 'early-wo', status: 'OPEN', version: 3, dueDate: FAR_DATE as Date | null, priority: 'MEDIUM', facilityId: 'fac1',
+            assignedToId: 'tech-1', createdById: 'admin-wo', auditTrail: [] as Array<{ id: string }>,
+        };
+
+        it('brings the oldest not-started order to overdue once the counter reaches the threshold, and records it', async () => {
+            const part = hoursPart(1500);
+            mockPrisma.part.findMany.mockResolvedValue([part]);
+            mockPrisma.part.findFirst.mockResolvedValue(live(part));
+            mockPrisma.workOrder.findFirst.mockResolvedValueOnce({
+                ...earlyOrder,
+            });
+            mockPrisma.workOrder.updateMany.mockResolvedValue({ count: 1 });
+
+            await generatePlannedWorkOrders();
+
+            const now = new Date('2026-02-22T12:00:00Z');
+            expect(mockPrisma.workOrder.findFirst.mock.calls[0][0]).toMatchObject({
+                orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+                select: expect.objectContaining({ auditTrail: { where: { action: 'ESCALATION' }, select: { id: true }, take: 1 } }),
+            });
+            expect(mockPrisma.workOrder.updateMany).toHaveBeenCalledWith({
+                where: { id: 'early-wo', companyId: 'comp-wo', version: 3, status: 'OPEN', OR: [{ dueDate: null }, { dueDate: { gt: now } }] },
+                data: { dueDate: now, priority: 'CRITICAL', version: { increment: 1 } },
+            });
+            expect(mockPrisma.workOrderAudit.create).toHaveBeenCalledWith({
+                data: expect.objectContaining({
+                    workOrderId: 'early-wo', companyId: 'comp-wo', action: 'ESCALATION', changedById: null,
+                    oldValue: 'MEDIUM', newValue: 'CRITICAL',
+                    metadata: expect.objectContaining({
+                        previousDueDate: FAR_DATE.toISOString(), newDueDate: now.toISOString(),
+                        previousPriority: 'MEDIUM', newPriority: 'CRITICAL',
+                    }),
+                }),
+            });
+            expect(mockNotifyMobile).toHaveBeenCalledWith(expect.objectContaining({ workOrderId: 'early-wo', userIds: ['tech-1', 'admin-wo'] }));
+            expect(mockPrisma.workOrder.create).not.toHaveBeenCalled();
+        });
+
+        it('never escalates an order twice, so a due date set by hand afterwards stands', async () => {
+            const part = hoursPart(1500);
+            mockPrisma.part.findMany.mockResolvedValue([part]);
+            mockPrisma.part.findFirst.mockResolvedValue(live(part));
+            mockPrisma.workOrder.findFirst.mockResolvedValueOnce({
+                ...earlyOrder, auditTrail: [{ id: 'earlier-escalation' }],
+            });
+
+            await generatePlannedWorkOrders();
+
+            expect(mockPrisma.workOrder.updateMany).not.toHaveBeenCalled();
+            expect(mockPrisma.workOrderAudit.create).not.toHaveBeenCalled();
+        });
+
+        it('checks the due date against a fresh clock, not the start of the run', async () => {
+            const part = hoursPart(1500);
+            mockPrisma.part.findMany.mockResolvedValue([part]);
+            // A reading escalated the order at 12:10 while this run (started 12:00) was busy.
+            mockPrisma.workOrder.findFirst.mockResolvedValueOnce({
+                ...earlyOrder, dueDate: new Date('2026-02-22T12:10:00Z'),
+            });
+            mockPrisma.part.findFirst.mockImplementation(async () => {
+                vi.setSystemTime(new Date('2026-02-22T12:20:00Z'));
+                return live(part);
+            });
+
+            await generatePlannedWorkOrders();
+
+            expect(mockPrisma.workOrder.updateMany).not.toHaveBeenCalled();
+        });
+
+        it('leaves started, already-late and warning-window orders as they are', async () => {
+            const cases = [
+                { part: hoursPart(1500), order: { status: 'IN_PROGRESS', dueDate: FAR_DATE } },
+                { part: hoursPart(1500), order: { status: 'OPEN', dueDate: new Date('2026-02-01T00:00:00Z') } },
+                { part: hoursPart(1470), order: { status: 'OPEN', dueDate: FAR_DATE } },
+            ];
+            for (const { part, order } of cases) {
+                mockPrisma.part.findMany.mockResolvedValue([part]);
+                mockPrisma.part.findFirst.mockResolvedValue(live(part));
+                mockPrisma.workOrder.findFirst.mockResolvedValueOnce({
+                    id: 'wo', version: 1, priority: 'LOW', facilityId: 'fac1', assignedToId: null, createdById: null, auditTrail: [], ...order,
+                });
+
+                await generatePlannedWorkOrders();
+            }
+
+            expect(mockPrisma.workOrder.updateMany).not.toHaveBeenCalled();
+            expect(mockPrisma.workOrder.create).not.toHaveBeenCalled();
+        });
+
+        it('keeps a draft a draft and writes no history when the escalation lost a concurrent edit', async () => {
+            const part = hoursPart(1500);
+            mockPrisma.part.findMany.mockResolvedValue([part]);
+            mockPrisma.part.findFirst.mockResolvedValue(live(part));
+            mockPrisma.workOrder.findFirst.mockResolvedValueOnce({
+                ...earlyOrder, status: 'DRAFT', dueDate: null,
+            });
+            mockPrisma.workOrder.updateMany.mockResolvedValue({ count: 0 });
+
+            await generatePlannedWorkOrders();
+
+            expect(mockPrisma.workOrder.updateMany).toHaveBeenCalledTimes(1);
+            expect(mockPrisma.workOrder.updateMany.mock.calls[0][0].data).not.toHaveProperty('status');
+            expect(mockPrisma.workOrderAudit.create).not.toHaveBeenCalled();
+            expect(mockNotifyMobile).not.toHaveBeenCalled();
+        });
+
+        it('skips the part when an approval moved the hours threshold before the lock', async () => {
+            const part = hoursPart(1520);
+            mockPrisma.part.findMany.mockResolvedValue([part]);
+            mockPrisma.part.findFirst.mockResolvedValue({ ...live(part), nextMaintenanceHours: 2020 });
+
+            await generatePlannedWorkOrders();
+
+            expect(mockPrisma.workOrder.create).not.toHaveBeenCalled();
+        });
+
+        it('opens one order when date and hours are both due, at the more urgent priority', async () => {
+            const part = hoursPart(1520, 1500, { nextMaintenanceDate: DUE_IN_2_DAYS });
+            mockPrisma.part.findMany.mockResolvedValue([part]);
+            mockPrisma.part.findFirst.mockResolvedValue(live(part));
+
+            await generatePlannedWorkOrders();
+
+            expect(mockPrisma.workOrder.create).toHaveBeenCalledTimes(1);
+            const data = mockPrisma.workOrder.create.mock.calls[0][0].data;
+            expect(data.priority).toBe('CRITICAL');
+            expect(data.scheduledDate).toEqual(DUE_IN_2_DAYS);
+        });
+
+        it('runs the same rule for one part on demand', async () => {
+            const part = hoursPart(1520);
+            mockPrisma.part.findFirst
+                .mockResolvedValueOnce(part)
+                .mockResolvedValueOnce(live(part));
+
+            const created = await generatePlannedWorkOrderForPart('comp-wo', 'p1');
+
+            expect(created).toEqual({ id: 'wo-new', workOrderNumber: 'WO-2026-0001' });
+            expect(mockPrisma.part.findFirst.mock.calls[0][0].where).toMatchObject({ id: 'p1', companyId: 'comp-wo', deletedAt: null });
+            expect(mockPrisma.$executeRaw).toHaveBeenCalled();
+        });
+
+        it('returns null on demand for a part that is not schedulable', async () => {
+            mockPrisma.part.findFirst.mockResolvedValueOnce(null);
+
+            await expect(generatePlannedWorkOrderForPart('comp-wo', 'gone')).resolves.toBeNull();
+            expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+        });
     });
 });
