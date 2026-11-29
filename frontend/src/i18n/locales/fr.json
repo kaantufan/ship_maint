@@ -2903,6 +2903,7 @@
       "INVALID_UPLOAD": "Importez un seul fichier CSV.",
       "FILE_CHANGED": "Le fichier a changé après la vérification. Vérifiez-le à nouveau.",
       "IMPORT_IN_PROGRESS": "Une autre importation ou copie vers ce site est en cours. Réessayez dans un instant.",
+      "OPERATION_REUSED": "Cette confirmation a déjà servi avec un autre fichier ou un autre choix. Vérifiez à nouveau le fichier.",
       "COPY_TOO_LARGE": "Le site source compte plus de {{max}} pièces.",
       "SAME_FACILITY": "Choisissez un autre site source.",
       "SOURCE_FACILITY_NOT_FOUND": "Le site source est introuvable ou n'est plus actif."

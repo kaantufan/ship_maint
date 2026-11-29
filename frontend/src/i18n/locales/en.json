@@ -2903,6 +2903,7 @@
       "INVALID_UPLOAD": "Upload a single CSV file.",
       "FILE_CHANGED": "The file changed after it was checked. Check it again.",
       "IMPORT_IN_PROGRESS": "Another import or copy into this facility is running. Try again in a moment.",
+      "OPERATION_REUSED": "This confirmation was already used with a different file or choice. Check the file again.",
       "COPY_TOO_LARGE": "The source facility has more than {{max}} parts.",
       "SAME_FACILITY": "Choose another facility to copy from.",
       "SOURCE_FACILITY_NOT_FOUND": "The source facility was not found or is no longer active."

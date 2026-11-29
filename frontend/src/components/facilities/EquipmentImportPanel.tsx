@@ -183,7 +183,8 @@ export default function EquipmentImportPanel({ facilityId, onImported }: Equipme
             onImported();
         } catch (failure) {
             setError(errorText(failure));
-            if (apiErrorCode(failure) === 'FILE_CHANGED') {
+            // The preview no longer matches what the server has (or already did): check again, with a new operation id.
+            if (['FILE_CHANGED', 'OPERATION_REUSED'].includes(apiErrorCode(failure) ?? '')) {
                 setPreview(null);
                 setPhase('idle');
             } else {

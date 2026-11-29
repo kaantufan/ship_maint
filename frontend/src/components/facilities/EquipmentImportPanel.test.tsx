@@ -9,7 +9,7 @@ const { mockApi, i18nState } = vi.hoisted(() => ({
 
 vi.mock('../../services/api/equipmentImport', () => ({ equipmentImportAPI: mockApi }));
 
-const TRANSLATED_ERRORS = new Set(['FILE_MISSING_COLUMNS', 'FILE_DUPLICATE_COLUMN', 'FILE_CHANGED'].map((code) => `equipmentImport.errors.${code}`));
+const TRANSLATED_ERRORS = new Set(['FILE_MISSING_COLUMNS', 'FILE_DUPLICATE_COLUMN', 'FILE_CHANGED', 'OPERATION_REUSED'].map((code) => `equipmentImport.errors.${code}`));
 
 vi.mock('react-i18next', () => ({
     useTranslation: () => ({
@@ -141,13 +141,13 @@ describe('EquipmentImportPanel', () => {
         expect(await screen.findByRole('alert')).toHaveTextContent('RATE_LIMIT_EXCEEDED');
     });
 
-    it('asks for a new check when the file changed after the preview', async () => {
-        mockApi.import.mockRejectedValue(apiError('FILE_CHANGED'));
+    it.each(['FILE_CHANGED', 'OPERATION_REUSED'])('asks for a new check after %s', async (code) => {
+        mockApi.import.mockRejectedValue(apiError(code));
         renderPanel();
         await choose();
         fireEvent.click(await screen.findByRole('button', { name: 'equipmentImport.confirmImport {"parts":1}' }));
 
-        expect(await screen.findByRole('alert')).toHaveTextContent('equipmentImport.errors.FILE_CHANGED');
+        expect(await screen.findByRole('alert')).toHaveTextContent(`equipmentImport.errors.${code}`);
         expect(screen.queryByRole('table')).not.toBeInTheDocument();
         expect(screen.getByLabelText('equipmentImport.chooseFile')).toBeInTheDocument();
     });

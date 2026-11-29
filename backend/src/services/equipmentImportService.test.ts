@@ -274,7 +274,7 @@ describe('import transaction', () => {
 
     it('returns the first result for a repeated operation id without writing again', async () => {
         const first = { partsCreated: 5, systemsCreated: 1, systemsUsed: 2, duplicatesSkipped: 0, duplicatesImported: 0, errorRows: 0 };
-        tx.activityLog.findFirst.mockResolvedValue({ metadata: { result: first } });
+        tx.activityLog.findFirst.mockResolvedValue({ metadata: { fileSha256: 'abc', encoding: 'utf-8', rows: 1, duplicates: 'skip', result: first } });
         const candidates = await candidatesFor('Main engine;Pump;;;30;;;;;;');
         const outcome = await importEquipmentRows(tenantDb(tx), { ...WRITE, duplicates: 'skip', candidates, fileSha256: 'abc', encoding: 'utf-8' });
 
@@ -285,6 +285,19 @@ describe('import transaction', () => {
         });
         expect(tx.part.createMany).not.toHaveBeenCalled();
         expect(tx.activityLog.create).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['another file', { fileSha256: 'other' }, 'skip'],
+        ['another duplicate choice', {}, 'import'],
+    ] as const)('refuses an operation id that was used with %s', async (_label, stored, duplicates) => {
+        tx.activityLog.findFirst.mockResolvedValue({
+            metadata: { fileSha256: 'abc', encoding: 'utf-8', rows: 1, duplicates: 'skip', ...stored, result: { partsCreated: 1 } },
+        });
+        const candidates = await candidatesFor('Main engine;Pump;;;30;;;;;;');
+        expect(await importEquipmentRows(tenantDb(tx), { ...WRITE, duplicates, candidates, fileSha256: 'abc', encoding: 'utf-8' }))
+            .toEqual({ outcome: 'operation_reused' });
+        expect(tx.part.createMany).not.toHaveBeenCalled();
     });
 
     it('writes nothing when the facility is no longer active once locked', async () => {
@@ -379,6 +392,12 @@ describe('copy from another facility', () => {
             entityType: 'EquipmentCopy',
             metadata: expect.objectContaining({ sourceFacilityId: 'facility-2' }),
         });
+    });
+
+    it('refuses an operation id that was used to copy from another source', async () => {
+        tx.activityLog.findFirst.mockResolvedValue({ metadata: { sourceFacilityId: 'facility-3', duplicates: 'skip', result: { partsCreated: 1 } } });
+        expect(await copyFacilityEquipment(tenantDb(tx), { ...WRITE, duplicates: 'skip', sourceFacilityId: 'facility-2' }))
+            .toEqual({ outcome: 'operation_reused' });
     });
 
     it('reports a source that disappeared before the lock was taken', async () => {

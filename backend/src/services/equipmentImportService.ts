@@ -256,6 +256,7 @@ export type EquipmentWriteOutcome =
     | { outcome: 'source_not_found' }
     | { outcome: 'too_large' }
     | { outcome: 'busy' }
+    | { outcome: 'operation_reused' }
     | { outcome: 'written'; replayed: boolean; result: EquipmentWriteResult };
 
 type WriteInput = {
@@ -321,7 +322,11 @@ function runPlannedWrite(
             select: { metadata: true },
         });
         if (previous) {
-            const metadata = previous.metadata as unknown as { result?: EquipmentWriteResult } | null;
+            const metadata = previous.metadata as unknown as (Record<string, unknown> & { result?: EquipmentWriteResult }) | null;
+            // A retry must be the same request: same file (hash) or source, same duplicate choice.
+            const sameRequest = metadata?.duplicates === input.duplicates
+                && Object.entries(input.metadata).every(([key, value]) => metadata?.[key] === value);
+            if (!sameRequest) return { outcome: 'operation_reused' } as const;
             if (metadata?.result) return { outcome: 'written', replayed: true, result: metadata.result } as const;
         }
         const candidates = await buildCandidates(tx);

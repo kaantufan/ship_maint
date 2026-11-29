@@ -2903,6 +2903,7 @@
       "INVALID_UPLOAD": "Tek bir CSV dosyası yükleyin.",
       "FILE_CHANGED": "Dosya denetlendikten sonra değişti. Yeniden denetleyin.",
       "IMPORT_IN_PROGRESS": "Bu tesise başka bir aktarım ya da kopyalama sürüyor. Biraz sonra yeniden deneyin.",
+      "OPERATION_REUSED": "Bu onay başka bir dosya ya da seçimle zaten kullanıldı. Dosyayı yeniden denetleyin.",
       "COPY_TOO_LARGE": "Kaynak tesiste {{max}} parçadan fazla var.",
       "SAME_FACILITY": "Kopyalamak için başka bir tesis seçin.",
       "SOURCE_FACILITY_NOT_FOUND": "Kaynak tesis bulunamadı ya da artık etkin değil."

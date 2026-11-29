@@ -94,6 +94,8 @@ function sendWriteOutcome(res: Response, outcome: EquipmentWriteOutcome): void {
         res.status(404).json(buildErrorResponse('FACILITY_NOT_FOUND', 'Facility not found'));
     } else if (outcome.outcome === 'source_not_found') {
         res.status(404).json(buildErrorResponse('SOURCE_FACILITY_NOT_FOUND', 'Source facility not found'));
+    } else if (outcome.outcome === 'operation_reused') {
+        res.status(409).json(buildErrorResponse('OPERATION_REUSED', 'This confirmation was already used with a different file or choice; check again'));
     } else if (outcome.outcome === 'busy') {
         res.status(409).json(buildErrorResponse('IMPORT_IN_PROGRESS', 'Another import or copy into this facility is running; try again in a moment'));
     } else if (outcome.outcome === 'too_large') {

@@ -10,6 +10,7 @@ import {
     type EquipmentPlanSummary,
     type EquipmentWriteResult,
 } from '../../services/api/equipmentImport';
+import { apiErrorCode } from '../../lib/apiError';
 import { DuplicateChoice, PlanSummary, WriteResult, useEquipmentErrorText } from './EquipmentImportPanel';
 
 interface EquipmentCopyPanelProps {
@@ -61,6 +62,11 @@ export default function EquipmentCopyPanel({ facilityId, onCopied }: EquipmentCo
             onCopied();
         } catch (failure) {
             setError(errorText(failure));
+            // This operation id was used for another choice (that copy may have run): choose the source again.
+            if (apiErrorCode(failure) === 'OPERATION_REUSED') {
+                setSourceId('');
+                setSummary(null);
+            }
         } finally {
             setBusy(false);
         }

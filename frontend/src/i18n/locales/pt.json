@@ -2903,6 +2903,7 @@
       "INVALID_UPLOAD": "Envie um único arquivo CSV.",
       "FILE_CHANGED": "O arquivo mudou depois da verificação. Verifique de novo.",
       "IMPORT_IN_PROGRESS": "Outra importação ou cópia para esta instalação está em andamento. Tente de novo em instantes.",
+      "OPERATION_REUSED": "Esta confirmação já foi usada com outro arquivo ou outra escolha. Verifique o arquivo de novo.",
       "COPY_TOO_LARGE": "A instalação de origem tem mais de {{max}} peças.",
       "SAME_FACILITY": "Escolha outra instalação de origem.",
       "SOURCE_FACILITY_NOT_FOUND": "A instalação de origem não foi encontrada ou não está mais ativa."

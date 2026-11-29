@@ -218,7 +218,10 @@ describe('import', () => {
 
     it('answers a retry of a committed import with the first result and writes nothing', async () => {
         db.activityLog.findFirst.mockResolvedValue({
-            metadata: { result: { partsCreated: 2, systemsCreated: 2, systemsUsed: 2, duplicatesSkipped: 0, duplicatesImported: 0, errorRows: 0 } },
+            metadata: {
+                fileSha256: sha256(CSV), encoding: 'utf-8', rows: 2, duplicates: 'skip',
+                result: { partsCreated: 2, systemsCreated: 2, systemsUsed: 2, duplicatesSkipped: 0, duplicatesImported: 0, errorRows: 0 },
+            },
         });
         const response = await upload(`/facilities/${FACILITY}/equipment-import`, fields());
         expect(response.status).toBe(200);
@@ -231,6 +234,14 @@ describe('import', () => {
         const response = await upload(`/facilities/${FACILITY}/equipment-import`, fields());
         expect(response.status).toBe(404);
         expect((await read(response)).error.code).toBe('FACILITY_NOT_FOUND');
+        expect(db.part.createMany).not.toHaveBeenCalled();
+    });
+
+    it('answers 409 when the operation id was used with another duplicate choice', async () => {
+        db.activityLog.findFirst.mockResolvedValue({ metadata: { fileSha256: sha256(CSV), encoding: 'utf-8', rows: 2, duplicates: 'skip', result: { partsCreated: 2 } } });
+        const response = await upload(`/facilities/${FACILITY}/equipment-import`, fields({ duplicates: 'import' }));
+        expect(response.status).toBe(409);
+        expect((await read(response)).error.code).toBe('OPERATION_REUSED');
         expect(db.part.createMany).not.toHaveBeenCalled();
     });
 

@@ -88,6 +88,17 @@ describe('EquipmentCopyPanel', () => {
         expect(screen.getByRole('button', { name: /equipmentImport\.confirmCopy/ })).toBeEnabled();
     });
 
+    it('asks to choose the source again when the operation id was already used for another choice', async () => {
+        mockApi.copy.mockRejectedValue({ response: { data: { error: { code: 'OPERATION_REUSED', message: 'reused' } } } });
+        renderPanel();
+        await chooseSource();
+        fireEvent.click(await screen.findByRole('button', { name: /equipmentImport\.confirmCopy/ }));
+
+        expect(await screen.findByRole('alert')).toBeInTheDocument();
+        expect(screen.getByLabelText('equipmentImport.copySource')).toHaveValue('');
+        expect(screen.queryByRole('button', { name: /equipmentImport\.confirmCopy/ })).not.toBeInTheDocument();
+    });
+
     it('shows a failed preview and clears it when the selection is reset', async () => {
         mockApi.copyPreview.mockRejectedValueOnce(new Error('Network Error'));
         renderPanel();
