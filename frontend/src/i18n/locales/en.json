@@ -2254,6 +2254,26 @@
       "purchaseOrderPartiallyReceived": {
         "title": "Purchase order partially received",
         "message": "A partial receipt was recorded."
+      },
+      "materialRequestReopened": {
+        "title": "Material request reopened",
+        "message": "Your rejected material request was reopened as a draft."
+      },
+      "materialRequestCancelled": {
+        "title": "Material request cancelled",
+        "message": "Your material request was cancelled."
+      },
+      "materialRequestConverted": {
+        "title": "Material request converted",
+        "message": "Your material request was converted to purchase order {{number}}."
+      },
+      "purchaseOrderReopened": {
+        "title": "Purchase order reopened",
+        "message": "Purchase order {{number}} was reopened as a draft."
+      },
+      "purchaseOrderCancelled": {
+        "title": "Purchase order cancelled",
+        "message": "Purchase order {{number}} was cancelled."
       }
     }
   },

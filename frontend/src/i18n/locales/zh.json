@@ -2589,6 +2589,26 @@
       "purchaseOrderPartiallyReceived": {
         "title": "采购订单部分收货",
         "message": "已记录一次部分收货。"
+      },
+      "materialRequestReopened": {
+        "title": "物料申请已重新打开",
+        "message": "您被驳回的物料申请已作为草稿重新打开。"
+      },
+      "materialRequestCancelled": {
+        "title": "物料申请已取消",
+        "message": "您的物料申请已取消。"
+      },
+      "materialRequestConverted": {
+        "title": "物料申请已转为采购订单",
+        "message": "您的物料申请已转为采购订单 {{number}}。"
+      },
+      "purchaseOrderReopened": {
+        "title": "采购订单已重新打开",
+        "message": "采购订单 {{number}} 已作为草稿重新打开。"
+      },
+      "purchaseOrderCancelled": {
+        "title": "采购订单已取消",
+        "message": "采购订单 {{number}} 已取消。"
       }
     }
   },

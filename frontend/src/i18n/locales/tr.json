@@ -2100,6 +2100,26 @@
       "purchaseOrderPartiallyReceived": {
         "title": "Satın alma emri kısmen teslim alındı",
         "message": "Kısmi bir teslim alma kaydedildi."
+      },
+      "materialRequestReopened": {
+        "title": "Malzeme talebi yeniden açıldı",
+        "message": "Reddedilen malzeme talebiniz taslak olarak yeniden açıldı."
+      },
+      "materialRequestCancelled": {
+        "title": "Malzeme talebi iptal edildi",
+        "message": "Malzeme talebiniz iptal edildi."
+      },
+      "materialRequestConverted": {
+        "title": "Malzeme talebi satın alma emrine dönüştürüldü",
+        "message": "Malzeme talebiniz {{number}} numaralı satın alma emrine dönüştürüldü."
+      },
+      "purchaseOrderReopened": {
+        "title": "Satın alma emri yeniden açıldı",
+        "message": "{{number}} numaralı satın alma emri taslak olarak yeniden açıldı."
+      },
+      "purchaseOrderCancelled": {
+        "title": "Satın alma emri iptal edildi",
+        "message": "{{number}} numaralı satın alma emri iptal edildi."
       }
     }
   },

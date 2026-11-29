@@ -673,6 +673,7 @@ export async function reopenMaterialRequestDurable(
         title: 'Material request reopened',
         message: 'Your rejected material request was reopened as a draft',
         eventType: 'MATERIAL_REQUEST_REOPENED',
+        payload: { i18nKey: 'notifications.events.materialRequestReopened' },
       }]
       : [];
     await writeProcurementOutbox(tx, actor, actor.companyId, current.facilityId, commandId, recipients);
@@ -744,6 +745,7 @@ export async function cancelMaterialRequestDurable(
         title: 'Material request cancelled',
         message: 'Your material request was cancelled',
         eventType: 'MATERIAL_REQUEST_CANCELLED',
+        payload: { i18nKey: 'notifications.events.materialRequestCancelled' },
       }]
       : [];
     await writeProcurementOutbox(tx, actor, actor.companyId, current.facilityId, commandId, recipients);
@@ -830,7 +832,10 @@ export async function convertMaterialRequestDurable(db: TenantPrismaClient, acto
       title: 'Material request converted',
       message: `Your material request was converted to purchase order ${po.poNumber}`,
       eventType: 'MATERIAL_REQUEST_CONVERTED',
-      payload: { purchaseOrderId: po.id, materialRequestId: id },
+      payload: {
+        purchaseOrderId: po.id, materialRequestId: id,
+        i18nKey: 'notifications.events.materialRequestConverted', i18nParams: { number: po.poNumber },
+      },
     }]);
     return po;
   }, {
@@ -1043,6 +1048,7 @@ export async function reopenPurchaseOrderDurable(
         title: 'Purchase order reopened',
         message: `${current.poNumber} was reopened as a draft`,
         eventType: 'PURCHASE_ORDER_REOPENED',
+        payload: { i18nKey: 'notifications.events.purchaseOrderReopened', i18nParams: { number: current.poNumber } },
       }]
       : [];
     await writeProcurementOutbox(tx, actor, actor.companyId, current.facilityId, commandId, recipients);
@@ -1140,7 +1146,7 @@ export async function cancelPurchaseOrderDurable(db: TenantPrismaClient, actor: 
       metadata: { commandId },
     });
     const recipients = current.createdById && current.createdById !== actor.id
-      ? [{ userId: current.createdById, actionUrl: `/purchase-orders/${id}`, title: 'Purchase order cancelled', message: `${current.poNumber} was cancelled`, eventType: 'PURCHASE_ORDER_CANCELLED' }]
+      ? [{ userId: current.createdById, actionUrl: `/purchase-orders/${id}`, title: 'Purchase order cancelled', message: `${current.poNumber} was cancelled`, eventType: 'PURCHASE_ORDER_CANCELLED', payload: { i18nKey: 'notifications.events.purchaseOrderCancelled', i18nParams: { number: current.poNumber } } }]
       : [];
     await writeProcurementOutbox(tx, actor, actor.companyId, current.facilityId, commandId, recipients);
     return tx.purchaseOrder.findFirst({ where: { id, companyId: actor.companyId }, include: { items: true } });

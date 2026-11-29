@@ -2589,6 +2589,26 @@
       "purchaseOrderPartiallyReceived": {
         "title": "Заказ на закупку принят частично",
         "message": "Записана частичная приёмка."
+      },
+      "materialRequestReopened": {
+        "title": "Заявка на материал снова открыта",
+        "message": "Ваша отклонённая заявка на материал снова открыта как черновик."
+      },
+      "materialRequestCancelled": {
+        "title": "Заявка на материал отменена",
+        "message": "Ваша заявка на материал отменена."
+      },
+      "materialRequestConverted": {
+        "title": "Заявка на материал преобразована в заказ",
+        "message": "Ваша заявка на материал преобразована в заказ на закупку {{number}}."
+      },
+      "purchaseOrderReopened": {
+        "title": "Заказ на закупку снова открыт",
+        "message": "Заказ на закупку {{number}} снова открыт как черновик."
+      },
+      "purchaseOrderCancelled": {
+        "title": "Заказ на закупку отменён",
+        "message": "Заказ на закупку {{number}} отменён."
       }
     }
   },

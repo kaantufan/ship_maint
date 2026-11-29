@@ -2589,6 +2589,26 @@
       "purchaseOrderPartiallyReceived": {
         "title": "Orden de compra recibida parcialmente",
         "message": "Se registró una recepción parcial."
+      },
+      "materialRequestReopened": {
+        "title": "Solicitud de material reabierta",
+        "message": "Su solicitud de material rechazada se reabrió como borrador."
+      },
+      "materialRequestCancelled": {
+        "title": "Solicitud de material cancelada",
+        "message": "Su solicitud de material fue cancelada."
+      },
+      "materialRequestConverted": {
+        "title": "Solicitud de material convertida en orden de compra",
+        "message": "Su solicitud de material se convirtió en la orden de compra {{number}}."
+      },
+      "purchaseOrderReopened": {
+        "title": "Orden de compra reabierta",
+        "message": "La orden de compra {{number}} se reabrió como borrador."
+      },
+      "purchaseOrderCancelled": {
+        "title": "Orden de compra cancelada",
+        "message": "La orden de compra {{number}} fue cancelada."
       }
     }
   },

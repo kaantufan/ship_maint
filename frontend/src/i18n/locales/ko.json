@@ -2589,6 +2589,26 @@
       "purchaseOrderPartiallyReceived": {
         "title": "구매 주문 부분 입고",
         "message": "부분 입고가 기록되었습니다."
+      },
+      "materialRequestReopened": {
+        "title": "자재 요청 다시 열림",
+        "message": "반려된 자재 요청이 초안으로 다시 열렸습니다."
+      },
+      "materialRequestCancelled": {
+        "title": "자재 요청 취소됨",
+        "message": "자재 요청이 취소되었습니다."
+      },
+      "materialRequestConverted": {
+        "title": "자재 요청이 구매 주문으로 전환됨",
+        "message": "자재 요청이 구매 주문 {{number}}(으)로 전환되었습니다."
+      },
+      "purchaseOrderReopened": {
+        "title": "구매 주문 다시 열림",
+        "message": "구매 주문 {{number}}이(가) 초안으로 다시 열렸습니다."
+      },
+      "purchaseOrderCancelled": {
+        "title": "구매 주문 취소됨",
+        "message": "구매 주문 {{number}}이(가) 취소되었습니다."
       }
     }
   },

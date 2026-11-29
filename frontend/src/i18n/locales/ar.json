@@ -2589,6 +2589,26 @@
       "purchaseOrderPartiallyReceived": {
         "title": "تم استلام أمر الشراء جزئيًا",
         "message": "تم تسجيل استلام جزئي."
+      },
+      "materialRequestReopened": {
+        "title": "أُعيد فتح طلب المواد",
+        "message": "أُعيد فتح طلب المواد المرفوض الخاص بك كمسودة."
+      },
+      "materialRequestCancelled": {
+        "title": "أُلغي طلب المواد",
+        "message": "أُلغي طلب المواد الخاص بك."
+      },
+      "materialRequestConverted": {
+        "title": "حُوِّل طلب المواد إلى أمر شراء",
+        "message": "حُوِّل طلب المواد الخاص بك إلى أمر الشراء {{number}}."
+      },
+      "purchaseOrderReopened": {
+        "title": "أُعيد فتح أمر الشراء",
+        "message": "أُعيد فتح أمر الشراء {{number}} كمسودة."
+      },
+      "purchaseOrderCancelled": {
+        "title": "أُلغي أمر الشراء",
+        "message": "أُلغي أمر الشراء {{number}}."
       }
     }
   },

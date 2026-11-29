@@ -2069,6 +2069,26 @@
       "purchaseOrderPartiallyReceived": {
         "title": "Bestellung teilweise eingegangen",
         "message": "Ein Teileingang wurde erfasst."
+      },
+      "materialRequestReopened": {
+        "title": "Materialanfrage wieder geöffnet",
+        "message": "Ihre abgelehnte Materialanfrage wurde als Entwurf wieder geöffnet."
+      },
+      "materialRequestCancelled": {
+        "title": "Materialanfrage storniert",
+        "message": "Ihre Materialanfrage wurde storniert."
+      },
+      "materialRequestConverted": {
+        "title": "Materialanfrage in Bestellung umgewandelt",
+        "message": "Ihre Materialanfrage wurde in die Bestellung {{number}} umgewandelt."
+      },
+      "purchaseOrderReopened": {
+        "title": "Bestellung wieder geöffnet",
+        "message": "Bestellung {{number}} wurde als Entwurf wieder geöffnet."
+      },
+      "purchaseOrderCancelled": {
+        "title": "Bestellung storniert",
+        "message": "Bestellung {{number}} wurde storniert."
       }
     }
   },

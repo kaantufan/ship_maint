@@ -2589,6 +2589,26 @@
       "purchaseOrderPartiallyReceived": {
         "title": "Bon de commande partiellement réceptionné",
         "message": "Une réception partielle a été enregistrée."
+      },
+      "materialRequestReopened": {
+        "title": "Demande de matériel rouverte",
+        "message": "Votre demande de matériel rejetée a été rouverte en brouillon."
+      },
+      "materialRequestCancelled": {
+        "title": "Demande de matériel annulée",
+        "message": "Votre demande de matériel a été annulée."
+      },
+      "materialRequestConverted": {
+        "title": "Demande de matériel convertie en bon de commande",
+        "message": "Votre demande de matériel a été convertie en bon de commande {{number}}."
+      },
+      "purchaseOrderReopened": {
+        "title": "Bon de commande rouvert",
+        "message": "Le bon de commande {{number}} a été rouvert en brouillon."
+      },
+      "purchaseOrderCancelled": {
+        "title": "Bon de commande annulé",
+        "message": "Le bon de commande {{number}} a été annulé."
       }
     }
   },

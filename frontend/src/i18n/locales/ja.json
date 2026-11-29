@@ -2589,6 +2589,26 @@
       "purchaseOrderPartiallyReceived": {
         "title": "発注書が一部受領されました",
         "message": "一部受領が記録されました。"
+      },
+      "materialRequestReopened": {
+        "title": "資材リクエストが再オープンされました",
+        "message": "却下された資材リクエストが下書きとして再オープンされました。"
+      },
+      "materialRequestCancelled": {
+        "title": "資材リクエストがキャンセルされました",
+        "message": "あなたの資材リクエストがキャンセルされました。"
+      },
+      "materialRequestConverted": {
+        "title": "資材リクエストが発注書に変換されました",
+        "message": "あなたの資材リクエストが発注書{{number}}に変換されました。"
+      },
+      "purchaseOrderReopened": {
+        "title": "発注書が再オープンされました",
+        "message": "発注書{{number}}が下書きとして再オープンされました。"
+      },
+      "purchaseOrderCancelled": {
+        "title": "発注書がキャンセルされました",
+        "message": "発注書{{number}}がキャンセルされました。"
       }
     }
   },
