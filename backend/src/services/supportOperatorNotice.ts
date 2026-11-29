@@ -10,7 +10,8 @@
  *  - free or unconfirmed tenants (open self-registration, so throwaway tenants are
  *    cheap) additionally share ten notices per hour. Tenants on an operator-set
  *    plan (evaluation or paid, trialing/active/past due) neither use nor depend on
- *    that shared budget.
+ *    that shared budget. Without a Subscription row (tenants created by hand in the
+ *    operator console) Company.plan decides: 'free' or missing is shared.
  * Every suppressed notice is logged with the tenant id and the limit that applied;
  * the thread still shows in the operator inbox counts. Best effort: a failure here
  * never fails the tenant's request.
@@ -31,8 +32,10 @@ const PLAN_STATUSES: SubscriptionStatus[] = [SubscriptionStatus.TRIALING, Subscr
 
 type NoticeDb = Pick<Prisma.TransactionClient, 'notificationOutbox' | 'company' | 'subscription' | '$executeRaw'>;
 
-function onSharedBudget(subscription: { planCode: string; status: SubscriptionStatus } | null): boolean {
-    return !subscription || subscription.planCode === 'free' || !PLAN_STATUSES.includes(subscription.status);
+function onSharedBudget(subscription: { planCode: string; status: SubscriptionStatus } | null, companyPlan: string | null | undefined): boolean {
+    // Tenants the founder creates by hand (POST /admin/tenants) have no Subscription row: decide from Company.plan.
+    if (!subscription) return !companyPlan || companyPlan === 'free';
+    return subscription.planCode === 'free' || !PLAN_STATUSES.includes(subscription.status);
 }
 
 export async function queueSupportThreadOperatorNotice(thread: { id: string; companyId: string; createdAt: Date }): Promise<boolean> {
@@ -45,14 +48,14 @@ export async function queueSupportThreadOperatorNotice(thread: { id: string; com
                 tx.notificationOutbox.count({
                     where: { companyId: thread.companyId, recipientId: null, eventType: SUPPORT_THREAD_NOTICE_EVENT, createdAt: { gte: new Date(now - SUPPORT_NOTICE_COMPANY_WINDOW_MS) } },
                 }),
-                tx.company.findUnique({ where: { id: thread.companyId }, select: { name: true } }),
+                tx.company.findUnique({ where: { id: thread.companyId }, select: { name: true, plan: true } }),
                 tx.subscription.findUnique({ where: { companyId: thread.companyId }, select: { planCode: true, status: true } }),
             ]);
             if (sameTenant > 0) {
                 logger.info('Support thread operator notice suppressed', { companyId: thread.companyId, threadId: thread.id, limit: 'per-tenant-30m' });
                 return false;
             }
-            const shared = onSharedBudget(subscription);
+            const shared = onSharedBudget(subscription, company?.plan);
             if (shared) {
                 const sharedSince = new Date(now - SUPPORT_NOTICE_SHARED_WINDOW_MS);
                 const used = await tx.notificationOutbox.count({

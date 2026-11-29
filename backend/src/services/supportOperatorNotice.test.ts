@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => {
         chain: Promise.resolve(),
         calls: [] as string[],
         subscription: null as null | { planCode: string; status: string },
+        companyPlan: 'free' as string | null,
         failCreate: false,
         lock: true,
     };
@@ -44,7 +45,7 @@ const mocks = vi.hoisted(() => {
                         return data;
                     }),
                 },
-                company: { findUnique: vi.fn(async () => ({ name: 'Acme Marine' })) },
+                company: { findUnique: vi.fn(async () => ({ name: 'Acme Marine', plan: state.companyPlan })) },
                 subscription: { findUnique: vi.fn(async () => state.subscription) },
             };
             try {
@@ -66,7 +67,7 @@ const thread = (id: string, companyId = 'company-1') => ({ id, companyId, create
 describe('queueSupportThreadOperatorNotice', () => {
     beforeEach(() => {
         vi.clearAllMocks();
-        Object.assign(mocks.state, { rows: [], chain: Promise.resolve(), calls: [], subscription: null, failCreate: false, lock: true });
+        Object.assign(mocks.state, { rows: [], chain: Promise.resolve(), calls: [], subscription: null, companyPlan: 'free', failCreate: false, lock: true });
     });
 
     it('queues one fixed-recipient operator mail with the tenant name, time and inbox link only, after taking the lock', async () => {
@@ -119,6 +120,26 @@ describe('queueSupportThreadOperatorNotice', () => {
         await expect(queueSupportThreadOperatorNotice(thread('lapsed-thread', 'lapsed-1'))).resolves.toBe(false);
         mocks.state.subscription = { planCode: 'free', status: 'ACTIVE' };
         await expect(queueSupportThreadOperatorNotice(thread('free-thread', 'free-x'))).resolves.toBe(false);
+    });
+
+    it('without a Subscription row, Company.plan decides: hand-created paid tenants are not starved by free ones', async () => {
+        for (let index = 0; index < SUPPORT_NOTICE_SHARED_LIMIT; index += 1) await queueSupportThreadOperatorNotice(thread(`t-${index}`, `free-${index}`));
+
+        mocks.state.companyPlan = 'pro';
+        await expect(queueSupportThreadOperatorNotice(thread('manual-thread', 'manual-1'))).resolves.toBe(true);
+        expect(mocks.state.rows.at(-1)?.payload.budget).toBe('plan');
+
+        mocks.state.companyPlan = 'free';
+        await expect(queueSupportThreadOperatorNotice(thread('free-thread', 'free-y'))).resolves.toBe(false);
+        mocks.state.companyPlan = null;
+        await expect(queueSupportThreadOperatorNotice(thread('no-plan-thread', 'no-plan'))).resolves.toBe(false);
+    });
+
+    it('with a Subscription row, the subscription decides even if Company.plan says otherwise', async () => {
+        for (let index = 0; index < SUPPORT_NOTICE_SHARED_LIMIT; index += 1) await queueSupportThreadOperatorNotice(thread(`t-${index}`, `free-${index}`));
+        mocks.state.companyPlan = 'pro';
+        mocks.state.subscription = { planCode: 'free', status: 'ACTIVE' };
+        await expect(queueSupportThreadOperatorNotice(thread('sub-free', 'sub-free-1'))).resolves.toBe(false);
     });
 
     it('never fails the tenant request when the outbox is unavailable', async () => {
