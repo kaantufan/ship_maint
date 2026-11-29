@@ -585,6 +585,8 @@
     "completeModalTitle": "Complete Work Order",
     "workDescription": "Work Description",
     "actualDuration": "Actual Duration (hours)",
+    "completionCounter": "Counter at completion (hours)",
+    "completionCounterHint": "Current: {{hours}} hours. Leave it as is if the counter has not moved.",
     "completing": "Completing...",
     "deleteTitle": "Delete Work Order",
     "deleteConfirm": "Are you sure you want to delete this work order? This action cannot be undone.",

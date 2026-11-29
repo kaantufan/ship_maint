@@ -585,6 +585,8 @@
     "completeModalTitle": "İş Emrini Tamamla",
     "workDescription": "Yapılan İş Açıklaması",
     "actualDuration": "Gerçekleşen Süre (saat)",
+    "completionCounter": "Tamamlamadaki sayaç (saat)",
+    "completionCounterHint": "Mevcut: {{hours}} saat. Sayaç ilerlemediyse olduğu gibi bırakın.",
     "completing": "Tamamlanıyor...",
     "deleteTitle": "İş Emrini Sil",
     "deleteConfirm": "Bu iş emrini silmek istediğinizden emin misiniz? Bu işlem geri alınamaz.",

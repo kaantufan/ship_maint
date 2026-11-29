@@ -541,6 +541,8 @@
     "completeModalTitle": "完成工单",
     "workDescription": "工作描述",
     "actualDuration": "实际耗时（小时）",
+    "completionCounter": "完成时计数（小时）",
+    "completionCounterHint": "当前：{{hours}} 小时。计数未变化时保持不变。",
     "completing": "完成中……",
     "deleteTitle": "删除工单",
     "deleteConfirm": "确定要删除此工单吗？此操作无法撤销。",

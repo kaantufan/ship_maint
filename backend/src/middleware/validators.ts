@@ -559,7 +559,12 @@ export const validateWorkOrderComplete = [
         .withMessage('version must be a non-negative integer')
         .toInt(),
     validateOptionalString('workDescription', 5000),
-    validateOptionalString('notes', 2000)
+    validateOptionalString('notes', 2000),
+    body('runningHoursReading')
+        .optional()
+        .isFloat({ min: 0 })
+        .withMessage('runningHoursReading must be a non-negative number')
+        .toFloat()
 ];
 
 // Work Order Assign validations

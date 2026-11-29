@@ -541,6 +541,8 @@
     "completeModalTitle": "작업 지시 완료",
     "workDescription": "작업 설명",
     "actualDuration": "실제 소요 시간 (시간)",
+    "completionCounter": "완료 시 계기 값(시간)",
+    "completionCounterHint": "현재: {{hours}}시간. 계기 값이 바뀌지 않았다면 그대로 두세요.",
     "completing": "완료 중...",
     "deleteTitle": "작업 지시 삭제",
     "deleteConfirm": "이 작업 지시를 정말 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다.",

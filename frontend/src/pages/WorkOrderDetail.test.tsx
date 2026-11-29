@@ -242,6 +242,53 @@ describe('WorkOrderDetail', () => {
         expect(client.getQueryState(listKey)?.isInvalidated).toBe(true);
     });
 
+    it('asks for the counter on a metered part, prefilled and not below the current value', async () => {
+        mockAuthState.user = { id: 'manager-1', role: 'MANAGER' };
+        mockWorkOrdersAPI.getById.mockResolvedValue({
+            data: buildWorkOrder({
+                status: 'IN_PROGRESS',
+                part: { id: 'part-1', name: 'Main engine', runningHoursEnabled: true, currentRunningHours: 1500 },
+            }),
+        });
+        renderWorkOrder();
+
+        fireEvent.click(await screen.findByRole('button', { name: 'workOrders.complete' }));
+        const dialog = await screen.findByRole('dialog', { name: 'workOrders.completeModalTitle' });
+        const counter = within(dialog).getByLabelText('workOrders.completionCounter');
+        expect(counter).toHaveValue(1500);
+
+        fireEvent.change(counter, { target: { value: '1400' } });
+        fireEvent.click(within(dialog).getByRole('button', { name: 'workOrders.complete' }));
+        expect(await within(dialog).findByRole('alert')).toHaveTextContent('runningHours.valueTooLow');
+        expect(mockWorkOrdersAPI.complete).not.toHaveBeenCalled();
+
+        fireEvent.change(counter, { target: { value: '1520' } });
+        fireEvent.click(within(dialog).getByRole('button', { name: 'workOrders.complete' }));
+        await waitFor(() => expect(mockWorkOrdersAPI.complete).toHaveBeenCalledWith('wo-1', expect.objectContaining({
+            runningHoursReading: 1520,
+            version: 1,
+        })));
+    });
+
+    it('sends the current counter when the technician leaves it unchanged', async () => {
+        mockAuthState.user = { id: 'manager-1', role: 'MANAGER' };
+        mockWorkOrdersAPI.getById.mockResolvedValue({
+            data: buildWorkOrder({
+                status: 'IN_PROGRESS',
+                part: { id: 'part-1', name: 'Main engine', runningHoursEnabled: true, currentRunningHours: 1500 },
+            }),
+        });
+        renderWorkOrder();
+
+        fireEvent.click(await screen.findByRole('button', { name: 'workOrders.complete' }));
+        const dialog = await screen.findByRole('dialog', { name: 'workOrders.completeModalTitle' });
+        fireEvent.click(within(dialog).getByRole('button', { name: 'workOrders.complete' }));
+
+        await waitFor(() => expect(mockWorkOrdersAPI.complete).toHaveBeenCalledWith('wo-1', expect.objectContaining({
+            runningHoursReading: 1500,
+        })));
+    });
+
     it.each([400, 403])('renders the canonical completion error message for HTTP %s', async (status) => {
         mockAuthState.user = { id: 'manager-1', role: 'MANAGER' };
         mockWorkOrdersAPI.getById.mockResolvedValue({

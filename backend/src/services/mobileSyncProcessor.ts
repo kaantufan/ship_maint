@@ -313,11 +313,18 @@ async function applyCompletion(tx: TenantPrismaClient, operation: MobileSyncOper
         const workDescription = payload.workDescription === undefined
             ? workOrder.title
             : boundedString(payload.workDescription, 'workDescription', 10_000)!;
+        // The app records the counter as its own reading; the record keeps the counter at
+        // completion, as the web completion does, so approval moves the hours cycle.
+        const meteredPart = await tx.part.findFirst({
+            where: { id: workOrder.partId },
+            select: { runningHoursEnabled: true, currentRunningHours: true },
+        });
         const record = await tx.maintenanceRecord.create({
             data: {
                 partId: workOrder.partId,
                 performedDate: new Date(),
                 workDescription,
+                runningHoursReading: meteredPart?.runningHoursEnabled ? meteredPart.currentRunningHours : null,
                 notes: payload.notes === undefined ? workOrder.description : boundedString(payload.notes, 'notes', 10_000, false),
                 performedById: actor.id,
                 performedByNameSnapshot: actor.name,

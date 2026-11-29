@@ -100,6 +100,11 @@ describe('validateWorkOrderComplete', () => {
         });
         expect(result.isEmpty()).toBe(false);
     });
+
+    it('accepts a counter reading and rejects a negative one', async () => {
+        expect((await runValidation(validateWorkOrderComplete, { version: 1, runningHoursReading: 1520.5 })).isEmpty()).toBe(true);
+        expect((await runValidation(validateWorkOrderComplete, { version: 1, runningHoursReading: -1 })).isEmpty()).toBe(false);
+    });
 });
 
 describe('validateWorkOrderAssign', () => {

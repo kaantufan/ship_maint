@@ -541,6 +541,8 @@
     "completeModalTitle": "Terminer l'ordre de travail",
     "workDescription": "Description des travaux",
     "actualDuration": "Durée réelle (heures)",
+    "completionCounter": "Compteur à la clôture (heures)",
+    "completionCounterHint": "Actuel : {{hours}} heures. Laissez tel quel si le compteur n'a pas bougé.",
     "completing": "Achèvement...",
     "deleteTitle": "Supprimer l'ordre de travail",
     "deleteConfirm": "Êtes-vous sûr de vouloir supprimer cet ordre de travail ? Cette action est irréversible.",

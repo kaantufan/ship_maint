@@ -541,6 +541,8 @@
     "completeModalTitle": "作業指示を完了",
     "workDescription": "作業内容",
     "actualDuration": "実作業時間（時間）",
+    "completionCounter": "完了時のカウンター（時間）",
+    "completionCounterHint": "現在: {{hours}}時間。カウンターが進んでいなければそのままにしてください。",
     "completing": "完了処理中...",
     "deleteTitle": "作業指示を削除",
     "deleteConfirm": "この作業指示を削除してもよろしいですか？この操作は取り消せません。",

@@ -541,6 +541,8 @@
     "completeModalTitle": "إكمال أمر العمل",
     "workDescription": "وصف العمل",
     "actualDuration": "المدة الفعلية (ساعات)",
+    "completionCounter": "العداد عند الإنجاز (ساعات)",
+    "completionCounterHint": "الحالي: {{hours}} ساعة. اتركه كما هو إذا لم يتغير العداد.",
     "completing": "جارٍ الإكمال...",
     "deleteTitle": "حذف أمر العمل",
     "deleteConfirm": "هل أنت متأكد من رغبتك في حذف أمر العمل هذا؟ لا يمكن التراجع عن هذا الإجراء.",

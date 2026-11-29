@@ -541,6 +541,8 @@
     "completeModalTitle": "Concluir ordem de serviço",
     "workDescription": "Descrição do trabalho",
     "actualDuration": "Duração real (horas)",
+    "completionCounter": "Contador na conclusão (horas)",
+    "completionCounterHint": "Atual: {{hours}} horas. Deixe como está se o contador não mudou.",
     "completing": "Concluindo...",
     "deleteTitle": "Excluir ordem de serviço",
     "deleteConfirm": "Tem certeza de que deseja excluir esta ordem de serviço? Esta ação não pode ser desfeita.",

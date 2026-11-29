@@ -65,7 +65,8 @@ export default function WorkOrderDetail() {
     const [assigneeDraft, setAssigneeDraft] = useState<string | null>(null);
     const [assignSaving, setAssignSaving] = useState(false);
     const completeFieldId = useId();
-    const [completionForm, setCompletionForm] = useState({ workDescription: '', actualHours: '', notes: '' });
+    const [completionForm, setCompletionForm] = useState({ workDescription: '', actualHours: '', notes: '', runningHoursReading: '' });
+    const [completionCounterError, setCompletionCounterError] = useState('');
     const [submitting, setSubmitting] = useState(false);
 
     // Waiting reason state
@@ -225,13 +226,41 @@ export default function WorkOrderDetail() {
         }
     };
 
+    const meteredPart = workOrder?.part?.runningHoursEnabled ? workOrder.part : null;
+    const openCompleteModal = () => {
+        setCompletionForm((form) => ({
+            ...form,
+            runningHoursReading: meteredPart ? String(meteredPart.currentRunningHours ?? 0) : '',
+        }));
+        setCompletionCounterError('');
+        setShowCompleteModal(true);
+    };
+
     const handleComplete = async () => {
+        let runningHoursReading: number | undefined;
+        if (meteredPart) {
+            const current = meteredPart.currentRunningHours ?? 0;
+            const entered = completionForm.runningHoursReading.trim() === ''
+                ? current
+                : Number(completionForm.runningHoursReading);
+            if (!Number.isFinite(entered) || entered < 0) {
+                setCompletionCounterError(i18t('runningHours.invalidValue'));
+                return;
+            }
+            if (entered < current) {
+                setCompletionCounterError(i18t('runningHours.valueTooLow', { current }));
+                return;
+            }
+            runningHoursReading = entered;
+        }
+        setCompletionCounterError('');
         try {
             setSubmitting(true);
             await workOrdersAPI.complete(id!, {
                 workDescription: completionForm.workDescription || workOrder.title,
                 actualHours: completionForm.actualHours ? Number(completionForm.actualHours) : undefined,
                 notes: completionForm.notes || undefined,
+                runningHoursReading,
                 version: workOrder?.version
             });
             setShowCompleteModal(false);
@@ -407,7 +436,7 @@ export default function WorkOrderDetail() {
                             </button>
                         )}
                         {canEdit && workOrder.status === 'IN_PROGRESS' && (
-                            <button onClick={() => setShowCompleteModal(true)} className="btn-success flex items-center gap-1.5 text-sm">
+                            <button onClick={openCompleteModal} className="btn-success flex items-center gap-1.5 text-sm">
                                 <CheckCircle2 size={14} /> {i18t('workOrders.complete')}
                             </button>
                         )}
@@ -880,6 +909,26 @@ export default function WorkOrderDetail() {
                             className="input w-full"
                         />
                     </div>
+                    {meteredPart && (
+                        <div>
+                            <label htmlFor={`${completeFieldId}-counter`} className="label">{i18t('workOrders.completionCounter')}</label>
+                            <input
+                                id={`${completeFieldId}-counter`}
+                                type="number"
+                                inputMode="decimal"
+                                step="0.1"
+                                min={meteredPart.currentRunningHours ?? 0}
+                                value={completionForm.runningHoursReading}
+                                onChange={(e) => { setCompletionForm({ ...completionForm, runningHoursReading: e.target.value }); setCompletionCounterError(''); }}
+                                className="input w-full"
+                                aria-invalid={completionCounterError ? true : undefined}
+                                aria-describedby={`${completeFieldId}-counter-hint`}
+                            />
+                            <p id={`${completeFieldId}-counter-hint`} className={`text-xs mt-1 ${completionCounterError ? 'text-n-crit' : 'text-n-muted'}`} role={completionCounterError ? 'alert' : undefined}>
+                                {completionCounterError || i18t('workOrders.completionCounterHint', { hours: meteredPart.currentRunningHours ?? 0 })}
+                            </p>
+                        </div>
+                    )}
                     <div>
                         <label htmlFor={`${completeFieldId}-notes`} className="label">{i18t('common.notes')}</label>
                         <textarea

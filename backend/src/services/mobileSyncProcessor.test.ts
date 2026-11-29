@@ -297,6 +297,26 @@ describe('mobile durable-sync processor', () => {
         }));
     });
 
+    it('stores the counter at completion on the maintenance record of a metered part, as the web does', async () => {
+        const tx = domainDb({ status: 'IN_PROGRESS', partId: 'part-id' });
+        tx.workOrderChecklist.findFirst.mockResolvedValue(null);
+        tx.part.findFirst.mockResolvedValue({ runningHoursEnabled: true, currentRunningHours: 1520 } as never);
+
+        await applyMobileOperation(tx as never, operation('WORK_ORDER_COMPLETION_SUBMIT', { expectedVersion: 4 }) as never, actor);
+
+        expect(tx.maintenanceRecord.create).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({ partId: 'part-id', runningHoursReading: 1520 }),
+        }));
+
+        const unmetered = domainDb({ status: 'IN_PROGRESS', partId: 'part-id' });
+        unmetered.workOrderChecklist.findFirst.mockResolvedValue(null);
+        unmetered.part.findFirst.mockResolvedValue({ runningHoursEnabled: false, currentRunningHours: 0 } as never);
+
+        await applyMobileOperation(unmetered as never, operation('WORK_ORDER_COMPLETION_SUBMIT', { expectedVersion: 4 }) as never, actor);
+
+        expect(unmetered.maintenanceRecord.create.mock.calls[0][0].data.runningHoursReading).toBeNull();
+    });
+
     it('applies every supported typed domain operation with authoritative CAS and append semantics', async () => {
         const cases = [
             ['WORK_ORDER_PAUSE', { expectedVersion: 4 }, { status: 'IN_PROGRESS' }, { serverVersion: '5' }],

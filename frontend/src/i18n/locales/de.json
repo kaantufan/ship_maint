@@ -541,6 +541,8 @@
     "completeModalTitle": "Arbeitsauftrag abschließen",
     "workDescription": "Arbeitsbeschreibung",
     "actualDuration": "Tatsächliche Dauer (Stunden)",
+    "completionCounter": "Zählerstand bei Abschluss (Stunden)",
+    "completionCounterHint": "Aktuell: {{hours}} Stunden. Unverändert lassen, wenn der Zähler gleich geblieben ist.",
     "completing": "Wird abgeschlossen...",
     "deleteTitle": "Arbeitsauftrag löschen",
     "deleteConfirm": "Möchten Sie diesen Arbeitsauftrag wirklich löschen? Diese Aktion kann nicht rückgängig gemacht werden.",

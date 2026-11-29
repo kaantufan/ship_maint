@@ -541,6 +541,8 @@
     "completeModalTitle": "Completar orden de trabajo",
     "workDescription": "Descripción del trabajo",
     "actualDuration": "Duración real (horas)",
+    "completionCounter": "Contador al finalizar (horas)",
+    "completionCounterHint": "Actual: {{hours}} horas. Déjelo así si el contador no ha cambiado.",
     "completing": "Completando...",
     "deleteTitle": "Eliminar orden de trabajo",
     "deleteConfirm": "¿Está seguro de que desea eliminar esta orden de trabajo? Esta acción no se puede deshacer.",
