@@ -26,6 +26,9 @@ export const ERROR_REPORT_GLOBAL_LIMIT = 600;
 const ERROR_REPORT_WINDOW_MS = 15 * 60 * 1000;
 
 const SEVERITIES = ['info', 'warning', 'error', 'critical'];
+// Client-chosen types live in their own FRONTEND_ namespace so a report can never
+// claim a server type (SERVER_ERROR, LOGIN_FAILED, ...) in the error views.
+const CLIENT_TYPE = /^FRONTEND_[A-Z0-9_]{1,41}$/;
 
 /** Query parameter names whose values must never be persisted. */
 const SENSITIVE_QUERY_PARAM = /^(token|code|access_token|refresh_token|id_token|reset_token|verification_token|verify_token|otp|secret|password|signature|sig|key|api_key|apikey|state)$/i;
@@ -126,7 +129,7 @@ export async function handleErrorReport(req: Request, res: Response): Promise<vo
         const boundedMetadata = boundErrorReportMetadata(metadata);
         await prisma.errorTrackingLog.create({
             data: {
-                type: String(type || 'FRONTEND_ERROR').slice(0, 50),
+                type: typeof type === 'string' && CLIENT_TYPE.test(type) ? type : 'FRONTEND_ERROR',
                 severity: typeof severity === 'string' && SEVERITIES.includes(severity) ? severity : 'error',
                 message: message.slice(0, 2000),
                 stackTrace: stackTrace ? String(stackTrace).slice(0, 5000) : null,

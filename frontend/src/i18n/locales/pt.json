@@ -3041,6 +3041,7 @@
       "noFeedback": "Nenhum feedback encontrado."
     },
     "errorReports": {
+      "clientReported": "informado pelo cliente",
       "title": "Relatórios de erros",
       "subtitle": "Erros do navegador e do servidor, agrupados por mensagem. Mantidos por 30 dias.",
       "source": "Origem",
@@ -3069,7 +3070,7 @@
       "openThreads": "Pedidos de suporte sem resposta",
       "unreadThreads": "Pedidos de suporte não lidos",
       "newFeedback": "Feedback novo",
-      "newErrorGroups": "Novos grupos de erros (24 h)",
+      "newErrorGroups": "Grupos de erros do servidor (24 h)",
       "release": "Versão em execução",
       "backend": "Servidor",
       "frontend": "Aplicativo web",

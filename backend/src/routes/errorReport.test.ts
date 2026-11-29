@@ -69,6 +69,15 @@ describe('POST /api/error-report', () => {
         });
     });
 
+    it('keeps client-chosen types in the FRONTEND_ namespace so a report cannot pose as a server error', async () => {
+        const url = await start();
+        for (const [type, stored] of [['SERVER_ERROR', 'FRONTEND_ERROR'], ['LOGIN_FAILED', 'FRONTEND_ERROR'], [42, 'FRONTEND_ERROR'], ['FRONTEND_CHUNK_LOAD', 'FRONTEND_CHUNK_LOAD'], ['frontend_error', 'FRONTEND_ERROR']] as const) {
+            mocks.prisma.errorTrackingLog.create.mockClear();
+            await post(url, { type, message: 'boom' });
+            expect(mocks.prisma.errorTrackingLog.create.mock.calls[0][0].data.type).toBe(stored);
+        }
+    });
+
     it('rejects a body above the route limit before touching the database', async () => {
         const url = await start();
         const res = await post(url, { message: 'x'.repeat(ERROR_REPORT_MAX_BODY_BYTES + 1) });

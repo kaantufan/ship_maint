@@ -3041,6 +3041,7 @@
       "noFeedback": "No feedback found."
     },
     "errorReports": {
+      "clientReported": "client-reported",
       "title": "Error reports",
       "subtitle": "Browser and server errors, grouped by message. Kept for 30 days.",
       "source": "Source",
@@ -3069,7 +3070,7 @@
       "openThreads": "Unanswered support threads",
       "unreadThreads": "Unread support threads",
       "newFeedback": "New feedback",
-      "newErrorGroups": "New error groups (24 h)",
+      "newErrorGroups": "Server error groups (24 h)",
       "release": "Running version",
       "backend": "Server",
       "frontend": "Web app",

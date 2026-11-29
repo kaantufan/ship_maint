@@ -6,8 +6,12 @@
  * Every string comes from an untrusted browser or exception message: it is
  * re-redacted (token-like query values, e-mail addresses) and truncated here,
  * and the console renders it as plain text. Metadata is an explicit allowlist.
- * There is no "resolved" column, so groups cannot be marked; "new" means first
- * seen in the last 24 hours inside the 30-day retention window.
+ * There is no "resolved" column, so groups cannot be marked.
+ *
+ * Browser and server rows are never grouped together: the public report endpoint
+ * could otherwise copy a server message and type and plant its stack (and any
+ * release SHA) as the sample of a server group. Server errors are the default;
+ * the release on a browser row is labelled client-reported.
  */
 import { Router, Request, Response } from 'express';
 import { param, query, validationResult } from 'express-validator';
@@ -30,15 +34,18 @@ const SECRET_PARAM = /([?&;][^=&#\s"'()<>]*(?:token|secret|password|passwd|jwt|s
 const VALUED_FRAGMENT = /#[^\s"'()<>]*=[^\s"'()<>]*/g;
 const EMAIL = /[A-Z0-9._%+-]+(?:@|%40)[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 const SUMMARY_GROUP_CAP = 1000;
+const SUMMARY_CACHE_MS = 60 * 1000;
 
 const BROWSER_WHERE: Prisma.ErrorTrackingLogWhereInput = { method: null };
 // The method keeps anonymous reports that claim type SERVER_ERROR out of the server bucket.
 const SERVER_WHERE: Prisma.ErrorTrackingLogWhereInput = { type: 'SERVER_ERROR', method: { not: null } };
-const SOURCE_WHERE: Record<string, Prisma.ErrorTrackingLogWhereInput> = {
-    browser: BROWSER_WHERE,
+type Source = 'server' | 'browser';
+const SOURCE_WHERE: Record<Source, Prisma.ErrorTrackingLogWhereInput> = {
     server: SERVER_WHERE,
-    all: { OR: [BROWSER_WHERE, SERVER_WHERE] },
+    browser: BROWSER_WHERE,
 };
+const VIEWABLE_WHERE: Prisma.ErrorTrackingLogWhereInput = { OR: [SERVER_WHERE, BROWSER_WHERE] };
+const RELEASE_SOURCE: Record<Source, 'server' | 'client'> = { server: 'server', browser: 'client' };
 
 /** Redact token-like query values in every URL, mask e-mail addresses, truncate. */
 export function sanitizeErrorText(value: unknown, max: number): string | null {
@@ -124,35 +131,25 @@ async function companyNames(ids: Array<string | null>): Promise<Map<string, stri
     return new Map(companies.map((company) => [company.id, company.name]));
 }
 
-// Counts only, no report content, so this read is not audited.
+let summaryCache: { at: number; data: { serverGroups24h: number; capped: boolean } } | null = null;
+
+// Counts only, no report content, so this read is not audited. Server groups of the
+// last 24 hours (createdAt index), cached per process for a minute: every open
+// landing tab polls it, and browser junk cannot inflate it.
 router.get('/summary', requireAdminPermission('security.read'), async (_req: Request, res: Response) => {
     try {
         const now = Date.now();
-        const since24h = new Date(now - DAY_MS);
-        const [recent, fresh] = await Promise.all([
-            prisma.errorTrackingLog.groupBy({
+        if (!summaryCache || now - summaryCache.at >= SUMMARY_CACHE_MS) {
+            const recent = await prisma.errorTrackingLog.groupBy({
                 by: ['type', 'message'],
-                where: { AND: [SOURCE_WHERE.all, { createdAt: { gte: since24h } }] },
+                where: { AND: [SERVER_WHERE, { createdAt: { gte: new Date(now - DAY_MS) } }] },
                 _max: { createdAt: true },
                 orderBy: { _max: { createdAt: 'desc' } },
                 take: SUMMARY_GROUP_CAP,
-            }),
-            prisma.errorTrackingLog.groupBy({
-                by: ['type', 'message'],
-                where: { AND: [SOURCE_WHERE.all, { createdAt: { gte: new Date(now - ERROR_TRACKING_RETENTION_DAYS * DAY_MS) } }] },
-                having: { createdAt: { _min: { gte: since24h } } },
-                _min: { createdAt: true },
-                orderBy: { _min: { createdAt: 'desc' } },
-                take: SUMMARY_GROUP_CAP,
-            }),
-        ]);
-        res.json({
-            data: {
-                groups24h: recent.length,
-                newGroups24h: fresh.length,
-                capped: recent.length === SUMMARY_GROUP_CAP || fresh.length === SUMMARY_GROUP_CAP,
-            },
-        });
+            });
+            summaryCache = { at: now, data: { serverGroups24h: recent.length, capped: recent.length === SUMMARY_GROUP_CAP } };
+        }
+        res.json({ data: summaryCache.data });
     } catch {
         res.status(500).json({ error: { code: 'ERROR_REPORT_SUMMARY_FAILED', message: 'Error summary could not be loaded.' } });
     }
@@ -166,7 +163,7 @@ router.get(
     query('limit').optional().isInt({ min: 1, max: 100 }).toInt(),
     async (req: Request, res: Response) => {
         if (invalid(req, res)) return;
-        const source = (req.query.source as string) || 'all';
+        const source = ((req.query.source as string) || 'server') as Source;
         const days = Math.min(ERROR_TRACKING_RETENTION_DAYS, Math.max(1, Number(req.query.days) || 7));
         const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 50));
         const where: Prisma.ErrorTrackingLogWhereInput = {
@@ -217,7 +214,9 @@ router.get(
                         count: group._count._all,
                         firstSeen: group._min.createdAt,
                         lastSeen: group._max.createdAt,
+                        source,
                         release: sample ? releaseOf(sample.metadata) : null,
+                        releaseSource: RELEASE_SOURCE[source],
                         tenantCount: tenantIds.length,
                         tenants: tenantIds.slice(0, 5).map((id) => ({ id, name: names.get(id) ?? null })),
                         userCount: usersByKey.get(key) ?? 0,
@@ -238,7 +237,7 @@ router.get(
         if (invalid(req, res)) return;
         try {
             const entry = await prisma.errorTrackingLog.findFirst({
-                where: { AND: [{ id: req.params.id }, SOURCE_WHERE.all] },
+                where: { AND: [{ id: req.params.id }, VIEWABLE_WHERE] },
                 select: {
                     id: true, type: true, severity: true, message: true, stackTrace: true, endpoint: true, method: true,
                     statusCode: true, companyId: true, userId: true, userAgent: true, metadata: true, createdAt: true,
@@ -248,7 +247,8 @@ router.get(
                 res.status(404).json({ error: { code: 'ERROR_REPORT_NOT_FOUND', message: 'Error report not found.' } });
                 return;
             }
-            const sameGroup: Prisma.ErrorTrackingLogWhereInput = { AND: [SOURCE_WHERE.all, { type: entry.type, message: entry.message }] };
+            const source: Source = entry.method === null ? 'browser' : 'server';
+            const sameGroup: Prisma.ErrorTrackingLogWhereInput = { AND: [SOURCE_WHERE[source], { type: entry.type, message: entry.message }] };
             const [stats, occurrences, user] = await Promise.all([
                 prisma.errorTrackingLog.aggregate({ where: sameGroup, _count: { _all: true }, _min: { createdAt: true }, _max: { createdAt: true } }),
                 prisma.errorTrackingLog.findMany({
@@ -274,7 +274,9 @@ router.get(
                     statusCode: entry.statusCode,
                     createdAt: entry.createdAt,
                     userAgent: sanitizeErrorText(entry.userAgent, 300),
+                    source,
                     release: releaseOf(entry.metadata),
+                    releaseSource: RELEASE_SOURCE[source],
                     context: contextOf(entry.metadata),
                     company: entry.companyId ? { id: entry.companyId, name: names.get(entry.companyId) ?? null } : null,
                     user: user ? { id: user.id, name: user.name } : null,

@@ -3041,6 +3041,7 @@
       "noFeedback": "暂无反馈。"
     },
     "errorReports": {
+      "clientReported": "客户端上报",
       "title": "错误报告",
       "subtitle": "浏览器和服务器错误，按消息分组。保留 30 天。",
       "source": "来源",
@@ -3069,7 +3070,7 @@
       "openThreads": "未回复的支持请求",
       "unreadThreads": "未读的支持请求",
       "newFeedback": "新反馈",
-      "newErrorGroups": "新错误组（24 小时）",
+      "newErrorGroups": "服务器错误组（24 小时）",
       "release": "运行中的版本",
       "backend": "服务器",
       "frontend": "Web 应用",

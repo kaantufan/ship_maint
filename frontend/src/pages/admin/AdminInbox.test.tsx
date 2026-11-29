@@ -170,7 +170,7 @@ describe('operator support inbox', () => {
 describe('operator error reports', () => {
     const group = {
         id: 'error-1', type: 'FRONTEND_ERROR', severity: 'error', message: HOSTILE, count: 7,
-        firstSeen: '2026-11-20T10:00:00.000Z', lastSeen: '2026-11-29T10:00:00.000Z',
+        firstSeen: '2026-11-20T10:00:00.000Z', lastSeen: '2026-11-29T10:00:00.000Z', source: 'server', releaseSource: 'server',
         release: '0123456789abcdef0123456789abcdef01234567', tenantCount: 1, tenants: [{ id: 'company-1', name: 'Acme Marine' }], userCount: 2,
     };
 
@@ -179,7 +179,7 @@ describe('operator error reports', () => {
         mocks.adminErrorsAPI.get.mockResolvedValue({
             id: 'error-1', type: 'FRONTEND_ERROR', severity: 'error', message: HOSTILE, stackTrace: `Error\n at ${HOSTILE}`,
             endpoint: '/work-orders', method: null, statusCode: null, createdAt: '2026-11-29T10:00:00.000Z', userAgent: 'Mozilla/5.0',
-            release: null, context: { url: 'javascript:alert(1)', componentStack: '<a href="javascript:alert(1)">x</a>', errorCode: null, requestId: null },
+            source: 'browser', releaseSource: 'client', release: '0123456789abcdef0123456789abcdef01234567', context: { url: 'javascript:alert(1)', componentStack: '<a href="javascript:alert(1)">x</a>', errorCode: null, requestId: null },
             company: { id: 'company-1', name: 'Acme Marine' }, user: { id: 'user-1', name: 'Deck Officer' },
             stats: { count: 7, firstSeen: '2026-11-20T10:00:00.000Z', lastSeen: '2026-11-29T10:00:00.000Z' },
             occurrences: [{ id: 'error-1', createdAt: '2026-11-29T10:00:00.000Z', company: null, endpoint: '/work-orders', statusCode: null, release: null }],
@@ -192,9 +192,11 @@ describe('operator error reports', () => {
         expect(await screen.findByText((text) => text.includes(`at ${HOSTILE}`))).toBeInTheDocument();
         expect(screen.getByText((text) => text.includes('<a href="javascript:alert(1)">x</a>'))).toBeInTheDocument();
         expectInert(container);
-        expect(mocks.adminErrorsAPI.groups).toHaveBeenCalledWith({ source: 'all', days: 7, limit: 50 });
+        // Server errors are the default; a browser row's release is labelled as client-reported.
+        expect(mocks.adminErrorsAPI.groups).toHaveBeenCalledWith({ source: 'server', days: 7, limit: 50 });
+        expect(screen.getByText('0123456789ab (admin.errorReports.clientReported)')).toBeInTheDocument();
 
-        fireEvent.change(screen.getByLabelText('admin.errorReports.source'), { target: { value: 'browser' } });
+        fireEvent.click(screen.getByRole('button', { name: 'admin.errorReports.sources.browser' }));
         await waitFor(() => expect(mocks.adminErrorsAPI.groups).toHaveBeenLastCalledWith({ source: 'browser', days: 7, limit: 50 }));
     });
 
@@ -212,7 +214,7 @@ describe('operator error reports', () => {
         fireEvent.click(screen.getByRole('button', { name: 'common.refresh' }));
         await waitFor(() => expect(mocks.adminErrorsAPI.groups.mock.calls.length).toBeGreaterThanOrEqual(2));
         fireEvent.change(screen.getByLabelText('admin.errorReports.period'), { target: { value: '30' } });
-        await waitFor(() => expect(mocks.adminErrorsAPI.groups).toHaveBeenLastCalledWith({ source: 'all', days: 30, limit: 50 }));
+        await waitFor(() => expect(mocks.adminErrorsAPI.groups).toHaveBeenLastCalledWith({ source: 'server', days: 30, limit: 50 }));
     });
 
     it('shows empty and retryable error states', async () => {
@@ -229,7 +231,7 @@ describe('operator error reports', () => {
 describe('operator landing signals', () => {
     it('shows open, unread, new feedback and new error groups with links', async () => {
         mocks.adminSupportAPI.summary.mockResolvedValue({ openThreads: 3, unreadThreads: 1, newFeedback: 4 });
-        mocks.adminErrorsAPI.summary.mockResolvedValue({ groups24h: 5, newGroups24h: 2, capped: false });
+        mocks.adminErrorsAPI.summary.mockResolvedValue({ serverGroups24h: 2, capped: false });
         renderPage(<AdminOperatorSignals />, '/admin');
 
         const open = (await screen.findByText('admin.signals.openThreads')).closest('a')!;
@@ -260,7 +262,7 @@ describe('operator landing signals', () => {
 
     it('drops the feedback tile for a role without a feedback scope', async () => {
         mocks.adminSupportAPI.summary.mockResolvedValue({ openThreads: 0, unreadThreads: 0, newFeedback: null });
-        mocks.adminErrorsAPI.summary.mockResolvedValue({ groups24h: 0, newGroups24h: 0, capped: false });
+        mocks.adminErrorsAPI.summary.mockResolvedValue({ serverGroups24h: 0, capped: false });
         renderPage(<AdminOperatorSignals />, '/admin');
 
         await waitFor(() => expect(screen.getByText('admin.signals.openThreads').closest('a')).toHaveTextContent('0'));
@@ -269,7 +271,7 @@ describe('operator landing signals', () => {
 
     it('shows the server and web-app builds and flags a mismatch', async () => {
         mocks.adminSupportAPI.summary.mockResolvedValue({ openThreads: 0, unreadThreads: 0, newFeedback: 0 });
-        mocks.adminErrorsAPI.summary.mockResolvedValue({ groups24h: 0, newGroups24h: 0, capped: false });
+        mocks.adminErrorsAPI.summary.mockResolvedValue({ serverGroups24h: 0, capped: false });
         mocks.adminReleaseAPI.backend.mockResolvedValue({ sha: 'aaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbb', builtAt: '2026-11-29T09:00:00.000Z' });
         mocks.frontendSha.mockReturnValue('cccccccccccc0000000000000000000000000000');
         renderPage(<AdminOperatorSignals />, '/admin');
@@ -281,7 +283,7 @@ describe('operator landing signals', () => {
 
     it('shows unknown for a missing build identity and no mismatch warning', async () => {
         mocks.adminSupportAPI.summary.mockResolvedValue({ openThreads: 0, unreadThreads: 0, newFeedback: 0 });
-        mocks.adminErrorsAPI.summary.mockResolvedValue({ groups24h: 0, newGroups24h: 0, capped: false });
+        mocks.adminErrorsAPI.summary.mockResolvedValue({ serverGroups24h: 0, capped: false });
         mocks.adminReleaseAPI.backend.mockRejectedValue(new Error('offline'));
         mocks.frontendSha.mockReturnValue('cccccccccccc0000000000000000000000000000');
         renderPage(<AdminOperatorSignals />, '/admin');

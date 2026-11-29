@@ -3041,6 +3041,7 @@
       "noFeedback": "Geri bildirim yok."
     },
     "errorReports": {
+      "clientReported": "istemcinin bildirdiği",
       "title": "Hata raporları",
       "subtitle": "Tarayıcı ve sunucu hataları, mesaja göre gruplu. 30 gün saklanır.",
       "source": "Kaynak",
@@ -3069,7 +3070,7 @@
       "openThreads": "Yanıt bekleyen destek talepleri",
       "unreadThreads": "Okunmamış destek talepleri",
       "newFeedback": "Yeni geri bildirim",
-      "newErrorGroups": "Yeni hata grupları (24 sa)",
+      "newErrorGroups": "Sunucu hata grupları (24 sa)",
       "release": "Çalışan sürüm",
       "backend": "Sunucu",
       "frontend": "Web uygulaması",

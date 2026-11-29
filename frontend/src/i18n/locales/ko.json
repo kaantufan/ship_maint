@@ -3041,6 +3041,7 @@
       "noFeedback": "피드백이 없습니다."
     },
     "errorReports": {
+      "clientReported": "클라이언트 보고",
       "title": "오류 보고서",
       "subtitle": "브라우저 및 서버 오류를 메시지별로 묶었습니다. 30일간 보관됩니다.",
       "source": "출처",
@@ -3069,7 +3070,7 @@
       "openThreads": "미응답 지원 요청",
       "unreadThreads": "읽지 않은 지원 요청",
       "newFeedback": "새 피드백",
-      "newErrorGroups": "새 오류 그룹 (24시간)",
+      "newErrorGroups": "서버 오류 그룹 (24시간)",
       "release": "실행 중인 버전",
       "backend": "서버",
       "frontend": "웹 앱",

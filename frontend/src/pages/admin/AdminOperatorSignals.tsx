@@ -37,7 +37,7 @@ export default function AdminOperatorSignals() {
                 {canReadSupport && <Signal to="/admin/support?status=OPEN" label={t('admin.signals.openThreads')} value={support.data?.openThreads} failed={support.isError} failedLabel={failedLabel} />}
                 {canReadSupport && <Signal to="/admin/support" label={t('admin.signals.unreadThreads')} value={support.data?.unreadThreads} failed={support.isError} failedLabel={failedLabel} />}
                 {canReadSupport && typeof support.data?.newFeedback === 'number' && <Signal to="/admin/support?tab=feedback&status=NEW" label={t('admin.signals.newFeedback')} value={support.data?.newFeedback} failed={support.isError} failedLabel={failedLabel} />}
-                {canReadErrors && <Signal to="/admin/errors" label={t('admin.signals.newErrorGroups')} value={errors.data ? errors.data.newGroups24h : undefined} failed={errors.isError} failedLabel={failedLabel} />}
+                {canReadErrors && <Signal to="/admin/errors" label={t('admin.signals.newErrorGroups')} value={errors.data ? errors.data.serverGroups24h : undefined} failed={errors.isError} failedLabel={failedLabel} />}
             </div>
             <div className={`card flex flex-col gap-2 px-4 py-3 text-xs sm:flex-row sm:items-center sm:justify-between ${mismatch ? 'border-n-warn/40' : ''}`}>
                 <p className="font-medium text-n-text">{t('admin.signals.release')}</p>

@@ -622,6 +622,7 @@ export interface AdminFeedbackItem {
 }
 export interface AdminFeedbackPage { feedbacks: AdminFeedbackItem[]; totalCount: number; page: number; totalPages: number }
 
+export type AdminErrorSource = 'server' | 'browser';
 export interface AdminErrorGroup {
     id: string | null;
     type: string | null;
@@ -630,7 +631,9 @@ export interface AdminErrorGroup {
     count: number;
     firstSeen: string;
     lastSeen: string;
+    source: AdminErrorSource;
     release: string | null;
+    releaseSource: 'server' | 'client';
     tenantCount: number;
     tenants: Array<{ id: string; name: string | null }>;
     userCount: number;
@@ -646,18 +649,20 @@ export interface AdminErrorDetail {
     statusCode: number | null;
     createdAt: string;
     userAgent: string | null;
+    source: AdminErrorSource;
     release: string | null;
+    releaseSource: 'server' | 'client';
     context: { url: string | null; componentStack: string | null; errorCode: string | null; requestId: string | null };
     company: { id: string; name: string | null } | null;
     user: { id: string; name: string } | null;
     stats: { count: number; firstSeen: string | null; lastSeen: string | null };
     occurrences: Array<{ id: string; createdAt: string; company: { id: string; name: string | null } | null; endpoint: string | null; statusCode: number | null; release: string | null }>;
 }
-export interface AdminErrorSummary { groups24h: number; newGroups24h: number; capped: boolean }
+export interface AdminErrorSummary { serverGroups24h: number; capped: boolean }
 
 export const adminErrorsAPI = {
     summary: async () => extractAdminData<AdminErrorSummary>((await adminApi.get('/admin/errors/summary')).data),
-    groups: async (params: { source?: 'all' | 'browser' | 'server'; days?: number; limit?: number } = {}) => extractAdminData<AdminErrorGroup[]>((await adminApi.get('/admin/errors/groups', { params })).data),
+    groups: async (params: { source?: AdminErrorSource; days?: number; limit?: number } = {}) => extractAdminData<AdminErrorGroup[]>((await adminApi.get('/admin/errors/groups', { params })).data),
     get: async (id: string) => extractAdminData<AdminErrorDetail>((await adminApi.get(`/admin/errors/${id}`)).data),
 };
 

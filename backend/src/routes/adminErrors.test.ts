@@ -104,6 +104,8 @@ describe('admin error reports', () => {
         expect((await run('get', '/groups', { query: { limit: '101' } })).statusCode).toBe(400);
         expect((await run('get', '/groups', { query: { days: '31' } })).statusCode).toBe(400);
         expect((await run('get', '/groups', { query: { source: 'LOGIN_FAILED' } })).statusCode).toBe(400);
+        // Mixed browser+server grouping is gone: a browser row could otherwise pose as a server group sample.
+        expect((await run('get', '/groups', { query: { source: 'all' } })).statusCode).toBe(400);
         expect((await run('get', '/:id', { params: { id: 'not-a-uuid' } })).statusCode).toBe(400);
         expect(mocks.prisma.errorTrackingLog.groupBy).not.toHaveBeenCalled();
 
@@ -112,6 +114,8 @@ describe('admin error reports', () => {
         expect(res.statusCode).toBe(200);
         expect(mocks.prisma.errorTrackingLog.groupBy).toHaveBeenCalledWith(expect.objectContaining({ take: 100 }));
         expect(res.body.data).toEqual([]);
+        // Default source is server errors only.
+        expect(mocks.prisma.errorTrackingLog.groupBy.mock.calls[0][0].where.AND[0]).toEqual({ type: 'SERVER_ERROR', method: { not: null } });
     });
 
     it('groups reports with counts, tenants, users and release, sanitized, and audits the read', async () => {
@@ -139,7 +143,9 @@ describe('admin error reports', () => {
             count: 7,
             firstSeen,
             lastSeen,
+            source: 'browser',
             release: RELEASE,
+            releaseSource: 'client',
             tenantCount: 1,
             tenants: [{ id: 'company-1', name: 'Acme Marine' }],
             userCount: 2,
@@ -203,12 +209,17 @@ describe('admin error reports', () => {
         expect(JSON.stringify(data)).not.toContain('victim@acme.test');
         expect(JSON.stringify(data)).not.toContain('203.0.113.9');
         expect(data.release).toBe(RELEASE);
+        expect(data.source).toBe('browser');
+        expect(data.releaseSource).toBe('client');
+        // The group of a browser row is browser rows only, never server rows with the same type and message.
+        expect(mocks.prisma.errorTrackingLog.aggregate.mock.calls[0][0].where).toEqual({ AND: [{ method: null }, { type: 'FRONTEND_ERROR', message: XSS_MESSAGE }] });
+        expect(mocks.prisma.errorTrackingLog.findMany.mock.calls[0][0].where).toEqual({ AND: [{ method: null }, { type: 'FRONTEND_ERROR', message: XSS_MESSAGE }] });
         expect(data.company).toEqual({ id: 'company-1', name: 'Acme Marine' });
         expect(data.user).toEqual({ id: 'user-1', name: 'Deck Officer' });
         expect(data.stats.count).toBe(3);
         expect(data.occurrences).toEqual([{ id: 'error-1', createdAt, company: { id: 'company-1', name: 'Acme Marine' }, endpoint: '/a?code=[REDACTED]', statusCode: null, release: null }]);
         // Only browser and server rows are reachable, never login failures by id.
-        expect(mocks.prisma.errorTrackingLog.findFirst.mock.calls[0][0].where.AND[1]).toEqual({ OR: [{ method: null }, { type: 'SERVER_ERROR', method: { not: null } }] });
+        expect(mocks.prisma.errorTrackingLog.findFirst.mock.calls[0][0].where.AND[1]).toEqual({ OR: [{ type: 'SERVER_ERROR', method: { not: null } }, { method: null }] });
         expect(mocks.prisma.errorTrackingLog.findMany).toHaveBeenCalledWith(expect.objectContaining({ take: 20 }));
         expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({
             action: 'ERROR_REPORT_VIEW',
@@ -224,20 +235,35 @@ describe('admin error reports', () => {
         expect(mocks.audit).not.toHaveBeenCalled();
     });
 
-    it('counts recent and new groups without reading report content', async () => {
+    it('counts server groups of the last 24 hours only, cached per process for a minute', async () => {
+        const base = Date.parse('2026-11-29T10:00:00.000Z');
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(base);
         mocks.prisma.errorTrackingLog.groupBy
-            .mockResolvedValueOnce([{ type: 'A', message: 'a' }, { type: 'B', message: 'b' }])
-            .mockResolvedValueOnce([{ type: 'B', message: 'b' }]);
+            .mockResolvedValueOnce([{ type: 'SERVER_ERROR', message: 'a' }, { type: 'SERVER_ERROR', message: 'b' }])
+            .mockResolvedValueOnce([{ type: 'SERVER_ERROR', message: 'a' }]);
+        try {
+            const first = await run('get', '/summary');
+            expect(first.body.data).toEqual({ serverGroups24h: 2, capped: false });
+            const where = mocks.prisma.errorTrackingLog.groupBy.mock.calls[0][0].where;
+            // Server rows only (browser junk cannot inflate it), over 24 hours, never 30 days.
+            expect(where).toEqual({ AND: [{ type: 'SERVER_ERROR', method: { not: null } }, { createdAt: { gte: new Date(base - 24 * 60 * 60 * 1000) } }] });
 
-        const res = await run('get', '/summary');
+            clock.mockReturnValue(base + 30_000);
+            expect((await run('get', '/summary')).body.data.serverGroups24h).toBe(2);
+            expect(mocks.prisma.errorTrackingLog.groupBy).toHaveBeenCalledTimes(1);
 
-        expect(res.statusCode).toBe(200);
-        expect(res.body.data).toEqual({ groups24h: 2, newGroups24h: 1, capped: false });
-        expect(mocks.prisma.errorTrackingLog.groupBy.mock.calls[1][0]).toHaveProperty('having');
-        expect(mocks.audit).not.toHaveBeenCalled();
+            clock.mockReturnValue(base + 61_000);
+            expect((await run('get', '/summary')).body.data.serverGroups24h).toBe(1);
+            expect(mocks.prisma.errorTrackingLog.groupBy).toHaveBeenCalledTimes(2);
+            expect(mocks.audit).not.toHaveBeenCalled();
+        } finally {
+            clock.mockRestore();
+        }
     });
 
     it('reports query failures without leaking details', async () => {
+        // Past the summary cache of the previous test.
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2030-01-01T00:00:00.000Z'));
         mocks.prisma.errorTrackingLog.groupBy.mockRejectedValue(new Error('db down'));
         mocks.prisma.errorTrackingLog.findFirst.mockRejectedValue(new Error('db down'));
         expect((await run('get', '/summary')).body.error.code).toBe('ERROR_REPORT_SUMMARY_FAILED');
@@ -245,5 +271,6 @@ describe('admin error reports', () => {
         const detail = await run('get', '/:id', { params: { id: '11111111-1111-4111-8111-111111111111' } });
         expect(detail.statusCode).toBe(500);
         expect(detail.body.error.code).toBe('ERROR_REPORT_QUERY_FAILED');
+        clock.mockRestore();
     });
 });

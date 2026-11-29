@@ -3041,6 +3041,7 @@
       "noFeedback": "No hay comentarios."
     },
     "errorReports": {
+      "clientReported": "informado por el cliente",
       "title": "Informes de errores",
       "subtitle": "Errores del navegador y del servidor, agrupados por mensaje. Se guardan 30 días.",
       "source": "Origen",
@@ -3069,7 +3070,7 @@
       "openThreads": "Solicitudes de soporte sin respuesta",
       "unreadThreads": "Solicitudes de soporte sin leer",
       "newFeedback": "Comentarios nuevos",
-      "newErrorGroups": "Nuevos grupos de errores (24 h)",
+      "newErrorGroups": "Grupos de errores del servidor (24 h)",
       "release": "Versión en ejecución",
       "backend": "Servidor",
       "frontend": "Aplicación web",

@@ -3041,6 +3041,7 @@
       "noFeedback": "フィードバックはありません。"
     },
     "errorReports": {
+      "clientReported": "クライアント申告",
       "title": "エラーレポート",
       "subtitle": "ブラウザーとサーバーのエラーをメッセージ別にまとめています。30 日間保存されます。",
       "source": "ソース",
@@ -3069,7 +3070,7 @@
       "openThreads": "未回答のサポート依頼",
       "unreadThreads": "未読のサポート依頼",
       "newFeedback": "新しいフィードバック",
-      "newErrorGroups": "新しいエラーグループ (24 時間)",
+      "newErrorGroups": "サーバーエラーグループ (24 時間)",
       "release": "稼働中のバージョン",
       "backend": "サーバー",
       "frontend": "Web アプリ",

@@ -5,12 +5,14 @@ import { ArrowClockwise, Bug } from '@phosphor-icons/react';
 import { adminErrorsAPI } from '../../services/adminApi';
 import { Button } from '../../components/ui/button';
 
-type Source = 'all' | 'browser' | 'server';
-const SOURCES: Source[] = ['all', 'browser', 'server'];
+type Source = 'server' | 'browser';
+// Server errors first: browser reports come from a public endpoint and are a separate, opt-in tab.
+const SOURCES: Source[] = ['server', 'browser'];
 const PERIODS = [1, 7, 30];
 
-function shortSha(value: string | null, unknown: string): string {
-    return value ? value.slice(0, 12) : unknown;
+function releaseLabel(release: string | null, releaseSource: 'server' | 'client', unknown: string, clientReported: string): string {
+    if (!release) return unknown;
+    return releaseSource === 'client' ? `${release.slice(0, 12)} (${clientReported})` : release.slice(0, 12);
 }
 
 function when(value: string | null | undefined): string {
@@ -23,7 +25,7 @@ function when(value: string | null | undefined): string {
  */
 export default function AdminErrors() {
     const { t } = useTranslation();
-    const [source, setSource] = useState<Source>('all');
+    const [source, setSource] = useState<Source>('server');
     const [days, setDays] = useState(7);
     const [selectedId, setSelectedId] = useState('');
     const groups = useQuery({ queryKey: ['admin', 'errors', source, days], queryFn: () => adminErrorsAPI.groups({ source, days, limit: 50 }) });
@@ -40,11 +42,9 @@ export default function AdminErrors() {
                     <p className="mt-1 text-sm text-n-muted">{t('admin.errorReports.subtitle')}</p>
                 </div>
                 <div className="flex flex-wrap items-end gap-2">
-                    <label className="text-sm"><span className="label">{t('admin.errorReports.source')}</span>
-                        <select className="select mt-2" value={source} onChange={(event) => { setSource(event.target.value as Source); setSelectedId(''); }}>
-                            {SOURCES.map((value) => <option key={value} value={value}>{t(`admin.errorReports.sources.${value}`)}</option>)}
-                        </select>
-                    </label>
+                    <div className="flex rounded-btn border border-n-border bg-n-panel p-1" role="group" aria-label={t('admin.errorReports.source')}>
+                        {SOURCES.map((value) => <Button key={value} type="button" size="sm" variant={source === value ? 'default' : 'ghost'} aria-pressed={source === value} onClick={() => { setSource(value); setSelectedId(''); }}>{t(`admin.errorReports.sources.${value}`)}</Button>)}
+                    </div>
                     <label className="text-sm"><span className="label">{t('admin.errorReports.period')}</span>
                         <select className="select mt-2" value={days} onChange={(event) => { setDays(Number(event.target.value)); setSelectedId(''); }}>
                             {PERIODS.map((value) => <option key={value} value={value}>{value} {t('common.days')}</option>)}
@@ -72,7 +72,7 @@ export default function AdminErrors() {
                                     <p className="mt-1 text-[11px] text-n-muted">
                                         {t('admin.errorReports.tenants')}: {group.tenantCount ? group.tenants.map((tenant) => tenant.name ?? unknown).join(', ') + (group.tenantCount > group.tenants.length ? ` +${group.tenantCount - group.tenants.length}` : '') : unknown}
                                         {' · '}{t('admin.errorReports.users')}: {group.userCount}
-                                        {' · '}{t('admin.errorReports.release')}: <span className="font-mono">{shortSha(group.release, unknown)}</span>
+                                        {' · '}{t('admin.errorReports.release')}: <span className="font-mono">{releaseLabel(group.release, group.releaseSource, unknown, t('admin.errorReports.clientReported'))}</span>
                                     </p>
                                 </button>
                             </li>
@@ -91,7 +91,7 @@ export default function AdminErrors() {
                             </div>
                             <dl className="grid grid-cols-2 gap-3 text-xs">
                                 <div><dt className="label">{t('admin.errorReports.count')}</dt><dd className="mt-1 tabular-nums text-n-text">{item.stats.count}</dd></div>
-                                <div><dt className="label">{t('admin.errorReports.release')}</dt><dd className="mt-1 font-mono text-n-text">{shortSha(item.release, unknown)}</dd></div>
+                                <div><dt className="label">{t('admin.errorReports.release')}</dt><dd className="mt-1 font-mono text-n-text">{releaseLabel(item.release, item.releaseSource, unknown, t('admin.errorReports.clientReported'))}</dd></div>
                                 <div><dt className="label">{t('admin.errorReports.firstSeen')}</dt><dd className="mt-1 text-n-text">{when(item.stats.firstSeen)}</dd></div>
                                 <div><dt className="label">{t('admin.errorReports.lastSeen')}</dt><dd className="mt-1 text-n-text">{when(item.stats.lastSeen)}</dd></div>
                                 <div><dt className="label">{t('admin.errorReports.tenants')}</dt><dd className="mt-1 break-words text-n-text">{item.company?.name ?? unknown}</dd></div>
@@ -110,7 +110,7 @@ export default function AdminErrors() {
                                     {item.occurrences.map((row) => (
                                         <li key={row.id} className="flex flex-wrap justify-between gap-2 px-3 py-2 text-n-muted">
                                             <time dateTime={row.createdAt}>{when(row.createdAt)}</time>
-                                            <span className="break-all">{row.company?.name ?? unknown} · {row.endpoint ?? ''} · <span className="font-mono">{shortSha(row.release, unknown)}</span></span>
+                                            <span className="break-all">{row.company?.name ?? unknown} · {row.endpoint ?? ''} · <span className="font-mono">{releaseLabel(row.release, item.releaseSource, unknown, t('admin.errorReports.clientReported'))}</span></span>
                                         </li>
                                     ))}
                                 </ul>

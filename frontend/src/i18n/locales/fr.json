@@ -3041,6 +3041,7 @@
       "noFeedback": "Aucun retour."
     },
     "errorReports": {
+      "clientReported": "déclaré par le client",
       "title": "Rapports d'erreurs",
       "subtitle": "Erreurs du navigateur et du serveur, groupées par message. Conservées 30 jours.",
       "source": "Source",
@@ -3069,7 +3070,7 @@
       "openThreads": "Demandes de support sans réponse",
       "unreadThreads": "Demandes de support non lues",
       "newFeedback": "Nouveaux retours",
-      "newErrorGroups": "Nouveaux groupes d'erreurs (24 h)",
+      "newErrorGroups": "Groupes d'erreurs serveur (24 h)",
       "release": "Version en service",
       "backend": "Serveur",
       "frontend": "Application web",
