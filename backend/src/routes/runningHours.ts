@@ -152,7 +152,9 @@ async function recordRunningHoursReading(
             where: {
                 id: partId,
                 currentRunningHours: isCorrection ? expectedCurrent : { lte: reading },
-                ...(lowersLastMaintenance ? { lastMaintenanceHours: part.lastMaintenanceHours } : {}),
+                // Every correction is decided against the last-maintenance reading it read: an approval
+                // committed meanwhile answers 409, and the retry then lowers it if needed.
+                ...(isCorrection ? { lastMaintenanceHours: part.lastMaintenanceHours } : {}),
             },
             data: {
                 currentRunningHours: reading,

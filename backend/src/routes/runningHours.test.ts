@@ -176,7 +176,7 @@ describe('a downward correction below the last-maintenance reading', () => {
         await correct(1500);
 
         expect(db.part.updateMany).toHaveBeenCalledWith({
-            where: { id: 'part-1', currentRunningHours: 15000 },
+            where: { id: 'part-1', currentRunningHours: 15000, lastMaintenanceHours: 1200 },
             data: { currentRunningHours: 1500 },
         });
         expect(db.activityLog.create.mock.calls[0][0].data.metadata).not.toHaveProperty('lastMaintenanceHoursLowered');
@@ -201,6 +201,30 @@ describe('a downward correction below the last-maintenance reading', () => {
         expect(res.statusCode).toBe(403);
         expect(res.body.error.code).toBe('RUNNING_HOURS_CORRECTION_FORBIDDEN');
         expect(db.part.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('refuses a correction decided on a stale last-maintenance reading, and the retry lowers it', async () => {
+        // Read: last 1000. An approval then commits reading 14000 (counter 15000 unchanged): the write must not match.
+        db.part.findFirst.mockResolvedValue({ ...typo, lastMaintenanceHours: 1000, nextMaintenanceHours: 1500 });
+        db.part.updateMany.mockResolvedValueOnce({ count: 0 });
+
+        const stale = await post(UserRole.ADMIN, { reading: 1200, notes: 'typo', correction: true, expectedCurrent: 15000 });
+
+        expect(stale.statusCode).toBe(409);
+        expect(db.part.updateMany).toHaveBeenCalledWith({
+            where: { id: 'part-1', currentRunningHours: 15000, lastMaintenanceHours: 1000 },
+            data: { currentRunningHours: 1200 },
+        });
+
+        db.part.findFirst.mockResolvedValue({ ...typo, lastMaintenanceHours: 14000, nextMaintenanceHours: 14500 });
+        db.part.updateMany.mockResolvedValue({ count: 1 });
+        const retry = await post(UserRole.ADMIN, { reading: 1200, notes: 'typo', correction: true, expectedCurrent: 15000 });
+
+        expect(retry.statusCode).toBe(201);
+        expect(db.part.updateMany).toHaveBeenLastCalledWith({
+            where: { id: 'part-1', currentRunningHours: 15000, lastMaintenanceHours: 14000 },
+            data: { currentRunningHours: 1200, lastMaintenanceHours: 1200, nextMaintenanceHours: 1700 },
+        });
     });
 
     it('answers 409 when the last-maintenance reading changed meanwhile', async () => {
