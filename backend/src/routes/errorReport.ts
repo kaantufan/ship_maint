@@ -17,6 +17,7 @@ import { createRateLimitStore } from '../middleware/redisRateLimitStore';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../config/database';
 import logger from '../config/logger';
+import { redactSensitiveQueryParams } from '../utils/errorTextRedaction';
 
 export const ERROR_REPORT_MAX_BODY_BYTES = 16 * 1024;
 export const ERROR_REPORT_MAX_METADATA_BYTES = 4 * 1024;
@@ -29,9 +30,6 @@ const SEVERITIES = ['info', 'warning', 'error', 'critical'];
 // Client-chosen types live in their own FRONTEND_ namespace so a report can never
 // claim a server type (SERVER_ERROR, LOGIN_FAILED, ...) in the error views.
 const CLIENT_TYPE = /^FRONTEND_[A-Z0-9_]{1,41}$/;
-
-/** Query parameter names whose values must never be persisted. */
-const SENSITIVE_QUERY_PARAM = /^(token|code|access_token|refresh_token|id_token|reset_token|verification_token|verify_token|otp|secret|password|signature|sig|key|api_key|apikey|state)$/i;
 
 function errorEnvelope(code: string, message: string) {
     return { success: false, error: { code, message } };
@@ -62,24 +60,6 @@ export function enforceErrorReportBodyLimit(req: Request, res: Response, next: N
         return;
     }
     next();
-}
-
-/** Redact token-like query parameter values from a URL or path string. */
-export function redactSensitiveQueryParams(value: string): string {
-    const queryStart = value.indexOf('?');
-    if (queryStart === -1) return value;
-    const hashStart = value.indexOf('#', queryStart);
-    const head = value.slice(0, queryStart);
-    const query = value.slice(queryStart + 1, hashStart === -1 ? undefined : hashStart);
-    const hash = hashStart === -1 ? '' : value.slice(hashStart);
-    const redacted = query.split('&').map((pair) => {
-        const eq = pair.indexOf('=');
-        const rawName = eq === -1 ? pair : pair.slice(0, eq);
-        let name = rawName;
-        try { name = decodeURIComponent(rawName.replace(/\+/g, ' ')); } catch { /* keep raw */ }
-        return eq !== -1 && SENSITIVE_QUERY_PARAM.test(name) ? `${rawName}=[REDACTED]` : pair;
-    }).join('&');
-    return `${head}?${redacted}${hash}`;
 }
 
 function depthWithin(value: unknown, maxDepth: number, depth = 1): boolean {

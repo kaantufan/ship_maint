@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import { prisma } from '../config/database';
 import logger from '../config/logger';
 import { INPUT_CAUSED_PRISMA_CODES } from '../utils/errors';
+import { sanitizeErrorText } from '../utils/errorTextRedaction';
 
 /**
  * Error tracking middleware — logs API errors to ErrorTrackingLog.
@@ -28,15 +29,16 @@ export const errorTracker = async (
             data: {
                 type: categorizeError(statusCode),
                 severity: getSeverity(statusCode),
-                message: err.message,
-                stackTrace: process.env.NODE_ENV !== 'production' ? err.stack : undefined,
-                endpoint: req.originalUrl,
+                // Redacted before storage: the URL carries reset or invite tokens, and messages can echo the body.
+                message: sanitizeErrorText(err.message, 2000) ?? '',
+                stackTrace: process.env.NODE_ENV !== 'production' ? sanitizeErrorText(err.stack, 5000) ?? undefined : undefined,
+                endpoint: sanitizeErrorText(req.originalUrl, 2000) ?? undefined,
                 method: req.method,
                 statusCode,
                 userId: (req as any).user?.id || null,
                 companyId: (req as any).tenantId || (req as any).user?.companyId || null,
                 ipAddress: req.ip || undefined,
-                userAgent: req.headers['user-agent'] || undefined,
+                userAgent: sanitizeErrorText(req.headers['user-agent'], 500) ?? undefined,
                 metadata: {
                     errorCode: (err as any).code,
                     requestId: (req as any).requestId,

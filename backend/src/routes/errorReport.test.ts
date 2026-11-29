@@ -16,8 +16,8 @@ import {
     boundErrorReportMetadata,
     createErrorReportRouter,
     ERROR_REPORT_MAX_BODY_BYTES,
-    redactSensitiveQueryParams,
 } from './errorReport';
+import { redactSensitiveQueryParams } from '../utils/errorTextRedaction';
 
 let server: http.Server | undefined;
 

@@ -82,4 +82,26 @@ describe('errorTracker', () => {
             expect(await track(Object.assign(new Error('database fault'), { name: 'PrismaClientKnownRequestError', code }))).toMatchObject({ type: 'SERVER_ERROR', statusCode: 500 });
         }
     });
+
+    it('redacts credentials before the row is written (query, path segment, JSON body echoed in the message, user agent)', async () => {
+        vi.stubEnv('NODE_ENV', 'test');
+        const resetToken = 'Zq8xLmN3pR7sT1vW5yA9bC2dE6fG0hJ4kQ';
+        const bodyError = new Error(`Invalid prisma.user.update() invocation: {"password":"hunter2-secret","apiKey":"nk_live_abc123","name":"Ada"} for ada@acme.test`);
+        db.errorTrackingLog.create.mockClear();
+        await errorTracker(bodyError, createMockReq({
+            originalUrl: `/api/v1/auth/reset-password/${resetToken}?token=query-secret-1&page=2`,
+            method: 'POST',
+            user: { id: 'user-1', companyId: 'company-1' } as Request['user'],
+            headers: { 'user-agent': 'curl/8 Authorization: Bearer abcdefghijklmnop' },
+        }), createMockRes() as unknown as Response, vi.fn());
+
+        const data = db.errorTrackingLog.create.mock.calls[0][0].data as Record<string, string>;
+        expect(data.endpoint).toBe('/api/v1/auth/reset-password/[REDACTED]?token=[REDACTED]&page=2');
+        expect(data.message).toBe('Invalid prisma.user.update() invocation: {"password":"[REDACTED]","apiKey":"[REDACTED]","name":"Ada"} for [email]');
+        expect(data.userAgent).toBe('curl/8 Authorization: [REDACTED] [REDACTED]');
+        const stored = JSON.stringify(data);
+        for (const secret of [resetToken, 'query-secret-1', 'hunter2-secret', 'nk_live_abc123', 'abcdefghijklmnop', 'ada@acme.test']) {
+            expect(stored).not.toContain(secret);
+        }
+    });
 });

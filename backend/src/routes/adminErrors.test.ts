@@ -20,7 +20,8 @@ vi.mock('../config/database', () => ({ prisma: mocks.prisma }));
 vi.mock('../config/logger', () => ({ default: mocks.logger }));
 vi.mock('../services/adminAuditService', () => ({ writeAdminAudit: mocks.audit }));
 
-import router, { sanitizeErrorText } from './adminErrors';
+import router from './adminErrors';
+import { sanitizeErrorText } from '../utils/errorTextRedaction';
 
 const RELEASE = 'a'.repeat(40);
 const XSS_MESSAGE = '<img src=x onerror=alert(1)> failed for owner@acme.test';
