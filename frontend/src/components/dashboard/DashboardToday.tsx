@@ -18,6 +18,10 @@ export interface TodayMaintenanceItem {
   daysOverdue?: number | null;
   daysRemaining?: number | null;
   criticality?: string | null;
+  /** Due by running hours: hours past the threshold (overdue list) or hours left (upcoming list). */
+  dueByHours?: boolean;
+  hoursOverdue?: number | null;
+  hoursRemaining?: number | null;
 }
 
 export interface TodayWorkOrderItem {
@@ -87,6 +91,7 @@ export default function DashboardToday({
       subtitle: [item.facility, item.system].filter(Boolean).join(' · '),
       rank: criticalityRank[item.criticality ?? ''] ?? 4,
       daysOverdue: item.daysOverdue ?? null,
+      hoursOverdue: item.dueByHours ? item.hoursOverdue ?? null : null,
     })),
     ...overdueWorkOrders.map((wo) => ({
       key: `wo-${wo.id}`,
@@ -95,6 +100,7 @@ export default function DashboardToday({
       subtitle: [wo.workOrderNumber, wo.facility].filter(Boolean).join(' · '),
       rank: criticalityRank[wo.priority ?? ''] ?? 4,
       daysOverdue: wo.daysOverdue ?? null,
+      hoursOverdue: null,
     })),
   ];
   const criticalTotal = overdue.length + (overdueWorkOrderTotal ?? overdueWorkOrders.length);
@@ -105,7 +111,8 @@ export default function DashboardToday({
     .sort((a, b) => (a.status === 'PENDING' ? 0 : 1) - (b.status === 'PENDING' ? 0 : 1))
     .slice(0, 3);
   const prioritizedUpcoming = [...upcoming]
-    .sort((a, b) => (a.daysRemaining ?? Number.MAX_SAFE_INTEGER) - (b.daysRemaining ?? Number.MAX_SAFE_INTEGER))
+    // Due by hours means already inside its warning window: list it with the most urgent.
+    .sort((a, b) => (a.daysRemaining ?? (a.dueByHours ? 0 : Number.MAX_SAFE_INTEGER)) - (b.daysRemaining ?? (b.dueByHours ? 0 : Number.MAX_SAFE_INTEGER)))
     .slice(0, 3);
 
   return (
@@ -137,6 +144,9 @@ export default function DashboardToday({
                         <span className="block truncate text-xs text-n-muted">{item.subtitle}</span>
                       </span>
                       {item.daysOverdue != null && <DaysBadge days={-item.daysOverdue} />}
+                      {item.daysOverdue == null && item.hoursOverdue != null && (
+                        <span className="whitespace-nowrap text-xs font-semibold text-n-crit">{t('runningHours.hoursOverdue', { hours: item.hoursOverdue })}</span>
+                      )}
                     </Link>
                   </li>
                 ))}
@@ -195,6 +205,9 @@ export default function DashboardToday({
                         <span className="block truncate text-xs text-n-muted">{[item.facility, item.system].filter(Boolean).join(' · ')}</span>
                       </span>
                       {item.daysRemaining != null && <DaysBadge days={item.daysRemaining} />}
+                      {item.daysRemaining == null && item.dueByHours && item.hoursRemaining != null && (
+                        <span className="whitespace-nowrap text-xs font-semibold text-n-warn">{t('runningHours.hoursLeft', { hours: item.hoursRemaining })}</span>
+                      )}
                     </Link>
                   </li>
                 ))}

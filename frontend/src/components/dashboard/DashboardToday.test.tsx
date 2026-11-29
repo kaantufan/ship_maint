@@ -92,6 +92,29 @@ describe('DashboardToday priority hierarchy', () => {
     expect(screen.queryByText('dashboard.allClear')).not.toBeInTheDocument();
   });
 
+  it('shows hours overdue and hours left for equipment due by running hours', () => {
+    render(
+      <MemoryRouter>
+        <DashboardToday
+          overdue={[{ id: 'engine', name: 'Main engine', daysOverdue: null, dueByHours: true, hoursOverdue: 20 }]}
+          actionItems={[]}
+          upcoming={[
+            { id: 'later', name: 'Later task', daysRemaining: 12 },
+            { id: 'genset', name: 'Generator', daysRemaining: null, dueByHours: true, hoursRemaining: 30 },
+          ]}
+          showActionQueue={false}
+        />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByRole('link', { name: /Main engine/ })).toHaveTextContent('runningHours.hoursOverdue');
+    const upcomingLinks = screen.getAllByRole('link').filter((link) => link.textContent?.includes('task') || link.textContent?.includes('Generator'));
+    expect(upcomingLinks.map((link) => link.textContent)).toEqual([
+      expect.stringContaining('runningHours.hoursLeft'),
+      expect.stringContaining('Later task'),
+    ]);
+  });
+
   it('links Action Center rows to the maintenance record', () => {
     render(
       <MemoryRouter>
