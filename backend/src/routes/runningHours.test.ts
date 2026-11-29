@@ -31,6 +31,7 @@ vi.mock('../services/facilityScopeService', async (importOriginal) => ({
 }));
 
 import runningHoursRouter from './runningHours';
+import { createBulkNotifications } from '../utils/notifications';
 import { FacilityScopeError, assertEntityFacilityAccess } from '../services/facilityScopeService';
 
 function routeHandler(method: 'get' | 'post', path: string) {
@@ -201,6 +202,22 @@ describe('a downward correction below the last-maintenance reading', () => {
         expect(res.statusCode).toBe(403);
         expect(res.body.error.code).toBe('RUNNING_HOURS_CORRECTION_FORBIDDEN');
         expect(db.part.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('warns and opens the planned order on the lowered due point, not the one read before the correction', async () => {
+        // Interval 40 is inside the 50-hour warning window: once lowered, the part is due at once.
+        db.part.findFirst.mockResolvedValue({ ...typo, maintenanceIntervalHours: 40, nextMaintenanceHours: 15040 });
+        db.user.findMany.mockResolvedValue([{ id: 'admin-1' }]);
+        mockGenerateForPart.mockResolvedValue({ id: 'wo-1', workOrderNumber: 'WO-1' });
+
+        await correct(1500);
+
+        expect(createBulkNotifications).toHaveBeenCalledWith(
+            ['admin-1'], 'RUNNING_HOURS_DUE', expect.any(String), expect.any(String),
+            expect.objectContaining({ currentHours: 1500, nextMaintenanceHours: 1540, hoursRemaining: 40 }),
+            expect.any(String),
+        );
+        expect(mockGenerateForPart).toHaveBeenCalledWith(expect.any(String), 'part-1');
     });
 
     it('refuses a correction decided on a stale last-maintenance reading, and the retry lowers it', async () => {

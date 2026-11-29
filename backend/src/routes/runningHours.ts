@@ -120,6 +120,15 @@ async function recordRunningHoursReading(
         );
     }
 
+    // A correction below the last-maintenance reading (a mistyped approved reading) brings that
+    // reading and the hours due point down with it, in the counter's compare-and-set write.
+    const lowersLastMaintenance = isCorrection && part.lastMaintenanceHours !== null
+        && reading < part.lastMaintenanceHours;
+    // The due point after this write: notices and the response must not use the pre-correction one.
+    const nextMaintenanceHours = lowersLastMaintenance && part.maintenanceIntervalHours
+        ? reading + part.maintenanceIntervalHours
+        : part.nextMaintenanceHours;
+
     // Create log and update part in a transaction
     const log = await db.$transaction(async (tx) => {
         const recorder = await tx.user.findFirst({ where: { id: user.id }, select: { name: true } });
@@ -144,10 +153,6 @@ async function recordRunningHoursReading(
         // concurrent readings must never be able to move the counter
         // backwards after a larger reading has committed.
         // A correction only applies while the counter still holds the value the admin's dialog showed.
-        // A correction below the last-maintenance reading (a mistyped approved reading) brings that
-        // reading and the hours due point down with it, in the same compare-and-set write.
-        const lowersLastMaintenance = isCorrection && part.lastMaintenanceHours !== null
-            && reading < part.lastMaintenanceHours;
         const counterUpdate = await tx.part.updateMany({
             where: {
                 id: partId,
@@ -197,8 +202,8 @@ async function recordRunningHoursReading(
 
     // Check if maintenance is due based on hours (fire-and-forget)
     try {
-        if (part.nextMaintenanceHours !== null && part.nextMaintenanceHours !== undefined) {
-            const hoursRemaining = part.nextMaintenanceHours - reading;
+        if (nextMaintenanceHours !== null && nextMaintenanceHours !== undefined) {
+            const hoursRemaining = nextMaintenanceHours - reading;
 
             if (hoursRemaining <= 0) {
                 // OVERDUE by hours
@@ -219,7 +224,7 @@ async function recordRunningHoursReading(
                             partId: part.id,
                             partName: part.name,
                             currentHours: reading,
-                            nextMaintenanceHours: part.nextMaintenanceHours,
+                            nextMaintenanceHours,
                             hoursOverdue: Math.abs(hoursRemaining)
                         },
                         user.companyId
@@ -244,7 +249,7 @@ async function recordRunningHoursReading(
                             partId: part.id,
                             partName: part.name,
                             currentHours: reading,
-                            nextMaintenanceHours: part.nextMaintenanceHours,
+                            nextMaintenanceHours,
                             hoursRemaining: Math.round(hoursRemaining)
                         },
                         user.companyId
@@ -259,7 +264,7 @@ async function recordRunningHoursReading(
     // Hours due opens the planned work order now rather than at the nightly run; the
     // scheduler's per-part lock and de-duplication make this safe to overlap with it.
     let workOrder: { id: string; workOrderNumber: string } | null = null;
-    const hoursRemaining = part.nextMaintenanceHours != null ? part.nextMaintenanceHours - reading : null;
+    const hoursRemaining = nextMaintenanceHours != null ? nextMaintenanceHours - reading : null;
     const due = hoursRemaining !== null && hoursRemaining <= part.warningHoursBefore;
     if (due) {
         try {
@@ -301,8 +306,9 @@ function sendReadingError(res: Response, error: unknown): void {
  * - Reading must be >= current running hours (counter cannot go backwards),
  *   unless an admin sends correction: true with a reason in notes and the
  *   counter value the dialog showed (expectedCurrent); the correction is
- *   logged with the previous value. A correction fixes a typo: it does not
- *   move nextMaintenanceHours.
+ *   logged with the previous value. A correction fixes a typo; when it puts the
+ *   counter below lastMaintenanceHours it lowers that reading to the counter and
+ *   recomputes nextMaintenanceHours from it, otherwise neither moves.
  * - expectedCurrent that no longer matches the stored counter answers 409.
  * - Triggers RUNNING_HOURS_DUE notification if threshold reached
  */
