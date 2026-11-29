@@ -703,7 +703,7 @@
     "print": "打印",
     "printTitle": "保养计划",
     "exportFailed": "导出失败。请缩小筛选范围后重试。",
-    "exportTruncated": "仅导出了前 {{value}} 行。请缩小筛选范围以导出其余部分。",
+    "exportTruncated": "此导出仅包含 {{total}} 个项目中的前 {{value}} 个。请缩小筛选范围以导出其余部分。",
     "printBlocked": "打印窗口被拦截。请允许本网站弹出窗口后重试。",
     "loadFailed": "无法加载保养计划。",
     "emptyNoEquipmentTitle": "尚无设备",
@@ -727,6 +727,8 @@
     "empty": "此项目尚无任何记录。",
     "truncatedParts": "仅显示前 {{value}} 个项目。请逐个系统打开以查看其余部分。",
     "truncatedEvents": "仅显示最近 {{value}} 条记录。",
+    "truncatedAttachments": "部分文档和附件未列出：与此选择关联的文档超过 {{value}} 个。",
+    "olderNotShown": "显示范围内没有记录；由于历史已达上限，较早的记录未显示。",
     "kind": {
       "maintenance": "保养记录",
       "workOrder": "工单已完成",

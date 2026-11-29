@@ -747,7 +747,7 @@
     "print": "Yazdır",
     "printTitle": "Bakım planı",
     "exportFailed": "Dışa aktarma başarısız oldu. Süzgeci daraltıp yeniden deneyin.",
-    "exportTruncated": "Yalnızca ilk {{value}} satır aktarıldı. Geri kalanı için süzgeci daraltın.",
+    "exportTruncated": "Bu dışa aktarma {{total}} ekipmandan yalnızca ilk {{value}} tanesini içeriyor. Geri kalanı için filtreyi daraltın.",
     "printBlocked": "Yazdırma penceresi engellendi. Bu site için açılır pencerelere izin verip yeniden deneyin.",
     "loadFailed": "Bakım planı yüklenemedi.",
     "emptyNoEquipmentTitle": "Henüz ekipman yok",
@@ -771,6 +771,8 @@
     "empty": "Bu ekipman için henüz bir şey kaydedilmemiş.",
     "truncatedParts": "Yalnızca ilk {{value}} ekipman gösteriliyor. Gerisi için sistemleri tek tek açın.",
     "truncatedEvents": "Yalnızca son {{value}} kayıt gösteriliyor.",
+    "truncatedAttachments": "Bazı belgeler ve ekler listelenmiyor: bu seçime bağlı {{value}} taneden fazla belge var.",
+    "olderNotShown": "Gösterilen aralıkta kayıt yok; geçmiş sınırına ulaştığı için daha eski kayıtlar gösterilmiyor.",
     "kind": {
       "maintenance": "Bakım kaydı",
       "workOrder": "İş emri tamamlandı",

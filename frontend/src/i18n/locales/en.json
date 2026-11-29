@@ -747,7 +747,7 @@
     "print": "Print",
     "printTitle": "Maintenance plan",
     "exportFailed": "The export failed. Narrow the filter and try again.",
-    "exportTruncated": "Only the first {{value}} rows were exported. Narrow the filter to export the rest.",
+    "exportTruncated": "This export contains only the first {{value}} of {{total}} items. Narrow the filter to export the rest.",
     "printBlocked": "The print window was blocked. Allow pop-ups for this site and try again.",
     "loadFailed": "The maintenance plan could not be loaded.",
     "emptyNoEquipmentTitle": "No equipment yet",
@@ -771,6 +771,8 @@
     "empty": "Nothing has been recorded for this item yet.",
     "truncatedParts": "Only the first {{value}} items are shown. Open one system at a time to see the rest.",
     "truncatedEvents": "Only the latest {{value}} entries are shown.",
+    "truncatedAttachments": "Some documents and attachments are not listed: more than {{value}} are linked to this selection.",
+    "olderNotShown": "No entries within the shown range; older entries are not shown because the history reached its limit.",
     "kind": {
       "maintenance": "Maintenance record",
       "workOrder": "Work order completed",

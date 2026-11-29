@@ -129,11 +129,14 @@ export default function MaintenancePlanView() {
             const result = await maintenanceAPI.getPlan({ ...apiParams, export: 'true' });
             const all = result.data;
             const total = result.pagination.total;
-            if (total > all.length) toast(t('maintenancePlan.exportTruncated', { value: all.length }));
-            const table = planTable(all, t, term);
+            // Rows left out are stated in the file itself, not only on screen.
+            const notice = total > all.length ? t('maintenancePlan.exportTruncated', { value: all.length, total }) : undefined;
+            if (notice) toast(notice);
+            const table = { ...planTable(all, t, term), notice };
+            const scopeName = scopeAll ? `${t('common.all')} ${term.facilities}` : currentFacility?.name ?? '';
             if (kind === 'csv') {
                 saveCsv(exportFileName('maintenance-plan'), toCsv(table));
-            } else if (!openPrintDocument({ title: table.title, subtitle: scopeAll ? `${t('common.all')} ${term.facilities}` : currentFacility?.name ?? '', sections: [{ heading: '', table }] })) {
+            } else if (!openPrintDocument({ title: table.title, subtitle: [scopeName, notice].filter(Boolean).join(' · '), sections: [{ heading: '', table }] })) {
                 toast.error(t('maintenancePlan.printBlocked'));
             }
         } catch {

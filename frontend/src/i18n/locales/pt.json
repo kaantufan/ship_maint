@@ -703,7 +703,7 @@
     "print": "Imprimir",
     "printTitle": "Plano de manutenção",
     "exportFailed": "A exportação falhou. Restrinja o filtro e tente novamente.",
-    "exportTruncated": "Somente as primeiras {{value}} linhas foram exportadas. Restrinja o filtro para exportar o restante.",
+    "exportTruncated": "Esta exportação contém apenas os primeiros {{value}} de {{total}} itens. Restrinja o filtro para exportar o restante.",
     "printBlocked": "A janela de impressão foi bloqueada. Permita pop-ups para este site e tente novamente.",
     "loadFailed": "Não foi possível carregar o plano de manutenção.",
     "emptyNoEquipmentTitle": "Ainda não há equipamentos",
@@ -727,6 +727,8 @@
     "empty": "Ainda não há nada registrado para este item.",
     "truncatedParts": "Somente os primeiros {{value}} itens são mostrados. Abra um sistema de cada vez para ver o restante.",
     "truncatedEvents": "Somente as últimas {{value}} entradas são mostradas.",
+    "truncatedAttachments": "Alguns documentos e anexos não estão listados: há mais de {{value}} vinculados a esta seleção.",
+    "olderNotShown": "Não há entradas no intervalo mostrado; as entradas mais antigas não aparecem porque o histórico atingiu o limite.",
     "kind": {
       "maintenance": "Registro de manutenção",
       "workOrder": "Ordem de serviço concluída",

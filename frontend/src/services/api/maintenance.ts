@@ -94,7 +94,7 @@ export interface EquipmentHistory {
         nextMaintenanceHours: number | null;
     }>;
     events: HistoryEvent[];
-    truncated: { parts: boolean; events: boolean };
+    truncated: { parts: boolean; events: boolean; attachments: boolean };
     limits: { parts: number; events: number };
 }
 

@@ -483,7 +483,9 @@ router.get('/history', authenticate, async (req: Request, res: Response) => {
         ].sort((a, b) => b.at.getTime() - a.at.getTime() || b.id.localeCompare(a.id));
 
         const eventsTruncated = events.length > HISTORY_MAX_EVENTS
-            || [records, workOrders, readings, documentRows].some((rows) => rows.length > HISTORY_MAX_EVENTS);
+            || [records, workOrders, readings].some((rows) => rows.length > HISTORY_MAX_EVENTS);
+        // Documents have their own cap across all items: older records can lose attachments.
+        const attachmentsTruncated = documentRows.length > HISTORY_MAX_EVENTS;
 
         res.json({
             success: true,
@@ -505,7 +507,7 @@ router.get('/history', authenticate, async (req: Request, res: Response) => {
                     };
                 }),
                 events: events.slice(0, HISTORY_MAX_EVENTS).reverse(),
-                truncated: { parts: found.length > HISTORY_MAX_PARTS, events: eventsTruncated },
+                truncated: { parts: found.length > HISTORY_MAX_PARTS, events: eventsTruncated, attachments: attachmentsTruncated },
                 limits: { parts: HISTORY_MAX_PARTS, events: HISTORY_MAX_EVENTS },
             },
         });

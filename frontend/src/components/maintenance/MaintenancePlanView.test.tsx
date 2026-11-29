@@ -269,6 +269,12 @@ describe('MaintenancePlanView', () => {
         expect(csv).toContain('"Item p1"');
         expect(csv).toContain('"2026-10-30"');
         expect(mocks.toast).toHaveBeenCalledWith('maintenancePlan.exportTruncated:2');
+        // The file itself says rows were left out: first row, before the header.
+        expect(csv.slice(1).split('\n')[0]).toBe('"maintenancePlan.exportTruncated:2"');
+
+        fireEvent.click(screen.getByRole('button', { name: /maintenancePlan.print/ }));
+        await waitFor(() => expect(mocks.openPrintDocument).toHaveBeenCalled());
+        expect(mocks.openPrintDocument.mock.calls[0][0].subtitle).toBe('MV One · maintenancePlan.exportTruncated:2');
     });
 
     it('prints the current filter and reports a blocked popup or a failed export', async () => {
@@ -278,6 +284,7 @@ describe('MaintenancePlanView', () => {
         await waitFor(() => expect(mocks.openPrintDocument).toHaveBeenCalled());
         const printed = mocks.openPrintDocument.mock.calls[0][0];
         expect(printed.subtitle).toBe('MV One');
+        expect(printed.sections[0].table.notice).toBeUndefined();
         expect(printed.sections[0].table.rows).toHaveLength(2);
 
         mocks.openPrintDocument.mockReturnValueOnce(false);

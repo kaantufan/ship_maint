@@ -109,6 +109,15 @@ export default function EquipmentHistoryView() {
     const columns = [t('equipmentHistory.date'), t('equipmentHistory.entry'), t('equipmentHistory.details'), t('maintenancePlan.workOrder'), t('equipmentHistory.by'),
         t('equipmentHistory.counter'), t('common.status'), t('equipmentHistory.approval'), t('equipmentHistory.attachments')];
     const sections = history.parts.map((part) => ({ part, events: history.events.filter((event) => event.partId === part.id) }));
+    // What the caps left out, said on screen and in every export (an inspection document must not look complete).
+    const notices = [
+        history.truncated.parts ? t('equipmentHistory.truncatedParts', { value: history.limits.parts }) : null,
+        history.truncated.events ? t('equipmentHistory.truncatedEvents', { value: history.limits.events }) : null,
+        history.truncated.attachments ? t('equipmentHistory.truncatedAttachments', { value: history.limits.events }) : null,
+    ].filter((notice): notice is string => Boolean(notice));
+    const notice = notices.length ? notices.join(' ') : undefined;
+    // With the entry cap reached, an item without entries may only have older ones.
+    const emptyText = history.truncated.events ? t('equipmentHistory.olderNotShown') : t('equipmentHistory.empty');
     const exportCells = (event: HistoryEvent): ExportCell[] => {
         const row = historyRow(event, t);
         return [row.date, row.entry, row.details, row.workOrder?.workOrderNumber, row.by, row.counter, row.status, row.approval, row.files.map((file) => file.name).join('; ')];
@@ -120,6 +129,7 @@ export default function EquipmentHistoryView() {
                 title: t('equipmentHistory.title'),
                 columns: [term.part, ...columns],
                 rows: history.events.map((event) => [nameOf.get(event.partId), ...exportCells(event)]),
+                notice,
             }));
         } catch {
             toast.error(t('maintenancePlan.exportFailed'));
@@ -128,10 +138,10 @@ export default function EquipmentHistoryView() {
     const print = () => {
         const printSections: PrintSection[] = sections.map(({ part, events }) => ({
             heading: partLabel(part),
-            meta: partMeta(part, t),
+            meta: [partMeta(part, t), events.length === 0 ? emptyText : null].filter(Boolean).join(' · '),
             table: { title: part.name, columns, rows: events.map(exportCells) },
         }));
-        if (!openPrintDocument({ title: t('equipmentHistory.title'), subtitle: '', sections: printSections })) toast.error(t('maintenancePlan.printBlocked'));
+        if (!openPrintDocument({ title: t('equipmentHistory.title'), subtitle: notice ?? '', sections: printSections })) toast.error(t('maintenancePlan.printBlocked'));
     };
     const openFile = (file: HistoryFile) => {
         if (file.url) {
@@ -145,8 +155,7 @@ export default function EquipmentHistoryView() {
         <div className="space-y-4">
             <div className="card p-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div className="space-y-1 text-sm text-n-muted">
-                    {history.truncated.parts && <p role="status">{t('equipmentHistory.truncatedParts', { value: history.limits.parts })}</p>}
-                    {history.truncated.events && <p role="status">{t('equipmentHistory.truncatedEvents', { value: history.limits.events })}</p>}
+                    {notices.map((line) => <p key={line} role="status">{line}</p>)}
                     <p>{t('equipmentHistory.order')}</p>
                 </div>
                 <div className="flex flex-wrap gap-2">
@@ -166,7 +175,7 @@ export default function EquipmentHistoryView() {
                         <p className="mt-1 text-xs text-n-muted">{partMeta(part, t)}</p>
                     </div>
                     {events.length === 0 ? (
-                        <p className="px-5 py-6 text-sm text-n-muted">{t('equipmentHistory.empty')}</p>
+                        <p className="px-5 py-6 text-sm text-n-muted">{emptyText}</p>
                     ) : (
                         <div className="overflow-x-auto">
                             <table className="w-full text-sm">

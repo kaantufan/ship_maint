@@ -703,7 +703,7 @@
     "print": "인쇄",
     "printTitle": "정비 계획",
     "exportFailed": "내보내기에 실패했습니다. 필터를 좁혀 다시 시도하세요.",
-    "exportTruncated": "처음 {{value}}개 행만 내보냈습니다. 나머지를 내보내려면 필터를 좁히세요.",
+    "exportTruncated": "이 내보내기에는 {{total}}개 항목 중 처음 {{value}}개만 들어 있습니다. 나머지를 내보내려면 필터를 좁히세요.",
     "printBlocked": "인쇄 창이 차단되었습니다. 이 사이트의 팝업을 허용한 뒤 다시 시도하세요.",
     "loadFailed": "정비 계획을 불러올 수 없습니다.",
     "emptyNoEquipmentTitle": "아직 장비가 없습니다",
@@ -727,6 +727,8 @@
     "empty": "이 항목에는 아직 기록이 없습니다.",
     "truncatedParts": "처음 {{value}}개 항목만 표시됩니다. 나머지는 시스템별로 여세요.",
     "truncatedEvents": "최근 {{value}}개 기록만 표시됩니다.",
+    "truncatedAttachments": "일부 문서와 첨부가 표시되지 않습니다. 이 선택에 연결된 문서가 {{value}}개를 넘습니다.",
+    "olderNotShown": "표시된 범위에 기록이 없습니다. 이력이 한도에 도달해 이전 기록은 표시되지 않습니다.",
     "kind": {
       "maintenance": "정비 기록",
       "workOrder": "작업 지시 완료",

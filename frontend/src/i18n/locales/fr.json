@@ -703,7 +703,7 @@
     "print": "Imprimer",
     "printTitle": "Plan de maintenance",
     "exportFailed": "L’export a échoué. Restreignez le filtre et réessayez.",
-    "exportTruncated": "Seules les {{value}} premières lignes ont été exportées. Restreignez le filtre pour exporter le reste.",
+    "exportTruncated": "Cet export ne contient que les {{value}} premiers éléments sur {{total}}. Restreignez le filtre pour exporter le reste.",
     "printBlocked": "La fenêtre d’impression a été bloquée. Autorisez les fenêtres pop-up pour ce site et réessayez.",
     "loadFailed": "Le plan de maintenance n’a pas pu être chargé.",
     "emptyNoEquipmentTitle": "Aucun équipement pour l’instant",
@@ -727,6 +727,8 @@
     "empty": "Rien n’a encore été enregistré pour cet élément.",
     "truncatedParts": "Seuls les {{value}} premiers éléments sont affichés. Ouvrez un système à la fois pour voir le reste.",
     "truncatedEvents": "Seules les {{value}} dernières entrées sont affichées.",
+    "truncatedAttachments": "Certains documents et pièces jointes ne sont pas listés : plus de {{value}} sont liés à cette sélection.",
+    "olderNotShown": "Aucune entrée dans la période affichée ; les entrées plus anciennes ne sont pas affichées car l’historique a atteint sa limite.",
     "kind": {
       "maintenance": "Enregistrement de maintenance",
       "workOrder": "Ordre de travail terminé",

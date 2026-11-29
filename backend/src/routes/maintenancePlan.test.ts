@@ -401,7 +401,7 @@ describe('GET /maintenance-plan/history', () => {
         expect(byId['rh-2']).toMatchObject({ correction: false, previousReading: 1000, recordedBy: 'Ali' });
         expect(byId['wo-x']).toBeUndefined();
         expect(byId['doc-leak']).toBeUndefined();
-        expect(truncated).toEqual({ parts: false, events: false });
+        expect(truncated).toEqual({ parts: false, events: false, attachments: false });
         expect(JSON.stringify(res.body)).not.toMatch(/Cost|filePath/);
         expect(db.workOrder.findMany.mock.calls[0][0].where).toMatchObject({ partId: { in: ['pump'] }, deletedAt: null, status: 'COMPLETED', facilityId: { in: ['facility-1'] } });
     });
@@ -427,12 +427,34 @@ describe('GET /maintenance-plan/history', () => {
         expect(db.runningHoursLog.findMany.mock.calls[0][0].take).toBe(2001);
         expect(res.body.data.parts).toHaveLength(200);
         expect(res.body.data.events).toHaveLength(2000);
-        expect(res.body.data.truncated).toEqual({ parts: true, events: true });
+        expect(res.body.data.truncated).toEqual({ parts: true, events: true, attachments: false });
         expect(res.body.data.limits).toEqual({ parts: 200, events: 2000 });
         // Oldest kept entry first: the latest 2,000 readings survive.
         expect(res.body.data.events[0].id).toBe('rh-1999');
     });
 
+    it('flags only the source that hit its cap: documents beyond the cap, everything else complete', async () => {
+        db.part.findMany.mockResolvedValue([tracked]);
+        db.runningHoursLog.findMany.mockResolvedValue([{ id: 'rh-1', partId: 'pump', reading: 1000, notes: null, recordedAt: new Date(now - DAY) }]);
+        db.maintenanceRecord.findMany.mockResolvedValue([{
+            id: 'rec-1', partId: 'pump', performedDate: new Date(now - 2 * DAY), performedTime: null, workDescription: 'Survey', notes: null,
+            status: 'APPROVED', reviewComment: null, runningHoursReading: null, approvedAt: null, maintenanceType: null, workOrder: null, photos: [],
+        }]);
+        db.document.findMany.mockResolvedValue(Array.from({ length: 2001 }, (_, i) => ({
+            id: `doc-${i}`, title: null, fileName: `f${i}.pdf`, createdAt: new Date(now - i * HOUR), facilityId: null, partId: null, systemId: null,
+            maintenanceRecordId: 'rec-1', workOrderId: null, system: null, part: null, maintenanceRecord: { part: { system: { facilityId: 'facility-1' } } }, workOrder: null,
+        })));
+        const res = await history(admin, { partId: 'pump' });
+        expect(db.document.findMany.mock.calls[0][0].take).toBe(2001);
+        // Two entries, all complete; only the attachment list was cut.
+        expect(res.body.data.events).toHaveLength(2);
+        expect(res.body.data.truncated).toEqual({ parts: false, events: false, attachments: true });
+
+        db.document.findMany.mockResolvedValue([]);
+        db.maintenanceRecord.findMany.mockResolvedValue([]);
+        const complete = await history(admin, { partId: 'pump' });
+        expect(complete.body.data.truncated).toEqual({ parts: false, events: false, attachments: false });
+    });
     it('answers 500 with its own code when the database fails', async () => {
         db.part.findMany.mockRejectedValue(new Error('down'));
         const res = await history(admin, { facilityId: 'facility-1' });

@@ -703,7 +703,7 @@
     "print": "Drucken",
     "printTitle": "Wartungsplan",
     "exportFailed": "Der Export ist fehlgeschlagen. Grenzen Sie den Filter ein und versuchen Sie es erneut.",
-    "exportTruncated": "Nur die ersten {{value}} Zeilen wurden exportiert. Grenzen Sie den Filter ein, um den Rest zu exportieren.",
+    "exportTruncated": "Dieser Export enthält nur die ersten {{value}} von {{total}} Positionen. Grenzen Sie den Filter ein, um den Rest zu exportieren.",
     "printBlocked": "Das Druckfenster wurde blockiert. Erlauben Sie Pop-ups für diese Seite und versuchen Sie es erneut.",
     "loadFailed": "Der Wartungsplan konnte nicht geladen werden.",
     "emptyNoEquipmentTitle": "Noch keine Ausrüstung",
@@ -727,6 +727,8 @@
     "empty": "Für diese Position wurde noch nichts erfasst.",
     "truncatedParts": "Nur die ersten {{value}} Positionen werden angezeigt. Öffnen Sie die Systeme einzeln, um den Rest zu sehen.",
     "truncatedEvents": "Nur die letzten {{value}} Einträge werden angezeigt.",
+    "truncatedAttachments": "Einige Dokumente und Anhänge sind nicht aufgeführt: Mit dieser Auswahl sind mehr als {{value}} verknüpft.",
+    "olderNotShown": "Keine Einträge im angezeigten Bereich; ältere Einträge werden nicht angezeigt, weil der Verlauf seine Grenze erreicht hat.",
     "kind": {
       "maintenance": "Wartungseintrag",
       "workOrder": "Arbeitsauftrag abgeschlossen",

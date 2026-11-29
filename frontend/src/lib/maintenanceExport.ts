@@ -12,6 +12,8 @@ export interface ExportTable {
     title: string;
     columns: string[];
     rows: ExportCell[][];
+    /** Said in the file itself when rows were left out (first CSV row, print subtitle). */
+    notice?: string;
 }
 
 /** Calendar date in ISO form (yyyy-MM-dd, local): unambiguous in every locale and spreadsheet. */
@@ -23,7 +25,10 @@ export const exportFileName = (base: string, now = new Date()) => `${base}-${for
 /** UTF-8 CSV with BOM (so Excel reads non-ASCII names). Throws ClientReportExportLimitError past 5 MB. */
 export function toCsv(table: ExportTable): string {
     const rows = table.rows.map((cells) => Object.fromEntries(table.columns.map((column, index) => [column, cells[index] ?? null])));
-    return '\uFEFF' + serializeGeneratedReport({ title: table.title, summary: {}, reportData: null, metrics: [], rows, columns: table.columns }, 'csv');
+    const serialize = (columns: string[], body: Record<string, unknown>[]) => serializeGeneratedReport({ title: table.title, summary: {}, reportData: null, metrics: [], rows: body, columns }, 'csv');
+    // The header line of a one-column table is the escaped notice on its own.
+    const notice = table.notice ? `${serialize([table.notice], []).split('\n')[0]}\n` : '';
+    return '\uFEFF' + notice + serialize(table.columns, rows);
 }
 
 export function saveCsv(fileName: string, csv: string): void {

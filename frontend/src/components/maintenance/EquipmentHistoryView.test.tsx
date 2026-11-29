@@ -60,7 +60,7 @@ const history = (extra: Partial<EquipmentHistory> = {}): { data: EquipmentHistor
     data: {
         parts: [part('pump', 'Pump'), part('valve', 'Valve')],
         events,
-        truncated: { parts: false, events: false },
+        truncated: { parts: false, events: false, attachments: false },
         limits: { parts: 200, events: 2000 },
         ...extra,
     },
@@ -165,11 +165,32 @@ describe('EquipmentHistoryView', () => {
         expect(mocks.toast.error).toHaveBeenCalledWith('maintenancePlan.exportFailed');
     });
 
-    it('says when the result was cut, when nothing was found, and when loading failed', async () => {
-        mocks.getHistory.mockResolvedValueOnce(history({ truncated: { parts: true, events: true } }));
+    it('says what the caps left out on screen, in the CSV and in the printout', async () => {
+        mocks.getHistory.mockResolvedValueOnce(history({ truncated: { parts: true, events: true, attachments: true } }));
         renderView('/maintenance?view=history&facilityId=facility-1');
         expect(await screen.findByText('equipmentHistory.truncatedParts:200')).toBeInTheDocument();
         expect(screen.getByText('equipmentHistory.truncatedEvents:2000')).toBeInTheDocument();
+        expect(screen.getByText('equipmentHistory.truncatedAttachments:2000')).toBeInTheDocument();
+        // An item without entries in the shown range must not read "nothing recorded".
+        const valve = screen.getByRole('region', { name: 'Valve' });
+        expect(within(valve).getByText('equipmentHistory.olderNotShown')).toBeInTheDocument();
+        expect(within(valve).queryByText('equipmentHistory.empty')).not.toBeInTheDocument();
+
+        const notice = 'equipmentHistory.truncatedParts:200 equipmentHistory.truncatedEvents:2000 equipmentHistory.truncatedAttachments:2000';
+        fireEvent.click(screen.getByRole('button', { name: /maintenancePlan.exportCsv/ }));
+        expect(mocks.saveCsv.mock.calls[0][1].slice(1).split('\n')[0]).toBe(`"${notice}"`);
+        fireEvent.click(screen.getByRole('button', { name: /maintenancePlan.print/ }));
+        const printed = mocks.openPrintDocument.mock.calls[0][0];
+        expect(printed.subtitle).toBe(notice);
+        expect(printed.sections[1].meta).toContain('equipmentHistory.olderNotShown');
+    });
+
+    it('flags only the attachments when only the document cap was reached', async () => {
+        mocks.getHistory.mockResolvedValueOnce(history({ truncated: { parts: false, events: false, attachments: true } }));
+        renderView('/maintenance?view=history&partId=pump');
+        expect(await screen.findByText('equipmentHistory.truncatedAttachments:2000')).toBeInTheDocument();
+        expect(screen.queryByText(/equipmentHistory.truncatedEvents/)).not.toBeInTheDocument();
+        expect(within(screen.getByRole('region', { name: 'Valve' })).getByText('equipmentHistory.empty')).toBeInTheDocument();
     });
 
     it('shows an empty selection and a load error', async () => {

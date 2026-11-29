@@ -20,6 +20,12 @@ describe('maintenance export', () => {
         expect(lines[2]).toBe('"Şaft yatağı","—","—"');
     });
 
+    it('states left-out rows in the file itself, as an escaped first row before the header', () => {
+        const csv = toCsv({ title: 'Plan', columns: ['A'], rows: [['x']], notice: '=Only the first 1 of 2 items, "really"' });
+        const lines = csv.slice(1).split('\n');
+        expect(lines).toEqual([`"'=Only the first 1 of 2 items, ""really"""`, '"A"', '"x"']);
+        expect(toCsv({ title: 'Plan', columns: ['A'], rows: [['x']] }).slice(1).split('\n')).toEqual(['"A"', '"x"']);
+    });
     it('refuses an export past the size bound', () => {
         const huge = 'x'.repeat(1024 * 1024);
         expect(() => toCsv({ title: 'Plan', columns: ['a'], rows: Array.from({ length: 6 }, () => [huge]) }))
