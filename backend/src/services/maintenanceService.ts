@@ -1,4 +1,4 @@
-import { LogAction, MaintenanceStatus, NotificationType, UserRole } from '@prisma/client';
+import { LogAction, MaintenanceStatus, NotificationType, Prisma, UserRole } from '@prisma/client';
 import { TenantPrismaClient } from '../config/tenantPrisma';
 import { getRoleCapabilities } from '../config/rbac';
 import { BusinessRuleError, OptimisticLockError } from './workOrderService';
@@ -510,7 +510,7 @@ export async function reviewMaintenanceRecordInTransaction(
                     existing.performedDate,
                     part.maintenanceIntervalDays,
                 );
-                const partUpdateData: any = {
+                const partUpdateData: Prisma.PartUpdateManyMutationInput = {
                     lastMaintenanceDate: existing.performedDate,
                     nextMaintenanceDate: nextDate,
                     version: { increment: 1 }
@@ -527,7 +527,7 @@ export async function reviewMaintenanceRecordInTransaction(
                         id: existing.partId,
                         companyId: user.companyId,
                         deletedAt: null,
-                        version: (part as any).version
+                        version: part.version
                     },
                     data: partUpdateData
                 });

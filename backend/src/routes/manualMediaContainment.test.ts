@@ -400,7 +400,7 @@ describe('manual authenticated media containment', () => {
         const res = response();
 
         await routeHandler('get', '/')(
-            { user: user(UserRole.TECHNICIAN), query: { facilityId: 'facility-b' }, body: { facilityId: 'facility-a' }, params: {} } as any,
+            { user: user(UserRole.TECHNICIAN), query: { facilityId: 'facility-b' }, body: { facilityId: 'facility-a' }, params: {} } as never,
             res,
         );
 
@@ -411,7 +411,7 @@ describe('manual authenticated media containment', () => {
         db.document.findMany.mockResolvedValue([]);
         const own = response();
         await routeHandler('get', '/')(
-            { user: user(UserRole.TECHNICIAN), query: { facilityId: 'facility-a' }, params: {} } as any,
+            { user: user(UserRole.TECHNICIAN), query: { facilityId: 'facility-a' }, params: {} } as never,
             own,
         );
         expect(own.statusCode).toBe(200);
