@@ -191,9 +191,9 @@ export function normalizeGeneratedReport(
 
 function escapeCSVCell(value: unknown): string {
     const formatted = formatReportValue(value);
-    // A `;`-locale Excel splits this comma file at `;` (and paste splits at tabs), even inside quotes:
-    // a formula trigger after one of them starts a new cell, so it gets the apostrophe as a leading one does.
-    const neutralized = formatted.replace(/(^|[;\t])(?=[=+\-@\t\r])/g, "$1'");
+    // A `;`-locale Excel splits this comma file at `;` (and paste at tabs) even inside quotes, reads a quote there as
+    // the start of a field and a line break as a new row: a trigger after any of them starts a cell, so it gets the apostrophe.
+    const neutralized = formatted.replace(/(^|[;\t\r\n"])(?=[=+\-@\t\r])/g, "$1'");
     return `"${neutralized.replace(/"/g, '""')}"`;
 }
 

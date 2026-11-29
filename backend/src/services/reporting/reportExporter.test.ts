@@ -45,13 +45,17 @@ describe('report export security boundaries', () => {
     ['x;=HYPERLINK("https://attacker.test","click")', `"x;'=HYPERLINK(""https://attacker.test"",""click"")"`],
     ['a;+1;-2\t@x', "a;'+1;'-2\t'@x"],
     ['a;\t=x', "a;'\t'=x"],
+    ['x;"=1+1;', `"x;""'=1+1;"`],
+    ['abc\n=1+1;', `"abc\n'=1+1;"`],
+    ['x;\n=1+1', `"x;\n'=1+1"`],
   ])('neutralizes a formula trigger after a ; or tab inside the cell: %j', (value, expected) => {
-    expect(exportToCSV(report([value])).split(/\r?\n/)).toContain(expected);
+    // A quoted cell may span lines, so look for it in the whole file.
+    expect(exportToCSV(report([value]))).toContain(expected);
   });
 
   it('keeps plain negative numbers and inner minus signs as they were', () => {
-    const lines = exportToCSV(report(['-5', '2026-11-29', 'a-b; c'])).split(/\r?\n/);
-    expect(lines).toEqual(expect.arrayContaining(["'-5", '2026-11-29', 'a-b; c']));
+    const lines = exportToCSV(report(['-5', '2026-11-29', 'a-b; c', '+90 212 555 00 00'])).split(/\r?\n/);
+    expect(lines).toEqual(expect.arrayContaining(["'-5", '2026-11-29', 'a-b; c', "'+90 212 555 00 00"]));
   });
 
   it('rejects oversized CSV and JSON before returning an unbounded response', () => {
