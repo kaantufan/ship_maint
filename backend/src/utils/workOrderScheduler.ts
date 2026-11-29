@@ -23,6 +23,33 @@ const TITLE_MAX_LENGTH = 255;
 // shorter list in the overdue scan below. Every status that is not COMPLETED or CANCELLED.
 export const OPEN_WORK_ORDER_STATUSES = ['DRAFT', 'OPEN', 'IN_PROGRESS', 'ON_HOLD'] as const;
 
+/** Serialise planned-order generation per part; every path that opens one takes this first. */
+export async function lockPlannedWorkOrderPart(
+    tx: Pick<Prisma.TransactionClient, '$executeRaw'>,
+    companyId: string,
+    partId: string,
+): Promise<void> {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`planned-work-order:${companyId}:${partId}`}, 0))`;
+}
+
+/** A planned order that already covers the part's cycle: open, or completed and awaiting approval. */
+export function coveringPlannedWorkOrderWhere(companyId: string, partId: string): Prisma.WorkOrderWhereInput {
+    return {
+        companyId,
+        partId,
+        deletedAt: null,
+        type: 'PLANNED',
+        OR: [
+            { status: { in: [...OPEN_WORK_ORDER_STATUSES] } },
+            // Completed, record not yet approved/rejected. A completed order with
+            // no record does not block: completion creates the record in the same
+            // transaction, so a missing one is legacy data or a deleted record and
+            // the part is still due.
+            { status: 'COMPLETED', maintenanceRecord: { companyId, status: 'PENDING' } },
+        ],
+    };
+}
+
 const SCHEDULER_PART_SELECT = {
     id: true,
     name: true,
@@ -143,26 +170,13 @@ async function generateForPart(part: SchedulerPart, now: Date, companyAdminIds: 
         const created = await retryOnWorkOrderNumberCollision((workOrderNumber) => prisma.$transaction(async (tx) => {
             // Serialise generation per part: a second runner waits here until the first
             // has committed, then sees its work order in the check below.
-            await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`planned-work-order:${companyId}:${part.id}`}, 0))`;
+            await lockPlannedWorkOrderPart(tx, companyId, part.id);
 
             // Open or awaiting-decision orders first, the part second: an approval does not take
             // this lock, so reading in this order means an approval committing in between either
             // still shows its record PENDING here or has already moved the cycle read below.
             const openOrder = await tx.workOrder.findFirst({
-                where: {
-                    companyId,
-                    partId: part.id,
-                    deletedAt: null,
-                    type: 'PLANNED',
-                    OR: [
-                        { status: { in: [...OPEN_WORK_ORDER_STATUSES] } },
-                        // Completed, record not yet approved/rejected. A completed order with
-                        // no record does not block: completion creates the record in the same
-                        // transaction, so a missing one is legacy data or a deleted record and
-                        // the part is still due.
-                        { status: 'COMPLETED', maintenanceRecord: { companyId, status: 'PENDING' } },
-                    ]
-                },
+                where: coveringPlannedWorkOrderWhere(companyId, part.id),
                 // The oldest one is the order of this cycle when several are open.
                 orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
                 select: {
