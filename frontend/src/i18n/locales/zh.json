@@ -833,6 +833,11 @@
     "loadError": "无法加载租户访问权限",
     "noUsers": "没有租户用户",
     "noRank": "未分配人员职责",
+    "noRankWarning": "未分配人员职责：此人目前无法创建工单，也无法使用职级权限。",
+    "assignRank": "分配职责",
+    "rankRequired": "请选择人员职责。经理和技术员没有职责无法工作。",
+    "noRanksDefined": "尚未创建任何人员职责。经理和技术员需要一个职责。",
+    "createRank": "创建职责",
     "denial": {
       "lastActiveAdmin": "更改此账户权限或停用此账户前，请先添加另一位管理员。",
       "actionUnavailable": "此账户无法执行该操作。"
@@ -1270,6 +1275,8 @@
     "INTERNAL_ERROR": "服务器出现问题，请重试。",
     "FORBIDDEN": "您无权执行此操作。",
     "INSUFFICIENT_ROLE": "您的角色不允许执行此操作。",
+    "NO_OPERATIONAL_RANK": "您的账户未分配人员职责（职级），因此无法执行此操作。请联系管理员为您分配。",
+    "INSUFFICIENT_PERMISSION": "您的人员职责（职级）不包含此操作的权限。请联系管理员。",
     "FACILITY_ACCESS_DENIED": "您无权访问此设施。",
     "FACILITY_NOT_FOUND": "未找到设施。",
     "NO_FACILITY_CONTEXT": "请先选择一个设施。",

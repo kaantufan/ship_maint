@@ -1096,14 +1096,14 @@ describe('tenant access email and account lifecycle mutations', () => {
         );
 
         const duplicate = dbWith();
-        await expect(createTenantAccess(duplicate, actor, { name: 'Existing', email: 'existing@example.com' }))
+        await expect(createTenantAccess(duplicate, actor, { name: 'Existing', email: 'existing@example.com', operationalRankId: 'rank-1' }))
             .rejects.toMatchObject({ code: 'EMAIL_ALREADY_IN_USE' });
 
         const quotaDb = dbWith();
         quotaDb.user.findFirst.mockResolvedValueOnce(null);
         lockForCreate();
         lockTenantQuota.mockResolvedValueOnce({ allowed: false, max: 1, current: 1 });
-        await expect(createTenantAccess(quotaDb, actor, { name: 'Quota User', email: 'quota@example.com' }))
+        await expect(createTenantAccess(quotaDb, actor, { name: 'Quota User', email: 'quota@example.com', operationalRankId: 'rank-1' }))
             .rejects.toMatchObject({ code: 'USER_LIMIT_REACHED' });
         expect(quotaDb.user.create).not.toHaveBeenCalled();
 
@@ -1113,6 +1113,10 @@ describe('tenant access email and account lifecycle mutations', () => {
             .rejects.toMatchObject({ code: 'DUPLICATE_ASSIGNMENT' });
         await expect(createTenantAccess(db, actor, { name: 'Valid', email: 'valid@example.com', operationalRankId: 5 as any }))
             .rejects.toMatchObject({ code: 'INVALID_OPERATIONAL_RANK' });
+        for (const accessRole of ['TECHNICIAN', 'MANAGER', undefined]) {
+            await expect(createTenantAccess(db, actor, { name: 'No Duty', email: 'noduty@example.com', accessRole, operationalRankId: null }))
+                .rejects.toMatchObject({ statusCode: 400, code: 'OPERATIONAL_RANK_REQUIRED' });
+        }
     });
 
     it('preserves a plus tag while canonicalizing Unicode and surrounding whitespace', async () => {
@@ -1126,6 +1130,7 @@ describe('tenant access email and account lifecycle mutations', () => {
         await createTenantAccess(db, actor, {
             name: 'Unicode Technician',
             email: '  Üser+Ops@Example.COM  ',
+            operationalRankId: 'rank-1',
         });
 
         expect(db.user.create).toHaveBeenCalledWith(expect.objectContaining({
@@ -1141,7 +1146,7 @@ describe('tenant access email and account lifecycle mutations', () => {
         db.user.create.mockResolvedValue(newUser);
         lockForCreate();
 
-        await createTenantAccess(db, actor, { name: 'Checked User', email: '  Checked@Example.COM ' });
+        await createTenantAccess(db, actor, { name: 'Checked User', email: '  Checked@Example.COM ', operationalRankId: 'rank-1' });
 
         expect(checkEmailDeliverability).toHaveBeenCalledTimes(1);
         expect(checkEmailDeliverability).toHaveBeenCalledWith('checked@example.com');
@@ -1181,6 +1186,7 @@ describe('tenant access email and account lifecycle mutations', () => {
         await expect(createTenantAccess(db, actor, {
             name: 'New Technician',
             email: 'new@example.com',
+            operationalRankId: 'rank-1',
         })).rejects.toThrow('outbox unavailable');
         expect(db.$transaction).toHaveBeenCalledTimes(1);
     });

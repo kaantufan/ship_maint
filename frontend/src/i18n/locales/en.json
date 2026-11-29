@@ -873,6 +873,11 @@
     "loadError": "Could not load tenant access",
     "noUsers": "No tenant users",
     "noRank": "No personnel duty assigned",
+    "noRankWarning": "No personnel duty: this person cannot create work orders or use rank permissions yet.",
+    "assignRank": "Assign a duty",
+    "rankRequired": "Choose a personnel duty. Managers and technicians cannot work without one.",
+    "noRanksDefined": "No personnel duties exist yet. Managers and technicians need one.",
+    "createRank": "Create a duty",
     "denial": {
       "lastActiveAdmin": "Add another administrator before changing this account's permission or deactivating it.",
       "actionUnavailable": "This action is not available for this account."
@@ -1618,6 +1623,8 @@
     "INTERNAL_ERROR": "Something went wrong on our side. Please try again.",
     "FORBIDDEN": "You do not have permission to perform this action.",
     "INSUFFICIENT_ROLE": "Your role does not allow this action.",
+    "NO_OPERATIONAL_RANK": "No personnel duty (rank) is assigned to your account, so this action is not allowed. Ask your administrator to assign one.",
+    "INSUFFICIENT_PERMISSION": "Your personnel duty (rank) does not include permission for this action. Ask your administrator.",
     "FACILITY_ACCESS_DENIED": "You do not have access to this facility.",
     "FACILITY_NOT_FOUND": "Facility not found.",
     "NO_FACILITY_CONTEXT": "Select a facility first.",

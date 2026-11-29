@@ -833,6 +833,11 @@
     "loadError": "Não foi possível carregar o acesso do inquilino",
     "noUsers": "Não existem utilizadores do inquilino",
     "noRank": "Nenhuma função atribuída",
+    "noRankWarning": "Sem função do pessoal: esta pessoa ainda não pode criar ordens de serviço nem usar permissões de cargo.",
+    "assignRank": "Atribuir função",
+    "rankRequired": "Escolha uma função do pessoal. Gerentes e técnicos não podem trabalhar sem uma.",
+    "noRanksDefined": "Ainda não existem funções do pessoal. Gerentes e técnicos precisam de uma.",
+    "createRank": "Criar função",
     "denial": {
       "lastActiveAdmin": "Adicione outro administrador antes de alterar a permissão desta conta ou desativá-la.",
       "actionUnavailable": "Esta ação não está disponível para esta conta."
@@ -1270,6 +1275,8 @@
     "INTERNAL_ERROR": "Ocorreu um problema do nosso lado. Tente novamente.",
     "FORBIDDEN": "Você não tem permissão para realizar esta ação.",
     "INSUFFICIENT_ROLE": "Sua função não permite esta ação.",
+    "NO_OPERATIONAL_RANK": "Nenhuma função do pessoal (cargo) está atribuída à sua conta, por isso esta ação não é permitida. Peça ao seu administrador para atribuir uma.",
+    "INSUFFICIENT_PERMISSION": "Sua função do pessoal (cargo) não inclui permissão para esta ação. Fale com seu administrador.",
     "FACILITY_ACCESS_DENIED": "Você não tem acesso a esta instalação.",
     "FACILITY_NOT_FOUND": "Instalação não encontrada.",
     "NO_FACILITY_CONTEXT": "Selecione primeiro uma instalação.",

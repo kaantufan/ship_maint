@@ -527,12 +527,22 @@ export const hasPermission = (...requiredPermissions: string[]) => {
             return;
         }
 
-        // Check if user's rank has any of the required permissions
-        const userPermissions = req.user.rank?.permissions || [];
+        // TECHNICIAN/MANAGER permissions come only from the rank; say which part is missing.
+        if (!req.user.rank) {
+            res.status(403).json(buildErrorResponse(
+                'NO_OPERATIONAL_RANK',
+                'No personnel duty (rank) is assigned to your account. Ask an administrator to assign one.',
+            ));
+            return;
+        }
+        const userPermissions = req.user.rank.permissions || [];
         const hasAny = requiredPermissions.some(p => userPermissions.includes(p));
 
         if (!hasAny) {
-            res.status(403).json({ success: false, error: 'Insufficient permissions' });
+            res.status(403).json(buildErrorResponse(
+                'INSUFFICIENT_PERMISSION',
+                'Your personnel duty (rank) does not include permission for this action.',
+            ));
             return;
         }
 

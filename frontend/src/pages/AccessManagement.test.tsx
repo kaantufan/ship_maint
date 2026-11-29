@@ -3,7 +3,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 
-const { mockTenantAccessAPI, mockToast } = vi.hoisted(() => ({
+const { mockTenantAccessAPI, mockRanksAPI, mockToast } = vi.hoisted(() => ({
+    mockRanksAPI: { getAll: vi.fn() },
     mockTenantAccessAPI: {
         getAll: vi.fn(),
         create: vi.fn(),
@@ -16,7 +17,7 @@ const { mockTenantAccessAPI, mockToast } = vi.hoisted(() => ({
     mockToast: { success: vi.fn(), error: vi.fn() },
 }));
 
-vi.mock('../services/api', () => ({ tenantAccessAPI: mockTenantAccessAPI }));
+vi.mock('../services/api', () => ({ tenantAccessAPI: mockTenantAccessAPI, ranksAPI: mockRanksAPI }));
 vi.mock('react-hot-toast', () => ({ default: mockToast }));
 vi.mock('../lib/format', () => ({
     formatDateTime: (value: string) => `formatted:${value}`,
@@ -204,6 +205,12 @@ describe('Access Management', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         mockTenantAccessAPI.getAll.mockResolvedValue({ data: [accessUser] });
+        mockRanksAPI.getAll.mockResolvedValue({
+            data: [
+                { id: 'rank-junior', name: 'Junior Technician', level: 3 },
+                { id: 'rank-lead', name: 'Maintenance Lead', level: 1 },
+            ],
+        });
         useAuthStore.setState({
             token: null,
             refreshToken: null,
@@ -371,6 +378,7 @@ describe('Access Management', () => {
         renderPage('ADMIN');
 
         fireEvent.click(await screen.findByRole('button', { name: 'Create user' }));
+        await screen.findByLabelText('Operational rank');
         fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Grace Hopper' } });
         fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'grace@example.com' } });
         fireEvent.submit(screen.getByRole('dialog').querySelector('form') as HTMLFormElement);
@@ -379,8 +387,87 @@ describe('Access Management', () => {
             name: 'Grace Hopper',
             email: 'grace@example.com',
             accessRole: 'TECHNICIAN',
+            operationalRankId: 'rank-junior',
         }));
         expect(mockToast.success).toHaveBeenCalledWith('Invitation request queued. Current status: Queued. Inbox placement is not confirmed.');
+    });
+
+    it('preselects the most junior duty for operational roles and sends the chosen one', async () => {
+        mockTenantAccessAPI.create.mockResolvedValue({ data: accessUser });
+        renderPage('ADMIN');
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Create user' }));
+        const rank = await screen.findByLabelText('Operational rank');
+        expect(rank).toHaveValue('rank-junior');
+        fireEvent.change(rank, { target: { value: 'rank-lead' } });
+        fireEvent.change(screen.getByLabelText('Access role'), { target: { value: 'MANAGER' } });
+        fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Grace Hopper' } });
+        fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'grace@example.com' } });
+        fireEvent.submit(screen.getByRole('dialog').querySelector('form') as HTMLFormElement);
+
+        await waitFor(() => expect(mockTenantAccessAPI.create.mock.calls[0]?.[0]).toEqual({
+            name: 'Grace Hopper',
+            email: 'grace@example.com',
+            accessRole: 'MANAGER',
+            operationalRankId: 'rank-lead',
+        }));
+    });
+
+    it('does not ask for a duty for read-only roles', async () => {
+        mockTenantAccessAPI.create.mockResolvedValue({ data: accessUser });
+        renderPage('ADMIN');
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Create user' }));
+        fireEvent.change(screen.getByLabelText('Access role'), { target: { value: 'VIEWER' } });
+        expect(screen.queryByLabelText('Operational rank')).not.toBeInTheDocument();
+        fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Grace Hopper' } });
+        fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'grace@example.com' } });
+        fireEvent.submit(screen.getByRole('dialog').querySelector('form') as HTMLFormElement);
+
+        await waitFor(() => expect(mockTenantAccessAPI.create.mock.calls[0]?.[0]).toEqual({
+            name: 'Grace Hopper',
+            email: 'grace@example.com',
+            accessRole: 'VIEWER',
+        }));
+    });
+
+    it('blocks an operational invite when no duty exists and links to the rank settings', async () => {
+        mockRanksAPI.getAll.mockResolvedValue({ data: [] });
+        renderPage('ADMIN');
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Create user' }));
+        const link = await screen.findByRole('link', { name: 'Create a duty' });
+        expect(link).toHaveAttribute('href', '/settings?tab=ranks');
+        expect(screen.getByRole('dialog').querySelector('button[type="submit"]')).toBeDisabled();
+        fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Grace Hopper' } });
+        fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'grace@example.com' } });
+        fireEvent.submit(screen.getByRole('dialog').querySelector('form') as HTMLFormElement);
+        expect(mockTenantAccessAPI.create).not.toHaveBeenCalled();
+    });
+
+    it('explains a server-side missing-duty rejection', async () => {
+        mockTenantAccessAPI.create.mockRejectedValue({
+            response: { status: 400, data: { error: 'x', errorCode: 'OPERATIONAL_RANK_REQUIRED' } },
+        });
+        renderPage('ADMIN');
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Create user' }));
+        await screen.findByLabelText('Operational rank');
+        fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Grace Hopper' } });
+        fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'grace@example.com' } });
+        fireEvent.submit(screen.getByRole('dialog').querySelector('form') as HTMLFormElement);
+
+        await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith(
+            'Choose a personnel duty. Managers and technicians cannot work without one.',
+        ));
+    });
+
+    it('warns that a technician without a duty cannot work yet', async () => {
+        mockTenantAccessAPI.getAll.mockResolvedValue({ data: [{ ...accessUser, operationalRank: null }] });
+        renderPage('ADMIN');
+
+        expect(await screen.findByText(/No personnel duty: this person cannot create work orders/)).toBeVisible();
+        expect(screen.getByRole('link', { name: 'Assign a duty' })).toHaveAttribute('href', '/personnel');
     });
 
     it('shows the actionable plan limit instead of a generic invitation rejection', async () => {
@@ -396,6 +483,7 @@ describe('Access Management', () => {
         renderPage('ADMIN');
 
         fireEvent.click(await screen.findByRole('button', { name: 'Create user' }));
+        await screen.findByLabelText('Operational rank');
         fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Limit Test' } });
         fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'limit@example.com' } });
         fireEvent.submit(screen.getByRole('dialog').querySelector('form') as HTMLFormElement);
@@ -1062,6 +1150,7 @@ describe('Access Management', () => {
             fireEvent.click(await screen.findByRole('button', { name: 'Approve Ada Lovelace' }));
         } else {
             fireEvent.click(await screen.findByRole('button', { name: 'Create user' }));
+            await screen.findByLabelText('Operational rank');
             fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Grace Hopper' } });
             fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'grace@example.com' } });
             fireEvent.submit(screen.getByRole('dialog').querySelector('form') as HTMLFormElement);

@@ -873,6 +873,11 @@
     "loadError": "Kiracı erişimi yüklenemedi",
     "noUsers": "Kiracı kullanıcısı yok",
     "noRank": "Personel görevi atanmadı",
+    "noRankWarning": "Personel görevi yok: bu kişi henüz iş emri açamaz ve rütbe izinlerini kullanamaz.",
+    "assignRank": "Görev ata",
+    "rankRequired": "Bir personel görevi seçin. Yönetici ve teknisyenler görev olmadan çalışamaz.",
+    "noRanksDefined": "Henüz personel görevi tanımlanmamış. Yönetici ve teknisyenlerin bir göreve ihtiyacı var.",
+    "createRank": "Görev oluştur",
     "denial": {
       "lastActiveAdmin": "Bu hesabın yetkisini değiştirmeden veya hesabı kapatmadan önce başka bir yönetici ekleyin.",
       "actionUnavailable": "Bu işlem bu hesap için kullanılamıyor."
@@ -1618,6 +1623,8 @@
     "INTERNAL_ERROR": "Sunucu tarafında bir sorun oluştu. Lütfen tekrar deneyin.",
     "FORBIDDEN": "Bu işlemi gerçekleştirmek için yetkiniz yok.",
     "INSUFFICIENT_ROLE": "Rolünüz bu işleme izin vermiyor.",
+    "NO_OPERATIONAL_RANK": "Hesabınıza personel görevi (rütbe) atanmadığı için bu işlem yapılamıyor. Yöneticinizden bir görev atamasını isteyin.",
+    "INSUFFICIENT_PERMISSION": "Personel görevinizin (rütbenizin) bu işlem için izni yok. Yöneticinize başvurun.",
     "FACILITY_ACCESS_DENIED": "Bu tesise erişiminiz yok.",
     "FACILITY_NOT_FOUND": "Tesis bulunamadı.",
     "NO_FACILITY_CONTEXT": "Önce bir tesis seçin.",

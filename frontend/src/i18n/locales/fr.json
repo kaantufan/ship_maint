@@ -833,6 +833,11 @@
     "loadError": "Impossible de charger les accès du locataire",
     "noUsers": "Aucun utilisateur du locataire",
     "noRank": "Aucune fonction attribuée",
+    "noRankWarning": "Aucune fonction du personnel : cette personne ne peut pas encore créer d'ordres de travail ni utiliser les autorisations de grade.",
+    "assignRank": "Attribuer une fonction",
+    "rankRequired": "Choisissez une fonction du personnel. Les responsables et les techniciens ne peuvent pas travailler sans.",
+    "noRanksDefined": "Aucune fonction du personnel n'existe encore. Les responsables et les techniciens en ont besoin d'une.",
+    "createRank": "Créer une fonction",
     "denial": {
       "lastActiveAdmin": "Ajoutez un autre administrateur avant de modifier l’autorisation de ce compte ou de le désactiver.",
       "actionUnavailable": "Cette action n’est pas disponible pour ce compte."
@@ -1270,6 +1275,8 @@
     "INTERNAL_ERROR": "Un problème est survenu de notre côté. Veuillez réessayer.",
     "FORBIDDEN": "Vous n'avez pas l'autorisation d'effectuer cette action.",
     "INSUFFICIENT_ROLE": "Votre rôle ne permet pas cette action.",
+    "NO_OPERATIONAL_RANK": "Aucune fonction du personnel (grade) n'est attribuée à votre compte, cette action n'est donc pas autorisée. Demandez à votre administrateur de vous en attribuer une.",
+    "INSUFFICIENT_PERMISSION": "Votre fonction du personnel (grade) n'inclut pas l'autorisation pour cette action. Contactez votre administrateur.",
     "FACILITY_ACCESS_DENIED": "Vous n'avez pas accès à ce site.",
     "FACILITY_NOT_FOUND": "Site introuvable.",
     "NO_FACILITY_CONTEXT": "Sélectionnez d'abord un site.",

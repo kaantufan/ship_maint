@@ -1308,6 +1308,13 @@ export async function createTenantAccess(
     if (input.operationalRankId !== undefined && input.operationalRankId !== null && typeof input.operationalRankId !== 'string') {
         throw new BadRequestError('operationalRankId must be a string or null', 'INVALID_OPERATIONAL_RANK');
     }
+    // Manager/technician permissions come only from the rank; without one they cannot act.
+    if ((accessRole === UserRole.MANAGER || accessRole === UserRole.TECHNICIAN) && !input.operationalRankId) {
+        throw new BadRequestError(
+            'Managers and technicians need a personnel duty (rank)',
+            'OPERATIONAL_RANK_REQUIRED',
+        );
+    }
     const existing = await db.user.findFirst({
         where: { email, _includeDeleted: true },
         select: { id: true },

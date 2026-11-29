@@ -833,6 +833,11 @@
     "loadError": "테넌트 액세스를 불러오지 못했습니다",
     "noUsers": "테넌트 사용자가 없습니다",
     "noRank": "담당 업무가 지정되지 않음",
+    "noRankWarning": "담당 업무 없음: 이 사용자는 아직 작업 지시를 만들거나 직급 권한을 사용할 수 없습니다.",
+    "assignRank": "담당 업무 지정",
+    "rankRequired": "담당 업무를 선택하세요. 관리자와 기술자는 담당 업무 없이 작업할 수 없습니다.",
+    "noRanksDefined": "아직 담당 업무가 없습니다. 관리자와 기술자에게는 담당 업무가 필요합니다.",
+    "createRank": "담당 업무 만들기",
     "denial": {
       "lastActiveAdmin": "이 계정의 권한을 변경하거나 비활성화하기 전에 다른 관리자를 추가하세요.",
       "actionUnavailable": "이 계정에서는 이 작업을 사용할 수 없습니다."
@@ -1270,6 +1275,8 @@
     "INTERNAL_ERROR": "서버에서 문제가 발생했습니다. 다시 시도하세요.",
     "FORBIDDEN": "이 작업을 수행할 권한이 없습니다.",
     "INSUFFICIENT_ROLE": "현재 역할로는 이 작업을 할 수 없습니다.",
+    "NO_OPERATIONAL_RANK": "계정에 담당 업무(직급)가 지정되지 않아 이 작업을 할 수 없습니다. 관리자에게 지정을 요청하세요.",
+    "INSUFFICIENT_PERMISSION": "담당 업무(직급)에 이 작업 권한이 없습니다. 관리자에게 문의하세요.",
     "FACILITY_ACCESS_DENIED": "이 시설에 대한 접근 권한이 없습니다.",
     "FACILITY_NOT_FOUND": "시설을 찾을 수 없습니다.",
     "NO_FACILITY_CONTEXT": "먼저 시설을 선택하세요.",

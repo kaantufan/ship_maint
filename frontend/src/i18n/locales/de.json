@@ -833,6 +833,11 @@
     "loadError": "Mandantenzugriff konnte nicht geladen werden",
     "noUsers": "Keine Mandantenbenutzer",
     "noRank": "Keine Personalaufgabe zugewiesen",
+    "noRankWarning": "Keine Personalaufgabe: Diese Person kann noch keine Arbeitsaufträge anlegen und keine Rangberechtigungen nutzen.",
+    "assignRank": "Aufgabe zuweisen",
+    "rankRequired": "Wählen Sie eine Personalaufgabe. Manager und Techniker können ohne sie nicht arbeiten.",
+    "noRanksDefined": "Es gibt noch keine Personalaufgaben. Manager und Techniker benötigen eine.",
+    "createRank": "Aufgabe anlegen",
     "denial": {
       "lastActiveAdmin": "Fügen Sie einen weiteren Administrator hinzu, bevor Sie die Berechtigung dieses Kontos ändern oder es deaktivieren.",
       "actionUnavailable": "Diese Aktion ist für dieses Konto nicht verfügbar."
@@ -1270,6 +1275,8 @@
     "INTERNAL_ERROR": "Auf unserer Seite ist ein Fehler aufgetreten. Bitte versuchen Sie es erneut.",
     "FORBIDDEN": "Sie haben keine Berechtigung für diese Aktion.",
     "INSUFFICIENT_ROLE": "Ihre Rolle erlaubt diese Aktion nicht.",
+    "NO_OPERATIONAL_RANK": "Ihrem Konto ist keine Personalaufgabe (Rang) zugewiesen, daher ist diese Aktion nicht erlaubt. Bitten Sie Ihren Administrator, Ihnen eine zuzuweisen.",
+    "INSUFFICIENT_PERMISSION": "Ihre Personalaufgabe (Rang) enthält keine Berechtigung für diese Aktion. Wenden Sie sich an Ihren Administrator.",
     "FACILITY_ACCESS_DENIED": "Sie haben keinen Zugriff auf diesen Standort.",
     "FACILITY_NOT_FOUND": "Standort nicht gefunden.",
     "NO_FACILITY_CONTEXT": "Wählen Sie zuerst einen Standort aus.",
