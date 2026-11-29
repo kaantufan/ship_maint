@@ -16,7 +16,6 @@ vi.mock('../middleware/auth', () => ({
     authenticate: vi.fn(),
     authenticateAdmin: vi.fn(),
     authorize: vi.fn(),
-    checkFacilityAccess: vi.fn(),
     checkPartAccess: vi.fn(),
     hasPermission: vi.fn(),
 }));
@@ -46,7 +45,6 @@ vi.mock('../middleware', () => ({
     checkFacilityLimit: vi.fn((_req: any, _res: any, next: any) => next()),
     // V7.2 hotfix: cover the rest of middleware/index.ts exports so transitive
     // route imports (dashboard, etc.) don't fail at module-load time
-    checkFacilityAccess: vi.fn((_req: any, _res: any, next: any) => next()),
     checkPartAccess: vi.fn((_req: any, _res: any, next: any) => next()),
     checkFeature: vi.fn(() => (_req: any, _res: any, next: any) => next()),
     checkUserLimit: vi.fn((_req: any, _res: any, next: any) => next()),

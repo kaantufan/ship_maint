@@ -1,6 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { getTenantPrisma } from '../config/tenantPrisma';
-import { authenticate, requireRole, checkFacilityAccess, hasPermission } from '../middleware';
+import { authenticate, requireRole, hasPermission } from '../middleware';
 import { DocumentCategory, DocumentRagStatus, Prisma } from '@prisma/client';
 import multer from 'multer';
 import rateLimit from 'express-rate-limit';
@@ -401,7 +401,7 @@ function manualUploadErrorMiddleware(
 const router = Router();
 
 // List manuals/documents with optional filters
-router.get('/', authenticate, checkFacilityAccess, async (req: Request, res: Response) => {
+router.get('/', authenticate, async (req: Request, res: Response) => {
     try {
         const { category, facilityId, systemId, partId, search } = req.query;
         const db = getTenantPrisma(req.user!.companyId);
@@ -421,16 +421,20 @@ router.get('/', authenticate, checkFacilityAccess, async (req: Request, res: Res
             });
         }
 
-        // SB2 fix — facility isolation on the list endpoint.
-        // checkFacilityAccess already rejects a non-admin who passes a facilityId they
-        // are not assigned to; the gap was the NO-facilityId case, which returned every
-        // document across every facility in the tenant. Scope non-admins to their
-        // assigned facilities (plus org-wide documents that have no facilityId).
+        // SB2 fix — facility isolation on the list endpoint. A selected facility must be an
+        // active one the non-admin is assigned to (an admin's must exist in the tenant, in any
+        // state); without one, non-admins see their assigned facilities plus org-wide documents.
         const isAdmin = isTenantAdmin(req.user!.role);
         let visibleFacilityIds: string[] | null = isAdmin ? null : [];
         if (facilityId) {
-            // checkFacilityAccess may have judged a different id (params/body win over the query).
-            if (!isAdmin) await assertEntityFacilityAccess(db, req.user!, facilityId as string);
+            if (!isAdmin) {
+                await assertEntityFacilityAccess(db, req.user!, facilityId as string);
+            } else if (typeof facilityId !== 'string' || !(await db.facility.findFirst({
+                where: { id: facilityId, _includeDeleted: true } as Prisma.FacilityWhereInput,
+                select: { id: true },
+            }))) {
+                throw new FacilityScopeError(403, 'FACILITY_ACCESS_DENIED', 'You do not have access to this facility');
+            }
             visibleFacilityIds = [facilityId as string];
             andConds.push(manualEffectiveFacilityWhere([facilityId as string], false));
         } else if (!isAdmin) {
@@ -1019,7 +1023,7 @@ router.post(
 );
 
 // Update document metadata
-router.put('/:id', authenticate, hasPermission('DOCUMENT_MANAGE'), checkFacilityAccess,
+router.put('/:id', authenticate, hasPermission('DOCUMENT_MANAGE'),
     async (req: Request, res: Response) => {
         try {
             const db = getTenantPrisma(req.user!.companyId);
@@ -1034,8 +1038,7 @@ router.put('/:id', authenticate, hasPermission('DOCUMENT_MANAGE'), checkFacility
 
             // M2 fix — verify the requester can access the document's CURRENT facility,
             // and allow only admins to move a document to a DIFFERENT facility.
-            // (checkFacilityAccess already validated access to the target facilityId in
-            // the body; this closes the gap on the document's existing facility.)
+            // The target facility is checked below by assertManualWriteScope.
             if (!(await userCanAccessManual(db, req.user!, existing))) {
                 sendManualError(res, 403, 'MANUAL_ACCESS_DENIED', 'No access to this document');
                 return;

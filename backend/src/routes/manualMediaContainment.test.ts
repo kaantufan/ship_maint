@@ -117,7 +117,6 @@ vi.mock('../services/documentEvidenceService', async (importOriginal) => {
 vi.mock('../middleware', () => ({
     authenticate: (_req: unknown, _res: unknown, next: () => void) => next(),
     requireRole: () => (_req: unknown, _res: unknown, next: () => void) => next(),
-    checkFacilityAccess: (_req: unknown, _res: unknown, next: () => void) => next(),
     hasPermission: mockHasPermission,
 }));
 vi.mock('multer', () => {
@@ -415,6 +414,47 @@ describe('manual authenticated media containment', () => {
             own,
         );
         expect(own.statusCode).toBe(200);
+    });
+
+    it('lets an admin list a facility of the tenant in any state and refuses an unknown one', async () => {
+        db.document.findMany.mockResolvedValue([]);
+        db.facility.findFirst.mockResolvedValueOnce({ id: 'facility-archived' });
+        const known = response();
+        await routeHandler('get', '/')({ user: user(), query: { facilityId: 'facility-archived' }, params: {} } as never, known);
+        expect(known.statusCode).toBe(200);
+        // Deleted and inactive facilities stay visible to admins, as with the old middleware.
+        expect(db.facility.findFirst).toHaveBeenCalledWith({
+            where: { id: 'facility-archived', _includeDeleted: true },
+            select: { id: true },
+        });
+
+        db.document.findMany.mockClear();
+        db.facility.findFirst.mockResolvedValueOnce(null);
+        const unknown = response();
+        await routeHandler('get', '/')({ user: user(), query: { facilityId: 'facility-elsewhere' }, params: {} } as never, unknown);
+        expect(unknown.statusCode).toBe(403);
+        expect(unknown.body.error.code).toBe('FACILITY_ACCESS_DENIED');
+        expect(db.document.findMany).not.toHaveBeenCalled();
+
+        const array = response();
+        await routeHandler('get', '/')({ user: user(), query: { facilityId: ['a', 'b'] }, params: {} } as never, array);
+        expect(array.statusCode).toBe(403);
+    });
+
+    it('refuses a non-admin an inactive, deleted or unassigned facility before listing', async () => {
+        // getAccessibleFacilityIds only returns active, non-deleted assigned facilities.
+        db.facilityAssignment.findMany.mockResolvedValue([]);
+        const res = response();
+        await routeHandler('get', '/')(
+            { user: user(UserRole.VIEWER), query: { facilityId: 'facility-inactive' }, params: {} } as never,
+            res,
+        );
+        expect(res.statusCode).toBe(403);
+        expect(db.facilityAssignment.findMany).toHaveBeenCalledWith({
+            where: { userId: 'user-1', facility: { deletedAt: null, isActive: true } },
+            select: { facilityId: true },
+        });
+        expect(db.document.findMany).not.toHaveBeenCalled();
     });
 
     it('downloads an authorized manual with private no-store headers', async () => {

@@ -51,7 +51,6 @@ vi.mock('../middleware', () => ({
     authenticate: (_req: any, _res: any, next: any) => next(),
     authorize: () => (_req: any, _res: any, next: any) => next(),
     requireRole: () => (_req: any, _res: any, next: any) => next(),
-    checkFacilityAccess: (_req: any, _res: any, next: any) => next(),
     checkFacilityFeature: () => (_req: any, _res: any, next: any) => next(),
     validateMaintenanceCreate: (_req: any, _res: any, next: any) => next(),
     validateMaintenanceUpdate: (_req: any, _res: any, next: any) => next(),
