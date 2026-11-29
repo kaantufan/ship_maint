@@ -1707,7 +1707,7 @@ describe('PATCH /:id/checklist/:checklistId - toggle checklist item', () => {
         await handler(req, res);
 
         expect(res.statusCode).toBe(404);
-        expect(res.body.error).toBe('Work order not found');
+        expect(res.body.error).toEqual({ code: 'WORK_ORDER_NOT_FOUND', message: 'Work order not found' });
     });
 
     it('should return 404 when checklist item not found', async () => {
@@ -1721,7 +1721,31 @@ describe('PATCH /:id/checklist/:checklistId - toggle checklist item', () => {
         await handler(req, res);
 
         expect(res.statusCode).toBe(404);
-        expect(res.body.error).toBe('Checklist item not found');
+        expect(res.body.error).toEqual({ code: 'NOT_FOUND', message: 'Checklist item not found' });
+    });
+
+    it.each([
+        [new OptimisticLockError(), 409, 'OPTIMISTIC_LOCK'],
+        [new InvalidStatusTransitionError('OPEN', 'COMPLETED'), 400, 'INVALID_STATUS_TRANSITION'],
+        [new BusinessRuleError('Cannot modify checklist on completed or cancelled work order'), 400, 'WORK_ORDER_CLOSED'],
+        [new BusinessRuleError('Part must belong to the selected system'), 400, 'WORK_ORDER_EQUIPMENT_MISMATCH'],
+        [new BusinessRuleError('Assignee must be active and assigned to the selected facility'), 400, 'WORK_ORDER_ASSIGNEE_INVALID'],
+        [new BusinessRuleError('Work order must be IN_PROGRESS to complete'), 400, 'WORK_ORDER_NOT_IN_PROGRESS'],
+        [new BusinessRuleError('Cannot record a running-hours reading (5) below the current counter (9)'), 400, 'RUNNING_HOURS_BELOW_CURRENT'],
+        [new BusinessRuleError('Some other refusal must be shown'), 400, 'BUSINESS_RULE'],
+        [new BusinessRuleError('Facility access denied'), 422, 'FACILITY_ACCESS_DENIED'],
+        [new BusinessRuleError('Select a facility before assigning a technician'), 422, 'FACILITY_REQUIRED'],
+        [new BusinessRuleError('Something unexpected'), 422, 'BUSINESS_RULE'],
+        [new BusinessRuleError('Part not found'), 404, 'PART_NOT_FOUND'],
+    ])('answers %s with status %i and code %s, keeping the English message', async (error, status, code) => {
+        vi.mocked(toggleWorkOrderChecklistItem).mockRejectedValue(error);
+        const req = createMockReq({ user: createMockUser(), params: { id: 'wo-1', checklistId: 'cl-1' } });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(status);
+        expect(res.body.error).toEqual({ code, message: (error as Error).message });
     });
 });
 
@@ -1758,7 +1782,7 @@ describe('DELETE /:id/checklist/:checklistId - delete checklist item', () => {
         await handler(req, res);
 
         expect(res.statusCode).toBe(404);
-        expect(res.body.error).toBe('Checklist item not found');
+        expect(res.body.error).toEqual({ code: 'NOT_FOUND', message: 'Checklist item not found' });
     });
 });
 
@@ -1809,7 +1833,7 @@ describe('DELETE /:id - soft delete work order', () => {
         await handler(req, res);
 
         expect(res.statusCode).toBe(400);
-        expect(res.body.error).toBe('Cannot delete completed work order');
+        expect(res.body.error).toEqual({ code: 'WORK_ORDER_COMPLETED_LOCKED', message: 'Cannot delete completed work order' });
     });
 
     it('keeps the checklist of a soft-deleted work order as history', async () => {
