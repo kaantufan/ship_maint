@@ -1,4 +1,4 @@
-import { Prisma } from '@prisma/client';
+import { Prisma, UserRole } from '@prisma/client';
 import { prisma } from '../config/database';
 import {
     createNotification,
@@ -10,6 +10,7 @@ import {
 import { retryOnWorkOrderNumberCollision } from '../services/workOrderService';
 import { notifyMobileRecordChanged } from '../services/mobileDeliveryNotifier';
 import logger from '../config/logger';
+import { isTenantAdmin } from '../services/facilityScopeService';
 
 /** How long a cancelled planned order keeps an hours-due part from getting a new one. */
 const HOURS_CANCEL_COOL_OFF_DAYS = 14;
@@ -457,7 +458,10 @@ export async function generatePlannedWorkOrders() {
                     { facility: { isActive: true, deletedAt: null } }
                 ]
             },
-            select: { id: true, workOrderNumber: true, title: true, companyId: true, assignedToId: true },
+            select: {
+                id: true, workOrderNumber: true, title: true, companyId: true, assignedToId: true, facilityId: true,
+                assignedTo: { select: { role: true, facilityAssignments: { select: { facilityId: true } } } },
+            },
             orderBy: { id: 'asc' },
             take: PART_SCAN_BATCH_SIZE,
             ...(overdueCursor ? { cursor: { id: overdueCursor }, skip: 1 } : {})
@@ -482,7 +486,8 @@ export async function generatePlannedWorkOrders() {
                 .map(n => `${n.userId}:${(n.metadata as any).workOrderId}`)
         );
 
-        const notificationsToCreate = overdueWorkOrders
+        // An assignee who lost the facility must not keep receiving its work order titles.
+        const notificationsToCreate = overdueWorkOrders.filter(assigneeCanOpen)
             .filter(wo => !alreadyNotified.has(`${wo.assignedToId}:${wo.id}`))
             .map(wo => ({
                 userId: wo.assignedToId!,
@@ -500,4 +505,15 @@ export async function generatePlannedWorkOrders() {
     }
 
     logger.info('Work order generation complete', { createdCount, overdueCount });
+}
+
+/** Same rule as the work order list: admin, no facility, or assigned to the order's facility. */
+function assigneeCanOpen(wo: {
+    facilityId: string | null;
+    assignedTo: { role: UserRole; facilityAssignments: Array<{ facilityId: string }> } | null;
+}): boolean {
+    if (!wo.assignedTo) return false;
+    return wo.facilityId === null
+        || isTenantAdmin(wo.assignedTo.role)
+        || wo.assignedTo.facilityAssignments.some((a) => a.facilityId === wo.facilityId);
 }
