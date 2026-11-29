@@ -74,7 +74,9 @@ export function derivePartSchedule(
         || (lastDate?.getTime() ?? null) !== (existing.lastMaintenanceDate?.getTime() ?? null)
     ) {
         // A cleared date means "unknown", like a part entered today without one: count from today.
-        const base = lastDate ?? (changes.lastMaintenanceDate === null ? new Date() : existing.createdAt);
+        // Only a stored value can be cleared; null on an already-empty field changes nothing.
+        const dateCleared = changes.lastMaintenanceDate === null && existing.lastMaintenanceDate !== null;
+        const base = lastDate ?? (dateCleared ? new Date() : existing.createdAt);
         data.nextMaintenanceDate = calculateNextMaintenanceDate(base, intervalDays);
     }
 
@@ -100,7 +102,8 @@ export function derivePartSchedule(
             || lastHours !== existing.lastMaintenanceHours
         ) {
             // A cleared counter means "unknown", like a part entered without one: count from the current counter.
-            const cycleStart = changes.lastMaintenanceHours !== null && existing.runningHoursEnabled && existing.nextMaintenanceHours != null && existing.maintenanceIntervalHours
+            const hoursCleared = changes.lastMaintenanceHours === null && existing.lastMaintenanceHours !== null;
+            const cycleStart = !hoursCleared && existing.runningHoursEnabled && existing.nextMaintenanceHours != null && existing.maintenanceIntervalHours
                 ? existing.nextMaintenanceHours - existing.maintenanceIntervalHours
                 : counter;
             data.nextMaintenanceHours = intervalHours ? (lastHours ?? cycleStart) + intervalHours : null;

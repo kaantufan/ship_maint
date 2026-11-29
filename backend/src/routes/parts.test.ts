@@ -659,3 +659,20 @@ describe('PUT /parts/:id clearing a hand-entered last maintenance (review point 
         });
     });
 });
+
+describe('derivePartSchedule null on an already-empty field (final review item 2)', () => {
+    const neverMaintained = {
+        createdAt: new Date('2025-01-01T00:00:00.000Z'), lastMaintenanceDate: null, maintenanceIntervalDays: 90,
+        runningHoursEnabled: true, currentRunningHours: 1700, lastMaintenanceHours: null, maintenanceIntervalHours: 500, nextMaintenanceHours: 1500,
+    };
+
+    it('keeps the hours cycle when null is sent for a counter that was never set', () => {
+        expect(derivePartSchedule(neverMaintained, { lastMaintenanceHours: null, maintenanceIntervalHours: 400 }))
+            .toEqual({ data: { nextMaintenanceHours: 1400 } });
+    });
+
+    it('keeps counting the calendar from the entry date when null is sent for a date that was never set', () => {
+        expect(derivePartSchedule(neverMaintained, { lastMaintenanceDate: null, maintenanceIntervalDays: 30 }))
+            .toEqual({ data: { nextMaintenanceDate: new Date('2025-01-31T00:00:00.000Z') } });
+    });
+});
