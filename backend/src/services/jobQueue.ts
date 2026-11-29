@@ -18,6 +18,10 @@ import { purgeExpiredErrorTrackingLogs } from './errorTrackingRetentionService';
 
 let boss: PgBoss | null = null;
 
+// A failed start is logged and swallowed so the API stays up; this keeps it visible.
+type JobQueueState = 'disabled' | 'starting' | 'started' | 'failed';
+let queueState: JobQueueState = 'disabled';
+
 // Job names
 const JOBS = {
     MAINTENANCE_NOTIFICATIONS: 'maintenance-notifications',
@@ -41,6 +45,7 @@ export async function initJobQueue(): Promise<void> {
         return;
     }
 
+    queueState = 'starting';
     try {
         // Close an already-enabled sender before any partial queue startup.
         await setSendGridMonitorReady(false);
@@ -76,14 +81,19 @@ export async function initJobQueue(): Promise<void> {
 
         // Schedule recurring jobs
         await scheduleRecurringJobs();
-
-        // Fail-closed bootstrap is deliberately last. The migration keeps the
-        // sender disabled while workers/schedules initialize; only a completely
-        // initialized queue plus a healthy monitor may enable first use.
-        await runSendGridDeliverabilityMonitor();
-        await setSendGridMonitorReady(true);
+        queueState = 'started';
 
     } catch (error) {
+        queueState = 'failed';
+        // A partly started instance keeps its workers and cron running; stop it
+        // so 'failed' is true and nothing is left that stopJobQueue cannot reach.
+        if (boss) {
+            try {
+                await boss.stop({ graceful: true, timeout: 10000 });
+            } catch (stopError) {
+                logger.error('Failed to stop partially started pg-boss', { error: stopError });
+            }
+        }
         try {
             await setSendGridMonitorReady(false);
         } catch (stateError) {
@@ -93,6 +103,24 @@ export async function initJobQueue(): Promise<void> {
         // Fallback: don't crash the app, just log the error
         // Jobs won't run but the API remains available
         boss = null;
+        return;
+    }
+
+    // Fail-closed bootstrap is deliberately last. The migration keeps the
+    // sender disabled while workers/schedules initialize; only a completely
+    // initialized queue plus a healthy monitor may enable first use. A failed
+    // evaluation keeps the sender disabled but the queue running, so the
+    // scheduled monitor job re-enables the sender once the provider is healthy.
+    try {
+        await runSendGridDeliverabilityMonitor();
+        await setSendGridMonitorReady(true);
+    } catch (error) {
+        try {
+            await setSendGridMonitorReady(false);
+        } catch (stateError) {
+            logger.error('Failed to persist SendGrid monitor fail-closed state', { error: stateError });
+        }
+        logger.error('SendGrid monitor failed at startup; sender stays disabled until the scheduled monitor recovers it', { error });
     }
 }
 
@@ -158,13 +186,16 @@ async function registerJobHandlers(): Promise<void> {
 
     // The DB outbox, not pg-boss, is the reliability boundary. This worker
     // merely wakes the lease-based processor; an unavailable queue is safe.
-    await boss.work(JOBS.PROCUREMENT_OUTBOX_DRAIN, { localConcurrency: 2 }, async (job: any) => {
-        const companyId = job?.data?.companyId as string | undefined;
-        try {
-            await drainNotificationOutbox(companyId);
-        } catch (error) {
-            logger.error('Job failed: procurement outbox drain', { companyId, error });
-            throw error;
+    // pg-boss passes a batch (Job[]); a job without companyId (the cron tick) drains every tenant.
+    await boss.work<{ companyId?: string }>(JOBS.PROCUREMENT_OUTBOX_DRAIN, { localConcurrency: 2 }, async (jobs) => {
+        for (const job of jobs) {
+            const companyId = job.data?.companyId;
+            try {
+                await drainNotificationOutbox(companyId);
+            } catch (error) {
+                logger.error('Job failed: procurement outbox drain', { companyId, error });
+                throw error;
+            }
         }
     });
 
@@ -290,6 +321,31 @@ export async function enqueueJob(
 
     logger.info('Job enqueued', { jobName, jobId });
     return jobId;
+}
+
+/**
+ * This process's queue state plus each scheduled job's last successful run.
+ * Run times come from pg-boss's own job table (completed rows are kept 7 days),
+ * so they survive restarts and stay readable after a failed start.
+ */
+export async function getJobQueueHealth(): Promise<{
+    state: JobQueueState;
+    lastSuccessAt: Record<string, string | null> | null;
+}> {
+    let lastSuccessAt: Record<string, string | null> | null = null;
+    try {
+        // @neryth/raw-sql-scope -- pg-boss's own platform job table, holds no tenant rows
+        const rows = await prisma.$queryRaw<Array<{ name: string; completedOn: Date }>>`
+            SELECT name, max(completed_on) AS "completedOn"
+            FROM pgboss.job
+            WHERE state = 'completed'
+            GROUP BY name`;
+        const byName = new Map(rows.map((row) => [row.name, row.completedOn.toISOString()]));
+        lastSuccessAt = Object.fromEntries(Object.values(JOBS).map((name) => [name, byName.get(name) ?? null]));
+    } catch (error) {
+        logger.warn('pg-boss job history unavailable', { error });
+    }
+    return { state: queueState, lastSuccessAt };
 }
 
 /**

@@ -1286,7 +1286,8 @@
     "SUBSCRIPTION_LIMIT_REACHED": "O limite do seu plano foi atingido. Fale com o suporte da Neryth para aumentá-lo.",
     "SUBSCRIPTION_STORAGE_LIMIT_REACHED": "O limite de armazenamento do seu plano foi atingido. Exclua arquivos ou fale com o suporte da Neryth.",
     "SUBSCRIPTION_INACTIVE": "Sua assinatura não está ativa. Fale com o suporte da Neryth.",
-    "FEATURE_NOT_AVAILABLE": "Este recurso não está incluído no seu plano. Fale com o suporte da Neryth."
+    "FEATURE_NOT_AVAILABLE": "Este recurso não está incluído no seu plano. Fale com o suporte da Neryth.",
+    "DEMO_CLEAR_NOT_ALLOWED": "Os dados de demonstração só podem ser apagados numa conta de teste que não contenha mais nada. Fale com o suporte da Neryth."
   },
   "chat": {
     "helpAssistant": "Assistente de ajuda",

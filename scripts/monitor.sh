@@ -20,9 +20,18 @@ source "${SCRIPT_DIR}/lib/backup-manifest.sh"
 
 mkdir -p "$(dirname "$LOG_FILE")"
 
+# Snapshot the caller's deploy/rollback signals before .env loads: only deploy.sh
+# may make the scheduler result log-only (.env may still set CHECK_RELEASE_IDENTITY
+# for its other uses). The snapshot name itself is protected from .env below.
+if [ -n "${MONITOR_EXPECTED_RELEASE_SHA:-}" ] || [ "${CHECK_RELEASE_IDENTITY:-true}" != true ]; then
+    MONITOR_SCHEDULER_LOG_ONLY=true
+else
+    MONITOR_SCHEDULER_LOG_ONLY=false
+fi
+
 if [ -f "${PROJECT_DIR}/.env" ]; then
     load_env_file_without_eval "${PROJECT_DIR}/.env" \
-        'LOG_FILE MONITOR_EXPECTED_RELEASE_SHA MONITOR_EXPECTED_BACKEND_IMAGE_ID MONITOR_EXPECTED_WORKER_IMAGE_ID MONITOR_EXPECTED_FRONTEND_IMAGE_ID'
+        'LOG_FILE MONITOR_EXPECTED_RELEASE_SHA MONITOR_EXPECTED_BACKEND_IMAGE_ID MONITOR_EXPECTED_WORKER_IMAGE_ID MONITOR_EXPECTED_FRONTEND_IMAGE_ID MONITOR_SCHEDULER_LOG_ONLY'
 fi
 
 APP_DOMAIN="${APP_DOMAIN:-localhost}"
@@ -779,6 +788,51 @@ check_sendgrid_monitor_freshness() {
     log "✅ SendGrid monitor: fresh (${age}s)"
 }
 
+# pg-boss runs inside the API process and a failed start is only logged, so judge
+# the scheduler by its own history: every scheduled job needs a completed run
+# within its cron period plus slack. pg-boss rewrites pgboss.schedule.updated_on
+# on every successful start, so a job registered inside its window counts as
+# fresh (first enablement, writes re-enabled, a newly added job). Keep the list
+# in step with JOBS in backend/src/services/jobQueue.ts (monitor-status.test.cjs
+# enforces it).
+check_job_scheduler() {
+    local result name max_age row age last stale=0
+    if [ "${CUTOVER_WRITE_MODE:-blocked}" != enabled ]; then
+        log "ℹ️  Job scheduler: quiesced while CUTOVER_WRITE_MODE=${CUTOVER_WRITE_MODE:-blocked}"
+        return 0
+    fi
+    result=$(run_monitor_local_probe docker compose -f "$COMPOSE_FILE" exec -T db \
+        psql -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-neryth}" -AtF '|' -c \
+        "SELECT s.name, EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - GREATEST(s.updated_on, c.last_ok)))::bigint, COALESCE(f.state::text, 'none') FROM pgboss.schedule s LEFT JOIN LATERAL (SELECT max(completed_on) AS last_ok FROM pgboss.job WHERE name = s.name AND state = 'completed') c ON true LEFT JOIN LATERAL (SELECT state FROM pgboss.job WHERE name = s.name AND state IN ('completed', 'failed') ORDER BY completed_on DESC LIMIT 1) f ON true;" \
+        2>/dev/null) || { log "❌ Job scheduler: pg-boss job history unavailable"; return 1; }
+    while read -r name max_age; do
+        row=$(awk -F'|' -v job="$name" '$1 == job { print $2 "|" $3 }' <<< "$result")
+        age="${row%%|*}"
+        last="${row#*|}"
+        # A terminal failure (pg-boss sets completed_on, keeps it 7 days) is never
+        # excused by the registration grace: restarts must not hide a nightly failure.
+        if [ "$last" = failed ]; then
+            log "❌ Job scheduler: ${name} failed on its latest finished run"
+            stale=1
+        elif [[ ! "$age" =~ ^[0-9]+$ ]] || [ "$age" -gt "$max_age" ]; then
+            log "❌ Job scheduler: ${name} has no successful run or fresh registration in the last ${max_age}s"
+            stale=1
+        fi
+    done <<'JOBS'
+maintenance-notifications 25200
+work-order-generation 93600
+procurement-outbox-drain 900
+sendgrid-deliverability-monitor 900
+sendgrid-daily-escalation 93600
+storage-deletion-reconcile 900
+subscription-lifecycle-reconcile 7200
+self-service-verification-commands 900
+error-tracking-retention 93600
+JOBS
+    [ "$stale" -eq 0 ] || return 1
+    log "✅ Job scheduler: every scheduled job ran within its window"
+}
+
 # Probe URLs can carry provider secrets. Put them in a short-lived owner-only
 # curl config so they never appear in the process argument list or monitor log.
 curl_secret_url() {
@@ -887,6 +941,14 @@ check_tls_certificate || monitor_record_availability_failure
 check_queue_lag || monitor_record_readiness_failure
 check_clamav_signatures || monitor_record_readiness_failure
 check_sendgrid_monitor_freshness || monitor_record_readiness_failure
+# Deploy gates (expected SHA) and the rollback gate (no release identity) must
+# not roll back or block on a scheduler the previous release already left stale.
+# Decided by the pre-.env snapshot, never by values .env can set.
+if [ "$MONITOR_SCHEDULER_LOG_ONLY" = false ]; then
+    check_job_scheduler || monitor_record_readiness_failure
+else
+    check_job_scheduler || log "ℹ️  Job scheduler: reported only during deploy transition or rollback"
+fi
 if [ "${BACKUP_OFFSITE_MODE:-b2}" = owner-mac-pull ]; then
     check_owner_mac_backup_freshness || monitor_record_readiness_failure
     log "ℹ️  WAL provider archive: disabled by zero-cost owner-Mac recovery policy"

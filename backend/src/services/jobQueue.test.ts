@@ -52,7 +52,7 @@ vi.mock('./errorTrackingRetentionService', () => ({
     purgeExpiredErrorTrackingLogs: mocks.purgeExpiredErrorTrackingLogs,
 }));
 
-import { enqueueJob, initJobQueue, JOBS, stopJobQueue } from './jobQueue';
+import { enqueueJob, getJobQueueHealth, initJobQueue, JOBS, stopJobQueue } from './jobQueue';
 
 describe('job queue procurement outbox worker', () => {
     beforeEach(() => {
@@ -145,9 +145,11 @@ describe('job queue procurement outbox worker', () => {
 
         const outboxCall = mocks.boss.work.mock.calls.find((call: any[]) => call[0] === JOBS.PROCUREMENT_OUTBOX_DRAIN);
         expect(outboxCall).toBeDefined();
-        const outboxHandler = outboxCall![2] as (job: { data?: { companyId?: string } }) => Promise<void>;
-        await outboxHandler({ data: { companyId: 'company-1' } });
-        expect(mocks.drainNotificationOutbox).toHaveBeenCalledWith('company-1');
+        // pg-boss 12 hands workers a Job[] batch: every job's tenant is drained,
+        // and the cron tick (no companyId) drains all tenants.
+        const outboxHandler = outboxCall![2] as (jobs: Array<{ data?: { companyId?: string } }>) => Promise<void>;
+        await outboxHandler([{ data: { companyId: 'company-1' } }, { data: { companyId: 'company-2' } }, { data: {} }]);
+        expect(mocks.drainNotificationOutbox.mock.calls).toEqual([['company-1'], ['company-2'], [undefined]]);
 
         await expect(enqueueJob(JOBS.PROCUREMENT_OUTBOX_DRAIN, { companyId: 'company-1' }, {
             priority: 5,
@@ -177,6 +179,69 @@ describe('job queue procurement outbox worker', () => {
             'Failed to initialize pg-boss',
             expect.objectContaining({ error: expect.any(Error) }),
         );
+        // The started instance is stopped so no worker or cron outlives the 'failed' state.
+        expect(mocks.boss.stop).toHaveBeenCalledWith({ graceful: true, timeout: 10000 });
+        mocks.queryRaw.mockResolvedValueOnce([]);
+        await expect(getJobQueueHealth()).resolves.toMatchObject({ state: 'failed' });
+    });
+
+    it('keeps the queue running with the sender disabled when only the startup SendGrid evaluation fails', async () => {
+        mocks.runSendGridDeliverabilityMonitor.mockRejectedValueOnce(new Error('lock timeout'));
+
+        await initJobQueue();
+
+        expect(mocks.boss.schedule).toHaveBeenCalledWith(JOBS.SENDGRID_DELIVERABILITY_MONITOR, '*/5 * * * *', {}, { tz: 'UTC' });
+        expect(mocks.boss.stop).not.toHaveBeenCalled();
+        expect(mocks.setSendGridMonitorReady).not.toHaveBeenCalledWith(true);
+        expect(mocks.setSendGridMonitorReady).toHaveBeenLastCalledWith(false);
+        expect(mocks.logger.error).toHaveBeenCalledWith(
+            'SendGrid monitor failed at startup; sender stays disabled until the scheduled monitor recovers it',
+            expect.objectContaining({ error: expect.any(Error) }),
+        );
+        mocks.queryRaw.mockResolvedValueOnce([]);
+        await expect(getJobQueueHealth()).resolves.toMatchObject({ state: 'started' });
+
+        // The scheduled monitor run is what re-enables the sender.
+        const monitorCall = mocks.boss.work.mock.calls.find((call: unknown[]) => call[0] === JOBS.SENDGRID_DELIVERABILITY_MONITOR);
+        await (monitorCall![2] as () => Promise<void>)();
+        expect(mocks.setSendGridMonitorReady).toHaveBeenLastCalledWith(true);
+    });
+
+    it('still reports failed when stopping the partly started instance also fails', async () => {
+        mocks.boss.schedule.mockRejectedValueOnce(new Error('schedule unavailable'));
+        mocks.boss.stop.mockRejectedValueOnce(new Error('stop failed'));
+
+        await initJobQueue();
+
+        expect(mocks.logger.error).toHaveBeenCalledWith(
+            'Failed to stop partially started pg-boss',
+            expect.objectContaining({ error: expect.any(Error) }),
+        );
+        mocks.queryRaw.mockResolvedValueOnce([]);
+        await expect(getJobQueueHealth()).resolves.toMatchObject({ state: 'failed' });
+    });
+
+    it('reports a started queue with each scheduled job last success from pg-boss history', async () => {
+        await initJobQueue();
+        mocks.queryRaw.mockResolvedValueOnce([
+            { name: JOBS.PROCUREMENT_OUTBOX_DRAIN, completedOn: new Date('2026-11-29T08:00:00.000Z') },
+            { name: 'webhook-delivery', completedOn: new Date('2026-11-29T08:01:00.000Z') },
+        ]);
+
+        const health = await getJobQueueHealth();
+
+        expect(health.state).toBe('started');
+        expect(Object.keys(health.lastSuccessAt!)).toEqual(Object.values(JOBS));
+        expect(health.lastSuccessAt![JOBS.PROCUREMENT_OUTBOX_DRAIN]).toBe('2026-11-29T08:00:00.000Z');
+        expect(health.lastSuccessAt![JOBS.WORK_ORDER_GENERATION]).toBeNull();
+    });
+
+    it('keeps the queue state readable when pg-boss history cannot be queried', async () => {
+        await initJobQueue();
+        mocks.queryRaw.mockRejectedValueOnce(new Error('relation "pgboss.job" does not exist'));
+
+        await expect(getJobQueueHealth()).resolves.toEqual({ state: 'started', lastSuccessAt: null });
+        expect(mocks.logger.warn).toHaveBeenCalledWith('pg-boss job history unavailable', expect.any(Object));
     });
 
     it('durably fails the invitation sender closed when a scheduled monitor run fails', async () => {

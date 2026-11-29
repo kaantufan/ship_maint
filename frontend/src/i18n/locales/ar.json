@@ -1286,7 +1286,8 @@
     "SUBSCRIPTION_LIMIT_REACHED": "تم بلوغ حد خطتك. تواصل مع دعم Neryth لرفعه.",
     "SUBSCRIPTION_STORAGE_LIMIT_REACHED": "تم بلوغ حد التخزين في خطتك. احذف بعض الملفات أو تواصل مع دعم Neryth.",
     "SUBSCRIPTION_INACTIVE": "اشتراكك غير نشط. تواصل مع دعم Neryth.",
-    "FEATURE_NOT_AVAILABLE": "هذه الميزة غير متضمنة في خطتك. تواصل مع دعم Neryth."
+    "FEATURE_NOT_AVAILABLE": "هذه الميزة غير متضمنة في خطتك. تواصل مع دعم Neryth.",
+    "DEMO_CLEAR_NOT_ALLOWED": "لا يمكن مسح البيانات التجريبية إلا في حساب تجريبي لا يحتوي على بيانات أخرى. تواصل مع دعم Neryth."
   },
   "chat": {
     "helpAssistant": "مساعد المساعدة",

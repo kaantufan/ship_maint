@@ -1286,7 +1286,8 @@
     "SUBSCRIPTION_LIMIT_REACHED": "La limite de votre forfait est atteinte. Contactez le support Neryth pour l’augmenter.",
     "SUBSCRIPTION_STORAGE_LIMIT_REACHED": "La limite de stockage de votre forfait est atteinte. Supprimez des fichiers ou contactez le support Neryth.",
     "SUBSCRIPTION_INACTIVE": "Votre abonnement n’est pas actif. Contactez le support Neryth.",
-    "FEATURE_NOT_AVAILABLE": "Cette fonctionnalité n’est pas incluse dans votre forfait. Contactez le support Neryth."
+    "FEATURE_NOT_AVAILABLE": "Cette fonctionnalité n’est pas incluse dans votre forfait. Contactez le support Neryth.",
+    "DEMO_CLEAR_NOT_ALLOWED": "Les données de démonstration ne peuvent être effacées que sur un compte d’essai qui ne contient rien d’autre. Contactez le support Neryth."
   },
   "chat": {
     "helpAssistant": "Assistant d'aide",

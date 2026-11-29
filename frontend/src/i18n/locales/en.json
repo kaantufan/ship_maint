@@ -1634,7 +1634,8 @@
     "SUBSCRIPTION_LIMIT_REACHED": "Your plan limit is reached. Contact Neryth support to raise it.",
     "SUBSCRIPTION_STORAGE_LIMIT_REACHED": "Your plan's storage limit is reached. Delete files or contact Neryth support.",
     "SUBSCRIPTION_INACTIVE": "Your subscription is not active. Contact Neryth support.",
-    "FEATURE_NOT_AVAILABLE": "This feature is not included in your plan. Contact Neryth support."
+    "FEATURE_NOT_AVAILABLE": "This feature is not included in your plan. Contact Neryth support.",
+    "DEMO_CLEAR_NOT_ALLOWED": "Demo data can only be cleared on a trial account that holds nothing but demo data. Contact Neryth support."
   },
   "photos": {
     "title": "Photos",
