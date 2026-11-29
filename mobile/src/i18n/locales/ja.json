@@ -977,6 +977,7 @@
       "meter": "メーター値：{{value}}",
       "comment": "コメント：{{comment}}",
       "evidence": "この端末に保存された写真とファイル：{{count}}"
-    }
+    },
+    "shareLeavesApp": "概要は Neryth の外に送られます。送信先の誰でも読むことができます。"
   }
 }

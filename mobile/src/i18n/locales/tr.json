@@ -977,6 +977,7 @@
       "meter": "Sayaç okuması: {{value}}",
       "comment": "Yorum: {{comment}}",
       "evidence": "Bu telefonda saklanan fotoğraf ve dosya: {{count}}"
-    }
+    },
+    "shareLeavesApp": "Özet Neryth'in dışına çıkacak: gönderdiğiniz herkes okuyabilir."
   }
 }

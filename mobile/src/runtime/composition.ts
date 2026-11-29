@@ -13820,11 +13820,14 @@ export class ProductionMobileRuntime {
     };
   }
 
-  /** Read-only list of this user's work the server has not confirmed, by job name; empty while locked. */
+  /**
+   * Read-only list of this user's work the server has not confirmed, by job name. Without an open
+   * vault it cannot know, so it fails (callers such as sign-out then warn) instead of claiming none.
+   */
   listUnsentWork(): Promise<readonly UnsentWork[]> {
     const bootstrap = this.bootstrap;
     const vault = this.vault;
-    if (this.logoutFenced || !bootstrap || !vault) return Promise.resolve([]);
+    if (this.logoutFenced || !bootstrap || !vault) return Promise.reject(new Error('MOBILE_UNSENT_WORK_UNAVAILABLE'));
     return this.trackVaultOperation(() => loadUnsentWork({
       database: vault.database,
       companyId: bootstrap.principal.companyId,

@@ -977,6 +977,7 @@
       "meter": "Relevé du compteur : {{value}}",
       "comment": "Commentaire : {{comment}}",
       "evidence": "Photos et fichiers conservés sur ce téléphone : {{count}}"
-    }
+    },
+    "shareLeavesApp": "Le résumé va quitter Neryth : toute personne à qui vous l’envoyez pourra le lire."
   }
 }

@@ -977,6 +977,7 @@
       "meter": "仪表读数：{{value}}",
       "comment": "备注：{{comment}}",
       "evidence": "保存在此手机上的照片和文件：{{count}}"
-    }
+    },
+    "shareLeavesApp": "摘要将离开 Neryth：您发送给的任何人都可以阅读。"
   }
 }

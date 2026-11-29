@@ -977,6 +977,7 @@
       "meter": "Meter reading: {{value}}",
       "comment": "Comment: {{comment}}",
       "evidence": "Photos and files kept on this phone: {{count}}"
-    }
+    },
+    "shareLeavesApp": "The summary will leave Neryth: anyone you send it to can read it."
   }
 }

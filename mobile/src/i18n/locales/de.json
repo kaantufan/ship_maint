@@ -977,6 +977,7 @@
       "meter": "Zählerstand: {{value}}",
       "comment": "Kommentar: {{comment}}",
       "evidence": "Auf diesem Telefon gespeicherte Fotos und Dateien: {{count}}"
-    }
+    },
+    "shareLeavesApp": "Die Zusammenfassung verlässt Neryth: Jeder, an den Sie sie senden, kann sie lesen."
   }
 }

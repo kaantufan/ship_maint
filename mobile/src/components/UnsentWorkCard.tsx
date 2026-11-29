@@ -24,6 +24,8 @@ export function useUnsentWork() {
       snapshot.draft?.updatedAt ?? null, snapshot.workItems.length,
     ],
     enabled: principal !== null,
+    // Fails while the vault is not open; that is an answer, not a transient error.
+    retry: false,
     queryFn: () => runtime.listUnsentWork(),
   });
 }
@@ -55,11 +57,15 @@ export function unsentWorkSummary(work: UnsentWork, t: TFunction, locale: string
   return lines.join('\n');
 }
 
-export function UnsentWorkCard({ items, testID = 'unsent-work' }: { items: readonly UnsentWork[]; testID?: string }) {
+export function UnsentWorkCard({ items: given, testID = 'unsent-work' }: { items: readonly UnsentWork[]; testID?: string }) {
   const { t, i18n } = useTranslation();
   const { palette } = useAppTheme();
   const [shareFailed, setShareFailed] = useState(false);
+  // The item whose share is waiting for the user to confirm that the text leaves the app.
+  const [confirming, setConfirming] = useState<string | null>(null);
   const locale = i18n.resolvedLanguage ?? i18n.language;
+  // Only the user's own work that can no longer be sent normally is ever offered for sharing.
+  const items = stuckUnsentWork(given);
   if (items.length === 0) return null;
   return (
     <FieldRecordCard
@@ -75,16 +81,33 @@ export function UnsentWorkCard({ items, testID = 'unsent-work' }: { items: reado
             <Text accessibilityRole="alert" style={[styles.body, { color: palette.mutedText }]}>
               {t(`unsentWork.reasons.${work.reason}`)}
             </Text>
-            <Button
-              icon="share-outline"
-              label={t('unsentWork.share')}
-              onError={() => setShareFailed(true)}
-              onPress={async () => {
-                setShareFailed(false);
-                await Share.share({ title: work.title, message: unsentWorkSummary(work, t, locale) });
-              }}
-              testID={`${testID}-share-${work.localId}`}
-            />
+            {confirming === work.localId ? (
+              <>
+                <Text style={[styles.body, { color: palette.warning }]} testID={`${testID}-share-notice-${work.localId}`}>
+                  {t('unsentWork.shareLeavesApp')}
+                </Text>
+                <Button
+                  icon="share-outline"
+                  label={t('unsentWork.share')}
+                  onError={() => setShareFailed(true)}
+                  onPress={async () => {
+                    setShareFailed(false);
+                    setConfirming(null);
+                    await Share.share({ title: work.title, message: unsentWorkSummary(work, t, locale) });
+                  }}
+                  testID={`${testID}-share-confirm-${work.localId}`}
+                  variant="primary"
+                />
+                <Button label={t('actions.cancel')} onPress={() => setConfirming(null)} testID={`${testID}-share-cancel-${work.localId}`} />
+              </>
+            ) : (
+              <Button
+                icon="share-outline"
+                label={t('unsentWork.share')}
+                onPress={() => { setShareFailed(false); setConfirming(work.localId); }}
+                testID={`${testID}-share-${work.localId}`}
+              />
+            )}
           </View>
         ))}
         {shareFailed ? (
