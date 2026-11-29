@@ -909,3 +909,26 @@ describe('FacilityDetail counter correction conflict (review point 2)', () => {
         expect(mockToast.error).not.toHaveBeenCalled();
     });
 });
+
+describe('FacilityDetail last maintenance after approved records (review point 3)', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mockAuthState.user.role = 'ADMIN';
+        mockPartsAPI.update.mockResolvedValue({ success: true, data: {} });
+    });
+
+    it('shows last maintenance read-only with the records hint once an approved record exists', async () => {
+        const recorded = { ...facility.systems[0].parts[0], lastMaintenanceDate: '2026-08-01T00:00:00.000Z', lastMaintenanceHours: 100, maintenanceRecords: [{ id: 'record-1' }] };
+        mockFacilitiesAPI.getById.mockResolvedValue({ data: { ...facility, systems: [{ ...facility.systems[0], parts: [recorded] }] } });
+        renderPage();
+        fireEvent.click(await screen.findByRole('button', { expanded: false }));
+        fireEvent.click(screen.getByRole('button', { name: `Edit: ${recorded.name}` }));
+
+        expect(screen.getByLabelText('parts.lastMaintenanceDate')).toHaveAttribute('readonly');
+        expect(screen.getByLabelText('runningHours.lastMaintenanceHours')).toHaveAttribute('readonly');
+        expect(screen.getByText('parts.lastMaintenanceFromRecords')).toBeInTheDocument();
+        fireEvent.submit(screen.getByPlaceholderText('facilities.partNamePlaceholder').closest('form')!);
+        await waitFor(() => expect(mockPartsAPI.update).toHaveBeenCalledTimes(1));
+        expect(mockPartsAPI.update.mock.calls[0][1].lastMaintenanceDate).toBeUndefined();
+    });
+});

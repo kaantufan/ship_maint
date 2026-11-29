@@ -2,7 +2,7 @@ import { Router, Request, Response } from 'express';
 import { validationResult } from 'express-validator';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import {authenticate, requireRole, validatePartCreate, validatePartUpdate} from '../middleware';
-import { UserRole } from '@prisma/client';
+import { LogAction, MaintenanceStatus, UserRole } from '@prisma/client';
 import logger from '../config/logger';
 import {
     FacilityScopeError,
@@ -163,6 +163,23 @@ export async function updatePartWithVersion(
         if (existing.version !== expectedVersion) {
             return { outcome: 'conflict' } as const;
         }
+        // Last-maintenance fields are for entering equipment; once an approved record exists, records own them.
+        const sameTime = (a: unknown, b: Date | null) => ((a as Date | null)?.getTime() ?? null) === (b?.getTime() ?? null);
+        const lastDateChanged = changes.lastMaintenanceDate !== undefined && !sameTime(changes.lastMaintenanceDate, existing.lastMaintenanceDate);
+        const lastHoursChanged = changes.lastMaintenanceHours !== undefined && changes.lastMaintenanceHours !== existing.lastMaintenanceHours;
+        if (lastDateChanged || lastHoursChanged) {
+            const approvedRecord = await tx.maintenanceRecord.findFirst({
+                where: { partId, companyId, status: MaintenanceStatus.APPROVED },
+                select: { id: true },
+            });
+            if (approvedRecord) {
+                return {
+                    outcome: 'invalid',
+                    code: 'LAST_MAINTENANCE_FROM_RECORDS',
+                    message: 'Last maintenance comes from approved maintenance records for this part',
+                } as const;
+            }
+        }
         // The counter only moves through a logged reading. The one exception is switching tracking on
         // (readings are refused while it is off): the starting counter may go up and is logged as a reading.
         // A lower counter must use the reading endpoint's admin correction once tracking is on.
@@ -196,10 +213,35 @@ export async function updatePartWithVersion(
         if (updated.count !== 1) {
             return { outcome: 'conflict' } as const;
         }
+        const finalLastDate = lastDateChanged ? (changes.lastMaintenanceDate as Date | null) : existing.lastMaintenanceDate;
+        const finalLastHours = schedule.data.lastMaintenanceHours !== undefined
+            ? (schedule.data.lastMaintenanceHours as number | null)
+            : lastHoursChanged ? (changes.lastMaintenanceHours as number | null) : existing.lastMaintenanceHours;
+        const lastMaintenanceChanged = !sameTime(finalLastDate, existing.lastMaintenanceDate) || finalLastHours !== existing.lastMaintenanceHours;
+        const recorder = actorId && (counterChanged || lastMaintenanceChanged)
+            ? await tx.user.findFirst({ where: { id: actorId }, select: { name: true } })
+            : null;
+        if (lastMaintenanceChanged) {
+            // Same shape as the counter correction log: old and new values, who, when.
+            await tx.activityLog.create({
+                data: {
+                    action: LogAction.UPDATE,
+                    entityType: 'Part',
+                    entityId: partId,
+                    description: 'Part last maintenance changed by hand',
+                    metadata: {
+                        previousLastMaintenanceDate: existing.lastMaintenanceDate?.toISOString() ?? null,
+                        lastMaintenanceDate: finalLastDate?.toISOString() ?? null,
+                        previousLastMaintenanceHours: existing.lastMaintenanceHours,
+                        lastMaintenanceHours: finalLastHours,
+                    },
+                    userId: actorId,
+                    userNameSnapshot: recorder?.name ?? null,
+                    companyId,
+                },
+            });
+        }
         if (counterChanged) {
-            const recorder = actorId
-                ? await tx.user.findFirst({ where: { id: actorId }, select: { name: true } })
-                : null;
             await tx.runningHoursLog.create({
                 data: {
                     reading: newCounter,

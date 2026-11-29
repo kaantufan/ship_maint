@@ -305,6 +305,12 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
                                 nextMaintenanceHours: true,
                                 substitutePartNumber: true,
                                 substitutePartNote: true,
+                                // Presence only: once a part has an approved record, its last maintenance is read-only.
+                                maintenanceRecords: {
+                                    where: { companyId: user.companyId, status: 'APPROVED' },
+                                    select: { id: true },
+                                    take: 1,
+                                },
                             }
                         }
                     }

@@ -561,3 +561,66 @@ describe('PUT /parts/:id switching running hours back on (review point 1)', () =
         expect(res.body.error.code).toBe('RUNNING_HOURS_USE_READING');
     });
 });
+
+describe('PUT /parts/:id last maintenance once records exist (review point 3)', () => {
+    const entered = {
+        id: 'part-1', version: 2, createdAt: new Date('2026-06-01T00:00:00.000Z'), lastMaintenanceDate: new Date('2026-09-10T00:00:00.000Z'), maintenanceIntervalDays: 90,
+        runningHoursEnabled: true, currentRunningHours: 1200, lastMaintenanceHours: 1000, maintenanceIntervalHours: 500, nextMaintenanceHours: 1500,
+    };
+    const put = async (body: Record<string, unknown>) => {
+        const res = createMockRes();
+        await getRouteHandler('put', '/:id')(
+            createMockReq({ user: createMockPersonnel({ role: UserRole.ADMIN, id: 'admin-1' }), params: { id: 'part-1' }, body: { expectedVersion: 2, ...body } }),
+            res,
+        );
+        return res;
+    };
+
+    beforeEach(() => {
+        db.part.findFirst.mockResolvedValue(entered);
+        db.part.updateMany.mockResolvedValue({ count: 1 });
+        db.user.findFirst.mockResolvedValue({ name: 'Ada Admin' });
+    });
+
+    it('refuses to change last maintenance on a part with an approved record', async () => {
+        db.maintenanceRecord.findFirst.mockResolvedValue({ id: 'record-1' });
+
+        for (const body of [{ lastMaintenanceDate: '2026-11-01' }, { lastMaintenanceHours: 1100 }]) {
+            const res = await put(body);
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error.code).toBe('LAST_MAINTENANCE_FROM_RECORDS');
+        }
+        expect(db.maintenanceRecord.findFirst).toHaveBeenCalledWith({
+            where: { partId: 'part-1', companyId: 'company-1', status: 'APPROVED' },
+            select: { id: true },
+        });
+        expect(db.part.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('logs old and new values when last maintenance of a part without records is changed', async () => {
+        db.maintenanceRecord.findFirst.mockResolvedValue(null);
+
+        const res = await put({ lastMaintenanceDate: '2026-11-01', lastMaintenanceHours: 1100 });
+
+        expect(res.statusCode).toBe(200);
+        expect(db.activityLog.create).toHaveBeenCalledWith({
+            data: expect.objectContaining({
+                action: 'UPDATE', entityType: 'Part', entityId: 'part-1', userId: 'admin-1', userNameSnapshot: 'Ada Admin',
+                metadata: {
+                    previousLastMaintenanceDate: '2026-09-10T00:00:00.000Z',
+                    lastMaintenanceDate: '2026-11-01T00:00:00.000Z',
+                    previousLastMaintenanceHours: 1000,
+                    lastMaintenanceHours: 1100,
+                },
+            }),
+        });
+    });
+
+    it('neither checks records nor logs when the stored values are sent back unchanged', async () => {
+        const res = await put({ name: 'Pump', lastMaintenanceDate: '2026-09-10', lastMaintenanceHours: 1000 });
+
+        expect(res.statusCode).toBe(200);
+        expect(db.maintenanceRecord.findFirst).not.toHaveBeenCalled();
+        expect(db.activityLog.create).not.toHaveBeenCalled();
+    });
+});

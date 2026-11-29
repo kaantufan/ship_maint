@@ -338,6 +338,9 @@ export default function FacilityDetail() {
         }
     };
 
+    // Once a part has an approved maintenance record, its last maintenance comes from records (server enforces it too).
+    const lastMaintenanceLocked = (partModal.editing?.maintenanceRecords?.length ?? 0) > 0;
+
     const handlePartSubmit = (data: any) => {
         const editing = partModal.editing;
         const lastDate = data.lastMaintenanceDate || undefined;
@@ -798,8 +801,8 @@ export default function FacilityDetail() {
                     </div>
                     <div>
                         <label className="label" htmlFor={fid('part-last-date')}>{i18t('parts.lastMaintenanceDate')}</label>
-                        <input id={fid('part-last-date')} type="date" max={format(new Date(), 'yyyy-MM-dd')} {...partForm.register('lastMaintenanceDate')} className="input" aria-describedby={fid('part-last-date-hint')} />
-                        <p id={fid('part-last-date-hint')} className="text-xs text-n-muted mt-1">{i18t('parts.lastMaintenanceHint')}</p>
+                        <input id={fid('part-last-date')} type="date" max={format(new Date(), 'yyyy-MM-dd')} readOnly={lastMaintenanceLocked} {...partForm.register('lastMaintenanceDate')} className="input" aria-describedby={fid('part-last-date-hint')} />
+                        <p id={fid('part-last-date-hint')} className="text-xs text-n-muted mt-1">{i18t(lastMaintenanceLocked ? 'parts.lastMaintenanceFromRecords' : 'parts.lastMaintenanceHint')}</p>
                     </div>
 
                     {/* Running Hours Section */}
@@ -843,7 +846,7 @@ export default function FacilityDetail() {
                                 </div>
                                 <div>
                                     <label className="label text-xs" htmlFor={fid('part-rh-last')}>{i18t('runningHours.lastMaintenanceHours')}</label>
-                                    <input id={fid('part-rh-last')} type="number" step="0.1" min="0" {...partForm.register('lastMaintenanceHours', { valueAsNumber: true })} className="input w-1/2" />
+                                    <input id={fid('part-rh-last')} type="number" step="0.1" min="0" readOnly={lastMaintenanceLocked} {...partForm.register('lastMaintenanceHours', { valueAsNumber: true })} className="input w-1/2" />
                                 </div>
                             </div>
                         )}

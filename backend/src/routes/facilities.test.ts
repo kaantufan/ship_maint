@@ -587,6 +587,11 @@ describe('Facilities Routes', () => {
                                     nextMaintenanceHours: true,
                                     substitutePartNumber: true,
                                     substitutePartNote: true,
+                                    maintenanceRecords: {
+                                        where: { companyId: 'company-1', status: 'APPROVED' },
+                                        select: { id: true },
+                                        take: 1,
+                                    },
                                 },
                             },
                         },
