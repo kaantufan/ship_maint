@@ -681,6 +681,9 @@ export async function clearDemoData(
         await tx.stockMovement.deleteMany({ where: { companyId } });
         await tx.inventoryCommand.deleteMany({ where: { companyId } });
         await tx.notification.deleteMany({ where: { companyId } });
+        // Surveys first: their findings (cascade) reference work orders with
+        // onDelete Restrict. Only reachable through the ALLOW_DEMO_CLEAR override.
+        await tx.survey.deleteMany({ where: { companyId } });
         await tx.workOrderChecklist.deleteMany({ where: { companyId } });
         await tx.workOrder.deleteMany({ where: { companyId } });
         await tx.maintenanceRecord.deleteMany({ where: { companyId } });
@@ -689,7 +692,6 @@ export async function clearDemoData(
         await tx.partAssignment.deleteMany({ where: { companyId } });
         await tx.facilityAssignment.deleteMany({ where: { companyId } });
         await tx.certificate.deleteMany({ where: { companyId } });
-        await tx.survey.deleteMany({ where: { companyId } });
         await tx.photo.deleteMany({ where: { companyId } });
         await tx.document.deleteMany({ where: { companyId } });
         await tx.inventoryItem.deleteMany({ where: { companyId } });

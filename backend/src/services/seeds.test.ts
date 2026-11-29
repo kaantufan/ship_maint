@@ -693,6 +693,14 @@ describe('clearDemoData', () => {
         expect(mockPrisma.facility.deleteMany).toHaveBeenCalledWith({ where: { companyId } });
     });
 
+    it('deletes surveys (and their findings) before the work orders those findings restrict', async () => {
+        await clearDemoData(companyId, actor, { allowNonDemoData: true });
+
+        expect(mockPrisma.survey.deleteMany).toHaveBeenCalledWith({ where: { companyId } });
+        expect(mockPrisma.survey.deleteMany.mock.invocationCallOrder[0])
+            .toBeLessThan(mockPrisma.workOrder.deleteMany.mock.invocationCallOrder[0]);
+    });
+
     it('deletes stock movements first', async () => {
         await clearDemoData(companyId, actor);
 
