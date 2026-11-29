@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { facilitiesAPI } from '../services/api';
@@ -81,6 +81,13 @@ export default function Facilities() {
         onOpen: resetModalForm,
         onClose: resetModalForm,
     });
+
+    // A ?create=true link can open the dialog before the list loads: fill the fleet default once it arrives.
+    useEffect(() => {
+        if (!isModalOpen || editingFacility || sectorValue || !data) return;
+        const fleetSector = mostUsedSector(data.data || []);
+        if (fleetSector) setValue('sector', fleetSector);
+    }, [data, isModalOpen, editingFacility, sectorValue, setValue]);
 
     const createMutation = useMutation({
         mutationFn: (facility: FacilityForm) => facilitiesAPI.create(facility),

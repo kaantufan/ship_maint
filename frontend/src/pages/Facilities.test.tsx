@@ -205,3 +205,35 @@ describe('Facilities sector (audit item 1)', () => {
         await waitFor(() => expect(useFacilityStore.getState().currentFacility?.sector).toBe('MARITIME'));
     });
 });
+
+describe('Facilities create link and sector list failure (review point 8)', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        api.getSectors.mockResolvedValue({ data: [{ code: 'DEFAULT' }, { code: 'MARITIME' }, { code: 'ENERGY' }] });
+        api.create.mockResolvedValue({ data: {} });
+    });
+
+    it('fills the fleet sector once the list arrives after a ?create=true link opened the dialog', async () => {
+        let resolveList!: (value: unknown) => void;
+        api.getAll.mockReturnValue(new Promise((resolve) => { resolveList = resolve; }));
+        renderPage(makeUser('ADMIN'), '/facilities?create=true');
+
+        resolveList({ data: [{ id: 'f1', name: 'Ship One', sector: 'MARITIME', _count: { systems: 0 } }] });
+        fireEvent.change(await screen.findByPlaceholderText('E.g.: Ocean Voyager'), { target: { value: 'Ship Two' } });
+        await screen.findByRole('button', { name: /Maritime/ });
+        fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+
+        await waitFor(() => expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ name: 'Ship Two', sector: 'MARITIME' })));
+    });
+
+    it('lets the user retry when the sector list fails to load', async () => {
+        api.getAll.mockResolvedValue({ data: [] });
+        api.getSectors.mockRejectedValueOnce(new Error('offline'));
+        renderPage(makeUser('ADMIN'), '/facilities?create=true');
+
+        fireEvent.click(await screen.findByRole('button', { name: 'common.retry' }));
+
+        expect(await screen.findByRole('button', { name: /Energy/ })).toBeInTheDocument();
+        expect(api.getSectors).toHaveBeenCalledTimes(2);
+    });
+});
