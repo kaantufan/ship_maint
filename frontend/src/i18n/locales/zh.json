@@ -574,7 +574,18 @@
     "confirmDeleteTimeEntry": "删除此工时记录？",
     "confirmDeleteTimeEntryTitle": "要删除此工时记录吗？",
     "totalTime": "总工时",
-    "checklistStepRemoved": "步骤已移除"
+    "checklistStepRemoved": "步骤已移除",
+    "edit": {
+      "title": "编辑工单",
+      "saved": "工单已更新",
+      "failed": "无法更新工单"
+    },
+    "assign": {
+      "assign": "分配",
+      "reassign": "重新分配",
+      "saved": "工单已分配",
+      "failed": "无法分配工单"
+    }
   },
   "maintenance": {
     "title": "维护记录",

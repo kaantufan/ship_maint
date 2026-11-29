@@ -574,7 +574,18 @@
     "confirmDeleteTimeEntry": "Diesen Zeiteintrag löschen?",
     "confirmDeleteTimeEntryTitle": "Zeiteintrag löschen?",
     "totalTime": "Gesamtzeit",
-    "checklistStepRemoved": "Schritt entfernt"
+    "checklistStepRemoved": "Schritt entfernt",
+    "edit": {
+      "title": "Arbeitsauftrag bearbeiten",
+      "saved": "Arbeitsauftrag aktualisiert",
+      "failed": "Arbeitsauftrag konnte nicht aktualisiert werden"
+    },
+    "assign": {
+      "assign": "Zuweisen",
+      "reassign": "Neu zuweisen",
+      "saved": "Arbeitsauftrag zugewiesen",
+      "failed": "Arbeitsauftrag konnte nicht zugewiesen werden"
+    }
   },
   "maintenance": {
     "title": "Wartungsaufzeichnungen",

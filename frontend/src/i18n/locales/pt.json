@@ -574,7 +574,18 @@
     "confirmDeleteTimeEntry": "Excluir este registro de tempo?",
     "confirmDeleteTimeEntryTitle": "Excluir o registro de tempo?",
     "totalTime": "Tempo total",
-    "checklistStepRemoved": "Etapa removida"
+    "checklistStepRemoved": "Etapa removida",
+    "edit": {
+      "title": "Editar ordem de trabalho",
+      "saved": "Ordem de trabalho atualizada",
+      "failed": "Não foi possível atualizar a ordem de trabalho"
+    },
+    "assign": {
+      "assign": "Atribuir",
+      "reassign": "Reatribuir",
+      "saved": "Ordem de trabalho atribuída",
+      "failed": "Não foi possível atribuir a ordem de trabalho"
+    }
   },
   "maintenance": {
     "title": "Registros de manutencao",

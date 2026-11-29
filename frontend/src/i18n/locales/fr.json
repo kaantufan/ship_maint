@@ -574,7 +574,18 @@
     "confirmDeleteTimeEntry": "Supprimer cette entrée de temps ?",
     "confirmDeleteTimeEntryTitle": "Supprimer l'entrée de temps ?",
     "totalTime": "Temps total",
-    "checklistStepRemoved": "Étape supprimée"
+    "checklistStepRemoved": "Étape supprimée",
+    "edit": {
+      "title": "Modifier l'ordre de travail",
+      "saved": "Ordre de travail mis à jour",
+      "failed": "Impossible de mettre à jour l'ordre de travail"
+    },
+    "assign": {
+      "assign": "Attribuer",
+      "reassign": "Réattribuer",
+      "saved": "Ordre de travail attribué",
+      "failed": "Impossible d'attribuer l'ordre de travail"
+    }
   },
   "maintenance": {
     "title": "Registres de maintenance",

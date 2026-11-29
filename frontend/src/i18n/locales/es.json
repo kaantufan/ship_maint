@@ -574,7 +574,18 @@
     "confirmDeleteTimeEntry": "¿Eliminar este registro de tiempo?",
     "confirmDeleteTimeEntryTitle": "¿Eliminar el registro de tiempo?",
     "totalTime": "Tiempo total",
-    "checklistStepRemoved": "Paso eliminado"
+    "checklistStepRemoved": "Paso eliminado",
+    "edit": {
+      "title": "Editar orden de trabajo",
+      "saved": "Orden de trabajo actualizada",
+      "failed": "No se pudo actualizar la orden de trabajo"
+    },
+    "assign": {
+      "assign": "Asignar",
+      "reassign": "Reasignar",
+      "saved": "Orden de trabajo asignada",
+      "failed": "No se pudo asignar la orden de trabajo"
+    }
   },
   "maintenance": {
     "title": "Registros de mantenimiento",

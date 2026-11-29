@@ -618,7 +618,18 @@
     "confirmDeleteTimeEntry": "Bu zaman kaydını sil?",
     "confirmDeleteTimeEntryTitle": "Zaman kaydı silinsin mi?",
     "totalTime": "Toplam Süre",
-    "checklistStepRemoved": "Adım kaldırıldı"
+    "checklistStepRemoved": "Adım kaldırıldı",
+    "edit": {
+      "title": "İş emrini düzenle",
+      "saved": "İş emri güncellendi",
+      "failed": "İş emri güncellenemedi"
+    },
+    "assign": {
+      "assign": "Ata",
+      "reassign": "Yeniden ata",
+      "saved": "İş emri atandı",
+      "failed": "İş emri atanamadı"
+    }
   },
   "maintenance": {
     "title": "Bakım Kayıtları",

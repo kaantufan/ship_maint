@@ -574,7 +574,18 @@
     "confirmDeleteTimeEntry": "حذف إدخال الوقت هذا؟",
     "confirmDeleteTimeEntryTitle": "هل تريد حذف إدخال الوقت؟",
     "totalTime": "إجمالي الوقت",
-    "checklistStepRemoved": "تمت إزالة الخطوة"
+    "checklistStepRemoved": "تمت إزالة الخطوة",
+    "edit": {
+      "title": "تعديل أمر العمل",
+      "saved": "تم تحديث أمر العمل",
+      "failed": "تعذّر تحديث أمر العمل"
+    },
+    "assign": {
+      "assign": "تعيين",
+      "reassign": "إعادة التعيين",
+      "saved": "تم تعيين أمر العمل",
+      "failed": "تعذّر تعيين أمر العمل"
+    }
   },
   "maintenance": {
     "title": "سجلات الصيانة",

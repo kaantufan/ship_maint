@@ -574,7 +574,18 @@
     "confirmDeleteTimeEntry": "この作業時間記録を削除しますか？",
     "confirmDeleteTimeEntryTitle": "作業時間記録を削除しますか？",
     "totalTime": "合計時間",
-    "checklistStepRemoved": "ステップを削除しました"
+    "checklistStepRemoved": "ステップを削除しました",
+    "edit": {
+      "title": "作業指示書を編集",
+      "saved": "作業指示書を更新しました",
+      "failed": "作業指示書を更新できませんでした"
+    },
+    "assign": {
+      "assign": "割り当て",
+      "reassign": "再割り当て",
+      "saved": "作業指示書を割り当てました",
+      "failed": "作業指示書を割り当てられませんでした"
+    }
   },
   "maintenance": {
     "title": "メンテナンス記録",

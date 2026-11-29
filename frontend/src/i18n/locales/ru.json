@@ -574,7 +574,18 @@
     "confirmDeleteTimeEntry": "Удалить эту запись времени?",
     "confirmDeleteTimeEntryTitle": "Удалить запись времени?",
     "totalTime": "Общее время",
-    "checklistStepRemoved": "Шаг удалён"
+    "checklistStepRemoved": "Шаг удалён",
+    "edit": {
+      "title": "Изменить наряд",
+      "saved": "Наряд обновлён",
+      "failed": "Не удалось обновить наряд"
+    },
+    "assign": {
+      "assign": "Назначить",
+      "reassign": "Переназначить",
+      "saved": "Наряд назначен",
+      "failed": "Не удалось назначить наряд"
+    }
   },
   "maintenance": {
     "title": "Записи ТО",

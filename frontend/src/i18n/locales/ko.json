@@ -574,7 +574,18 @@
     "confirmDeleteTimeEntry": "이 시간 기록을 삭제하시겠습니까?",
     "confirmDeleteTimeEntryTitle": "시간 기록을 삭제하시겠습니까?",
     "totalTime": "총 시간",
-    "checklistStepRemoved": "단계가 삭제되었습니다"
+    "checklistStepRemoved": "단계가 삭제되었습니다",
+    "edit": {
+      "title": "작업 지시서 편집",
+      "saved": "작업 지시서가 업데이트되었습니다",
+      "failed": "작업 지시서를 업데이트할 수 없습니다"
+    },
+    "assign": {
+      "assign": "배정",
+      "reassign": "재배정",
+      "saved": "작업 지시서가 배정되었습니다",
+      "failed": "작업 지시서를 배정할 수 없습니다"
+    }
   },
   "maintenance": {
     "title": "유지보수 기록",

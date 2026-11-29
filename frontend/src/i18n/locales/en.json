@@ -618,7 +618,18 @@
     "confirmDeleteTimeEntry": "Delete this time entry?",
     "confirmDeleteTimeEntryTitle": "Delete time entry?",
     "totalTime": "Total Time",
-    "checklistStepRemoved": "Step removed"
+    "checklistStepRemoved": "Step removed",
+    "edit": {
+      "title": "Edit work order",
+      "saved": "Work order updated",
+      "failed": "Could not update the work order"
+    },
+    "assign": {
+      "assign": "Assign",
+      "reassign": "Reassign",
+      "saved": "Work order assigned",
+      "failed": "Could not assign the work order"
+    }
   },
   "maintenance": {
     "title": "Maintenance Records",

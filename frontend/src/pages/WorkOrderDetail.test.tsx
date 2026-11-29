@@ -13,6 +13,8 @@ const { mockWorkOrdersAPI, mockDocumentsAPI, mockToast, mockNavigate, mockAuthSt
         deleteChecklistItem: vi.fn(),
         setWaitingReason: vi.fn(),
         delete: vi.fn(),
+        assign: vi.fn(),
+        getAssignablePersonnel: vi.fn(),
     },
     mockDocumentsAPI: {
         openDownload: vi.fn(),
@@ -64,6 +66,9 @@ vi.mock('../components/workorders/CommentInput', () => ({
 }));
 vi.mock('../components/workorders/WorkOrderMaterials', () => ({
     default: () => null,
+}));
+vi.mock('../components/workorders/WorkOrderEditModal', () => ({
+    default: ({ isOpen }: { isOpen: boolean }) => (isOpen ? <div data-testid="work-order-edit-modal" /> : null),
 }));
 vi.mock('../components/workorders/WorkOrderCopilot', () => ({
     default: ({ workOrderId }: { workOrderId: string }) => (
@@ -544,6 +549,78 @@ describe('WorkOrderDetail', () => {
             const del = await screen.findByRole('button', { name: 'workOrders.deleteChecklistStep' });
             expect(del.className).toContain('focus-visible:opacity-100');
             expect(del.className).toContain('[@media(hover:none)]:opacity-100');
+        });
+    });
+
+    describe('edit and assignment', () => {
+        beforeEach(() => {
+            mockAuthState.user = { id: 'manager-1', role: 'MANAGER' };
+            mockWorkOrdersAPI.getById.mockResolvedValue({ data: buildWorkOrder({ status: 'DRAFT', version: 4 }) });
+            mockWorkOrdersAPI.getAssignablePersonnel.mockResolvedValue({
+                data: [{ id: 'tech-1', name: 'Ada Tech', rank: { name: 'Fitter' } }, { id: 'tech-2', name: 'Bo Tech', rank: null }],
+            });
+            mockWorkOrdersAPI.assign.mockResolvedValue({ data: { status: 'OPEN', version: 5 } });
+        });
+
+        it('opens the edit form for a manager', async () => {
+            renderWorkOrder();
+            fireEvent.click(await screen.findByRole('button', { name: 'common.edit' }));
+            expect(screen.getByTestId('work-order-edit-modal')).toBeInTheDocument();
+        });
+
+        it('assigns an unassigned work order with its version and refreshes the caches', async () => {
+            const { client } = renderWorkOrder();
+            const invalidateSpy = vi.spyOn(client, 'invalidateQueries');
+            expect(await screen.findByText('common.unassigned')).toBeInTheDocument();
+            fireEvent.click(screen.getByRole('button', { name: 'workOrders.assign.assign' }));
+
+            const select = screen.getByLabelText('workOrders.assignedPerson');
+            await screen.findByRole('option', { name: 'Ada Tech (Fitter)' });
+            expect(mockWorkOrdersAPI.getAssignablePersonnel).toHaveBeenCalledWith('facility-1');
+            fireEvent.change(select, { target: { value: 'tech-1' } });
+            fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+
+            await waitFor(() => expect(mockWorkOrdersAPI.assign).toHaveBeenCalledWith('wo-1', 'tech-1', 4));
+            expect(mockToast.success).toHaveBeenCalledWith('workOrders.assign.saved');
+            expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.workOrders.all() });
+            await waitFor(() => expect(screen.queryByLabelText('workOrders.assignedPerson')).not.toBeInTheDocument());
+        });
+
+        it('offers reassignment and keeps the form open with the server message on failure', async () => {
+            mockWorkOrdersAPI.getById.mockResolvedValue({
+                data: buildWorkOrder({ status: 'OPEN', assignedToId: 'tech-1', assignedTo: { id: 'tech-1', name: 'Ada Tech' } }),
+            });
+            mockWorkOrdersAPI.assign.mockRejectedValue({ response: { status: 400, data: { error: 'Assignee must be active' } } });
+            renderWorkOrder();
+            fireEvent.click(await screen.findByRole('button', { name: 'workOrders.assign.reassign' }));
+            await screen.findByRole('option', { name: 'Bo Tech' });
+            const save = screen.getByRole('button', { name: 'common.save' });
+            expect(save).toBeDisabled();
+            fireEvent.change(screen.getByLabelText('workOrders.assignedPerson'), { target: { value: 'tech-2' } });
+            fireEvent.click(save);
+            await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith('Assignee must be active'));
+            expect(screen.getByLabelText('workOrders.assignedPerson')).toBeInTheDocument();
+            fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }));
+            expect(screen.queryByLabelText('workOrders.assignedPerson')).not.toBeInTheDocument();
+        });
+
+        it('refreshes after an assignment version conflict', async () => {
+            mockWorkOrdersAPI.assign.mockRejectedValue({ response: { status: 409 } });
+            renderWorkOrder();
+            fireEvent.click(await screen.findByRole('button', { name: 'workOrders.assign.assign' }));
+            await screen.findByRole('option', { name: 'Bo Tech' });
+            fireEvent.change(screen.getByLabelText('workOrders.assignedPerson'), { target: { value: 'tech-2' } });
+            fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+            await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith('workOrders.recordModifiedRefresh'));
+        });
+
+        it('hides edit and assignment from a technician without manage or create permission', async () => {
+            mockAuthState.user = { id: 'tech-1', role: 'TECHNICIAN' };
+            mockWorkOrdersAPI.getById.mockResolvedValue({ data: buildWorkOrder({ status: 'OPEN', assignedToId: 'tech-1' }) });
+            renderWorkOrder();
+            await screen.findByRole('button', { name: 'workOrders.continue' });
+            expect(screen.queryByRole('button', { name: 'common.edit' })).not.toBeInTheDocument();
+            expect(screen.queryByRole('button', { name: /workOrders.assign/ })).not.toBeInTheDocument();
         });
     });
 });
