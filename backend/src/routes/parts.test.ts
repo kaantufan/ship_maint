@@ -421,3 +421,46 @@ describe('PUT /parts/:id running-hours counter (audit item 3)', () => {
         expect(db.part.updateMany.mock.calls[0][0].data.currentRunningHours).toBeUndefined();
     });
 });
+
+describe('GET /parts search (audit item 5)', () => {
+    it('filters by the typed text inside the tenant and facility scope', async () => {
+        const technician = createMockPersonnel();
+        db.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'facility-1' }]);
+        db.facility.findFirst.mockResolvedValue({ id: 'facility-1' });
+        db.part.findMany.mockResolvedValue([]);
+
+        const res = createMockRes();
+        await getRouteHandler('get', '/')(
+            createMockReq({ user: technician, query: { search: '  pump ', facilityId: 'facility-1' } }),
+            res,
+        );
+
+        expect(res.statusCode).toBe(200);
+        expect(db.part.findMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: {
+                deletedAt: null,
+                system: {
+                    deletedAt: null,
+                    facilityId: 'facility-1',
+                    facility: { deletedAt: null, isActive: true },
+                },
+                OR: [
+                    { name: { contains: 'pump', mode: 'insensitive' } },
+                    { partNumber: { contains: 'pump', mode: 'insensitive' } },
+                ],
+            },
+        }));
+    });
+
+    it('ignores an empty or non-string search value', async () => {
+        db.part.findMany.mockResolvedValue([]);
+        for (const search of ['   ', ['a', 'b']]) {
+            db.part.findMany.mockClear();
+            await getRouteHandler('get', '/')(
+                createMockReq({ user: createMockPersonnel({ role: UserRole.ADMIN }), query: { search } }),
+                createMockRes(),
+            );
+            expect(db.part.findMany.mock.calls[0][0].where).not.toHaveProperty('OR');
+        }
+    });
+});

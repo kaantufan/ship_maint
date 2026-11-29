@@ -271,6 +271,15 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
             whereClause.systemId = systemId as string;
         }
 
+        // Same name / part-number match as the inventory list; scoping above still applies.
+        const search = typeof req.query.search === 'string' ? req.query.search.trim().slice(0, 100) : '';
+        if (search) {
+            whereClause.OR = [
+                { name: { contains: search, mode: 'insensitive' } },
+                { partNumber: { contains: search, mode: 'insensitive' } },
+            ];
+        }
+
         if (facilityId) {
             await assertEntityFacilityAccess(db, user, facilityId as string, accessibleFacilityIds);
         }
