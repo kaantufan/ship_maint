@@ -507,9 +507,8 @@ export async function reviewMaintenanceRecordInTransaction(
                 nextMaintenanceDate: nextDate,
                 version: { increment: 1 }
             };
-            if (part.runningHoursEnabled && (existing as any).runningHoursReading != null) {
-                const hoursReading = (existing as any).runningHoursReading as number;
-                partUpdateData.currentRunningHours = hoursReading;
+            const hoursReading = part.runningHoursEnabled ? existing.runningHoursReading : null;
+            if (hoursReading !== null) {
                 partUpdateData.lastMaintenanceHours = hoursReading;
                 if (part.maintenanceIntervalHours) {
                     partUpdateData.nextMaintenanceHours = hoursReading + part.maintenanceIntervalHours;
@@ -529,6 +528,25 @@ export async function reviewMaintenanceRecordInTransaction(
                 throw new OptimisticLockError(
                     'Part was modified by another user during approval. Please try again.'
                 );
+            }
+            if (hoursReading !== null) {
+                // The counter never goes down on approval; a higher reading raises it and is logged like any reading.
+                const raised = await tx.part.updateMany({
+                    where: { id: existing.partId, companyId: user.companyId, currentRunningHours: { lt: hoursReading } },
+                    data: { currentRunningHours: hoursReading },
+                });
+                if (raised.count === 1) {
+                    await tx.runningHoursLog.create({
+                        data: {
+                            reading: hoursReading,
+                            notes: null,
+                            partId: existing.partId,
+                            recordedById: existing.performedById,
+                            recordedByNameSnapshot: existing.performedByNameSnapshot ?? null,
+                            companyId: user.companyId,
+                        },
+                    });
+                }
             }
 
             // BOM is a planning/suggestion artifact only. Inventory consumption is

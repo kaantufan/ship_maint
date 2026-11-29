@@ -46,7 +46,9 @@ vi.mock('express-validator', () => ({
         isUUID: vi.fn().mockReturnThis(),
         withMessage: vi.fn().mockReturnThis()}))}));
 
-vi.mock('@prisma/client', () => ({
+// Spread the real enums: parts.ts reaches sectorPresets (Sector) through maintenanceService's due-date helper.
+vi.mock('@prisma/client', async () => ({
+    ...(await vi.importActual<typeof import('@prisma/client')>('@prisma/client')),
     Prisma: {
         sql: vi.fn((strings: TemplateStringsArray, ...values: unknown[]) => ({ strings, values })),
         join: vi.fn((values: unknown[]) => values),

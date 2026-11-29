@@ -3,11 +3,12 @@ import { requireRole } from '../middleware/requireRole';
 import { validationResult } from 'express-validator';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { authenticate, validateRunningHoursLog } from '../middleware';
-import { NotificationType } from '@prisma/client';
+import { LogAction, NotificationType } from '@prisma/client';
 import logger from '../config/logger';
 import { parsePositiveInteger } from '../utils/queryParams';
 import { createBulkNotifications } from '../utils/notifications';
 import { getAccessibleFacilityIds } from '../services/facilityScopeService';
+import { isAdminRole } from '../config/rbac';
 
 const router = Router();
 
@@ -36,7 +37,12 @@ function sendRunningHoursError(
 /**
  * POST /parts/:partId/running-hours
  * Record a new running hours reading for a part.
- * - Reading must be >= current running hours (counter cannot go backwards)
+ * - Reading must be >= current running hours (counter cannot go backwards),
+ *   unless an admin sends correction: true with a reason in notes and the
+ *   counter value the dialog showed (expectedCurrent); the correction is
+ *   logged with the previous value. A correction fixes a typo: it does not
+ *   move nextMaintenanceHours.
+ * - expectedCurrent that no longer matches the stored counter answers 409.
  * - Triggers RUNNING_HOURS_DUE notification if threshold reached
  */
 router.post('/:partId/running-hours',
@@ -55,7 +61,7 @@ router.post('/:partId/running-hours',
             const user = req.user!;
             const db = getTenantPrisma(user.companyId);
             const { partId } = req.params;
-            const { reading, notes } = req.body;
+            const { reading, notes, correction, expectedCurrent } = req.body;
             const accessibleFacilityIds = await getAccessibleFacilityIds(db, user);
 
             // Resolve the full authorization parent graph. PartAssignment is a
@@ -98,8 +104,25 @@ router.post('/:partId/running-hours',
                 return;
             }
 
-            // Reading must be >= current (counter can't go backwards)
-            if (reading < part.currentRunningHours) {
+            // Reading must be >= current (counter can't go backwards) unless an admin corrects it on purpose.
+            const isCorrection = reading < part.currentRunningHours;
+            if (isCorrection && correction === true && !isAdminRole(user.role)) {
+                sendRunningHoursError(res, 403, 'RUNNING_HOURS_CORRECTION_FORBIDDEN', 'Only an admin can correct a counter downwards');
+                return;
+            }
+            if (isCorrection && correction === true && !notes?.trim()) {
+                sendRunningHoursError(res, 400, 'RUNNING_HOURS_CORRECTION_REASON_REQUIRED', 'A reason is required to correct a counter downwards');
+                return;
+            }
+            if (isCorrection && correction === true && expectedCurrent === undefined) {
+                sendRunningHoursError(res, 400, 'RUNNING_HOURS_EXPECTED_CURRENT_REQUIRED', 'A correction must send the counter value it was based on');
+                return;
+            }
+            if (expectedCurrent !== undefined && expectedCurrent !== part.currentRunningHours) {
+                sendRunningHoursError(res, 409, 'RUNNING_HOURS_CONFLICT', 'The running-hours counter changed; refresh the part and retry');
+                return;
+            }
+            if (isCorrection && correction !== true) {
                 sendRunningHoursError(
                     res,
                     400,
@@ -132,12 +155,37 @@ router.post('/:partId/running-hours',
                 // initial read above is only an authorization/UX snapshot;
                 // concurrent readings must never be able to move the counter
                 // backwards after a larger reading has committed.
+                // A correction only applies while the counter still holds the value the admin's dialog showed.
                 const counterUpdate = await tx.part.updateMany({
-                    where: { id: partId, currentRunningHours: { lte: reading } },
+                    where: {
+                        id: partId,
+                        currentRunningHours: isCorrection ? expectedCurrent : { lte: reading },
+                    },
                     data: { currentRunningHours: reading },
                 });
                 if (counterUpdate.count !== 1) {
                     throw new RunningHoursConflictError();
+                }
+                if (isCorrection) {
+                    await tx.activityLog.create({
+                        data: {
+                            action: LogAction.UPDATE,
+                            entityType: 'Part',
+                            entityId: partId,
+                            description: 'Running-hours counter corrected downwards',
+                            metadata: {
+                                previousReading: part.currentRunningHours,
+                                newReading: reading,
+                                reason: notes.trim(),
+                                runningHoursLogId: log.id,
+                                facilityId: part.system.facility.id,
+                            },
+                            facilityId: part.system.facility.id,
+                            userId: user.id,
+                            userNameSnapshot: recorder?.name ?? null,
+                            companyId: user.companyId,
+                        },
+                    });
                 }
 
                 return log;

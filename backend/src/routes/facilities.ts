@@ -294,6 +294,23 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
                                 partNumber: true,
                                 companyId: true,
                                 systemId: true,
+                                // The part edit form round-trips these; without them it reset them on save.
+                                description: true,
+                                lastMaintenanceDate: true,
+                                runningHoursEnabled: true,
+                                currentRunningHours: true,
+                                maintenanceIntervalHours: true,
+                                warningHoursBefore: true,
+                                lastMaintenanceHours: true,
+                                nextMaintenanceHours: true,
+                                substitutePartNumber: true,
+                                substitutePartNote: true,
+                                // Presence only: once a part has an approved record, its last maintenance is read-only.
+                                maintenanceRecords: {
+                                    where: { companyId: user.companyId, status: 'APPROVED' },
+                                    select: { id: true },
+                                    take: 1,
+                                },
                             }
                         }
                     }
@@ -534,6 +551,7 @@ router.put('/:id',
                 updateData.sector = sector;
             }
 
+            let previousSector: Sector | undefined;
             const facility = await db.$transaction(async (tx) => {
                 const quota = isActive === true
                     ? await lockAndCheckTenantQuota(tx, req.user!.companyId, 'facility')
@@ -542,6 +560,7 @@ router.put('/:id',
                     where: { id: req.params.id, deletedAt: null },
                 });
                 if (!existing) return null;
+                previousSector = existing.sector;
                 await assertFacilityTypeInTenant(tx, facilityTypeId);
                 if (isActive === true && existing.isActive === false && quota && !quota.allowed) {
                     const limitError = new Error('FACILITY_LIMIT_REACHED') as Error & {
@@ -562,6 +581,17 @@ router.put('/:id',
             if (!facility) {
                 res.status(404).json({ success: false, error: 'Facility not found' });
                 return;
+            }
+
+            // Same company-level, add-only seeding as create; nothing existing is removed.
+            if (updateData.sector && updateData.sector !== previousSector) {
+                try {
+                    await seedFacilityDefaults(req.user!.companyId, updateData.sector);
+                } catch (seedError) {
+                    logger.warn('Facility defaults seeding failed after sector change (non-critical)', {
+                        facilityId: facility.id,
+                        error: seedError});
+                }
             }
 
             res.json({ success: true, data: facility });

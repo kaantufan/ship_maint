@@ -162,8 +162,27 @@ export const validatePartCreate = [
     // Substitute Part fields
     validateOptionalString('substitutePartNumber', 100),
     validateOptionalString('substitutePartNote', 1000),
+    ...validatePartLastMaintenance(),
     validateUUID('systemId', 'body')
 ];
+
+// Existing equipment is entered with its real maintenance state; a day of slack covers client time zones.
+function validatePartLastMaintenance() {
+    return [
+        body('lastMaintenanceDate')
+            .optional({ values: 'falsy' })
+            .isISO8601()
+            .withMessage('lastMaintenanceDate must be a valid date')
+            .bail()
+            .custom((value: string) => new Date(value).getTime() <= Date.now() + 24 * 60 * 60 * 1000)
+            .withMessage('lastMaintenanceDate cannot be in the future'),
+        body('lastMaintenanceHours')
+            .optional({ values: 'null' })
+            .isFloat({ min: 0 })
+            .withMessage('lastMaintenanceHours must be a non-negative number')
+            .toFloat(),
+    ];
+}
 
 export const validatePartUpdate = [
     validateOptionalString('name'),
@@ -203,6 +222,7 @@ export const validatePartUpdate = [
     // Substitute Part fields
     validateOptionalString('substitutePartNumber', 100),
     validateOptionalString('substitutePartNote', 1000),
+    ...validatePartLastMaintenance(),
     body('expectedVersion')
         .isInt({ min: 1, max: 2_147_483_646 })
         .withMessage('expectedVersion must be a positive integer')
@@ -605,7 +625,16 @@ export const validateRunningHoursLog = [
         .withMessage('reading is required')
         .isFloat({ min: 0 })
         .withMessage('reading must be a non-negative number'),
-    validateOptionalString('notes', 1000)
+    validateOptionalString('notes', 1000),
+    body('correction')
+        .optional()
+        .isBoolean({ strict: true })
+        .withMessage('correction must be a boolean'),
+    body('expectedCurrent')
+        .optional()
+        .isFloat({ min: 0 })
+        .withMessage('expectedCurrent must be a non-negative number')
+        .toFloat(),
 ];
 
 // BOM (Bill of Materials) validations

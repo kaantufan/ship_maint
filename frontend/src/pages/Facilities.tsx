@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { facilitiesAPI } from '../services/api';
@@ -14,15 +14,6 @@ import {
     CircleNotch as Loader2,
     GearSix as Settings,
     CaretRight as ChevronRight,
-    Boat as Ship,
-    Factory,
-    Anchor,
-    Building,
-    Warehouse,
-    Waves,
-    Lightning as Zap,
-    Wrench,
-    Check,
 } from '@phosphor-icons/react';
 import { motion, useReducedMotion } from 'framer-motion';
 import toast from 'react-hot-toast';
@@ -31,32 +22,28 @@ import Modal from '../components/Modal';
 import ConfirmDialog from '../components/ConfirmDialog';
 import CountrySelect from '../components/CountrySelect';
 import { useForm } from 'react-hook-form';
-import { cn } from '../lib/utils';
 import SectorBadge from "../components/SectorBadge";
+import SectorPicker from '../components/SectorPicker';
+import { useFacilityStore, type Sector } from '../store/facilityStore';
 import { useCreateQueryModal } from '../hooks/useCreateQueryModal';
 import { lowerCase } from '../lib/format';
-
-// ==========================================
-// FACILITY CATEGORIES - Predefined List (8-10 categories)
-// ==========================================
-const FACILITY_CATEGORIES = [
-    { id: 'container-vessel', name: 'Container Vessel', icon: Ship },
-    { id: 'bulk-carrier', name: 'Bulk Carrier', icon: Warehouse },
-    { id: 'tanker', name: 'Tanker / Oil Tanker', icon: Waves },
-    { id: 'lng-carrier', name: 'LNG / LPG Carrier', icon: Zap },
-    { id: 'passenger-ship', name: 'Passenger / Cruise Ship', icon: Building },
-    { id: 'offshore', name: 'Offshore Platform / Rig', icon: Factory },
-    { id: 'tugboat', name: 'Tugboat / Support Vessel', icon: Anchor },
-    { id: 'fishing', name: 'Fishing Vessel', icon: Ship },
-    { id: 'shipyard', name: 'Shipyard / Dry Dock', icon: Wrench },
-    { id: 'other', name: 'Other / Unspecified', icon: Building2 },
-];
 
 interface FacilityForm {
     name: string;
     identifier?: string;
     flag?: string;
-    categoryId?: string;
+    sector?: string;
+}
+
+/** The sector most of the tenant's facilities already use, so a new vessel joins the fleet's sector. */
+export function mostUsedSector(facilities: Array<{ sector?: string | null }>): string {
+    const counts = new Map<string, number>();
+    for (const f of facilities) {
+        if (f.sector && f.sector !== 'DEFAULT') counts.set(f.sector, (counts.get(f.sector) ?? 0) + 1);
+    }
+    let best = '';
+    counts.forEach((n, sector) => { if (n > (counts.get(best) ?? 0)) best = sector; });
+    return best;
 }
 
 export default function Facilities() {
@@ -72,12 +59,19 @@ export default function Facilities() {
 
     const { register, handleSubmit, reset, setValue, watch, formState: { errors } } = useForm<FacilityForm>();
     const flagValue = watch('flag') || '';
-    const categoryId = watch('categoryId') || '';
+    const sectorValue = watch('sector') || '';
+    const currentFacility = useFacilityStore((state) => state.currentFacility);
+    const setCurrentFacility = useFacilityStore((state) => state.setCurrentFacility);
+
+    const { data, isLoading, isError } = useQuery({
+        queryKey: queryKeys.facilities.all(),
+        queryFn: () => facilitiesAPI.getAll()
+    });
 
     const resetModalForm = useCallback(() => {
         setEditingFacility(null);
-        reset({ name: '', identifier: '', flag: '', categoryId: '' });
-    }, [reset]);
+        reset({ name: '', identifier: '', flag: '', sector: mostUsedSector(data?.data || []) });
+    }, [reset, data]);
     const {
         isOpen: isModalOpen,
         open: openModalState,
@@ -88,10 +82,12 @@ export default function Facilities() {
         onClose: resetModalForm,
     });
 
-    const { data, isLoading, isError } = useQuery({
-        queryKey: queryKeys.facilities.all(),
-        queryFn: () => facilitiesAPI.getAll()
-    });
+    // A ?create=true link can open the dialog before the list loads: fill the fleet default once it arrives.
+    useEffect(() => {
+        if (!isModalOpen || editingFacility || sectorValue || !data) return;
+        const fleetSector = mostUsedSector(data.data || []);
+        if (fleetSector) setValue('sector', fleetSector);
+    }, [data, isModalOpen, editingFacility, sectorValue, setValue]);
 
     const createMutation = useMutation({
         mutationFn: (facility: FacilityForm) => facilitiesAPI.create(facility),
@@ -107,8 +103,14 @@ export default function Facilities() {
 
     const updateMutation = useMutation({
         mutationFn: ({ id, data }: { id: string; data: FacilityForm }) => facilitiesAPI.update(id, data),
-        onSuccess: () => {
+        onSuccess: (_response, { id, data: sent }) => {
             queryClient.invalidateQueries({ queryKey: queryKeys.facilities.all() });
+            queryClient.invalidateQueries({ queryKey: queryKeys.facilities.detail(id) });
+            queryClient.invalidateQueries({ queryKey: queryKeys.facilities.features(id) });
+            // Terminology and module gates read the selected facility's sector from the store.
+            if (currentFacility?.id === id && sent.sector && sent.sector !== currentFacility.sector) {
+                setCurrentFacility({ ...currentFacility, sector: sent.sector as Sector });
+            }
             toast.success(i18t('facilities.updatedToast', { facility: t.facility }));
             closeModal();
         },
@@ -136,7 +138,7 @@ export default function Facilities() {
                 name: facility.name,
                 identifier: facility.identifier || '',
                 flag: facility.flag || '',
-                categoryId: facility.categoryId || ''
+                sector: facility.sector || ''
             });
         } else {
             resetModalForm();
@@ -151,7 +153,7 @@ export default function Facilities() {
             name: formData.name,
             identifier: formData.identifier?.trim() || undefined,
             flag: formData.flag?.trim() || undefined,
-            categoryId: formData.categoryId || undefined,
+            sector: formData.sector || undefined,
         };
         if (editingFacility) {
             updateMutation.mutate({ id: editingFacility.id, data: cleaned });
@@ -175,21 +177,10 @@ export default function Facilities() {
     };
 
     const getCategoryName = (facility: any) => {
-        // V6: prefer sector over categoryId
         if (facility.sector && facility.sector !== 'DEFAULT') {
             return SECTOR_LABELS[facility.sector] || facility.sector;
         }
-        if (facility.facilityType?.name) {
-            return facility.facilityType.name;
-        }
-        if (!facility.categoryId) return SECTOR_LABELS['DEFAULT'];
-        const category = FACILITY_CATEGORIES.find(c => c.id === facility.categoryId);
-        return category?.name || SECTOR_LABELS['DEFAULT'];
-    };
-
-    const getCategoryIcon = (categoryId: string | undefined) => {
-        const category = FACILITY_CATEGORIES.find(c => c.id === categoryId);
-        return category?.icon || Building2;
+        return facility.facilityType?.name || SECTOR_LABELS['DEFAULT'];
     };
 
     if (isLoading) {
@@ -256,7 +247,6 @@ export default function Facilities() {
             ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                     {facilities.map((facility: any, i: number) => {
-                        const CategoryIcon = getCategoryIcon(facility.categoryId);
                         return (
                             <motion.div
                                 key={facility.id}
@@ -284,7 +274,7 @@ export default function Facilities() {
                                         <div className="flex items-center gap-3">
                                             <div className="w-11 h-11 rounded-[var(--n-radius-card)] flex items-center justify-center flex-shrink-0"
                                                  style={{ background: 'rgb(var(--n-accent) / 0.12)', border: '1px solid rgb(var(--n-accent) / 0.18)' }}>
-                                                <CategoryIcon size={20} className="text-n-accent" />
+                                                <Building2 size={20} className="text-n-accent" />
                                             </div>
                                             <div>
                                                 <h2 className="font-semibold text-n-text text-sm tracking-tight">
@@ -384,45 +374,23 @@ export default function Facilities() {
                         )}
                     </div>
 
-                    {/* Category Selection - Grid Cards */}
                     <div>
-                        <label className="label">{t.facility} {i18t('facilities.category', 'Category')}</label>
-                        <div className="grid grid-cols-2 gap-2 max-h-64 overflow-y-auto p-1">
-                            {FACILITY_CATEGORIES.map((category) => {
-                                const Icon = category.icon;
-                                const isSelected = categoryId === category.id;
-                                return (
-                                    <button
-                                        key={category.id}
-                                        type="button"
-                                        onClick={() => setValue('categoryId', category.id)}
-                                        className={cn(
-                                            'flex items-center gap-2 p-3 rounded-lg text-left transition-all',
-                                            'border border-[rgb(var(--n-border))]/50',
-                                            isSelected
-                                                ? 'bg-[rgb(var(--n-accent))]/10 border-[rgb(var(--n-accent))]/50 ring-1 ring-[rgb(var(--n-accent))]/30'
-                                                : 'bg-[rgb(var(--n-panel-alt))]/50 hover:bg-[rgb(var(--n-panel-alt))]'
-                                        )}
-                                    >
-                                        <div className={cn(
-                                            'p-1.5 rounded-md flex-shrink-0',
-                                            isSelected ? 'bg-[rgb(var(--n-accent))]/20' : 'bg-[rgb(var(--n-panel))]'
-                                        )}>
-                                            <Icon size={16} className={isSelected ? 'text-[rgb(var(--n-accent))]' : 'text-[rgb(var(--n-muted))]'} />
-                                        </div>
-                                        <div className="flex-1 min-w-0">
-                                            <p className={cn(
-                                                'text-sm font-medium truncate',
-                                                isSelected ? 'text-[rgb(var(--n-accent))]' : 'text-[rgb(var(--n-text-0))]'
-                                            )}>
-                                                {category.name}
-                                            </p>
-                                        </div>
-                                        {isSelected && <Check size={14} className="text-[rgb(var(--n-accent))] flex-shrink-0" />}
-                                    </button>
-                                );
-                            })}
+                        <label className="label">{i18t('facilitySetup.steps.sector', 'Sector')} *</label>
+                        <input type="hidden" {...register('sector', { required: i18t('facilities.sectorRequired', 'Select a sector') })} />
+                        <div className="max-h-64 overflow-y-auto p-1">
+                            <SectorPicker
+                                selectedSector={sectorValue || null}
+                                onSelect={(sector) => setValue('sector', sector, { shouldValidate: true })}
+                            />
                         </div>
+                        {errors.sector && (
+                            <p className="text-sm text-n-crit mt-1">{errors.sector.message}</p>
+                        )}
+                        {editingFacility && sectorValue && sectorValue !== editingFacility.sector && (
+                            <p className="text-xs text-n-muted mt-1">
+                                {i18t('facilities.sectorChangeHint', 'Changing the sector changes which modules and terms this {{facility}} uses. Existing records are kept.', { facility: lowerCase(t.facility) })}
+                            </p>
+                        )}
                     </div>
 
                     <div className="grid grid-cols-2 gap-4">

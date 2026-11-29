@@ -1,5 +1,5 @@
 import { UserRole } from '@prisma/client';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMockPrisma, type MockPrismaClient } from '../__tests__/helpers/mockPrisma';
 import { createMockPersonnel, createMockReq, createMockRes } from '../__tests__/helpers';
 
@@ -26,7 +26,7 @@ vi.mock('express-validator', () => ({
     validationResult: vi.fn(() => ({ isEmpty: () => true, array: () => [] })),
 }));
 
-import partsRouter from './parts';
+import partsRouter, { derivePartSchedule, type PartScheduleState } from './parts';
 
 function getRouteHandler(method: string, path: string) {
     for (const layer of (partsRouter as any).stack) {
@@ -37,11 +37,11 @@ function getRouteHandler(method: string, path: string) {
     throw new Error(`Route ${method.toUpperCase()} ${path} not found`);
 }
 
-let db: MockPrismaClient;
+let db: MockPrismaClient & { runningHoursLog: { create: ReturnType<typeof vi.fn> } };
 
 beforeEach(() => {
     vi.clearAllMocks();
-    db = createMockPrisma();
+    db = Object.assign(createMockPrisma(), { runningHoursLog: { create: vi.fn().mockResolvedValue({ id: 'log-1' }) } });
     mockGetTenantPrisma.mockReturnValue(db);
 });
 
@@ -251,5 +251,428 @@ describe('PUT /parts/:id optimistic concurrency', () => {
             }),
         }));
         expect(db.$transaction).toHaveBeenCalledTimes(2);
+    });
+});
+
+describe('equipment entered with its real maintenance state (audit item 2)', () => {
+    const admin = () => createMockPersonnel({ role: UserRole.ADMIN });
+    const base: PartScheduleState = {
+        createdAt: new Date('2026-06-01T00:00:00.000Z'),
+        lastMaintenanceDate: null,
+        maintenanceIntervalDays: 90,
+        runningHoursEnabled: false,
+        currentRunningHours: 0,
+        lastMaintenanceHours: null,
+        maintenanceIntervalHours: null,
+        nextMaintenanceHours: null,
+    };
+
+    it('creates a part whose first due date counts from the given last maintenance date', async () => {
+        db.system.findFirst.mockResolvedValue({ id: 'system-1' });
+        db.part.create.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => data);
+        const res = createMockRes();
+
+        await getRouteHandler('post', '/')(
+            createMockReq({ user: admin(), body: {
+                name: 'Pump', systemId: 'system-1', maintenanceIntervalDays: 90,
+                lastMaintenanceDate: '2026-09-10',
+                runningHoursEnabled: true, currentRunningHours: 4200, maintenanceIntervalHours: 500, lastMaintenanceHours: 4000,
+            } }),
+            res,
+        );
+
+        expect(res.statusCode).toBe(201);
+        const data = db.part.create.mock.calls[0][0].data;
+        expect(data.lastMaintenanceDate.toISOString()).toBe('2026-09-10T00:00:00.000Z');
+        expect(data.nextMaintenanceDate.toISOString()).toBe('2026-12-09T00:00:00.000Z');
+        expect(data.lastMaintenanceHours).toBe(4000);
+        expect(data.nextMaintenanceHours).toBe(4500);
+    });
+
+    it('keeps counting from today when no last maintenance is known', async () => {
+        db.system.findFirst.mockResolvedValue({ id: 'system-1' });
+        db.part.create.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => data);
+        const before = Date.now();
+
+        await getRouteHandler('post', '/')(
+            createMockReq({ user: admin(), body: { name: 'Pump', systemId: 'system-1', maintenanceIntervalDays: 30 } }),
+            createMockRes(),
+        );
+
+        const data = db.part.create.mock.calls[0][0].data;
+        expect(data.lastMaintenanceDate).toBeNull();
+        expect(data.lastMaintenanceHours).toBeNull();
+        expect(data.nextMaintenanceDate.getTime() - before).toBeGreaterThanOrEqual(30 * 86_400_000 - 1000);
+        expect(data.nextMaintenanceDate.getTime() - before).toBeLessThan(30 * 86_400_000 + 5000);
+    });
+
+    it('rejects a last-maintenance counter above the current counter on create', async () => {
+        db.system.findFirst.mockResolvedValue({ id: 'system-1' });
+        const res = createMockRes();
+
+        await getRouteHandler('post', '/')(
+            createMockReq({ user: admin(), body: {
+                name: 'Pump', systemId: 'system-1', runningHoursEnabled: true, currentRunningHours: 100, lastMaintenanceHours: 150,
+            } }),
+            res,
+        );
+
+        expect(res.statusCode).toBe(400);
+        expect(res.body.error.code).toBe('LAST_MAINTENANCE_HOURS_INVALID');
+        expect(db.part.create).not.toHaveBeenCalled();
+    });
+
+    it('recomputes the due date when the interval changes, from the last maintenance or else the entry date', () => {
+        expect(derivePartSchedule(base, { maintenanceIntervalDays: 30 })).toEqual({
+            data: { nextMaintenanceDate: new Date('2026-07-01T00:00:00.000Z') },
+        });
+        const maintained = { ...base, lastMaintenanceDate: new Date('2026-10-01T00:00:00.000Z') };
+        expect(derivePartSchedule(maintained, { maintenanceIntervalDays: 30 })).toEqual({
+            data: { nextMaintenanceDate: new Date('2026-10-31T00:00:00.000Z') },
+        });
+    });
+
+    it('recomputes the due date from an edited last maintenance date', () => {
+        expect(derivePartSchedule(base, { lastMaintenanceDate: new Date('2026-11-01T00:00:00.000Z'), maintenanceIntervalDays: 90 })).toEqual({
+            data: { nextMaintenanceDate: new Date('2027-01-30T00:00:00.000Z') },
+        });
+    });
+
+    it('leaves the schedule alone when nothing that drives it changed', () => {
+        expect(derivePartSchedule(base, { name: 'Renamed', maintenanceIntervalDays: 90 })).toEqual({ data: {} });
+        const hours = { ...base, runningHoursEnabled: true, currentRunningHours: 900, maintenanceIntervalHours: 500, lastMaintenanceHours: 800 };
+        expect(derivePartSchedule(hours, { maintenanceIntervalHours: 500, runningHoursEnabled: true })).toEqual({ data: {} });
+    });
+
+    it('computes next-due hours when tracking is switched on, from the counter or the last maintenance reading', () => {
+        const existing = { ...base, currentRunningHours: 1200 };
+        expect(derivePartSchedule(existing, { runningHoursEnabled: true, maintenanceIntervalHours: 500 }))
+            .toEqual({ data: { nextMaintenanceHours: 1700 } });
+        expect(derivePartSchedule(existing, { runningHoursEnabled: true, maintenanceIntervalHours: 500, lastMaintenanceHours: 1000 }))
+            .toEqual({ data: { nextMaintenanceHours: 1500 } });
+        expect(derivePartSchedule({ ...existing, runningHoursEnabled: true, maintenanceIntervalHours: 500 }, { maintenanceIntervalHours: 250 }))
+            .toEqual({ data: { nextMaintenanceHours: 1450 } });
+    });
+
+    it('keeps an overdue hours cycle overdue when only the interval changes', () => {
+        const overdue = { ...base, runningHoursEnabled: true, currentRunningHours: 700, maintenanceIntervalHours: 500, nextMaintenanceHours: 500 };
+        expect(derivePartSchedule(overdue, { maintenanceIntervalHours: 450 })).toEqual({ data: { nextMaintenanceHours: 450 } });
+    });
+
+    it('lets a part that switches tracking on set its starting counter', async () => {
+        expect(derivePartSchedule(base, { runningHoursEnabled: true, currentRunningHours: 5000, maintenanceIntervalHours: 500 }))
+            .toEqual({ data: { nextMaintenanceHours: 5500 } });
+
+        db.part.findFirst.mockResolvedValue({ ...base, version: 1, id: 'part-1' });
+        db.part.updateMany.mockResolvedValue({ count: 1 });
+        const res = createMockRes();
+        await getRouteHandler('put', '/:id')(
+            createMockReq({ user: admin(), params: { id: 'part-1' }, body: { expectedVersion: 1, runningHoursEnabled: true, currentRunningHours: 5000, maintenanceIntervalHours: 500 } }),
+            res,
+        );
+        expect(res.statusCode).toBe(200);
+        expect(db.part.updateMany.mock.calls[0][0].data).toMatchObject({ currentRunningHours: 5000, nextMaintenanceHours: 5500 });
+    });
+
+    it('rejects a last-maintenance counter above the current counter on edit', async () => {
+        db.part.findFirst.mockResolvedValue({ ...base, version: 1, id: 'part-1', runningHoursEnabled: true, currentRunningHours: 300 });
+        const res = createMockRes();
+
+        await getRouteHandler('put', '/:id')(
+            createMockReq({ user: admin(), params: { id: 'part-1' }, body: { expectedVersion: 1, lastMaintenanceHours: 400 } }),
+            res,
+        );
+
+        expect(res.statusCode).toBe(400);
+        expect(res.body.error.code).toBe('LAST_MAINTENANCE_HOURS_INVALID');
+        expect(db.part.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('writes the recomputed due date together with the edit', async () => {
+        db.part.findFirst.mockResolvedValue({ ...base, version: 1, id: 'part-1' });
+        db.part.updateMany.mockResolvedValue({ count: 1 });
+        const res = createMockRes();
+
+        await getRouteHandler('put', '/:id')(
+            createMockReq({ user: admin(), params: { id: 'part-1' }, body: { expectedVersion: 1, lastMaintenanceDate: '2026-11-20', maintenanceIntervalDays: 10 } }),
+            res,
+        );
+
+        expect(res.statusCode).toBe(200);
+        expect(db.part.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({
+                lastMaintenanceDate: new Date('2026-11-20T00:00:00.000Z'),
+                nextMaintenanceDate: new Date('2026-11-30T00:00:00.000Z'),
+            }),
+        }));
+    });
+});
+
+describe('PUT /parts/:id running-hours counter (audit item 3)', () => {
+    const existing = {
+        id: 'part-1', version: 1, createdAt: new Date('2026-06-01T00:00:00.000Z'), lastMaintenanceDate: null, maintenanceIntervalDays: 90,
+        runningHoursEnabled: true, currentRunningHours: 1250, lastMaintenanceHours: null, maintenanceIntervalHours: null, nextMaintenanceHours: null,
+    };
+
+    it('refuses to move the counter through a part edit', async () => {
+        db.part.findFirst.mockResolvedValue(existing);
+        const res = createMockRes();
+
+        await getRouteHandler('put', '/:id')(
+            createMockReq({ user: createMockPersonnel({ role: UserRole.ADMIN }), params: { id: 'part-1' }, body: { expectedVersion: 1, currentRunningHours: 125 } }),
+            res,
+        );
+
+        expect(res.statusCode).toBe(400);
+        expect(res.body.error.code).toBe('RUNNING_HOURS_USE_READING');
+        expect(db.part.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('accepts an edit that repeats the current counter without writing it', async () => {
+        db.part.findFirst.mockResolvedValue(existing);
+        db.part.updateMany.mockResolvedValue({ count: 1 });
+        const res = createMockRes();
+
+        await getRouteHandler('put', '/:id')(
+            createMockReq({ user: createMockPersonnel({ role: UserRole.ADMIN }), params: { id: 'part-1' }, body: { expectedVersion: 1, name: 'Main engine', currentRunningHours: 1250 } }),
+            res,
+        );
+
+        expect(res.statusCode).toBe(200);
+        expect(db.part.updateMany.mock.calls[0][0].data.currentRunningHours).toBeUndefined();
+    });
+});
+
+describe('GET /parts search (audit item 5)', () => {
+    it('filters by the typed text inside the tenant and facility scope', async () => {
+        const technician = createMockPersonnel();
+        db.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'facility-1' }]);
+        db.facility.findFirst.mockResolvedValue({ id: 'facility-1' });
+        db.part.findMany.mockResolvedValue([]);
+
+        const res = createMockRes();
+        await getRouteHandler('get', '/')(
+            createMockReq({ user: technician, query: { search: '  pump ', facilityId: 'facility-1' } }),
+            res,
+        );
+
+        expect(res.statusCode).toBe(200);
+        expect(db.part.findMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: {
+                deletedAt: null,
+                system: {
+                    deletedAt: null,
+                    facilityId: 'facility-1',
+                    facility: { deletedAt: null, isActive: true },
+                },
+                OR: [
+                    { name: { contains: 'pump', mode: 'insensitive' } },
+                    { partNumber: { contains: 'pump', mode: 'insensitive' } },
+                ],
+            },
+        }));
+    });
+
+    it('ignores an empty or non-string search value', async () => {
+        db.part.findMany.mockResolvedValue([]);
+        for (const search of ['   ', ['a', 'b']]) {
+            db.part.findMany.mockClear();
+            await getRouteHandler('get', '/')(
+                createMockReq({ user: createMockPersonnel({ role: UserRole.ADMIN }), query: { search } }),
+                createMockRes(),
+            );
+            expect(db.part.findMany.mock.calls[0][0].where).not.toHaveProperty('OR');
+        }
+    });
+});
+
+describe('PUT /parts/:id stale form (review point 6)', () => {
+    it('answers a stale version with the 409 refresh flow before checking field rules', async () => {
+        db.part.findFirst.mockResolvedValue({
+            id: 'part-1', version: 3, createdAt: new Date('2026-06-01T00:00:00.000Z'), lastMaintenanceDate: null, maintenanceIntervalDays: 90,
+            runningHoursEnabled: true, currentRunningHours: 1250, lastMaintenanceHours: null, maintenanceIntervalHours: null, nextMaintenanceHours: null,
+        });
+        const res = createMockRes();
+
+        await getRouteHandler('put', '/:id')(
+            createMockReq({ user: createMockPersonnel({ role: UserRole.ADMIN }), params: { id: 'part-1' }, body: { expectedVersion: 2, currentRunningHours: 125 } }),
+            res,
+        );
+
+        expect(res.statusCode).toBe(409);
+        expect(res.body.error.code).toBe('OPTIMISTIC_LOCK');
+        expect(db.part.updateMany).not.toHaveBeenCalled();
+    });
+});
+
+describe('PUT /parts/:id switching running hours back on (review point 1)', () => {
+    const switchedOff = {
+        id: 'part-1', version: 4, createdAt: new Date('2026-06-01T00:00:00.000Z'), lastMaintenanceDate: null, maintenanceIntervalDays: 90,
+        runningHoursEnabled: false, currentRunningHours: 1500, lastMaintenanceHours: 1000, maintenanceIntervalHours: 500, nextMaintenanceHours: 1500,
+    };
+    const put = async (body: Record<string, unknown>) => {
+        const res = createMockRes();
+        await getRouteHandler('put', '/:id')(
+            createMockReq({ user: createMockPersonnel({ role: UserRole.ADMIN, id: 'admin-1' }), params: { id: 'part-1' }, body: { expectedVersion: 4, ...body } }),
+            res,
+        );
+        return res;
+    };
+
+    beforeEach(() => {
+        db.part.findFirst.mockResolvedValue(switchedOff);
+        db.part.updateMany.mockResolvedValue({ count: 1 });
+        db.user.findFirst.mockResolvedValue({ name: 'Ada Admin' });
+    });
+
+    it('refuses a lower starting counter without a logged correction', async () => {
+        const res = await put({ runningHoursEnabled: true, currentRunningHours: 200 });
+
+        expect(res.statusCode).toBe(400);
+        expect(res.body.error.code).toBe('RUNNING_HOURS_USE_READING');
+        expect(db.part.updateMany).not.toHaveBeenCalled();
+        expect(db.runningHoursLog.create).not.toHaveBeenCalled();
+    });
+
+    it('logs a higher starting counter as a reading and keeps next-due on the last maintenance', async () => {
+        const res = await put({ runningHoursEnabled: true, currentRunningHours: 1800 });
+
+        expect(res.statusCode).toBe(200);
+        expect(db.part.updateMany.mock.calls[0][0].data).toMatchObject({ currentRunningHours: 1800, nextMaintenanceHours: 1500 });
+        expect(db.runningHoursLog.create).toHaveBeenCalledWith({
+            data: expect.objectContaining({ reading: 1800, partId: 'part-1', recordedById: 'admin-1', recordedByNameSnapshot: 'Ada Admin' }),
+        });
+    });
+
+    it('drops a stored last-maintenance counter above the counter when tracking comes back on', async () => {
+        db.part.findFirst.mockResolvedValue({ ...switchedOff, currentRunningHours: 900 });
+
+        const res = await put({ runningHoursEnabled: true });
+
+        expect(res.statusCode).toBe(200);
+        expect(db.part.updateMany.mock.calls[0][0].data).toMatchObject({ lastMaintenanceHours: null, nextMaintenanceHours: 1400 });
+        expect(db.runningHoursLog.create).not.toHaveBeenCalled();
+    });
+
+    it('does not move the counter of a part that stays untracked', async () => {
+        const res = await put({ runningHoursEnabled: false, currentRunningHours: 1600 });
+
+        expect(res.statusCode).toBe(400);
+        expect(res.body.error.code).toBe('RUNNING_HOURS_USE_READING');
+    });
+});
+
+describe('PUT /parts/:id last maintenance once records exist (review point 3)', () => {
+    const entered = {
+        id: 'part-1', version: 2, createdAt: new Date('2026-06-01T00:00:00.000Z'), lastMaintenanceDate: new Date('2026-09-10T00:00:00.000Z'), maintenanceIntervalDays: 90,
+        runningHoursEnabled: true, currentRunningHours: 1200, lastMaintenanceHours: 1000, maintenanceIntervalHours: 500, nextMaintenanceHours: 1500,
+    };
+    const put = async (body: Record<string, unknown>) => {
+        const res = createMockRes();
+        await getRouteHandler('put', '/:id')(
+            createMockReq({ user: createMockPersonnel({ role: UserRole.ADMIN, id: 'admin-1' }), params: { id: 'part-1' }, body: { expectedVersion: 2, ...body } }),
+            res,
+        );
+        return res;
+    };
+
+    beforeEach(() => {
+        db.part.findFirst.mockResolvedValue(entered);
+        db.part.updateMany.mockResolvedValue({ count: 1 });
+        db.user.findFirst.mockResolvedValue({ name: 'Ada Admin' });
+    });
+
+    it('refuses to change last maintenance on a part with an approved record', async () => {
+        db.maintenanceRecord.findFirst.mockResolvedValue({ id: 'record-1' });
+
+        for (const body of [{ lastMaintenanceDate: '2026-11-01' }, { lastMaintenanceHours: 1100 }]) {
+            const res = await put(body);
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error.code).toBe('LAST_MAINTENANCE_FROM_RECORDS');
+        }
+        expect(db.maintenanceRecord.findFirst).toHaveBeenCalledWith({
+            where: { partId: 'part-1', companyId: 'company-1', status: 'APPROVED' },
+            select: { id: true },
+        });
+        expect(db.part.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('logs old and new values when last maintenance of a part without records is changed', async () => {
+        db.maintenanceRecord.findFirst.mockResolvedValue(null);
+
+        const res = await put({ lastMaintenanceDate: '2026-11-01', lastMaintenanceHours: 1100 });
+
+        expect(res.statusCode).toBe(200);
+        expect(db.activityLog.create).toHaveBeenCalledWith({
+            data: expect.objectContaining({
+                action: 'UPDATE', entityType: 'Part', entityId: 'part-1', userId: 'admin-1', userNameSnapshot: 'Ada Admin',
+                metadata: {
+                    previousLastMaintenanceDate: '2026-09-10T00:00:00.000Z',
+                    lastMaintenanceDate: '2026-11-01T00:00:00.000Z',
+                    previousLastMaintenanceHours: 1000,
+                    lastMaintenanceHours: 1100,
+                    facilityId: null,
+                },
+            }),
+        });
+    });
+
+    it('neither checks records nor logs when the stored values are sent back unchanged', async () => {
+        const res = await put({ name: 'Pump', lastMaintenanceDate: '2026-09-10', lastMaintenanceHours: 1000 });
+
+        expect(res.statusCode).toBe(200);
+        expect(db.maintenanceRecord.findFirst).not.toHaveBeenCalled();
+        expect(db.activityLog.create).not.toHaveBeenCalled();
+    });
+});
+
+describe('PUT /parts/:id clearing a hand-entered last maintenance (review point 7)', () => {
+    afterEach(() => vi.useRealTimers());
+
+    const entered = {
+        id: 'part-1', version: 2, createdAt: new Date('2026-06-01T00:00:00.000Z'), lastMaintenanceDate: new Date('2026-09-10T00:00:00.000Z'), maintenanceIntervalDays: 90,
+        runningHoursEnabled: true, currentRunningHours: 1200, lastMaintenanceHours: 1000, maintenanceIntervalHours: 500, nextMaintenanceHours: 1500,
+    };
+
+    it('clears the date and counter and counts from today and the current counter, like a newly entered part', async () => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(new Date('2026-11-29T10:00:00.000Z'));
+        db.part.findFirst.mockResolvedValue({ ...entered, system: { facilityId: 'facility-1' } });
+        db.part.updateMany.mockResolvedValue({ count: 1 });
+        const res = createMockRes();
+
+        await getRouteHandler('put', '/:id')(
+            createMockReq({ user: createMockPersonnel({ role: UserRole.ADMIN }), params: { id: 'part-1' }, body: { expectedVersion: 2, lastMaintenanceDate: null, lastMaintenanceHours: null } }),
+            res,
+        );
+
+        expect(res.statusCode).toBe(200);
+        expect(db.part.updateMany.mock.calls[0][0].data).toMatchObject({
+            lastMaintenanceDate: null,
+            lastMaintenanceHours: null,
+            nextMaintenanceDate: new Date('2027-02-27T10:00:00.000Z'),
+            nextMaintenanceHours: 1700,
+        });
+        expect(db.activityLog.create.mock.calls[0][0].data).toMatchObject({
+            facilityId: 'facility-1',
+            metadata: { lastMaintenanceDate: null, lastMaintenanceHours: null, facilityId: 'facility-1' },
+        });
+    });
+});
+
+describe('derivePartSchedule null on an already-empty field (final review item 2)', () => {
+    const neverMaintained = {
+        createdAt: new Date('2025-01-01T00:00:00.000Z'), lastMaintenanceDate: null, maintenanceIntervalDays: 90,
+        runningHoursEnabled: true, currentRunningHours: 1700, lastMaintenanceHours: null, maintenanceIntervalHours: 500, nextMaintenanceHours: 1500,
+    };
+
+    it('keeps the hours cycle when null is sent for a counter that was never set', () => {
+        expect(derivePartSchedule(neverMaintained, { lastMaintenanceHours: null, maintenanceIntervalHours: 400 }))
+            .toEqual({ data: { nextMaintenanceHours: 1400 } });
+    });
+
+    it('keeps counting the calendar from the entry date when null is sent for a date that was never set', () => {
+        expect(derivePartSchedule(neverMaintained, { lastMaintenanceDate: null, maintenanceIntervalDays: 30 }))
+            .toEqual({ data: { nextMaintenanceDate: new Date('2025-01-31T00:00:00.000Z') } });
     });
 });

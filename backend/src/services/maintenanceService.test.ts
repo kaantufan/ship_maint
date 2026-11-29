@@ -45,6 +45,7 @@ function createMockDb() {
     // `workOrderAudit` is not in the shared mock's model list; add it with its type.
     const db = Object.assign(createMockPrisma(), {
         workOrderAudit: { create: vi.fn().mockResolvedValue({}) },
+        runningHoursLog: { create: vi.fn().mockResolvedValue({ id: 'log-1' }) },
     });
 
     // Add billOfMaterial model
@@ -955,9 +956,54 @@ describe('maintenanceService', () => {
             );
 
             const partUpdateCall = db.part.updateMany.mock.calls[0][0];
-            expect(partUpdateCall.data.currentRunningHours).toBe(1200);
+            expect(partUpdateCall.data.currentRunningHours).toBeUndefined();
             expect(partUpdateCall.data.lastMaintenanceHours).toBe(1200);
             expect(partUpdateCall.data.nextMaintenanceHours).toBe(1700); // 1200 + 500
+        });
+
+        describe('running-hours counter on approval never goes down (review point C)', () => {
+            async function approveWithReading(currentRunningHours: number, reading: number, counterRaised: boolean) {
+                const part = buildPart({ id: 'part-1', version: 1, runningHoursEnabled: true, maintenanceIntervalHours: 500, currentRunningHours });
+                const record = buildMaintenanceRecord({
+                    id: 'mr-1', status: MaintenanceStatus.PENDING, partId: 'part-1', performedById: 'personnel-1',
+                    performedByNameSnapshot: 'Tech One', performedDate: new Date('2026-02-15'), runningHoursReading: reading, part,
+                });
+                db.maintenanceRecord.findFirst.mockResolvedValue(record);
+                db.maintenanceRecord.update.mockResolvedValue({ ...record, status: 'APPROVED' });
+                db.part.updateMany
+                    .mockResolvedValueOnce({ count: 1 })
+                    .mockResolvedValueOnce({ count: counterRaised ? 1 : 0 });
+
+                await reviewMaintenanceRecord(db as unknown as Parameters<typeof reviewMaintenanceRecord>[0], 'mr-1', { status: 'APPROVED' }, buildAdminUser());
+
+                const [schedule, counter] = db.part.updateMany.mock.calls.map((call) => call[0]);
+                expect(schedule.data).toMatchObject({ lastMaintenanceHours: reading, nextMaintenanceHours: reading + 500 });
+                expect(schedule.data).not.toHaveProperty('currentRunningHours');
+                expect(counter).toEqual({
+                    where: { id: 'part-1', companyId: 'company-1', currentRunningHours: { lt: reading } },
+                    data: { currentRunningHours: reading },
+                });
+            }
+
+            it('keeps a higher stored counter when the record reading is lower', async () => {
+                await approveWithReading(1500, 1200, false);
+                expect(db.runningHoursLog.create).not.toHaveBeenCalled();
+            });
+
+            it('leaves an equal counter alone without a reading row', async () => {
+                await approveWithReading(1200, 1200, false);
+                expect(db.runningHoursLog.create).not.toHaveBeenCalled();
+            });
+
+            it('raises a lower stored counter and logs it as a reading by the performer', async () => {
+                await approveWithReading(1000, 1200, true);
+                expect(db.runningHoursLog.create).toHaveBeenCalledWith({
+                    data: {
+                        reading: 1200, notes: null, partId: 'part-1', recordedById: 'personnel-1',
+                        recordedByNameSnapshot: 'Tech One', companyId: 'company-1',
+                    },
+                });
+            });
         });
 
         it('propagates notification failure so the approval transaction rolls back', async () => {

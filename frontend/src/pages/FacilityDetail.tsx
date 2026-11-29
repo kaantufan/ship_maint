@@ -1,5 +1,5 @@
-import { useEffect, useId, useState } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useEffect, useId, useRef, useState } from 'react';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { facilitiesAPI, systemsAPI, partsAPI, runningHoursAPI, bomAPI, inventoryAPI } from '../services/api';
@@ -42,6 +42,37 @@ import { lowerCase } from '../lib/format';
 
 const EMPTY_INVENTORY_ITEMS: InventoryItem[] = [];
 const EMPTY_BOM_ENTRIES: BillOfMaterial[] = [];
+
+type PartFormSource = Record<string, unknown> & {
+    runningHoursEnabled?: boolean;
+    currentRunningHours?: number;
+    maintenanceIntervalHours?: number | null;
+    warningHoursBefore?: number;
+    substitutePartNumber?: string | null;
+    substitutePartNote?: string | null;
+    lastMaintenanceDate?: string | null;
+    lastMaintenanceHours?: number | null;
+};
+
+/** Edit-form values for a stored part (used on open and to refresh untouched fields after a 409). */
+function partFormValues(part: PartFormSource) {
+    return {
+        ...part,
+        runningHoursEnabled: part.runningHoursEnabled || false,
+        currentRunningHours: part.currentRunningHours || 0,
+        maintenanceIntervalHours: part.maintenanceIntervalHours || undefined,
+        warningHoursBefore: part.warningHoursBefore || 50,
+        substitutePartNumber: part.substitutePartNumber || '',
+        substitutePartNote: part.substitutePartNote || '',
+        lastMaintenanceDate: part.lastMaintenanceDate ? String(part.lastMaintenanceDate).slice(0, 10) : '',
+        lastMaintenanceHours: part.lastMaintenanceHours ?? undefined,
+    };
+}
+
+/** Server rule: not after now + 1 day. The field shows the stored UTC day, so the limit is a UTC day as well. */
+function lastMaintenanceMaxDate(): string {
+    return new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
 
 function mutationErrorMessage(error: unknown, fallback: string): string {
     const payload = (error as any)?.response?.data?.error;
@@ -86,7 +117,7 @@ export default function FacilityDetail() {
 
     // Form hooks
     const systemForm = useForm<{ name: string; description?: string }>();
-    const partForm = useForm<{ name: string; partNumber?: string; description?: string; criticality?: string; maintenanceIntervalDays?: number; warningDaysBefore?: number; runningHoursEnabled?: boolean; currentRunningHours?: number; maintenanceIntervalHours?: number; warningHoursBefore?: number; substitutePartNumber?: string; substitutePartNote?: string }>();
+    const partForm = useForm<{ name: string; partNumber?: string; description?: string; criticality?: string; maintenanceIntervalDays?: number; warningDaysBefore?: number; runningHoursEnabled?: boolean; currentRunningHours?: number; maintenanceIntervalHours?: number; warningHoursBefore?: number; substitutePartNumber?: string; substitutePartNote?: string; lastMaintenanceDate?: string; lastMaintenanceHours?: number }>();
 
     // Running hours modal state
     const [runningHoursModal, setRunningHoursModal] = useState<{ isOpen: boolean; part?: any }>({ isOpen: false });
@@ -94,6 +125,7 @@ export default function FacilityDetail() {
     const [rhNotes, setRhNotes] = useState('');
     const [rhLoading, setRhLoading] = useState(false);
     const [rhError, setRhError] = useState('');
+    const [rhCorrection, setRhCorrection] = useState(false);
 
     // Manual measurement modal state
     const [measurementModal, setMeasurementModal] = useState<{ isOpen: boolean; part?: any }>({ isOpen: false });
@@ -164,6 +196,28 @@ export default function FacilityDetail() {
         setBomLoading(false);
     }, [facilityId]);
 
+    // QR scan landing (?scan=system|part&scanId=…, see lib/scanResolver): open, scroll to and mark the scanned item.
+    const [searchParams] = useSearchParams();
+    const scanType = searchParams.get('scan');
+    const scanId = searchParams.get('scanId');
+    const scannedSystemId: string | undefined = scanType === 'system'
+        ? scanId ?? undefined
+        : scanType === 'part'
+            ? facility?.data?.systems?.find((system: { id: string; parts?: Array<{ id: string }> }) => system.parts?.some((part) => part.id === scanId))?.id
+            : undefined;
+    const scrolledScanIdRef = useRef<string | null>(null);
+    const scanTargetRef = (element: HTMLElement | null) => {
+        if (!element || !scanId || scrolledScanIdRef.current === scanId) return;
+        scrolledScanIdRef.current = scanId;
+        element.scrollIntoView?.({ block: 'center' });
+    };
+    const isScanTarget = (type: 'system' | 'part', entityId: string) => scanType === type && scanId === entityId;
+
+    useEffect(() => {
+        if (!scannedSystemId) return;
+        setExpandedSystems((prev) => (prev.has(scannedSystemId) ? prev : new Set(prev).add(scannedSystemId)));
+    }, [scannedSystemId]);
+
     useEffect(() => {
         if (bomNewItemId && !inventoryItems.some((item) => item.id === bomNewItemId)) {
             setBomNewItemId('');
@@ -208,10 +262,11 @@ export default function FacilityDetail() {
             mutationFn: ({ partId, data }: { partId: string; data: any }) => partsAPI.update(partId, data),
             onSuccess: async () => { await reconcileHierarchyWrite(); toast.success(i18t('facilities.partUpdated', { part: t.part })); setPartModal({ isOpen: false }); },
             onError: async (error: any, variables) => {
-                const errorEnvelope = error.response?.data?.error;
+                // services/client.ts turns { error: { code, message } } into errorCode + a localized error string.
+                const errorCode = error.response?.data?.errorCode ?? error.response?.data?.error?.code;
                 if (
                     error.response?.status === 409
-                    && errorEnvelope?.code === 'OPTIMISTIC_LOCK'
+                    && errorCode === 'OPTIMISTIC_LOCK'
                     && id
                 ) {
                     const detailKey = queryKeys.facilities.detail(id);
@@ -225,6 +280,15 @@ export default function FacilityDetail() {
                         ?.flatMap((system: any) => system.parts ?? [])
                         .find((part: any) => part.id === variables.partId);
                     if (refreshedPart) {
+                        // Fields the user did not touch take the stored values, so the retry does not
+                        // send stale data back (e.g. a last maintenance an approval has since set).
+                        const refreshedValues = partFormValues(refreshedPart);
+                        partForm.reset(refreshedValues, { keepDirtyValues: true });
+                        // A record approved meanwhile locks last maintenance: show the stored value, not the typed one.
+                        if ((refreshedPart.maintenanceRecords?.length ?? 0) > 0) {
+                            partForm.setValue('lastMaintenanceDate', refreshedValues.lastMaintenanceDate);
+                            partForm.setValue('lastMaintenanceHours', refreshedValues.lastMaintenanceHours);
+                        }
                         setPartModal((current) => (
                             current.isOpen && current.editing?.id === variables.partId
                                 ? { ...current, editing: refreshedPart }
@@ -234,10 +298,7 @@ export default function FacilityDetail() {
                     toast.error(i18t('facilities.partVersionConflict', { part: t.part }));
                     return;
                 }
-                toast.error(
-                    errorEnvelope?.message
-                    || i18t('facilities.partUpdateFailed', { part: t.part }),
-                );
+                toast.error(mutationErrorMessage(error, i18t('facilities.partUpdateFailed', { part: t.part })));
             }
         }),
         delete: useMutation({
@@ -289,18 +350,10 @@ export default function FacilityDetail() {
 
     const openPartModal = (systemId: string, part?: any) => {
         if (part) {
-            partForm.reset({
-                ...part,
-                runningHoursEnabled: part.runningHoursEnabled || false,
-                currentRunningHours: part.currentRunningHours || 0,
-                maintenanceIntervalHours: part.maintenanceIntervalHours || undefined,
-                warningHoursBefore: part.warningHoursBefore || 50,
-                substitutePartNumber: part.substitutePartNumber || '',
-                substitutePartNote: part.substitutePartNote || ''
-            });
+            partForm.reset(partFormValues(part));
             setPartModal({ isOpen: true, editing: part, systemId });
         } else {
-            partForm.reset({ name: '', partNumber: '', description: '', criticality: 'MEDIUM', maintenanceIntervalDays: 90, warningDaysBefore: 7, runningHoursEnabled: false, currentRunningHours: 0, maintenanceIntervalHours: undefined, warningHoursBefore: 50, substitutePartNumber: '', substitutePartNote: '' });
+            partForm.reset({ name: '', partNumber: '', description: '', criticality: 'MEDIUM', maintenanceIntervalDays: 90, warningDaysBefore: 7, runningHoursEnabled: false, currentRunningHours: 0, maintenanceIntervalHours: undefined, warningHoursBefore: 50, substitutePartNumber: '', substitutePartNote: '', lastMaintenanceDate: '', lastMaintenanceHours: undefined });
             setPartModal({ isOpen: true, systemId });
         }
     };
@@ -315,7 +368,15 @@ export default function FacilityDetail() {
         }
     };
 
+    // Once a part has an approved maintenance record, its last maintenance comes from records (server enforces it too).
+    const lastMaintenanceLocked = (partModal.editing?.maintenanceRecords?.length ?? 0) > 0;
+
     const handlePartSubmit = (data: any) => {
+        const editing = partModal.editing;
+        const storedDate: string | undefined = editing?.lastMaintenanceDate ? String(editing.lastMaintenanceDate).slice(0, 10) : undefined;
+        const enteredDate: string | undefined = data.lastMaintenanceDate || undefined;
+        const storedHours: number | undefined = editing?.lastMaintenanceHours ?? undefined;
+        const enteredHours = Number.isFinite(data.lastMaintenanceHours) ? Number(data.lastMaintenanceHours) : undefined;
         const cleaned = {
             ...data,
             partNumber: data.partNumber?.trim() || undefined,
@@ -324,9 +385,14 @@ export default function FacilityDetail() {
             warningDaysBefore: data.warningDaysBefore ? Number(data.warningDaysBefore) : undefined,
             maintenanceIntervalHours: data.maintenanceIntervalHours ? Number(data.maintenanceIntervalHours) : undefined,
             warningHoursBefore: data.warningHoursBefore ? Number(data.warningHoursBefore) : undefined,
-            currentRunningHours: data.currentRunningHours ? Number(data.currentRunningHours) : undefined,
+            // A tracked counter only changes through a recorded reading; a part switching tracking on sets its start.
+            currentRunningHours: data.runningHoursEnabled && !editing?.runningHoursEnabled && Number.isFinite(data.currentRunningHours) ? Number(data.currentRunningHours) : undefined,
             substitutePartNumber: data.substitutePartNumber?.trim() || undefined,
             substitutePartNote: data.substitutePartNote?.trim() || undefined,
+            // Sent only when entered or changed (null = emptied), so an untouched edit never rewrites the maintenance history.
+            // Locked once an approved record exists: never sent, the records own these values.
+            lastMaintenanceDate: !lastMaintenanceLocked && enteredDate !== storedDate ? (enteredDate ?? null) : undefined,
+            lastMaintenanceHours: !lastMaintenanceLocked && data.runningHoursEnabled && enteredHours !== storedHours ? (enteredHours ?? null) : undefined,
         };
         if (partModal.editing) {
             partMutations.update.mutate({
@@ -356,21 +422,44 @@ export default function FacilityDetail() {
             setRhError(i18t('runningHours.invalidValue'));
             return;
         }
-        if (reading < (runningHoursModal.part.currentRunningHours || 0)) {
+        const isCorrection = reading < (runningHoursModal.part.currentRunningHours || 0);
+        if (isCorrection && !(canManage && rhCorrection)) {
             setRhError(i18t('runningHours.valueTooLow', { current: runningHoursModal.part.currentRunningHours }));
+            return;
+        }
+        if (isCorrection && !rhNotes.trim()) {
+            setRhError(i18t('runningHours.correctionReasonRequired'));
             return;
         }
         setRhError('');
         setRhLoading(true);
         try {
-            await runningHoursAPI.update(runningHoursModal.part.id, reading, rhNotes || undefined);
+            await runningHoursAPI.update(
+                runningHoursModal.part.id,
+                reading,
+                rhNotes || undefined,
+                isCorrection ? { correction: true, expectedCurrent: runningHoursModal.part.currentRunningHours || 0 } : undefined,
+            );
             toast.success(i18t('runningHours.updated'));
             queryClient.invalidateQueries({ queryKey: queryKeys.facilities.detail(id!) });
             setRunningHoursModal({ isOpen: false });
             setRhReading('');
             setRhNotes('');
         } catch (err: any) {
-            toast.error(err.response?.data?.error || i18t('runningHours.updateFailed'));
+            const message = mutationErrorMessage(err, i18t('runningHours.updateFailed'));
+            if (err?.response?.data?.errorCode === 'RUNNING_HOURS_CONFLICT' && id) {
+                // Someone recorded a reading meanwhile: show the stored counter so the admin decides again.
+                const detailKey = queryKeys.facilities.detail(id);
+                await queryClient.refetchQueries({ queryKey: detailKey, exact: true, type: 'active' });
+                const refreshedPart = queryClient.getQueryData<{ data?: { systems?: Array<{ parts?: Array<{ id: string }> }> } }>(detailKey)?.data?.systems
+                    ?.flatMap((system) => system.parts ?? [])
+                    .find((candidate) => candidate.id === runningHoursModal.part.id);
+                if (refreshedPart) setRunningHoursModal((current) => (current.isOpen ? { ...current, part: refreshedPart } : current));
+                setRhCorrection(false);
+                setRhError(message);
+                return;
+            }
+            toast.error(message);
         } finally {
             setRhLoading(false);
         }
@@ -540,7 +629,12 @@ export default function FacilityDetail() {
                         </div>
                     ) : (
                         f.systems.map((system: any) => (
-                            <div key={system.id} className="px-4 py-4 sm:px-5">
+                            <div
+                                key={system.id}
+                                ref={isScanTarget('system', system.id) ? scanTargetRef : undefined}
+                                aria-current={isScanTarget('system', system.id) ? 'true' : undefined}
+                                className={`px-4 py-4 sm:px-5${isScanTarget('system', system.id) ? ' ring-2 ring-inset ring-n-accent' : ''}`}
+                            >
                                 {/* System Row */}
                                 <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                                     <button
@@ -579,7 +673,12 @@ export default function FacilityDetail() {
                                             <p className="text-sm text-n-muted py-2">{i18t('facilities.noParts', { part: lowerCase(t.part) })}</p>
                                         ) : (
                                             system.parts.map((part: any) => (
-                                                <div key={part.id} className="flex flex-col gap-2 rounded-[var(--n-radius-card)] bg-n-panel-alt px-3 py-2 sm:flex-row sm:items-start sm:justify-between">
+                                                <div
+                                                    key={part.id}
+                                                    ref={isScanTarget('part', part.id) ? scanTargetRef : undefined}
+                                                    aria-current={isScanTarget('part', part.id) ? 'true' : undefined}
+                                                    className={`flex flex-col gap-2 rounded-[var(--n-radius-card)] bg-n-panel-alt px-3 py-2 sm:flex-row sm:items-start sm:justify-between${isScanTarget('part', part.id) ? ' ring-2 ring-n-accent' : ''}`}
+                                                >
                                                     <div className="flex min-w-0 flex-wrap items-center gap-2 py-1.5">
                                                         <Wrench className="w-4 h-4 text-n-ok" />
                                                         <span className={`w-2 h-2 rounded-full ${
@@ -645,7 +744,7 @@ export default function FacilityDetail() {
                                                         {/* Running Hours Update Button */}
                                                         {part.runningHoursEnabled && (
                                                             <button
-                                                                onClick={() => { setRunningHoursModal({ isOpen: true, part }); setRhReading(''); setRhNotes(''); setRhError(''); }}
+                                                                onClick={() => { setRunningHoursModal({ isOpen: true, part }); setRhReading(''); setRhNotes(''); setRhError(''); setRhCorrection(false); }}
                                                                 className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-[var(--n-radius-btn)] text-n-accent transition-colors duration-150 hover:bg-n-accent/10"
                                                                 title={i18t('runningHours.updateCounter')}
                                                                 aria-label={`${i18t('runningHours.updateCounter')}: ${part.name}`}
@@ -733,6 +832,11 @@ export default function FacilityDetail() {
                             <input id={fid('part-warn-days')} type="number" {...partForm.register('warningDaysBefore', { valueAsNumber: true })} className="input" />
                         </div>
                     </div>
+                    <div>
+                        <label className="label" htmlFor={fid('part-last-date')}>{i18t('parts.lastMaintenanceDate')}</label>
+                        <input id={fid('part-last-date')} type="date" max={lastMaintenanceMaxDate()} readOnly={lastMaintenanceLocked} {...partForm.register('lastMaintenanceDate')} className="input" aria-describedby={fid('part-last-date-hint')} />
+                        <p id={fid('part-last-date-hint')} className="text-xs text-n-muted mt-1">{i18t(lastMaintenanceLocked ? 'parts.lastMaintenanceFromRecords' : 'parts.lastMaintenanceHint')}</p>
+                    </div>
 
                     {/* Running Hours Section */}
                     <div className="border-t border-n-border pt-4">
@@ -751,10 +855,18 @@ export default function FacilityDetail() {
                         {partForm.watch('runningHoursEnabled') && (
                             <div className="space-y-3 ml-6 bg-n-accent/5 p-3 rounded-lg border border-n-accent/10">
                                 <div className="grid grid-cols-2 gap-3">
-                                    <div>
-                                        <label className="label text-xs" htmlFor={fid('part-rh-current')}>{i18t('runningHours.currentCounter')}</label>
-                                        <input id={fid('part-rh-current')} type="number" step="0.1" {...partForm.register('currentRunningHours', { valueAsNumber: true })} className="input" placeholder="0" />
-                                    </div>
+                                    {partModal.editing?.runningHoursEnabled ? (
+                                        <div>
+                                            <p className="label text-xs">{i18t('runningHours.currentCounter')}</p>
+                                            <p className="text-sm text-n-text">{i18t('runningHours.currentLabel', { hours: Math.round(partModal.editing.currentRunningHours || 0) })}</p>
+                                            <p className="text-xs text-n-muted mt-1">{i18t('runningHours.editCounterHint')}</p>
+                                        </div>
+                                    ) : (
+                                        <div>
+                                            <label className="label text-xs" htmlFor={fid('part-rh-current')}>{i18t('runningHours.currentCounter')}</label>
+                                            <input id={fid('part-rh-current')} type="number" step="0.1" {...partForm.register('currentRunningHours', { valueAsNumber: true })} className="input" placeholder="0" />
+                                        </div>
+                                    )}
                                     <div>
                                         <label className="label text-xs" htmlFor={fid('part-rh-int')}>{i18t('runningHours.maintIntervalHours')}</label>
                                         <input id={fid('part-rh-int')} type="number" step="0.1" {...partForm.register('maintenanceIntervalHours', { valueAsNumber: true })} className="input" placeholder="500" />
@@ -764,6 +876,10 @@ export default function FacilityDetail() {
                                     <label className="label text-xs" htmlFor={fid('part-rh-warn')}>{i18t('runningHours.warningThreshold')}</label>
                                     <input id={fid('part-rh-warn')} type="number" step="0.1" {...partForm.register('warningHoursBefore', { valueAsNumber: true })} className="input w-1/2" placeholder="50" />
                                     <p className="text-xs text-n-muted mt-1">{i18t('runningHours.warningHint')}</p>
+                                </div>
+                                <div>
+                                    <label className="label text-xs" htmlFor={fid('part-rh-last')}>{i18t('runningHours.lastMaintenanceHours')}</label>
+                                    <input id={fid('part-rh-last')} type="number" step="0.1" min="0" readOnly={lastMaintenanceLocked} {...partForm.register('lastMaintenanceHours', { valueAsNumber: true })} className="input w-1/2" />
                                 </div>
                             </div>
                         )}
@@ -837,6 +953,17 @@ export default function FacilityDetail() {
                         />
                         {rhError && <p id={fid('rh-error')} role="alert" className="mt-1 text-xs text-n-crit">{rhError}</p>}
                     </div>
+                    {canManage && runningHoursModal.part && rhReading !== '' && parseFloat(rhReading) < (runningHoursModal.part.currentRunningHours || 0) && (
+                        <label className="flex items-start gap-2 cursor-pointer text-sm text-n-text">
+                            <input
+                                type="checkbox"
+                                checked={rhCorrection}
+                                onChange={(e) => { setRhCorrection(e.target.checked); setRhError(''); }}
+                                className="mt-0.5 w-4 h-4 rounded border-n-border text-n-accent focus:ring-n-accent/25"
+                            />
+                            <span>{i18t('runningHours.correctionConfirm')}</span>
+                        </label>
+                    )}
                     <div>
                         <label className="label" htmlFor={fid('rh-notes')}>{i18t('measurements.note')}</label>
                         <input

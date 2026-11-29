@@ -577,6 +577,21 @@ describe('Facilities Routes', () => {
                                     partNumber: true,
                                     companyId: true,
                                     systemId: true,
+                                    description: true,
+                                    lastMaintenanceDate: true,
+                                    runningHoursEnabled: true,
+                                    currentRunningHours: true,
+                                    maintenanceIntervalHours: true,
+                                    warningHoursBefore: true,
+                                    lastMaintenanceHours: true,
+                                    nextMaintenanceHours: true,
+                                    substitutePartNumber: true,
+                                    substitutePartNote: true,
+                                    maintenanceRecords: {
+                                        where: { companyId: 'company-1', status: 'APPROVED' },
+                                        select: { id: true },
+                                        take: 1,
+                                    },
                                 },
                             },
                         },
@@ -873,6 +888,11 @@ describe('Facilities Routes', () => {
     // ── PUT /:id ────────────────────────────────────────────────────────
     describe('PUT /:id', () => {
         const handler = getRouteHandler(facilitiesRouter, 'put', '/:id');
+        const upserts = () => {
+            const seeded = mockPrisma as unknown as Record<string, Record<string, ReturnType<typeof vi.fn>>>;
+            for (const model of ['facilityType', 'maintenanceType', 'rank']) seeded[model].upsert = vi.fn().mockResolvedValue({});
+            return seeded;
+        };
 
         it('updates a facility successfully', async () => {
             const existing = buildFacility({ id: 'fac-1' });
@@ -891,6 +911,75 @@ describe('Facilities Routes', () => {
 
             expect(res.body.success).toBe(true);
             expect(res.body.data.name).toBe('Updated Name');
+        });
+
+        it('stores a new sector and seeds that sector\'s company defaults without deleting anything', async () => {
+            const seeded = upserts();
+            const existing = buildFacility({ id: 'fac-1', sector: 'DEFAULT' });
+            mockPrisma.facility.findFirst.mockResolvedValue(existing);
+            mockPrisma.facility.update.mockResolvedValue({ ...existing, sector: 'MARITIME' });
+            const req = createMockReq({
+                user: createMockUser(),
+                params: { id: 'fac-1' },
+                body: { name: existing.name, sector: 'MARITIME' },
+                query: {}});
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.body.success).toBe(true);
+            expect(mockPrisma.facility.update).toHaveBeenCalledWith(expect.objectContaining({
+                data: expect.objectContaining({ sector: 'MARITIME' }),
+            }));
+            expect(seeded.maintenanceType.upsert).toHaveBeenCalled();
+            expect(seeded.facilityType.upsert).toHaveBeenCalledWith(expect.objectContaining({
+                where: { name_companyId: expect.objectContaining({ companyId: 'company-1' }) },
+                update: {},
+            }));
+            expect(mockPrisma.facilityType.deleteMany).not.toHaveBeenCalled();
+            expect(mockPrisma.maintenanceType.deleteMany).not.toHaveBeenCalled();
+        });
+
+        it('does not reseed when the sector is unchanged', async () => {
+            const seeded = upserts();
+            const existing = buildFacility({ id: 'fac-1', sector: 'MARITIME' });
+            mockPrisma.facility.findFirst.mockResolvedValue(existing);
+            mockPrisma.facility.update.mockResolvedValue(existing);
+            const req = createMockReq({
+                user: createMockUser(),
+                params: { id: 'fac-1' },
+                body: { name: existing.name, sector: 'MARITIME' },
+                query: {}});
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.body.success).toBe(true);
+            expect(seeded.maintenanceType.upsert).not.toHaveBeenCalled();
+        });
+
+        it('keeps the sector update when seeding the new defaults fails', async () => {
+            const existing = buildFacility({ id: 'fac-1', sector: 'DEFAULT' });
+            mockPrisma.facility.findFirst.mockResolvedValue(existing);
+            mockPrisma.facility.update.mockResolvedValue({ ...existing, sector: 'ENERGY' });
+            vi.mocked(getTenantPrisma)
+                .mockReturnValueOnce(mockPrisma as unknown as ReturnType<typeof getTenantPrisma>)
+                .mockImplementationOnce(() => { throw new Error('seed db down'); });
+            const req = createMockReq({
+                user: createMockUser(),
+                params: { id: 'fac-1' },
+                body: { sector: 'ENERGY' },
+                query: {}});
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.body.success).toBe(true);
+            expect(res.body.data.sector).toBe('ENERGY');
+            expect(logger.warn).toHaveBeenCalledWith(
+                'Facility defaults seeding failed after sector change (non-critical)',
+                expect.objectContaining({ facilityId: 'fac-1' }),
+            );
         });
 
         it('rejects reactivating an inactive facility when the active quota is full', async () => {

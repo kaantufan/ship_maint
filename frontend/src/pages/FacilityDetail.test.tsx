@@ -145,7 +145,7 @@ function FacilityRoute() {
     );
 }
 
-function renderPage() {
+function renderPage(path = '/facilities/facility-1') {
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
@@ -153,7 +153,7 @@ function renderPage() {
     const rendered = render(
         <QueryClientProvider client={queryClient}>
             <MemoryRouter
-                initialEntries={['/facilities/facility-1']}
+                initialEntries={[path]}
             >
                 <Routes>
                     <Route path="/facilities/:id" element={<FacilityRoute />} />
@@ -280,7 +280,7 @@ describe('FacilityDetail responsive hierarchy actions', () => {
         fireEvent.change(within(dialog).getByLabelText('measurements.note'), { target: { value: 'Monthly reading' } });
         fireEvent.click(within(dialog).getByRole('button', { name: 'common.update' }));
 
-        await waitFor(() => expect(mockRunningHoursAPI.update).toHaveBeenCalledWith('part-1', 130.5, 'Monthly reading'));
+        await waitFor(() => expect(mockRunningHoursAPI.update).toHaveBeenCalledWith('part-1', 130.5, 'Monthly reading', undefined));
         await waitFor(() => expect(mockToast.success).toHaveBeenCalledWith('runningHours.updated'));
         expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.facilities.detail('facility-1') });
         await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
@@ -457,11 +457,10 @@ describe('FacilityDetail responsive hierarchy actions', () => {
             .mockRejectedValueOnce({
                 response: {
                     status: 409,
+                    // Shape after services/client.ts normalizes the { error: { code, message } } envelope.
                     data: {
-                        error: {
-                            code: 'OPTIMISTIC_LOCK',
-                            message: 'unsafe raw server conflict',
-                        },
+                        errorCode: 'OPTIMISTIC_LOCK',
+                        error: 'unsafe raw server conflict',
                     },
                 },
             })
@@ -667,5 +666,388 @@ describe('FacilityDetail facility-scoped BOM inventory', () => {
             quantity: '1',
             notes: undefined,
         }));
+    });
+});
+
+describe('FacilityDetail part last maintenance (audit item 2)', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mockAuthState.user.role = 'ADMIN';
+        mockFacilitiesAPI.getById.mockResolvedValue({ data: facility });
+        mockPartsAPI.create.mockResolvedValue({ success: true, data: {} });
+        mockPartsAPI.update.mockResolvedValue({ success: true, data: {} });
+    });
+
+    it('sends the last maintenance date and counter of existing equipment on create', async () => {
+        renderPage();
+        fireEvent.click(await screen.findByRole('button', { name: `Add Part: ${facility.systems[0].name}` }));
+        fireEvent.change(screen.getByPlaceholderText('facilities.partNamePlaceholder'), { target: { value: 'Fuel pump' } });
+        fireEvent.change(screen.getByLabelText('parts.lastMaintenanceDate'), { target: { value: '2026-09-10' } });
+        fireEvent.click(screen.getByLabelText('runningHours.tracking'));
+        fireEvent.change(await screen.findByLabelText('runningHours.currentCounter'), { target: { value: '4200' } });
+        fireEvent.change(screen.getByLabelText('runningHours.lastMaintenanceHours'), { target: { value: '4000' } });
+        fireEvent.submit(screen.getByPlaceholderText('facilities.partNamePlaceholder').closest('form')!);
+
+        await waitFor(() => expect(mockPartsAPI.create).toHaveBeenCalledWith(expect.objectContaining({
+            name: 'Fuel pump',
+            systemId: 'system-1',
+            lastMaintenanceDate: '2026-09-10',
+            lastMaintenanceHours: 4000,
+        })));
+    });
+
+    it('omits an empty last maintenance date so the server counts from today', async () => {
+        renderPage();
+        fireEvent.click(await screen.findByRole('button', { name: `Add Part: ${facility.systems[0].name}` }));
+        fireEvent.change(screen.getByPlaceholderText('facilities.partNamePlaceholder'), { target: { value: 'Fuel pump' } });
+        fireEvent.submit(screen.getByPlaceholderText('facilities.partNamePlaceholder').closest('form')!);
+
+        await waitFor(() => expect(mockPartsAPI.create).toHaveBeenCalled());
+        const payload = mockPartsAPI.create.mock.calls[0][0];
+        expect(payload.lastMaintenanceDate).toBeUndefined();
+        expect(payload.lastMaintenanceHours).toBeUndefined();
+    });
+
+    it('prefills the stored last maintenance date and only sends it when the admin changes it', async () => {
+        const maintained = { ...facility.systems[0].parts[0], lastMaintenanceDate: '2026-08-01T00:00:00.000Z', lastMaintenanceHours: 100 };
+        mockFacilitiesAPI.getById.mockResolvedValue({ data: { ...facility, systems: [{ ...facility.systems[0], parts: [maintained] }] } });
+        renderPage();
+        fireEvent.click(await screen.findByRole('button', { expanded: false }));
+        fireEvent.click(screen.getByRole('button', { name: `Edit: ${maintained.name}` }));
+
+        const dateInput = screen.getByLabelText('parts.lastMaintenanceDate') as HTMLInputElement;
+        expect(dateInput.value).toBe('2026-08-01');
+        fireEvent.submit(dateInput.closest('form')!);
+        await waitFor(() => expect(mockPartsAPI.update).toHaveBeenCalledTimes(1));
+        expect(mockPartsAPI.update.mock.calls[0][1].lastMaintenanceDate).toBeUndefined();
+        expect(mockPartsAPI.update.mock.calls[0][1].lastMaintenanceHours).toBeUndefined();
+    });
+});
+
+describe('FacilityDetail running-hours counter changes (audit item 3)', () => {
+    const part = facility.systems[0].parts[0];
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mockAuthState.user.role = 'ADMIN';
+        mockFacilitiesAPI.getById.mockResolvedValue({ data: facility });
+        mockPartsAPI.update.mockResolvedValue({ success: true, data: {} });
+        mockRunningHoursAPI.update.mockResolvedValue({ success: true });
+    });
+
+    async function openCounterDialog() {
+        fireEvent.click(await screen.findByRole('button', { expanded: false }));
+        fireEvent.click(await screen.findByRole('button', { name: `Update counter: ${part.name}` }));
+        return screen.findByRole('dialog');
+    }
+
+    it('shows the counter read-only in the part edit form and never sends it', async () => {
+        renderPage();
+        fireEvent.click(await screen.findByRole('button', { expanded: false }));
+        fireEvent.click(screen.getByRole('button', { name: `Edit: ${part.name}` }));
+
+        expect(screen.queryByLabelText('runningHours.currentCounter')).not.toBeInTheDocument();
+        expect(screen.getByText('runningHours.editCounterHint')).toBeInTheDocument();
+        fireEvent.submit(screen.getByPlaceholderText('facilities.partNamePlaceholder').closest('form')!);
+
+        await waitFor(() => expect(mockPartsAPI.update).toHaveBeenCalledTimes(1));
+        expect(mockPartsAPI.update.mock.calls[0][1].currentRunningHours).toBeUndefined();
+    });
+
+    it('keeps the counter editable when tracking is switched on for an untracked part', async () => {
+        const untracked = { ...part, runningHoursEnabled: false, currentRunningHours: 0, nextMaintenanceHours: null };
+        mockFacilitiesAPI.getById.mockResolvedValue({ data: { ...facility, systems: [{ ...facility.systems[0], parts: [untracked] }] } });
+        renderPage();
+        fireEvent.click(await screen.findByRole('button', { expanded: false }));
+        fireEvent.click(screen.getByRole('button', { name: `Edit: ${part.name}` }));
+        fireEvent.click(screen.getByLabelText('runningHours.tracking'));
+        fireEvent.change(await screen.findByLabelText('runningHours.currentCounter'), { target: { value: '5000' } });
+        fireEvent.submit(screen.getByPlaceholderText('facilities.partNamePlaceholder').closest('form')!);
+
+        await waitFor(() => expect(mockPartsAPI.update).toHaveBeenCalledWith('part-1', expect.objectContaining({
+            runningHoursEnabled: true,
+            currentRunningHours: 5000,
+        })));
+    });
+
+    it('lets an admin lower the counter only after confirming it as a correction with a reason', async () => {
+        renderPage();
+        const dialog = await openCounterDialog();
+        fireEvent.change(within(dialog).getByLabelText(/^runningHours.newValueLabel/), { target: { value: '100' } });
+
+        fireEvent.click(within(dialog).getByRole('button', { name: 'common.update' }));
+        expect(await within(dialog).findByRole('alert')).toHaveTextContent('runningHours.valueTooLow');
+
+        fireEvent.click(within(dialog).getByLabelText('runningHours.correctionConfirm'));
+        fireEvent.click(within(dialog).getByRole('button', { name: 'common.update' }));
+        expect(await within(dialog).findByRole('alert')).toHaveTextContent('runningHours.correctionReasonRequired');
+        expect(mockRunningHoursAPI.update).not.toHaveBeenCalled();
+
+        fireEvent.change(within(dialog).getByLabelText('measurements.note'), { target: { value: 'Typo: 1200 was entered as 120' } });
+        fireEvent.click(within(dialog).getByRole('button', { name: 'common.update' }));
+        await waitFor(() => expect(mockRunningHoursAPI.update).toHaveBeenCalledWith('part-1', 100, 'Typo: 1200 was entered as 120', { correction: true, expectedCurrent: 120 }));
+    });
+
+    it('does not offer the downward correction to a technician', async () => {
+        mockAuthState.user.role = 'TECHNICIAN';
+        renderPage();
+        const dialog = await openCounterDialog();
+        fireEvent.change(within(dialog).getByLabelText(/^runningHours.newValueLabel/), { target: { value: '100' } });
+
+        expect(within(dialog).queryByLabelText('runningHours.correctionConfirm')).not.toBeInTheDocument();
+        fireEvent.click(within(dialog).getByRole('button', { name: 'common.update' }));
+        expect(await within(dialog).findByRole('alert')).toHaveTextContent('runningHours.valueTooLow');
+        expect(mockRunningHoursAPI.update).not.toHaveBeenCalled();
+    });
+
+    it('shows the server error message instead of an object when a reading fails', async () => {
+        mockRunningHoursAPI.update.mockRejectedValue({ response: { data: { error: { code: 'RUNNING_HOURS_CONFLICT', message: 'Counter changed' } } } });
+        renderPage();
+        const dialog = await openCounterDialog();
+        fireEvent.change(within(dialog).getByLabelText(/^runningHours.newValueLabel/), { target: { value: '200' } });
+        fireEvent.click(within(dialog).getByRole('button', { name: 'common.update' }));
+
+        await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith('Counter changed'));
+    });
+});
+
+describe('FacilityDetail QR scan landing (audit item 4)', () => {
+    const part = facility.systems[0].parts[0];
+    let scrollIntoView: ReturnType<typeof vi.fn>;
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mockAuthState.user.role = 'ADMIN';
+        mockFacilitiesAPI.getById.mockResolvedValue({ data: facility });
+        scrollIntoView = vi.fn();
+        Element.prototype.scrollIntoView = scrollIntoView as unknown as Element['scrollIntoView'];
+    });
+
+    it('opens the system of a scanned part, marks the part and scrolls to it once', async () => {
+        renderPage(`/facilities/facility-1?scan=part&scanId=${part.id}`);
+
+        const toggle = await screen.findByRole('button', { expanded: true });
+        expect(toggle).toHaveTextContent(facility.systems[0].name);
+        const row = screen.getByText(part.name).closest('[aria-current="true"]');
+        expect(row).not.toBeNull();
+        expect(row).toHaveClass('ring-2');
+        await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1));
+        expect(scrollIntoView.mock.instances[0]).toBe(row);
+
+        fireEvent.click(toggle);
+        fireEvent.click(screen.getByRole('button', { expanded: false }));
+        expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    });
+
+    it('marks a scanned system', async () => {
+        renderPage('/facilities/facility-1?scan=system&scanId=system-1');
+
+        await screen.findByRole('button', { expanded: true });
+        const marked = document.querySelector('[aria-current="true"]');
+        expect(marked).toHaveClass('ring-inset');
+        expect(within(marked as HTMLElement).getByText(facility.systems[0].name)).toBeInTheDocument();
+        await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1));
+    });
+
+    it('leaves the page as it was for a facility scan or an unknown part', async () => {
+        renderPage('/facilities/facility-1?scan=part&scanId=missing-part');
+
+        await screen.findByRole('button', { expanded: false });
+        expect(document.querySelector('[aria-current="true"]')).toBeNull();
+        expect(scrollIntoView).not.toHaveBeenCalled();
+    });
+});
+
+describe('FacilityDetail part update errors as services/client exposes them (review point 6)', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mockAuthState.user.role = 'ADMIN';
+        mockFacilitiesAPI.getById.mockResolvedValue({ data: facility });
+    });
+
+    it('shows the localized server message for a rule error instead of the generic failure', async () => {
+        mockPartsAPI.update.mockRejectedValue({
+            response: { status: 400, data: { errorCode: 'RUNNING_HOURS_USE_READING', error: 'Change the counter with Update Counter.' } },
+        });
+        renderPage();
+        fireEvent.click(await screen.findByRole('button', { expanded: false }));
+        fireEvent.click(screen.getByRole('button', { name: `Edit: ${facility.systems[0].parts[0].name}` }));
+        fireEvent.submit(screen.getByPlaceholderText('facilities.partNamePlaceholder').closest('form')!);
+
+        await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith('Change the counter with Update Counter.'));
+    });
+});
+
+describe('FacilityDetail counter correction conflict (review point 2)', () => {
+    const part = facility.systems[0].parts[0];
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mockAuthState.user.role = 'ADMIN';
+    });
+
+    it('reloads the stored counter into the dialog when it moved before the correction', async () => {
+        mockFacilitiesAPI.getById
+            .mockResolvedValueOnce({ data: facility })
+            .mockResolvedValue({ data: { ...facility, systems: [{ ...facility.systems[0], parts: [{ ...part, currentRunningHours: 160 }] }] } });
+        mockRunningHoursAPI.update.mockRejectedValue({
+            response: { status: 409, data: { errorCode: 'RUNNING_HOURS_CONFLICT', error: 'The counter changed in the meantime.' } },
+        });
+        renderPage();
+        fireEvent.click(await screen.findByRole('button', { expanded: false }));
+        fireEvent.click(await screen.findByRole('button', { name: `Update counter: ${part.name}` }));
+        const dialog = await screen.findByRole('dialog');
+        fireEvent.change(within(dialog).getByLabelText(/^runningHours.newValueLabel/), { target: { value: '100' } });
+        fireEvent.click(within(dialog).getByLabelText('runningHours.correctionConfirm'));
+        fireEvent.change(within(dialog).getByLabelText('measurements.note'), { target: { value: 'typo' } });
+        fireEvent.click(within(dialog).getByRole('button', { name: 'common.update' }));
+
+        expect(await within(dialog).findByRole('alert')).toHaveTextContent('The counter changed in the meantime.');
+        expect(mockRunningHoursAPI.update).toHaveBeenCalledWith('part-1', 100, 'typo', { correction: true, expectedCurrent: 120 });
+        await waitFor(() => expect(within(dialog).getByPlaceholderText('>= 160')).toBeInTheDocument());
+        expect(within(dialog).getByLabelText('runningHours.correctionConfirm')).not.toBeChecked();
+        expect(mockToast.error).not.toHaveBeenCalled();
+    });
+});
+
+describe('FacilityDetail last maintenance after approved records (review point 3)', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mockAuthState.user.role = 'ADMIN';
+        mockPartsAPI.update.mockResolvedValue({ success: true, data: {} });
+    });
+
+    it('shows last maintenance read-only with the records hint once an approved record exists', async () => {
+        const recorded = { ...facility.systems[0].parts[0], lastMaintenanceDate: '2026-08-01T00:00:00.000Z', lastMaintenanceHours: 100, maintenanceRecords: [{ id: 'record-1' }] };
+        mockFacilitiesAPI.getById.mockResolvedValue({ data: { ...facility, systems: [{ ...facility.systems[0], parts: [recorded] }] } });
+        renderPage();
+        fireEvent.click(await screen.findByRole('button', { expanded: false }));
+        fireEvent.click(screen.getByRole('button', { name: `Edit: ${recorded.name}` }));
+
+        expect(screen.getByLabelText('parts.lastMaintenanceDate')).toHaveAttribute('readonly');
+        expect(screen.getByLabelText('runningHours.lastMaintenanceHours')).toHaveAttribute('readonly');
+        expect(screen.getByText('parts.lastMaintenanceFromRecords')).toBeInTheDocument();
+        fireEvent.submit(screen.getByPlaceholderText('facilities.partNamePlaceholder').closest('form')!);
+        await waitFor(() => expect(mockPartsAPI.update).toHaveBeenCalledTimes(1));
+        expect(mockPartsAPI.update.mock.calls[0][1].lastMaintenanceDate).toBeUndefined();
+    });
+});
+
+describe('FacilityDetail part form limits and clearing (review points 5 and 7)', () => {
+    const part = facility.systems[0].parts[0];
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mockAuthState.user.role = 'ADMIN';
+        mockPartsAPI.update.mockResolvedValue({ success: true, data: {} });
+    });
+
+    async function openEdit(edited: Record<string, unknown>) {
+        mockFacilitiesAPI.getById.mockResolvedValue({ data: { ...facility, systems: [{ ...facility.systems[0], parts: [edited] }] } });
+        renderPage();
+        fireEvent.click(await screen.findByRole('button', { expanded: false }));
+        fireEvent.click(screen.getByRole('button', { name: `Edit: ${part.name}` }));
+    }
+
+    it('limits the date to the server rule on the UTC day the field shows', async () => {
+        await openEdit({ ...part });
+        expect(screen.getByLabelText('parts.lastMaintenanceDate'))
+            .toHaveAttribute('max', new Date(Date.now() + 86_400_000).toISOString().slice(0, 10));
+    });
+
+    it('sends null when a hand-entered date and counter are emptied', async () => {
+        await openEdit({ ...part, lastMaintenanceDate: '2026-08-01T00:00:00.000Z', lastMaintenanceHours: 100 });
+        fireEvent.change(screen.getByLabelText('parts.lastMaintenanceDate'), { target: { value: '' } });
+        fireEvent.change(screen.getByLabelText('runningHours.lastMaintenanceHours'), { target: { value: '' } });
+        fireEvent.submit(screen.getByPlaceholderText('facilities.partNamePlaceholder').closest('form')!);
+
+        await waitFor(() => expect(mockPartsAPI.update).toHaveBeenCalledTimes(1));
+        expect(mockPartsAPI.update.mock.calls[0][1]).toMatchObject({ lastMaintenanceDate: null, lastMaintenanceHours: null });
+    });
+
+    it('sends a starting counter of 0 when tracking is switched on', async () => {
+        await openEdit({ ...part, runningHoursEnabled: false, currentRunningHours: 0, nextMaintenanceHours: null });
+        fireEvent.click(screen.getByLabelText('runningHours.tracking'));
+        fireEvent.change(await screen.findByLabelText('runningHours.currentCounter'), { target: { value: '0' } });
+        fireEvent.submit(screen.getByPlaceholderText('facilities.partNamePlaceholder').closest('form')!);
+
+        await waitFor(() => expect(mockPartsAPI.update).toHaveBeenCalledTimes(1));
+        expect(mockPartsAPI.update.mock.calls[0][1]).toMatchObject({ runningHoursEnabled: true, currentRunningHours: 0 });
+    });
+});
+
+describe('FacilityDetail part retry after a 409 (review point A)', () => {
+    const stored = { ...facility.systems[0].parts[0], version: 1, lastMaintenanceDate: '2026-06-01T00:00:00.000Z' };
+    const withPart = (part: Record<string, unknown>) => ({ data: { ...facility, systems: [{ ...facility.systems[0], parts: [part] }] } });
+    const conflict = { response: { status: 409, data: { errorCode: 'OPTIMISTIC_LOCK', error: 'Part changed; refresh and retry' } } };
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mockAuthState.user.role = 'ADMIN';
+    });
+
+    async function renameAndHitConflict(refreshed: Record<string, unknown>, editDate?: string) {
+        mockFacilitiesAPI.getById.mockResolvedValueOnce(withPart(stored)).mockResolvedValue(withPart(refreshed));
+        mockPartsAPI.update.mockRejectedValueOnce(conflict).mockResolvedValue({ success: true, data: {} });
+        renderPage();
+        fireEvent.click(await screen.findByRole('button', { expanded: false }));
+        fireEvent.click(screen.getByRole('button', { name: `Edit: ${stored.name}` }));
+        const nameInput = screen.getByPlaceholderText('facilities.partNamePlaceholder');
+        fireEvent.change(nameInput, { target: { value: 'Renamed pump' } });
+        if (editDate) fireEvent.change(screen.getByLabelText('parts.lastMaintenanceDate'), { target: { value: editDate } });
+        fireEvent.submit(nameInput.closest('form')!);
+        await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith('Part changed elsewhere. Latest data loaded; review and retry.'));
+        return nameInput;
+    }
+
+    it('takes the last maintenance an approval set meanwhile and can save again', async () => {
+        const nameInput = await renameAndHitConflict({
+            ...stored, version: 2, lastMaintenanceDate: '2026-11-20T00:00:00.000Z', maintenanceRecords: [{ id: 'record-1' }],
+        });
+
+        const dateInput = screen.getByLabelText('parts.lastMaintenanceDate');
+        await waitFor(() => expect(dateInput).toHaveValue('2026-11-20'));
+        expect(dateInput).toHaveAttribute('readonly');
+        expect(nameInput).toHaveValue('Renamed pump');
+        fireEvent.submit(nameInput.closest('form')!);
+
+        await waitFor(() => expect(mockPartsAPI.update).toHaveBeenCalledTimes(2));
+        const retry = mockPartsAPI.update.mock.calls[1][1];
+        expect(retry).toMatchObject({ name: 'Renamed pump', expectedVersion: 2 });
+        expect(retry.lastMaintenanceDate).toBeUndefined();
+    });
+
+    it('does not revert another admin last maintenance the user did not touch', async () => {
+        const nameInput = await renameAndHitConflict({ ...stored, version: 2, lastMaintenanceDate: '2026-10-01T00:00:00.000Z' });
+        await waitFor(() => expect(screen.getByLabelText('parts.lastMaintenanceDate')).toHaveValue('2026-10-01'));
+        fireEvent.submit(nameInput.closest('form')!);
+        await waitFor(() => expect(mockPartsAPI.update).toHaveBeenCalledTimes(2));
+        expect(mockPartsAPI.update.mock.calls[1][1].lastMaintenanceDate).toBeUndefined();
+    });
+
+    it('shows and keeps the approved date when the user had typed one and a record landed meanwhile', async () => {
+        const nameInput = await renameAndHitConflict({
+            ...stored, version: 2, lastMaintenanceDate: '2026-11-20T00:00:00.000Z', maintenanceRecords: [{ id: 'record-1' }],
+        }, '2026-10-01');
+
+        const dateInput = screen.getByLabelText('parts.lastMaintenanceDate');
+        await waitFor(() => expect(dateInput).toHaveValue('2026-11-20'));
+        expect(dateInput).toHaveAttribute('readonly');
+        expect(nameInput).toHaveValue('Renamed pump');
+        fireEvent.submit(nameInput.closest('form')!);
+
+        await waitFor(() => expect(mockPartsAPI.update).toHaveBeenCalledTimes(2));
+        const retry = mockPartsAPI.update.mock.calls[1][1];
+        expect(retry).toMatchObject({ name: 'Renamed pump', expectedVersion: 2 });
+        expect(retry.lastMaintenanceDate).toBeUndefined();
+        expect(retry.lastMaintenanceHours).toBeUndefined();
+    });
+
+    it('keeps the date the user typed through the refresh', async () => {
+        const nameInput = await renameAndHitConflict({ ...stored, version: 2, lastMaintenanceDate: '2026-10-01T00:00:00.000Z' }, '2026-07-15');
+        expect(screen.getByLabelText('parts.lastMaintenanceDate')).toHaveValue('2026-07-15');
+        fireEvent.submit(nameInput.closest('form')!);
+        await waitFor(() => expect(mockPartsAPI.update).toHaveBeenCalledTimes(2));
+        expect(mockPartsAPI.update.mock.calls[1][1].lastMaintenanceDate).toBe('2026-07-15');
     });
 });
