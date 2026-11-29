@@ -17,13 +17,13 @@ const secrets = vi.hoisted(() => {
 
 const db = vi.hoisted(() => {
     const future = new Date(Date.now() + 60 * 60 * 1000);
-    const state = { role: 'SUPER_ADMIN', authLevel: 'PASSWORD_TOTP', recoveryCodes: 16, totpEnabled: true };
+    const state = { role: 'SUPER_ADMIN', authLevel: 'PASSWORD_TOTP', recoveryCodes: 16, totpEnabled: true, stepUpAt: null as Date | null };
     return {
         state,
         adminSession: {
             findUnique: vi.fn(async ({ where }: { where: { id: string } }) => ({
                 id: where.id, adminUserId: 'admin-1', authLevel: state.authLevel, revokedAt: null,
-                idleExpiresAt: future, absoluteExpiresAt: future, stepUpAt: null,
+                idleExpiresAt: future, absoluteExpiresAt: future, stepUpAt: state.stepUpAt,
             })),
         },
         adminUser: {
@@ -35,7 +35,15 @@ const db = vi.hoisted(() => {
         supportThread: { count: vi.fn(async () => 0), findMany: vi.fn(async () => []) },
         feedback: { count: vi.fn(async () => 0) },
         company: { findMany: vi.fn(async () => []) },
-        adminAuditLog: { create: vi.fn(async () => ({ id: 'audit-1' })) },
+        adminAuditLog: { create: vi.fn(async (_args: { data: { action: string; result?: unknown } }) => ({ id: 'audit-1' })) },
+        tx: {
+            feedback: {
+                findFirst: vi.fn(async () => ({ id: '11111111-1111-4111-8111-111111111111', companyId: 'company-1', userId: 'user-1', status: 'NEW' })),
+                updateMany: vi.fn(async () => ({ count: 1 })),
+            },
+            adminAuditLog: { create: vi.fn(async (_args: { data: { action: string; result?: unknown } }) => ({ id: 'audit-2' })) },
+        },
+        $transaction: vi.fn(async (callback: (tx: unknown) => Promise<unknown>) => callback(db.tx)),
     };
 });
 
@@ -69,11 +77,16 @@ beforeAll(async () => {
 
 beforeEach(() => {
     vi.clearAllMocks();
-    Object.assign(db.state, { role: 'SUPER_ADMIN', authLevel: 'PASSWORD_TOTP', recoveryCodes: 16, totpEnabled: true });
+    Object.assign(db.state, { role: 'SUPER_ADMIN', authLevel: 'PASSWORD_TOTP', recoveryCodes: 16, totpEnabled: true, stepUpAt: null });
 });
 
-async function call(path: string, token?: string) {
-    const response = await fetch(`${baseUrl}${path}`, { headers: token ? { authorization: `Bearer ${token}` } : {} });
+async function call(path: string, token?: string, method = 'GET', payload?: unknown) {
+    const response = await fetch(`${baseUrl}${path}`, {
+        method,
+        headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+        body: payload === undefined ? undefined : JSON.stringify(payload),
+    });
+    if (response.status === 204) return { status: 204, body: {} as { error?: string | { code?: string } } };
     return { status: response.status, body: await response.json() as { error?: string | { code?: string } } };
 }
 
@@ -134,5 +147,37 @@ describe('operator inbox and error reports behind the real operator middleware',
             expect((await call(path, adminToken('PASSWORD_WEBAUTHN'))).status).toBe(200);
         }
         expect((await call(`/api/v1/admin/errors/${ID}`, adminToken('PASSWORD_WEBAUTHN'))).status).toBe(404);
+    });
+});
+
+describe('feedback status change behind the real permission and step-up chain', () => {
+    const feedbackPath = `/api/v1/admin/support/feedback/${ID}`;
+    const audited = (action: string) => [...db.adminAuditLog.create.mock.calls, ...db.tx.adminAuditLog.create.mock.calls]
+        .map(([args]) => args.data)
+        .filter((data) => data.action === action);
+
+    it('a session without a fresh step-up is refused with the step-up code, and the denial is audited', async () => {
+        const { status, body } = await call(feedbackPath, adminToken('PASSWORD_TOTP'), 'PATCH', { status: 'RESOLVED' });
+        expect(status).toBe(403);
+        expect(code(body)).toBe('ADMIN_STEP_UP_REQUIRED');
+        expect(audited('FEEDBACK_UPDATE')).toEqual([expect.objectContaining({ result: { outcome: 'denied', code: 'ADMIN_STEP_UP_REQUIRED' } })]);
+        expect(db.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('a stepped-up PLATFORM_SUPPORT session is denied by the handler and the denial is audited', async () => {
+        Object.assign(db.state, { role: 'PLATFORM_SUPPORT', stepUpAt: new Date() });
+        const { status, body } = await call(feedbackPath, adminToken('PASSWORD_TOTP'), 'PATCH', { status: 'RESOLVED' });
+        expect(status).toBe(403);
+        expect(code(body)).toBe('ADMIN_PERMISSION_DENIED');
+        expect(audited('FEEDBACK_UPDATE')).toEqual([expect.objectContaining({ result: { outcome: 'denied', code: 'ADMIN_PERMISSION_DENIED' } })]);
+        expect(db.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('a stepped-up SUPER_ADMIN changes the status, audited in the same transaction', async () => {
+        db.state.stepUpAt = new Date();
+        const { status } = await call(feedbackPath, adminToken('PASSWORD_TOTP'), 'PATCH', { status: 'RESOLVED' });
+        expect(status).toBe(204);
+        expect(db.tx.feedback.updateMany).toHaveBeenCalledWith({ where: { id: ID, companyId: 'company-1' }, data: { status: 'RESOLVED' } });
+        expect(db.tx.adminAuditLog.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ action: 'FEEDBACK_UPDATE' }) }));
     });
 });
