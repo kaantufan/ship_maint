@@ -676,3 +676,16 @@ describe('derivePartSchedule null on an already-empty field (final review item 2
             .toEqual({ data: { nextMaintenanceDate: new Date('2025-01-31T00:00:00.000Z') } });
     });
 });
+
+describe('DELETE /parts/:id refusal code', () => {
+    it('answers a missing part with 404 PART_NOT_FOUND', async () => {
+        db.part.findFirst.mockResolvedValue(null);
+        const res = createMockRes();
+
+        await getRouteHandler('delete', '/:id')(createMockReq({ user: createMockPersonnel(), params: { id: 'part-x' } }), res);
+
+        expect(res.statusCode).toBe(404);
+        expect(res.body.error).toEqual({ code: 'PART_NOT_FOUND', message: 'Part not found' });
+        expect(db.part.update).not.toHaveBeenCalled();
+    });
+});
