@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { cn } from '../../lib/utils';
 import { WarningCircle as AlertCircle, Clock, CheckCircle, XCircle, ArrowCounterClockwise as RefreshCw } from '@phosphor-icons/react';
 
@@ -98,6 +99,7 @@ interface CertificateStatusBadgeProps {
 }
 
 export function CertificateStatusBadge({ status, size = 'md' }: CertificateStatusBadgeProps) {
+  const { t } = useTranslation();
   const getStatusConfig = () => {
     switch (status) {
       case 'ACTIVE':
@@ -106,7 +108,7 @@ export function CertificateStatusBadge({ status, size = 'md' }: CertificateStatu
           border: 'border-emerald-500/30',
           text: 'text-emerald-500',
           icon: CheckCircle,
-          label: 'Active',
+          label: t('certificates.active'),
         };
       case 'EXPIRING_SOON':
         return {
@@ -114,7 +116,7 @@ export function CertificateStatusBadge({ status, size = 'md' }: CertificateStatu
           border: 'border-amber-500/30',
           text: 'text-amber-500',
           icon: AlertCircle,
-          label: 'Expiring Soon',
+          label: t('certificates.expiringSoon'),
         };
       case 'EXPIRED':
         return {
@@ -122,7 +124,7 @@ export function CertificateStatusBadge({ status, size = 'md' }: CertificateStatu
           border: 'border-red-500/30',
           text: 'text-red-500',
           icon: XCircle,
-          label: 'Expired',
+          label: t('certificates.expired'),
         };
       case 'RENEWED':
         return {
@@ -130,7 +132,7 @@ export function CertificateStatusBadge({ status, size = 'md' }: CertificateStatu
           border: 'border-blue-500/30',
           text: 'text-blue-500',
           icon: RefreshCw,
-          label: 'Renewed',
+          label: t('certificates.renewed'),
         };
       case 'SUSPENDED':
         return {
@@ -138,7 +140,7 @@ export function CertificateStatusBadge({ status, size = 'md' }: CertificateStatu
           border: 'border-gray-500/30',
           text: 'text-gray-500',
           icon: XCircle,
-          label: 'Suspended',
+          label: t('certificates.suspended'),
         };
       default:
         return {

@@ -137,6 +137,32 @@ function jsonResponse(payload: unknown, status = 200) {
     });
 }
 
+describe('locale values', () => {
+    // A filler once wrote enum names letter by letter ("C O M P L E T E D") into 8 locales.
+    it('never holds an enum name split into letters', () => {
+        const spaced = /^(?:[A-Z]_? ){2,}[A-Z_]+$/;
+        const found: string[] = [];
+        const walk = (value: unknown, path: string) => {
+            if (typeof value === 'string') {
+                if (spaced.test(value)) found.push(path);
+            } else if (value && typeof value === 'object') {
+                for (const [key, child] of Object.entries(value)) walk(child, `${path}.${key}`);
+            }
+        };
+        for (const [locale, bundle] of Object.entries(activeLocales)) walk(bundle, locale);
+        expect(found).toEqual([]);
+    });
+
+    it('translates every survey status in every locale', () => {
+        const keys = Object.keys(en.surveys.statuses).sort();
+        for (const [locale, bundle] of Object.entries(activeLocales)) {
+            const statuses = bundle.surveys.statuses as Record<string, string>;
+            expect(Object.keys(statuses).sort(), locale).toEqual(keys);
+            for (const key of keys) expect(statuses[key], `${locale}.${key}`).not.toBe(key);
+        }
+    });
+});
+
 describe('locale asset cache resilience', () => {
     afterEach(() => {
         vi.useRealTimers();

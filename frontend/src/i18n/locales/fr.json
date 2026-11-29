@@ -1451,12 +1451,12 @@
   "surveys": {
     "clearFilters": "Effacer les filtres",
     "statuses": {
-      "DUE_SOON": "D U E_ S O O N",
-      "SCHEDULED": "S C H E D U L E D",
-      "OVERDUE": "O V E R D U E",
-      "POSTPONED": "P O S T P O N E D",
-      "COMPLETED": "C O M P L E T E D",
-      "IN_PROGRESS": "I N_ P R O G R E S S"
+      "DUE_SOON": "Bientôt due",
+      "SCHEDULED": "Planifiée",
+      "OVERDUE": "En retard",
+      "POSTPONED": "Reportée",
+      "COMPLETED": "Terminée",
+      "IN_PROGRESS": "En cours"
     },
     "findingsPlural": "Findings Plural",
     "addFirst": "Ajouter la première",

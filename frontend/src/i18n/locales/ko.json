@@ -1451,12 +1451,12 @@
   "surveys": {
     "clearFilters": "필터 지우기",
     "statuses": {
-      "DUE_SOON": "D U E_ S O O N",
-      "SCHEDULED": "S C H E D U L E D",
-      "OVERDUE": "O V E R D U E",
-      "POSTPONED": "P O S T P O N E D",
-      "COMPLETED": "C O M P L E T E D",
-      "IN_PROGRESS": "I N_ P R O G R E S S"
+      "DUE_SOON": "임박",
+      "SCHEDULED": "예정",
+      "OVERDUE": "기한 초과",
+      "POSTPONED": "연기",
+      "COMPLETED": "완료",
+      "IN_PROGRESS": "진행 중"
     },
     "findingsPlural": "Findings Plural",
     "addFirst": "첫 번째 추가",
