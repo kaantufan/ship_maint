@@ -42,7 +42,7 @@ vi.mock('../hooks/useTerminology', () => ({
     }),
 }));
 vi.mock('react-i18next', () => ({
-    useTranslation: () => ({ t: (key: string, fallback?: string) => fallback ?? key }),
+    useTranslation: () => ({ t: (key: string, fallback?: unknown) => (typeof fallback === 'string' ? fallback : key) }),
 }));
 vi.mock('../components/SearchInput', () => ({
     default: ({ value, onChange, placeholder }: { value: string; onChange: (value: string) => void; placeholder: string }) => (
@@ -660,5 +660,35 @@ describe('Maintenance deterministic component cascade', () => {
         expect(screen.getByRole('combobox', { name: /^Facility \*$/ })).toHaveValue('');
         expect(screen.getByRole('combobox', { name: /^System \*$/ })).toHaveValue('');
         expect(screen.getByRole('combobox', { name: /^Part \*$/ })).toHaveValue('');
+    });
+});
+
+describe('Maintenance tabs (plan, records, history)', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        api.maintenance.getAll.mockResolvedValue({ data: [], pagination: { page: 1, pages: 1, total: 0 } });
+        api.facilities.getAll.mockResolvedValue({ data: [] });
+        api.maintenanceTypes.getAll.mockResolvedValue({ data: [] });
+        api.systems.getAll.mockResolvedValue({ data: [] });
+    });
+
+    it('opens on the plan, keeps the record log one tab away and loads records only there', async () => {
+        renderPage(makeUser('MANAGER'));
+        expect(await screen.findByRole('tab', { name: 'maintenancePlan.tab.plan' })).toHaveAttribute('aria-selected', 'true');
+        expect(screen.getByText('maintenancePlan.subtitle')).toBeInTheDocument();
+        expect(api.maintenance.getAll).not.toHaveBeenCalled();
+
+        fireEvent.click(screen.getByRole('tab', { name: 'maintenancePlan.tab.records' }));
+        expect(screen.getByTestId('location')).toHaveTextContent('/maintenance?view=records');
+        expect(await screen.findByText('maintenance.noRecords')).toBeInTheDocument();
+        expect(api.maintenance.getAll).toHaveBeenCalled();
+
+        fireEvent.click(screen.getByRole('tab', { name: 'equipmentHistory.tab' }));
+        expect(screen.getByTestId('location')).toHaveTextContent('/maintenance?view=history');
+        expect(screen.getByText('equipmentHistory.subtitle')).toBeInTheDocument();
+        expect(screen.getByText('equipmentHistory.chooseTitle')).toBeInTheDocument();
+
+        fireEvent.click(screen.getByRole('tab', { name: 'maintenancePlan.tab.plan' }));
+        expect(screen.getByTestId('location').textContent).toBe('/maintenance');
     });
 });

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import toast from 'react-hot-toast';
 import { CalendarCheck, ClockCounterClockwise, DownloadSimple, Printer, Wrench } from '@phosphor-icons/react';
@@ -102,6 +102,8 @@ export default function MaintenancePlanView() {
     const planQuery = useQuery({
         queryKey: queryKeys.maintenance.all('plan', apiParams, page),
         queryFn: () => maintenanceAPI.getPlan({ ...apiParams, page: String(page), limit: String(PAGE_SIZE) }),
+        // Keep the rows on screen while a new filter, sort or page loads.
+        placeholderData: keepPreviousData,
     });
     const systemsQuery = useQuery({
         queryKey: queryKeys.systems.byFacility(currentFacilityId ?? undefined),

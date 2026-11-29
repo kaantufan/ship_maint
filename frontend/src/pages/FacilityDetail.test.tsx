@@ -242,6 +242,15 @@ describe('FacilityDetail responsive hierarchy actions', () => {
         const partQr = screen.getByRole('button', { name: `QR Code: ${partName}` });
         expect(partQr).toHaveClass('min-h-11', 'min-w-11');
         expect(partQr.parentElement).toHaveClass('flex-wrap', 'w-full', 'sm:w-auto');
+
+        // Inspection history entry points: the item, its system and the whole facility.
+        const partHistory = screen.getByRole('link', { name: `maintenancePlan.history: ${partName}` });
+        expect(partHistory).toHaveClass('min-h-11', 'min-w-11');
+        expect(partHistory).toHaveAttribute('href', `/maintenance?view=history&partId=${encodeURIComponent(facility.systems[0].parts[0].id)}`);
+        expect(screen.getByRole('link', { name: `equipmentHistory.systemButton: ${facility.systems[0].name}` }))
+            .toHaveAttribute('href', `/maintenance?view=history&systemId=${encodeURIComponent(facility.systems[0].id)}`);
+        expect(screen.getByRole('link', { name: 'equipmentHistory.facilityButton' }))
+            .toHaveAttribute('href', `/maintenance?view=history&facilityId=${encodeURIComponent(facility.id)}`);
     });
 
     it('associates the running-hours fields and ties validation errors to the field (A11Y-02, UX-07)', async () => {

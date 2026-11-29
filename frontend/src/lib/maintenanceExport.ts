@@ -48,7 +48,7 @@ export function buildPrintDocument(input: { title: string; subtitle: string; sec
             ${section.heading ? `<h2>${escapeHtml(section.heading)}</h2>` : ''}
             ${section.meta ? `<p class="meta">${escapeHtml(section.meta)}</p>` : ''}
             <table>
-                <thead><tr>${section.table.columns.map((column) => `<th>${escapeHtml(column)}</th>`).join('')}</tr></thead>
+                <thead><tr>${section.table.columns.map((column) => `<th scope="col">${escapeHtml(column)}</th>`).join('')}</tr></thead>
                 <tbody>${section.table.rows.map((row) => `<tr>${row.map((value) => `<td>${cell(value)}</td>`).join('')}</tr>`).join('')}</tbody>
             </table>
         </section>`).join('');
