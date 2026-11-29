@@ -1354,7 +1354,8 @@ describe('mobile durable-sync processor', () => {
 
         function batchOf(order: 'measurement-first' | 'completion-first') {
             const state = processorDatabase();
-            const base = state.stored;
+            // A stored operation always has its server receipt time; the audit row records it next to the device time.
+            const base = { ...state.stored, createdAt: new Date('2026-08-12T10:00:00.000Z') };
             const measurement = {
                 ...base, id: 'measurement-row', opId: '00000000-0000-4000-8000-000000000011',
                 operationType: 'MEASUREMENT_APPEND', entityType: 'Part', entityId: PART_ID,
@@ -1382,7 +1383,7 @@ describe('mobile durable-sync processor', () => {
             });
             state.db.workOrder.findFirst.mockResolvedValue({
                 id: ENTITY_ID, status: 'IN_PROGRESS', version: 4, facilityId: FACILITY_ID, partId: PART_ID,
-                title: 'Main engine', description: null,
+                title: 'Main engine', description: null, createdAt: new Date('2026-01-01T00:00:00.000Z'),
             });
             state.db.workOrderChecklist.findFirst.mockResolvedValue(null);
             return { state, events };
