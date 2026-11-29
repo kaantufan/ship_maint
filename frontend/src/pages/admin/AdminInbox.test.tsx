@@ -11,6 +11,8 @@ const mocks = vi.hoisted(() => ({
     analyticsAPI: { getFeedback: vi.fn() },
     adminErrorsAPI: { summary: vi.fn(), groups: vi.fn(), get: vi.fn() },
     tenantsAPI: { getAll: vi.fn() },
+    adminReleaseAPI: { backend: vi.fn() },
+    frontendSha: vi.fn(),
 }));
 
 vi.mock('../../services/adminApi', async (importOriginal) => {
@@ -22,8 +24,11 @@ vi.mock('../../services/adminApi', async (importOriginal) => {
         analyticsAPI: mocks.analyticsAPI,
         adminErrorsAPI: mocks.adminErrorsAPI,
         tenantsAPI: mocks.tenantsAPI,
+        adminReleaseAPI: mocks.adminReleaseAPI,
     };
 });
+
+vi.mock('../../lib/releaseIdentity', () => ({ frontendReleaseSha: mocks.frontendSha }));
 
 vi.mock('react-i18next', () => ({
     useTranslation: () => ({ t: mocks.t, i18n: { language: 'en' } }),
@@ -71,6 +76,8 @@ beforeEach(() => {
     vi.resetAllMocks();
     setAdmin('SUPER_ADMIN', ['support.read', 'support.reply', 'security.read']);
     mocks.tenantsAPI.getAll.mockResolvedValue({ data: [{ id: 'company-1', name: 'Acme Marine' }] });
+    mocks.adminReleaseAPI.backend.mockResolvedValue({ sha: null, builtAt: null });
+    mocks.frontendSha.mockReturnValue(null);
 });
 
 describe('operator support inbox', () => {
@@ -223,5 +230,28 @@ describe('operator landing signals', () => {
 
         await waitFor(() => expect(screen.getByText('admin.signals.openThreads').closest('a')).toHaveTextContent('0'));
         expect(screen.queryByText('admin.signals.newFeedback')).toBeNull();
+    });
+
+    it('shows the server and web-app builds and flags a mismatch', async () => {
+        mocks.adminSupportAPI.summary.mockResolvedValue({ openThreads: 0, unreadThreads: 0, newFeedback: 0 });
+        mocks.adminErrorsAPI.summary.mockResolvedValue({ groups24h: 0, newGroups24h: 0, capped: false });
+        mocks.adminReleaseAPI.backend.mockResolvedValue({ sha: 'aaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbb', builtAt: '2026-11-29T09:00:00.000Z' });
+        mocks.frontendSha.mockReturnValue('cccccccccccc0000000000000000000000000000');
+        renderPage(<AdminOperatorSignals />, '/admin');
+
+        expect(await screen.findByText('aaaaaaaaaaaa')).toBeInTheDocument();
+        expect(screen.getByText('cccccccccccc')).toBeInTheDocument();
+        expect(screen.getByRole('status')).toHaveTextContent('admin.signals.mismatch');
+    });
+
+    it('shows unknown for a missing build identity and no mismatch warning', async () => {
+        mocks.adminSupportAPI.summary.mockResolvedValue({ openThreads: 0, unreadThreads: 0, newFeedback: 0 });
+        mocks.adminErrorsAPI.summary.mockResolvedValue({ groups24h: 0, newGroups24h: 0, capped: false });
+        mocks.adminReleaseAPI.backend.mockRejectedValue(new Error('offline'));
+        mocks.frontendSha.mockReturnValue('cccccccccccc0000000000000000000000000000');
+        renderPage(<AdminOperatorSignals />, '/admin');
+
+        await waitFor(() => expect(screen.getAllByText('admin.errorReports.unknown').length).toBe(1));
+        expect(screen.queryByRole('status')).toBeNull();
     });
 });

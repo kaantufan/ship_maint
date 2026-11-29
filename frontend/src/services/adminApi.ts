@@ -661,6 +661,16 @@ export const adminErrorsAPI = {
     get: async (id: string) => extractAdminData<AdminErrorDetail>((await adminApi.get(`/admin/errors/${id}`)).data),
 };
 
+export interface AdminReleaseIdentity { sha: string | null; builtAt: string | null }
+
+export const adminReleaseAPI = {
+    // /health/detailed answers 503 while degraded but still carries the release.
+    backend: async (): Promise<AdminReleaseIdentity> => {
+        const { data } = await adminApi.get('/health/detailed', { validateStatus: (status) => status === 200 || status === 503 });
+        return { sha: data?.release?.sha ?? null, builtAt: data?.release?.builtAt ?? null };
+    },
+};
+
 // ============================================
 // TENANT MANAGEMENT
 // ============================================

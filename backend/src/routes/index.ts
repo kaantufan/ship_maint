@@ -90,12 +90,29 @@ router.get('/health', async (req, res) => {
     }
 });
 
+const RELEASE_SHA = /^[0-9a-f]{40}$/;
+
+/**
+ * Build identity for the operator console: commit SHA and build time only, each
+ * null unless well formed. deploy.sh exports NERYTH_RELEASE_SHA (compose passes it
+ * to the backend); nothing sets NERYTH_RELEASE_BUILT_AT yet, so it reads null.
+ */
+export function releaseIdentity(env: NodeJS.ProcessEnv = process.env): { sha: string | null; builtAt: string | null } {
+    const sha = env.NERYTH_RELEASE_SHA;
+    const builtAt = env.NERYTH_RELEASE_BUILT_AT ? new Date(env.NERYTH_RELEASE_BUILT_AT) : null;
+    return {
+        sha: sha && RELEASE_SHA.test(sha) ? sha : null,
+        builtAt: builtAt && Number.isFinite(builtAt.getTime()) ? builtAt.toISOString() : null,
+    };
+}
+
 // Admin-only detailed health: full metrics for ops dashboards.
 router.get('/health/detailed', authenticateAdmin, async (req, res) => {
     const pkg = require('../../package.json');
     const checks: Record<string, any> = {
         status: 'ok',
         version: pkg.version,
+        release: releaseIdentity(),
         uptime: Math.floor((Date.now() - startTime) / 1000),
         timestamp: new Date().toISOString(),
         memory: {

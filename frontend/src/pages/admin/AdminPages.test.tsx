@@ -54,6 +54,7 @@ const mocks = vi.hoisted(() => {
             update: vi.fn(),
             resetPassword: vi.fn(),
         },
+        adminReleaseAPI: { backend: vi.fn() },
         toast: { success: vi.fn(), error: vi.fn() },
     };
 });
@@ -68,6 +69,7 @@ vi.mock('../../services/adminApi', async (importOriginal) => {
         tenantsAPI: mocks.tenantsAPI,
         adminTenantUsersAPI: mocks.adminTenantUsersAPI,
         adminUsersAPI: mocks.adminUsersAPI,
+        adminReleaseAPI: mocks.adminReleaseAPI,
     };
 });
 
@@ -157,6 +159,7 @@ beforeEach(() => {
     resetStores();
 
     mocks.adminAuthAPI.me.mockResolvedValue(adminUser);
+    mocks.adminReleaseAPI.backend.mockResolvedValue({ sha: null, builtAt: null });
     mocks.analyticsAPI.getOverview.mockResolvedValue({ totalUsers: 128, activeUsers24h: 42, totalTenants: 18, totalWorks: 940, worksThisMonth: 86 });
     mocks.analyticsAPI.getUsers.mockResolvedValue({ dailyActive: [{ date: '2026-07-10', count: 12 }], newUsers: [] });
     mocks.analyticsAPI.getWorks.mockResolvedValue({ creationTrend: [{ date: '2026-07-10', count: 8 }], statusDistribution: [{ status: 'open', count: 4 }, { status: 'completed', count: 3 }] });
