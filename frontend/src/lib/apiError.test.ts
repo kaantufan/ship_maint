@@ -109,6 +109,16 @@ describe('localizeApiErrorMessage status fallback', () => {
             .toBe((tr.errors as Record<string, string>)[generic]);
     });
 
+    it.each(['TRIAL_EXPIRED', 'SUBSCRIPTION_EXPIRED', 'TENANT_SUSPENDED', 'FACILITY_INACTIVE', 'FEATURE_DISABLED'])(
+        'gives the non-permission 403 code %s its own text instead of "no permission"',
+        async (code) => {
+            await i18next.changeLanguage('tr');
+            const text = localizeApiErrorMessage(code, 'English text', 403);
+            expect(text).toBe((tr.errors as Record<string, string>)[code]);
+            expect(text).not.toBe(tr.errors.FORBIDDEN);
+        },
+    );
+
     it('keeps the generic text for other statuses and the English text in English', async () => {
         await i18next.changeLanguage('tr');
         expect(localizeApiErrorMessage('SOME_UNMAPPED_CODE', 'English text', 422)).toBe(tr.errors.generic);
