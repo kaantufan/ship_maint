@@ -108,7 +108,11 @@ function reminderRows(
     const step = reminderStep(days);
     if (step === null || recipients.length === 0) return [];
     const started = stepStart(item.date, step);
-    const current = recipients.filter((recipient) => !recipient.since || started >= recipient.since);
+    // A day of slack: steps start at the date's time of day (usually 00:00 UTC) but are sent at
+    // 05:00, so someone who joined between the two still gets that day's step.
+    const current = recipients.filter((recipient) => (
+        !recipient.since || started.getTime() >= recipient.since.getTime() - DAY_MS
+    ));
     if (current.length === 0) return [];
     const past = step === 0;
     const certificate = item.kind === 'certificate';

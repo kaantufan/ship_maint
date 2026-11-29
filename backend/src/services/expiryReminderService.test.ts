@@ -278,6 +278,27 @@ describe('enqueueCompanyExpiryReminders', () => {
         });
     });
 
+    it('still gives the step of that day to someone who joined after it started but before the 05:00 run', async () => {
+        // c-1 enters its 30-day step at 00:00 UTC today (expiry 00:00 UTC in 30 days).
+        const midnight = new Date('2026-11-29T00:00:00.000Z');
+        const run = new Date('2026-11-29T05:00:00.000Z');
+        const db = tenantDb({
+            user: {
+                findMany: vi.fn().mockResolvedValue([
+                    person('admin-0300', 'Joined 03:00', { createdAt: new Date('2026-11-29T03:00:00.000Z') }),
+                    person('admin-late', 'Joined a day and a minute later', { createdAt: new Date(midnight.getTime() + DAY + 60_000) }),
+                ]),
+            },
+            facilityAssignment: { findMany: vi.fn().mockResolvedValue([]) },
+        });
+        db.notificationOutbox.findFirst.mockResolvedValue({ id: 'earlier-reminder' });
+        db.certificate.findMany.mockResolvedValueOnce([certificate('c-1', new Date(midnight.getTime() + 30 * DAY))]);
+
+        await enqueueCompanyExpiryReminders(db as never, 'company-1', run);
+
+        expect(queuedRows(db).map((row) => row.recipientId)).toEqual(['admin-0300']);
+    });
+
     it('skips people who cannot sign in, such as an invitation not yet accepted', async () => {
         const db = tenantDb({
             user: {
