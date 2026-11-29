@@ -1261,7 +1261,7 @@ function AccessManagementContent() {
                                     <Link to="/settings?tab=ranks" className="font-medium text-n-accent hover:underline">
                                         {t('accessManagement.createRank', 'Create a duty')}
                                     </Link>{' '}
-                                    <Link to="/facility-setup" className="font-medium text-n-accent hover:underline">
+                                    <Link to="/facilities?create=true" className="font-medium text-n-accent hover:underline">
                                         {t('accessManagement.addFacility', 'Add a facility')}
                                     </Link>
                                     <span className="mt-1 block text-n-muted">

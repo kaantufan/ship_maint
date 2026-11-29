@@ -123,7 +123,7 @@ export default function PersonalAssistant() {
         {
             icon: Buildings,
             label: t('welcome.actions.myFacilities'),
-            action: () => handleClose('/my-facilities'),
+            action: () => handleClose('/facilities'),
         },
     ];
 

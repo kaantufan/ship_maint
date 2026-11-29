@@ -89,7 +89,7 @@ export default function MyFacilities() {
             {i18t('facilities.startAdding', { facility: t.facility })}
           </p>
           {canCreate && (
-            <Link to="/facility-setup" className="btn-accent inline-flex items-center gap-2">
+            <Link to="/facilities?create=true" className="btn-accent inline-flex items-center gap-2">
               <Plus size={16} />
               {i18t('facilities.create')}
             </Link>
@@ -108,7 +108,7 @@ export default function MyFacilities() {
         </div>
         {canCreate && (
           <Link
-            to="/facility-setup"
+            to="/facilities?create=true"
             className="btn-accent inline-flex items-center gap-2 whitespace-nowrap"
           >
             <Plus size={16} />

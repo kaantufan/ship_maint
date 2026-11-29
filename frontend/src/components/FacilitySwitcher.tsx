@@ -239,7 +239,7 @@ export default function FacilitySwitcher() {
               <button
                 onClick={() => {
                   setOpen(false);
-                  navigate('/my-facilities');
+                  navigate('/facilities');
                 }}
                 className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm text-n-accent hover:bg-n-panel-alt/50 transition-colors duration-150"
               >
