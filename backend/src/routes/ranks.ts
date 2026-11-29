@@ -5,6 +5,7 @@ import {authenticate, requireRole, validateRankCreate, validateRankUpdate} from 
 import { LogAction, Prisma, UserRole } from '@prisma/client';
 import { validateRankLevelCascade, validatePermissionCascade } from '../utils/permissionCascade';
 import { invalidateUserCache } from '../middleware/auth';
+import { errorResponse } from '../utils/errors';
 import { disconnectPersonnelSockets } from '../socket/socketServer';
 import {
     COMPANY_AUTHENTICATION_STATE_SELECT,
@@ -30,8 +31,8 @@ function canManageRanks(actor: RankManagerActor): boolean {
     return actor.rank?.canCreateRanks === true;
 }
 
-function rankMutationError(statusCode: number, message: string): Error {
-    return Object.assign(new Error(message), { statusCode });
+function rankMutationError(statusCode: number, message: string, code?: string): Error {
+    return Object.assign(new Error(message), { statusCode, code });
 }
 
 async function lockAndReloadRankActor(
@@ -112,7 +113,7 @@ function validateRankCascadeForActor(
             actor.rank.maxManageableLevel,
             targetLevel,
         )
-    ) throw rankMutationError(403, 'Cannot modify a rank at or above your level');
+    ) throw rankMutationError(403, 'Cannot modify a rank at or above your level', 'RANK_LEVEL_FORBIDDEN');
     if (
         requestedLevel !== undefined
         && !validateRankLevelCascade(
@@ -120,18 +121,19 @@ function validateRankCascadeForActor(
             actor.rank.maxManageableLevel,
             requestedLevel,
         )
-    ) throw rankMutationError(403, 'Cannot set rank level at or above your level');
+    ) throw rankMutationError(403, 'Cannot set rank level at or above your level', 'RANK_LEVEL_FORBIDDEN');
     if (permissions && permissions.length > 0) {
         const cascade = validatePermissionCascade(actor.rank.permissions, permissions, actor.role);
         if (!cascade.valid) {
             throw rankMutationError(
                 403,
                 `Cannot assign permissions you don't have: ${cascade.invalidPermissions.join(', ')}`,
+                'RANK_PERMISSION_FORBIDDEN',
             );
         }
     }
     if (canApprove === true) {
-        throw rankMutationError(403, 'Only administrators can grant approval rights');
+        throw rankMutationError(403, 'Only administrators can grant approval rights', 'RANK_APPROVAL_ADMIN_ONLY');
     }
 }
 
@@ -198,11 +200,11 @@ router.post('/', authenticate, canManageRanksMiddleware, validateRankCreate,
             res.status(201).json({ success: true, data: rank });
         } catch (error: any) {
             if (error.statusCode) {
-                res.status(error.statusCode).json({ success: false, error: error.message });
+                errorResponse(res, error.statusCode, error.message, error.code);
                 return;
             }
             if (error.code === 'P2002') {
-                res.status(400).json({ success: false, error: 'Rank name already exists' });
+                res.status(400).json({ success: false, error: { code: 'NAME_ALREADY_EXISTS', message: 'Rank name already exists' } });
                 return;
             }
             res.status(500).json({ success: false, error: 'Failed to create rank' });
@@ -299,11 +301,11 @@ router.put('/:id', authenticate, canManageRanksMiddleware, validateRankUpdate,
             res.json({ success: true, data: result.rank });
         } catch (error: any) {
             if (error.statusCode) {
-                res.status(error.statusCode).json({ success: false, error: error.message });
+                errorResponse(res, error.statusCode, error.message, error.code);
                 return;
             }
             if (error.code === 'P2002') {
-                res.status(400).json({ success: false, error: 'Rank name already exists' });
+                res.status(400).json({ success: false, error: { code: 'NAME_ALREADY_EXISTS', message: 'Rank name already exists' } });
                 return;
             }
             res.status(500).json({ success: false, error: 'Failed to update rank' });
@@ -332,14 +334,14 @@ router.delete('/:id', authenticate, requireRole('ADMIN'),
                 });
                 if (!existing) throw rankMutationError(404, 'Rank not found');
                 if (existing._count.users > 0) {
-                    throw rankMutationError(400, 'Cannot delete: rank is assigned to users');
+                    throw rankMutationError(400, 'Cannot delete: rank is assigned to users', 'RANK_IN_USE');
                 }
                 await tx.rank.delete({ where: { id: req.params.id } });
             });
             res.json({ success: true, message: 'Rank deleted' });
         } catch (error: any) {
             if (error.statusCode) {
-                res.status(error.statusCode).json({ success: false, error: error.message });
+                errorResponse(res, error.statusCode, error.message, error.code);
                 return;
             }
             res.status(500).json({ success: false, error: 'Failed to delete rank' });
