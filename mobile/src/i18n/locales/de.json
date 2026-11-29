@@ -719,7 +719,11 @@
         "appearance": "Darstellung und Sprache",
         "security": "Sicherheit und Geräte",
         "privacy": "Datenschutz und Kontolöschung"
-      }
+      },
+      "signOutUnsentTitle": "Noch nicht gesendete Arbeit",
+      "signOutUnsentBody": "Noch nicht an das Büro gesendet ({{count}}): {{names}}. Wenn Sie sich jetzt abmelden, wird diese Arbeit möglicherweise nie gesendet.",
+      "signOutCheckFailed": "Dieses Telefon konnte nicht prüfen, ob Arbeit ungesendet ist. Wenn Sie sich jetzt abmelden, wird ungesendete Arbeit möglicherweise nie gesendet.",
+      "signOutAnyway": "Trotzdem abmelden"
     },
     "delivery": {
       "disabled": "Deaktiviert",
@@ -939,6 +943,27 @@
         "title": "Kontozugriff nicht verfügbar",
         "description": "Neryth konnte den Kontostatus nicht sicher bestätigen. Der betriebliche Zugriff bleibt gesperrt."
       }
+    }
+  },
+  "unsentWork": {
+    "title": "Nicht an das Büro gesendete Arbeit",
+    "count": "Nicht gesendet: {{count}}",
+    "share": "Zusammenfassung teilen",
+    "reasons": {
+      "FROZEN": "Ihr Zugriff hat sich geändert oder Sie haben sich abgemeldet, bevor dies gesendet wurde. Es bleibt auf diesem Telefon, kann aber nicht mehr gesendet werden. Teilen Sie die Zusammenfassung mit dem Büro.",
+      "REMOVED": "Das Büro hat diesen Auftrag neu zugewiesen, storniert oder abgeschlossen, bevor dieses Telefon das Senden bestätigt hat. Fragen Sie im Büro, ob er angekommen ist, und teilen Sie die Zusammenfassung.",
+      "FAILED": "Der Server hat dies nicht angenommen. Öffnen Sie das Sync-Center, um es zu korrigieren, oder teilen Sie die Zusammenfassung mit dem Büro.",
+      "WAITING": "Wartet auf das Senden. Gesendet wird, während Neryth geöffnet und entsperrt ist und eine Verbindung besteht.",
+      "NOT_SUBMITTED": "Auf diesem Telefon begonnen, aber nicht abgeschlossen."
+    },
+    "summary": {
+      "finished": "Abgeschlossen: {{time}}",
+      "notFinished": "Nicht abgeschlossen",
+      "checklist": "Checkliste:",
+      "unanswered": "nicht beantwortet",
+      "meter": "Zählerstand: {{value}}",
+      "comment": "Kommentar: {{comment}}",
+      "evidence": "Auf diesem Telefon gespeicherte Fotos und Dateien: {{count}}"
     }
   }
 }

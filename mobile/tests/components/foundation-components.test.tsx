@@ -49,6 +49,7 @@ const mockRuntime = {
     ? [mockFieldContext.facility, ...(mockSecondFacility ? [{ ...mockFieldContext.facility, id: '00000000-0000-4000-8000-0000000000f2', name: 'Vessel B' }] : [])]
     : []),
   logout: jest.fn(async () => undefined),
+  listUnsentWork: jest.fn(async (): Promise<readonly any[]> => []),
   requestAccountDeletion: jest.fn(async () => undefined),
   resumeOnline: jest.fn(async () => undefined),
   recoverSyncAttention: jest.fn(),
@@ -199,6 +200,7 @@ beforeEach(async () => {
     replayed: false,
   });
   mockRuntime.logout.mockReset().mockResolvedValue(undefined);
+  mockRuntime.listUnsentWork.mockReset().mockResolvedValue([]);
   mockRuntime.requestAccountDeletion.mockReset().mockResolvedValue(undefined);
   mockRuntime.resumeOnline.mockReset().mockResolvedValue(undefined);
   mockRuntime.recoverSyncAttention.mockReset().mockResolvedValue({
@@ -715,6 +717,38 @@ test('sign-out rejection records a fixed event and preserves the existing action
   diagnostic.mockRestore();
   enabled.mockRestore();
   view.unmount();
+});
+
+test('sign-out with unsent work names the jobs and signs out only after an explicit confirmation', async () => {
+  const unsent = (localId: string, title: string, reason: string) => ({
+    localId, facilityId, workOrderId: null, title, assetName: null, status: 'QUEUED', reason,
+    completedAt: null, checklist: [], meterValue: null, comment: '', evidenceCount: 1,
+  });
+  mockRuntime.logout.mockClear();
+  mockRuntime.listUnsentWork.mockResolvedValue([
+    unsent('local-a', 'Bilge pump check', 'WAITING'),
+    unsent('local-b', 'Old frozen job', 'FROZEN'),
+  ]);
+  const view = renderWithQuery(<MorePanel />);
+  fireEvent.press(view.getByTestId('sign-out'));
+  await waitFor(() => expect(view.getByTestId('sign-out-unsent')).toBeOnTheScreen());
+  expect(view.getByTestId('sign-out-unsent-body')).toHaveTextContent(/Bilge pump check/);
+  expect(view.getByTestId('sign-out-unsent-body')).not.toHaveTextContent(/Old frozen job/);
+  expect(mockRuntime.logout).not.toHaveBeenCalled();
+  fireEvent.press(view.getByTestId('sign-out-unsent-cancel'));
+  await waitFor(() => expect(view.getByTestId('sign-out')).toBeOnTheScreen());
+  fireEvent.press(view.getByTestId('sign-out'));
+  await waitFor(() => expect(view.getByTestId('sign-out-confirm')).toBeOnTheScreen());
+  fireEvent.press(view.getByTestId('sign-out-confirm'));
+  await waitFor(() => expect(mockRuntime.logout).toHaveBeenCalledTimes(1));
+  // Frozen work cannot be lost by signing out, so it alone never asks.
+  mockRuntime.listUnsentWork.mockResolvedValue([unsent('local-b', 'Old frozen job', 'FROZEN')]);
+  view.unmount();
+  const frozenOnly = renderWithQuery(<MorePanel />);
+  await waitFor(() => expect(within(frozenOnly.getByTestId('unsent-work')).getByText('Old frozen job')).toBeOnTheScreen());
+  fireEvent.press(frozenOnly.getByTestId('sign-out'));
+  await waitFor(() => expect(mockRuntime.logout).toHaveBeenCalledTimes(2));
+  frozenOnly.unmount();
 });
 
 test('delivery card reserves its needs-action row so a status flap never reflows the controls below it', () => {

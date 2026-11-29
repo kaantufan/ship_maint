@@ -719,7 +719,11 @@
         "appearance": "Apariencia e idioma",
         "security": "Seguridad y dispositivos",
         "privacy": "Privacidad y eliminación de la cuenta"
-      }
+      },
+      "signOutUnsentTitle": "Trabajo aún no enviado",
+      "signOutUnsentBody": "Aún no enviado a la oficina ({{count}}): {{names}}. Si cierra sesión ahora, es posible que este trabajo nunca se envíe.",
+      "signOutCheckFailed": "Este teléfono no pudo comprobar si hay trabajo sin enviar. Si cierra sesión ahora, es posible que el trabajo sin enviar nunca se envíe.",
+      "signOutAnyway": "Cerrar sesión de todos modos"
     },
     "delivery": {
       "disabled": "Desactivado",
@@ -939,6 +943,27 @@
         "title": "Acceso a la cuenta no disponible",
         "description": "Neryth no pudo confirmar de forma segura el estado de la cuenta. El acceso operativo permanece bloqueado."
       }
+    }
+  },
+  "unsentWork": {
+    "title": "Trabajo no enviado a la oficina",
+    "count": "Sin enviar: {{count}}",
+    "share": "Compartir resumen",
+    "reasons": {
+      "FROZEN": "Su acceso cambió o cerró sesión antes de que esto se enviara. Se conserva en este teléfono, pero ya no se puede enviar. Comparta el resumen con la oficina.",
+      "REMOVED": "La oficina reasignó, canceló o cerró este trabajo antes de que este teléfono confirmara el envío. Pregunte a la oficina si llegó y comparta el resumen.",
+      "FAILED": "El servidor no lo aceptó. Abra el Centro de sincronización para corregirlo o comparta el resumen con la oficina.",
+      "WAITING": "Pendiente de envío. Se envía mientras Neryth está abierta y desbloqueada y hay conexión.",
+      "NOT_SUBMITTED": "Iniciado en este teléfono, pero sin terminar."
+    },
+    "summary": {
+      "finished": "Terminado: {{time}}",
+      "notFinished": "Sin terminar",
+      "checklist": "Lista de control:",
+      "unanswered": "sin respuesta",
+      "meter": "Lectura del contador: {{value}}",
+      "comment": "Comentario: {{comment}}",
+      "evidence": "Fotos y archivos guardados en este teléfono: {{count}}"
     }
   }
 }

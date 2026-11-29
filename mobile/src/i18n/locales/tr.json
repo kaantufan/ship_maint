@@ -719,7 +719,11 @@
         "appearance": "Görünüm ve dil",
         "security": "Güvenlik ve cihazlar",
         "privacy": "Gizlilik ve hesap silme"
-      }
+      },
+      "signOutUnsentTitle": "Gönderilmemiş iş var",
+      "signOutUnsentBody": "Henüz ofise ulaşmadı ({{count}}): {{names}}. Şimdi çıkış yaparsanız bu iş hiç gönderilemeyebilir.",
+      "signOutCheckFailed": "Bu telefon gönderilmemiş işi denetleyemedi. Şimdi çıkış yaparsanız gönderilmemiş iş hiç gönderilemeyebilir.",
+      "signOutAnyway": "Yine de çıkış yap"
     },
     "delivery": {
       "disabled": "Kapalı",
@@ -939,6 +943,27 @@
         "title": "Hesap erişimi kullanılamıyor",
         "description": "Neryth hesap durumunu güvenli biçimde doğrulayamadı. Operasyonel erişim kilitli kalacak."
       }
+    }
+  },
+  "unsentWork": {
+    "title": "Ofise gönderilmemiş iş",
+    "count": "Gönderilmedi: {{count}}",
+    "share": "Özeti paylaş",
+    "reasons": {
+      "FROZEN": "Bu iş gönderilmeden önce yetkiniz değişti ya da çıkış yaptınız. Telefonda saklanıyor ama artık gönderilemez. Özeti ofisle paylaşın.",
+      "REMOVED": "Bu telefon gönderildiğini doğrulamadan önce ofis işi başkasına verdi, iptal etti ya da kapattı. Ulaşıp ulaşmadığını ofise sorun ve özeti paylaşın.",
+      "FAILED": "Sunucu bunu kabul etmedi. Düzeltmek için Eşitleme Merkezi'ni açın ya da özeti ofisle paylaşın.",
+      "WAITING": "Gönderilmeyi bekliyor. Neryth açık, kilidi açık ve bağlantı varken gönderilir.",
+      "NOT_SUBMITTED": "Bu telefonda başlandı ama bitirilmedi."
+    },
+    "summary": {
+      "finished": "Bitiş: {{time}}",
+      "notFinished": "Bitirilmedi",
+      "checklist": "Kontrol listesi:",
+      "unanswered": "cevaplanmadı",
+      "meter": "Sayaç okuması: {{value}}",
+      "comment": "Yorum: {{comment}}",
+      "evidence": "Bu telefonda saklanan fotoğraf ve dosya: {{count}}"
     }
   }
 }

@@ -719,7 +719,11 @@
         "appearance": "Appearance and language",
         "security": "Security and devices",
         "privacy": "Privacy and account deletion"
-      }
+      },
+      "signOutUnsentTitle": "Work not sent yet",
+      "signOutUnsentBody": "Not yet sent to the office ({{count}}): {{names}}. If you sign out now, this work may never be sent.",
+      "signOutCheckFailed": "This phone could not check for unsent work. If you sign out now, unsent work may never be sent.",
+      "signOutAnyway": "Sign out anyway"
     },
     "delivery": {
       "disabled": "Disabled",
@@ -939,6 +943,27 @@
         "title": "Account access unavailable",
         "description": "Neryth could not safely confirm the account state. Operational access remains locked."
       }
+    }
+  },
+  "unsentWork": {
+    "title": "Work not sent to the office",
+    "count": "Not sent: {{count}}",
+    "share": "Share summary",
+    "reasons": {
+      "FROZEN": "Your access changed or you signed out before this was sent. It is kept on this phone but can no longer be sent. Share the summary with the office.",
+      "REMOVED": "The office reassigned, cancelled or closed this job before this phone confirmed it was sent. Ask the office whether it arrived, and share the summary.",
+      "FAILED": "The server did not accept this. Open the Sync Center to fix it, or share the summary with the office.",
+      "WAITING": "Waiting to be sent. It is sent while Neryth is open and unlocked with a connection.",
+      "NOT_SUBMITTED": "Started on this phone but not finished."
+    },
+    "summary": {
+      "finished": "Finished: {{time}}",
+      "notFinished": "Not finished",
+      "checklist": "Checklist:",
+      "unanswered": "not answered",
+      "meter": "Meter reading: {{value}}",
+      "comment": "Comment: {{comment}}",
+      "evidence": "Photos and files kept on this phone: {{count}}"
     }
   }
 }

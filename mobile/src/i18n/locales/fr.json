@@ -719,7 +719,11 @@
         "appearance": "Apparence et langue",
         "security": "Sécurité et appareils",
         "privacy": "Confidentialité et suppression du compte"
-      }
+      },
+      "signOutUnsentTitle": "Travail pas encore envoyé",
+      "signOutUnsentBody": "Pas encore envoyé au bureau ({{count}}) : {{names}}. Si vous vous déconnectez maintenant, ce travail risque de ne jamais être envoyé.",
+      "signOutCheckFailed": "Ce téléphone n’a pas pu vérifier s’il reste du travail non envoyé. Si vous vous déconnectez maintenant, ce travail risque de ne jamais être envoyé.",
+      "signOutAnyway": "Se déconnecter quand même"
     },
     "delivery": {
       "disabled": "Désactivé",
@@ -939,6 +943,27 @@
         "title": "Accès au compte indisponible",
         "description": "Neryth n’a pas pu confirmer l’état du compte en toute sécurité. L’accès opérationnel reste verrouillé."
       }
+    }
+  },
+  "unsentWork": {
+    "title": "Travail non envoyé au bureau",
+    "count": "Non envoyé : {{count}}",
+    "share": "Partager le résumé",
+    "reasons": {
+      "FROZEN": "Votre accès a changé ou vous vous êtes déconnecté avant l’envoi. Ce travail reste sur ce téléphone mais ne peut plus être envoyé. Partagez le résumé avec le bureau.",
+      "REMOVED": "Le bureau a réattribué, annulé ou clôturé cette intervention avant que ce téléphone confirme l’envoi. Demandez au bureau si elle est arrivée et partagez le résumé.",
+      "FAILED": "Le serveur ne l’a pas accepté. Ouvrez le Centre de synchronisation pour corriger, ou partagez le résumé avec le bureau.",
+      "WAITING": "En attente d’envoi. L’envoi se fait lorsque Neryth est ouverte, déverrouillée et connectée.",
+      "NOT_SUBMITTED": "Commencé sur ce téléphone mais pas terminé."
+    },
+    "summary": {
+      "finished": "Terminé : {{time}}",
+      "notFinished": "Non terminé",
+      "checklist": "Liste de contrôle :",
+      "unanswered": "sans réponse",
+      "meter": "Relevé du compteur : {{value}}",
+      "comment": "Commentaire : {{comment}}",
+      "evidence": "Photos et fichiers conservés sur ce téléphone : {{count}}"
     }
   }
 }

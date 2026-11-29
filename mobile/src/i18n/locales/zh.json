@@ -719,7 +719,11 @@
         "appearance": "外观和语言",
         "security": "安全和设备",
         "privacy": "隐私和账户删除"
-      }
+      },
+      "signOutUnsentTitle": "有尚未发送的工作",
+      "signOutUnsentBody": "尚未送达办公室（{{count}}）：{{names}}。如果现在退出登录，这些工作可能永远无法发送。",
+      "signOutCheckFailed": "此手机无法检查是否有未发送的工作。如果现在退出登录，未发送的工作可能永远无法发送。",
+      "signOutAnyway": "仍然退出登录"
     },
     "delivery": {
       "disabled": "已停用",
@@ -939,6 +943,27 @@
         "title": "账户访问不可用",
         "description": "Neryth 无法安全确认账户状态。作业访问将保持锁定。"
       }
+    }
+  },
+  "unsentWork": {
+    "title": "未发送到办公室的工作",
+    "count": "未发送：{{count}}",
+    "share": "分享摘要",
+    "reasons": {
+      "FROZEN": "在发送之前，您的权限已变更或您已退出登录。该工作保存在此手机上，但已无法发送。请将摘要分享给办公室。",
+      "REMOVED": "在此手机确认发送之前，办公室已重新分配、取消或关闭此工作。请向办公室确认是否已收到，并分享摘要。",
+      "FAILED": "服务器未接受此工作。请打开同步中心进行修正，或将摘要分享给办公室。",
+      "WAITING": "等待发送。仅在 Neryth 打开、已解锁且有网络连接时发送。",
+      "NOT_SUBMITTED": "已在此手机上开始，但尚未完成。"
+    },
+    "summary": {
+      "finished": "完成时间：{{time}}",
+      "notFinished": "未完成",
+      "checklist": "检查清单：",
+      "unanswered": "未回答",
+      "meter": "仪表读数：{{value}}",
+      "comment": "备注：{{comment}}",
+      "evidence": "保存在此手机上的照片和文件：{{count}}"
     }
   }
 }

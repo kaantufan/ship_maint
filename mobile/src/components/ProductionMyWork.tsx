@@ -16,6 +16,7 @@ import { SubscriptionStatusCard } from './SubscriptionStatusCard';
 import { AssignedWorkList } from './AssignedWorkList';
 import { FieldStatePanel } from './FieldStatePanel';
 import { SyncCenter } from './SyncCenter';
+import { UnsentWorkCard, stuckUnsentWork, useUnsentWork } from './UnsentWorkCard';
 import { canExecuteAssignedWork } from '@/features/work-execution';
 import { ContainerTransition } from './motion';
 import { useNavigationStore } from '@/store/navigationStore';
@@ -216,6 +217,7 @@ export function ProductionMyWork() {
   // query implementation from fetching data for a runner that is not mounted.
   const selectedWorkRunnerAllowed = !requester && selectedWork !== null && !blocked && !loading;
   const detail = useWorkDetail(selectedWorkRunnerAllowed ? selectedWork!.workOrderId : null);
+  const unsentWork = useUnsentWork();
   const cameraCaptureOverride = runtime.cameraCaptureOverride?.();
   // Task mode: work being executed (an editable local draft) fills the screen (tab bar hidden, dock
   // pinned). The not-started overview and submitted receipts keep the tab bar. Presentation only;
@@ -348,6 +350,7 @@ export function ProductionMyWork() {
       <View accessibilityElementsHidden={!browsingAssignedWork}
         importantForAccessibility={browsingAssignedWork ? 'auto' : 'no-hide-descendants'}
         style={!browsingAssignedWork ? styles.hidden : undefined}>
+        {!requester ? <UnsentWorkCard items={stuckUnsentWork(unsentWork.data)} testID="unsent-work-home" /> : null}
         {assignedWorkList}
       </View>
       <View accessibilityElementsHidden={browsingAssignedWork}

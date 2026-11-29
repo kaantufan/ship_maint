@@ -719,7 +719,11 @@
         "appearance": "Aparência e idioma",
         "security": "Segurança e dispositivos",
         "privacy": "Privacidade e exclusão da conta"
-      }
+      },
+      "signOutUnsentTitle": "Trabalho ainda não enviado",
+      "signOutUnsentBody": "Ainda não enviado ao escritório ({{count}}): {{names}}. Se você sair agora, este trabalho pode nunca ser enviado.",
+      "signOutCheckFailed": "Este telefone não conseguiu verificar se há trabalho não enviado. Se você sair agora, o trabalho não enviado pode nunca ser enviado.",
+      "signOutAnyway": "Sair mesmo assim"
     },
     "delivery": {
       "disabled": "Desativado",
@@ -939,6 +943,27 @@
         "title": "Acesso à conta indisponível",
         "description": "A Neryth não conseguiu confirmar com segurança o estado da conta. O acesso operacional permanece bloqueado."
       }
+    }
+  },
+  "unsentWork": {
+    "title": "Trabalho não enviado ao escritório",
+    "count": "Não enviado: {{count}}",
+    "share": "Compartilhar resumo",
+    "reasons": {
+      "FROZEN": "Seu acesso mudou ou você saiu antes de isto ser enviado. Fica guardado neste telefone, mas não pode mais ser enviado. Compartilhe o resumo com o escritório.",
+      "REMOVED": "O escritório reatribuiu, cancelou ou encerrou este trabalho antes de este telefone confirmar o envio. Pergunte ao escritório se chegou e compartilhe o resumo.",
+      "FAILED": "O servidor não aceitou isto. Abra a Central de sincronização para corrigir ou compartilhe o resumo com o escritório.",
+      "WAITING": "Aguardando envio. É enviado enquanto o Neryth está aberto e desbloqueado e há conexão.",
+      "NOT_SUBMITTED": "Iniciado neste telefone, mas não concluído."
+    },
+    "summary": {
+      "finished": "Concluído: {{time}}",
+      "notFinished": "Não concluído",
+      "checklist": "Lista de verificação:",
+      "unanswered": "sem resposta",
+      "meter": "Leitura do medidor: {{value}}",
+      "comment": "Comentário: {{comment}}",
+      "evidence": "Fotos e arquivos guardados neste telefone: {{count}}"
     }
   }
 }

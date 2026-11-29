@@ -25,7 +25,8 @@ import { SuccessNotice } from './SuccessNotice';
 import { SubscriptionDetailsCard } from './SubscriptionDetailsCard';
 import { SyncCenter } from './SyncCenter';
 import { useInbox, useSyncRecoveryReceipts } from '@/field/queries';
-import { workDraftEvidenceItems } from '@/features/work-execution';
+import { workDraftEvidenceItems, type UnsentWork } from '@/features/work-execution';
+import { UnsentWorkCard, stuckUnsentWork, useUnsentWork } from './UnsentWorkCard';
 import { isDisposableMobileE2eEnabled, recordDevelopmentE2eSettingsDiagnostic } from '@/e2e/developmentE2e';
 import type { SettingsDiagnosticEvent } from '@/e2e/settingsDiagnostics';
 
@@ -46,7 +47,10 @@ export function MorePanel() {
   const deliveryError = useDeliveryStore((state) => state.errorCode);
   const [actionError, setActionError] = useState(false);
   const [switchedFacilityId, setSwitchedFacilityId] = useState<string | null>(null);
+  // Set when sign-out found work this phone has not sent (null list: the check itself failed).
+  const [signOutConfirm, setSignOutConfirm] = useState<{ unsent: readonly UnsentWork[] | null } | null>(null);
   const signOutDiagnostic = logoutDiagnostic();
+  const unsentWork = useUnsentWork();
   const facilities = runtime.availableFacilities();
   const facilityBusy = snapshot.facilitySelection.status === 'SWITCHING'
     || snapshot.facilitySelection.status === 'VERIFYING';
@@ -84,6 +88,7 @@ export function MorePanel() {
             }}
           />
           <Action label={t('field.more.syncNow')} variant="primary" disabled={!snapshot.online || !canWrite} onError={() => setActionError(true)} onPress={() => runtime.resumeOnline()} testID="sync-now" />
+          <UnsentWorkCard items={stuckUnsentWork(unsentWork.data)} />
         </View>
       </ListSection>
       {snapshot.draft && workDraftEvidenceItems(snapshot.draft).some((evidence) => evidence.state === 'LOW_STORAGE') ? (
@@ -152,7 +157,41 @@ export function MorePanel() {
         />
       </ListSection>
       {actionError ? <Text accessibilityRole="alert" style={[styles.body, { color: palette.critical }]} testID="more-action-error">{t('field.more.actionFailed')}</Text> : null}
-      <Action label={t('field.more.signOut')} {...(signOutDiagnostic ? { diagnostic: signOutDiagnostic } : {})} onError={() => setActionError(true)} onPress={() => runtime.logout()} testID="sign-out" />
+      {signOutConfirm ? (
+        <FieldRecordCard status={t('states.needsAction.label')} statusTone="critical" testID="sign-out-unsent" title={t('field.more.signOutUnsentTitle')}>
+          <View style={styles.stack}>
+            <Text accessibilityRole="alert" style={[styles.body, { color: palette.critical }]} testID="sign-out-unsent-body">
+              {signOutConfirm.unsent
+                ? t('field.more.signOutUnsentBody', {
+                  count: signOutConfirm.unsent.length,
+                  names: signOutConfirm.unsent.map((work) => work.title).join(', '),
+                })
+                : t('field.more.signOutCheckFailed')}
+            </Text>
+            {snapshot.online && canWrite ? (
+              <Action label={t('field.more.syncNow')} variant="primary" onError={() => setActionError(true)} onPress={async () => {
+                setSignOutConfirm(null);
+                await runtime.resumeOnline();
+              }} testID="sign-out-unsent-sync" />
+            ) : null}
+            <Action label={t('actions.cancel')} onPress={() => setSignOutConfirm(null)} testID="sign-out-unsent-cancel" />
+            <Action label={t('field.more.signOutAnyway')} {...(signOutDiagnostic ? { diagnostic: signOutDiagnostic } : {})} onError={() => setActionError(true)} onPress={() => runtime.logout()} testID="sign-out-confirm" />
+          </View>
+        </FieldRecordCard>
+      ) : (
+        <Action label={t('field.more.signOut')} {...(signOutDiagnostic ? { diagnostic: signOutDiagnostic } : {})} onError={() => setActionError(true)} onPress={async () => {
+          let unsent: readonly UnsentWork[] | null;
+          try {
+            // Already frozen or removed work cannot be lost by signing out; everything else can.
+            unsent = (await runtime.listUnsentWork()).filter((work) => work.reason !== 'FROZEN' && work.reason !== 'REMOVED');
+          } catch {
+            unsent = null;
+          }
+          if (unsent !== null && unsent.length === 0) return runtime.logout();
+          setSignOutConfirm({ unsent });
+          return undefined;
+        }} testID="sign-out" />
+      )}
     </View>
   );
 }
