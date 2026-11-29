@@ -1539,6 +1539,8 @@
     "pendingTitle": "Check your email",
     "queuedTruth": "Your request was accepted and the verification email was queued. Delivery and inbox placement are not confirmed.",
     "inboxGuidance": "Use the verification link when it arrives. If you cannot find it, check Spam or Junk before trying again.",
+    "noEmailHint": "No email after a few minutes? The workspace code you chose may already be in use, or this email may already have an account. Try again with a different workspace code, or sign in.",
+    "tryDifferentCode": "Try a different workspace code",
     "copyright": "© {{year}} Neryth. All rights reserved.",
     "successToast": "Your request was accepted; email verification is pending.",
     "failedToast": "Registration failed. Please try again.",

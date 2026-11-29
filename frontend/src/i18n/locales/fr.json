@@ -2209,6 +2209,8 @@
     "pendingTitle": "Consultez votre messagerie",
     "queuedTruth": "Votre demande a été acceptée et l’e-mail de vérification a été mis en file. La livraison et l’arrivée en boîte de réception ne sont pas confirmées.",
     "inboxGuidance": "Utilisez le lien à sa réception. S’il est absent, vérifiez les courriers indésirables avant de réessayer.",
+    "noEmailHint": "Aucun e-mail après quelques minutes ? Le code d’espace de travail choisi est peut-être déjà utilisé, ou cette adresse a peut-être déjà un compte. Réessayez avec un autre code d’espace de travail, ou connectez-vous.",
+    "tryDifferentCode": "Essayer un autre code d’espace de travail",
     "copyright": "© {{year}} Neryth. Tous droits réservés.",
     "successToast": "Votre demande a été acceptée ; la vérification de l’e-mail est en attente.",
     "failedToast": "L'inscription a échoué. Veuillez réessayer.",

@@ -1539,6 +1539,8 @@
     "pendingTitle": "E-postanızı kontrol edin",
     "queuedTruth": "Talebiniz kabul edildi ve doğrulama e-postası kuyruğa alındı. Teslimat ve gelen kutusuna ulaşma doğrulanmış değildir.",
     "inboxGuidance": "E-posta ulaştığında doğrulama bağlantısını kullanın. Bulamazsanız yeniden denemeden önce Spam veya Gereksiz klasörünü kontrol edin.",
+    "noEmailHint": "Birkaç dakika içinde e-posta gelmediyse seçtiğiniz çalışma alanı kodu zaten kullanılıyor olabilir ya da bu e-postayla zaten bir hesap açılmış olabilir. Farklı bir çalışma alanı koduyla yeniden deneyin veya giriş yapın.",
+    "tryDifferentCode": "Farklı bir çalışma alanı kodu dene",
     "copyright": "© {{year}} Neryth. Tüm hakları saklıdır.",
     "successToast": "Talebiniz kabul edildi; e-posta doğrulaması bekleniyor.",
     "failedToast": "Kayıt başarısız. Lütfen tekrar deneyin.",

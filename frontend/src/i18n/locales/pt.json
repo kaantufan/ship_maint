@@ -2209,6 +2209,8 @@
     "pendingTitle": "Verifique seu e-mail",
     "queuedTruth": "Sua solicitação foi aceita e o e-mail de verificação entrou na fila. A entrega e a chegada à caixa de entrada não estão confirmadas.",
     "inboxGuidance": "Use o link quando ele chegar. Se não o encontrar, verifique Spam ou Lixo eletrônico antes de tentar novamente.",
+    "noEmailHint": "Nenhum e-mail depois de alguns minutos? O código de espaço de trabalho escolhido pode já estar em uso, ou este e-mail pode já ter uma conta. Tente novamente com outro código de espaço de trabalho ou entre.",
+    "tryDifferentCode": "Tentar outro código de espaço de trabalho",
     "copyright": "© {{year}} Neryth. Todos os direitos reservados.",
     "successToast": "Sua solicitação foi aceita; a verificação do e-mail está pendente.",
     "failedToast": "Falha no cadastro. Tente novamente.",

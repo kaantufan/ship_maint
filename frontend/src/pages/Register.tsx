@@ -215,9 +215,23 @@ export default function Register() {
                             <h1 className="mb-3 text-2xl font-bold text-n-text">{t('register.pendingTitle')}</h1>
                             <p className="text-sm leading-relaxed text-n-text-sub">{t('register.queuedTruth')}</p>
                             <p className="mt-3 text-sm leading-relaxed text-n-muted">{t('register.inboxGuidance')}</p>
-                            <Link to="/login" className="mt-6 inline-flex min-h-11 items-center text-sm font-medium text-n-accent hover:underline">
-                                {t('register.signIn')}
-                            </Link>
+                            {/* The API answers a taken code like a fresh sign-up (anti-enumeration), so name both causes here. */}
+                            <p className="mt-3 text-sm leading-relaxed text-n-muted">{t('register.noEmailHint')}</p>
+                            <div className="mt-6 flex flex-col items-center gap-1">
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setSubmitted(false);
+                                        setTimeout(() => document.getElementById('register-subdomain')?.focus(), 0);
+                                    }}
+                                    className="inline-flex min-h-11 items-center text-sm font-medium text-n-accent hover:underline"
+                                >
+                                    {t('register.tryDifferentCode')}
+                                </button>
+                                <Link to="/login" className="inline-flex min-h-11 items-center text-sm font-medium text-n-accent hover:underline">
+                                    {t('register.signIn')}
+                                </Link>
+                            </div>
                         </div>
                     ) : mode === 'loading' ? (
                         <div role="status" aria-live="polite" className="py-10 text-center text-sm text-n-muted">{t('common.loading')}</div>

@@ -2209,6 +2209,8 @@
     "pendingTitle": "Revise su correo",
     "queuedTruth": "Su solicitud fue aceptada y el correo de verificación quedó en cola. La entrega y la llegada a la bandeja no están confirmadas.",
     "inboxGuidance": "Use el enlace cuando llegue. Si no lo encuentra, revise Spam o Correo no deseado antes de volver a intentarlo.",
+    "noEmailHint": "¿No llega ningún correo tras unos minutos? Es posible que el código de espacio de trabajo elegido ya esté en uso o que este correo ya tenga una cuenta. Inténtelo de nuevo con otro código de espacio de trabajo o inicie sesión.",
+    "tryDifferentCode": "Probar otro código de espacio de trabajo",
     "copyright": "© {{year}} Neryth. Todos los derechos reservados.",
     "successToast": "Su solicitud fue aceptada; la verificación del correo está pendiente.",
     "failedToast": "El registro falló. Inténtelo de nuevo.",

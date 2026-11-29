@@ -1988,6 +1988,8 @@
     "pendingTitle": "Prüfen Sie Ihre E-Mail",
     "queuedTruth": "Ihre Anfrage wurde angenommen und die Bestätigungs-E-Mail wurde in die Warteschlange gestellt. Zustellung und Posteingang sind nicht bestätigt.",
     "inboxGuidance": "Verwenden Sie den Bestätigungslink nach Erhalt. Prüfen Sie Spam oder Junk, bevor Sie es erneut versuchen.",
+    "noEmailHint": "Nach einigen Minuten keine E-Mail? Der gewählte Arbeitsbereichscode wird möglicherweise schon verwendet, oder für diese E-Mail gibt es bereits ein Konto. Versuchen Sie es mit einem anderen Arbeitsbereichscode erneut oder melden Sie sich an.",
+    "tryDifferentCode": "Anderen Arbeitsbereichscode versuchen",
     "copyright": "© {{year}} Neryth. Alle Rechte vorbehalten.",
     "successToast": "Ihre Anfrage wurde angenommen; die E-Mail-Bestätigung steht aus.",
     "failedToast": "Registrierung fehlgeschlagen. Bitte versuchen Sie es erneut.",
