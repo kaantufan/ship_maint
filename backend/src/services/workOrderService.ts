@@ -100,6 +100,16 @@ export class WorkOrderMaterialsNotReturnedError extends BusinessRuleError {
     }
 }
 
+/** The planned-maintenance scheduler recognises its own orders by part + type PLANNED. */
+export class WorkOrderPlannedEquipmentLockedError extends BusinessRuleError {
+    readonly code = 'WORK_ORDER_PLANNED_EQUIPMENT_LOCKED';
+
+    constructor(message = 'The system and part of a planned maintenance work order cannot be changed') {
+        super(message);
+        this.name = 'WorkOrderPlannedEquipmentLockedError';
+    }
+}
+
 type WorkOrderActor = { id: string; companyId: string; role: UserRole };
 type WorkOrderExecutionActor = Pick<WorkOrderActor, 'id' | 'companyId'> &
     Partial<Pick<WorkOrderActor, 'role'>>;
@@ -556,7 +566,9 @@ export async function updateWorkOrder(
     db: TenantPrismaClient,
     id: string,
     input: UpdateWorkOrderInput,
-    user: WorkOrderActor
+    user: WorkOrderActor,
+    /** Set for a WORK_ORDER_CREATE-only editor: they may edit orders they created or are assigned. */
+    options: { ownOnly?: boolean } = {},
 ) {
     const existing = await db.workOrder.findFirst({
         where: { id, deletedAt: null }
@@ -564,6 +576,10 @@ export async function updateWorkOrder(
 
     if (!existing) {
         throw new BusinessRuleError('Work order not found');
+    }
+
+    if (options.ownOnly && existing.createdById !== user.id && existing.assignedToId !== user.id) {
+        throw new WorkOrderAuthorizationError('Only its creator, its assignee or a work-order manager may edit this work order');
     }
 
     if (['COMPLETED', 'CANCELLED'].includes(existing.status)) {
@@ -575,11 +591,26 @@ export async function updateWorkOrder(
         throw new OptimisticLockError();
     }
 
+    const changes = (value: string | null | undefined, current: string | null) => value !== undefined && (value || null) !== current;
+    const facilityMoved = changes(input.facilityId, existing.facilityId);
+    const systemChanged = changes(input.systemId, existing.systemId);
+    const partChanged = changes(input.partId, existing.partId);
+    const assigneeChanged = changes(input.assignedToId, existing.assignedToId);
+
+    if (existing.type === 'PLANNED' && (systemChanged || partChanged)) {
+        throw new WorkOrderPlannedEquipmentLockedError();
+    }
+
+    // Re-check only what this request changes (a moved facility re-checks everything that must
+    // belong to it), so a since-deactivated assignee does not block an unrelated edit.
+    const target = <K extends 'facilityId' | 'systemId' | 'partId' | 'assignedToId'>(key: K) =>
+        (input[key] === undefined ? existing[key] : input[key]) || undefined;
+    const equipmentChanged = facilityMoved || systemChanged || partChanged;
     await validateWorkOrderRelations(db, {
-        facilityId: input.facilityId === undefined ? (existing.facilityId || undefined) : (input.facilityId || undefined),
-        systemId: input.systemId === undefined ? (existing.systemId || undefined) : (input.systemId || undefined),
-        partId: input.partId === undefined ? (existing.partId || undefined) : (input.partId || undefined),
-        assignedToId: input.assignedToId === undefined ? (existing.assignedToId || undefined) : (input.assignedToId || undefined),
+        facilityId: target('facilityId'),
+        systemId: equipmentChanged ? target('systemId') : undefined,
+        partId: equipmentChanged ? target('partId') : undefined,
+        assignedToId: facilityMoved || assigneeChanged ? target('assignedToId') : undefined,
     }, user);
 
     const updateData: any = { version: { increment: 1 } };

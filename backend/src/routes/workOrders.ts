@@ -24,6 +24,7 @@ import {
     BusinessRuleError,
     WorkOrderAuthorizationError,
     WorkOrderMaterialsNotReturnedError,
+    WorkOrderPlannedEquipmentLockedError,
     assertNoUnreturnedMaterials,
     addWorkOrderChecklistItem,
     toggleWorkOrderChecklistItem,
@@ -86,6 +87,8 @@ function handleServiceError(res: Response, error: unknown, fallbackMessage: stri
         res.status(403).json({ error: { code: error.code, message: error.message } });
     } else if (error instanceof WorkOrderMaterialsNotReturnedError) {
         res.status(422).json({ success: false, error: { code: error.code, message: error.message } });
+    } else if (error instanceof WorkOrderPlannedEquipmentLockedError) {
+        res.status(400).json({ success: false, error: { code: error.code, message: error.message } });
     } else if (error instanceof OptimisticLockError) {
         res.status(409).json({ success: false, error: error.message });
     } else if (error instanceof InvalidStatusTransitionError) {
@@ -584,15 +587,14 @@ router.put('/:id',
             }
 
             const user = req.user!;
+            const canManage = isAdminRole(user.role) || Boolean(user.rank?.permissions?.includes('WORK_ORDER_MANAGE'));
             // Reassigning is a WORK_ORDER_MANAGE action (PATCH /:id/assign); CREATE alone must not reach it through PUT.
-            if (req.body.assignedToId !== undefined
-                && !isAdminRole(user.role)
-                && !user.rank?.permissions?.includes('WORK_ORDER_MANAGE')) {
+            if (req.body.assignedToId !== undefined && !canManage) {
                 res.status(403).json({ success: false, error: 'Insufficient permissions' });
                 return;
             }
             const db = getTenantPrisma(user.companyId);
-            const updated = await updateWorkOrder(db, req.params.id, req.body, user);
+            const updated = await updateWorkOrder(db, req.params.id, req.body, user, { ownOnly: !canManage });
             res.json({ success: true, data: updated });
         } catch (error) {
             handleServiceError(res, error, 'Failed to update work order');

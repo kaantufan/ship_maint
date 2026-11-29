@@ -86,7 +86,15 @@ vi.mock('../services/workOrderService', () => {
             this.name = 'WorkOrderMaterialsNotReturnedError';
         }
     };
+    const _WorkOrderPlannedEquipmentLockedError = class extends _BusinessRuleError {
+        readonly code = 'WORK_ORDER_PLANNED_EQUIPMENT_LOCKED';
+        constructor(m = 'The system and part of a planned maintenance work order cannot be changed') {
+            super(m);
+            this.name = 'WorkOrderPlannedEquipmentLockedError';
+        }
+    };
     return {
+        WorkOrderPlannedEquipmentLockedError: _WorkOrderPlannedEquipmentLockedError,
         assertNoUnreturnedMaterials: vi.fn(),
         WorkOrderMaterialsNotReturnedError: _WorkOrderMaterialsNotReturnedError,
         createWorkOrder: vi.fn(),
@@ -126,6 +134,7 @@ import {
     InvalidStatusTransitionError,
     BusinessRuleError,
     WorkOrderMaterialsNotReturnedError,
+    WorkOrderPlannedEquipmentLockedError,
     assertNoUnreturnedMaterials} from '../services/workOrderService';
 import { createMockReq, createMockRes, createMockUser, createMockPersonnel } from '../__tests__/helpers';
 import { createMockPrisma } from '../__tests__/helpers/mockPrisma';
@@ -1088,6 +1097,24 @@ describe('PUT /:id - update work order', () => {
         expect(next).not.toHaveBeenCalled();
     });
 
+    it.each([
+        ['a create-only technician, limited to own orders', createMockPersonnel({ rank: { ...createMockPersonnel().rank!, permissions: ['WORK_ORDER_CREATE'] } }), true],
+        ['a work-order manager', createMockPersonnel({ rank: { ...createMockPersonnel().rank!, permissions: ['WORK_ORDER_MANAGE'] } }), false],
+        ['an admin', createMockUser(), false],
+    ])('passes the edit scope for %s', async (_label, user, ownOnly) => {
+        vi.mocked(updateWorkOrder).mockResolvedValue(buildWorkOrder({ id: 'wo-1' }) as never);
+        await handler(createMockReq({ user, params: { id: 'wo-1' }, body: { title: 'T', version: 1 } }), createMockRes());
+        expect(updateWorkOrder).toHaveBeenCalledWith(mockPrisma, 'wo-1', { title: 'T', version: 1 }, user, { ownOnly });
+    });
+
+    it('answers a coded 400 when a planned order would move to another part', async () => {
+        vi.mocked(updateWorkOrder).mockRejectedValue(new WorkOrderPlannedEquipmentLockedError());
+        const res = createMockRes();
+        await handler(createMockReq({ user: createMockUser(), params: { id: 'wo-1' }, body: { partId: 'p2', version: 1 } }), res);
+        expect(res.statusCode).toBe(400);
+        expect(res.body.error.code).toBe('WORK_ORDER_PLANNED_EQUIPMENT_LOCKED');
+    });
+
     it('should update work order successfully', async () => {
         const updated = buildWorkOrder({ id: 'wo-1', title: 'Updated' });
         (updateWorkOrder as any).mockResolvedValue(updated);
@@ -1780,6 +1807,14 @@ describe('GET /stats/summary - work order stats', () => {
 // =====================================================================
 describe('handleServiceError - BusinessRuleError mapping', () => {
     const handler = getRouteHandler(router, 'put', '/:id');
+
+    it('answers 400 (not 422) for an invalid creation status, like the other create validation errors', async () => {
+        const create = getRouteHandler(router, 'post', '/');
+        vi.mocked(createWorkOrder).mockRejectedValue(new BusinessRuleError('status must be DRAFT or OPEN'));
+        const res = createMockRes();
+        await create(createMockReq({ user: createMockUser(), body: { title: 'T', status: 'COMPLETED' } }), res);
+        expect(res.statusCode).toBe(400);
+    });
 
     it('should map BusinessRuleError with "must be" to 400', async () => {
         (updateWorkOrder as any).mockRejectedValue(

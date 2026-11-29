@@ -17,6 +17,7 @@ import {
     WorkOrderCompletionRequiredError,
     WorkOrderAuthorizationError,
     WorkOrderMaterialsNotReturnedError,
+    WorkOrderPlannedEquipmentLockedError,
     assertNoUnreturnedMaterials,
     CreateWorkOrderInput,
     UpdateWorkOrderInput,
@@ -444,6 +445,62 @@ describe('updateWorkOrder', () => {
         await expect(
             updateWorkOrder(db, 'wo-1', { version: 2, title: 'X' }, testUser)
         ).rejects.toThrow(OptimisticLockError);
+    });
+
+    describe('edit rules', () => {
+        const technician = { id: 'tech-1', companyId: 'company-1', role: UserRole.TECHNICIAN };
+        const stubUpdated = (existing: Record<string, unknown>) => {
+            db.workOrder.findFirst.mockResolvedValueOnce(existing).mockResolvedValueOnce({ ...existing, version: 2 });
+            db.facility.findFirst.mockResolvedValue({ id: 'facility-1' });
+            db.facilityAssignment.findFirst.mockResolvedValue({ id: 'assignment-1' });
+        };
+
+        it('lets a create-only editor change an order they created or are assigned, nothing else', async () => {
+            db.workOrder.findFirst.mockResolvedValueOnce(buildWorkOrder({ type: 'CORRECTIVE', version: 1, createdById: 'someone', assignedToId: 'other' }));
+            await expect(updateWorkOrder(db, 'wo-1', { version: 1, title: 'X' }, technician, { ownOnly: true }))
+                .rejects.toBeInstanceOf(WorkOrderAuthorizationError);
+            expect(db.workOrder.updateMany).not.toHaveBeenCalled();
+
+            stubUpdated(buildWorkOrder({ type: 'CORRECTIVE', version: 1, createdById: 'tech-1' }));
+            await expect(updateWorkOrder(db, 'wo-1', { version: 1, title: 'Mine' }, technician, { ownOnly: true })).resolves.toBeTruthy();
+
+            stubUpdated(buildWorkOrder({ type: 'CORRECTIVE', version: 1, createdById: 'someone', assignedToId: 'tech-1' }));
+            await expect(updateWorkOrder(db, 'wo-1', { version: 1, title: 'Assigned' }, technician, { ownOnly: true })).resolves.toBeTruthy();
+        });
+
+        it('refuses to move a planned order to another part or system, but allows other fields', async () => {
+            const planned = buildWorkOrder({ type: 'PLANNED', version: 1, systemId: 'system-1', partId: 'part-1' });
+            for (const change of [{ partId: 'part-2' }, { partId: null }, { systemId: 'system-2' }]) {
+                db.workOrder.findFirst.mockResolvedValueOnce(planned);
+                await expect(updateWorkOrder(db, 'wo-1', { version: 1, ...change }, testUser))
+                    .rejects.toBeInstanceOf(WorkOrderPlannedEquipmentLockedError);
+            }
+            expect(db.workOrder.updateMany).not.toHaveBeenCalled();
+
+            stubUpdated(planned);
+            await expect(updateWorkOrder(db, 'wo-1', { version: 1, partId: 'part-1', title: 'Same part' }, testUser)).resolves.toBeTruthy();
+        });
+
+        it('does not re-validate an unchanged assignee, system or part', async () => {
+            // The assignee was deactivated and the part removed since; neither lookup would succeed.
+            stubUpdated(buildWorkOrder({ type: 'CORRECTIVE', version: 1, systemId: 'system-1', partId: 'part-1', assignedToId: 'gone' }));
+            await updateWorkOrder(db, 'wo-1', { version: 1, systemId: 'system-1', description: 'More detail' }, testUser);
+
+            expect(db.user.findFirst).not.toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ id: 'gone' }) }));
+            expect(db.system.findFirst).not.toHaveBeenCalled();
+            expect(db.part.findFirst).not.toHaveBeenCalled();
+            expect(db.workOrder.updateMany).toHaveBeenCalledTimes(1);
+        });
+
+        it('still validates a part that is being changed, with its current system', async () => {
+            db.workOrder.findFirst.mockResolvedValueOnce(buildWorkOrder({ type: 'CORRECTIVE', version: 1, systemId: 'system-1', partId: 'part-1' }));
+            db.facility.findFirst.mockResolvedValue({ id: 'facility-1' });
+            db.system.findFirst.mockResolvedValue({ facilityId: 'facility-1' });
+            db.part.findFirst.mockResolvedValue({ systemId: 'system-9', system: { facilityId: 'facility-1' } });
+
+            await expect(updateWorkOrder(db, 'wo-1', { version: 1, partId: 'part-2' }, testUser))
+                .rejects.toThrow('Part must belong to the selected system');
+        });
     });
 
     it('updates work order and increments version', async () => {
