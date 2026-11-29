@@ -29,7 +29,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const RELEASE_SHA = /^[0-9a-f]{40}$/;
 // Read-time redaction of untrusted error text (stored rows are never rewritten).
 // C0/C1 controls except tab and newline, and bidi overrides/isolates that could reorder text on screen.
-const CONTROL_AND_BIDI = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F‎‏‪-‮⁦-⁩]/g;
+// eslint-disable-next-line no-control-regex -- matching control characters is the point of this pattern
+const CONTROL_AND_BIDI =/[\u0000-\u0008\u000B-\u001F\u007F-\u009F‎‏‪-‮⁦-⁩]/g;
 const URL_WITH_QUERY = /[^\s"'()<>]+\?[^\s"'()<>]+/g;
 // Broader than the ingest list: any parameter whose name contains a secret-like word (camelCase, &amp; split), or is pass/pwd.
 // Name tested in the replacer (SECRET_PARAM_NAME), for the same backtracking reason as SECRET_PAIR.
