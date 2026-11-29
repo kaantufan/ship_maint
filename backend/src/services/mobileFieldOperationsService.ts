@@ -857,6 +857,13 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
                 await assertCurrentFieldDevice(tx, currentAuth, authority.databaseNow);
                 assertMobileWorkReviewRole(currentAuth);
                 const resolvedFacility = await resolveFacility(tx, currentAuth, command.facilityId);
+                // The web review's order: user, then facility and assignment. The account lock above
+                // holds the user row only when the company has a subscription, so lock it here too.
+                await tx.$queryRaw(Prisma.sql`
+                    SELECT "id" FROM "users"
+                    WHERE "id" = ${currentAuth.user.id} AND "companyId" = ${currentAuth.user.companyId}
+                    FOR UPDATE
+                `);
                 const facility = await lockCurrentFieldFacility(tx, currentAuth, resolvedFacility);
                 requireMobileCapability(facility, MOBILE_FIELD_CAPABILITIES.WORK_WRITE);
 

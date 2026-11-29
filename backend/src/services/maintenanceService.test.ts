@@ -494,6 +494,11 @@ describe('maintenanceService', () => {
                 },
             )).resolves.toMatchObject({ status: MaintenanceStatus.APPROVED });
             expect(db.$transaction).not.toHaveBeenCalled();
+            // Web and mobile share this order; the mobile caller takes user, facility, assignment first.
+            const lockedTables = db.$queryRaw.mock.calls.map((call) => (
+                (call[0] as TemplateStringsArray).join('?').match(/FROM "(\w+)"/)?.[1]
+            ));
+            expect(lockedTables).toEqual(['users', 'facilities', 'facility_assignments', 'work_orders', 'parts']);
         });
 
         describe('work order audit (DB-01)', () => {
