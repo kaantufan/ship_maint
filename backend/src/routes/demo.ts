@@ -37,7 +37,7 @@ router.post('/seed', async (req: Request, res: Response) => {
         if (existingFacilities > 0) {
             res.status(409).json({
                 success: false,
-                error: 'Demo data already loaded. Clear existing data first.'});
+                error: { code: 'DEMO_ALREADY_SEEDED', message: 'Demo data already loaded. Clear existing data first.' } });
             return;
         }
 
@@ -51,7 +51,7 @@ router.post('/seed', async (req: Request, res: Response) => {
         if ((error as { code?: string })?.code === 'DEMO_ALREADY_SEEDED') {
             res.status(409).json({
                 success: false,
-                error: 'Demo data already loaded. Clear existing data first.'});
+                error: { code: 'DEMO_ALREADY_SEEDED', message: 'Demo data already loaded. Clear existing data first.' } });
             return;
         }
         logger.error('Demo seed error', { error, companyId: req.user?.companyId });

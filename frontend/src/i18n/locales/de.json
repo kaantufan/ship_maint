@@ -1477,7 +1477,8 @@
     "PERSONNEL_NOT_FOUND_OR_ACTIVE": "Einige der gewählten Personen sind bereits aktiv oder existieren nicht mehr. Aktualisieren Sie die Liste.",
     "PERSONNEL_FACILITY_SCOPE_FORBIDDEN": "Sie können nur Personal in den Ihnen zugewiesenen Anlagen verwalten.",
     "PERSONNEL_DELETED": "Stellen Sie dieses Konto wieder her, bevor Sie seinen Zugriff ändern.",
-    "PART_FACILITY_MISMATCH": "Zugewiesene Teile müssen zu einer der Anlagen der Person gehören."
+    "PART_FACILITY_MISMATCH": "Zugewiesene Teile müssen zu einer der Anlagen der Person gehören.",
+    "DEMO_ALREADY_SEEDED": "Dieser Arbeitsbereich enthält bereits Daten, daher können keine Demodaten geladen werden. Wenn es Demodaten sind, löschen Sie sie zuerst unter „Einstellungen“."
   },
   "chat": {
     "helpAssistant": "Hilfe-Assistent",

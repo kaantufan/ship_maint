@@ -1477,7 +1477,8 @@
     "PERSONNEL_NOT_FOUND_OR_ACTIVE": "部分所选人员已处于活跃状态或已不存在。请刷新列表。",
     "PERSONNEL_FACILITY_SCOPE_FORBIDDEN": "您只能管理分配给您的设施中的人员。",
     "PERSONNEL_DELETED": "更改此账户的访问权限前，请先恢复该账户。",
-    "PART_FACILITY_MISMATCH": "分配的部件必须属于该人员的某个设施。"
+    "PART_FACILITY_MISMATCH": "分配的部件必须属于该人员的某个设施。",
+    "DEMO_ALREADY_SEEDED": "此工作区已有数据，因此无法加载演示数据。如果这些是演示数据，请先在“设置”中清除。"
   },
   "chat": {
     "helpAssistant": "帮助助手",

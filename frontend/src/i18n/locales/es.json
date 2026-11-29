@@ -1477,7 +1477,8 @@
     "PERSONNEL_NOT_FOUND_OR_ACTIVE": "Algunas de las personas seleccionadas ya están activas o ya no existen. Actualice la lista.",
     "PERSONNEL_FACILITY_SCOPE_FORBIDDEN": "Solo puede gestionar al personal de las instalaciones que tiene asignadas.",
     "PERSONNEL_DELETED": "Restaure esta cuenta antes de cambiar su acceso.",
-    "PART_FACILITY_MISMATCH": "Las piezas asignadas deben pertenecer a una de las instalaciones de la persona."
+    "PART_FACILITY_MISMATCH": "Las piezas asignadas deben pertenecer a una de las instalaciones de la persona.",
+    "DEMO_ALREADY_SEEDED": "Este espacio de trabajo ya tiene datos, por lo que no se pueden cargar datos de demostración. Si son datos de demostración, bórrelos primero en Configuración."
   },
   "chat": {
     "helpAssistant": "Asistente de ayuda",

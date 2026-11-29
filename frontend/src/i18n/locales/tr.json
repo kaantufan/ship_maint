@@ -1827,7 +1827,8 @@
     "PERSONNEL_NOT_FOUND_OR_ACTIVE": "Seçilen kişilerden bazıları zaten aktif ya da artık yok. Listeyi yenileyin.",
     "PERSONNEL_FACILITY_SCOPE_FORBIDDEN": "Yalnızca size atanmış tesislerdeki personeli yönetebilirsiniz.",
     "PERSONNEL_DELETED": "Erişimini değiştirmeden önce bu hesabı geri yükleyin.",
-    "PART_FACILITY_MISMATCH": "Atanan parçalar kişinin tesislerinden birine ait olmalı."
+    "PART_FACILITY_MISMATCH": "Atanan parçalar kişinin tesislerinden birine ait olmalı.",
+    "DEMO_ALREADY_SEEDED": "Bu çalışma alanında zaten veri var; demo verisi yüklenemez. Bu veri demo verisiyse önce Ayarlar'dan temizleyin."
   },
   "photos": {
     "title": "Fotoğraflar",

@@ -1477,7 +1477,8 @@
     "PERSONNEL_NOT_FOUND_OR_ACTIVE": "選択した人の一部は、すでに有効か、存在しなくなっています。一覧を更新してください。",
     "PERSONNEL_FACILITY_SCOPE_FORBIDDEN": "管理できるのは、自分に割り当てられた施設の人員だけです。",
     "PERSONNEL_DELETED": "アクセス権を変更する前に、このアカウントを復元してください。",
-    "PART_FACILITY_MISMATCH": "割り当てる部品は、その人の施設のいずれかに属している必要があります。"
+    "PART_FACILITY_MISMATCH": "割り当てる部品は、その人の施設のいずれかに属している必要があります。",
+    "DEMO_ALREADY_SEEDED": "このワークスペースにはすでにデータがあるため、デモデータを読み込めません。デモデータの場合は、先に「設定」で消去してください。"
   },
   "chat": {
     "helpAssistant": "ヘルプアシスタント",

@@ -1827,7 +1827,8 @@
     "PERSONNEL_NOT_FOUND_OR_ACTIVE": "Some of the selected people are already active or no longer exist. Refresh the list.",
     "PERSONNEL_FACILITY_SCOPE_FORBIDDEN": "You can only manage people in the facilities assigned to you.",
     "PERSONNEL_DELETED": "Restore this account before changing its access.",
-    "PART_FACILITY_MISMATCH": "Assigned parts must belong to one of the person's facilities."
+    "PART_FACILITY_MISMATCH": "Assigned parts must belong to one of the person's facilities.",
+    "DEMO_ALREADY_SEEDED": "This workspace already has data, so demo data cannot be loaded. If it is demo data, clear it first in Settings."
   },
   "photos": {
     "title": "Photos",
