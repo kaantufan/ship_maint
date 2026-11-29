@@ -457,11 +457,10 @@ describe('FacilityDetail responsive hierarchy actions', () => {
             .mockRejectedValueOnce({
                 response: {
                     status: 409,
+                    // Shape after services/client.ts normalizes the { error: { code, message } } envelope.
                     data: {
-                        error: {
-                            code: 'OPTIMISTIC_LOCK',
-                            message: 'unsafe raw server conflict',
-                        },
+                        errorCode: 'OPTIMISTIC_LOCK',
+                        error: 'unsafe raw server conflict',
                     },
                 },
             })
@@ -856,5 +855,25 @@ describe('FacilityDetail QR scan landing (audit item 4)', () => {
         await screen.findByRole('button', { expanded: false });
         expect(document.querySelector('[aria-current="true"]')).toBeNull();
         expect(scrollIntoView).not.toHaveBeenCalled();
+    });
+});
+
+describe('FacilityDetail part update errors as services/client exposes them (review point 6)', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mockAuthState.user.role = 'ADMIN';
+        mockFacilitiesAPI.getById.mockResolvedValue({ data: facility });
+    });
+
+    it('shows the localized server message for a rule error instead of the generic failure', async () => {
+        mockPartsAPI.update.mockRejectedValue({
+            response: { status: 400, data: { errorCode: 'RUNNING_HOURS_USE_READING', error: 'Change the counter with Update Counter.' } },
+        });
+        renderPage();
+        fireEvent.click(await screen.findByRole('button', { expanded: false }));
+        fireEvent.click(screen.getByRole('button', { name: `Edit: ${facility.systems[0].parts[0].name}` }));
+        fireEvent.submit(screen.getByPlaceholderText('facilities.partNamePlaceholder').closest('form')!);
+
+        await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith('Change the counter with Update Counter.'));
     });
 });

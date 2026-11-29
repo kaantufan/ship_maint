@@ -231,10 +231,11 @@ export default function FacilityDetail() {
             mutationFn: ({ partId, data }: { partId: string; data: any }) => partsAPI.update(partId, data),
             onSuccess: async () => { await reconcileHierarchyWrite(); toast.success(i18t('facilities.partUpdated', { part: t.part })); setPartModal({ isOpen: false }); },
             onError: async (error: any, variables) => {
-                const errorEnvelope = error.response?.data?.error;
+                // services/client.ts turns { error: { code, message } } into errorCode + a localized error string.
+                const errorCode = error.response?.data?.errorCode ?? error.response?.data?.error?.code;
                 if (
                     error.response?.status === 409
-                    && errorEnvelope?.code === 'OPTIMISTIC_LOCK'
+                    && errorCode === 'OPTIMISTIC_LOCK'
                     && id
                 ) {
                     const detailKey = queryKeys.facilities.detail(id);
@@ -257,10 +258,7 @@ export default function FacilityDetail() {
                     toast.error(i18t('facilities.partVersionConflict', { part: t.part }));
                     return;
                 }
-                toast.error(
-                    errorEnvelope?.message
-                    || i18t('facilities.partUpdateFailed', { part: t.part }),
-                );
+                toast.error(mutationErrorMessage(error, i18t('facilities.partUpdateFailed', { part: t.part })));
             }
         }),
         delete: useMutation({

@@ -138,6 +138,7 @@ export async function updatePartWithVersion(
             where: activePartScope,
             select: {
                 id: true,
+                version: true,
                 createdAt: true,
                 lastMaintenanceDate: true,
                 maintenanceIntervalDays: true,
@@ -150,6 +151,10 @@ export async function updatePartWithVersion(
         });
         if (!existing) {
             return { outcome: 'not_found' } as const;
+        }
+        // A stale form gets the refresh flow before any field rule; the CAS below still guards the write.
+        if (existing.version !== expectedVersion) {
+            return { outcome: 'conflict' } as const;
         }
         // A tracked counter only moves through a running-hours reading, which keeps the no-backwards rule and a log.
         const counterLocked = existing.runningHoursEnabled;

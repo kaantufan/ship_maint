@@ -363,7 +363,7 @@ describe('equipment entered with its real maintenance state (audit item 2)', () 
         expect(derivePartSchedule(base, { runningHoursEnabled: true, currentRunningHours: 5000, maintenanceIntervalHours: 500 }))
             .toEqual({ data: { nextMaintenanceHours: 5500 } });
 
-        db.part.findFirst.mockResolvedValue({ ...base, id: 'part-1' });
+        db.part.findFirst.mockResolvedValue({ ...base, version: 1, id: 'part-1' });
         db.part.updateMany.mockResolvedValue({ count: 1 });
         const res = createMockRes();
         await getRouteHandler('put', '/:id')(
@@ -375,7 +375,7 @@ describe('equipment entered with its real maintenance state (audit item 2)', () 
     });
 
     it('rejects a last-maintenance counter above the current counter on edit', async () => {
-        db.part.findFirst.mockResolvedValue({ ...base, id: 'part-1', runningHoursEnabled: true, currentRunningHours: 300 });
+        db.part.findFirst.mockResolvedValue({ ...base, version: 1, id: 'part-1', runningHoursEnabled: true, currentRunningHours: 300 });
         const res = createMockRes();
 
         await getRouteHandler('put', '/:id')(
@@ -389,7 +389,7 @@ describe('equipment entered with its real maintenance state (audit item 2)', () 
     });
 
     it('writes the recomputed due date together with the edit', async () => {
-        db.part.findFirst.mockResolvedValue({ ...base, id: 'part-1' });
+        db.part.findFirst.mockResolvedValue({ ...base, version: 1, id: 'part-1' });
         db.part.updateMany.mockResolvedValue({ count: 1 });
         const res = createMockRes();
 
@@ -410,7 +410,7 @@ describe('equipment entered with its real maintenance state (audit item 2)', () 
 
 describe('PUT /parts/:id running-hours counter (audit item 3)', () => {
     const existing = {
-        id: 'part-1', createdAt: new Date('2026-06-01T00:00:00.000Z'), lastMaintenanceDate: null, maintenanceIntervalDays: 90,
+        id: 'part-1', version: 1, createdAt: new Date('2026-06-01T00:00:00.000Z'), lastMaintenanceDate: null, maintenanceIntervalDays: 90,
         runningHoursEnabled: true, currentRunningHours: 1250, lastMaintenanceHours: null, maintenanceIntervalHours: null, nextMaintenanceHours: null,
     };
 
@@ -483,5 +483,24 @@ describe('GET /parts search (audit item 5)', () => {
             );
             expect(db.part.findMany.mock.calls[0][0].where).not.toHaveProperty('OR');
         }
+    });
+});
+
+describe('PUT /parts/:id stale form (review point 6)', () => {
+    it('answers a stale version with the 409 refresh flow before checking field rules', async () => {
+        db.part.findFirst.mockResolvedValue({
+            id: 'part-1', version: 3, createdAt: new Date('2026-06-01T00:00:00.000Z'), lastMaintenanceDate: null, maintenanceIntervalDays: 90,
+            runningHoursEnabled: true, currentRunningHours: 1250, lastMaintenanceHours: null, maintenanceIntervalHours: null, nextMaintenanceHours: null,
+        });
+        const res = createMockRes();
+
+        await getRouteHandler('put', '/:id')(
+            createMockReq({ user: createMockPersonnel({ role: UserRole.ADMIN }), params: { id: 'part-1' }, body: { expectedVersion: 2, currentRunningHours: 125 } }),
+            res,
+        );
+
+        expect(res.statusCode).toBe(409);
+        expect(res.body.error.code).toBe('OPTIMISTIC_LOCK');
+        expect(db.part.updateMany).not.toHaveBeenCalled();
     });
 });
