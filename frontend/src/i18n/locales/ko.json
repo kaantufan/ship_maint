@@ -1522,6 +1522,8 @@
     "noNumber": "번호 없음",
     "selectFacilityHint": "사용 가능한 인증서를 보려면 시설을 선택하세요",
     "updateStatus": "상태 업데이트",
+    "statusFollowsDueDate": "예정, 임박, 기한 초과는 기한에 따라 정해집니다. 연장은 기한을 바꾸거나 '연기'를 선택해 기록하세요.",
+    "followDueDate": "기한에 따름",
     "types": {
       "ANNUAL": "연차 검사",
       "INTERMEDIATE": "중간 검사",

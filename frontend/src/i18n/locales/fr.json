@@ -1522,6 +1522,8 @@
     "noNumber": "Aucun numéro",
     "selectFacilityHint": "Sélectionnez une installation pour voir les certificats disponibles",
     "updateStatus": "Mettre à jour le statut",
+    "statusFollowsDueDate": "Planifiée, bientôt due et en retard découlent de la date d'échéance. Pour enregistrer une prolongation, modifiez la date d'échéance ou choisissez Reportée.",
+    "followDueDate": "Suivre la date d'échéance",
     "types": {
       "ANNUAL": "Inspection annuelle",
       "INTERMEDIATE": "Inspection intermédiaire",

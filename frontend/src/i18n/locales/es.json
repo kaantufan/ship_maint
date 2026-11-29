@@ -1522,6 +1522,8 @@
     "noNumber": "Sin número",
     "selectFacilityHint": "Selecciona una instalación para ver los certificados disponibles",
     "updateStatus": "Actualizar Estado",
+    "statusFollowsDueDate": "Programada, próxima y vencida dependen de la fecha de vencimiento. Para registrar una prórroga, cambie la fecha de vencimiento o elija Pospuesta.",
+    "followDueDate": "Según la fecha de vencimiento",
     "types": {
       "ANNUAL": "Inspección anual",
       "INTERMEDIATE": "Inspección intermedia",

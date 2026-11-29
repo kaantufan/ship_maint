@@ -1522,6 +1522,8 @@
     "noNumber": "无编号",
     "selectFacilityHint": "选择设施以查看可用证书",
     "updateStatus": "更新状态",
+    "statusFollowsDueDate": "已计划、即将到期和已逾期由截止日期自动决定。如需记录延期，请修改截止日期或选择“已推迟”。",
+    "followDueDate": "按截止日期",
     "types": {
       "ANNUAL": "年度检验",
       "INTERMEDIATE": "期间检验",

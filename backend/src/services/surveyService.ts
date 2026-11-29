@@ -566,6 +566,11 @@ export async function updateSurvey(
             : null;
     }
 
+    // A new due date (an extension, say) re-derives a date-driven status at once.
+    if (data.dueDate) {
+        updateData.status = deriveSurveyStatus(existing.status, data.dueDate);
+    }
+
     // Auto-update status based on completedDate
     if (data.completedDate) {
         updateData.status = SurveyStatus.COMPLETED;
@@ -616,8 +621,12 @@ export async function updateSurveyStatus(
         throw new Error('Survey not found');
     }
 
+    // SCHEDULED / DUE_SOON / OVERDUE are not a person's choice: any of them means
+    // "follow the due date", so store what the date implies.
     const updateData: Prisma.SurveyUpdateInput = {
-        status,
+        status: DATE_DERIVED_SURVEY_STATUSES.includes(status)
+            ? deriveSurveyStatus(SurveyStatus.SCHEDULED, existing.dueDate)
+            : status,
     };
 
     // Auto-set completed date when status changes to completed

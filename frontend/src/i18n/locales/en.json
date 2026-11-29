@@ -2271,6 +2271,8 @@
     "noNumber": "No number",
     "selectFacilityHint": "Select a facility to see available certificates",
     "updateStatus": "Update Status",
+    "statusFollowsDueDate": "Scheduled, due soon and overdue follow the due date. To record an extension, change the due date or choose Postponed.",
+    "followDueDate": "Follow due date",
     "types": {
       "ANNUAL": "Annual Survey",
       "INTERMEDIATE": "Intermediate Survey",

@@ -2262,6 +2262,8 @@
     "noNumber": "Keine Nummer",
     "selectFacilityHint": "Wählen Sie eine {{facility}} aus, um verfügbare Zertifikate zu sehen",
     "updateStatus": "Status aktualisieren",
+    "statusFollowsDueDate": "Geplant, bald fällig und überfällig ergeben sich aus dem Fälligkeitsdatum. Eine Verlängerung erfassen Sie, indem Sie das Fälligkeitsdatum ändern oder „Verschoben“ wählen.",
+    "followDueDate": "Nach Fälligkeitsdatum",
     "types": {
       "ANNUAL": "Jahresbesichtigung",
       "INTERMEDIATE": "Zwischenbesichtigung",

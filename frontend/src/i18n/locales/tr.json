@@ -2165,6 +2165,8 @@
     "noNumber": "Numara yok",
     "selectFacilityHint": "Mevcut sertifikaları görmek için bir {{facility}} seçin",
     "updateStatus": "Durumu Güncelle",
+    "statusFollowsDueDate": "Planlandı, Yaklaşıyor ve Gecikmiş durumları son tarihe göre değişir. Süre uzatmasını son tarihi değiştirerek ya da Ertelendi'yi seçerek kaydedin.",
+    "followDueDate": "Son tarihe göre",
     "types": {
       "ANNUAL": "Yıllık Sörvey",
       "INTERMEDIATE": "Ara Sörvey",

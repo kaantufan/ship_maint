@@ -1522,6 +1522,8 @@
     "noNumber": "Sem número",
     "selectFacilityHint": "Selecione uma instalação para ver os certificados disponíveis",
     "updateStatus": "Atualizar Status",
+    "statusFollowsDueDate": "Agendada, próxima e atrasada seguem a data de vencimento. Para registrar uma prorrogação, altere a data de vencimento ou escolha Adiada.",
+    "followDueDate": "Seguir a data de vencimento",
     "types": {
       "ANNUAL": "Vistoria anual",
       "INTERMEDIATE": "Vistoria intermediária",

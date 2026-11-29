@@ -1522,6 +1522,8 @@
     "noNumber": "番号なし",
     "selectFacilityHint": "利用可能な証明書を確認するには{{facility}}を選択してください",
     "updateStatus": "ステータスを更新",
+    "statusFollowsDueDate": "予定・まもなく期限・期限超過は期限日から自動で決まります。延長は期限日を変更するか「延期」を選んで記録してください。",
+    "followDueDate": "期限日に従う",
     "types": {
       "ANNUAL": "年次検査",
       "INTERMEDIATE": "中間検査",

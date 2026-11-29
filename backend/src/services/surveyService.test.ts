@@ -15,6 +15,8 @@ import {
     getSurveyStats,
     listSurveys,
     surveyStatusWhere,
+    updateSurvey,
+    updateSurveyStatus,
 } from './surveyService';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -129,3 +131,27 @@ describe('survey reads show the date-derived status', () => {
     });
 });
 
+describe('date-driven survey statuses are not a manual choice', () => {
+    it('stores what the due date implies when SCHEDULED, DUE_SOON or OVERDUE is requested', async () => {
+        tenantDb.survey.findFirst.mockResolvedValue({ id: 's-1', status: SurveyStatus.POSTPONED, dueDate: new Date(Date.now() - 3 * DAY), completedDate: null });
+        tenantDb.survey.update.mockResolvedValue({});
+
+        await updateSurveyStatus('s-1', 'company-1', SurveyStatus.SCHEDULED);
+        expect(tenantDb.survey.update.mock.calls.at(-1)![0].data).toEqual({ status: SurveyStatus.OVERDUE });
+
+        await updateSurveyStatus('s-1', 'company-1', SurveyStatus.POSTPONED);
+        expect(tenantDb.survey.update.mock.calls.at(-1)![0].data).toEqual({ status: SurveyStatus.POSTPONED });
+    });
+
+    it('re-derives a date-driven status at once when the due date is extended', async () => {
+        tenantDb.survey.findFirst.mockResolvedValue({ id: 's-1', status: SurveyStatus.OVERDUE, dueDate: new Date(Date.now() - 3 * DAY) });
+        tenantDb.survey.update.mockResolvedValue({});
+
+        await updateSurvey('s-1', 'company-1', { dueDate: new Date(Date.now() + 90 * DAY) });
+        expect(tenantDb.survey.update.mock.calls.at(-1)![0].data.status).toBe(SurveyStatus.SCHEDULED);
+
+        tenantDb.survey.findFirst.mockResolvedValue({ id: 's-1', status: SurveyStatus.POSTPONED, dueDate: new Date() });
+        await updateSurvey('s-1', 'company-1', { dueDate: new Date(Date.now() + 90 * DAY) });
+        expect(tenantDb.survey.update.mock.calls.at(-1)![0].data.status).toBe(SurveyStatus.POSTPONED);
+    });
+});
