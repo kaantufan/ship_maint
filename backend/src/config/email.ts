@@ -13,6 +13,8 @@ import { checkEmailDeliverability } from '../utils/emailDeliverability';
 const DEFAULT_MAX_ATTEMPTS = 3;
 const DEFAULT_RETRY_BASE_DELAY_MS = 1000;
 const DEFAULT_FROM = 'Neryth <noreply@neryth.com>';
+// Consumer mailboxes: automated product mail sent from one of these is a classic spam signal.
+const FREE_MAIL_DOMAINS = new Set(['gmail.com', 'googlemail.com', 'outlook.com', 'hotmail.com', 'yahoo.com', 'icloud.com']);
 const SENDGRID_INVITATION_SMTP_API = JSON.stringify({
     filters: {
         clicktrack: { settings: { enable: 0, enable_text: false } },
@@ -168,6 +170,12 @@ export const emailSenderPolicy: Readonly<EmailSenderPolicy> = Object.freeze({
     ...(senderPolicy.replyTo ? { replyTo: Object.freeze({ ...senderPolicy.replyTo }) } : {}),
     envelopeFrom: senderPolicy.envelopeFrom,
 });
+
+if (process.env.NODE_ENV === 'production' && FREE_MAIL_DOMAINS.has(safeEmailDomain(senderPolicy.from.address) ?? '')) {
+    logger.warn('Email sender uses a free-mail domain; send from the product domain instead', {
+        senderDomain: safeEmailDomain(senderPolicy.from.address),
+    });
+}
 
 // Backward-compatible read-only display value. Submission always uses the private senderPolicy.
 export const emailFrom = `${emailSenderPolicy.from.name} <${emailSenderPolicy.from.address}>`;

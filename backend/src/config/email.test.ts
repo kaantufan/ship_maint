@@ -111,6 +111,20 @@ describe('email transport submission contract', () => {
         expect(submitted.envelope.from).toBe('bounces@bounce.example.org');
     });
 
+    it.each([
+        ['production', 'Neryth <noreply@gmail.com>', true],
+        ['production', 'Neryth <noreply@GoogleMail.com>', true],
+        ['production', 'Neryth <noreply@neryth.com>', false],
+        ['development', 'Neryth <noreply@outlook.com>', false],
+    ])('in %s warns at startup for %s: %s', async (nodeEnv, from, warns) => {
+        process.env.NODE_ENV = nodeEnv;
+        process.env.EMAIL_FROM = from;
+        await import('./email');
+
+        const warned = mocks.logger.warn.mock.calls.some(([message]) => String(message).includes('free-mail domain'));
+        expect(warned).toBe(warns);
+    });
+
     it('uses the isolated SendGrid invitation STARTTLS profile and exact durable Message-ID', async () => {
         process.env.SENDGRID_INVITATION_SMTP_ENABLED = 'true';
         process.env.SENDGRID_INVITATION_SMTP_API_KEY = 'SG.test-only';
