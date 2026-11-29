@@ -70,6 +70,7 @@ import adminProviderIncidentRoutes from './adminProviderIncidents';
 import adminErrorRoutes from './adminErrors';
 import { authenticateAdmin, requireNonRecoveryAdminSession, authenticate, facilityResolver, checkFacilityFeature } from '../middleware';
 import { requireRole } from '../middleware/requireRole';
+import { requireAdminPermission } from '../middleware/adminAuthorization';
 import { UserRole } from '@prisma/client';
 import { prisma } from '../config/database';
 import { isCoreRequestPlaneReady } from '../services/coreReadiness';
@@ -106,8 +107,9 @@ export function releaseIdentity(env: NodeJS.ProcessEnv = process.env): { sha: st
     };
 }
 
-// Admin-only detailed health: full metrics for ops dashboards.
-router.get('/health/detailed', authenticateAdmin, async (req, res) => {
+// Operator-only detailed health (release, memory, queue state): the same guards as the other operator
+// reads, and security.read like the error summary beside it. Its only caller is the operator landing page.
+router.get('/health/detailed', authenticateAdmin, requireNonRecoveryAdminSession, requireAdminBootstrapEnrollment, requireAdminPermission('security.read'), async (req, res) => {
     const pkg = require('../../package.json');
     const checks: Record<string, any> = {
         status: 'ok',

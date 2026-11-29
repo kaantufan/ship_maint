@@ -44,6 +44,7 @@ const db = vi.hoisted(() => {
             adminAuditLog: { create: vi.fn(async (_args: { data: { action: string; result?: unknown } }) => ({ id: 'audit-2' })) },
         },
         $transaction: vi.fn(async (callback: (tx: unknown) => Promise<unknown>) => callback(db.tx)),
+        $queryRaw: vi.fn(async () => []),
     };
 });
 
@@ -54,7 +55,10 @@ import apiRouter from './index';
 
 const ID = '11111111-1111-4111-8111-111111111111';
 const ERROR_ENDPOINTS = ['/api/v1/admin/errors/summary', '/api/v1/admin/errors/groups', `/api/v1/admin/errors/${ID}`];
-const ALL_ENDPOINTS = [...ERROR_ENDPOINTS, '/api/v1/admin/support/summary'];
+// The detailed health route carries the release and queue state; it is read with the error summary.
+const HEALTH_ENDPOINT = '/api/health/detailed';
+const SECURITY_READ_ENDPOINTS = [...ERROR_ENDPOINTS, HEALTH_ENDPOINT];
+const ALL_ENDPOINTS = [...SECURITY_READ_ENDPOINTS, '/api/v1/admin/support/summary'];
 
 function adminToken(authLevel: string) {
     return jwt.sign(
@@ -121,13 +125,14 @@ describe('operator inbox and error reports behind the real operator middleware',
         expect(code(body)).toBe('ADMIN_MFA_ENROLLMENT_REQUIRED');
     });
 
-    it.each(ERROR_ENDPOINTS)('a fully enrolled PLATFORM_SUPPORT session is refused by the route permission (%s)', async (path) => {
+    it.each(SECURITY_READ_ENDPOINTS)('a fully enrolled PLATFORM_SUPPORT session is refused by the route permission (%s)', async (path) => {
         db.state.role = 'PLATFORM_SUPPORT';
         const { status, body } = await call(path, adminToken('PASSWORD_TOTP'));
         expect(status).toBe(403);
         expect(code(body)).toBe('ADMIN_PERMISSION_DENIED');
         expect(db.errorTrackingLog.groupBy).not.toHaveBeenCalled();
         expect(db.errorTrackingLog.findFirst).not.toHaveBeenCalled();
+        expect(db.$queryRaw).not.toHaveBeenCalled();
     });
 
     it('PLATFORM_SUPPORT reads the support summary scoped to its own assignments, without the feedback count', async () => {
@@ -147,6 +152,13 @@ describe('operator inbox and error reports behind the real operator middleware',
             expect((await call(path, adminToken('PASSWORD_WEBAUTHN'))).status).toBe(200);
         }
         expect((await call(`/api/v1/admin/errors/${ID}`, adminToken('PASSWORD_WEBAUTHN'))).status).toBe(404);
+    });
+
+    it.each(['SUPER_ADMIN', 'PLATFORM_ADMIN'])('a fully enrolled %s reads the detailed health with the release', async (role) => {
+        db.state.role = role;
+        const { status, body } = await call(HEALTH_ENDPOINT, adminToken('PASSWORD_TOTP'));
+        expect(status).toBe(200);
+        expect(body).toMatchObject({ status: 'ok', release: { sha: null, builtAt: null }, database: { status: 'ok' } });
     });
 });
 
