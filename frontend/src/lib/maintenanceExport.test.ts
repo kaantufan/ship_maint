@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { format } from 'date-fns';
 import { ClientReportExportLimitError } from '../pages/Reports';
 import { buildPrintDocument, calendarDay, exportFileName, isoDate, isoDateTime, openPrintDocument, saveCsv, toCsv } from './maintenanceExport';
 
@@ -40,17 +41,69 @@ describe('maintenance export', () => {
         expect(exportFileName('maintenance-plan', new Date(2026, 10, 29))).toBe('maintenance-plan-2026-11-29.csv');
     });
 
-    it.each(['Europe/Istanbul', 'America/New_York', 'UTC'])('reads a stored calendar day as that day in %s', (zone) => {
+    describe.each([
+        // zone, a date picked without a time, a completed order's real time (01:30 Istanbul = 22:30 UTC the day before)
+        ['Europe/Istanbul', '2026-12-01', '2026-11-29'],
+        ['UTC', '2026-12-01', '2026-11-28'],
+        ['America/New_York', '2026-12-01', '2026-11-28'],
+    ])('shown day in %s', (zone, pickedDay, instantDay) => {
         const original = process.env.TZ;
-        process.env.TZ = zone;
-        try {
-            // Stored at 00:00 UTC: local formatting would give 30 Nov in New York.
-            expect(isoDate('2026-12-01T00:00:00.000Z')).toBe('2026-12-01');
-            expect(calendarDay('2026-12-01T00:00:00.000Z').getDate()).toBe(1);
-        } finally {
+        beforeEach(() => { process.env.TZ = zone; });
+        afterEach(() => {
             if (original === undefined) delete process.env.TZ;
             else process.env.TZ = original;
-        }
+        });
+
+        it('a date stored at exactly 00:00 UTC is that calendar day everywhere', () => {
+            expect(isoDate('2026-12-01T00:00:00.000Z')).toBe(pickedDay);
+            expect(calendarDay('2026-12-01T00:00:00.000Z').getDate()).toBe(1);
+        });
+
+        it('a real instant is its local day, as the record log shows it', () => {
+            expect(isoDate('2026-11-28T22:30:00.000Z')).toBe(instantDay);
+            expect(isoDate('2026-11-28T00:00:00.001Z')).toBe(format(new Date('2026-11-28T00:00:00.001Z'), 'yyyy-MM-dd'));
+        });
+    });
+
+    /**
+     * The server's "N d left / Due today / overdue" is instant-based (utils/maintenanceDue.ts: due today from the due
+     * instant for 24 hours) and the server knows no viewer zone, so it can differ by one day from the day printed here.
+     * This pins exactly when, sampling every hour around the due date.
+     */
+    describe('when the server text and the printed day disagree', () => {
+        const HOUR = 60 * 60 * 1000;
+        const serverSaysToday = (due: Date, now: Date) => (Math.ceil((due.getTime() - now.getTime()) / (24 * HOUR)) || 0) === 0;
+        const disagreements = (dueIso: string) => {
+            const due = new Date(dueIso);
+            const hours: string[] = [];
+            // On the whole hour (every zone here is a whole number of hours off UTC).
+            const start = Math.floor((due.getTime() - 3 * 24 * HOUR) / HOUR) * HOUR;
+            for (let t = start; t <= due.getTime() + 3 * 24 * HOUR; t += HOUR) {
+                const now = new Date(t);
+                if (serverSaysToday(due, now) !== (format(now, 'yyyy-MM-dd') === isoDate(due))) hours.push(format(now, 'yyyy-MM-dd HH'));
+            }
+            return hours;
+        };
+        const hoursFrom = (day: string, first: number, count: number) => Array.from({ length: count }, (_, i) => `${day} ${String(first + i).padStart(2, '0')}`);
+        const original = process.env.TZ;
+        afterEach(() => {
+            if (original === undefined) delete process.env.TZ;
+            else process.env.TZ = original;
+        });
+
+        it.each([
+            // A picked day: in UTC never; elsewhere for as many hours as the zone is off UTC, at both ends of the day.
+            ['UTC', '2026-12-01T00:00:00.000Z', []],
+            ['Europe/Istanbul', '2026-12-01T00:00:00.000Z', [...hoursFrom('2026-12-01', 0, 3), ...hoursFrom('2026-12-02', 0, 3)]],
+            ['America/New_York', '2026-12-01T00:00:00.000Z', [...hoursFrom('2026-11-30', 19, 5), ...hoursFrom('2026-12-01', 19, 5)]],
+            // A real instant: from local midnight to the instant's local time, on its day ("1 d left") and the next ("Due today").
+            ['Europe/Istanbul', '2026-11-28T22:30:00.000Z', [...hoursFrom('2026-11-29', 0, 2), ...hoursFrom('2026-11-30', 0, 2)]],
+            ['UTC', '2026-11-28T22:30:00.000Z', [...hoursFrom('2026-11-28', 0, 23), ...hoursFrom('2026-11-29', 0, 23)]],
+            ['America/New_York', '2026-11-28T22:30:00.000Z', [...hoursFrom('2026-11-28', 0, 18), ...hoursFrom('2026-11-29', 0, 18)]],
+        ])('%s, due %s', (zone, due, expected) => {
+            process.env.TZ = zone;
+            expect(disagreements(due)).toEqual(expected);
+        });
     });
     it('builds a print page with every value escaped and one section per item', () => {
         const html = buildPrintDocument({

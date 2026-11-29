@@ -17,12 +17,15 @@ export interface ExportTable {
 }
 
 /**
- * Due, last-maintenance and performed dates are calendar days stored at 00:00 UTC. Read them as
- * that day in every time zone (local formatting would show the day before west of UTC).
+ * The day to show for a due, last-maintenance or performed date. A date picked without a time is
+ * stored at exactly 00:00:00.000 UTC: show that calendar day in every zone (local formatting would
+ * give the day before west of UTC). Anything else is a real instant (a completed work order's time,
+ * copied on approval): show its local day, as the rest of the app does.
  */
 export function calendarDay(value: string | Date): Date {
     const date = new Date(value);
-    return new Date(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
+    const pickedDay = date.getUTCHours() === 0 && date.getUTCMinutes() === 0 && date.getUTCSeconds() === 0 && date.getUTCMilliseconds() === 0;
+    return pickedDay ? new Date(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()) : date;
 }
 
 /** Calendar date in ISO form (yyyy-MM-dd): unambiguous in every locale and spreadsheet. */
