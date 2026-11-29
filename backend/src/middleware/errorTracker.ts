@@ -13,7 +13,7 @@ export const errorTracker = async (
     res: Response,
     next: NextFunction
 ): Promise<void> => {
-    const statusCode = res.statusCode >= 400 ? res.statusCode : 500;
+    const statusCode = trackedStatus(err, res);
 
     try {
         await prisma.errorTrackingLog.create({
@@ -46,6 +46,25 @@ export const errorTracker = async (
 
     next(err);
 };
+
+/**
+ * The status the response will get. The tracker runs before errorHandler sets it, so
+ * res.statusCode is usually still 200: use the error's own status first, then the
+ * client-caused classes errorHandler answers with 4xx. Otherwise a malformed JSON body
+ * from anyone would be stored as SERVER_ERROR and fill the operator's server view.
+ */
+export function trackedStatus(err: unknown, res: Pick<Response, 'statusCode'>): number {
+    const e = (err ?? {}) as { status?: unknown; statusCode?: unknown; name?: unknown; message?: unknown; code?: unknown };
+    const own = typeof e.status === 'number' ? e.status : e.statusCode;
+    if (typeof own === 'number' && own >= 400 && own < 600) return own;
+    if (res.statusCode >= 400) return res.statusCode;
+    const message = typeof e.message === 'string' ? e.message : '';
+    if (err instanceof SyntaxError) return 400; // body parser
+    if (message.includes('not allowed by CORS') || message.startsWith('Origin not allowed')) return 403;
+    if (e.code === 'ENOENT' || /ENOENT/.test(message)) return 404;
+    if (e.name === 'PrismaClientKnownRequestError' || e.name === 'ValidationError') return 400;
+    return 500;
+}
 
 function categorizeError(statusCode: number): string {
     if (statusCode === 401) return 'AUTH_FAILED';

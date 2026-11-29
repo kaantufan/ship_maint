@@ -28,4 +28,33 @@ describe('errorTracker', () => {
         });
         expect(next).toHaveBeenCalledWith(error);
     });
+
+    const track = async (error: Error, responseStatus = 200) => {
+        db.errorTrackingLog.create.mockClear();
+        const res = createMockRes();
+        res.statusCode = responseStatus;
+        await errorTracker(error, createMockReq({ originalUrl: '/api/anything', method: 'POST' }), res as unknown as Response, vi.fn());
+        return db.errorTrackingLog.create.mock.calls[0][0].data as { type: string; statusCode: number };
+    };
+
+    it('stores a malformed JSON body (body-parser SyntaxError, status 400) as a client error, not a server row', async () => {
+        const parseError = Object.assign(new SyntaxError('Unexpected token x in JSON at position 0'), { status: 400, type: 'entity.parse.failed' });
+        expect(await track(parseError)).toMatchObject({ type: 'CLIENT_ERROR', statusCode: 400 });
+        // Even without a status field, a SyntaxError is what errorHandler answers with 400.
+        expect(await track(new SyntaxError('Unexpected token'))).toMatchObject({ type: 'CLIENT_ERROR', statusCode: 400 });
+    });
+
+    it('takes the status from the error, then from the response, then 500', async () => {
+        expect(await track(new Error('no status'))).toMatchObject({ type: 'SERVER_ERROR', statusCode: 500 });
+        expect(await track(Object.assign(new Error('upstream down'), { status: 503 }))).toMatchObject({ type: 'SERVER_ERROR', statusCode: 503 });
+        expect(await track(Object.assign(new Error('missing'), { statusCode: 404 }))).toMatchObject({ type: 'NOT_FOUND', statusCode: 404 });
+        expect(await track(new Error('already set'), 409)).toMatchObject({ type: 'CONFLICT', statusCode: 409 });
+        expect(await track(Object.assign(new Error('nonsense'), { status: 42 }))).toMatchObject({ type: 'SERVER_ERROR', statusCode: 500 });
+    });
+
+    it('classifies the other client-caused errors errorHandler answers with 4xx', async () => {
+        expect(await track(new Error('Origin not allowed by CORS'))).toMatchObject({ statusCode: 403 });
+        expect(await track(Object.assign(new Error('ENOENT: no such file'), { code: 'ENOENT' }))).toMatchObject({ type: 'NOT_FOUND', statusCode: 404 });
+        expect(await track(Object.assign(new Error('Unique constraint'), { name: 'PrismaClientKnownRequestError' }))).toMatchObject({ type: 'CLIENT_ERROR', statusCode: 400 });
+    });
 });
