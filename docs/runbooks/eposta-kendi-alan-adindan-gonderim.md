@@ -71,9 +71,11 @@ bölümü). Aşağıdakiler kodun dışında, sırayla senin yapacağın işler.
   birkaç denemeden sonra kalıcı olarak düşer (sessizce: kullanıcı yalnızca
   "posta kuyruğa alındı" mesajını görür). Davetlerde durum Erişim
   Yönetimi'nde görünür ve yeniden gönderilebilir.
-- **Yeni cihaz girişi postası** her çıkıştan sonraki girişte de gider; hacmin
-  ana kaynağı budur. Kullanıcılar bunu sık görüp spam olarak işaretlerse
-  itibar düşer.
+- **Yeni cihaz girişi postası** artık yalnızca son 90 günde aynı tarayıcı
+  ailesi ve işletim sistemiyle aynı ağdan (IPv4 /24, IPv6 /48) giriş
+  yapılmamışsa gider; çıkış yapıp aynı tarayıcıdan, aynı ağdan yeniden
+  girmek posta üretmez. Bedeli: parolayı ele geçiren biri aynı ağda aynı
+  tarayıcı/işletim sistemini kullanırsa uyarı gitmez.
 - **Reply-To bir Gmail adresi.** `noreply@neryth.com` gönderenle birlikte
   ücretsiz posta Reply-To, spam filtreleri için hafif bir olumsuz sinyal.
   Cloudflare Email Routing ile `support@neryth.com` adresini bu kutuya

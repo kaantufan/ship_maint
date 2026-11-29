@@ -49,7 +49,7 @@ import {
     PART_SCAN_BATCH_SIZE,
 } from './notifications';
 import { generatePlannedWorkOrders, generatePlannedWorkOrderForPart } from './workOrderScheduler';
-import { parseUserAgent, isSameDevice, DeviceInfo } from './deviceParser';
+import { parseUserAgent, isSameDevice, ipNetwork, DeviceInfo } from './deviceParser';
 import { generateUsername, validateUsername } from './usernameGenerator';
 
 // =====================================================================
@@ -199,6 +199,23 @@ describe('isSameDevice', () => {
 // =====================================================================
 // usernameGenerator.ts — validateUsername
 // =====================================================================
+describe('ipNetwork', () => {
+    it.each([
+        ['10.0.0.5', '10.0.0'],
+        ['::ffff:10.0.0.5', '10.0.0'],
+        ['2001:db8:abcd:12::1', '2001:db8:abcd'],
+        ['2001:0DB8:ABCD::', '2001:db8:abcd'],
+        ['2001:db8::1', '2001:db8:0'],
+        ['::1', '0:0:0'],
+    ])('reduces %s to its network %s', (address, network) => {
+        expect(ipNetwork(address)).toBe(network);
+    });
+
+    it.each(['unknown', '', null, undefined, '10.0.0', 'not:an:ip'])('has no network for %s', (address) => {
+        expect(ipNetwork(address)).toBeUndefined();
+    });
+});
+
 describe('validateUsername', () => {
     it('accepts a valid username', () => {
         expect(validateUsername('mehmet.yilmaz')).toEqual({ valid: true });

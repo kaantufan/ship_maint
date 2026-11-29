@@ -21,7 +21,7 @@ import {
     UserAuthorizationState,
     USER_AUTHORIZATION_STATE_SELECT,
 } from '../utils/userAuthorizationVersion';
-import { DeviceInfo, isSameDevice, parseUserAgent } from '../utils/deviceParser';
+import { DeviceInfo, ipNetwork, isSameDevice, parseUserAgent } from '../utils/deviceParser';
 import {
     confirmSecurityEventInTransaction,
     digestSecurityActionToken,
@@ -103,6 +103,7 @@ interface LockoutRule {
 
 const MINUTE_MS = 60 * 1000;
 const HOUR_MS = 60 * MINUTE_MS;
+const KNOWN_DEVICE_WINDOW_MS = 90 * 24 * HOUR_MS;
 
 /**
  * Failed-login lockout thresholds.
@@ -602,6 +603,26 @@ export class AuthService {
             } else {
                 const deviceSessionId = crypto.randomUUID();
                 const deviceSessionCreatedAt = new Date();
+                // Logout switches the session off, so a re-login always makes a new row. Mail only when no
+                // session of this user in the last 90 days had the same browser family + OS on the same network.
+                const network = ipNetwork(ipAddress);
+                const recentSessions: Array<{ userAgent: string; ipAddress: string; lastIpAddress: string }> = network
+                    ? await tx.deviceSession.findMany({
+                        where: {
+                            userId,
+                            companyId,
+                            isActive: false,
+                            lastActiveAt: { gte: new Date(now.getTime() - KNOWN_DEVICE_WINDOW_MS) },
+                        },
+                        select: { userAgent: true, ipAddress: true, lastIpAddress: true },
+                        orderBy: { lastActiveAt: 'desc' },
+                        take: 50,
+                    })
+                    : [];
+                const knownDevice = recentSessions.some((session) => (
+                    isSameDevice(session.userAgent, userAgent)
+                    && (ipNetwork(session.ipAddress) === network || ipNetwork(session.lastIpAddress) === network)
+                ));
                 await tx.deviceSession.create({
                     data: {
                         id: deviceSessionId,
@@ -618,7 +639,7 @@ export class AuthService {
                         createdAt: deviceSessionCreatedAt,
                     },
                 });
-                await queueNewDeviceLoginSecurityEvent(tx, {
+                if (!knownDevice) await queueNewDeviceLoginSecurityEvent(tx, {
                     companyId,
                     recipientId: userId,
                     deviceSessionId,
