@@ -446,6 +446,43 @@ describe('FacilityDetail responsive hierarchy actions', () => {
         ));
     });
 
+    it('shows the message, never the error object, when deleting a system or adding a part fails', async () => {
+        const envelope = (message: string) => ({ response: { data: { error: { code: 'SOME_RULE', message } } } });
+        mockSystemsAPI.delete.mockRejectedValueOnce(envelope('System still has parts'));
+        mockPartsAPI.create.mockRejectedValueOnce(envelope('Part number already used'));
+        renderPage();
+
+        fireEvent.click(await screen.findByRole('button', { name: `Delete: ${facility.systems[0].name}` }));
+        const confirms = await screen.findAllByRole('button', { name: 'Delete' });
+        fireEvent.click(confirms[confirms.length - 1]);
+        await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith('System still has parts'));
+
+        fireEvent.click(screen.getByRole('button', { name: `Add Part: ${facility.systems[0].name}` }));
+        fireEvent.change(screen.getByPlaceholderText('facilities.partNamePlaceholder'), { target: { value: 'Fuel pump' } });
+        fireEvent.submit(screen.getByPlaceholderText('facilities.partNamePlaceholder').closest('form')!);
+        await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith('Part number already used'));
+        expect(mockToast.error).not.toHaveBeenCalledWith(expect.any(Object));
+    });
+
+    it('shows the message when updating a system or deleting a part fails', async () => {
+        const envelope = (message: string) => ({ response: { data: { error: { code: 'SOME_RULE', message } } } });
+        mockSystemsAPI.update.mockRejectedValueOnce(envelope('System name already used'));
+        mockPartsAPI.delete.mockRejectedValueOnce(envelope('Part has open work orders'));
+        renderPage();
+
+        fireEvent.click(await screen.findByRole('button', { name: `Edit: ${facility.systems[0].name}` }));
+        const nameInput = screen.getByPlaceholderText('facilities.systemNamePlaceholder');
+        fireEvent.submit(nameInput.closest('form')!);
+        await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith('System name already used'));
+
+        fireEvent.click(screen.getByRole('button', { expanded: false }));
+        fireEvent.click(await screen.findByRole('button', { name: `Delete: ${facility.systems[0].parts[0].name}` }));
+        const confirms = await screen.findAllByRole('button', { name: 'Delete' });
+        fireEvent.click(confirms[confirms.length - 1]);
+        await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith('Part has open work orders'));
+        expect(mockToast.error).not.toHaveBeenCalledWith(expect.any(Object));
+    });
+
     it('keeps the part dialog and draft open, refetches, and retries with the refreshed version on conflict', async () => {
         const refreshedFacility = {
             ...facility,

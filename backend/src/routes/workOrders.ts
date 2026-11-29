@@ -6,7 +6,7 @@ import { requireRole } from '../middleware/requireRole';
 import { assertFacilityAccess, assertWorkOrderAccess, getAccessiblePartFacilityId, getAssignedFacilityIds } from '../middleware/facilityAccess';
 import { getAccessibleFacilityIds } from '../services/facilityScopeService';
 import { isAdminRole } from '../config/rbac';
-import { UserRole } from '@prisma/client';
+import { UserRole, WorkOrderPriority, WorkOrderStatus, WorkOrderType } from '@prisma/client';
 import logger from '../config/logger';
 import { parsePositiveInteger } from '../utils/queryParams';
 import {
@@ -25,6 +25,7 @@ import {
     WorkOrderAuthorizationError,
     WorkOrderMaterialsNotReturnedError,
     WorkOrderPlannedEquipmentLockedError,
+    WorkOrderClaimError,
     assertNoUnreturnedMaterials,
     addWorkOrderChecklistItem,
     toggleWorkOrderChecklistItem,
@@ -87,6 +88,8 @@ function handleServiceError(res: Response, error: unknown, fallbackMessage: stri
         res.status(403).json({ error: { code: error.code, message: error.message } });
     } else if (error instanceof WorkOrderMaterialsNotReturnedError) {
         res.status(422).json({ success: false, error: { code: error.code, message: error.message } });
+    } else if (error instanceof WorkOrderClaimError) {
+        res.status(409).json({ success: false, error: { code: error.code, message: error.message } });
     } else if (error instanceof WorkOrderPlannedEquipmentLockedError) {
         res.status(400).json({ success: false, error: { code: error.code, message: error.message } });
     } else if (error instanceof OptimisticLockError) {
@@ -108,6 +111,16 @@ function handleServiceError(res: Response, error: unknown, fallbackMessage: stri
         res.status(500).json({ success: false, error: fallbackMessage });
     }
 }
+
+/** Same rule as the service and the web UI: admins and ranks with WORK_ORDER_MANAGE act on every order in scope. */
+function canManageWorkOrders(user: NonNullable<Request['user']>): boolean {
+    return isAdminRole(user.role) || Boolean(user.rank?.permissions?.includes('WORK_ORDER_MANAGE'));
+}
+
+const ASSIGN_FORBIDDEN = {
+    code: 'WORK_ORDER_ASSIGN_FORBIDDEN',
+    message: 'Assigning a work order needs the WORK_ORDER_MANAGE permission',
+} as const;
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -174,6 +187,22 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
         if (due !== undefined && due !== 'overdue' && due !== 'week') {
             res.status(400).json({ success: false, error: { code: 'INVALID_DUE_FILTER', message: 'due must be overdue or week' } });
             return;
+        }
+        // These values go straight into the Prisma filter: an unknown enum value or a repeated
+        // parameter (an array) must be a 400, not a 500.
+        const enumFilters = { status: WorkOrderStatus, type: WorkOrderType, priority: WorkOrderPriority };
+        for (const [name, values] of Object.entries(enumFilters)) {
+            const value = req.query[name];
+            if (value !== undefined && value !== '' && !(typeof value === 'string' && Object.values<string>(values).includes(value))) {
+                res.status(400).json({ success: false, error: { code: 'INVALID_WORK_ORDER_FILTER', message: `${name} must be one of ${Object.values(values).join(', ')}` } });
+                return;
+            }
+        }
+        for (const name of ['facilityId', 'assignedToId', 'search']) {
+            if (req.query[name] !== undefined && typeof req.query[name] !== 'string') {
+                res.status(400).json({ success: false, error: { code: 'INVALID_WORK_ORDER_FILTER', message: `${name} must be a single value` } });
+                return;
+            }
         }
 
         const whereClause: any = { deletedAt: null };
@@ -544,6 +573,11 @@ router.post('/',
             }
 
             const user = req.user!;
+            // WORK_ORDER_CREATE may assign a new order to oneself; anyone else is a WORK_ORDER_MANAGE action.
+            if (req.body.assignedToId && req.body.assignedToId !== user.id && !canManageWorkOrders(user)) {
+                res.status(403).json({ success: false, error: ASSIGN_FORBIDDEN });
+                return;
+            }
             const db = getTenantPrisma(user.companyId);
             const workOrder = await createWorkOrder(db, req.body, user);
 
@@ -587,10 +621,10 @@ router.put('/:id',
             }
 
             const user = req.user!;
-            const canManage = isAdminRole(user.role) || Boolean(user.rank?.permissions?.includes('WORK_ORDER_MANAGE'));
+            const canManage = canManageWorkOrders(user);
             // Reassigning is a WORK_ORDER_MANAGE action (PATCH /:id/assign); CREATE alone must not reach it through PUT.
             if (req.body.assignedToId !== undefined && !canManage) {
-                res.status(403).json({ success: false, error: 'Insufficient permissions' });
+                res.status(403).json({ success: false, error: ASSIGN_FORBIDDEN });
                 return;
             }
             const db = getTenantPrisma(user.companyId);
@@ -662,7 +696,6 @@ router.patch('/:id/assign',
     authenticate,
     requireRole('TECHNICIAN'),
     requireWorkOrderFacilityAccess,
-    hasPermission('WORK_ORDER_MANAGE'),
     validateWorkOrderAssign,
     async (req: Request, res: Response) => {
         try {
@@ -675,7 +708,21 @@ router.patch('/:id/assign',
             const user = req.user!;
             const db = getTenantPrisma(user.companyId);
             const { assignedToId, version } = req.body;
-            const updated = await assignWorkOrder(db, req.params.id, assignedToId, version || 0, user);
+            // Without WORK_ORDER_MANAGE the only assignment is "take this job": yourself, needing WORK_ORDER_CREATE.
+            const selfClaim = !canManageWorkOrders(user);
+            if (selfClaim && !user.rank) {
+                res.status(403).json({ error: { code: 'NO_OPERATIONAL_RANK', message: 'No personnel duty (rank) is assigned to your account. Ask an administrator to assign one.' } });
+                return;
+            }
+            if (selfClaim && !user.rank!.permissions.includes('WORK_ORDER_CREATE')) {
+                res.status(403).json({ error: { code: 'INSUFFICIENT_PERMISSION', message: 'Your personnel duty (rank) does not include permission for this action.' } });
+                return;
+            }
+            if (selfClaim && assignedToId !== user.id) {
+                res.status(403).json({ success: false, error: ASSIGN_FORBIDDEN });
+                return;
+            }
+            const updated = await assignWorkOrder(db, req.params.id, assignedToId, version || 0, user, { selfClaim });
             res.json({ success: true, data: updated });
         } catch (error) {
             handleServiceError(res, error, 'Failed to assign work order');
@@ -702,7 +749,7 @@ router.patch('/:id/waiting-reason',
             const user = req.user!;
             const db = getTenantPrisma(user.companyId);
 
-            // Check permission: assignee or manager
+            // Same rule as carrying out the work: the assignee, WORK_ORDER_MANAGE or an admin (super admin too).
             const workOrder = await db.workOrder.findFirst({
                 where: { id: req.params.id, deletedAt: null }
             });
@@ -711,10 +758,8 @@ router.patch('/:id/waiting-reason',
                 return;
             }
 
-            const isAssignee = workOrder.assignedToId === user.id;
-            const isAdmin = user.role === UserRole.ADMIN;
-            if (!isAssignee && !isAdmin) {
-                res.status(403).json({ error: { code: 'WORK_ORDER_WAITING_FORBIDDEN', message: 'Only assignee or admin can set waiting reason' } });
+            if (workOrder.assignedToId !== user.id && !canManageWorkOrders(user)) {
+                res.status(403).json({ error: { code: 'WORK_ORDER_WAITING_FORBIDDEN', message: 'Only the assignee or a work-order manager can set the waiting reason' } });
                 return;
             }
 

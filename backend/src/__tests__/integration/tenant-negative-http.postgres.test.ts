@@ -376,6 +376,8 @@ if (!tenantNegativeConfigured) {
                     expect(ok.text).toContain(own.id);
                 } else {
                     expect(DENIED).toContain(denied.status);
+                    // Quoted, so WORK_ORDER_EXECUTION_FORBIDDEN cannot satisfy WORK_ORDER_FORBIDDEN.
+                    if (r.facilityDeniedCode) expect(denied.text).toContain(`"code":"${r.facilityDeniedCode}"`);
                 }
                 expect(await r.fingerprint(other)).toEqual(before);
                 if (verb === 'child') expect(await r.child!.count(other)).toBe(childBefore);

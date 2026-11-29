@@ -243,12 +243,12 @@ export default function FacilityDetail() {
         update: useMutation({
             mutationFn: ({ systemId, data }: { systemId: string; data: any }) => systemsAPI.update(systemId, data),
             onSuccess: async () => { await reconcileHierarchyWrite(); toast.success(i18t('facilities.systemUpdated', { system: t.system })); setSystemModal({ isOpen: false }); },
-            onError: (error: any) => toast.error(error.response?.data?.error || i18t('facilities.systemUpdateFailed', { system: t.system }))
+            onError: (error: unknown) => toast.error(mutationErrorMessage(error, i18t('facilities.systemUpdateFailed', { system: t.system })))
         }),
         delete: useMutation({
             mutationFn: (systemId: string) => systemsAPI.delete(systemId),
             onSuccess: async () => { await reconcileHierarchyWrite(); toast.success(i18t('facilities.systemDeleted', { system: t.system })); setDeleteDialog(null); },
-            onError: (error: any) => toast.error(error.response?.data?.error || i18t('facilities.systemDeleteFailed', { system: t.system }))
+            onError: (error: unknown) => toast.error(mutationErrorMessage(error, i18t('facilities.systemDeleteFailed', { system: t.system })))
         })
     };
 
@@ -256,7 +256,7 @@ export default function FacilityDetail() {
         create: useMutation({
             mutationFn: (data: any) => partsAPI.create(data),
             onSuccess: async () => { await reconcileHierarchyWrite(); toast.success(i18t('facilities.partAdded', { part: t.part })); setPartModal({ isOpen: false }); },
-            onError: (error: any) => toast.error(error.response?.data?.error || i18t('facilities.partAddFailed', { part: t.part }))
+            onError: (error: unknown) => toast.error(mutationErrorMessage(error, i18t('facilities.partAddFailed', { part: t.part })))
         }),
         update: useMutation({
             mutationFn: ({ partId, data }: { partId: string; data: any }) => partsAPI.update(partId, data),
@@ -304,7 +304,7 @@ export default function FacilityDetail() {
         delete: useMutation({
             mutationFn: (partId: string) => partsAPI.delete(partId),
             onSuccess: async () => { await reconcileHierarchyWrite(); toast.success(i18t('facilities.partDeleted', { part: t.part })); setDeleteDialog(null); },
-            onError: (error: any) => toast.error(error.response?.data?.error || i18t('facilities.partDeleteFailed', { part: t.part }))
+            onError: (error: unknown) => toast.error(mutationErrorMessage(error, i18t('facilities.partDeleteFailed', { part: t.part })))
         })
     };
 
@@ -322,9 +322,7 @@ export default function FacilityDetail() {
             }
             toast.success(i18t(enabled ? 'facilities.slaModuleEnabled' : 'facilities.slaModuleDisabled'));
         },
-        onError: (error: any) => toast.error(
-            error.response?.data?.error?.message || i18t('facilities.slaModuleUpdateFailed'),
-        ),
+        onError: (error: unknown) => toast.error(mutationErrorMessage(error, i18t('facilities.slaModuleUpdateFailed'))),
     });
 
     // Toggle functions
@@ -489,7 +487,7 @@ export default function FacilityDetail() {
             setBomNewQty('1');
             setBomNewNotes('');
         } catch (err: any) {
-            toast.error(err.response?.data?.error || i18t('bom.addFailed'));
+            toast.error(mutationErrorMessage(err, i18t('bom.addFailed')));
         } finally {
             setBomLoading(false);
         }
@@ -502,7 +500,7 @@ export default function FacilityDetail() {
             toast.success(i18t('bom.removed'));
             refetchBom();
         } catch (err: any) {
-            toast.error(err.response?.data?.error || i18t('bom.removeFailed'));
+            toast.error(mutationErrorMessage(err, i18t('bom.removeFailed')));
         }
     };
 

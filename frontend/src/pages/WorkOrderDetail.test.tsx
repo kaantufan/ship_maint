@@ -24,7 +24,7 @@ const { mockWorkOrdersAPI, mockDocumentsAPI, mockToast, mockNavigate, mockAuthSt
     },
     mockToast: { success: vi.fn(), error: vi.fn(), custom: vi.fn(), dismiss: vi.fn() },
     mockNavigate: vi.fn(),
-    mockAuthState: { user: { id: 'viewer-1', role: 'VIEWER' } as { id: string; role: string; permissions?: string[] } },
+    mockAuthState: { user: { id: 'viewer-1', role: 'VIEWER' } as { id: string; role: string; permissions?: string[]; rank?: { id: string } } },
 }));
 
 vi.mock('../services/api', () => ({
@@ -667,6 +667,69 @@ describe('WorkOrderDetail', () => {
             renderWorkOrder();
             await screen.findByText('Inspect pump');
             expect(screen.queryByRole('button', { name: 'common.edit' })).not.toBeInTheDocument();
+        });
+
+        it('lets a create-only creator open or cancel their own draft but not start or cancel it once open', async () => {
+            mockAuthState.user = { id: 'tech-9', role: 'TECHNICIAN', permissions: ['WORK_ORDER_CREATE'] };
+            mockWorkOrdersAPI.getById.mockResolvedValue({ data: buildWorkOrder({ status: 'DRAFT', createdById: 'tech-9' }) });
+            const first = renderWorkOrder();
+            expect(await screen.findByRole('button', { name: 'workOrders.start' })).toBeInTheDocument();
+            expect(screen.getByRole('button', { name: 'workOrders.cancelAction' })).toBeInTheDocument();
+            first.unmount();
+
+            mockWorkOrdersAPI.getById.mockResolvedValue({ data: buildWorkOrder({ status: 'OPEN', createdById: 'tech-9', assignedToId: 'other' }) });
+            renderWorkOrder();
+            await screen.findByRole('button', { name: 'common.edit' });
+            expect(screen.queryByRole('button', { name: 'workOrders.continue' })).not.toBeInTheDocument();
+            expect(screen.queryByRole('button', { name: 'workOrders.cancelAction' })).not.toBeInTheDocument();
+            expect(screen.queryByPlaceholderText('Add new step...')).not.toBeInTheDocument();
+        });
+
+        it('shows the server reason when adding a checklist step is refused', async () => {
+            mockWorkOrdersAPI.getById.mockResolvedValue({ data: buildWorkOrder({ status: 'OPEN' }) });
+            mockWorkOrdersAPI.addChecklistItem.mockRejectedValueOnce({
+                response: { status: 403, data: { error: 'Only the assignee or a work-order manager may carry out this work order' } },
+            });
+            renderWorkOrder();
+            const input = await screen.findByPlaceholderText('Add new step...');
+            fireEvent.change(input, { target: { value: 'Late step' } });
+            fireEvent.keyDown(input, { key: 'Enter' });
+            await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith('Only the assignee or a work-order manager may carry out this work order'));
+        });
+
+        it('lets a technician whose rank may create take an unassigned open job, and only that', async () => {
+            mockAuthState.user = { id: 'tech-5', role: 'TECHNICIAN', rank: { id: 'rank-1' }, permissions: ['WORK_ORDER_CREATE'] };
+            mockWorkOrdersAPI.getById.mockResolvedValue({ data: buildWorkOrder({ status: 'OPEN', version: 6 }) });
+            mockWorkOrdersAPI.assign.mockRejectedValueOnce({ response: { status: 409, data: { error: 'Someone else has already taken this work order' } } });
+            const first = renderWorkOrder();
+            fireEvent.click(await screen.findByRole('button', { name: 'workOrders.takeJob' }));
+            await waitFor(() => expect(mockWorkOrdersAPI.assign).toHaveBeenCalledWith('wo-1', 'tech-5', 6));
+            await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith('Someone else has already taken this work order'));
+            first.unmount();
+
+            mockWorkOrdersAPI.assign.mockResolvedValueOnce({ data: { assignedToId: 'tech-5' } });
+            const second = renderWorkOrder();
+            fireEvent.click(await screen.findByRole('button', { name: 'workOrders.takeJob' }));
+            await waitFor(() => expect(mockToast.success).toHaveBeenCalledWith('workOrders.takeJobDone'));
+            second.unmount();
+
+            for (const order of [buildWorkOrder({ status: 'OPEN', assignedToId: 'other' }), buildWorkOrder({ status: 'DRAFT' }), buildWorkOrder({ status: 'IN_PROGRESS' })]) {
+                mockWorkOrdersAPI.getById.mockResolvedValue({ data: order });
+                const view = renderWorkOrder();
+                await screen.findByText('Inspect pump');
+                expect(screen.queryByRole('button', { name: 'workOrders.takeJob' })).not.toBeInTheDocument();
+                view.unmount();
+            }
+
+            // A rank without WORK_ORDER_CREATE (e.g. view-only) and no rank at all may not take it either.
+            for (const user of [{ id: 'tech-6', role: 'TECHNICIAN', rank: { id: 'viewer-rank' }, permissions: ['WORK_ORDER_VIEW'] }, { id: 'tech-7', role: 'TECHNICIAN' }]) {
+                mockAuthState.user = user;
+                mockWorkOrdersAPI.getById.mockResolvedValue({ data: buildWorkOrder({ status: 'OPEN' }) });
+                const view = renderWorkOrder();
+                await screen.findByText('Inspect pump');
+                expect(screen.queryByRole('button', { name: 'workOrders.takeJob' })).not.toBeInTheDocument();
+                view.unmount();
+            }
         });
 
         it('hides edit and assignment from a technician without manage or create permission', async () => {

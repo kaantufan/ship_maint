@@ -247,6 +247,94 @@ describe('AuthService', () => {
             ip: '10.0.0.5',
             headers: { 'user-agent': 'Mozilla/5.0 (Windows NT 10.0) Chrome/120.0' },
         };
+        const liveToken = { expiresAt: new Date(Date.now() + 86_400_000), revokedAt: null };
+        const longAgo = new Date(Date.now() - 8 * 86_400_000);
+
+        it('retires long-dead sessions before counting without touching the authorization version', async () => {
+            mockPrisma.user.findFirst.mockResolvedValue(buildAuthorizationState({ role: 'TECHNICIAN' }));
+            mockPrisma.refreshToken.create.mockResolvedValue({ id: 'refresh-new' });
+            mockPrisma.deviceSession.updateMany.mockResolvedValue({ count: 3 });
+            mockPrisma.user.updateMany.mockResolvedValue({ count: 1 });
+            mockPrisma.deviceSession.findMany.mockResolvedValue([
+                { id: 'device-live', userAgent: 'Firefox/120 (Linux)', refreshTokenId: 'rt-live', lastActiveAt: new Date(), refreshToken: liveToken },
+                { id: 'device-expired', userAgent: 'Safari/17 (Macintosh)', refreshTokenId: 'rt-expired', lastActiveAt: longAgo, refreshToken: { expiresAt: new Date(Date.now() - 1000), revokedAt: null } },
+                { id: 'device-revoked', userAgent: 'Edg/120 (Linux)', refreshTokenId: 'rt-revoked', lastActiveAt: longAgo, refreshToken: { expiresAt: new Date(Date.now() + 1000), revokedAt: new Date() } },
+                { id: 'device-purged', userAgent: 'Opera/100 (Linux)', refreshTokenId: null, lastActiveAt: longAgo, refreshToken: null },
+            ]);
+
+            const result = await service.generateLoginSession('user-1', 'company-1', 'password123', request);
+
+            expect(result).toEqual(expect.objectContaining({ isNewDevice: true, staleDeviceAccessRevoked: false }));
+            expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalledWith({
+                where: { id: { in: ['rt-expired', 'rt-revoked'] }, userId: 'user-1', companyId: 'company-1', revokedAt: null },
+                data: { revokedAt: expect.any(Date) },
+            });
+            expect(mockPrisma.deviceSession.updateMany).toHaveBeenCalledWith({
+                where: { id: { in: ['device-expired', 'device-revoked', 'device-purged'] }, userId: 'user-1', companyId: 'company-1', isActive: true },
+                data: { isActive: false, deleteConfirmToken: null, deleteConfirmExpires: null },
+            });
+            // No live access token can come from them, and a bump would also void the user's mobile session.
+            expect(mockPrisma.user.updateMany).not.toHaveBeenCalled();
+            expect(mockPrisma.deviceSession.create).toHaveBeenCalledOnce();
+        });
+
+        it('invalidates every access token when a retired session was active within the access-token lifetime', async () => {
+            mockPrisma.user.findFirst.mockResolvedValue(buildAuthorizationState({ role: 'TECHNICIAN' }));
+            mockPrisma.refreshToken.create.mockResolvedValue({ id: 'refresh-new' });
+            mockPrisma.deviceSession.updateMany.mockResolvedValue({ count: 2 });
+            mockPrisma.user.updateMany.mockResolvedValue({ count: 1 });
+            mockPrisma.deviceSession.findMany.mockResolvedValue([
+                { id: 'device-old', userAgent: 'Safari/17 (Macintosh)', refreshTokenId: null, lastActiveAt: longAgo, refreshToken: null },
+                // Refreshed ten minutes ago, then its token was revoked: that access token may still be valid.
+                { id: 'device-just-revoked', userAgent: 'Edg/120 (Linux)', refreshTokenId: 'rt-revoked', lastActiveAt: new Date(Date.now() - 10 * 60_000), refreshToken: { expiresAt: new Date(Date.now() + 86_400_000), revokedAt: new Date() } },
+            ]);
+
+            const result = await service.generateLoginSession('user-1', 'company-1', 'password123', request);
+
+            expect(result).toEqual(expect.objectContaining({ staleDeviceAccessRevoked: true }));
+            const previousUpdatedAt = buildAuthorizationState().updatedAt;
+            expect(mockPrisma.user.updateMany).toHaveBeenCalledWith({
+                where: { id: 'user-1', updatedAt: previousUpdatedAt },
+                data: { updatedAt: expect.any(Date) },
+            });
+            // The new access token carries the bumped authorization version, not the one just invalidated.
+            const bumped = mockPrisma.user.updateMany.mock.calls[0][0].data.updatedAt as Date;
+            expect(bumped.getTime()).toBeGreaterThan(previousUpdatedAt.getTime());
+            expect(mockPrisma.deviceSession.create).toHaveBeenCalledOnce();
+        });
+
+        it('keeps refusing a new device while the limit is reached by sessions that can still refresh', async () => {
+            mockPrisma.user.findFirst.mockResolvedValue(buildAuthorizationState({ role: 'TECHNICIAN' }));
+            mockPrisma.deviceSession.updateMany.mockResolvedValue({ count: 1 });
+            mockPrisma.user.updateMany.mockResolvedValue({ count: 1 });
+            mockPrisma.deviceSession.findMany.mockResolvedValue([
+                { id: 'device-1', userAgent: 'Firefox/120 (Linux)', refreshTokenId: 'rt-1', refreshToken: liveToken },
+                { id: 'device-2', userAgent: 'Safari/17 (Macintosh)', refreshTokenId: 'rt-2', refreshToken: liveToken },
+                { id: 'device-3', userAgent: 'Edg/120 (Linux)', refreshTokenId: 'rt-3', refreshToken: liveToken },
+                { id: 'device-dead', userAgent: 'Opera/100 (Linux)', refreshTokenId: null, lastActiveAt: longAgo, refreshToken: null },
+            ]);
+
+            await expect(service.generateLoginSession('user-1', 'company-1', 'password123', request))
+                .rejects.toMatchObject({ code: 'DEVICE_LIMIT_REACHED', maxDevices: 3 });
+            expect(mockPrisma.refreshToken.create).not.toHaveBeenCalled();
+        });
+
+        it('relinks the same browser even when its own token expired, without retiring it', async () => {
+            mockPrisma.refreshToken.create.mockResolvedValue({ id: 'refresh-new' });
+            mockPrisma.deviceSession.updateMany.mockResolvedValue({ count: 1 });
+            mockPrisma.deviceSession.findMany.mockResolvedValue([{
+                id: 'device-1',
+                userAgent: request.headers['user-agent'],
+                refreshTokenId: null,
+                refreshToken: null,
+            }]);
+
+            const result = await service.generateLoginSession('user-1', 'company-1', 'password123', request);
+
+            expect(result).toEqual(expect.objectContaining({ isNewDevice: false, staleDeviceAccessRevoked: false }));
+            expect(mockPrisma.user.updateMany).not.toHaveBeenCalled();
+            expect(mockPrisma.deviceSession.updateMany).toHaveBeenCalledTimes(1);
+        });
 
         it('creates the refresh token and linked device in one transaction', async () => {
             mockPrisma.refreshToken.create.mockResolvedValue({ id: 'refresh-new' });
@@ -332,9 +420,9 @@ describe('AuthService', () => {
             mockPrisma.refreshToken.create.mockResolvedValue({ id: 'refresh-new' });
             mockPrisma.deviceSession.updateMany.mockResolvedValue({ count: 1 });
             mockPrisma.deviceSession.findMany.mockResolvedValue([
-                { id: 'device-1', userAgent: 'Firefox/120 (Linux)', refreshTokenId: 'rt-1', lastActiveAt: new Date('2026-07-03') },
-                { id: 'device-2', userAgent: 'Safari/17 (Macintosh)', refreshTokenId: 'rt-2', lastActiveAt: new Date('2026-07-02') },
-                { id: 'device-old', userAgent: 'Edg/120 (Linux)', refreshTokenId: 'rt-old', lastActiveAt: new Date('2026-07-01') },
+                { id: 'device-1', userAgent: 'Firefox/120 (Linux)', refreshTokenId: 'rt-1', lastActiveAt: new Date('2026-07-03'), refreshToken: liveToken },
+                { id: 'device-2', userAgent: 'Safari/17 (Macintosh)', refreshTokenId: 'rt-2', lastActiveAt: new Date('2026-07-02'), refreshToken: liveToken },
+                { id: 'device-old', userAgent: 'Edg/120 (Linux)', refreshTokenId: 'rt-old', lastActiveAt: new Date('2026-07-01'), refreshToken: liveToken },
             ]);
 
             await expect(service.generateLoginSession(

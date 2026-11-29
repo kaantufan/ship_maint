@@ -7,6 +7,7 @@ import type { PurchaseOrder, PurchaseOrderAllowedAction } from '../services/api/
 import { createProcurementIdempotencyKey } from '../services/api/materialRequests';
 import { useNetworkStore } from '../store/networkStore';
 import ConfirmDialog from '../components/ConfirmDialog';
+import PurchaseOrderCreate from './PurchaseOrderCreate';
 import { useCapabilities } from '../hooks/useCapabilities';
 import { CAPABILITY_KEYS } from '../config/capabilityRegistry';
 import { queryKeys } from '../services/queryKeys';
@@ -85,6 +86,7 @@ export default function PurchaseOrderDetail() {
   const [mappingInventoryIds, setMappingInventoryIds] = useState<Record<string, string>>({});
   const [isRejectOpen, setIsRejectOpen] = useState(false);
   const [rejectionReason, setRejectionReason] = useState('');
+  const [isEditing, setIsEditing] = useState(false);
 
   const { data: poData, isLoading, isError } = useQuery({
     queryKey: queryKeys.purchaseOrders.detail(id!),
@@ -322,6 +324,8 @@ export default function PurchaseOrderDetail() {
     const actions: Array<{ label: string; onClick: () => void; variant: 'default' | 'secondary' | 'ghost' | 'destructive' | 'gradient' | 'premium' }> = [];
     
     if (po.status === 'DRAFT') {
+      // Managers and admins only: they see the prices the form must show (the API lets a technician edit only their own draft).
+      if (canSeeCommercial) actions.push({ label: t('purchaseOrders.actions.edit'), onClick: () => setIsEditing(true), variant: 'secondary' });
       if (allows('SUBMIT', canWrite)) actions.push({ label: t('purchaseOrders.actions.submit'), onClick: handleSubmit, variant: 'premium' });
       if (allows('CANCEL', canManage)) actions.push({ label: t('purchaseOrders.actions.cancel'), onClick: () => setCancelConfirmOpen(true), variant: 'destructive' });
     } else if (po.status === 'PENDING_APPROVAL') {
@@ -341,6 +345,10 @@ export default function PurchaseOrderDetail() {
     
     return actions;
   };
+
+  if (isEditing && po.status === 'DRAFT') {
+    return <PurchaseOrderCreate purchaseOrder={po} onClose={() => setIsEditing(false)} />;
+  }
 
   return (
     <div className="space-y-6">

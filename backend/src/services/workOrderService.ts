@@ -83,11 +83,12 @@ export class WorkOrderCompletionRequiredError extends BusinessRuleError {
 }
 
 export class WorkOrderAuthorizationError extends BusinessRuleError {
-    readonly code = 'WORK_ORDER_FORBIDDEN';
+    readonly code: string;
 
-    constructor(message = 'Work order completion access denied') {
+    constructor(message = 'Work order completion access denied', code = 'WORK_ORDER_FORBIDDEN') {
         super(message);
         this.name = 'WorkOrderAuthorizationError';
+        this.code = code;
     }
 }
 
@@ -97,6 +98,19 @@ export class WorkOrderMaterialsNotReturnedError extends BusinessRuleError {
     constructor(message = 'Materials are recorded as used on this work order, so it cannot be deleted. Keep it (cancel it if the job is not going ahead) and return any unused materials') {
         super(message);
         this.name = 'WorkOrderMaterialsNotReturnedError';
+    }
+}
+
+/** "Take this job": the order is no longer an unassigned open one (someone took it, or it moved on). */
+export class WorkOrderClaimError extends BusinessRuleError {
+    constructor(
+        readonly code: 'WORK_ORDER_ALREADY_TAKEN' | 'WORK_ORDER_NOT_CLAIMABLE',
+        message = code === 'WORK_ORDER_ALREADY_TAKEN'
+            ? 'Someone else has already taken this work order'
+            : 'Only an open, unassigned work order can be taken',
+    ) {
+        super(message);
+        this.name = 'WorkOrderClaimError';
     }
 }
 
@@ -114,8 +128,9 @@ export class WorkOrderPlannedEquipmentLockedError extends BusinessRuleError {
 }
 
 type WorkOrderActor = { id: string; companyId: string; role: UserRole };
+type WorkOrderRankActor = { rank?: { permissions?: string[] | null } | null };
 type WorkOrderExecutionActor = Pick<WorkOrderActor, 'id' | 'companyId'> &
-    Partial<Pick<WorkOrderActor, 'role'>>;
+    Partial<Pick<WorkOrderActor, 'role'>> & WorkOrderRankActor;
 type WorkOrderTransactionClient = Omit<
     TenantPrismaClient,
     '$connect' | '$disconnect' | '$on' | '$transaction' | '$use' | '$extends'
@@ -123,6 +138,25 @@ type WorkOrderTransactionClient = Omit<
 
 const isAdminRole = (role: UserRole): boolean =>
     role === UserRole.SUPER_ADMIN || role === UserRole.ADMIN;
+
+/** Admins and ranks with WORK_ORDER_MANAGE act on every order in their scope (the web UI's canManage). */
+function canManageWorkOrders(user: Partial<Pick<WorkOrderActor, 'role'>> & WorkOrderRankActor): boolean {
+    return (user.role !== undefined && isAdminRole(user.role))
+        || Boolean(user.rank?.permissions?.includes('WORK_ORDER_MANAGE'));
+}
+
+/** Start, pause, resume, complete and checklist changes: the assignee or a work-order manager. */
+function assertMayExecuteWorkOrder(
+    user: Pick<WorkOrderActor, 'id'> & Partial<Pick<WorkOrderActor, 'role'>> & WorkOrderRankActor,
+    workOrder: { assignedToId: string | null },
+): void {
+    if (!canManageWorkOrders(user) && workOrder.assignedToId !== user.id) {
+        throw new WorkOrderAuthorizationError(
+            'Only the assignee or a work-order manager may carry out this work order',
+            'WORK_ORDER_EXECUTION_FORBIDDEN',
+        );
+    }
+}
 
 const WORK_EXECUTION_ROLES = new Set<UserRole>([
     UserRole.TECHNICIAN,
@@ -800,7 +834,7 @@ export async function changeWorkOrderStatus(
     id: string,
     newStatus: WorkOrderStatus,
     expectedVersion: number,
-    user: { id: string; companyId: string }
+    user: WorkOrderExecutionActor
 ) {
     if (newStatus === 'COMPLETED') {
         throw new WorkOrderCompletionRequiredError();
@@ -812,6 +846,23 @@ export async function changeWorkOrderStatus(
 
     if (!existing) {
         throw new BusinessRuleError('Work order not found');
+    }
+
+    // Decided on the snapshot the claim below is bound to (same status and version).
+    if (newStatus === 'CANCELLED' || existing.status === 'CANCELLED') {
+        // A creator may still withdraw their own draft (same edit rule as opening it); any other cancel is a manager's.
+        const ownDraft = newStatus === 'CANCELLED' && existing.status === 'DRAFT'
+            && existing.createdById === user.id && user.rank?.permissions?.includes('WORK_ORDER_CREATE');
+        if (!canManageWorkOrders(user) && !ownDraft) {
+            throw new WorkOrderAuthorizationError(
+                'Only a work-order manager may cancel or reopen a work order',
+                'WORK_ORDER_CANCEL_FORBIDDEN',
+            );
+        }
+    } else if (!(existing.status === 'DRAFT' && newStatus === 'OPEN'
+        && existing.createdById === user.id && user.rank?.permissions?.includes('WORK_ORDER_CREATE'))) {
+        // Opening one's own draft follows the edit rule; everything else is carrying out the work.
+        assertMayExecuteWorkOrder(user, existing);
     }
 
     // Version check
@@ -908,6 +959,7 @@ export async function completeWorkOrder(
     // Atomic transaction: completion validation + maintenance record + work order update.
     const result = await db.$transaction(async (tx: any) => {
         const { liveWorkOrder, liveActor } = await lockAuthorizedWorkOrderExecution(tx, id, user);
+        assertMayExecuteWorkOrder({ ...user, role: liveActor.role }, liveWorkOrder);
 
         if (liveWorkOrder.version !== input.version) throw new OptimisticLockError();
         if (liveWorkOrder.status !== 'IN_PROGRESS') {
@@ -1026,7 +1078,8 @@ export async function addWorkOrderChecklistItem(
     user: WorkOrderExecutionActor,
 ) {
     return db.$transaction(async (tx) => {
-        const { liveWorkOrder } = await lockAuthorizedWorkOrderExecution(tx, workOrderId, user);
+        const { liveWorkOrder, liveActor } = await lockAuthorizedWorkOrderExecution(tx, workOrderId, user);
+        assertMayExecuteWorkOrder({ ...user, role: liveActor.role }, liveWorkOrder);
         assertChecklistMutable(liveWorkOrder.status);
         const maxSort = await tx.workOrderChecklist.findFirst({
             where: { workOrderId },
@@ -1052,6 +1105,7 @@ export async function toggleWorkOrderChecklistItem(
 ) {
     return db.$transaction(async (tx) => {
         const { liveWorkOrder, liveActor } = await lockAuthorizedWorkOrderExecution(tx, workOrderId, user);
+        assertMayExecuteWorkOrder({ ...user, role: liveActor.role }, liveWorkOrder);
         assertChecklistMutable(liveWorkOrder.status);
         const item = await tx.workOrderChecklist.findFirst({
             where: { id: checklistId, workOrderId },
@@ -1077,7 +1131,8 @@ export async function deleteWorkOrderChecklistItem(
     user: WorkOrderExecutionActor,
 ) {
     return db.$transaction(async (tx) => {
-        const { liveWorkOrder } = await lockAuthorizedWorkOrderExecution(tx, workOrderId, user);
+        const { liveWorkOrder, liveActor } = await lockAuthorizedWorkOrderExecution(tx, workOrderId, user);
+        assertMayExecuteWorkOrder({ ...user, role: liveActor.role }, liveWorkOrder);
         assertChecklistMutable(liveWorkOrder.status);
         const deleted = await tx.workOrderChecklist.deleteMany({
             where: { id: checklistId, workOrderId },
@@ -1096,7 +1151,9 @@ export async function assignWorkOrder(
     id: string,
     assignedToId: string | null,
     expectedVersion: number,
-    user: { id: string; companyId: string }
+    user: { id: string; companyId: string },
+    /** A technician without WORK_ORDER_MANAGE taking an unassigned OPEN order for themselves. */
+    options: { selfClaim?: boolean } = {},
 ) {
     const existing = await db.workOrder.findFirst({
         where: { id, deletedAt: null }
@@ -1104,6 +1161,11 @@ export async function assignWorkOrder(
 
     if (!existing) {
         throw new BusinessRuleError('Work order not found');
+    }
+
+    if (options.selfClaim) {
+        if (existing.assignedToId) throw new WorkOrderClaimError('WORK_ORDER_ALREADY_TAKEN');
+        if (existing.status !== 'OPEN') throw new WorkOrderClaimError('WORK_ORDER_NOT_CLAIMABLE');
     }
 
     if (['COMPLETED', 'CANCELLED'].includes(existing.status)) {
@@ -1145,6 +1207,7 @@ export async function assignWorkOrder(
                 deletedAt: null,
                 status: existing.status,
                 version: expectedVersion,
+                ...(options.selfClaim ? { assignedToId: null } : {}),
             },
             data: {
                 assignedToId: assignedToId || null,
@@ -1154,7 +1217,7 @@ export async function assignWorkOrder(
             } as any
         });
         if (claimed.count !== 1) {
-            throw new OptimisticLockError();
+            throw options.selfClaim ? new WorkOrderClaimError('WORK_ORDER_ALREADY_TAKEN') : new OptimisticLockError();
         }
 
         await recordWorkOrderAudit(tx, {

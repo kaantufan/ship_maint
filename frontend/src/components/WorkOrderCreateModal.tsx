@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Plus, Warning as AlertTriangle, XCircle } from '@phosphor-icons/react';
 import toast from 'react-hot-toast';
+import { apiErrorMessage } from '../lib/apiError';
 import Modal from './Modal';
 import { workOrdersAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
@@ -45,6 +46,8 @@ interface WorkOrderCreateModalProps {
     onClose: () => void;
     facilities: Array<{ id: string; name: string }>;
     canAssign: boolean;
+    /** Without canAssign, a technician who may create can still assign the new order to themselves. */
+    selfAssignId?: string;
     currentFacilityId: string | null;
     defaultFacilityId?: string;
     /** Called with the new work order id, e.g. to open it. */
@@ -72,6 +75,7 @@ function WorkOrderCreateModal({
     onClose,
     facilities,
     canAssign,
+    selfAssignId,
     currentFacilityId,
     defaultFacilityId,
     onCreated,
@@ -283,7 +287,7 @@ function WorkOrderCreateModal({
         } catch (error: any) {
             console.error('Failed to create work order:', error);
             const offlineMessage = offlineMutationMessage(error, (key, defaultValue) => i18t(key, defaultValue));
-            toast.error(offlineMessage || error.response?.data?.error?.message || error.response?.data?.error || i18t('workOrders.createFailed', 'Could not create work order'));
+            toast.error(offlineMessage || apiErrorMessage(error, i18t('workOrders.createFailed', 'Could not create work order')));
         } finally {
             setSubmitting(false);
         }
@@ -486,6 +490,17 @@ function WorkOrderCreateModal({
                             ))}
                         </select>
                     </div>
+                )}
+
+                {!canAssign && selfAssignId && (
+                    <label className="flex min-h-11 items-center gap-2 text-sm text-n-text-sub">
+                        <input
+                            type="checkbox"
+                            checked={form.assignedToId === selfAssignId}
+                            onChange={(e) => setForm({ ...form, assignedToId: e.target.checked ? selfAssignId : '' })}
+                        />
+                        {i18t('workOrders.assignToMe')}
+                    </label>
                 )}
 
                 {/* Technician Suggestions */}

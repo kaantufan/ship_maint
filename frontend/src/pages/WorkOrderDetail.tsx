@@ -162,7 +162,7 @@ export default function WorkOrderDetail() {
             await invalidate();
         },
         onError: (error: any) => {
-            toast.error(error.response?.data?.error?.message || error.response?.data?.error || i18t('workOrders.documents.uploadError', 'Failed to upload document'));
+            toast.error(apiErrorMessage(error, i18t('workOrders.documents.uploadError', 'Failed to upload document')));
         },
     });
 
@@ -174,6 +174,7 @@ export default function WorkOrderDetail() {
 
     const canManage = hasPermission(user, 'WORK_ORDER_MANAGE') || isAdmin(user);
     const isAssignee = workOrder?.assignedToId === user?.id;
+    // Same rule as the API: start, pause, complete and the checklist are the assignee's or a manager's; cancel is a manager's.
     const canEdit = isRoleAtLeast(user, 'TECHNICIAN') && (canManage || isAssignee);
     const isFinished = workOrder?.status === 'COMPLETED' || workOrder?.status === 'CANCELLED';
     // Same gates as PUT /work-orders/:id and PATCH /work-orders/:id/assign: managers edit any order
@@ -181,6 +182,9 @@ export default function WorkOrderDetail() {
     const canEditDetails = isRoleAtLeast(user, 'TECHNICIAN') && (canManage
         || (hasPermission(user, 'WORK_ORDER_CREATE') && (isAssignee || workOrder?.createdById === user?.id)));
     const canAssign = isRoleAtLeast(user, 'TECHNICIAN') && canManage && Boolean(workOrder?.facilityId);
+    // "Take this job": a technician whose rank may create work orders may take an unassigned open one (PATCH /assign self-claim).
+    const canTakeJob = !canAssign && user?.role === 'TECHNICIAN' && hasPermission(user, 'WORK_ORDER_CREATE')
+        && workOrder?.status === 'OPEN' && !workOrder?.assignedToId;
 
     const { data: personnelData, isLoading: personnelLoading } = useQuery({
         queryKey: queryKeys.workOrders.assignablePersonnel(workOrder?.facilityId ?? undefined),
@@ -207,6 +211,20 @@ export default function WorkOrderDetail() {
             toast.error(apiErrorMessage(error, i18t('workOrders.assign.failed')));
         } finally {
             setAssignSaving(false);
+        }
+    };
+
+    const handleTakeJob = async () => {
+        try {
+            setAssignSaving(true);
+            await workOrdersAPI.assign(id!, user!.id, workOrder?.version);
+            toast.success(i18t('workOrders.takeJobDone'));
+        } catch (error) {
+            // WORK_ORDER_ALREADY_TAKEN arrives translated; the refresh then shows who took it.
+            toast.error(apiErrorMessage(error, i18t('workOrders.assign.failed')));
+        } finally {
+            setAssignSaving(false);
+            await invalidate();
         }
     };
 
@@ -258,7 +276,7 @@ export default function WorkOrderDetail() {
             await invalidate();
         } catch (error) {
             console.error('Failed to add checklist item:', error);
-            toast.error(i18t('workOrders.checklistAddFailed'));
+            toast.error(apiErrorMessage(error, i18t('workOrders.checklistAddFailed')));
         }
     };
 
@@ -268,7 +286,7 @@ export default function WorkOrderDetail() {
             await invalidate();
         } catch (error) {
             console.error('Failed to toggle checklist item:', error);
-            toast.error(i18t('common.couldNotUpdate'));
+            toast.error(apiErrorMessage(error, i18t('common.couldNotUpdate')));
         }
     };
 
@@ -289,7 +307,7 @@ export default function WorkOrderDetail() {
                     await invalidate();
                 } catch (error) {
                     console.error('Failed to delete checklist item:', error);
-                    toast.error(i18t('common.couldNotDelete'));
+                    toast.error(apiErrorMessage(error, i18t('common.couldNotDelete')));
                 } finally {
                     release();
                 }
@@ -396,7 +414,8 @@ export default function WorkOrderDetail() {
                                 <PencilSimple size={14} /> {i18t('common.edit')}
                             </button>
                         )}
-                        {canEdit && workOrder.status === 'DRAFT' && (
+                        {/* Opening a draft also follows the edit rule (PATCH /status allows the creator with WORK_ORDER_CREATE). */}
+                        {(canEdit || canEditDetails) && workOrder.status === 'DRAFT' && (
                             <button onClick={() => handleStatusChange('OPEN')} className="btn-primary flex items-center gap-1.5 text-sm">
                                 <Play size={14} /> {i18t('workOrders.start')}
                             </button>
@@ -411,7 +430,7 @@ export default function WorkOrderDetail() {
                                 <CheckCircle2 size={14} /> {i18t('workOrders.complete')}
                             </button>
                         )}
-                        {canEdit && workOrder.status !== 'CANCELLED' && canManage && (
+                        {(canManage || (workOrder.status === 'DRAFT' && workOrder.createdById === user?.id && canEditDetails)) && (
                             <button onClick={() => setShowCancelConfirm(true)} className="btn-secondary text-n-crit flex items-center gap-1.5 text-sm">
                                 <XCircle size={14} /> {i18t('workOrders.cancelAction')}
                             </button>
@@ -680,7 +699,7 @@ export default function WorkOrderDetail() {
                                 <DetailRow icon={<Wrench size={14} />} label={t.part} value={`${workOrder.part.name}${workOrder.part.partNumber ? ` (${workOrder.part.partNumber})` : ''}`} />
                             )}
                             <DetailRow icon={<User size={14} />} label={i18t('workOrders.createdBy', 'Created By')} value={workOrder.createdBy?.name ?? workOrder.createdByNameSnapshot ?? '—'} />
-                            {(workOrder.assignedTo || workOrder.assignedToNameSnapshot || canAssign) && (
+                            {(workOrder.assignedTo || workOrder.assignedToNameSnapshot || canAssign || canTakeJob) && (
                                 <DetailRow icon={<User size={14} />} label={i18t('workOrders.assignedTo', 'Assigned To')} value={workOrder.assignedTo ? `${workOrder.assignedTo.name}${workOrder.assignedTo.rank ? ` · ${workOrder.assignedTo.rank.name}` : ''}` : (workOrder.assignedToNameSnapshot ?? i18t('common.unassigned'))} />
                             )}
                             {canAssign && !isFinished && (assigneeDraft === null ? (
@@ -723,6 +742,11 @@ export default function WorkOrderDetail() {
                                     </div>
                                 </div>
                             ))}
+                            {canTakeJob && (
+                                <button type="button" onClick={handleTakeJob} disabled={assignSaving} className="btn-primary btn-sm w-full">
+                                    {i18t('workOrders.takeJob')}
+                                </button>
+                            )}
                             {(workOrder.completedBy || workOrder.completedByNameSnapshot) && (
                                 <DetailRow icon={<CheckCircle2 size={14} />} label={i18t('workOrders.completedBy', 'Completed By')} value={workOrder.completedBy?.name ?? workOrder.completedByNameSnapshot ?? '—'} />
                             )}
