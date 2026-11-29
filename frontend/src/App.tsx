@@ -9,7 +9,7 @@ import Layout from './components/Layout';
 import RequireFeature from './components/RequireFeature';
 import RequireCapability, { RequireNavigation } from './components/RequireCapability';
 import AccessDenied from './components/AccessDenied';
-import { CAPABILITY_KEYS } from './config/capabilityRegistry';
+import { CAPABILITY_KEYS, isModuleHidden } from './config/capabilityRegistry';
 import {
     bootstrapSessionFromCookies,
     refreshAndHydrateSession,
@@ -306,7 +306,7 @@ export function TenantRoutes() {
                 <Route path="facilities/:id" element={<RequireNavigation navigationId="facilities"><AnimatedPage><FacilityDetail /></AnimatedPage></RequireNavigation>} />
                 <Route path="work-orders" element={<RequireNavigation navigationId="work-orders"><AnimatedPage><WorkOrders /></AnimatedPage></RequireNavigation>} />
                 <Route path="work-orders/:id" element={<RequireNavigation navigationId="work-orders"><AnimatedPage><WorkOrderDetail /></AnimatedPage></RequireNavigation>} />
-                <Route path="shift-handover" element={<ShiftHandoverRoute><AnimatedPage><ShiftHandover /></AnimatedPage></ShiftHandoverRoute>} />
+                {!isModuleHidden('shift-handover') && <Route path="shift-handover" element={<ShiftHandoverRoute><AnimatedPage><ShiftHandover /></AnimatedPage></ShiftHandoverRoute>} />}
                 <Route path="certificates" element={<RequireFeature feature="CERTIFICATES"><AnimatedPage><Certificates /></AnimatedPage></RequireFeature>} />
                 <Route path="certificates/new" element={<RequireFeature feature="CERTIFICATES"><AnimatedPage><CertificateCreate /></AnimatedPage></RequireFeature>} />
                 <Route path="certificates/:id" element={<RequireFeature feature="CERTIFICATES"><AnimatedPage><CertificateDetail /></AnimatedPage></RequireFeature>} />
@@ -332,8 +332,8 @@ export function TenantRoutes() {
                 <Route path="surveys/new" element={<RequireFeature feature="SURVEYS"><AnimatedPage><SurveyCreate /></AnimatedPage></RequireFeature>} />
                 <Route path="surveys/:id" element={<RequireFeature feature="SURVEYS"><AnimatedPage><SurveyDetail /></AnimatedPage></RequireFeature>} />
                 <Route path="surveys/:id/edit" element={<RequireFeature feature="SURVEYS"><AnimatedPage><SurveyCreate /></AnimatedPage></RequireFeature>} />
-                <Route path="compliance" element={<RequireFeature feature="COMPLIANCE"><AnimatedPage><Compliance /></AnimatedPage></RequireFeature>} />
-                <Route path="compliance/:id" element={<RequireFeature feature="COMPLIANCE"><AnimatedPage><ComplianceDetail /></AnimatedPage></RequireFeature>} />
+                {!isModuleHidden('compliance') && <Route path="compliance" element={<RequireFeature feature="COMPLIANCE"><AnimatedPage><Compliance /></AnimatedPage></RequireFeature>} />}
+                {!isModuleHidden('compliance') && <Route path="compliance/:id" element={<RequireFeature feature="COMPLIANCE"><AnimatedPage><ComplianceDetail /></AnimatedPage></RequireFeature>} />}
                 <Route path="purchase-orders" element={<RequireNavigation navigationId="purchase-orders"><AnimatedPage><PurchaseOrders /></AnimatedPage></RequireNavigation>} />
                 <Route path="material-requests" element={<RequireNavigation navigationId="material-requests"><AnimatedPage><MaterialRequests /></AnimatedPage></RequireNavigation>} />
                 <Route path="material-requests/:id" element={<RequireNavigation navigationId="material-requests"><AnimatedPage><MaterialRequestDetail /></AnimatedPage></RequireNavigation>} />
@@ -342,11 +342,11 @@ export function TenantRoutes() {
                 <Route path="purchase-orders/create" element={<Navigate to="/purchase-orders/new" replace />} />
                 <Route path="purchase-orders/:id" element={<RequireNavigation navigationId="purchase-orders"><AnimatedPage><PurchaseOrderDetail /></AnimatedPage></RequireNavigation>} />
                 {/* Faz 3 — A-07 SLAs, A-08 Checklists (admin-only write, read for all) */}
-                <Route path="sla" element={<Navigate to="/slas" replace />} />
+                {!isModuleHidden('sla') && <Route path="sla" element={<Navigate to="/slas" replace />} />}
                 {/* SLA status is readable by assigned managers; configuration
                     affordances stay exact-ADMIN inside the page. */}
-                <Route path="slas" element={<RequireFeature feature="SLA"><AnimatedPage><SLAs /></AnimatedPage></RequireFeature>} />
-                <Route path="checklists" element={<RequireNavigation navigationId="checklists"><AnimatedPage><Checklists /></AnimatedPage></RequireNavigation>} />
+                {!isModuleHidden('sla') && <Route path="slas" element={<RequireFeature feature="SLA"><AnimatedPage><SLAs /></AnimatedPage></RequireFeature>} />}
+                {!isModuleHidden('checklists') && <Route path="checklists" element={<RequireNavigation navigationId="checklists"><AnimatedPage><Checklists /></AnimatedPage></RequireNavigation>} />}
             </Route>
 
             {/* On tenant host, /admin/* falls through to 404 (sızıntı kapalı) */}
@@ -417,7 +417,7 @@ export function FullRoutes() {
                 <Route path="facilities/:id" element={<RequireNavigation navigationId="facilities"><AnimatedPage><FacilityDetail /></AnimatedPage></RequireNavigation>} />
                 <Route path="work-orders" element={<RequireNavigation navigationId="work-orders"><AnimatedPage><WorkOrders /></AnimatedPage></RequireNavigation>} />
                 <Route path="work-orders/:id" element={<RequireNavigation navigationId="work-orders"><AnimatedPage><WorkOrderDetail /></AnimatedPage></RequireNavigation>} />
-                <Route path="shift-handover" element={<ShiftHandoverRoute><AnimatedPage><ShiftHandover /></AnimatedPage></ShiftHandoverRoute>} />
+                {!isModuleHidden('shift-handover') && <Route path="shift-handover" element={<ShiftHandoverRoute><AnimatedPage><ShiftHandover /></AnimatedPage></ShiftHandoverRoute>} />}
                 <Route path="certificates" element={<RequireFeature feature="CERTIFICATES"><AnimatedPage><Certificates /></AnimatedPage></RequireFeature>} />
                 <Route path="certificates/new" element={<RequireFeature feature="CERTIFICATES"><AnimatedPage><CertificateCreate /></AnimatedPage></RequireFeature>} />
                 <Route path="certificates/:id" element={<RequireFeature feature="CERTIFICATES"><AnimatedPage><CertificateDetail /></AnimatedPage></RequireFeature>} />
@@ -443,8 +443,8 @@ export function FullRoutes() {
                 <Route path="surveys/new" element={<RequireFeature feature="SURVEYS"><AnimatedPage><SurveyCreate /></AnimatedPage></RequireFeature>} />
                 <Route path="surveys/:id" element={<RequireFeature feature="SURVEYS"><AnimatedPage><SurveyDetail /></AnimatedPage></RequireFeature>} />
                 <Route path="surveys/:id/edit" element={<RequireFeature feature="SURVEYS"><AnimatedPage><SurveyCreate /></AnimatedPage></RequireFeature>} />
-                <Route path="compliance" element={<RequireFeature feature="COMPLIANCE"><AnimatedPage><Compliance /></AnimatedPage></RequireFeature>} />
-                <Route path="compliance/:id" element={<RequireFeature feature="COMPLIANCE"><AnimatedPage><ComplianceDetail /></AnimatedPage></RequireFeature>} />
+                {!isModuleHidden('compliance') && <Route path="compliance" element={<RequireFeature feature="COMPLIANCE"><AnimatedPage><Compliance /></AnimatedPage></RequireFeature>} />}
+                {!isModuleHidden('compliance') && <Route path="compliance/:id" element={<RequireFeature feature="COMPLIANCE"><AnimatedPage><ComplianceDetail /></AnimatedPage></RequireFeature>} />}
                 <Route path="purchase-orders" element={<RequireNavigation navigationId="purchase-orders"><AnimatedPage><PurchaseOrders /></AnimatedPage></RequireNavigation>} />
                 <Route path="material-requests" element={<RequireNavigation navigationId="material-requests"><AnimatedPage><MaterialRequests /></AnimatedPage></RequireNavigation>} />
                 <Route path="material-requests/:id" element={<RequireNavigation navigationId="material-requests"><AnimatedPage><MaterialRequestDetail /></AnimatedPage></RequireNavigation>} />
@@ -452,9 +452,9 @@ export function FullRoutes() {
                 {/* v7.3 B4: '/create' used to fall through to ':id' → GET /api/purchase-orders/create → 500 + infinite spinner */}
                 <Route path="purchase-orders/create" element={<Navigate to="/purchase-orders/new" replace />} />
                 <Route path="purchase-orders/:id" element={<RequireNavigation navigationId="purchase-orders"><AnimatedPage><PurchaseOrderDetail /></AnimatedPage></RequireNavigation>} />
-                <Route path="sla" element={<Navigate to="/slas" replace />} />
-                <Route path="slas" element={<RequireFeature feature="SLA"><AnimatedPage><SLAs /></AnimatedPage></RequireFeature>} />
-                <Route path="checklists" element={<RequireNavigation navigationId="checklists"><AnimatedPage><Checklists /></AnimatedPage></RequireNavigation>} />
+                {!isModuleHidden('sla') && <Route path="sla" element={<Navigate to="/slas" replace />} />}
+                {!isModuleHidden('sla') && <Route path="slas" element={<RequireFeature feature="SLA"><AnimatedPage><SLAs /></AnimatedPage></RequireFeature>} />}
+                {!isModuleHidden('checklists') && <Route path="checklists" element={<RequireNavigation navigationId="checklists"><AnimatedPage><Checklists /></AnimatedPage></RequireNavigation>} />}
             </Route>
 
             <Route path="/admin/login" element={<AnimatedPage><AdminLogin /></AnimatedPage>} />

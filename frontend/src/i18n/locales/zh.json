@@ -1225,6 +1225,7 @@
     "terminologySubtitle": "自定义核心概念以匹配您的行业",
     "apiTitle": "API 和集成",
     "apiSubtitle": "管理 API 密钥和 webhook 订阅",
+    "apiKeysOnlySubtitle": "管理 API 密钥",
     "brandingTitle": "品牌设置",
     "brandingSubtitle": "自定义应用程序外观",
     "feedbackAllTypes": "所有类型",

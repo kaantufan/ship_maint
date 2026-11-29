@@ -8,7 +8,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { getSidebarDefinitionsForSector, getSidebarItemsForSector } from '../config/sidebarRegistry';
-import { CAPABILITY_KEYS, type CapabilityMap } from '../config/capabilityRegistry';
+import { CAPABILITY_KEYS, isModuleHidden, type CapabilityMap } from '../config/capabilityRegistry';
 import { getWidgetsForSector } from '../config/dashboardWidgetRegistry';
 import type { Sector } from '../store/facilityStore';
 import type { User, UserRole } from '../store/authStore';
@@ -105,7 +105,7 @@ describe('Sidebar registry — RBAC-aware items', () => {
 
         expect(ids).toContain('reports');
         expect(ids).toContain('purchase-orders');
-        expect(ids).toContain('sla');
+        expect(ids.includes('sla')).toBe(!isModuleHidden('sla'));
         expect(ids).not.toContain('checklists');
     });
 
@@ -126,7 +126,7 @@ describe('Sidebar registry — RBAC-aware items', () => {
         );
 
         expect(withoutCapability.map((item) => item.id)).not.toContain('checklists');
-        expect(withCapability.map((item) => item.id)).toContain('checklists');
+        expect(withCapability.map((item) => item.id).includes('checklists')).toBe(!isModuleHidden('checklists'));
     });
 });
 

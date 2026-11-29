@@ -1225,6 +1225,7 @@
     "terminologySubtitle": "Настройте ключевые понятия в соответствии с вашей отраслью",
     "apiTitle": "API и интеграции",
     "apiSubtitle": "Управление ключами API и подписками webhook",
+    "apiKeysOnlySubtitle": "Управление ключами API",
     "brandingTitle": "Настройки бренда",
     "brandingSubtitle": "Настройте внешний вид приложения",
     "feedbackAllTypes": "Все типы",

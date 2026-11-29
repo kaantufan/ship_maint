@@ -32,6 +32,7 @@ import {
 } from '../store/authStore';
 import {
     hasCapability,
+    isModuleHidden,
     isNavigationItemVisibleForSector,
     projectNavigationItem,
     type CapabilityKey,
@@ -253,6 +254,7 @@ export function getSidebarItemsForSector(
     if (!modules?.capabilities) return [];
     const items = SIDEBAR_ITEMS.filter((it) => {
         if (it.group !== group) return false;
+        if (isModuleHidden(it.id)) return false;
         if (!hasCapability(modules.capabilities, it.capability)) return false;
         if (it.facilityContext === 'required' && !modules.facilityId) {
             return false;

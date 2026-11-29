@@ -1265,6 +1265,7 @@
     "terminologySubtitle": "Customize core concepts to match your industry",
     "apiTitle": "API & Integrations",
     "apiSubtitle": "Manage API keys and webhook subscriptions",
+    "apiKeysOnlySubtitle": "Manage API keys",
     "brandingTitle": "Branding Settings",
     "brandingSubtitle": "Customize the application appearance",
     "feedbackAllTypes": "All Types",

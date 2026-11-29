@@ -8,7 +8,7 @@ import { useAuthStore, isAdmin } from '../store/authStore';
 import { useFacilityStore } from '../store/facilityStore';
 import { useTerminology } from '../hooks/useTerminology';
 import { useCapabilities } from '../hooks/useCapabilities';
-import { CAPABILITY_KEYS } from '../config/capabilityRegistry';
+import { CAPABILITY_KEYS, isModuleHidden } from '../config/capabilityRegistry';
 import {
     ArrowLeft,
     Buildings as Building2,
@@ -102,7 +102,7 @@ export default function FacilityDetail() {
     const fid = (name: string) => `${uid}-${name}`;
     const canManage = isAdmin(user);
     const { can: canUseCapability } = useCapabilities(facilityId);
-    const canConfigureSla = canUseCapability(CAPABILITY_KEYS.SLA_CONFIGURE);
+    const canConfigureSla = !isModuleHidden('sla') && canUseCapability(CAPABILITY_KEYS.SLA_CONFIGURE);
     const currentFacility = useFacilityStore((state) => state.currentFacility);
     const setCurrentFacility = useFacilityStore((state) => state.setCurrentFacility);
 
@@ -722,14 +722,14 @@ export default function FacilityDetail() {
                                                         {/* QR Code */}
                                                         <QRCodeButton entityType="part" entityId={part.id} entityName={part.name} variant="icon" />
                                                         {/* Manual Measurement Button */}
-                                                        <button
+                                                        {!isModuleHidden('manual-measurements') && <button
                                                             onClick={() => setMeasurementModal({ isOpen: true, part })}
                                                             className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-[var(--n-radius-btn)] text-n-accent transition-colors duration-150 hover:bg-n-accent/10"
                                                             title={i18t('measurements.addButton')}
                                                             aria-label={`${i18t('measurements.addButton')}: ${part.name}`}
                                                         >
                                                             <Thermometer className="w-3.5 h-3.5" />
-                                                        </button>
+                                                        </button>}
                                                         {/* BOM Button */}
                                                         {canManage && (
                                                             <button

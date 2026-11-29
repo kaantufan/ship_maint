@@ -10,7 +10,7 @@ import {
     useAuthStore,
 } from "../store/authStore";
 import { useFacilityStore } from "../store/facilityStore";
-import { CAPABILITY_KEYS } from "../config/capabilityRegistry";
+import { CAPABILITY_KEYS, isModuleHidden } from "../config/capabilityRegistry";
 import { useFacilityFeatures } from "../hooks/useFacilityFeatures";
 import {
     PRINCIPAL_STORAGE_NAMESPACE,
@@ -85,6 +85,7 @@ export default function SetupChecklist({ facilityCount, personnelCount, partsCou
             // after the current facility's fresh server snapshot proves the
             // module is enabled and grants the exact configure capability.
             ...(user?.role === 'ADMIN'
+                && !isModuleHidden('sla')
                 && hasAuthoritativeSnapshot
                 && features.SLA
                 && slaEnabled

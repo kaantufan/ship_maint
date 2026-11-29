@@ -1225,6 +1225,7 @@
     "terminologySubtitle": "업계에 맞게 핵심 개념을 사용자 지정",
     "apiTitle": "API 및 통합",
     "apiSubtitle": "API 키 및 webhook 구독 관리",
+    "apiKeysOnlySubtitle": "API 키 관리",
     "brandingTitle": "브랜드 설정",
     "brandingSubtitle": "애플리케이션 모양 사용자 지정",
     "feedbackAllTypes": "모든 유형",

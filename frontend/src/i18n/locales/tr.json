@@ -1265,6 +1265,7 @@
     "terminologySubtitle": "Sektörünüze uyacak şekilde temel kavramları özelleştirin",
     "apiTitle": "API ve Entegrasyonlar",
     "apiSubtitle": "API anahtarlarını ve webhook aboneliklerini yönetin",
+    "apiKeysOnlySubtitle": "API anahtarlarını yönetin",
     "brandingTitle": "Marka Ayarları",
     "brandingSubtitle": "Uygulama görünümünü özelleştirin",
     "feedbackAllTypes": "Tüm Türler",

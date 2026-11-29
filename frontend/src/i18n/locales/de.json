@@ -1225,6 +1225,7 @@
     "terminologySubtitle": "Passen Sie Kernbegriffe an Ihre Branche an",
     "apiTitle": "API & Integrationen",
     "apiSubtitle": "Verwalten Sie API-Schlüssel und Webhook-Abonnements",
+    "apiKeysOnlySubtitle": "Verwalten Sie API-Schlüssel",
     "brandingTitle": "Markeneinstellungen",
     "brandingSubtitle": "Passen Sie das Erscheinungsbild der Anwendung an",
     "feedbackAllTypes": "Alle Typen",

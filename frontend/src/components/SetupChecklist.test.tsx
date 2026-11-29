@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router-dom';
 import SetupChecklist from './SetupChecklist';
 import { useAuthStore, type User, type UserRole } from '../store/authStore';
 import { useFacilityStore } from '../store/facilityStore';
+import { isModuleHidden } from '../config/capabilityRegistry';
 
 vi.mock('react-i18next', () => ({
     useTranslation: () => ({
@@ -185,12 +186,14 @@ describe('SetupChecklist RBAC visibility', () => {
             facilityCount: 1,
             personnelCount: 1,
             partsCount: 1,
-            workOrderCount: 1,
+            // While SLA is hidden the work-order step stays open so a next step exists.
+            workOrderCount: isModuleHidden('sla') ? 0 : 1,
             slaCount: 0,
         });
 
         expect(document.querySelectorAll('a')).toHaveLength(1);
-        expect(document.querySelector('[href="/slas"]')).not.toBeNull();
+        expect(document.querySelector(isModuleHidden('sla') ? '[href="/work-orders?create=true"]' : '[href="/slas"]')).not.toBeNull();
+        expect(document.querySelector('[href="/slas"]') !== null).toBe(!isModuleHidden('sla'));
         expect(screen.queryByText('onboarding.setup.firstFacility')).not.toBeInTheDocument();
 
         const completedStepsToggle = screen.getByRole('button', { name: 'onboarding.setup.showCompleted' });

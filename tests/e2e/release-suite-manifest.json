@@ -59,8 +59,8 @@
       "expectedStatus": "passed",
       "criticalTags": ["facility", "rbac"],
       "fullTitlePaths": [
-        "SLA Configuration (A-07) > SLA page loads (not 404)",
-        "SLA Configuration (A-07) > Create button opens modal"
+        "SLA Configuration (A-07) > SLA route answers 404 while the module is hidden",
+        "SLA Configuration (A-07) > the legacy /sla alias answers 404 too"
       ]
     },
     {
@@ -71,7 +71,7 @@
       "expectedStatus": "passed",
       "criticalTags": ["facility"],
       "fullTitlePaths": [
-        "Checklist Templates (A-08) > Checklists page loads (not 404)"
+        "Checklist Templates (A-08) > Checklists route answers 404 while the module is hidden"
       ]
     },
     {
@@ -114,7 +114,7 @@
         "CP4-F hostile browser, authorization and accessibility > requester cannot self-approve a material request",
         "CP4-F hostile browser, authorization and accessibility > manager records a durable partial receipt with explicit stock mapping",
         "CP4-F hostile browser, authorization and accessibility > capability direct denial stays on the route and facility switching re-scopes requests",
-        "CP4-F hostile browser, authorization and accessibility > SLA disabled/enabled facilities expose an explicit A/B contract",
+        "CP4-F hostile browser, authorization and accessibility > SLA stays hidden on SLA-disabled and SLA-enabled facilities",
         "CP4-F hostile browser, authorization and accessibility > offline mutation remains rejected and an injected Electron bridge is ignored",
         "CP4-F hostile browser, authorization and accessibility > keyboard, semantic links, target sizes and reduced-motion contract hold across breakpoints",
         "CP4-F hostile browser, authorization and accessibility > notification dialog closes with Escape and preserves focus"
