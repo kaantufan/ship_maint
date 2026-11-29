@@ -67,6 +67,7 @@ export default function WorkOrderDetail() {
     const completeFieldId = useId();
     const [completionForm, setCompletionForm] = useState({ workDescription: '', actualHours: '', notes: '', runningHoursReading: '' });
     const [completionCounterError, setCompletionCounterError] = useState('');
+    const [counterPrefill, setCounterPrefill] = useState('');
     const [submitting, setSubmitting] = useState(false);
 
     // Waiting reason state
@@ -228,21 +229,21 @@ export default function WorkOrderDetail() {
 
     const meteredPart = workOrder?.part?.runningHoursEnabled ? workOrder.part : null;
     const openCompleteModal = () => {
-        setCompletionForm((form) => ({
-            ...form,
-            runningHoursReading: meteredPart ? String(meteredPart.currentRunningHours ?? 0) : '',
-        }));
+        const prefill = meteredPart ? String(meteredPart.currentRunningHours ?? 0) : '';
+        setCounterPrefill(prefill);
+        setCompletionForm((form) => ({ ...form, runningHoursReading: prefill }));
         setCompletionCounterError('');
         setShowCompleteModal(true);
     };
 
     const handleComplete = async () => {
         let runningHoursReading: number | undefined;
-        if (meteredPart) {
+        const typedCounter = completionForm.runningHoursReading.trim();
+        // Sent only when the technician changed it: left as shown, the server takes the counter it
+        // holds now, which may have moved since this page loaded.
+        if (meteredPart && typedCounter !== '' && typedCounter !== counterPrefill) {
             const current = meteredPart.currentRunningHours ?? 0;
-            const entered = completionForm.runningHoursReading.trim() === ''
-                ? current
-                : Number(completionForm.runningHoursReading);
+            const entered = Number(typedCounter);
             if (!Number.isFinite(entered) || entered < 0) {
                 setCompletionCounterError(i18t('runningHours.invalidValue'));
                 return;
@@ -272,6 +273,18 @@ export default function WorkOrderDetail() {
                 await invalidate();
                 setShowCompleteModal(false);
                 return;
+            }
+            if (runningHoursReading !== undefined && error.response?.status === 400) {
+                // A reading recorded meanwhile may have moved the counter past the typed value.
+                const detailKey = queryKeys.workOrders.detail(id!);
+                await queryClient.refetchQueries({ queryKey: detailKey, exact: true });
+                const fresh = queryClient.getQueryData<{ part?: { currentRunningHours?: number } }>(detailKey)?.part?.currentRunningHours;
+                if (fresh !== undefined && fresh > runningHoursReading) {
+                    setCounterPrefill(String(fresh));
+                    setCompletionForm((form) => ({ ...form, runningHoursReading: String(fresh) }));
+                    setCompletionCounterError(i18t('runningHours.valueTooLow', { current: fresh }));
+                    return;
+                }
             }
             toast.error(apiErrorMessage(error, i18t('workOrders.completeFailed')));
         } finally {
