@@ -261,7 +261,7 @@ describe('Facilities Routes', () => {
                 name: 'Facility B',
                 slaEnabled: true,
             });
-            mockPrisma.facilityAssignment.findFirst.mockResolvedValue(null);
+            mockPrisma.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'fac-1' }]);
 
             const req = createMockReq({
                 user: { ...createMockPersonnel(), authzVersion: 'epoch-b' },
@@ -272,12 +272,23 @@ describe('Facilities Routes', () => {
 
             await handler(req, res);
 
-            expect(res.statusCode).toBe(403);
-            expect(res.body.error).toEqual({
-                code: 'FACILITY_ACCESS_DENIED',
-                message: 'No access to this facility',
+            // Same answer as a missing facility, so the id's existence does not leak.
+            expect(res.statusCode).toBe(404);
+            expect(res.body).toEqual({
+                error: { code: 'FACILITY_NOT_FOUND', message: 'Facility not found' },
             });
-            expect(res.body.data).toBeUndefined();
+            expect(mockPrisma.facility.findFirst).not.toHaveBeenCalled();
+        });
+
+        it('returns features of an assigned facility to a personnel actor', async () => {
+            mockPrisma.facility.findFirst.mockResolvedValue({ id: 'fac-1', sector: 'DEFAULT', name: 'Facility A', isActive: true, slaEnabled: false });
+            mockPrisma.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'fac-1' }]);
+
+            const res = createMockRes();
+            await handler(createMockReq({ user: createMockPersonnel(), params: { id: 'fac-1' }, query: {} }), res);
+
+            expect(res.body.success).toBe(true);
+            expect(res.body.data.facilityId).toBe('fac-1');
         });
 
         it('returns the canonical error envelope when the facility does not exist', async () => {
