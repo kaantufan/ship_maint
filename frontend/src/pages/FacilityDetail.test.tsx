@@ -280,7 +280,7 @@ describe('FacilityDetail responsive hierarchy actions', () => {
         fireEvent.change(within(dialog).getByLabelText('measurements.note'), { target: { value: 'Monthly reading' } });
         fireEvent.click(within(dialog).getByRole('button', { name: 'common.update' }));
 
-        await waitFor(() => expect(mockRunningHoursAPI.update).toHaveBeenCalledWith('part-1', 130.5, 'Monthly reading'));
+        await waitFor(() => expect(mockRunningHoursAPI.update).toHaveBeenCalledWith('part-1', 130.5, 'Monthly reading', undefined));
         await waitFor(() => expect(mockToast.success).toHaveBeenCalledWith('runningHours.updated'));
         expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.facilities.detail('facility-1') });
         await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
@@ -722,5 +722,76 @@ describe('FacilityDetail part last maintenance (audit item 2)', () => {
         await waitFor(() => expect(mockPartsAPI.update).toHaveBeenCalledTimes(1));
         expect(mockPartsAPI.update.mock.calls[0][1].lastMaintenanceDate).toBeUndefined();
         expect(mockPartsAPI.update.mock.calls[0][1].lastMaintenanceHours).toBeUndefined();
+    });
+});
+
+describe('FacilityDetail running-hours counter changes (audit item 3)', () => {
+    const part = facility.systems[0].parts[0];
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mockAuthState.user.role = 'ADMIN';
+        mockFacilitiesAPI.getById.mockResolvedValue({ data: facility });
+        mockPartsAPI.update.mockResolvedValue({ success: true, data: {} });
+        mockRunningHoursAPI.update.mockResolvedValue({ success: true });
+    });
+
+    async function openCounterDialog() {
+        fireEvent.click(await screen.findByRole('button', { expanded: false }));
+        fireEvent.click(await screen.findByRole('button', { name: `Update counter: ${part.name}` }));
+        return screen.findByRole('dialog');
+    }
+
+    it('shows the counter read-only in the part edit form and never sends it', async () => {
+        renderPage();
+        fireEvent.click(await screen.findByRole('button', { expanded: false }));
+        fireEvent.click(screen.getByRole('button', { name: `Edit: ${part.name}` }));
+
+        expect(screen.queryByLabelText('runningHours.currentCounter')).not.toBeInTheDocument();
+        expect(screen.getByText('runningHours.editCounterHint')).toBeInTheDocument();
+        fireEvent.submit(screen.getByPlaceholderText('facilities.partNamePlaceholder').closest('form')!);
+
+        await waitFor(() => expect(mockPartsAPI.update).toHaveBeenCalledTimes(1));
+        expect(mockPartsAPI.update.mock.calls[0][1].currentRunningHours).toBeUndefined();
+    });
+
+    it('lets an admin lower the counter only after confirming it as a correction with a reason', async () => {
+        renderPage();
+        const dialog = await openCounterDialog();
+        fireEvent.change(within(dialog).getByLabelText(/^runningHours.newValueLabel/), { target: { value: '100' } });
+
+        fireEvent.click(within(dialog).getByRole('button', { name: 'common.update' }));
+        expect(await within(dialog).findByRole('alert')).toHaveTextContent('runningHours.valueTooLow');
+
+        fireEvent.click(within(dialog).getByLabelText('runningHours.correctionConfirm'));
+        fireEvent.click(within(dialog).getByRole('button', { name: 'common.update' }));
+        expect(await within(dialog).findByRole('alert')).toHaveTextContent('runningHours.correctionReasonRequired');
+        expect(mockRunningHoursAPI.update).not.toHaveBeenCalled();
+
+        fireEvent.change(within(dialog).getByLabelText('measurements.note'), { target: { value: 'Typo: 1200 was entered as 120' } });
+        fireEvent.click(within(dialog).getByRole('button', { name: 'common.update' }));
+        await waitFor(() => expect(mockRunningHoursAPI.update).toHaveBeenCalledWith('part-1', 100, 'Typo: 1200 was entered as 120', true));
+    });
+
+    it('does not offer the downward correction to a technician', async () => {
+        mockAuthState.user.role = 'TECHNICIAN';
+        renderPage();
+        const dialog = await openCounterDialog();
+        fireEvent.change(within(dialog).getByLabelText(/^runningHours.newValueLabel/), { target: { value: '100' } });
+
+        expect(within(dialog).queryByLabelText('runningHours.correctionConfirm')).not.toBeInTheDocument();
+        fireEvent.click(within(dialog).getByRole('button', { name: 'common.update' }));
+        expect(await within(dialog).findByRole('alert')).toHaveTextContent('runningHours.valueTooLow');
+        expect(mockRunningHoursAPI.update).not.toHaveBeenCalled();
+    });
+
+    it('shows the server error message instead of an object when a reading fails', async () => {
+        mockRunningHoursAPI.update.mockRejectedValue({ response: { data: { error: { code: 'RUNNING_HOURS_CONFLICT', message: 'Counter changed' } } } });
+        renderPage();
+        const dialog = await openCounterDialog();
+        fireEvent.change(within(dialog).getByLabelText(/^runningHours.newValueLabel/), { target: { value: '200' } });
+        fireEvent.click(within(dialog).getByRole('button', { name: 'common.update' }));
+
+        await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith('Counter changed'));
     });
 });

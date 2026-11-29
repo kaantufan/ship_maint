@@ -17,6 +17,7 @@ import {
     validateBomCreate,
     validateBomUpdate,
     validatePartUpdate,
+    validateRunningHoursLog,
 } from './validators';
 
 /**
@@ -146,6 +147,14 @@ describe('validatePartUpdate', () => {
         for (const bad of [{ lastMaintenanceDate: future }, { lastMaintenanceDate: 'yesterday' }, { lastMaintenanceHours: -1 }, { lastMaintenanceHours: '' }]) {
             expect((await runValidation(validatePartUpdate, { expectedVersion: 1, ...bad })).isEmpty()).toBe(false);
         }
+    });
+});
+
+describe('validateRunningHoursLog', () => {
+    it('accepts an explicit boolean correction flag only', async () => {
+        expect((await runValidation(validateRunningHoursLog, { reading: 10, correction: true })).isEmpty()).toBe(true);
+        expect((await runValidation(validateRunningHoursLog, { reading: 10 })).isEmpty()).toBe(true);
+        expect((await runValidation(validateRunningHoursLog, { reading: 10, correction: 'yes' })).isEmpty()).toBe(false);
     });
 });
 

@@ -625,7 +625,11 @@ export const validateRunningHoursLog = [
         .withMessage('reading is required')
         .isFloat({ min: 0 })
         .withMessage('reading must be a non-negative number'),
-    validateOptionalString('notes', 1000)
+    validateOptionalString('notes', 1000),
+    body('correction')
+        .optional()
+        .isBoolean({ strict: true })
+        .withMessage('correction must be a boolean'),
 ];
 
 // BOM (Bill of Materials) validations

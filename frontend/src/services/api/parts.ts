@@ -33,8 +33,9 @@ export const partsAPI = {
 };
 
 export const runningHoursAPI = {
-    update: async (partId: string, reading: number, notes?: string) => {
-        const { data } = await api.post(`/parts/${partId}/running-hours`, { reading, notes });
+    /** `correction` lets an admin set a lower counter on purpose; the server requires a note and logs it. */
+    update: async (partId: string, reading: number, notes?: string, correction?: boolean) => {
+        const { data } = await api.post(`/parts/${partId}/running-hours`, { reading, notes, ...(correction ? { correction: true } : {}) });
         return data;
     },
     getHistory: async (partId: string, params?: { page?: number; limit?: number }) => {

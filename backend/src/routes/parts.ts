@@ -73,7 +73,7 @@ export function derivePartSchedule(
 
     const enabled = (changes.runningHoursEnabled as boolean | undefined) ?? existing.runningHoursEnabled;
     if (enabled) {
-        const counter = (changes.currentRunningHours as number | undefined) ?? existing.currentRunningHours;
+        const counter = existing.currentRunningHours;
         const intervalHours = (changes.maintenanceIntervalHours as number | undefined) ?? existing.maintenanceIntervalHours;
         const lastHours = (changes.lastMaintenanceHours as number | undefined) ?? existing.lastMaintenanceHours;
         if (changes.lastMaintenanceHours !== undefined && (lastHours as number) > counter) {
@@ -141,6 +141,14 @@ export async function updatePartWithVersion(
         if (!existing) {
             return { outcome: 'not_found' } as const;
         }
+        // The counter only moves through a running-hours reading, which keeps the no-backwards rule and a log.
+        if (changes.currentRunningHours !== undefined && Number(changes.currentRunningHours) !== existing.currentRunningHours) {
+            return {
+                outcome: 'invalid',
+                code: 'RUNNING_HOURS_USE_READING',
+                message: 'Change the running-hours counter by recording a reading',
+            } as const;
+        }
         const schedule = derivePartSchedule(existing, changes);
         if ('error' in schedule) {
             return { outcome: 'invalid', ...schedule.error } as const;
@@ -153,6 +161,7 @@ export async function updatePartWithVersion(
             },
             data: {
                 ...changes,
+                currentRunningHours: undefined,
                 ...schedule.data,
                 version: { increment: 1 },
             },

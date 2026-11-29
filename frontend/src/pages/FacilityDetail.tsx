@@ -94,6 +94,7 @@ export default function FacilityDetail() {
     const [rhNotes, setRhNotes] = useState('');
     const [rhLoading, setRhLoading] = useState(false);
     const [rhError, setRhError] = useState('');
+    const [rhCorrection, setRhCorrection] = useState(false);
 
     // Manual measurement modal state
     const [measurementModal, setMeasurementModal] = useState<{ isOpen: boolean; part?: any }>({ isOpen: false });
@@ -329,7 +330,8 @@ export default function FacilityDetail() {
             warningDaysBefore: data.warningDaysBefore ? Number(data.warningDaysBefore) : undefined,
             maintenanceIntervalHours: data.maintenanceIntervalHours ? Number(data.maintenanceIntervalHours) : undefined,
             warningHoursBefore: data.warningHoursBefore ? Number(data.warningHoursBefore) : undefined,
-            currentRunningHours: data.currentRunningHours ? Number(data.currentRunningHours) : undefined,
+            // The counter of an existing part only changes through a recorded reading.
+            currentRunningHours: !editing && data.currentRunningHours ? Number(data.currentRunningHours) : undefined,
             substitutePartNumber: data.substitutePartNumber?.trim() || undefined,
             substitutePartNote: data.substitutePartNote?.trim() || undefined,
             // Sent only when entered or changed, so an untouched edit never rewrites the maintenance history.
@@ -364,21 +366,26 @@ export default function FacilityDetail() {
             setRhError(i18t('runningHours.invalidValue'));
             return;
         }
-        if (reading < (runningHoursModal.part.currentRunningHours || 0)) {
+        const isCorrection = reading < (runningHoursModal.part.currentRunningHours || 0);
+        if (isCorrection && !(canManage && rhCorrection)) {
             setRhError(i18t('runningHours.valueTooLow', { current: runningHoursModal.part.currentRunningHours }));
+            return;
+        }
+        if (isCorrection && !rhNotes.trim()) {
+            setRhError(i18t('runningHours.correctionReasonRequired'));
             return;
         }
         setRhError('');
         setRhLoading(true);
         try {
-            await runningHoursAPI.update(runningHoursModal.part.id, reading, rhNotes || undefined);
+            await runningHoursAPI.update(runningHoursModal.part.id, reading, rhNotes || undefined, isCorrection || undefined);
             toast.success(i18t('runningHours.updated'));
             queryClient.invalidateQueries({ queryKey: queryKeys.facilities.detail(id!) });
             setRunningHoursModal({ isOpen: false });
             setRhReading('');
             setRhNotes('');
         } catch (err: any) {
-            toast.error(err.response?.data?.error || i18t('runningHours.updateFailed'));
+            toast.error(mutationErrorMessage(err, i18t('runningHours.updateFailed')));
         } finally {
             setRhLoading(false);
         }
@@ -653,7 +660,7 @@ export default function FacilityDetail() {
                                                         {/* Running Hours Update Button */}
                                                         {part.runningHoursEnabled && (
                                                             <button
-                                                                onClick={() => { setRunningHoursModal({ isOpen: true, part }); setRhReading(''); setRhNotes(''); setRhError(''); }}
+                                                                onClick={() => { setRunningHoursModal({ isOpen: true, part }); setRhReading(''); setRhNotes(''); setRhError(''); setRhCorrection(false); }}
                                                                 className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-[var(--n-radius-btn)] text-n-accent transition-colors duration-150 hover:bg-n-accent/10"
                                                                 title={i18t('runningHours.updateCounter')}
                                                                 aria-label={`${i18t('runningHours.updateCounter')}: ${part.name}`}
@@ -764,10 +771,18 @@ export default function FacilityDetail() {
                         {partForm.watch('runningHoursEnabled') && (
                             <div className="space-y-3 ml-6 bg-n-accent/5 p-3 rounded-lg border border-n-accent/10">
                                 <div className="grid grid-cols-2 gap-3">
-                                    <div>
-                                        <label className="label text-xs" htmlFor={fid('part-rh-current')}>{i18t('runningHours.currentCounter')}</label>
-                                        <input id={fid('part-rh-current')} type="number" step="0.1" {...partForm.register('currentRunningHours', { valueAsNumber: true })} className="input" placeholder="0" />
-                                    </div>
+                                    {partModal.editing ? (
+                                        <div>
+                                            <p className="label text-xs">{i18t('runningHours.currentCounter')}</p>
+                                            <p className="text-sm text-n-text">{i18t('runningHours.currentLabel', { hours: Math.round(partModal.editing.currentRunningHours || 0) })}</p>
+                                            <p className="text-xs text-n-muted mt-1">{i18t('runningHours.editCounterHint')}</p>
+                                        </div>
+                                    ) : (
+                                        <div>
+                                            <label className="label text-xs" htmlFor={fid('part-rh-current')}>{i18t('runningHours.currentCounter')}</label>
+                                            <input id={fid('part-rh-current')} type="number" step="0.1" {...partForm.register('currentRunningHours', { valueAsNumber: true })} className="input" placeholder="0" />
+                                        </div>
+                                    )}
                                     <div>
                                         <label className="label text-xs" htmlFor={fid('part-rh-int')}>{i18t('runningHours.maintIntervalHours')}</label>
                                         <input id={fid('part-rh-int')} type="number" step="0.1" {...partForm.register('maintenanceIntervalHours', { valueAsNumber: true })} className="input" placeholder="500" />
@@ -854,6 +869,17 @@ export default function FacilityDetail() {
                         />
                         {rhError && <p id={fid('rh-error')} role="alert" className="mt-1 text-xs text-n-crit">{rhError}</p>}
                     </div>
+                    {canManage && runningHoursModal.part && rhReading !== '' && parseFloat(rhReading) < (runningHoursModal.part.currentRunningHours || 0) && (
+                        <label className="flex items-start gap-2 cursor-pointer text-sm text-n-text">
+                            <input
+                                type="checkbox"
+                                checked={rhCorrection}
+                                onChange={(e) => { setRhCorrection(e.target.checked); setRhError(''); }}
+                                className="mt-0.5 w-4 h-4 rounded border-n-border text-n-accent focus:ring-n-accent/25"
+                            />
+                            <span>{i18t('runningHours.correctionConfirm')}</span>
+                        </label>
+                    )}
                     <div>
                         <label className="label" htmlFor={fid('rh-notes')}>{i18t('measurements.note')}</label>
                         <input

@@ -386,3 +386,38 @@ describe('equipment entered with its real maintenance state (audit item 2)', () 
         }));
     });
 });
+
+describe('PUT /parts/:id running-hours counter (audit item 3)', () => {
+    const existing = {
+        id: 'part-1', createdAt: new Date('2026-06-01T00:00:00.000Z'), lastMaintenanceDate: null, maintenanceIntervalDays: 90,
+        runningHoursEnabled: true, currentRunningHours: 1250, lastMaintenanceHours: null, maintenanceIntervalHours: null,
+    };
+
+    it('refuses to move the counter through a part edit', async () => {
+        db.part.findFirst.mockResolvedValue(existing);
+        const res = createMockRes();
+
+        await getRouteHandler('put', '/:id')(
+            createMockReq({ user: createMockPersonnel({ role: UserRole.ADMIN }), params: { id: 'part-1' }, body: { expectedVersion: 1, currentRunningHours: 125 } }),
+            res,
+        );
+
+        expect(res.statusCode).toBe(400);
+        expect(res.body.error.code).toBe('RUNNING_HOURS_USE_READING');
+        expect(db.part.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('accepts an edit that repeats the current counter without writing it', async () => {
+        db.part.findFirst.mockResolvedValue(existing);
+        db.part.updateMany.mockResolvedValue({ count: 1 });
+        const res = createMockRes();
+
+        await getRouteHandler('put', '/:id')(
+            createMockReq({ user: createMockPersonnel({ role: UserRole.ADMIN }), params: { id: 'part-1' }, body: { expectedVersion: 1, name: 'Main engine', currentRunningHours: 1250 } }),
+            res,
+        );
+
+        expect(res.statusCode).toBe(200);
+        expect(db.part.updateMany.mock.calls[0][0].data.currentRunningHours).toBeUndefined();
+    });
+});
