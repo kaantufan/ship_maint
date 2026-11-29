@@ -55,6 +55,14 @@ describe('errorTracker', () => {
     it('classifies the other client-caused errors errorHandler answers with 4xx', async () => {
         expect(await track(new Error('Origin not allowed by CORS'))).toMatchObject({ statusCode: 403 });
         expect(await track(Object.assign(new Error('ENOENT: no such file'), { code: 'ENOENT' }))).toMatchObject({ type: 'NOT_FOUND', statusCode: 404 });
-        expect(await track(Object.assign(new Error('Unique constraint'), { name: 'PrismaClientKnownRequestError' }))).toMatchObject({ type: 'CLIENT_ERROR', statusCode: 400 });
+        expect(await track(Object.assign(new Error('Unique constraint'), { name: 'PrismaClientKnownRequestError', code: 'P2002' }))).toMatchObject({ type: 'CLIENT_ERROR', statusCode: 400 });
+        expect(await track(Object.assign(new Error('Error creating UUID'), { name: 'PrismaClientKnownRequestError', code: 'P2023' }))).toMatchObject({ type: 'CLIENT_ERROR', statusCode: 400 });
+    });
+
+    it('keeps database faults that are not the caller\'s doing in the server view', async () => {
+        // a column missing after a bad migration, a connection pool timeout, a deadlock
+        for (const code of ['P2022', 'P2024', 'P2034']) {
+            expect(await track(Object.assign(new Error('database fault'), { name: 'PrismaClientKnownRequestError', code }))).toMatchObject({ type: 'SERVER_ERROR', statusCode: 500 });
+        }
     });
 });

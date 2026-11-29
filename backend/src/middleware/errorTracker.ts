@@ -47,6 +47,9 @@ export const errorTracker = async (
     next(err);
 };
 
+/** Value too long, unique, foreign key, invalid value, null/missing value, out of range, malformed id, record not found. */
+const INPUT_CAUSED_PRISMA_CODES = new Set(['P2000', 'P2002', 'P2003', 'P2006', 'P2011', 'P2012', 'P2019', 'P2020', 'P2023', 'P2025']);
+
 /**
  * The status the response will get. The tracker runs before errorHandler sets it, so
  * res.statusCode is usually still 200: use the error's own status first, then the
@@ -62,7 +65,10 @@ export function trackedStatus(err: unknown, res: Pick<Response, 'statusCode'>): 
     if (err instanceof SyntaxError) return 400; // body parser
     if (message.includes('not allowed by CORS') || message.startsWith('Origin not allowed')) return 403;
     if (e.code === 'ENOENT' || /ENOENT/.test(message)) return 404;
-    if (e.name === 'PrismaClientKnownRequestError' || e.name === 'ValidationError') return 400;
+    if (e.name === 'ValidationError') return 400;
+    // errorHandler answers every Prisma known error with 400, but only these are caused by the caller's input.
+    // A missing table or column, a pool timeout or a deadlock is a server fault the operator must see.
+    if (e.name === 'PrismaClientKnownRequestError' && INPUT_CAUSED_PRISMA_CODES.has(String(e.code))) return 400;
     return 500;
 }
 
