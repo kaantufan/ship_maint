@@ -4,7 +4,7 @@ import { authenticate } from '../middleware';
 import { UserRole, Sector, CertificateStatus } from '@prisma/client';
 import { certificateStatusWhere } from '../services/certificateService';
 import logger from '../config/logger';
-import { maintenanceDueState } from '../utils/maintenanceDue';
+import { maintenanceDueState, overdueCutoff } from '../utils/maintenanceDue';
 import { parsePositiveInteger } from '../utils/queryParams';
 import cache, { cacheKey } from '../config/cache';
 import {
@@ -327,7 +327,7 @@ router.get('/upcoming', authenticate, async (req: Request, res: Response) => {
             // Hours-tracked parts are read too and kept below only when due by hours. A date due
             // earlier today is not overdue (utils/maintenanceDue.ts), so the window starts a day back.
             OR: [
-                { nextMaintenanceDate: { gt: new Date(now.getTime() - 24 * 60 * 60 * 1000), lte: futureDate } },
+                { nextMaintenanceDate: { gt: overdueCutoff(now), lte: futureDate } },
                 HOURS_TRACKED_WHERE,
             ]
         };
@@ -391,7 +391,7 @@ router.get('/overdue', authenticate, async (req: Request, res: Response) => {
         const partWhere: any = {
             ...buildActivePartScope(accessibleFacilityIds, facilityId as string | undefined),
             // Hours-tracked parts are read too and kept below only when overdue by hours.
-            OR: [{ nextMaintenanceDate: { lt: now } }, HOURS_TRACKED_WHERE]
+            OR: [{ nextMaintenanceDate: { lte: overdueCutoff(now) } }, HOURS_TRACKED_WHERE]
         };
 
         const parts = await db.part.findMany({

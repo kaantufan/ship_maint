@@ -20,6 +20,14 @@ export interface DueFields {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/**
+ * For database filters: a due date at or before this instant is overdue by date, exactly as
+ * maintenanceDueState decides (days until due < 0 means due date <= now - 1 day).
+ */
+export function overdueCutoff(now: Date): Date {
+    return new Date(now.getTime() - DAY_MS);
+}
+
 export function maintenanceDueState(part: DueFields, now: Date) {
     const daysUntilDue = part.nextMaintenanceDate
         // `|| 0` folds -0 (due earlier today) into 0.

@@ -250,7 +250,7 @@ describe('Maintenance Routes', () => {
             );
         });
 
-        it('filters by OVERDUE status via part.nextMaintenanceDate', async () => {
+        it('filters by OVERDUE status via part.nextMaintenanceDate, with the shared overdue cutoff', async () => {
             mockPrisma.maintenanceRecord.findMany.mockResolvedValue([]);
             mockPrisma.maintenanceRecord.count.mockResolvedValue(0);
 
@@ -264,7 +264,16 @@ describe('Maintenance Routes', () => {
             const call = mockPrisma.maintenanceRecord.findMany.mock.calls[0][0];
             expect(call.where.part).toBeDefined();
             expect(call.where.part.nextMaintenanceDate).toBeDefined();
-            expect(call.where.part.nextMaintenanceDate.lt).toBeInstanceOf(Date);
+            // The shared rule (utils/maintenanceDue.ts): overdue only from the day after the due day.
+            const cutoff: Date = call.where.part.nextMaintenanceDate.lte;
+            expect(cutoff).toBeInstanceOf(Date);
+            expect(call.where.part.nextMaintenanceDate.lt).toBeUndefined();
+            const now = Date.now();
+            const startOfToday = Math.floor(now / 86_400_000) * 86_400_000;
+            const overdue = (due: number) => due <= cutoff.getTime();
+            expect(overdue(startOfToday)).toBe(false); // due today
+            expect(overdue(startOfToday - 86_400_000)).toBe(true); // due yesterday
+            expect(overdue(startOfToday + 3 * 86_400_000)).toBe(false); // due in three days
             // status should NOT be in where clause for OVERDUE
             expect(call.where.status).toBeUndefined();
         });

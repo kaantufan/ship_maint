@@ -6,6 +6,7 @@ import cache, { cacheKey } from '../config/cache';
 import { CertificateStatus, SurveyStatus } from '@prisma/client';
 import { certificateStatusWhere, DATE_DERIVED_CERTIFICATE_STATUSES } from '../services/certificateService';
 import { DATE_DERIVED_SURVEY_STATUSES, surveyStatusWhere } from '../services/surveyService';
+import { overdueCutoff } from '../utils/maintenanceDue';
 
 const router = Router();
 const FLEET_CACHE_VERSION = 'v1';
@@ -14,7 +15,7 @@ const FLEET_CACHE_VERSION = 'v1';
  * Health score algorithm:
  * score = 100 - penalties (min 0, max 100)
  * Penalties:
- *   +5 per overdue maintenance (part.nextMaintenanceDate < now)
+ *   +5 per overdue maintenance (due date at or before overdueCutoff(now): utils/maintenanceDue.ts)
  *   +10 per expired certificate
  *   +3 per upcoming maintenance (within 7 days)
  *   +2 per expiring certificate (within 30 days)
@@ -99,12 +100,12 @@ router.get('/overview', authenticate, async (req: Request, res: Response) => {
             db.facility.count({ where: { id: facilityId, deletedAt: null } }),
             db.system.count({ where: { facilityId, deletedAt: null } }),
             db.part.count({ where: { deletedAt: null, ...partFacilityFilter } }),
-            db.part.count({ where: { deletedAt: null, nextMaintenanceDate: { lt: now }, ...partFacilityFilter } }),
+            db.part.count({ where: { deletedAt: null, nextMaintenanceDate: { lte: overdueCutoff(now) }, ...partFacilityFilter } }),
             db.part.count({
                 where: {
                     deletedAt: null,
                     nextMaintenanceDate: {
-                        gte: now,
+                        gt: overdueCutoff(now),
                         lte: new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000)},
                     ...partFacilityFilter}}),
             // Same date rule as the certificate and survey cards, lists and badges.
@@ -183,12 +184,12 @@ router.get('/health-scores', authenticate, async (req: Request, res: Response) =
                         where: {
                             deletedAt: null,
                             system: { facilityId, deletedAt: null },
-                            nextMaintenanceDate: { lt: now }}}),
+                            nextMaintenanceDate: { lte: overdueCutoff(now) }}}),
                     db.part.count({
                         where: {
                             deletedAt: null,
                             system: { facilityId, deletedAt: null },
-                            nextMaintenanceDate: { gte: now, lte: sevenDaysLater }}}),
+                            nextMaintenanceDate: { gt: overdueCutoff(now), lte: sevenDaysLater }}}),
                     db.certificate.count({ where: { facilityId, ...certificateStatusWhere(CertificateStatus.EXPIRED, now) } }),
                     db.certificate.count({ where: { facilityId, ...certificateStatusWhere(CertificateStatus.EXPIRING_SOON, now) } }),
                     db.survey.count({ where: { facilityId, ...surveyStatusWhere(SurveyStatus.OVERDUE, now) } }),
@@ -260,7 +261,7 @@ router.get('/alerts', authenticate, async (req: Request, res: Response) => {
             db.part.findMany({
                 where: {
                     deletedAt: null,
-                    nextMaintenanceDate: { lt: now },
+                    nextMaintenanceDate: { lte: overdueCutoff(now) },
                     system: { facilityId, deletedAt: null },
                 },
                 select: {
@@ -306,7 +307,7 @@ router.get('/alerts', authenticate, async (req: Request, res: Response) => {
         const alerts: any[] = [];
 
         overdueParts.forEach((p: any) => {
-            const daysOverdue = Math.ceil((now.getTime() - new Date(p.nextMaintenanceDate).getTime()) / (1000 * 60 * 60 * 24));
+            const daysOverdue = Math.floor((now.getTime() - new Date(p.nextMaintenanceDate).getTime()) / (1000 * 60 * 60 * 24));
             alerts.push({
                 type: 'overdue_maintenance',
                 severity: p.criticality === 'CRITICAL' ? 'critical' : daysOverdue > 14 ? 'high' : 'medium',
@@ -413,7 +414,7 @@ router.get('/comparison', authenticate, async (req: Request, res: Response) => {
                                   systemId: { in: systemIds },
                                   deletedAt: null,
                                   system: { facilityId },
-                                  nextMaintenanceDate: { lt: now }}})
+                                  nextMaintenanceDate: { lte: overdueCutoff(now) }}})
                         : 0,
                     systemIds.length > 0
                         ? db.maintenanceRecord.count({

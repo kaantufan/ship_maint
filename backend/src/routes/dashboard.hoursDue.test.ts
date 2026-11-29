@@ -96,7 +96,8 @@ describe('dashboard lists and counts equipment due by running hours (audit task 
         await handler('/overdue')({ user: admin, query: {} }, res);
 
         expect(db.part.findMany.mock.calls[0][0].where.OR).toEqual([
-            { nextMaintenanceDate: { lt: expect.any(Date) } },
+            // The shared cutoff (utils/maintenanceDue.ts): a date due today is not read as overdue.
+            { nextMaintenanceDate: { lte: new Date(now - DAY) } },
             { runningHoursEnabled: true, nextMaintenanceHours: { not: null } },
         ]);
         expect(res.body.data).toEqual([
