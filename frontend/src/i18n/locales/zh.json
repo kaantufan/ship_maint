@@ -1479,9 +1479,9 @@
     "PERSONNEL_DELETED": "更改此账户的访问权限前，请先恢复该账户。",
     "PART_FACILITY_MISMATCH": "分配的部件必须属于该人员的某个设施。",
     "DEMO_ALREADY_SEEDED": "此工作区已有数据，因此无法加载演示数据。如果这些是演示数据，请先在“设置”中清除。",
-    "TRIAL_EXPIRED": "您的试用期已结束，因此无法执行此操作。管理员可在“订阅”页面查看套餐；如需继续使用，请联系 Neryth 支持。",
-    "SUBSCRIPTION_EXPIRED": "您的订阅已结束，因此无法执行此操作。管理员可在“订阅”页面查看套餐；如需续订，请联系 Neryth 支持。",
-    "TENANT_SUSPENDED": "此工作区已被暂停。请联系 Neryth 支持。",
+    "TRIAL_EXPIRED": "您的试用期已结束，因此无法执行此操作。管理员可在“订阅”页面查看套餐；如需继续使用，请联系 Neryth 支持（support.neryth@gmail.com）。",
+    "SUBSCRIPTION_EXPIRED": "您的订阅已结束，因此无法执行此操作。管理员可在“订阅”页面查看套餐；如需续订，请联系 Neryth 支持（support.neryth@gmail.com）。",
+    "TENANT_SUSPENDED": "此工作区已被暂停。请联系 Neryth 支持（support.neryth@gmail.com）。",
     "FACILITY_INACTIVE": "此设施未启用，因此无法使用。请选择其他设施，或联系管理员。",
     "FEATURE_DISABLED": "此设施未开启此功能。是否开启取决于设施的行业和设置；请联系管理员。",
     "AI_QUOTA_EXCEEDED": "您账户的 AI 使用量已达上限。请稍后重试，或联系 Neryth 支持。",
@@ -1516,7 +1516,8 @@
     "UNSUPPORTED_DOCUMENT_FORMAT": "无法为此文件格式建立搜索索引。",
     "WORK_ORDER_FACILITY_REQUIRED": "工单必须先归属于一个设施。",
     "WORK_ORDER_NOT_EXECUTABLE": "工作完成后无法再提交检查清单答案。",
-    "WORK_ORDER_EDIT_FORBIDDEN": "只有工单的创建人、被分配人员或工单管理员可以编辑此工单。"
+    "WORK_ORDER_EDIT_FORBIDDEN": "只有工单的创建人、被分配人员或工单管理员可以编辑此工单。",
+    "COMPANY_INACTIVE": "该公司的 Neryth 账户未激活：试用期或订阅已结束，或账户已被暂停。请联系 Neryth 支持：support.neryth@gmail.com。"
   },
   "chat": {
     "helpAssistant": "帮助助手",

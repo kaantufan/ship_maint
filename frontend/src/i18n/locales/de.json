@@ -1479,9 +1479,9 @@
     "PERSONNEL_DELETED": "Stellen Sie dieses Konto wieder her, bevor Sie seinen Zugriff ändern.",
     "PART_FACILITY_MISMATCH": "Zugewiesene Teile müssen zu einer der Anlagen der Person gehören.",
     "DEMO_ALREADY_SEEDED": "Dieser Arbeitsbereich enthält bereits Daten, daher können keine Demodaten geladen werden. Wenn es Demodaten sind, löschen Sie sie zuerst unter „Einstellungen“.",
-    "TRIAL_EXPIRED": "Ihr Testzeitraum ist abgelaufen, daher ist diese Aktion nicht verfügbar. Ein Admin sieht den Tarif auf der Seite „Abonnement“; wenden Sie sich an den Neryth-Support, um fortzufahren.",
-    "SUBSCRIPTION_EXPIRED": "Ihr Abonnement ist abgelaufen, daher ist diese Aktion nicht verfügbar. Ein Admin sieht den Tarif auf der Seite „Abonnement“; wenden Sie sich an den Neryth-Support, um es zu verlängern.",
-    "TENANT_SUSPENDED": "Dieser Arbeitsbereich ist gesperrt. Wenden Sie sich an den Neryth-Support.",
+    "TRIAL_EXPIRED": "Ihr Testzeitraum ist abgelaufen, daher ist diese Aktion nicht verfügbar. Ein Admin sieht den Tarif auf der Seite „Abonnement“; wenden Sie sich an den Neryth-Support (support.neryth@gmail.com), um fortzufahren.",
+    "SUBSCRIPTION_EXPIRED": "Ihr Abonnement ist abgelaufen, daher ist diese Aktion nicht verfügbar. Ein Admin sieht den Tarif auf der Seite „Abonnement“; wenden Sie sich an den Neryth-Support (support.neryth@gmail.com), um es zu verlängern.",
+    "TENANT_SUSPENDED": "Dieser Arbeitsbereich ist gesperrt. Wenden Sie sich an den Neryth-Support (support.neryth@gmail.com).",
     "FACILITY_INACTIVE": "Diese Anlage ist inaktiv und kann daher nicht verwendet werden. Wählen Sie eine andere Anlage oder wenden Sie sich an einen Admin.",
     "FEATURE_DISABLED": "Diese Funktion ist für diese Anlage nicht aktiviert. Das hängt von der Branche und den Einstellungen der Anlage ab; wenden Sie sich an einen Admin.",
     "AI_QUOTA_EXCEEDED": "Das KI-Nutzungslimit Ihres Kontos ist erreicht. Versuchen Sie es später erneut oder wenden Sie sich an den Neryth-Support.",
@@ -1516,7 +1516,8 @@
     "UNSUPPORTED_DOCUMENT_FORMAT": "Dieses Dateiformat kann nicht für die Suche indexiert werden.",
     "WORK_ORDER_FACILITY_REQUIRED": "Der Arbeitsauftrag muss zuerst einer Anlage zugeordnet sein.",
     "WORK_ORDER_NOT_EXECUTABLE": "Checklistenantworten können nach Abschluss der Arbeit nicht mehr gesendet werden.",
-    "WORK_ORDER_EDIT_FORBIDDEN": "Nur die Person, die den Arbeitsauftrag erstellt hat, die zugewiesene Person oder ein Arbeitsauftragsverwalter kann ihn bearbeiten."
+    "WORK_ORDER_EDIT_FORBIDDEN": "Nur die Person, die den Arbeitsauftrag erstellt hat, die zugewiesene Person oder ein Arbeitsauftragsverwalter kann ihn bearbeiten.",
+    "COMPANY_INACTIVE": "Das Neryth-Konto dieses Unternehmens ist nicht aktiv: Der Testzeitraum oder das Abonnement ist abgelaufen oder das Konto ist gesperrt. Wenden Sie sich an den Neryth-Support: support.neryth@gmail.com."
   },
   "chat": {
     "helpAssistant": "Hilfe-Assistent",

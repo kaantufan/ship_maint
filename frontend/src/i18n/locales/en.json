@@ -1829,9 +1829,9 @@
     "PERSONNEL_DELETED": "Restore this account before changing its access.",
     "PART_FACILITY_MISMATCH": "Assigned parts must belong to one of the person's facilities.",
     "DEMO_ALREADY_SEEDED": "This workspace already has data, so demo data cannot be loaded. If it is demo data, clear it first in Settings.",
-    "TRIAL_EXPIRED": "Your trial period has ended, so this action is not available. An admin can see the plan on the Subscription page; contact Neryth support to continue.",
-    "SUBSCRIPTION_EXPIRED": "Your subscription has ended, so this action is not available. An admin can see the plan on the Subscription page; contact Neryth support to renew it.",
-    "TENANT_SUSPENDED": "This workspace is suspended. Contact Neryth support.",
+    "TRIAL_EXPIRED": "Your trial period has ended, so this action is not available. An admin can see the plan on the Subscription page; contact Neryth support at support.neryth@gmail.com to continue.",
+    "SUBSCRIPTION_EXPIRED": "Your subscription has ended, so this action is not available. An admin can see the plan on the Subscription page; contact Neryth support at support.neryth@gmail.com to renew it.",
+    "TENANT_SUSPENDED": "This workspace is suspended. Contact Neryth support at support.neryth@gmail.com.",
     "FACILITY_INACTIVE": "This facility is inactive, so it cannot be used. Choose another facility or ask an admin.",
     "FEATURE_DISABLED": "This feature is not turned on for this facility. It depends on the facility's sector and settings; ask an admin.",
     "AI_QUOTA_EXCEEDED": "The AI usage limit for your account is reached. Try again later or contact Neryth support.",
@@ -1866,7 +1866,8 @@
     "UNSUPPORTED_DOCUMENT_FORMAT": "This file format cannot be indexed for search.",
     "WORK_ORDER_FACILITY_REQUIRED": "The work order must belong to a facility first.",
     "WORK_ORDER_NOT_EXECUTABLE": "Checklist answers cannot be sent after the work is finished.",
-    "WORK_ORDER_EDIT_FORBIDDEN": "Only the work order's creator, its assignee or a work-order manager can edit it."
+    "WORK_ORDER_EDIT_FORBIDDEN": "Only the work order's creator, its assignee or a work-order manager can edit it.",
+    "COMPANY_INACTIVE": "This company's Neryth account is not active: the trial or subscription has ended, or the account is suspended. Contact Neryth support at support.neryth@gmail.com."
   },
   "photos": {
     "title": "Photos",

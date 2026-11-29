@@ -1479,9 +1479,9 @@
     "PERSONNEL_DELETED": "Restaurez ce compte avant de modifier son accès.",
     "PART_FACILITY_MISMATCH": "Les pièces affectées doivent appartenir à l’une des installations de la personne.",
     "DEMO_ALREADY_SEEDED": "Cet espace de travail contient déjà des données, les données de démonstration ne peuvent donc pas être chargées. S’il s’agit de données de démonstration, effacez-les d’abord dans Paramètres.",
-    "TRIAL_EXPIRED": "Votre période d’essai est terminée, cette action n’est donc pas disponible. Un administrateur peut voir le forfait sur la page Abonnement ; contactez le support Neryth pour continuer.",
-    "SUBSCRIPTION_EXPIRED": "Votre abonnement est terminé, cette action n’est donc pas disponible. Un administrateur peut voir le forfait sur la page Abonnement ; contactez le support Neryth pour le renouveler.",
-    "TENANT_SUSPENDED": "Cet espace de travail est suspendu. Contactez le support Neryth.",
+    "TRIAL_EXPIRED": "Votre période d’essai est terminée, cette action n’est donc pas disponible. Un administrateur peut voir le forfait sur la page Abonnement ; contactez le support Neryth (support.neryth@gmail.com) pour continuer.",
+    "SUBSCRIPTION_EXPIRED": "Votre abonnement est terminé, cette action n’est donc pas disponible. Un administrateur peut voir le forfait sur la page Abonnement ; contactez le support Neryth (support.neryth@gmail.com) pour le renouveler.",
+    "TENANT_SUSPENDED": "Cet espace de travail est suspendu. Contactez le support Neryth (support.neryth@gmail.com).",
     "FACILITY_INACTIVE": "Cette installation est inactive, elle ne peut donc pas être utilisée. Choisissez une autre installation ou contactez un administrateur.",
     "FEATURE_DISABLED": "Cette fonctionnalité n’est pas activée pour cette installation. Cela dépend du secteur et des paramètres de l’installation ; contactez un administrateur.",
     "AI_QUOTA_EXCEEDED": "La limite d’utilisation de l’IA de votre compte est atteinte. Réessayez plus tard ou contactez le support Neryth.",
@@ -1516,7 +1516,8 @@
     "UNSUPPORTED_DOCUMENT_FORMAT": "Ce format de fichier ne peut pas être indexé pour la recherche.",
     "WORK_ORDER_FACILITY_REQUIRED": "L’ordre de travail doit d’abord être rattaché à une installation.",
     "WORK_ORDER_NOT_EXECUTABLE": "Les réponses de la liste de contrôle ne peuvent plus être envoyées une fois le travail terminé.",
-    "WORK_ORDER_EDIT_FORBIDDEN": "Seuls la personne qui a créé l’ordre de travail, la personne assignée ou un gestionnaire des ordres de travail peuvent le modifier."
+    "WORK_ORDER_EDIT_FORBIDDEN": "Seuls la personne qui a créé l’ordre de travail, la personne assignée ou un gestionnaire des ordres de travail peuvent le modifier.",
+    "COMPANY_INACTIVE": "Le compte Neryth de cette entreprise n’est pas actif : la période d’essai ou l’abonnement est terminé, ou le compte est suspendu. Contactez le support Neryth à support.neryth@gmail.com."
   },
   "chat": {
     "helpAssistant": "Assistant d'aide",

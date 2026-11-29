@@ -1829,9 +1829,9 @@
     "PERSONNEL_DELETED": "Erişimini değiştirmeden önce bu hesabı geri yükleyin.",
     "PART_FACILITY_MISMATCH": "Atanan parçalar kişinin tesislerinden birine ait olmalı.",
     "DEMO_ALREADY_SEEDED": "Bu çalışma alanında zaten veri var; demo verisi yüklenemez. Bu veri demo verisiyse önce Ayarlar'dan temizleyin.",
-    "TRIAL_EXPIRED": "Deneme süreniz sona erdi; bu işlem kullanılamıyor. Bir yönetici paketi Abonelik sayfasında görebilir; devam etmek için Neryth destekle iletişime geçin.",
-    "SUBSCRIPTION_EXPIRED": "Aboneliğiniz sona erdi; bu işlem kullanılamıyor. Bir yönetici paketi Abonelik sayfasında görebilir; yenilemek için Neryth destekle iletişime geçin.",
-    "TENANT_SUSPENDED": "Bu çalışma alanı askıya alındı. Neryth destekle iletişime geçin.",
+    "TRIAL_EXPIRED": "Deneme süreniz sona erdi; bu işlem kullanılamıyor. Bir yönetici paketi Abonelik sayfasında görebilir; devam etmek için Neryth destekle support.neryth@gmail.com adresinden iletişime geçin.",
+    "SUBSCRIPTION_EXPIRED": "Aboneliğiniz sona erdi; bu işlem kullanılamıyor. Bir yönetici paketi Abonelik sayfasında görebilir; yenilemek için Neryth destekle support.neryth@gmail.com adresinden iletişime geçin.",
+    "TENANT_SUSPENDED": "Bu çalışma alanı askıya alındı. Neryth destekle support.neryth@gmail.com adresinden iletişime geçin.",
     "FACILITY_INACTIVE": "Bu tesis aktif değil; kullanılamıyor. Başka bir tesis seçin veya bir yöneticiye başvurun.",
     "FEATURE_DISABLED": "Bu özellik bu tesis için açık değil. Tesisin sektörüne ve ayarlarına bağlıdır; bir yöneticiye başvurun.",
     "AI_QUOTA_EXCEEDED": "Hesabınızın AI kullanım sınırına ulaşıldı. Daha sonra tekrar deneyin veya Neryth destekle iletişime geçin.",
@@ -1866,7 +1866,8 @@
     "UNSUPPORTED_DOCUMENT_FORMAT": "Bu dosya biçimi arama için dizinlenemez.",
     "WORK_ORDER_FACILITY_REQUIRED": "İş emrinin önce bir tesise bağlı olması gerekir.",
     "WORK_ORDER_NOT_EXECUTABLE": "İş tamamlandıktan sonra kontrol listesi yanıtları gönderilemez.",
-    "WORK_ORDER_EDIT_FORBIDDEN": "Bu iş emrini yalnızca oluşturan kişi, atanan kişi ya da bir iş emri yöneticisi düzenleyebilir."
+    "WORK_ORDER_EDIT_FORBIDDEN": "Bu iş emrini yalnızca oluşturan kişi, atanan kişi ya da bir iş emri yöneticisi düzenleyebilir.",
+    "COMPANY_INACTIVE": "Bu şirketin Neryth hesabı aktif değil: deneme süresi ya da abonelik sona ermiş veya hesap askıya alınmış. Neryth destekle support.neryth@gmail.com adresinden iletişime geçin."
   },
   "photos": {
     "title": "Fotoğraflar",

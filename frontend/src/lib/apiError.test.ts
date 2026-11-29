@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import i18next from 'i18next';
 import en from '../i18n/locales/en.json';
 import tr from '../i18n/locales/tr.json';
+import { SUPPORT_EMAIL } from '../config/contact';
 import { aiFailureKey, apiErrorCode, apiErrorMessage, apiErrorReason, localizeApiErrorMessage } from './apiError';
 
 describe('apiError helpers', () => {
@@ -116,6 +117,15 @@ describe('localizeApiErrorMessage status fallback', () => {
             const text = localizeApiErrorMessage(code, 'English text', 403);
             expect(text).toBe((tr.errors as Record<string, string>)[code]);
             expect(text).not.toBe(tr.errors.FORBIDDEN);
+        },
+    );
+
+    it.each(['TRIAL_EXPIRED', 'SUBSCRIPTION_EXPIRED', 'TENANT_SUSPENDED', 'COMPANY_INACTIVE'])(
+        'tells a locked-out tenant how to reach Neryth in %s, with the address the app already publishes',
+        (code) => {
+            for (const locale of [en, tr]) {
+                expect((locale.errors as Record<string, string>)[code]).toContain(SUPPORT_EMAIL);
+            }
         },
     );
 

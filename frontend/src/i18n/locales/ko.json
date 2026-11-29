@@ -1479,9 +1479,9 @@
     "PERSONNEL_DELETED": "접근 권한을 변경하기 전에 이 계정을 복원하세요.",
     "PART_FACILITY_MISMATCH": "배정하는 부품은 그 사람의 시설 중 하나에 속해야 합니다.",
     "DEMO_ALREADY_SEEDED": "이 작업 공간에는 이미 데이터가 있어 데모 데이터를 불러올 수 없습니다. 데모 데이터라면 먼저 '설정'에서 삭제하세요.",
-    "TRIAL_EXPIRED": "체험 기간이 종료되어 이 작업을 할 수 없습니다. 관리자는 '구독' 페이지에서 요금제를 확인할 수 있습니다. 계속 사용하려면 Neryth 지원팀에 문의하세요.",
-    "SUBSCRIPTION_EXPIRED": "구독이 종료되어 이 작업을 할 수 없습니다. 관리자는 '구독' 페이지에서 요금제를 확인할 수 있습니다. 구독을 갱신하려면 Neryth 지원팀에 문의하세요.",
-    "TENANT_SUSPENDED": "이 작업 공간은 정지되었습니다. Neryth 지원팀에 문의하세요.",
+    "TRIAL_EXPIRED": "체험 기간이 종료되어 이 작업을 할 수 없습니다. 관리자는 '구독' 페이지에서 요금제를 확인할 수 있습니다. 계속 사용하려면 Neryth 지원팀（support.neryth@gmail.com）에 문의하세요.",
+    "SUBSCRIPTION_EXPIRED": "구독이 종료되어 이 작업을 할 수 없습니다. 관리자는 '구독' 페이지에서 요금제를 확인할 수 있습니다. 구독을 갱신하려면 Neryth 지원팀（support.neryth@gmail.com）에 문의하세요.",
+    "TENANT_SUSPENDED": "이 작업 공간은 정지되었습니다. Neryth 지원팀（support.neryth@gmail.com）에 문의하세요.",
     "FACILITY_INACTIVE": "이 시설은 비활성 상태여서 사용할 수 없습니다. 다른 시설을 선택하거나 관리자에게 문의하세요.",
     "FEATURE_DISABLED": "이 기능은 이 시설에서 켜져 있지 않습니다. 시설의 업종과 설정에 따라 달라지므로 관리자에게 문의하세요.",
     "AI_QUOTA_EXCEEDED": "계정의 AI 사용 한도에 도달했습니다. 나중에 다시 시도하거나 Neryth 지원팀에 문의하세요.",
@@ -1516,7 +1516,8 @@
     "UNSUPPORTED_DOCUMENT_FORMAT": "이 파일 형식은 검색용으로 색인할 수 없습니다.",
     "WORK_ORDER_FACILITY_REQUIRED": "먼저 작업 지시서가 시설에 속해 있어야 합니다.",
     "WORK_ORDER_NOT_EXECUTABLE": "작업이 끝난 후에는 체크리스트 응답을 보낼 수 없습니다.",
-    "WORK_ORDER_EDIT_FORBIDDEN": "이 작업 지시서는 작성자, 담당자 또는 작업 지시서 관리자만 수정할 수 있습니다."
+    "WORK_ORDER_EDIT_FORBIDDEN": "이 작업 지시서는 작성자, 담당자 또는 작업 지시서 관리자만 수정할 수 있습니다.",
+    "COMPANY_INACTIVE": "이 회사의 Neryth 계정이 활성 상태가 아닙니다. 체험 기간 또는 구독이 종료되었거나 계정이 정지되었습니다. Neryth 지원팀(support.neryth@gmail.com)에 문의하세요."
   },
   "chat": {
     "helpAssistant": "도움말 도우미",
