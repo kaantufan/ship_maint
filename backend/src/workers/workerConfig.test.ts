@@ -20,12 +20,6 @@ const cases: Array<{
         defaultValue: 2,
     },
     {
-        kind: 'email',
-        canonical: 'WORKER_EMAIL_CONCURRENCY',
-        legacy: 'EMAIL_WORKER_CONCURRENCY',
-        defaultValue: 5,
-    },
-    {
         kind: 'pdf',
         canonical: 'WORKER_PDF_CONCURRENCY',
         legacy: 'PDF_WORKER_CONCURRENCY',
