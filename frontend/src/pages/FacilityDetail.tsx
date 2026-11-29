@@ -101,6 +101,8 @@ export default function FacilityDetail() {
     const uid = useId();
     const fid = (name: string) => `${uid}-${name}`;
     const canManage = isAdmin(user);
+    // Same floor as the readings API (TECHNICIAN and above).
+    const canRecordHours = ['TECHNICIAN', 'MANAGER', 'ADMIN', 'SUPER_ADMIN'].includes(user?.role ?? '');
     const { can: canUseCapability } = useCapabilities(facilityId);
     const canConfigureSla = canUseCapability(CAPABILITY_KEYS.SLA_CONFIGURE);
     const currentFacility = useFacilityStore((state) => state.currentFacility);
@@ -562,6 +564,12 @@ export default function FacilityDetail() {
                     </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2 pl-14 sm:flex-shrink-0 sm:justify-end sm:pl-0">
+                    {canRecordHours && f.systems?.some((system: { parts?: Array<{ runningHoursEnabled?: boolean }> }) => system.parts?.some((part) => part.runningHoursEnabled)) && (
+                        <button type="button" onClick={() => navigate(`/facilities/${f.id}/running-hours`)} className="btn-secondary btn-sm !min-h-11">
+                            <Gauge className="w-4 h-4 mr-1" />
+                            {i18t('runningHours.bulkOpen')}
+                        </button>
+                    )}
                     <QRCodeButton entityType="facility" entityId={f.id} entityName={f.name} />
                     {canManage && (
                         <button onClick={() => setQrSheetOpen(true)} className="btn-secondary btn-sm !min-h-11">

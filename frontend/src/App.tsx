@@ -25,6 +25,7 @@ import NotFound from './pages/NotFound';
 const Dashboard = lazy(() => import('./pages/Dashboard'));
 const Facilities = lazy(() => import('./pages/Facilities'));
 const FacilityDetail = lazy(() => import('./pages/FacilityDetail'));
+const RunningHoursEntry = lazy(() => import('./pages/RunningHoursEntry'));
 const Maintenance = lazy(() => import('./pages/Maintenance'));
 const Personnel = lazy(() => import('./pages/Personnel'));
 const AccessManagement = lazy(() => import('./pages/AccessManagement'));
@@ -304,6 +305,7 @@ export function TenantRoutes() {
                 <Route path="fleet" element={<LegacyFleetRedirect />} />
                 <Route path="facilities" element={<RequireNavigation navigationId="facilities"><AnimatedPage><Facilities /></AnimatedPage></RequireNavigation>} />
                 <Route path="facilities/:id" element={<RequireNavigation navigationId="facilities"><AnimatedPage><FacilityDetail /></AnimatedPage></RequireNavigation>} />
+                <Route path="facilities/:id/running-hours" element={<RequireNavigation navigationId="facilities"><AnimatedPage><RunningHoursEntry /></AnimatedPage></RequireNavigation>} />
                 <Route path="work-orders" element={<RequireNavigation navigationId="work-orders"><AnimatedPage><WorkOrders /></AnimatedPage></RequireNavigation>} />
                 <Route path="work-orders/:id" element={<RequireNavigation navigationId="work-orders"><AnimatedPage><WorkOrderDetail /></AnimatedPage></RequireNavigation>} />
                 <Route path="shift-handover" element={<ShiftHandoverRoute><AnimatedPage><ShiftHandover /></AnimatedPage></ShiftHandoverRoute>} />
@@ -415,6 +417,7 @@ export function FullRoutes() {
                 <Route path="fleet" element={<LegacyFleetRedirect />} />
                 <Route path="facilities" element={<RequireNavigation navigationId="facilities"><AnimatedPage><Facilities /></AnimatedPage></RequireNavigation>} />
                 <Route path="facilities/:id" element={<RequireNavigation navigationId="facilities"><AnimatedPage><FacilityDetail /></AnimatedPage></RequireNavigation>} />
+                <Route path="facilities/:id/running-hours" element={<RequireNavigation navigationId="facilities"><AnimatedPage><RunningHoursEntry /></AnimatedPage></RequireNavigation>} />
                 <Route path="work-orders" element={<RequireNavigation navigationId="work-orders"><AnimatedPage><WorkOrders /></AnimatedPage></RequireNavigation>} />
                 <Route path="work-orders/:id" element={<RequireNavigation navigationId="work-orders"><AnimatedPage><WorkOrderDetail /></AnimatedPage></RequireNavigation>} />
                 <Route path="shift-handover" element={<ShiftHandoverRoute><AnimatedPage><ShiftHandover /></AnimatedPage></ShiftHandoverRoute>} />

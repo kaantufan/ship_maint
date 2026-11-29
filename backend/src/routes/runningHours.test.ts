@@ -24,20 +24,25 @@ vi.mock('express-validator', () => ({
 }));
 vi.mock('../utils/notifications', () => ({ createBulkNotifications: vi.fn() }));
 vi.mock('../utils/workOrderScheduler', () => ({ generatePlannedWorkOrderForPart: mockGenerateForPart }));
-vi.mock('../services/facilityScopeService', () => ({
+vi.mock('../services/facilityScopeService', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('../services/facilityScopeService')>()),
     getAccessibleFacilityIds: vi.fn().mockResolvedValue(null),
+    assertEntityFacilityAccess: vi.fn().mockResolvedValue(undefined),
 }));
 
 import runningHoursRouter from './runningHours';
+import { FacilityScopeError, assertEntityFacilityAccess } from '../services/facilityScopeService';
 
-function postHandler() {
+function routeHandler(method: 'get' | 'post', path: string) {
     for (const layer of (runningHoursRouter as unknown as { stack: Array<{ route?: { path: string; methods: Record<string, boolean>; stack: Array<{ handle: (req: unknown, res: unknown) => Promise<void> }> } }> }).stack) {
-        if (layer.route?.path === '/:partId/running-hours' && layer.route.methods.post) {
+        if (layer.route?.path === path && layer.route.methods[method]) {
             return layer.route.stack[layer.route.stack.length - 1].handle;
         }
     }
-    throw new Error('POST running-hours route not found');
+    throw new Error(`${method} ${path} route not found`);
 }
+
+const postHandler = () => routeHandler('post', '/:partId/running-hours');
 
 let db: MockPrismaClient & { runningHoursLog: { create: ReturnType<typeof vi.fn> } };
 
@@ -202,5 +207,168 @@ describe('a reading that makes the part due opens the planned work order (audit 
         const res = await post(UserRole.TECHNICIAN, { reading: 1600 });
 
         expect(res.statusCode).toBe(201);
+    });
+});
+
+describe('bulk running-hours entry (UX task 5)', () => {
+    const bulkHandler = () => routeHandler('post', '/running-hours/bulk');
+    function bulk(body: Record<string, unknown>, role: UserRole = UserRole.TECHNICIAN) {
+        const res = createMockRes();
+        const req = createMockReq({ user: createMockPersonnel({ role }), body });
+        return bulkHandler()(req, res).then(() => res);
+    }
+
+    beforeEach(() => {
+        db.user.findMany.mockResolvedValue([]);
+        db.part.findFirst.mockImplementation(async ({ where }: { where: { id: string } }) => (
+            where.id === 'missing' ? null : { ...part, id: where.id, nextMaintenanceHours: 1500 }
+        ));
+        db.runningHoursLog.create.mockImplementation(async ({ data }: { data: { reading: number } }) => ({ id: 'log', reading: data.reading }));
+        mockGenerateForPart.mockResolvedValue({ id: 'wo-1', workOrderNumber: 'WO-1' });
+    });
+
+    it('records each row with the single-reading rules and reports every row on its own', async () => {
+        const res = await bulk({
+            facilityId: 'facility-1',
+            readings: [
+                { partId: 'part-a', reading: 1300 },
+                { partId: 'part-b', reading: 1000 },
+                { partId: 'missing', reading: 1400 },
+                { partId: 'part-c', reading: 1480, notes: 'Noon reading' },
+            ],
+        });
+
+        expect(res.statusCode).toBe(200);
+        expect(res.body.data.results).toEqual([
+            { partId: 'part-a', ok: true, reading: 1300, hoursRemaining: 200, due: false, workOrder: null },
+            expect.objectContaining({ partId: 'part-b', ok: false, code: 'RUNNING_HOURS_READING_INVALID' }),
+            expect.objectContaining({ partId: 'missing', ok: false, code: 'PART_NOT_FOUND' }),
+            { partId: 'part-c', ok: true, reading: 1480, hoursRemaining: 20, due: true, workOrder: { id: 'wo-1', workOrderNumber: 'WO-1' } },
+        ]);
+        expect(db.runningHoursLog.create).toHaveBeenCalledTimes(2);
+        expect(mockGenerateForPart).toHaveBeenCalledTimes(1);
+    });
+
+    it('pins every row to the requested facility on top of the actor scope', async () => {
+        await bulk({ facilityId: 'facility-1', readings: [{ partId: 'part-a', reading: 1300 }] });
+
+        expect(assertEntityFacilityAccess).toHaveBeenCalledWith(db, expect.anything(), 'facility-1', null);
+        expect(db.part.findFirst.mock.calls[0][0].where.system).toMatchObject({ AND: [{ facilityId: 'facility-1' }] });
+    });
+
+    it('never lets a bulk row correct a counter downwards, even for an admin', async () => {
+        const res = await bulk({ facilityId: 'facility-1', readings: [{ partId: 'part-a', reading: 10, correction: true }] }, UserRole.ADMIN);
+
+        expect(res.body.data.results[0]).toMatchObject({ ok: false, code: 'RUNNING_HOURS_READING_INVALID' });
+        expect(db.part.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('rejects invalid and duplicate rows without stopping the others', async () => {
+        const res = await bulk({
+            facilityId: 'facility-1',
+            readings: [
+                { partId: 'part-a', reading: 'abc' },
+                { partId: 'part-b', reading: 1300 },
+                { partId: 'part-b', reading: 1310 },
+                null,
+            ],
+        });
+
+        expect(res.body.data.results.map((row: { ok: boolean; code?: string }) => row.code ?? 'ok')).toEqual([
+            'VALIDATION_ERROR', 'ok', 'RUNNING_HOURS_DUPLICATE_ROW', 'VALIDATION_ERROR',
+        ]);
+    });
+
+    it('reports a row whose counter moved meanwhile, and an unexpected failure, per row', async () => {
+        db.part.updateMany.mockResolvedValueOnce({ count: 0 });
+        db.runningHoursLog.create
+            .mockImplementationOnce(async () => ({ id: 'log', reading: 1300 }))
+            .mockRejectedValueOnce(new Error('db down'));
+
+        const res = await bulk({
+            facilityId: 'facility-1',
+            readings: [{ partId: 'part-a', reading: 1300 }, { partId: 'part-b', reading: 1300 }],
+        });
+
+        expect(res.body.data.results).toEqual([
+            expect.objectContaining({ partId: 'part-a', ok: false, code: 'RUNNING_HOURS_CONFLICT' }),
+            expect.objectContaining({ partId: 'part-b', ok: false, code: 'RUNNING_HOURS_WRITE_FAILED' }),
+        ]);
+    });
+
+    it('refuses a request without a facility or with too many rows', async () => {
+        expect((await bulk({ readings: [{ partId: 'part-a', reading: 1 }] })).statusCode).toBe(400);
+        expect((await bulk({ facilityId: 'facility-1', readings: [] })).statusCode).toBe(400);
+        const tooMany = Array.from({ length: 201 }, (_, i) => ({ partId: `p-${i}`, reading: 1 }));
+        expect((await bulk({ facilityId: 'facility-1', readings: tooMany })).statusCode).toBe(400);
+        expect(db.part.findFirst).not.toHaveBeenCalled();
+    });
+
+    it('answers the facility scope error for a facility the actor cannot reach', async () => {
+        vi.mocked(assertEntityFacilityAccess).mockRejectedValueOnce(
+            new FacilityScopeError(403, 'FACILITY_ACCESS_DENIED', 'You do not have access to this facility'),
+        );
+
+        const res = await bulk({ facilityId: 'other', readings: [{ partId: 'part-a', reading: 1300 }] });
+
+        expect(res.statusCode).toBe(403);
+        expect(res.body.error.code).toBe('FACILITY_ACCESS_DENIED');
+        expect(db.runningHoursLog.create).not.toHaveBeenCalled();
+    });
+
+    it('answers 500 when the scope lookup itself fails', async () => {
+        vi.mocked(assertEntityFacilityAccess).mockRejectedValueOnce(new Error('db down'));
+
+        const res = await bulk({ facilityId: 'facility-1', readings: [{ partId: 'part-a', reading: 1300 }] });
+
+        expect(res.statusCode).toBe(500);
+    });
+});
+
+describe('running-hours overview for one facility (UX task 5)', () => {
+    const overviewHandler = () => routeHandler('get', '/running-hours/overview');
+    function overview(query: Record<string, string | string[]>) {
+        const res = createMockRes();
+        const req = createMockReq({ user: createMockPersonnel({ role: UserRole.TECHNICIAN }), query });
+        return overviewHandler()(req, res).then(() => res);
+    }
+
+    it('lists tracked parts of the facility with counter, last reading and hours left', async () => {
+        const readAt = new Date('2026-11-28T08:00:00Z');
+        db.part.findMany.mockResolvedValue([
+            {
+                id: 'part-a', name: 'Main engine', partNumber: 'ME-1', currentRunningHours: 1480,
+                nextMaintenanceHours: 1500, warningHoursBefore: 50,
+                system: { id: 'sys-1', name: 'Propulsion' }, runningHoursLogs: [{ recordedAt: readAt }],
+            },
+            {
+                id: 'part-b', name: 'Generator', partNumber: null, currentRunningHours: 10,
+                nextMaintenanceHours: null, warningHoursBefore: 50,
+                system: { id: 'sys-2', name: 'Power' }, runningHoursLogs: [],
+            },
+        ]);
+
+        const res = await overview({ facilityId: 'facility-1' });
+
+        expect(res.body.data).toEqual([
+            expect.objectContaining({ id: 'part-a', systemName: 'Propulsion', hoursRemaining: 20, lastReadingAt: readAt }),
+            expect.objectContaining({ id: 'part-b', hoursRemaining: null, lastReadingAt: null }),
+        ]);
+        expect(db.part.findMany.mock.calls[0][0].where).toMatchObject({
+            runningHoursEnabled: true,
+            deletedAt: null,
+            system: { facilityId: 'facility-1', deletedAt: null, facility: { deletedAt: null, isActive: true } },
+        });
+    });
+
+    it('rejects an array facility selector', async () => {
+        expect((await overview({ facilityId: ['a', 'b'] })).statusCode).toBe(400);
+        expect(db.part.findMany).not.toHaveBeenCalled();
+    });
+
+    it('answers 500 when the read fails', async () => {
+        db.part.findMany.mockRejectedValue(new Error('db down'));
+
+        expect((await overview({ facilityId: 'facility-1' })).statusCode).toBe(500);
     });
 });

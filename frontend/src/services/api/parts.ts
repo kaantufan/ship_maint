@@ -48,8 +48,35 @@ export const runningHoursAPI = {
     getHistory: async (partId: string, params?: { page?: number; limit?: number }) => {
         const { data } = await api.get(`/parts/${partId}/running-hours`, { params });
         return data;
+    },
+    /** Every tracked part of one facility with counter, last reading date and hours left. */
+    getOverview: async (facilityId: string): Promise<{ data: RunningHoursOverviewRow[] }> => {
+        const { data } = await api.get('/parts/running-hours/overview', { params: { facilityId } });
+        return data;
+    },
+    /** Several readings at once; each row is checked like a single reading and answers on its own. */
+    bulkUpdate: async (facilityId: string, readings: Array<{ partId: string; reading: number }>): Promise<{ data: { results: RunningHoursBulkResult[] } }> => {
+        const { data } = await api.post('/parts/running-hours/bulk', { facilityId, readings });
+        return data;
     }
 };
+
+export interface RunningHoursOverviewRow {
+    id: string;
+    name: string;
+    partNumber: string | null;
+    systemId: string;
+    systemName: string;
+    currentRunningHours: number;
+    nextMaintenanceHours: number | null;
+    warningHoursBefore: number;
+    hoursRemaining: number | null;
+    lastReadingAt: string | null;
+}
+
+export type RunningHoursBulkResult =
+    | { partId: string; ok: true; reading: number; hoursRemaining: number | null; due: boolean; workOrder: { id: string; workOrderNumber: string } | null }
+    | { partId: string; ok: false; code: string; message: string };
 
 export const bomAPI = {
     getByPart: async (partId: string) => {

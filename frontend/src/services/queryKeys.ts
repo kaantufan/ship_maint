@@ -36,6 +36,7 @@ export const queryKeys = {
                 : ['facility-features', id] as const
         ),
         sectors: () => ['facility-sectors'] as const,
+        runningHours: (id: string) => ['facility-running-hours', id] as const,
     },
 
     // Systems
