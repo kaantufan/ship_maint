@@ -840,6 +840,8 @@
     "noRanksDefined": "Aún no existen funciones del personal. Los gerentes y técnicos necesitan una.",
     "createRank": "Crear función",
     "chooseRank": "Elija una función",
+    "addFacility": "Añadir instalación",
+    "noRanksHint": "Al añadir una instalación se crean las funciones predeterminadas. Una función que usted cree empieza sin nada marcado: marque lo que la persona necesita, o seguirá sin poder crear órdenes de trabajo.",
     "denial": {
       "lastActiveAdmin": "Añada otro administrador antes de cambiar el permiso de esta cuenta o desactivarla.",
       "actionUnavailable": "Esta acción no está disponible para esta cuenta."
@@ -1152,6 +1154,7 @@
       "hint": "Defina rangos de personal y niveles de autoridad. Seleccione los permisos marcando las casillas de cada rango. Cada rango tiene solo los permisos marcados para él; no se hereda nada de otros rangos.",
       "noPermissions": "Sin permisos",
       "uiOnlyNote": "Solo oculta botones en la aplicación web; el servidor aún no lo comprueba.",
+      "newRankHint": "Una función nueva empieza sin nada marcado: quienes la tengan no podrán hacer nada que requiera permiso hasta que lo marque.",
       "count_other": "{{count}} rangos definidos"
     },
     "maintenanceTypes": {

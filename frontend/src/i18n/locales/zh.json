@@ -840,6 +840,8 @@
     "noRanksDefined": "尚未创建任何人员职责。经理和技术员需要一个职责。",
     "createRank": "创建职责",
     "chooseRank": "请选择职责",
+    "addFacility": "添加设施",
+    "noRanksHint": "添加设施会创建默认职责。您自己创建的职责初始未勾选任何权限：请勾选此人需要的权限，否则其仍无法创建工单。",
     "denial": {
       "lastActiveAdmin": "更改此账户权限或停用此账户前，请先添加另一位管理员。",
       "actionUnavailable": "此账户无法执行该操作。"
@@ -1152,6 +1154,7 @@
       "hint": "定义人员职级和授权级别。通过勾选复选框为每个职级选择权限。每个职级只拥有为其勾选的权限，不会从其他职级继承。",
       "noPermissions": "无权限",
       "uiOnlyNote": "仅隐藏网页应用中的按钮；服务器尚未检查此项。",
+      "newRankHint": "新职责初始未勾选任何权限：在您勾选之前，拥有此职责的人无法执行任何需要权限的操作。",
       "count_other": "已定义{{count}}个职级"
     },
     "maintenanceTypes": {

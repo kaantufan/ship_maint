@@ -444,6 +444,8 @@ describe('Access Management', () => {
         fireEvent.click(await screen.findByRole('button', { name: 'Create user' }));
         const link = await screen.findByRole('link', { name: 'Create a duty' });
         expect(link).toHaveAttribute('href', '/settings?tab=ranks');
+        expect(screen.getByRole('link', { name: 'Add a facility' })).toHaveAttribute('href', '/facility-setup');
+        expect(screen.getByText(/A duty you create starts with nothing ticked/)).toBeInTheDocument();
         expect(screen.getByRole('dialog').querySelector('button[type="submit"]')).toBeDisabled();
         fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Grace Hopper' } });
         fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'grace@example.com' } });

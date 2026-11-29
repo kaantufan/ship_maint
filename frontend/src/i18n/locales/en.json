@@ -880,6 +880,8 @@
     "noRanksDefined": "No personnel duties exist yet. Managers and technicians need one.",
     "createRank": "Create a duty",
     "chooseRank": "Choose a duty",
+    "addFacility": "Add a facility",
+    "noRanksHint": "Adding a facility creates the default duties. A duty you create starts with nothing ticked: tick what the person needs, or they still cannot create work orders.",
     "denial": {
       "lastActiveAdmin": "Add another administrator before changing this account's permission or deactivating it.",
       "actionUnavailable": "This action is not available for this account."
@@ -1207,6 +1209,7 @@
       "deleteMessage": "Are you sure you want to delete this rank?",
       "noPermissions": "No permissions",
       "uiOnlyNote": "Only hides buttons in the web app; the server does not check this yet.",
+      "newRankHint": "A new duty starts with nothing ticked: people with it can do nothing that needs a permission until you tick it.",
       "count_other": "{{count}} ranks defined"
     },
     "maintenanceTypes": {

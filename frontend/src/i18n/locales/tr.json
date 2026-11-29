@@ -880,6 +880,8 @@
     "noRanksDefined": "Henüz personel görevi tanımlanmamış. Yönetici ve teknisyenlerin bir göreve ihtiyacı var.",
     "createRank": "Görev oluştur",
     "chooseRank": "Bir görev seçin",
+    "addFacility": "Tesis ekle",
+    "noRanksHint": "Tesis eklemek varsayılan görevleri oluşturur. Kendi oluşturduğunuz görevde hiçbir izin işaretli gelmez: kişinin ihtiyacı olanları işaretleyin, yoksa yine iş emri açamaz.",
     "denial": {
       "lastActiveAdmin": "Bu hesabın yetkisini değiştirmeden veya hesabı kapatmadan önce başka bir yönetici ekleyin.",
       "actionUnavailable": "Bu işlem bu hesap için kullanılamıyor."
@@ -1207,6 +1209,7 @@
       "deleteMessage": "Bu rütbeyi silmek istediğinizden emin misiniz?",
       "noPermissions": "İzin yok",
       "uiOnlyNote": "Yalnızca web uygulamasındaki düğmeleri gizler; sunucu bunu henüz kontrol etmiyor.",
+      "newRankHint": "Yeni görevde hiçbir izin işaretli gelmez: siz işaretleyene kadar bu görevdeki kişiler izin gerektiren hiçbir işi yapamaz.",
       "count_other": "{{count}} rütbe tanımlı"
     },
     "maintenanceTypes": {

@@ -1253,7 +1253,13 @@ function AccessManagementContent() {
                                     {t('accessManagement.noRanksDefined', 'No personnel duties exist yet. Managers and technicians need one.')}{' '}
                                     <Link to="/settings?tab=ranks" className="font-medium text-n-accent hover:underline">
                                         {t('accessManagement.createRank', 'Create a duty')}
+                                    </Link>{' '}
+                                    <Link to="/facility-setup" className="font-medium text-n-accent hover:underline">
+                                        {t('accessManagement.addFacility', 'Add a facility')}
                                     </Link>
+                                    <span className="mt-1 block text-n-muted">
+                                        {t('accessManagement.noRanksHint', 'Adding a facility creates the default duties. A duty you create starts with nothing ticked: tick what the person needs, or they still cannot create work orders.')}
+                                    </span>
                                 </p>
                             )}
                         </div>

@@ -224,6 +224,7 @@ describe('Settings responsive section navigation', () => {
 
         expect(await screen.findByText('Permissions')).toBeInTheDocument();
         expect(screen.queryByText(/returned an object/)).not.toBeInTheDocument();
+        expect(screen.getByText(/A new duty starts with nothing ticked/)).toBeInTheDocument();
     });
 
     it('offers only enforced rank permissions, including certificates, and keeps retired stored values on save', async () => {
@@ -240,6 +241,7 @@ describe('Settings responsive section navigation', () => {
 
         fireEvent.click(screen.getByRole('button', { name: 'Edit: Chief' }));
         const dialog = await screen.findByRole('dialog');
+        expect(within(dialog).queryByText(/A new duty starts with nothing ticked/)).not.toBeInTheDocument();
         for (const label of ['Create Certificates', 'Edit Certificates', 'Delete Certificates', 'Manage Manuals']) {
             expect(within(dialog).getByText(label)).toBeInTheDocument();
         }

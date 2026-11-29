@@ -840,6 +840,8 @@
     "noRanksDefined": "Aucune fonction du personnel n'existe encore. Les responsables et les techniciens en ont besoin d'une.",
     "createRank": "Créer une fonction",
     "chooseRank": "Choisissez une fonction",
+    "addFacility": "Ajouter un site",
+    "noRanksHint": "Ajouter un site crée les fonctions par défaut. Une fonction que vous créez ne coche rien au départ : cochez ce dont la personne a besoin, sinon elle ne pourra toujours pas créer d'ordres de travail.",
     "denial": {
       "lastActiveAdmin": "Ajoutez un autre administrateur avant de modifier l’autorisation de ce compte ou de le désactiver.",
       "actionUnavailable": "Cette action n’est pas disponible pour ce compte."
@@ -1152,6 +1154,7 @@
       "hint": "Définissez les grades du personnel et les niveaux d'autorité. Sélectionnez les autorisations en cochant les cases pour chaque grade. Chaque grade n'a que les autorisations cochées pour lui ; rien n'est hérité des autres grades.",
       "noPermissions": "Aucune autorisation",
       "uiOnlyNote": "Masque seulement des boutons dans l'application web ; le serveur ne le vérifie pas encore.",
+      "newRankHint": "Une nouvelle fonction ne coche rien au départ : les personnes qui l'ont ne peuvent rien faire qui exige une autorisation tant que vous ne la cochez pas.",
       "count_other": "{{count}} grades définis"
     },
     "maintenanceTypes": {

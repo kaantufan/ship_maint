@@ -840,6 +840,8 @@
     "noRanksDefined": "Ainda não existem funções do pessoal. Gerentes e técnicos precisam de uma.",
     "createRank": "Criar função",
     "chooseRank": "Escolha uma função",
+    "addFacility": "Adicionar instalação",
+    "noRanksHint": "Adicionar uma instalação cria as funções padrão. Uma função criada por você começa sem nada marcado: marque o que a pessoa precisa, ou ela continuará sem poder criar ordens de serviço.",
     "denial": {
       "lastActiveAdmin": "Adicione outro administrador antes de alterar a permissão desta conta ou desativá-la.",
       "actionUnavailable": "Esta ação não está disponível para esta conta."
@@ -1152,6 +1154,7 @@
       "hint": "Defina os cargos do pessoal e os níveis de autoridade. Selecione as permissões marcando as caixas de seleção de cada cargo. Cada cargo tem apenas as permissões marcadas para ele; nada é herdado de outros cargos.",
       "noPermissions": "Sem permissões",
       "uiOnlyNote": "Só oculta botões na aplicação web; o servidor ainda não verifica isto.",
+      "newRankHint": "Uma função nova começa sem nada marcado: quem a tiver não pode fazer nada que exija permissão até você marcar.",
       "count_other": "{{count}} cargos definidos"
     },
     "maintenanceTypes": {
