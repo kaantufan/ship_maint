@@ -35,8 +35,9 @@ const SECRET_PARAM = /([?&;])([^=&#\s"'()<>?;]{1,64})=([^&#\s"'()<>]*)/g;
 const SECRET_PARAM_NAME = /token|secret|passw|pwd|jwt|sig|key|code|session|auth|^pass$/i;
 // key: value / "key": "value" / key=value pairs (JSON, headers, Prisma's argument dump in err.message).
 // The key test lives in SECRET_KEY: a key alternation inside this pattern backtracks catastrophically on "tokentoken...".
-// An unquoted value stops at a quote, so "body: {"password":"x"}" does not swallow the quoted pair after it.
-const SECRET_PAIR = /(?<![A-Za-z0-9_-])(["']?)([A-Za-z0-9_-]{1,64})\1(\s*[:=]\s*)(\[REDACTED\]|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s,;}&)\]"']+)/gi;
+// An unquoted value may not START with a quote or bracket, so "body: {"password":"x"}" is redacted at the inner
+// pair, but it may contain quotes (password=hun"ter2); a quoted value may run to the end of a cut text.
+const SECRET_PAIR = /(?<![A-Za-z0-9_-])(["']?)([A-Za-z0-9_-]{1,64})\1(\s*[:=]\s*)(\[REDACTED\]|"(?:[^"\\]|\\.)*(?:"|$)|'(?:[^'\\]|\\.)*(?:'|$)|[^\s,;}&)\]"'{[][^\s,;}&)\]]*)/gi;
 const SECRET_KEY = /token|secret|passw|pwd|jwt|apikey|api_key|session|cookie|authorization|credential|hash/i;
 const AUTH_SCHEME =/\b(Bearer|Basic|Token)\s+[A-Za-z0-9._~+/=-]{8,}/gi;
 const JWT = /\beyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*/g;
