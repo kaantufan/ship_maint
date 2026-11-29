@@ -174,13 +174,16 @@ async function registerJobHandlers(): Promise<void> {
 
     // The DB outbox, not pg-boss, is the reliability boundary. This worker
     // merely wakes the lease-based processor; an unavailable queue is safe.
-    await boss.work(JOBS.PROCUREMENT_OUTBOX_DRAIN, { localConcurrency: 2 }, async (job: any) => {
-        const companyId = job?.data?.companyId as string | undefined;
-        try {
-            await drainNotificationOutbox(companyId);
-        } catch (error) {
-            logger.error('Job failed: procurement outbox drain', { companyId, error });
-            throw error;
+    // pg-boss passes a batch (Job[]); a job without companyId (the cron tick) drains every tenant.
+    await boss.work<{ companyId?: string }>(JOBS.PROCUREMENT_OUTBOX_DRAIN, { localConcurrency: 2 }, async (jobs) => {
+        for (const job of jobs) {
+            const companyId = job.data?.companyId;
+            try {
+                await drainNotificationOutbox(companyId);
+            } catch (error) {
+                logger.error('Job failed: procurement outbox drain', { companyId, error });
+                throw error;
+            }
         }
     });
 

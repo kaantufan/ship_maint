@@ -145,9 +145,11 @@ describe('job queue procurement outbox worker', () => {
 
         const outboxCall = mocks.boss.work.mock.calls.find((call: any[]) => call[0] === JOBS.PROCUREMENT_OUTBOX_DRAIN);
         expect(outboxCall).toBeDefined();
-        const outboxHandler = outboxCall![2] as (job: { data?: { companyId?: string } }) => Promise<void>;
-        await outboxHandler({ data: { companyId: 'company-1' } });
-        expect(mocks.drainNotificationOutbox).toHaveBeenCalledWith('company-1');
+        // pg-boss 12 hands workers a Job[] batch: every job's tenant is drained,
+        // and the cron tick (no companyId) drains all tenants.
+        const outboxHandler = outboxCall![2] as (jobs: Array<{ data?: { companyId?: string } }>) => Promise<void>;
+        await outboxHandler([{ data: { companyId: 'company-1' } }, { data: { companyId: 'company-2' } }, { data: {} }]);
+        expect(mocks.drainNotificationOutbox.mock.calls).toEqual([['company-1'], ['company-2'], [undefined]]);
 
         await expect(enqueueJob(JOBS.PROCUREMENT_OUTBOX_DRAIN, { companyId: 'company-1' }, {
             priority: 5,
