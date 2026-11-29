@@ -25,7 +25,6 @@ import {
     addWorkOrderChecklistItem,
     toggleWorkOrderChecklistItem,
     deleteWorkOrderChecklistItem,
-    assertWorkOrderExecutor,
     isWorkOrderNumberCollision,
 } from './workOrderService';
 import { buildWorkOrder as buildWorkOrderFixture } from '../__tests__/helpers/factories';
@@ -1331,22 +1330,35 @@ describe('work-order checklist execution boundary', () => {
         })).resolves.toEqual({ id: 'checklist-9' });
     });
 
-    it('lets only the assignee or a work-order manager complete', async () => {
+    it('completes only for the assignee on the locked row, never for a just-replaced assignee', async () => {
         const db = createMockDb();
-        const technician = { id: 'tech-1', role: UserRole.TECHNICIAN, rank: { permissions: ['WORK_ORDER_CREATE'] } };
-        db.workOrder.findFirst.mockResolvedValue({ assignedToId: 'tech-1' });
-        await expect(assertWorkOrderExecutor(db, 'wo-1', technician)).resolves.toBeUndefined();
+        const technician = { id: 'tech-1', companyId: 'company-1', role: UserRole.TECHNICIAN, rank: { permissions: ['WORK_ORDER_CREATE'] } };
+        db.facility.findFirst.mockResolvedValue({ id: 'facility-1' });
+        db.facilityAssignment.findFirst.mockResolvedValue({ id: 'assignment-1' });
+        db.user.findFirst.mockResolvedValue({ id: 'tech-1', name: 'Live technician', role: UserRole.TECHNICIAN });
+        const order = { status: 'IN_PROGRESS', version: 3, facilityId: 'facility-1', partId: null };
+        // The pre-read still shows tech-1; the reassignment commits before the row lock.
+        db.workOrder.findFirst
+            .mockResolvedValueOnce(buildWorkOrder({ ...order, assignedToId: 'tech-1' }))
+            .mockResolvedValue(buildWorkOrder({ ...order, assignedToId: 'tech-2' }));
 
-        db.workOrder.findFirst.mockResolvedValue({ assignedToId: 'tech-2' });
-        await expect(assertWorkOrderExecutor(db, 'wo-1', technician))
+        await expect(completeWorkOrder(db, 'wo-1', { version: 3 }, technician))
             .rejects.toMatchObject({ code: 'WORK_ORDER_EXECUTION_FORBIDDEN' });
+        expect(db.workOrder.updateMany).not.toHaveBeenCalled();
+        expect(db.maintenanceRecord.create).not.toHaveBeenCalled();
+    });
 
-        db.workOrder.findFirst.mockResolvedValue(null);
-        await expect(assertWorkOrderExecutor(db, 'wo-1', technician)).rejects.toThrow('Work order not found');
+    it('lets the locked-row assignee complete', async () => {
+        const db = createMockDb();
+        db.facility.findFirst.mockResolvedValue({ id: 'facility-1' });
+        db.facilityAssignment.findFirst.mockResolvedValue({ id: 'assignment-1' });
+        db.user.findFirst.mockResolvedValue({ id: 'tech-1', name: 'Live technician', role: UserRole.TECHNICIAN });
+        db.workOrder.findFirst.mockResolvedValue(buildWorkOrder({ status: 'IN_PROGRESS', version: 3, facilityId: 'facility-1', partId: null, assignedToId: 'tech-1' }));
 
-        db.workOrder.findFirst.mockClear();
-        await expect(assertWorkOrderExecutor(db, 'wo-1', { id: 'admin-1', role: UserRole.ADMIN })).resolves.toBeUndefined();
-        expect(db.workOrder.findFirst).not.toHaveBeenCalled();
+        await completeWorkOrder(db, 'wo-1', { version: 3 }, { id: 'tech-1', companyId: 'company-1', role: UserRole.TECHNICIAN });
+        expect(db.workOrder.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({ status: 'COMPLETED', completedById: 'tech-1' }),
+        }));
     });
 
     it('does not add a checklist item after a work order is completed', async () => {

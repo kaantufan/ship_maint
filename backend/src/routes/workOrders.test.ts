@@ -96,7 +96,6 @@ vi.mock('../services/workOrderService', () => {
     return {
         WorkOrderPlannedEquipmentLockedError: _WorkOrderPlannedEquipmentLockedError,
         assertNoUnreturnedMaterials: vi.fn(),
-        assertWorkOrderExecutor: vi.fn(),
         WorkOrderMaterialsNotReturnedError: _WorkOrderMaterialsNotReturnedError,
         createWorkOrder: vi.fn(),
         updateWorkOrder: vi.fn(),
@@ -136,9 +135,7 @@ import {
     BusinessRuleError,
     WorkOrderMaterialsNotReturnedError,
     WorkOrderPlannedEquipmentLockedError,
-    WorkOrderAuthorizationError,
-    assertNoUnreturnedMaterials,
-    assertWorkOrderExecutor} from '../services/workOrderService';
+    assertNoUnreturnedMaterials} from '../services/workOrderService';
 import { createMockReq, createMockRes, createMockUser, createMockPersonnel } from '../__tests__/helpers';
 import { createMockPrisma } from '../__tests__/helpers/mockPrisma';
 import { buildWorkOrder, buildFacility } from '../__tests__/helpers/factories';
@@ -1318,29 +1315,6 @@ describe('PATCH /:id/status - change status', () => {
 // =====================================================================
 describe('POST /:id/complete - complete work order', () => {
     const handler = getRouteHandler(router, 'post', '/:id/complete');
-    const executorGuard = getRouteStackHandle(router, 'post', '/:id/complete', 'requireWorkOrderExecutor');
-
-    it('lets the assignee or a work-order manager through to the completion command', async () => {
-        const user = createMockPersonnel();
-        const next = vi.fn();
-        await executorGuard(createMockReq({ user, params: { id: 'wo-1' } }), createMockRes(), next);
-
-        expect(assertWorkOrderExecutor).toHaveBeenCalledWith(mockPrisma, 'wo-1', user);
-        expect(next).toHaveBeenCalledOnce();
-    });
-
-    it('answers a coded 403 for a technician who is not the assignee', async () => {
-        vi.mocked(assertWorkOrderExecutor).mockRejectedValueOnce(
-            new WorkOrderAuthorizationError('Only the assignee or a work-order manager may carry out this work order'),
-        );
-        const res = createMockRes();
-        const next = vi.fn();
-        await executorGuard(createMockReq({ user: createMockPersonnel(), params: { id: 'wo-1' } }), res, next);
-
-        expect(res.statusCode).toBe(403);
-        expect(res.body.error.code).toBe('WORK_ORDER_FORBIDDEN');
-        expect(next).not.toHaveBeenCalled();
-    });
 
     it('should complete work order successfully', async () => {
         const completed = buildWorkOrder({ id: 'wo-1', status: 'COMPLETED' });

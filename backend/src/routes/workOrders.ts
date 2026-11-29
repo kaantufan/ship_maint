@@ -26,7 +26,6 @@ import {
     WorkOrderMaterialsNotReturnedError,
     WorkOrderPlannedEquipmentLockedError,
     assertNoUnreturnedMaterials,
-    assertWorkOrderExecutor,
     addWorkOrderChecklistItem,
     toggleWorkOrderChecklistItem,
     deleteWorkOrderChecklistItem,
@@ -150,16 +149,6 @@ async function requireWorkOrderFacilityAccess(req: Request, res: Response, next:
         next();
     } catch {
         res.status(500).json({ error: { code: 'WORK_ORDER_ACCESS_FAILED', message: 'Failed to verify work order access' } });
-    }
-}
-
-/** Completing is carrying out the work: the assignee or a work-order manager (status and checklist check in the service). */
-async function requireWorkOrderExecutor(req: Request, res: Response, next: NextFunction): Promise<void> {
-    try {
-        await assertWorkOrderExecutor(getTenantPrisma(req.user!.companyId), req.params.id, req.user!);
-        next();
-    } catch (error) {
-        handleServiceError(res, error, 'Failed to verify work order access');
     }
 }
 
@@ -666,7 +655,6 @@ router.post('/:id/complete',
     authenticate,
     requireRole('TECHNICIAN'),
     requireWorkOrderFacilityAccess,
-    requireWorkOrderExecutor,
     validateWorkOrderComplete,
     async (req: Request, res: Response) => {
         try {

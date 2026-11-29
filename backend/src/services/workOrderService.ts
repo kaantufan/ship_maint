@@ -145,21 +145,6 @@ function assertMayExecuteWorkOrder(
     }
 }
 
-/** Route guard for the completion command, which keeps its own facility, lock and state checks. */
-export async function assertWorkOrderExecutor(
-    db: TenantPrismaClient,
-    id: string,
-    user: Pick<WorkOrderActor, 'id'> & Partial<Pick<WorkOrderActor, 'role'>> & WorkOrderRankActor,
-): Promise<void> {
-    if (canManageWorkOrders(user)) return;
-    const workOrder = await db.workOrder.findFirst({
-        where: { id, deletedAt: null },
-        select: { assignedToId: true },
-    });
-    if (!workOrder) throw new BusinessRuleError('Work order not found');
-    assertMayExecuteWorkOrder(user, workOrder);
-}
-
 const WORK_EXECUTION_ROLES = new Set<UserRole>([
     UserRole.TECHNICIAN,
     UserRole.MANAGER,
@@ -958,6 +943,7 @@ export async function completeWorkOrder(
     // Atomic transaction: completion validation + maintenance record + work order update.
     const result = await db.$transaction(async (tx: any) => {
         const { liveWorkOrder, liveActor } = await lockAuthorizedWorkOrderExecution(tx, id, user);
+        assertMayExecuteWorkOrder({ ...user, role: liveActor.role }, liveWorkOrder);
 
         if (liveWorkOrder.version !== input.version) throw new OptimisticLockError();
         if (liveWorkOrder.status !== 'IN_PROGRESS') {

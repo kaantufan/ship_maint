@@ -70,6 +70,8 @@ describeWithDatabase('work order completion transaction visibility', () => {
                 title: 'Transaction visibility regression',
                 status: 'IN_PROGRESS',
                 version: 1,
+                // Completing is the assignee's (or a work-order manager's) action.
+                assignedToId: user.id,
                 facilityId: facility.id,
                 systemId: system.id,
                 partId: part.id,
@@ -136,6 +138,8 @@ describeWithDatabase('work order completion transaction visibility', () => {
                 title: 'Concurrent completion regression',
                 status: 'IN_PROGRESS',
                 version: 1,
+                // Completing is the assignee's (or a work-order manager's) action.
+                assignedToId: user.id,
                 facilityId: facility.id,
                 systemId: system.id,
                 partId: part.id,
