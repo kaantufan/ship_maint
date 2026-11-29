@@ -81,12 +81,6 @@ export async function initJobQueue(): Promise<void> {
 
         // Schedule recurring jobs
         await scheduleRecurringJobs();
-
-        // Fail-closed bootstrap is deliberately last. The migration keeps the
-        // sender disabled while workers/schedules initialize; only a completely
-        // initialized queue plus a healthy monitor may enable first use.
-        await runSendGridDeliverabilityMonitor();
-        await setSendGridMonitorReady(true);
         queueState = 'started';
 
     } catch (error) {
@@ -109,6 +103,24 @@ export async function initJobQueue(): Promise<void> {
         // Fallback: don't crash the app, just log the error
         // Jobs won't run but the API remains available
         boss = null;
+        return;
+    }
+
+    // Fail-closed bootstrap is deliberately last. The migration keeps the
+    // sender disabled while workers/schedules initialize; only a completely
+    // initialized queue plus a healthy monitor may enable first use. A failed
+    // evaluation keeps the sender disabled but the queue running, so the
+    // scheduled monitor job re-enables the sender once the provider is healthy.
+    try {
+        await runSendGridDeliverabilityMonitor();
+        await setSendGridMonitorReady(true);
+    } catch (error) {
+        try {
+            await setSendGridMonitorReady(false);
+        } catch (stateError) {
+            logger.error('Failed to persist SendGrid monitor fail-closed state', { error: stateError });
+        }
+        logger.error('SendGrid monitor failed at startup; sender stays disabled until the scheduled monitor recovers it', { error });
     }
 }
 

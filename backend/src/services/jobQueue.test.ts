@@ -185,6 +185,28 @@ describe('job queue procurement outbox worker', () => {
         await expect(getJobQueueHealth()).resolves.toMatchObject({ state: 'failed' });
     });
 
+    it('keeps the queue running with the sender disabled when only the startup SendGrid evaluation fails', async () => {
+        mocks.runSendGridDeliverabilityMonitor.mockRejectedValueOnce(new Error('lock timeout'));
+
+        await initJobQueue();
+
+        expect(mocks.boss.schedule).toHaveBeenCalledWith(JOBS.SENDGRID_DELIVERABILITY_MONITOR, '*/5 * * * *', {}, { tz: 'UTC' });
+        expect(mocks.boss.stop).not.toHaveBeenCalled();
+        expect(mocks.setSendGridMonitorReady).not.toHaveBeenCalledWith(true);
+        expect(mocks.setSendGridMonitorReady).toHaveBeenLastCalledWith(false);
+        expect(mocks.logger.error).toHaveBeenCalledWith(
+            'SendGrid monitor failed at startup; sender stays disabled until the scheduled monitor recovers it',
+            expect.objectContaining({ error: expect.any(Error) }),
+        );
+        mocks.queryRaw.mockResolvedValueOnce([]);
+        await expect(getJobQueueHealth()).resolves.toMatchObject({ state: 'started' });
+
+        // The scheduled monitor run is what re-enables the sender.
+        const monitorCall = mocks.boss.work.mock.calls.find((call: unknown[]) => call[0] === JOBS.SENDGRID_DELIVERABILITY_MONITOR);
+        await (monitorCall![2] as () => Promise<void>)();
+        expect(mocks.setSendGridMonitorReady).toHaveBeenLastCalledWith(true);
+    });
+
     it('still reports failed when stopping the partly started instance also fails', async () => {
         mocks.boss.schedule.mockRejectedValueOnce(new Error('schedule unavailable'));
         mocks.boss.stop.mockRejectedValueOnce(new Error('stop failed'));
