@@ -1,0 +1,359 @@
+import { randomUUID } from 'crypto';
+import { CriticalLevel, LogAction, Prisma } from '@prisma/client';
+import { validationResult, type ValidationChain } from 'express-validator';
+import type { TenantPrismaClient } from '../config/tenantPrisma';
+import { validatePartCreate, validateSystemCreate } from '../middleware/validators';
+import { buildNewPartSchedule, type NewPartSchedule } from '../routes/parts';
+import {
+    type EquipmentField,
+    type EquipmentRowValues,
+    type ParsedEquipmentRow,
+    type RowIssue,
+} from './equipmentCsv';
+
+type TenantTx = Parameters<TenantPrismaClient['$transaction']>[0] extends (client: infer Client) => Promise<unknown> ? Client : never;
+
+export type DuplicateMode = 'skip' | 'import';
+
+/** Fields of a part to create, without its system; the same values the create endpoint stores. */
+export type PartCreateValues = NewPartSchedule & {
+    name: string;
+    partNumber: string | null;
+    description: string | null;
+    criticality: CriticalLevel;
+    warningDaysBefore: number;
+    substitutePartNumber: string | null;
+    substitutePartNote: string | null;
+};
+
+export type CandidateRow = {
+    rowNumber: number;
+    systemName: string;
+    systemDescription: string | null;
+    name: string;
+    partNumber: string | null;
+    issues: RowIssue[];
+    part?: PartCreateValues;
+};
+
+// The part validators require a systemId and the system validator a facilityId; rows have neither yet.
+const PLACEHOLDER_UUID = '00000000-0000-4000-8000-000000000000';
+
+const VALIDATOR_COLUMNS: Record<string, EquipmentField> = {
+    name: 'name',
+    partNumber: 'partNumber',
+    description: 'description',
+    maintenanceIntervalDays: 'maintenanceIntervalDays',
+    runningHoursEnabled: 'runningHoursEnabled',
+    currentRunningHours: 'currentRunningHours',
+    maintenanceIntervalHours: 'maintenanceIntervalHours',
+    warningHoursBefore: 'warningHoursBefore',
+    lastMaintenanceDate: 'lastMaintenanceDate',
+    lastMaintenanceHours: 'lastMaintenanceHours',
+};
+
+/** Turns an express-validator message from middleware/validators.ts into a stable code the UI translates. */
+export function issueFromValidatorMessage(column: EquipmentField, message: string): RowIssue {
+    const max = /at most (\d+)/.exec(message);
+    const code = /is required$/.test(message) ? 'REQUIRED'
+        : max ? 'TOO_LONG'
+            : /in the future$/.test(message) ? 'FUTURE_DATE'
+                : /valid date$/.test(message) ? 'INVALID_DATE'
+                    : /positive integer$/.test(message) ? 'NOT_POSITIVE_INTEGER'
+                        : /non-negative number$/.test(message) ? 'NEGATIVE'
+                            : /positive number$/.test(message) ? 'NOT_POSITIVE'
+                                : 'INVALID';
+    return { column, code, message, ...(max ? { max: Number(max[1]) } : {}) };
+}
+
+async function runChains(chains: ValidationChain[], body: Record<string, unknown>) {
+    const req = { body };
+    for (const chain of chains) await chain.run(req);
+    const errors = validationResult(req).array().flatMap((error) => (error.type === 'field' ? [{ path: error.path, msg: String(error.msg) }] : []));
+    return { body: req.body, errors };
+}
+
+const HOUR_FIELDS = ['currentRunningHours', 'maintenanceIntervalHours', 'lastMaintenanceHours', 'warningHoursBefore'] as const;
+
+/**
+ * Applies the single-part rules (validators of POST /systems and POST /parts, then the create
+ * endpoint's schedule rule) to each parsed row, plus the import's own: the calendar interval is
+ * required, zero intervals are refused, and hour values need running-hours tracking switched on.
+ */
+export async function validateEquipmentRows(rows: ParsedEquipmentRow[]): Promise<CandidateRow[]> {
+    const candidates: CandidateRow[] = [];
+    for (const row of rows) {
+        const v: EquipmentRowValues = row.values;
+        const issues = [...row.issues];
+        const failed = (column: EquipmentField) => issues.some((entry) => entry.column === column);
+        const system = await runChains(validateSystemCreate, { name: v.systemName, facilityId: PLACEHOLDER_UUID });
+        for (const error of system.errors) {
+            if (error.path === 'name') issues.push(issueFromValidatorMessage('systemName', error.msg));
+        }
+        const part = await runChains(validatePartCreate, {
+            name: v.name,
+            partNumber: v.partNumber || undefined,
+            description: v.description || undefined,
+            maintenanceIntervalDays: v.maintenanceIntervalDays,
+            lastMaintenanceDate: v.lastMaintenanceDate,
+            runningHoursEnabled: v.runningHoursEnabled,
+            currentRunningHours: v.currentRunningHours,
+            maintenanceIntervalHours: v.maintenanceIntervalHours,
+            lastMaintenanceHours: v.lastMaintenanceHours,
+            warningHoursBefore: v.warningHoursBefore,
+            systemId: PLACEHOLDER_UUID,
+        });
+        for (const error of part.errors) {
+            const column = VALIDATOR_COLUMNS[error.path];
+            if (column && !failed(column)) issues.push(issueFromValidatorMessage(column, error.msg));
+        }
+        if (v.maintenanceIntervalDays === undefined && !failed('maintenanceIntervalDays')) {
+            issues.push({ column: 'maintenanceIntervalDays', code: 'REQUIRED', message: 'maintenanceIntervalDays is required' });
+        }
+        // The validators skip 0 as "not given"; in a file a 0 interval is a mistake, not a default.
+        if (v.maintenanceIntervalDays === 0) {
+            issues.push({ column: 'maintenanceIntervalDays', code: 'NOT_POSITIVE_INTEGER', message: 'maintenanceIntervalDays must be a positive integer' });
+        }
+        if (v.maintenanceIntervalHours === 0) {
+            issues.push({ column: 'maintenanceIntervalHours', code: 'NOT_POSITIVE', message: 'maintenanceIntervalHours must be a positive number' });
+        }
+        if (!v.runningHoursEnabled) {
+            for (const field of HOUR_FIELDS) {
+                if (v[field] !== undefined && !failed(field)) {
+                    issues.push({ column: field, code: 'HOURS_WITHOUT_TRACKING', message: 'Running hours tracking is off for this row' });
+                }
+            }
+        }
+        const candidate: CandidateRow = {
+            rowNumber: row.rowNumber,
+            systemName: String(system.body.name ?? ''),
+            systemDescription: null,
+            name: v.name,
+            partNumber: v.partNumber || null,
+            issues,
+        };
+        if (issues.length === 0) {
+            const schedule = buildNewPartSchedule(part.body);
+            if ('error' in schedule) {
+                issues.push({ column: 'lastMaintenanceHours', code: schedule.error.code, message: schedule.error.message });
+            } else {
+                candidate.part = {
+                    ...schedule.data,
+                    name: String(part.body.name),
+                    partNumber: v.partNumber || null,
+                    description: v.description || null,
+                    criticality: CriticalLevel.MEDIUM,
+                    warningDaysBefore: 7,
+                    substitutePartNumber: null,
+                    substitutePartNote: null,
+                };
+            }
+        }
+        candidates.push(candidate);
+    }
+    return candidates;
+}
+
+/** Name comparison for systems and duplicates: trimmed, inner spaces collapsed, case-insensitive (Turkish i/ı/İ/I all equal). */
+export function foldName(value: string | null | undefined): string {
+    return (value ?? '').trim().replace(/\s+/g, ' ').toLowerCase().replace(/̇/g, '').replace(/ı/g, 'i');
+}
+
+const partKey = (name: string, partNumber: string | null) => `${foldName(name)}\u0000${foldName(partNumber)}`;
+
+type ExistingSystem = { id: string; name: string; parts: Array<{ name: string; partNumber: string | null }> };
+
+export async function loadFacilityEquipment(db: Pick<TenantTx, 'system'>, facilityId: string): Promise<ExistingSystem[]> {
+    return db.system.findMany({
+        where: { facilityId, deletedAt: null },
+        orderBy: { createdAt: 'asc' },
+        select: { id: true, name: true, parts: { where: { deletedAt: null }, select: { name: true, partNumber: true } } },
+    });
+}
+
+export type RowStatus = 'ok' | 'duplicate' | 'error';
+
+export type PlannedRow = CandidateRow & {
+    status: RowStatus;
+    systemKey: string;
+    existingSystemId: string | null;
+    duplicateOf: { kind: 'file'; rowNumber: number } | { kind: 'existing' } | null;
+};
+
+/**
+ * Duplicate rule: same system (foldName) and same part name and part number (foldName; two empty
+ * part numbers are equal). Checked against active parts of every same-named system of the facility
+ * and against earlier valid rows of the same file. A system name reuses the oldest active system of
+ * that name in the facility; otherwise one new system is created per distinct name.
+ */
+export function planEquipmentRows(candidates: CandidateRow[], existing: ExistingSystem[]): PlannedRow[] {
+    const systems = new Map<string, { id: string; keys: Set<string> }>();
+    for (const system of existing) {
+        const key = foldName(system.name);
+        const entry = systems.get(key) ?? { id: system.id, keys: new Set<string>() };
+        for (const part of system.parts) entry.keys.add(partKey(part.name, part.partNumber));
+        systems.set(key, entry);
+    }
+    const firstInFile = new Map<string, number>();
+    return candidates.map((candidate) => {
+        const systemKey = foldName(candidate.systemName);
+        const existingSystemId = systems.get(systemKey)?.id ?? null;
+        if (!candidate.part) return { ...candidate, status: 'error', systemKey, existingSystemId, duplicateOf: null };
+        const key = partKey(candidate.part.name, candidate.part.partNumber);
+        if (systems.get(systemKey)?.keys.has(key)) {
+            return { ...candidate, status: 'duplicate', systemKey, existingSystemId, duplicateOf: { kind: 'existing' } };
+        }
+        const fileKey = `${systemKey}\u0001${key}`;
+        const earlier = firstInFile.get(fileKey);
+        if (earlier !== undefined) {
+            return { ...candidate, status: 'duplicate', systemKey, existingSystemId, duplicateOf: { kind: 'file', rowNumber: earlier } };
+        }
+        firstInFile.set(fileKey, candidate.rowNumber);
+        return { ...candidate, status: 'ok', systemKey, existingSystemId, duplicateOf: null };
+    });
+}
+
+const selectRows = (rows: PlannedRow[], duplicates: DuplicateMode) =>
+    rows.filter((row) => row.status === 'ok' || (row.status === 'duplicate' && duplicates === 'import'));
+
+export function summarizePlan(rows: PlannedRow[]) {
+    const count = (status: RowStatus) => rows.filter((row) => row.status === status).length;
+    const target = (duplicates: DuplicateMode) => {
+        const selected = selectRows(rows, duplicates);
+        return { parts: selected.length, systems: new Set(selected.map((row) => row.systemKey)).size };
+    };
+    return {
+        rows: rows.length,
+        ok: count('ok'),
+        duplicates: count('duplicate'),
+        errors: count('error'),
+        newSystems: new Set(selectRows(rows, 'import').filter((row) => !row.existingSystemId).map((row) => row.systemKey)).size,
+        ifSkip: target('skip'),
+        ifImport: target('import'),
+    };
+}
+
+export function isPartOverdue(part: PartCreateValues, now = new Date()): boolean {
+    return part.nextMaintenanceDate.getTime() < now.getTime()
+        || (part.nextMaintenanceHours !== null && part.nextMaintenanceHours <= part.currentRunningHours);
+}
+
+export type EquipmentWriteResult = {
+    partsCreated: number;
+    systemsCreated: number;
+    systemsUsed: number;
+    duplicatesSkipped: number;
+    duplicatesImported: number;
+    errorRows: number;
+};
+
+export type EquipmentWriteOutcome =
+    | { outcome: 'facility_not_found' }
+    | { outcome: 'source_not_found' }
+    | { outcome: 'too_large' }
+    | { outcome: 'written'; replayed: boolean; result: EquipmentWriteResult };
+
+type WriteInput = {
+    companyId: string;
+    facilityId: string;
+    actor: { id: string; name: string };
+    operationId: string;
+    duplicates: DuplicateMode;
+};
+
+/**
+ * Locks the target facility row, so imports and copies into one facility run one at a time and a
+ * deactivation that commits first is seen (the query does not filter on isActive, see systems.ts).
+ */
+async function lockActiveFacility(tx: TenantTx, companyId: string, facilityId: string): Promise<boolean> {
+    const rows = await tx.$queryRaw<Array<{ isActive: boolean }>>(Prisma.sql`
+        SELECT "isActive" FROM "facilities"
+        WHERE "id" = ${facilityId} AND "companyId" = ${companyId} AND "deletedAt" IS NULL
+        FOR UPDATE
+    `);
+    return rows[0]?.isActive === true;
+}
+
+/**
+ * All or nothing: every selected row and its new systems are written in one transaction with the
+ * audit entry. The entry carries the client's operation id, so a retry of a request that did commit
+ * (lost response, double click) returns the first result instead of writing again.
+ */
+async function writePlannedEquipment(
+    db: TenantPrismaClient,
+    input: WriteInput & { entityType: 'EquipmentImport' | 'EquipmentCopy'; description: string; metadata: Record<string, unknown> },
+    buildCandidates: (tx: TenantTx) => Promise<CandidateRow[] | 'source_not_found' | 'too_large'>,
+): Promise<EquipmentWriteOutcome> {
+    return db.$transaction(async (tx) => {
+        if (!(await lockActiveFacility(tx, input.companyId, input.facilityId))) return { outcome: 'facility_not_found' } as const;
+        const previous = await tx.activityLog.findFirst({
+            where: { entityType: input.entityType, entityId: input.operationId, facilityId: input.facilityId },
+            select: { metadata: true },
+        });
+        if (previous) {
+            const metadata = previous.metadata as unknown as { result?: EquipmentWriteResult } | null;
+            if (metadata?.result) return { outcome: 'written', replayed: true, result: metadata.result } as const;
+        }
+        const candidates = await buildCandidates(tx);
+        if (typeof candidates === 'string') return { outcome: candidates } as const;
+        const planned = planEquipmentRows(candidates, await loadFacilityEquipment(tx, input.facilityId));
+        const selected = selectRows(planned, input.duplicates);
+
+        const systemIds = new Map<string, string>();
+        const newSystems: Array<{ id: string; name: string; description: string | null; facilityId: string; companyId: string }> = [];
+        for (const row of selected) {
+            if (systemIds.has(row.systemKey)) continue;
+            if (row.existingSystemId) {
+                systemIds.set(row.systemKey, row.existingSystemId);
+            } else {
+                const id = randomUUID();
+                systemIds.set(row.systemKey, id);
+                newSystems.push({ id, name: row.systemName, description: row.systemDescription, facilityId: input.facilityId, companyId: input.companyId });
+            }
+        }
+        if (newSystems.length > 0) await tx.system.createMany({ data: newSystems });
+        if (selected.length > 0) {
+            await tx.part.createMany({
+                data: selected.map((row) => ({ ...row.part!, systemId: systemIds.get(row.systemKey)!, companyId: input.companyId })),
+            });
+        }
+        const duplicates = planned.filter((row) => row.status === 'duplicate').length;
+        const result: EquipmentWriteResult = {
+            partsCreated: selected.length,
+            systemsCreated: newSystems.length,
+            systemsUsed: systemIds.size,
+            duplicatesSkipped: input.duplicates === 'skip' ? duplicates : 0,
+            duplicatesImported: input.duplicates === 'import' ? duplicates : 0,
+            errorRows: planned.filter((row) => row.status === 'error').length,
+        };
+        await tx.activityLog.create({
+            data: {
+                action: LogAction.CREATE,
+                entityType: input.entityType,
+                entityId: input.operationId,
+                description: input.description,
+                eventCode: 'PART_CREATED',
+                category: 'PART',
+                facilityId: input.facilityId,
+                outcome: 'SUCCESS',
+                metadata: { ...input.metadata, facilityId: input.facilityId, duplicates: input.duplicates, result } as Prisma.InputJsonValue,
+                userId: input.actor.id,
+                userNameSnapshot: input.actor.name,
+                companyId: input.companyId,
+            },
+        });
+        return { outcome: 'written', replayed: false, result } as const;
+    }, { timeout: 30_000 });
+}
+
+export function importEquipmentRows(
+    db: TenantPrismaClient,
+    input: WriteInput & { candidates: CandidateRow[]; fileSha256: string; encoding: string },
+): Promise<EquipmentWriteOutcome> {
+    return writePlannedEquipment(db, {
+        ...input,
+        entityType: 'EquipmentImport',
+        description: 'Equipment imported from CSV',
+        metadata: { fileSha256: input.fileSha256, encoding: input.encoding, rows: input.candidates.length },
+    }, async () => input.candidates);
+}

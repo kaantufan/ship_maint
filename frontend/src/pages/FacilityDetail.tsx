@@ -24,6 +24,7 @@ import {
     Package,
     Printer,
     Thermometer,
+    UploadSimple,
     X
 } from '@phosphor-icons/react';
 import toast from 'react-hot-toast';
@@ -32,6 +33,7 @@ import ConfirmDialog from '../components/ConfirmDialog';
 import HintButton from '../components/HintButton';
 import QRCodeButton from '../components/QRCodeButton';
 import QRPrintSheet from '../components/QRPrintSheet';
+import EquipmentImportPanel from '../components/facilities/EquipmentImportPanel';
 import ManualMeasurementForm from '../components/measurements/ManualMeasurementForm';
 import { useForm } from 'react-hook-form';
 import { format } from 'date-fns';
@@ -114,6 +116,7 @@ export default function FacilityDetail() {
     const [partModal, setPartModal] = useState<{ isOpen: boolean; editing?: any; systemId?: string }>({ isOpen: false });
     const [deleteDialog, setDeleteDialog] = useState<{ isOpen: boolean; type: string; id: string } | null>(null);
     const [qrSheetOpen, setQrSheetOpen] = useState(false);
+    const [bulkEntry, setBulkEntry] = useState<'import' | null>(null);
 
     // Form hooks
     const systemForm = useForm<{ name: string; description?: string }>();
@@ -568,6 +571,14 @@ export default function FacilityDetail() {
                             <Printer className="w-4 h-4 mr-1" />
                             {i18t('qrPrint.printLabels')}
                         </button>
+                    )}
+                    {canManage && (
+                        <>
+                            <button onClick={() => setBulkEntry('import')} className="btn-secondary btn-sm !min-h-11">
+                                <UploadSimple className="w-4 h-4 mr-1" />
+                                {i18t('equipmentImport.importButton')}
+                            </button>
+                        </>
                     )}
                 </div>
             </div>
@@ -1130,6 +1141,10 @@ export default function FacilityDetail() {
             {/* QR Label Printing */}
             <Modal isOpen={qrSheetOpen} onClose={() => setQrSheetOpen(false)} title={i18t('qrPrint.title')} size="lg">
                 <QRPrintSheet facilityId={f.id} onClose={() => setQrSheetOpen(false)} />
+            </Modal>
+
+            <Modal isOpen={bulkEntry === 'import'} onClose={() => setBulkEntry(null)} title={i18t('equipmentImport.importTitle')} size="2xl">
+                <EquipmentImportPanel facilityId={f.id} onImported={() => void reconcileHierarchyWrite()} />
             </Modal>
         </div>
     );
