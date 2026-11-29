@@ -447,6 +447,8 @@ export async function generatePlannedWorkOrders() {
                 status: { in: ['OPEN', 'IN_PROGRESS'] },
                 deletedAt: null,
                 assignedToId: { not: null },
+                // A deleted or deactivated user gets no notices.
+                assignedTo: { isActive: true, deletedAt: null },
                 dueDate: { lt: now },
                 company: {
                     isActive: true,
@@ -507,13 +509,19 @@ export async function generatePlannedWorkOrders() {
     logger.info('Work order generation complete', { createdCount, overdueCount });
 }
 
-/** Same rule as the work order list: admin, no facility, or assigned to the order's facility. */
+/**
+ * Mirrors the work order list scope, role by role (routes/workOrders.ts, GET /; keep in sync):
+ * admins see every order; a MANAGER only orders in an assigned facility; TECHNICIAN, VIEWER and
+ * REQUESTER also their own facility-less orders (the user here is always the assignee).
+ * The facility being live is already part of the overdue query.
+ */
 function assigneeCanOpen(wo: {
     facilityId: string | null;
     assignedTo: { role: UserRole; facilityAssignments: Array<{ facilityId: string }> } | null;
 }): boolean {
     if (!wo.assignedTo) return false;
-    return wo.facilityId === null
-        || isTenantAdmin(wo.assignedTo.role)
-        || wo.assignedTo.facilityAssignments.some((a) => a.facilityId === wo.facilityId);
+    const { role, facilityAssignments } = wo.assignedTo;
+    if (isTenantAdmin(role)) return true;
+    if (wo.facilityId === null) return role !== UserRole.MANAGER;
+    return facilityAssignments.some((a) => a.facilityId === wo.facilityId);
 }

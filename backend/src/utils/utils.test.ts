@@ -1081,7 +1081,7 @@ describe('generatePlannedWorkOrders', () => {
         });
     });
 
-    it('does not tell an assignee who lost the facility about its overdue orders; admins and facility-less orders still go', async () => {
+    it('notifies only assignees whose work order list shows the order, role by role, and only live users', async () => {
         mockPrisma.part.findMany.mockResolvedValue([]);
         const row = (id: string, facilityId: string | null, role: string, assigned: string[]) => ({
             id, workOrderNumber: id, title: `title ${id}`, assignedToId: `user-${id}`, companyId: 'comp-lost', facilityId,
@@ -1092,6 +1092,7 @@ describe('generatePlannedWorkOrders', () => {
             row('kept', 'fac-a', 'MANAGER', ['fac-a']),
             row('admin', 'fac-b', 'ADMIN', []),
             row('nofac', null, 'TECHNICIAN', []),
+            row('mgr-nofac', null, 'MANAGER', ['fac-a']),
             { ...row('gone', 'fac-a', 'TECHNICIAN', ['fac-a']), assignedTo: null },
         ]);
         mockPrisma.notification.findMany.mockResolvedValue([]);
@@ -1100,7 +1101,9 @@ describe('generatePlannedWorkOrders', () => {
         await generatePlannedWorkOrders();
 
         const sent = mockPrisma.notification.createMany.mock.calls[0][0].data.map((n: { metadata: { workOrderId: string } }) => n.metadata.workOrderId);
+        // A MANAGER's list never shows facility-less orders, so neither does the notice.
         expect(sent).toEqual(['kept', 'admin', 'nofac']);
+        expect(mockPrisma.workOrder.findMany.mock.calls[0][0].where.assignedTo).toEqual({ isActive: true, deletedAt: null });
     });
 
     it('does not duplicate overdue notification if already sent today', async () => {
