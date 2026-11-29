@@ -73,7 +73,9 @@ export function derivePartSchedule(
         intervalDays !== existing.maintenanceIntervalDays
         || (lastDate?.getTime() ?? null) !== (existing.lastMaintenanceDate?.getTime() ?? null)
     ) {
-        data.nextMaintenanceDate = calculateNextMaintenanceDate(lastDate ?? existing.createdAt, intervalDays);
+        // A cleared date means "unknown", like a part entered today without one: count from today.
+        const base = lastDate ?? (changes.lastMaintenanceDate === null ? new Date() : existing.createdAt);
+        data.nextMaintenanceDate = calculateNextMaintenanceDate(base, intervalDays);
     }
 
     const enabled = (changes.runningHoursEnabled as boolean | undefined) ?? existing.runningHoursEnabled;
@@ -97,7 +99,8 @@ export function derivePartSchedule(
             || intervalHours !== existing.maintenanceIntervalHours
             || lastHours !== existing.lastMaintenanceHours
         ) {
-            const cycleStart = existing.runningHoursEnabled && existing.nextMaintenanceHours != null && existing.maintenanceIntervalHours
+            // A cleared counter means "unknown", like a part entered without one: count from the current counter.
+            const cycleStart = changes.lastMaintenanceHours !== null && existing.runningHoursEnabled && existing.nextMaintenanceHours != null && existing.maintenanceIntervalHours
                 ? existing.nextMaintenanceHours - existing.maintenanceIntervalHours
                 : counter;
             data.nextMaintenanceHours = intervalHours ? (lastHours ?? cycleStart) + intervalHours : null;
@@ -155,6 +158,7 @@ export async function updatePartWithVersion(
                 lastMaintenanceHours: true,
                 maintenanceIntervalHours: true,
                 nextMaintenanceHours: true,
+                system: { select: { facilityId: true } },
             },
         });
         if (!existing) {
@@ -230,11 +234,13 @@ export async function updatePartWithVersion(
                     entityType: 'Part',
                     entityId: partId,
                     description: 'Part last maintenance changed by hand',
+                    facilityId: existing.system?.facilityId ?? null,
                     metadata: {
                         previousLastMaintenanceDate: existing.lastMaintenanceDate?.toISOString() ?? null,
                         lastMaintenanceDate: finalLastDate?.toISOString() ?? null,
                         previousLastMaintenanceHours: existing.lastMaintenanceHours,
                         lastMaintenanceHours: finalLastHours,
+                        facilityId: existing.system?.facilityId ?? null,
                     },
                     userId: actorId,
                     userNameSnapshot: recorder?.name ?? null,

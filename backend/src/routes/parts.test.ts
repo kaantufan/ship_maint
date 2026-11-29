@@ -1,5 +1,5 @@
 import { UserRole } from '@prisma/client';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMockPrisma, type MockPrismaClient } from '../__tests__/helpers/mockPrisma';
 import { createMockPersonnel, createMockReq, createMockRes } from '../__tests__/helpers';
 
@@ -611,6 +611,7 @@ describe('PUT /parts/:id last maintenance once records exist (review point 3)', 
                     lastMaintenanceDate: '2026-11-01T00:00:00.000Z',
                     previousLastMaintenanceHours: 1000,
                     lastMaintenanceHours: 1100,
+                    facilityId: null,
                 },
             }),
         });
@@ -626,13 +627,17 @@ describe('PUT /parts/:id last maintenance once records exist (review point 3)', 
 });
 
 describe('PUT /parts/:id clearing a hand-entered last maintenance (review point 7)', () => {
+    afterEach(() => vi.useRealTimers());
+
     const entered = {
         id: 'part-1', version: 2, createdAt: new Date('2026-06-01T00:00:00.000Z'), lastMaintenanceDate: new Date('2026-09-10T00:00:00.000Z'), maintenanceIntervalDays: 90,
         runningHoursEnabled: true, currentRunningHours: 1200, lastMaintenanceHours: 1000, maintenanceIntervalHours: 500, nextMaintenanceHours: 1500,
     };
 
-    it('clears the date and counter and counts from entry date and cycle start again', async () => {
-        db.part.findFirst.mockResolvedValue(entered);
+    it('clears the date and counter and counts from today and the current counter, like a newly entered part', async () => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(new Date('2026-11-29T10:00:00.000Z'));
+        db.part.findFirst.mockResolvedValue({ ...entered, system: { facilityId: 'facility-1' } });
         db.part.updateMany.mockResolvedValue({ count: 1 });
         const res = createMockRes();
 
@@ -645,9 +650,12 @@ describe('PUT /parts/:id clearing a hand-entered last maintenance (review point 
         expect(db.part.updateMany.mock.calls[0][0].data).toMatchObject({
             lastMaintenanceDate: null,
             lastMaintenanceHours: null,
-            nextMaintenanceDate: new Date('2026-08-30T00:00:00.000Z'),
-            nextMaintenanceHours: 1500,
+            nextMaintenanceDate: new Date('2027-02-27T10:00:00.000Z'),
+            nextMaintenanceHours: 1700,
         });
-        expect(db.activityLog.create.mock.calls[0][0].data.metadata).toMatchObject({ lastMaintenanceDate: null, lastMaintenanceHours: null });
+        expect(db.activityLog.create.mock.calls[0][0].data).toMatchObject({
+            facilityId: 'facility-1',
+            metadata: { lastMaintenanceDate: null, lastMaintenanceHours: null, facilityId: 'facility-1' },
+        });
     });
 });
