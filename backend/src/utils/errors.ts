@@ -44,6 +44,14 @@ export const ErrorCode = {
 
 export type ErrorCodeType = (typeof ErrorCode)[keyof typeof ErrorCode];
 
+/**
+ * Prisma known-request codes caused by the caller's input: value too long, unique, foreign key, invalid or
+ * missing value, relation rules, input and range errors, malformed id, record not found. errorHandler answers
+ * these with 400 and errorTracker files them as client errors. P2011 (null constraint) is NOT here: the client
+ * checks required fields itself, so the database refusing a null usually means schema drift, a server fault.
+ */
+export const INPUT_CAUSED_PRISMA_CODES: ReadonlySet<string> = new Set(['P2000', 'P2002', 'P2003', 'P2006', 'P2012', 'P2014', 'P2015', 'P2017', 'P2018', 'P2019', 'P2020', 'P2023', 'P2025', 'P2033']);
+
 // ── HttpError class hierarchy ─────────────────────────────────────────
 // Service/business code throws these; the global errorHandler maps them
 // to the right status code WITHOUT logging to Sentry. Use plain `Error`

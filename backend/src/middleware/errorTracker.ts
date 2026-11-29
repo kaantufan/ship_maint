@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { prisma } from '../config/database';
 import logger from '../config/logger';
+import { INPUT_CAUSED_PRISMA_CODES } from '../utils/errors';
 
 /**
  * Error tracking middleware — logs API errors to ErrorTrackingLog.
@@ -48,13 +49,6 @@ export const errorTracker = async (
 };
 
 /**
- * Value too long, unique, foreign key, invalid or missing value, relation rules, input and range errors,
- * malformed id, record not found. P2011 (null constraint) is NOT here: the client checks required fields
- * itself, so the database refusing a null usually means schema drift, which the operator must see.
- */
-const INPUT_CAUSED_PRISMA_CODES = new Set(['P2000', 'P2002', 'P2003', 'P2006', 'P2012', 'P2014', 'P2015', 'P2017', 'P2018', 'P2019', 'P2020', 'P2023', 'P2025', 'P2033']);
-
-/**
  * The status the response will get. The tracker runs before errorHandler sets it, so
  * res.statusCode is usually still 200: use the error's own status first, then the
  * client-caused classes errorHandler answers with 4xx. Otherwise a malformed JSON body
@@ -70,8 +64,7 @@ export function trackedStatus(err: unknown, res: Pick<Response, 'statusCode'>): 
     if (message.includes('not allowed by CORS') || message.startsWith('Origin not allowed')) return 403;
     if (e.code === 'ENOENT' || /ENOENT/.test(message)) return 404;
     if (e.name === 'ValidationError') return 400;
-    // errorHandler answers every Prisma known error with 400, but only these are caused by the caller's input.
-    // A missing table or column, a pool timeout or a deadlock is a server fault the operator must see.
+    // Same split as errorHandler: a missing table or column, a pool timeout or a deadlock is a server fault.
     if (e.name === 'PrismaClientKnownRequestError' && INPUT_CAUSED_PRISMA_CODES.has(String(e.code))) return 400;
     return 500;
 }
