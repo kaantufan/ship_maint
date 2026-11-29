@@ -6,7 +6,7 @@ import { requireRole } from '../middleware/requireRole';
 import { assertFacilityAccess, assertWorkOrderAccess, getAccessiblePartFacilityId, getAssignedFacilityIds } from '../middleware/facilityAccess';
 import { getAccessibleFacilityIds } from '../services/facilityScopeService';
 import { isAdminRole } from '../config/rbac';
-import { UserRole } from '@prisma/client';
+import { UserRole, WorkOrderPriority, WorkOrderStatus, WorkOrderType } from '@prisma/client';
 import logger from '../config/logger';
 import { parsePositiveInteger } from '../utils/queryParams';
 import {
@@ -185,6 +185,22 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
         if (due !== undefined && due !== 'overdue' && due !== 'week') {
             res.status(400).json({ success: false, error: { code: 'INVALID_DUE_FILTER', message: 'due must be overdue or week' } });
             return;
+        }
+        // These values go straight into the Prisma filter: an unknown enum value or a repeated
+        // parameter (an array) must be a 400, not a 500.
+        const enumFilters = { status: WorkOrderStatus, type: WorkOrderType, priority: WorkOrderPriority };
+        for (const [name, values] of Object.entries(enumFilters)) {
+            const value = req.query[name];
+            if (value !== undefined && value !== '' && !(typeof value === 'string' && Object.values<string>(values).includes(value))) {
+                res.status(400).json({ success: false, error: { code: 'INVALID_WORK_ORDER_FILTER', message: `${name} must be one of ${Object.values(values).join(', ')}` } });
+                return;
+            }
+        }
+        for (const name of ['facilityId', 'assignedToId', 'search']) {
+            if (req.query[name] !== undefined && typeof req.query[name] !== 'string') {
+                res.status(400).json({ success: false, error: { code: 'INVALID_WORK_ORDER_FILTER', message: `${name} must be a single value` } });
+                return;
+            }
         }
 
         const whereClause: any = { deletedAt: null };

@@ -460,6 +460,33 @@ describe('GET / - list work orders', () => {
         });
     });
 
+    it.each([
+        ['an unknown status', { status: 'DONE' }, 'status must be one of'],
+        ['an unknown type', { type: 'URGENT' }, 'type must be one of'],
+        ['an unknown priority', { priority: 'low' }, 'priority must be one of'],
+        ['a repeated status', { status: ['OPEN', 'DRAFT'] }, 'status must be one of'],
+        ['a repeated facility', { facilityId: ['f1', 'f2'] }, 'facilityId must be a single value'],
+    ])('answers 400 for %s before querying', async (_label, query, message) => {
+        const res = createMockRes();
+        await handler(createMockReq({ user: createMockUser(), query }), res);
+
+        expect(res.statusCode).toBe(400);
+        expect(res.body.error.code).toBe('INVALID_WORK_ORDER_FILTER');
+        expect(res.body.error.message).toContain(message);
+        expect(mockPrisma.workOrder.findMany).not.toHaveBeenCalled();
+    });
+
+    it('still treats an empty enum filter as no filter', async () => {
+        mockPrisma.workOrder.findMany.mockResolvedValue([]);
+        mockPrisma.workOrder.count.mockResolvedValue(0);
+        const res = createMockRes();
+        await handler(createMockReq({ user: createMockUser(), query: { status: '', type: 'PLANNED' } }), res);
+
+        expect(res.statusCode).toBe(200);
+        expect(mockPrisma.workOrder.findMany.mock.calls[0][0].where).toMatchObject({ type: 'PLANNED' });
+        expect(mockPrisma.workOrder.findMany.mock.calls[0][0].where.status).toBeUndefined();
+    });
+
     it('should handle pagination parameters', async () => {
         mockPrisma.workOrder.findMany.mockResolvedValue([]);
         mockPrisma.workOrder.count.mockResolvedValue(50);
