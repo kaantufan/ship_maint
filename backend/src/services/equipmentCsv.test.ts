@@ -15,7 +15,10 @@ const utf8 = (text: string) => new TextEncoder().encode(text);
 const parse = (text: string, slashMayBeMonthFirst = false) => parseEquipmentCsv(utf8(text), { slashMayBeMonthFirst });
 
 // Windows-1254 bytes for the Turkish letters used below (ASCII maps to itself).
-const CP1254: Record<string, number> = { 'ç': 0xe7, 'ğ': 0xf0, 'ı': 0xfd, 'ö': 0xf6, 'ş': 0xfe, 'ü': 0xfc, 'Ç': 0xc7, 'Ş': 0xde, 'İ': 0xdd };
+const CP1254: Record<string, number> = {
+    'ç': 0xe7, 'ğ': 0xf0, 'ı': 0xfd, 'ö': 0xf6, 'ş': 0xfe, 'ü': 0xfc, 'Ç': 0xc7, 'Ğ': 0xd0, 'Ö': 0xd6, 'Ü': 0xdc, 'Ş': 0xde, 'İ': 0xdd,
+    '\u00a0': 0xa0, '\u2019': 0x92, '\u201c': 0x93, '\u201d': 0x94, '\u2013': 0x96, '\u2014': 0x97, '\u2026': 0x85, '°': 0xb0,
+};
 const cp1254 = (text: string) => Uint8Array.from([...text].map((char) => CP1254[char] ?? char.charCodeAt(0)));
 
 function fileError(run: () => unknown): EquipmentCsvError {
@@ -56,11 +59,20 @@ describe('encoding', () => {
         }
     });
 
-    it('recognises well-formed multi-byte UTF-8', () => {
-        expect(hasUtf8Sequence(utf8('ş'))).toBe(true);
-        expect(hasUtf8Sequence(utf8('€'))).toBe(true);
-        expect(hasUtf8Sequence(utf8('😀'))).toBe(true);
+    it('recognises the UTF-8 that Turkish text is made of, not Windows-1254 capitals before punctuation', () => {
+        for (const text of ['ş', 'İ', 'Ğ', 'Ö', 'â', '\u00a0', '°']) expect(hasUtf8Sequence(utf8(text))).toBe(true);
         expect(hasUtf8Sequence(cp1254('Şaft çıkışı ğüö'))).toBe(false);
+    });
+
+    it.each([
+        ['GİRİŞ\u00a0KAPISI'],
+        ['GÜMÜŞ\u2019ÜN'],
+        ['ÇIKIŞ\u2013HAT'],
+        ['ÖN\u201cTEST\u201d ÜST\u2014ALT ŞAFT\u2026 ĞÖÇ°'],
+    ])('decodes the Windows-1254 file %j instead of refusing it', (name) => {
+        const result = parseEquipmentCsv(cp1254(`Sistem;Parça adı;Bakım aralığı (gün)\r\nAna makine;${name};90\r\n`), { slashMayBeMonthFirst: false });
+        expect(result.encoding).toBe('windows-1254');
+        expect(result.rows[0].values.name).toBe(name);
     });
 
     it.each([
@@ -162,6 +174,11 @@ describe('headers', () => {
             lastMaintenanceHours: 12000,
             warningHoursBefore: 50,
         });
+    });
+
+    it.each(['Güncel çalışma saati', 'Çalışma saati sayacı', 'Running hours counter'])('reads %j as the counter column', (header) => {
+        expect(parse(`System;Part name;Interval days;Running hours tracked;${header}\nA;B;30;yes;1250`).rows[0].values)
+            .toMatchObject({ runningHoursEnabled: true, currentRunningHours: 1250 });
     });
 
     it('accepts synonyms and lists unknown columns as ignored', () => {

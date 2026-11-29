@@ -45,7 +45,10 @@ export const EQUIPMENT_HEADERS: Readonly<Record<EquipmentField, readonly string[
     maintenanceIntervalDays: ['maintenance interval days', 'bakim araligi gun', 'interval days', 'maintenance interval', 'bakim araligi', 'bakim periyodu gun'],
     lastMaintenanceDate: ['last maintenance date', 'son bakim tarihi', 'last maintenance', 'son bakim'],
     runningHoursEnabled: ['running hours tracked', 'calisma saati takibi'],
-    currentRunningHours: ['current counter', 'guncel sayac', 'counter', 'current running hours', 'sayac', 'mevcut sayac'],
+    currentRunningHours: [
+        'current counter', 'guncel sayac', 'counter', 'current running hours', 'sayac', 'mevcut sayac',
+        'guncel calisma saati', 'calisma saati sayaci', 'running hours counter', 'hour counter', 'hours counter',
+    ],
     maintenanceIntervalHours: ['interval hours', 'bakim araligi saat', 'maintenance interval hours', 'aralik saat'],
     lastMaintenanceHours: ['counter at last maintenance', 'son bakimdaki sayac', 'last maintenance counter', 'last maintenance hours', 'son bakim sayaci'],
     warningHoursBefore: ['warning window hours', 'uyari penceresi saat', 'warning hours', 'warning window', 'uyari penceresi'],
@@ -110,13 +113,16 @@ export function foldHeader(value: string): string {
         .trim();
 }
 
-/** True when the bytes hold at least one well-formed multi-byte UTF-8 character. */
+/**
+ * True when the bytes hold a UTF-8 character of the kind UTF-8 Turkish text is made of: a 2-byte
+ * sequence led by C2-C5 (every Turkish letter, NBSP, degree sign). Windows-1254 capitals (Ç C7, Ğ D0,
+ * Ö D6, Ü DC, İ DD, Ş DE) lead other pairs that are also valid UTF-8 when followed by an NBSP, curly
+ * quote or dash, so counting every valid sequence refused ordinary Windows-1254 files. Only Â (C2)
+ * before such a character still counts.
+ */
 export function hasUtf8Sequence(bytes: Uint8Array): boolean {
-    const continuation = (index: number) => bytes[index] >= 0x80 && bytes[index] <= 0xbf;
-    for (let index = 0; index < bytes.length; index += 1) {
-        const lead = bytes[index];
-        const length = lead >= 0xc2 && lead <= 0xdf ? 2 : lead >= 0xe0 && lead <= 0xef ? 3 : lead >= 0xf0 && lead <= 0xf4 ? 4 : 0;
-        if (length > 0 && Array.from({ length: length - 1 }, (_, offset) => index + 1 + offset).every(continuation)) return true;
+    for (let index = 0; index + 1 < bytes.length; index += 1) {
+        if (bytes[index] >= 0xc2 && bytes[index] <= 0xc5 && bytes[index + 1] >= 0x80 && bytes[index + 1] <= 0xbf) return true;
     }
     return false;
 }
