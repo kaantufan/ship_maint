@@ -1812,7 +1812,25 @@
     "unread": "Ungelesen",
     "close": "Benachrichtigung schließen",
     "markAsRead": "Als gelesen markieren",
-    "deleteNotification": "Benachrichtigung löschen"
+    "deleteNotification": "Benachrichtigung löschen",
+    "reminders": {
+      "certificateExpiring": {
+        "title": "Zertifikat läuft ab: {{name}}",
+        "message": "{{name}} ({{facility}}) läuft in {{days}} Tagen ab, am {{date}}."
+      },
+      "certificateExpired": {
+        "title": "Zertifikat abgelaufen: {{name}}",
+        "message": "{{name}} ({{facility}}) ist am {{date}} abgelaufen."
+      },
+      "surveyDue": {
+        "title": "Besichtigung fällig: {{name}}",
+        "message": "{{name}} ({{facility}}) ist in {{days}} Tagen fällig, am {{date}}."
+      },
+      "surveyOverdue": {
+        "title": "Besichtigung überfällig: {{name}}",
+        "message": "{{name}} ({{facility}}) war am {{date}} fällig."
+      }
+    }
   },
   "onboarding": {
     "buttons": {

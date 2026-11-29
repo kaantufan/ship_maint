@@ -1997,7 +1997,25 @@
     "ago": "ago",
     "close": "Close notification",
     "markAsRead": "Mark as read",
-    "deleteNotification": "Delete notification"
+    "deleteNotification": "Delete notification",
+    "reminders": {
+      "certificateExpiring": {
+        "title": "Certificate expiring: {{name}}",
+        "message": "{{name}} ({{facility}}) expires in {{days}} days, on {{date}}."
+      },
+      "certificateExpired": {
+        "title": "Certificate expired: {{name}}",
+        "message": "{{name}} ({{facility}}) expired on {{date}}."
+      },
+      "surveyDue": {
+        "title": "Survey due: {{name}}",
+        "message": "{{name}} ({{facility}}) is due in {{days}} days, on {{date}}."
+      },
+      "surveyOverdue": {
+        "title": "Survey overdue: {{name}}",
+        "message": "{{name}} ({{facility}}) was due on {{date}}."
+      }
+    }
   },
   "manuals": {
     "title": "Manuals",

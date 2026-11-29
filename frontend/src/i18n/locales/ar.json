@@ -2332,7 +2332,25 @@
     "all": "الكل",
     "close": "إغلاق الإشعار",
     "markAsRead": "تعليم كمقروء",
-    "deleteNotification": "حذف الإشعار"
+    "deleteNotification": "حذف الإشعار",
+    "reminders": {
+      "certificateExpiring": {
+        "title": "شهادة على وشك الانتهاء: {{name}}",
+        "message": "تنتهي {{name}} ({{facility}}) خلال {{days}} يومًا، في {{date}}."
+      },
+      "certificateExpired": {
+        "title": "شهادة منتهية: {{name}}",
+        "message": "انتهت {{name}} ({{facility}}) في {{date}}."
+      },
+      "surveyDue": {
+        "title": "معاينة مستحقة: {{name}}",
+        "message": "تستحق {{name}} ({{facility}}) خلال {{days}} يومًا، في {{date}}."
+      },
+      "surveyOverdue": {
+        "title": "معاينة متأخرة: {{name}}",
+        "message": "كانت {{name}} ({{facility}}) مستحقة في {{date}}."
+      }
+    }
   },
   "sla": {
     "facilityRequired": "اختر منشأة قبل إعداد SLA.",

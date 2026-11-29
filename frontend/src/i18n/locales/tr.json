@@ -1848,7 +1848,25 @@
     "ago": "önce",
     "close": "Bildirimi kapat",
     "markAsRead": "Okundu işaretle",
-    "deleteNotification": "Bildirimi sil"
+    "deleteNotification": "Bildirimi sil",
+    "reminders": {
+      "certificateExpiring": {
+        "title": "Sertifikanın süresi doluyor: {{name}}",
+        "message": "{{name}} ({{facility}}) {{days}} gün sonra, {{date}} tarihinde sona eriyor."
+      },
+      "certificateExpired": {
+        "title": "Sertifikanın süresi doldu: {{name}}",
+        "message": "{{name}} ({{facility}}) {{date}} tarihinde sona erdi."
+      },
+      "surveyDue": {
+        "title": "Sörvey yaklaşıyor: {{name}}",
+        "message": "{{name}} ({{facility}}) {{days}} gün sonra, {{date}} tarihinde yapılmalı."
+      },
+      "surveyOverdue": {
+        "title": "Sörvey gecikti: {{name}}",
+        "message": "{{name}} ({{facility}}) {{date}} tarihinde yapılmalıydı."
+      }
+    }
   },
   "manuals": {
     "title": "Kılavuzlar",

@@ -2332,7 +2332,25 @@
     "all": "Toutes",
     "close": "Fermer la notification",
     "markAsRead": "Marquer comme lu",
-    "deleteNotification": "Supprimer la notification"
+    "deleteNotification": "Supprimer la notification",
+    "reminders": {
+      "certificateExpiring": {
+        "title": "Certificat bientôt expiré : {{name}}",
+        "message": "{{name}} ({{facility}}) expire dans {{days}} jours, le {{date}}."
+      },
+      "certificateExpired": {
+        "title": "Certificat expiré : {{name}}",
+        "message": "{{name}} ({{facility}}) a expiré le {{date}}."
+      },
+      "surveyDue": {
+        "title": "Inspection à prévoir : {{name}}",
+        "message": "{{name}} ({{facility}}) est due dans {{days}} jours, le {{date}}."
+      },
+      "surveyOverdue": {
+        "title": "Inspection en retard : {{name}}",
+        "message": "{{name}} ({{facility}}) était due le {{date}}."
+      }
+    }
   },
   "sla": {
     "facilityRequired": "Sélectionnez une installation avant de configurer un SLA.",

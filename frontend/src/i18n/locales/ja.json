@@ -2332,7 +2332,25 @@
     "all": "すべて",
     "close": "通知を閉じる",
     "markAsRead": "既読にする",
-    "deleteNotification": "通知を削除"
+    "deleteNotification": "通知を削除",
+    "reminders": {
+      "certificateExpiring": {
+        "title": "証明書の期限が近づいています: {{name}}",
+        "message": "{{name}}（{{facility}}）は{{days}}日後の{{date}}に期限切れになります。"
+      },
+      "certificateExpired": {
+        "title": "証明書の期限が切れました: {{name}}",
+        "message": "{{name}}（{{facility}}）は{{date}}に期限切れになりました。"
+      },
+      "surveyDue": {
+        "title": "サーベイの期日が近づいています: {{name}}",
+        "message": "{{name}}（{{facility}}）の期日は{{days}}日後の{{date}}です。"
+      },
+      "surveyOverdue": {
+        "title": "サーベイの期日を過ぎています: {{name}}",
+        "message": "{{name}}（{{facility}}）の期日は{{date}}でした。"
+      }
+    }
   },
   "sla": {
     "facilityRequired": "SLA を設定する前に施設を選択してください。",

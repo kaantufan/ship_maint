@@ -2332,7 +2332,25 @@
     "all": "全部",
     "close": "关闭通知",
     "markAsRead": "标为已读",
-    "deleteNotification": "删除通知"
+    "deleteNotification": "删除通知",
+    "reminders": {
+      "certificateExpiring": {
+        "title": "证书即将到期：{{name}}",
+        "message": "{{name}}（{{facility}}）将在 {{days}} 天后（{{date}}）到期。"
+      },
+      "certificateExpired": {
+        "title": "证书已过期：{{name}}",
+        "message": "{{name}}（{{facility}}）已于 {{date}} 过期。"
+      },
+      "surveyDue": {
+        "title": "检验即将到期：{{name}}",
+        "message": "{{name}}（{{facility}}）将在 {{days}} 天后（{{date}}）到期。"
+      },
+      "surveyOverdue": {
+        "title": "检验已逾期：{{name}}",
+        "message": "{{name}}（{{facility}}）应于 {{date}} 完成。"
+      }
+    }
   },
   "sla": {
     "facilityRequired": "配置 SLA 前请选择设施。",

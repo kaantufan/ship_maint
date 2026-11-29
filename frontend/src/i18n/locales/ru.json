@@ -2332,7 +2332,25 @@
     "all": "Все",
     "close": "Закрыть уведомление",
     "markAsRead": "Отметить как прочитанное",
-    "deleteNotification": "Удалить уведомление"
+    "deleteNotification": "Удалить уведомление",
+    "reminders": {
+      "certificateExpiring": {
+        "title": "Срок сертификата истекает: {{name}}",
+        "message": "{{name}} ({{facility}}): срок истекает через {{days}} дн., {{date}}."
+      },
+      "certificateExpired": {
+        "title": "Срок сертификата истёк: {{name}}",
+        "message": "{{name}} ({{facility}}): срок истёк {{date}}."
+      },
+      "surveyDue": {
+        "title": "Скоро освидетельствование: {{name}}",
+        "message": "{{name}} ({{facility}}): срок через {{days}} дн., {{date}}."
+      },
+      "surveyOverdue": {
+        "title": "Освидетельствование просрочено: {{name}}",
+        "message": "{{name}} ({{facility}}): срок был {{date}}."
+      }
+    }
   },
   "sla": {
     "facilityRequired": "Выберите объект перед настройкой SLA.",

@@ -2332,7 +2332,25 @@
     "all": "전체",
     "close": "알림 닫기",
     "markAsRead": "읽음으로 표시",
-    "deleteNotification": "알림 삭제"
+    "deleteNotification": "알림 삭제",
+    "reminders": {
+      "certificateExpiring": {
+        "title": "증명서 만료 임박: {{name}}",
+        "message": "{{name}}({{facility}})이(가) {{days}}일 후 {{date}}에 만료됩니다."
+      },
+      "certificateExpired": {
+        "title": "증명서 만료됨: {{name}}",
+        "message": "{{name}}({{facility}})이(가) {{date}}에 만료되었습니다."
+      },
+      "surveyDue": {
+        "title": "검사 예정: {{name}}",
+        "message": "{{name}}({{facility}}) 검사 기한은 {{days}}일 후 {{date}}입니다."
+      },
+      "surveyOverdue": {
+        "title": "검사 기한 초과: {{name}}",
+        "message": "{{name}}({{facility}}) 검사 기한은 {{date}}이었습니다."
+      }
+    }
   },
   "sla": {
     "facilityRequired": "SLA를 구성하기 전에 시설을 선택하세요.",
