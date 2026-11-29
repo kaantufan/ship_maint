@@ -109,6 +109,16 @@ function handleServiceError(res: Response, error: unknown, fallbackMessage: stri
     }
 }
 
+/** Same rule as the service and the web UI: admins and ranks with WORK_ORDER_MANAGE act on every order in scope. */
+function canManageWorkOrders(user: NonNullable<Request['user']>): boolean {
+    return isAdminRole(user.role) || Boolean(user.rank?.permissions?.includes('WORK_ORDER_MANAGE'));
+}
+
+const ASSIGN_FORBIDDEN = {
+    code: 'WORK_ORDER_ASSIGN_FORBIDDEN',
+    message: 'Assigning a work order needs the WORK_ORDER_MANAGE permission',
+} as const;
+
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
@@ -560,6 +570,11 @@ router.post('/',
             }
 
             const user = req.user!;
+            // WORK_ORDER_CREATE may assign a new order to oneself; anyone else is a WORK_ORDER_MANAGE action.
+            if (req.body.assignedToId && req.body.assignedToId !== user.id && !canManageWorkOrders(user)) {
+                res.status(403).json({ success: false, error: ASSIGN_FORBIDDEN });
+                return;
+            }
             const db = getTenantPrisma(user.companyId);
             const workOrder = await createWorkOrder(db, req.body, user);
 
@@ -603,13 +618,10 @@ router.put('/:id',
             }
 
             const user = req.user!;
-            const canManage = isAdminRole(user.role) || Boolean(user.rank?.permissions?.includes('WORK_ORDER_MANAGE'));
+            const canManage = canManageWorkOrders(user);
             // Reassigning is a WORK_ORDER_MANAGE action (PATCH /:id/assign); CREATE alone must not reach it through PUT.
             if (req.body.assignedToId !== undefined && !canManage) {
-                res.status(403).json({
-                    success: false,
-                    error: { code: 'WORK_ORDER_ASSIGN_FORBIDDEN', message: 'Assigning a work order needs the WORK_ORDER_MANAGE permission' },
-                });
+                res.status(403).json({ success: false, error: ASSIGN_FORBIDDEN });
                 return;
             }
             const db = getTenantPrisma(user.companyId);

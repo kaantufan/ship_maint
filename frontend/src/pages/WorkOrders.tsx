@@ -12,7 +12,7 @@ import {
 import SearchInput from '../components/SearchInput';
 import { workOrdersAPI, facilitiesAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
-import { useAuthStore, isAdmin, canWriteWithPermission } from '../store/authStore';
+import { useAuthStore, isAdmin, canWriteWithPermission, hasPermission } from '../store/authStore';
 import { useFacilityStore } from '../store/facilityStore';
 import { useTerminology } from '../hooks/useTerminology';
 import { usePageClamp } from '../hooks/usePageClamp';
@@ -607,7 +607,8 @@ export default function WorkOrders() {
                 isOpen={canCreate && showCreateModal}
                 onClose={closeCreateModal}
                 facilities={facilities}
-                canAssign={isAdmin(user)}
+                canAssign={hasPermission(user, 'WORK_ORDER_MANAGE')}
+                selfAssignId={user?.role === 'TECHNICIAN' ? user.id : undefined}
                 currentFacilityId={currentFacility?.id || null}
                 defaultFacilityId={(user as any)?.primaryFacilityId}
                 onCreated={(id) => navigate(`/work-orders/${id}`)}

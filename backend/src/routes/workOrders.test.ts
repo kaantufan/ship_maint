@@ -923,6 +923,30 @@ describe('POST / - create work order', () => {
         expect(createWorkOrder).toHaveBeenCalledTimes(1);
     });
 
+    it.each([
+        ['assigns a new order to themselves', 'user-2', 201],
+        ['assigns a new order to someone else', 'tech-9', 403],
+    ])('a create-only technician who %s', async (_label, assignedToId, status) => {
+        vi.mocked(createWorkOrder).mockResolvedValue(buildWorkOrder({ id: 'new-wo' }) as never);
+        const createOnly = createMockPersonnel({ rank: { ...createMockPersonnel().rank!, permissions: ['WORK_ORDER_CREATE'] } });
+        const res = createMockRes();
+        await handler(createMockReq({ user: createOnly, body: { title: 'Fix pump', facilityId: 'f1', assignedToId } }), res);
+
+        expect(res.statusCode).toBe(status);
+        if (status === 403) {
+            expect(res.body.error.code).toBe('WORK_ORDER_ASSIGN_FORBIDDEN');
+            expect(createWorkOrder).not.toHaveBeenCalled();
+        }
+    });
+
+    it('lets a work-order manager assign anyone at creation', async () => {
+        vi.mocked(createWorkOrder).mockResolvedValue(buildWorkOrder({ id: 'new-wo' }) as never);
+        const manager = createMockPersonnel({ rank: { ...createMockPersonnel().rank!, permissions: ['WORK_ORDER_MANAGE'] } });
+        const res = createMockRes();
+        await handler(createMockReq({ user: manager, body: { title: 'Fix pump', facilityId: 'f1', assignedToId: 'tech-9' } }), res);
+        expect(res.statusCode).toBe(201);
+    });
+
     it('should return 400 when validation fails', async () => {
         invalidRequest([{ msg: 'title required', path: 'title' }]);
 

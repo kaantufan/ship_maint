@@ -46,6 +46,8 @@ interface WorkOrderCreateModalProps {
     onClose: () => void;
     facilities: Array<{ id: string; name: string }>;
     canAssign: boolean;
+    /** Without canAssign, a technician who may create can still assign the new order to themselves. */
+    selfAssignId?: string;
     currentFacilityId: string | null;
     defaultFacilityId?: string;
     /** Called with the new work order id, e.g. to open it. */
@@ -73,6 +75,7 @@ function WorkOrderCreateModal({
     onClose,
     facilities,
     canAssign,
+    selfAssignId,
     currentFacilityId,
     defaultFacilityId,
     onCreated,
@@ -487,6 +490,17 @@ function WorkOrderCreateModal({
                             ))}
                         </select>
                     </div>
+                )}
+
+                {!canAssign && selfAssignId && (
+                    <label className="flex min-h-11 items-center gap-2 text-sm text-n-text-sub">
+                        <input
+                            type="checkbox"
+                            checked={form.assignedToId === selfAssignId}
+                            onChange={(e) => setForm({ ...form, assignedToId: e.target.checked ? selfAssignId : '' })}
+                        />
+                        {i18t('workOrders.assignToMe')}
+                    </label>
                 )}
 
                 {/* Technician Suggestions */}

@@ -448,6 +448,7 @@
     "critical": "Kritisch",
     "estimatedDuration": "Geschatzte Dauer (Stunden)",
     "assignedPerson": "Zugewiesene Person",
+    "assignToMe": "Mir zuweisen",
     "selectFacilityBeforeAssignee": "Wählen Sie zuerst eine Anlage aus",
     "noAssignablePersonnel": "Dieser Anlage sind keine Mitarbeiter zugewiesen",
     "checklist": "Checkliste",

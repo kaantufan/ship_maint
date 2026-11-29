@@ -448,6 +448,7 @@
     "critical": "Critica",
     "estimatedDuration": "Duracao estimada (horas)",
     "assignedPerson": "Pessoa atribuida",
+    "assignToMe": "Atribuir a mim",
     "selectFacilityBeforeAssignee": "Selecione uma instalação primeiro",
     "noAssignablePersonnel": "Nenhum funcionário está atribuído a esta instalação",
     "checklist": "Lista de verificacao",

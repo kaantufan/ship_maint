@@ -448,6 +448,7 @@
     "critical": "紧急",
     "estimatedDuration": "预计时长（小时）",
     "assignedPerson": "指定人员",
+    "assignToMe": "分配给我",
     "selectFacilityBeforeAssignee": "请先选择设施",
     "noAssignablePersonnel": "该设施暂无已分配员工",
     "checklist": "检查清单",

@@ -492,6 +492,7 @@
     "critical": "Kritik",
     "estimatedDuration": "Tahmini Süre (saat)",
     "assignedPerson": "Atanan Kişi",
+    "assignToMe": "Bana ata",
     "selectFacilityBeforeAssignee": "Önce bir tesis seçin",
     "noAssignablePersonnel": "Bu tesise atanmış çalışan yok",
     "checklist": "Kontrol Listesi",

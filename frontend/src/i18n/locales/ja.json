@@ -448,6 +448,7 @@
     "critical": "緊急",
     "estimatedDuration": "予想所要時間（時間）",
     "assignedPerson": "担当者",
+    "assignToMe": "自分に割り当てる",
     "selectFacilityBeforeAssignee": "最初に施設を選択してください",
     "noAssignablePersonnel": "この施設に割り当てられた従業員はいません",
     "checklist": "チェックリスト",

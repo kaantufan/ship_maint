@@ -448,6 +448,7 @@
     "critical": "حرج",
     "estimatedDuration": "المدة التقديرية (ساعات)",
     "assignedPerson": "الشخص المعيّن",
+    "assignToMe": "تعيينه لي",
     "selectFacilityBeforeAssignee": "اختر منشأة أولاً",
     "noAssignablePersonnel": "لا يوجد موظفون معيّنون لهذه المنشأة",
     "checklist": "قائمة المراجعة",

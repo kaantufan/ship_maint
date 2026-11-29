@@ -492,6 +492,7 @@
     "critical": "Critical",
     "estimatedDuration": "Estimated Duration (hours)",
     "assignedPerson": "Assigned Person",
+    "assignToMe": "Assign to me",
     "selectFacilityBeforeAssignee": "Select a facility first",
     "noAssignablePersonnel": "No employees are assigned to this facility",
     "checklist": "Checklist",

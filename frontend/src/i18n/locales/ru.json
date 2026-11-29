@@ -448,6 +448,7 @@
     "critical": "Критический",
     "estimatedDuration": "Оценочная длительность (часы)",
     "assignedPerson": "Назначенный",
+    "assignToMe": "Назначить на меня",
     "selectFacilityBeforeAssignee": "Сначала выберите объект",
     "noAssignablePersonnel": "К этому объекту не назначены сотрудники",
     "checklist": "Чек-лист",

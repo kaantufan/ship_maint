@@ -406,6 +406,24 @@ describe('WorkOrderCreateModal deterministic component cascade', () => {
         create.disabled = true;
     });
 
+    it('offers only "assign to me" to a technician who may create but not assign', async () => {
+        const user = userEvent.setup();
+        mocks.create.mockResolvedValue({});
+        renderModal({ canAssign: false, selfAssignId: 'tech-me' });
+
+        expect(screen.queryByLabelText('workOrders.assignedPerson')).not.toBeInTheDocument();
+        mocks.clientGet.mockResolvedValue({ data: { data: [] } });
+        await user.selectOptions(screen.getByRole('combobox', { name: /^Facility$/ }), 'facility-1');
+        await screen.findByRole('combobox', { name: 'System' });
+        await user.type(screen.getByPlaceholderText('workOrders.workOrderTitle'), 'My own job');
+        await user.click(screen.getByRole('checkbox', { name: 'workOrders.assignToMe' }));
+        await user.click(screen.getByRole('button', { name: 'common.create' }));
+
+        await waitFor(() => expect(mocks.create).toHaveBeenCalledTimes(1));
+        expect(mocks.create.mock.calls[0][0]).toMatchObject({ assignedToId: 'tech-me' });
+        expect(mocks.getAssignablePersonnel).not.toHaveBeenCalled();
+    });
+
     it('reconciles a selected system omitted by an authoritative 200 before creating', async () => {
         const user = userEvent.setup();
         mocks.create.mockResolvedValue({});
