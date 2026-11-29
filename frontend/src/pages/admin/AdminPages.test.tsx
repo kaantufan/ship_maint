@@ -583,11 +583,15 @@ describe('Tenant detail', () => {
         fireEvent.click(screen.getByRole('button', { name: 'admin.tenants.detail.impersonate' }));
         const impersonateDialog = screen.getByRole('dialog');
         fireEvent.change(within(impersonateDialog).getByLabelText('auth.password'), { target: { value: 'ConfirmPassword123' } });
+        fireEvent.click(within(impersonateDialog).getByRole('button', { name: 'admin.tenants.detail.impersonate' }));
+        expect(within(impersonateDialog).getByRole('alert')).toHaveTextContent('admin.tenants.detail.userActionReasonHelp');
+        expect(mocks.tenantsAPI.impersonate).not.toHaveBeenCalled();
+        fireEvent.change(within(impersonateDialog).getByLabelText('admin.tenants.detail.userActionReason'), { target: { value: 'Ticket 42: pump alarm' } });
         const assign = vi.fn();
         vi.stubGlobal('location', { ...window.location, assign });
         try {
             fireEvent.click(within(impersonateDialog).getByRole('button', { name: 'admin.tenants.detail.impersonate' }));
-            await waitFor(() => expect(mocks.tenantsAPI.impersonate).toHaveBeenCalledWith('tenant-1', { confirmPassword: 'ConfirmPassword123' }));
+            await waitFor(() => expect(mocks.tenantsAPI.impersonate).toHaveBeenCalledWith('tenant-1', { confirmPassword: 'ConfirmPassword123', reason: 'Ticket 42: pump alarm' }));
             // The admin origin hands off to the tenant app and never stores the tenant session itself.
             await waitFor(() => expect(assign).toHaveBeenCalledWith('https://app.neryth.test/impersonate#code=one-time-code'));
             expect(useAuthStore.getState().token).toBeNull();

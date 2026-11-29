@@ -717,7 +717,7 @@ export const tenantsAPI = {
         const { data } = await adminApi.post(`/admin/tenants/${id}/activate`);
         return data;
     },
-    impersonate: async (id: string, payload: { confirmPassword: string; targetUserId?: string }) => {
+    impersonate: async (id: string, payload: { confirmPassword: string; reason: string; targetUserId?: string }) => {
         const { data } = await adminApi.post(`/admin/tenants/${id}/impersonate`, payload);
         return data;
     },

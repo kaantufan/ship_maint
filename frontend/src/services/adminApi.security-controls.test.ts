@@ -168,7 +168,7 @@ describe('remaining platform control-plane adapters', () => {
         await tenantsAPI.update('company-1', { name: 'Northwind Updated' });
         await tenantsAPI.suspend('company-1', 'Review');
         await tenantsAPI.activate('company-1');
-        await tenantsAPI.impersonate('company-1', { confirmPassword: 'password' });
+        await tenantsAPI.impersonate('company-1', { confirmPassword: 'password', reason: 'Ticket 42' });
         await tenantsAPI.addDomain('company-1', 'ops.example.com');
         await tenantsAPI.removeDomain('company-1', 'domain-1');
         await tenantsAPI.verifyDomain('company-1', 'domain-1');

@@ -102,6 +102,7 @@ export default function TenantDetailPage() {
     const [suspendReason, setSuspendReason] = useState('');
     const [impersonateOpen, setImpersonateOpen] = useState(false);
     const [confirmPassword, setConfirmPassword] = useState('');
+    const [impersonateReason, setImpersonateReason] = useState('');
     const [removeTarget, setRemoveTarget] = useState<TenantDomain | null>(null);
     // The ownership TXT value is returned only by the add call; the server keeps just its hash.
     const [dnsInstructions, setDnsInstructions] = useState<DomainInstructions | null>(null);
@@ -239,10 +240,15 @@ export default function TenantDetailPage() {
             setDialogError(t('common.validationErrorSummary'));
             return;
         }
+        const reason = impersonateReason.trim();
+        if (reason.length < 3 || reason.length > 500) {
+            setDialogError(t('admin.tenants.detail.userActionReasonHelp'));
+            return;
+        }
         setActionLoading(true);
         setDialogError(null);
         try {
-            const result = await tenantsAPI.impersonate(id, { confirmPassword });
+            const result = await tenantsAPI.impersonate(id, { confirmPassword, reason });
             if (!result?.success || !result.data?.url) throw new Error(t('common.operationFailed'));
             // The tenant app spends the one-time code; the admin origin never holds a tenant token.
             window.location.assign(result.data.url);
@@ -444,7 +450,7 @@ export default function TenantDetailPage() {
             </AdminDialog>
 
             <AdminDialog open={impersonateOpen} title={t('admin.tenants.detail.impersonate')} closeLabel={t('common.closeDialog')} onClose={() => { if (!actionLoading) setImpersonateOpen(false); }} size="sm">
-                <form onSubmit={handleImpersonate} className="space-y-4"><div className="flex items-start gap-3 rounded-btn border border-n-warn/30 bg-n-warn/10 p-3 text-sm text-n-text-sub"><LockKey size={18} className="mt-0.5 shrink-0 text-n-warn" aria-hidden="true" /><p>{t('admin.tenants.detail.impersonateConfirm', { name: tenant.name })}</p></div><div><label htmlFor="impersonate-password" className="label">{t('auth.password')}</label><input id="impersonate-password" type="password" className="input mt-2" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} autoComplete="current-password" /></div>{dialogError && <p className="text-sm text-n-crit" role="alert">{dialogError}</p>}<div className="flex justify-end gap-2 border-t border-n-border pt-4"><Button type="button" variant="ghost" disabled={actionLoading} onClick={() => setImpersonateOpen(false)}>{t('common.cancel')}</Button><Button type="submit" loading={actionLoading} leftIcon={<UserSwitch size={15} />}>{t('admin.tenants.detail.impersonate')}</Button></div></form>
+                <form onSubmit={handleImpersonate} className="space-y-4"><div className="flex items-start gap-3 rounded-btn border border-n-warn/30 bg-n-warn/10 p-3 text-sm text-n-text-sub"><LockKey size={18} className="mt-0.5 shrink-0 text-n-warn" aria-hidden="true" /><p>{t('admin.tenants.detail.impersonateConfirm', { name: tenant.name })}</p></div><div><label htmlFor="impersonate-reason" className="label">{t('admin.tenants.detail.userActionReason')}</label><textarea id="impersonate-reason" className="input mt-2 min-h-20 w-full resize-y" value={impersonateReason} onChange={(event) => setImpersonateReason(event.target.value)} minLength={3} maxLength={500} aria-required="true" /><p className="mt-1 text-xs text-n-muted">{t('admin.tenants.detail.userActionReasonHelp')}</p></div><div><label htmlFor="impersonate-password" className="label">{t('auth.password')}</label><input id="impersonate-password" type="password" className="input mt-2" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} autoComplete="current-password" /></div>{dialogError && <p className="text-sm text-n-crit" role="alert">{dialogError}</p>}<div className="flex justify-end gap-2 border-t border-n-border pt-4"><Button type="button" variant="ghost" disabled={actionLoading} onClick={() => setImpersonateOpen(false)}>{t('common.cancel')}</Button><Button type="submit" loading={actionLoading} leftIcon={<UserSwitch size={15} />}>{t('admin.tenants.detail.impersonate')}</Button></div></form>
             </AdminDialog>
 
             <AdminDialog open={Boolean(removeTarget)} title={t('common.remove')} closeLabel={t('common.closeDialog')} onClose={() => { if (!domainLoading) setRemoveTarget(null); }} size="sm">

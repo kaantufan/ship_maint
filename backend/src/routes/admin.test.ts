@@ -1399,7 +1399,7 @@ describe('Admin Routes', () => {
             return buildAdminReq({
                 method: 'POST',
                 adminUser: { ...MOCK_ADMIN_USER, role: 'PLATFORM_ADMIN' },
-                body: { confirmPassword: 'admin-password' },
+                body: { confirmPassword: 'admin-password', reason: 'Ticket 42: pump alarm' },
                 ...overrides});
         }
 
@@ -1446,8 +1446,21 @@ describe('Admin Routes', () => {
                 expect.objectContaining({
                     data: expect.objectContaining({
                         action: 'IMPERSONATE',
-                        targetUserId: 'tenant-admin-1'})})
+                        targetUserId: 'tenant-admin-1',
+                        metadata: expect.objectContaining({ reason: 'Ticket 42: pump alarm' })})})
             );
+        });
+
+        it.each([undefined, '', '  ab ', 'x'.repeat(501), 42])('requires a 3-500 character reason (%s) before checking the password', async (reason) => {
+            const req = buildImpersonateReq({ params: { id: 't-1' }, body: { confirmPassword: 'admin-password', reason } });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error.code).toBe('IMPERSONATE_REASON_REQUIRED');
+            expect(mockBcrypt.compare).not.toHaveBeenCalled();
+            expect(handoffMocks.issueImpersonationHandoff).not.toHaveBeenCalled();
         });
 
         it('lets any role holding tenant.impersonate (SUPER_ADMIN) impersonate', async () => {
@@ -1457,7 +1470,7 @@ describe('Admin Routes', () => {
             mockPrisma.user.findFirst.mockResolvedValue(targetUser);
 
             // Default MOCK_ADMIN_USER is SUPER_ADMIN; the route gate is the permission matrix.
-            const req = buildAdminReq({ method: 'POST', params: { id: 't-1' }, body: { confirmPassword: 'pw' } });
+            const req = buildAdminReq({ method: 'POST', params: { id: 't-1' }, body: { confirmPassword: 'pw', reason: 'Ticket 42' } });
             const res = createMockRes();
 
             await handler(req, res);
