@@ -1,29 +1,240 @@
+import { NotificationOutboxChannel, NotificationOutboxStatus, NotificationType, Prisma, UserRole } from '@prisma/client';
 import { prisma } from '../config/database';
 import { getTenantPrisma } from '../config/tenantPrisma';
+import type { TenantPrismaClient } from '../config/tenantPrisma';
 import logger from '../config/logger';
-import { checkExpiryStatus } from './certificateService';
-import { checkSurveyDueStatus } from './surveyService';
+import { checkExpiryStatus, DATE_DERIVED_CERTIFICATE_STATUSES } from './certificateService';
+import { checkSurveyDueStatus, DATE_DERIVED_SURVEY_STATUSES } from './surveyService';
 
 /** Tenants read per query, so memory stays bounded however many tenants exist. */
 export const EXPIRY_COMPANY_BATCH_SIZE = 100;
+/** Certificates or surveys read per query within one tenant. */
+export const EXPIRY_REMINDER_BATCH_SIZE = 500;
+/** Reminder steps in days before the expiry or due date; step 0 is "expired" / "overdue". */
+export const EXPIRY_REMINDER_DAYS = [60, 30, 7] as const;
 
-export type CompanyExpiryResult = { certificates: number; surveys: number };
+const DAY_MS = 24 * 60 * 60 * 1000;
+const ADMIN_ROLES = [UserRole.ADMIN, UserRole.SUPER_ADMIN];
+
+type ReminderPolicy = { eventType: string; notificationType: NotificationType; preferenceType: string };
+
+/**
+ * Outbox vocabulary for these reminders. Preference types are the ones the
+ * /notification-preferences API accepts, so a user's IN_APP switch applies.
+ */
+const REMINDER_POLICIES: Record<string, ReminderPolicy> = {
+    CERTIFICATE_EXPIRING: { eventType: 'CERTIFICATE_EXPIRING', notificationType: NotificationType.CERTIFICATE_EXPIRING, preferenceType: 'CERTIFICATE_EXPIRING' },
+    CERTIFICATE_EXPIRED: { eventType: 'CERTIFICATE_EXPIRED', notificationType: NotificationType.CERTIFICATE_EXPIRED, preferenceType: 'CERTIFICATE_EXPIRING' },
+    SURVEY_DUE: { eventType: 'SURVEY_DUE', notificationType: NotificationType.SURVEY_DUE, preferenceType: 'SURVEY_DUE' },
+    SURVEY_OVERDUE: { eventType: 'SURVEY_OVERDUE', notificationType: NotificationType.SURVEY_OVERDUE, preferenceType: 'SURVEY_DUE' },
+};
+
+export function getExpiryReminderPolicy(eventType: string): ReminderPolicy | null {
+    return Object.prototype.hasOwnProperty.call(REMINDER_POLICIES, eventType) ? REMINDER_POLICIES[eventType] : null;
+}
+
+/** Whole days left, rounded up like calculateCertificateStatus: negative only once a full day has passed. */
+function daysLeft(date: Date, now: Date): number {
+    return Math.ceil((date.getTime() - now.getTime()) / DAY_MS);
+}
+
+/**
+ * The reminder step a date has reached, or null when it is further away than every step.
+ * Only the nearest step is sent, so a first run never sends 60, 30 and 7 at once, and as
+ * days only go down, a step already passed is never sent later.
+ */
+export function reminderStep(days: number): number | null {
+    if (days < 0) return 0;
+    const reached = EXPIRY_REMINDER_DAYS.filter((step) => days <= step);
+    return reached.length > 0 ? Math.min(...reached) : null;
+}
+
+type Recipient = { id: string; name: string };
+type ReminderItem = {
+    kind: 'certificate' | 'survey';
+    id: string;
+    facilityId: string;
+    facilityName: string;
+    date: Date;
+    name: string;
+    surveyType?: string;
+};
+
+function reminderRows(
+    companyId: string,
+    item: ReminderItem,
+    recipients: Recipient[],
+    now: Date,
+): Prisma.NotificationOutboxCreateManyInput[] {
+    const days = daysLeft(item.date, now);
+    const step = reminderStep(days);
+    if (step === null || recipients.length === 0) return [];
+    const past = step === 0;
+    const certificate = item.kind === 'certificate';
+    const eventType = certificate
+        ? (past ? 'CERTIFICATE_EXPIRED' : 'CERTIFICATE_EXPIRING')
+        : (past ? 'SURVEY_OVERDUE' : 'SURVEY_DUE');
+    const isoDay = item.date.toISOString().slice(0, 10);
+    // English fallback; the web app renders i18nKey with i18nParams in the reader's language.
+    const subject = `${item.name} (${item.facilityName})`;
+    const title = certificate
+        ? `${past ? 'Certificate expired' : 'Certificate expiring'}: ${item.name}`
+        : `${past ? 'Survey overdue' : 'Survey due'}: ${item.name}`;
+    const message = past
+        ? `${subject} ${certificate ? 'expired' : 'was due'} on ${isoDay}.`
+        : `${subject} ${certificate ? 'expires' : 'is due'} in ${days} days, on ${isoDay}.`;
+    const i18nKey = `notifications.reminders.${certificate
+        ? (past ? 'certificateExpired' : 'certificateExpiring')
+        : (past ? 'surveyOverdue' : 'surveyDue')}`;
+    // The date is part of the key: a changed expiry or due date starts a new reminder cycle.
+    const domainEventId = `${item.kind}-expiry:${item.id}:${item.date.toISOString()}:${step}`;
+    return recipients.map((recipient) => ({
+        companyId,
+        facilityId: item.facilityId,
+        domainEventId,
+        eventType,
+        recipientId: recipient.id,
+        recipientNameSnapshot: recipient.name,
+        channel: NotificationOutboxChannel.IN_APP,
+        actionUrl: `/${certificate ? 'certificates' : 'surveys'}/${item.id}`,
+        title,
+        message,
+        payload: {
+            i18nKey,
+            i18nParams: {
+                name: item.name,
+                facility: item.facilityName,
+                days,
+                date: item.date.toISOString(),
+                ...(item.surveyType ? { surveyType: item.surveyType } : {}),
+            },
+            [certificate ? 'certificateId' : 'surveyId']: item.id,
+            reminderDays: step,
+        },
+        status: NotificationOutboxStatus.PENDING,
+    }));
+}
+
+/**
+ * Queues the in-app reminders a tenant's certificates and surveys have reached, for the
+ * tenant's admins and the managers assigned to the vessel. The outbox unique key
+ * (domainEventId, recipientId, channel) makes each step land once per person, however often
+ * this runs; the outbox drain then applies recipient scope and notification preferences.
+ */
+export async function enqueueCompanyExpiryReminders(
+    db: TenantPrismaClient,
+    companyId: string,
+    now = new Date(),
+): Promise<number> {
+    const admins: Recipient[] = await db.user.findMany({
+        where: { companyId, role: { in: ADMIN_ROLES }, isActive: true, deletedAt: null },
+        select: { id: true, name: true },
+    });
+    const managersByFacility = new Map<string, Recipient[]>();
+    const horizon = new Date(now.getTime() + Math.max(...EXPIRY_REMINDER_DAYS) * DAY_MS);
+    const liveFacility = { deletedAt: null, isActive: true };
+    let queued = 0;
+
+    const send = async (items: ReminderItem[]) => {
+        const missing = [...new Set(items.map((item) => item.facilityId))].filter((id) => !managersByFacility.has(id));
+        if (missing.length > 0) {
+            const assignments = await db.facilityAssignment.findMany({
+                where: {
+                    companyId,
+                    facilityId: { in: missing },
+                    user: { role: UserRole.MANAGER, isActive: true, deletedAt: null },
+                },
+                select: { facilityId: true, user: { select: { id: true, name: true } } },
+            });
+            for (const id of missing) managersByFacility.set(id, []);
+            for (const assignment of assignments) managersByFacility.get(assignment.facilityId)!.push(assignment.user);
+        }
+        const rows = items.flatMap((item) => {
+            const recipients = new Map([...admins, ...managersByFacility.get(item.facilityId)!].map((user) => [user.id, user]));
+            return reminderRows(companyId, item, [...recipients.values()], now);
+        });
+        if (rows.length === 0) return;
+        const { count } = await db.notificationOutbox.createMany({ data: rows, skipDuplicates: true });
+        queued += count;
+    };
+
+    let cursor: string | undefined;
+    for (;;) {
+        const certificates = await db.certificate.findMany({
+            where: {
+                companyId,
+                status: { in: DATE_DERIVED_CERTIFICATE_STATUSES },
+                expiryDate: { lte: horizon },
+                facility: liveFacility,
+            },
+            select: { id: true, name: true, expiryDate: true, facilityId: true, facility: { select: { name: true } } },
+            orderBy: { id: 'asc' },
+            take: EXPIRY_REMINDER_BATCH_SIZE,
+            ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+        });
+        if (certificates.length === 0) break;
+        cursor = certificates[certificates.length - 1].id;
+        await send(certificates.map((cert) => ({
+            kind: 'certificate' as const,
+            id: cert.id,
+            facilityId: cert.facilityId,
+            facilityName: cert.facility.name,
+            date: cert.expiryDate,
+            name: cert.name,
+        })));
+        if (certificates.length < EXPIRY_REMINDER_BATCH_SIZE) break;
+    }
+
+    let surveyCursor: string | undefined;
+    for (;;) {
+        const surveys = await db.survey.findMany({
+            where: {
+                companyId,
+                status: { in: DATE_DERIVED_SURVEY_STATUSES },
+                dueDate: { lte: horizon },
+                facility: liveFacility,
+            },
+            select: { id: true, surveyType: true, description: true, dueDate: true, facilityId: true, facility: { select: { name: true } } },
+            orderBy: { id: 'asc' },
+            take: EXPIRY_REMINDER_BATCH_SIZE,
+            ...(surveyCursor ? { cursor: { id: surveyCursor }, skip: 1 } : {}),
+        });
+        if (surveys.length === 0) break;
+        surveyCursor = surveys[surveys.length - 1].id;
+        await send(surveys.map((survey) => ({
+            kind: 'survey' as const,
+            id: survey.id,
+            facilityId: survey.facilityId,
+            facilityName: survey.facility.name,
+            date: survey.dueDate,
+            name: survey.description?.trim() || survey.surveyType,
+            surveyType: survey.surveyType,
+        })));
+        if (surveys.length < EXPIRY_REMINDER_BATCH_SIZE) break;
+    }
+
+    return queued;
+}
+
+export type CompanyExpiryResult = { certificates: number; surveys: number; reminders: number };
 
 /** One tenant: every query goes through that tenant's scoped client. */
 export async function runCompanyExpiryCheck(companyId: string, now = new Date()): Promise<CompanyExpiryResult> {
     const db = getTenantPrisma(companyId);
     const certificates = await checkExpiryStatus(db, companyId, now);
     const surveys = await checkSurveyDueStatus(db, companyId, now);
-    return { certificates, surveys };
+    const reminders = await enqueueCompanyExpiryReminders(db, companyId, now);
+    return { certificates, surveys, reminders };
 }
 
 /**
- * Daily job: moves certificate and survey statuses to what their dates imply for every
- * live tenant. A failing tenant is logged and skipped; the run still throws at the end so
- * pg-boss records the failure (and retries; every step is idempotent).
+ * Daily job: moves certificate and survey statuses to what their dates imply and queues
+ * the reminders they have reached, for every live tenant. A failing tenant is logged and
+ * skipped; the run still throws at the end so pg-boss records the failure (and retries;
+ * every step is idempotent).
  */
 export async function runExpiryCheck(now = new Date()) {
-    const totals = { companies: 0, failedCompanies: 0, certificates: 0, surveys: 0 };
+    const totals = { companies: 0, failedCompanies: 0, certificates: 0, surveys: 0, reminders: 0 };
     let cursor: string | undefined;
     for (;;) {
         const companies = await prisma.company.findMany({
@@ -46,6 +257,7 @@ export async function runExpiryCheck(now = new Date()) {
                 const result = await runCompanyExpiryCheck(company.id, now);
                 totals.certificates += result.certificates;
                 totals.surveys += result.surveys;
+                totals.reminders += result.reminders;
             } catch (error) {
                 totals.failedCompanies += 1;
                 logger.error('Expiry check failed for tenant', { companyId: company.id, error });

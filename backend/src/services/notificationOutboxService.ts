@@ -26,6 +26,7 @@ import {
   reconcileExpiredEmailSubmissions,
 } from './emailSubmissionQuarantineService';
 import { buildConfiguredEmailDeliveryCorrelation } from './emailDeliveryCorrelation';
+import { getExpiryReminderPolicy } from './expiryReminderService';
 import {
   isSecurityEventType,
   processSecurityEventOutboxRow,
@@ -681,7 +682,7 @@ export async function processNotificationOutboxRow(
   if (row.eventType === EVALUATION_REVIEW_REQUEST_EVENT || row.eventType === MOBILE_DELETION_NOTICE_EVENT) {
     return processOperatorNotice(db, row, OPERATOR_NOTICES[row.eventType]);
   }
-  const policy = getProcurementNotificationPolicy(row.eventType);
+  const policy = getProcurementNotificationPolicy(row.eventType) ?? getExpiryReminderPolicy(row.eventType);
   if (!policy) {
     return (await markDead(db, row, `UNKNOWN_NOTIFICATION_EVENT:${row.eventType}`)) ? 'dead' : 'retry';
   }

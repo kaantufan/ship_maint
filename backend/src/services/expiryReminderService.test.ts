@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { CertificateStatus, NotificationOutboxChannel, NotificationOutboxStatus, SurveyStatus, UserRole } from '@prisma/client';
 
 const mocks = vi.hoisted(() => ({
     companyFindMany: vi.fn(),
-    getTenantPrisma: vi.fn((companyId: string) => ({ companyId })),
+    getTenantPrisma: vi.fn(),
     checkExpiryStatus: vi.fn(),
     checkSurveyDueStatus: vi.fn(),
     logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
@@ -20,29 +21,222 @@ vi.mock('./surveyService', async (importOriginal) => ({
     checkSurveyDueStatus: mocks.checkSurveyDueStatus,
 }));
 
-import { EXPIRY_COMPANY_BATCH_SIZE, runCompanyExpiryCheck, runExpiryCheck } from './expiryReminderService';
+import {
+    EXPIRY_COMPANY_BATCH_SIZE,
+    EXPIRY_REMINDER_BATCH_SIZE,
+    enqueueCompanyExpiryReminders,
+    getExpiryReminderPolicy,
+    reminderStep,
+    runCompanyExpiryCheck,
+    runExpiryCheck,
+} from './expiryReminderService';
 
+const DAY = 24 * 60 * 60 * 1000;
 const now = new Date('2026-11-29T05:00:00.000Z');
+const inDays = (days: number) => new Date(now.getTime() + days * DAY);
 const companies = (count: number, offset = 0) => Array.from({ length: count }, (_, index) => ({ id: `company-${offset + index}` }));
+
+const admin = { id: 'admin-1', name: 'Owner' };
+const manager = { id: 'manager-1', name: 'Chief Engineer' };
+
+function certificate(id: string, expiryDate: Date, facilityId = 'facility-1') {
+    return { id, name: `Cert ${id}`, expiryDate, facilityId, facility: { name: `Vessel ${facilityId}` } };
+}
+
+function tenantDb(overrides: Record<string, unknown> = {}) {
+    return {
+        user: { findMany: vi.fn().mockResolvedValue([admin]) },
+        facilityAssignment: { findMany: vi.fn().mockResolvedValue([{ facilityId: 'facility-1', user: manager }]) },
+        certificate: { findMany: vi.fn().mockResolvedValue([]) },
+        survey: { findMany: vi.fn().mockResolvedValue([]) },
+        notificationOutbox: {
+            createMany: vi.fn(async ({ data }: { data: unknown[] }) => ({ count: data.length })),
+        },
+        ...overrides,
+    };
+}
+
+type OutboxRow = Record<string, unknown>;
+const queuedRows = (db: ReturnType<typeof tenantDb>): OutboxRow[] =>
+    db.notificationOutbox.createMany.mock.calls.flatMap(([args]) => args.data as OutboxRow[]);
+
+describe('reminderStep', () => {
+    it('returns the nearest step reached: 60, 30, 7 days, then 0 once expired', () => {
+        expect([61, 60, 31, 30, 8, 7, 1, 0, -1, -400].map(reminderStep)).toEqual([null, 60, 60, 30, 30, 7, 7, 7, 0, 0]);
+    });
+});
+
+describe('getExpiryReminderPolicy', () => {
+    it('maps each reminder event to its notification type and an accepted preference type', () => {
+        expect(getExpiryReminderPolicy('CERTIFICATE_EXPIRED')).toMatchObject({ notificationType: 'CERTIFICATE_EXPIRED', preferenceType: 'CERTIFICATE_EXPIRING' });
+        expect(getExpiryReminderPolicy('SURVEY_OVERDUE')).toMatchObject({ notificationType: 'SURVEY_OVERDUE', preferenceType: 'SURVEY_DUE' });
+        expect(getExpiryReminderPolicy('MATERIAL_REQUEST_APPROVED')).toBeNull();
+        expect(getExpiryReminderPolicy('toString')).toBeNull();
+    });
+});
+
+describe('enqueueCompanyExpiryReminders', () => {
+    beforeEach(() => vi.clearAllMocks());
+
+    it('queues one in-app row per reminder and person, keyed so a re-run adds nothing', async () => {
+        const db = tenantDb();
+        db.certificate.findMany.mockResolvedValueOnce([certificate('c-7', inDays(5.5)), certificate('c-60', inDays(45))]);
+
+        const queued = await enqueueCompanyExpiryReminders(db as never, 'company-1', now);
+
+        expect(queued).toBe(4);
+        expect(db.notificationOutbox.createMany).toHaveBeenCalledWith(expect.objectContaining({ skipDuplicates: true }));
+        const rows = queuedRows(db);
+        expect(rows.map((row) => `${row.domainEventId}>${row.recipientId}`)).toEqual([
+            `certificate-expiry:c-7:${inDays(5.5).toISOString()}:7>admin-1`,
+            `certificate-expiry:c-7:${inDays(5.5).toISOString()}:7>manager-1`,
+            `certificate-expiry:c-60:${inDays(45).toISOString()}:60>admin-1`,
+            `certificate-expiry:c-60:${inDays(45).toISOString()}:60>manager-1`,
+        ]);
+        expect(rows[0]).toEqual({
+            companyId: 'company-1',
+            facilityId: 'facility-1',
+            domainEventId: `certificate-expiry:c-7:${inDays(5.5).toISOString()}:7`,
+            eventType: 'CERTIFICATE_EXPIRING',
+            recipientId: 'admin-1',
+            recipientNameSnapshot: 'Owner',
+            channel: NotificationOutboxChannel.IN_APP,
+            actionUrl: '/certificates/c-7',
+            title: 'Certificate expiring: Cert c-7',
+            message: `Cert c-7 (Vessel facility-1) expires in 6 days, on ${inDays(5.5).toISOString().slice(0, 10)}.`,
+            payload: {
+                i18nKey: 'notifications.reminders.certificateExpiring',
+                i18nParams: { name: 'Cert c-7', facility: 'Vessel facility-1', days: 6, date: inDays(5.5).toISOString() },
+                certificateId: 'c-7',
+                reminderDays: 7,
+            },
+            status: NotificationOutboxStatus.PENDING,
+        });
+        expect(rows.every((row) => row.channel === NotificationOutboxChannel.IN_APP)).toBe(true);
+
+        // A second run sees the same keys; the unique index drops them, so nothing new is counted.
+        db.certificate.findMany.mockResolvedValueOnce([certificate('c-7', inDays(5.5))]);
+        db.notificationOutbox.createMany.mockResolvedValueOnce({ count: 0 });
+        await expect(enqueueCompanyExpiryReminders(db as never, 'company-1', now)).resolves.toBe(0);
+    });
+
+    it('reads only live, date-derived items of this tenant within the 60-day horizon', async () => {
+        const db = tenantDb();
+
+        await enqueueCompanyExpiryReminders(db as never, 'company-1', now);
+
+        expect(db.user.findMany).toHaveBeenCalledWith({
+            where: { companyId: 'company-1', role: { in: [UserRole.ADMIN, UserRole.SUPER_ADMIN] }, isActive: true, deletedAt: null },
+            select: { id: true, name: true },
+        });
+        expect(db.certificate.findMany.mock.calls[0][0]).toMatchObject({
+            where: {
+                companyId: 'company-1',
+                status: { in: [CertificateStatus.ACTIVE, CertificateStatus.EXPIRING_SOON, CertificateStatus.EXPIRED] },
+                expiryDate: { lte: inDays(60) },
+                facility: { deletedAt: null, isActive: true },
+            },
+            take: EXPIRY_REMINDER_BATCH_SIZE,
+        });
+        expect(db.survey.findMany.mock.calls[0][0]).toMatchObject({
+            where: {
+                companyId: 'company-1',
+                status: { in: [SurveyStatus.SCHEDULED, SurveyStatus.DUE_SOON, SurveyStatus.OVERDUE] },
+                dueDate: { lte: inDays(60) },
+                facility: { deletedAt: null, isActive: true },
+            },
+        });
+        expect(db.notificationOutbox.createMany).not.toHaveBeenCalled();
+    });
+
+    it('sends expired and overdue steps, names surveys, and asks only assigned managers of each vessel', async () => {
+        const db = tenantDb({
+            facilityAssignment: {
+                findMany: vi.fn().mockResolvedValue([
+                    { facilityId: 'facility-1', user: manager },
+                    { facilityId: 'facility-1', user: admin },
+                ]),
+            },
+        });
+        db.certificate.findMany.mockResolvedValueOnce([certificate('c-old', inDays(-3)), certificate('c-2', inDays(-3), 'facility-2')]);
+        db.survey.findMany.mockResolvedValueOnce([
+            { id: 's-1', surveyType: 'ANNUAL', description: '  ', dueDate: inDays(-2), facilityId: 'facility-1', facility: { name: 'Vessel One' } },
+            { id: 's-2', surveyType: 'SPECIAL', description: 'Hull', dueDate: inDays(20), facilityId: 'facility-1', facility: { name: 'Vessel One' } },
+        ]);
+
+        await enqueueCompanyExpiryReminders(db as never, 'company-1', now);
+
+        expect(db.facilityAssignment.findMany).toHaveBeenCalledWith({
+            where: {
+                companyId: 'company-1',
+                facilityId: { in: ['facility-1', 'facility-2'] },
+                user: { role: UserRole.MANAGER, isActive: true, deletedAt: null },
+            },
+            select: { facilityId: true, user: { select: { id: true, name: true } } },
+        });
+        // Facilities already looked up are cached, so the survey batch asks for nothing new.
+        expect(db.facilityAssignment.findMany).toHaveBeenCalledTimes(1);
+        const rows = queuedRows(db);
+        const byItem = (id: string) => rows.filter((row) => String(row.actionUrl).endsWith(`/${id}`));
+        expect(byItem('c-old').map((row) => row.recipientId)).toEqual(['admin-1', 'manager-1']);
+        expect(byItem('c-2').map((row) => row.recipientId)).toEqual(['admin-1']);
+        expect(byItem('c-old')[0]).toMatchObject({
+            eventType: 'CERTIFICATE_EXPIRED',
+            title: 'Certificate expired: Cert c-old',
+            message: `Cert c-old (Vessel facility-1) expired on ${inDays(-3).toISOString().slice(0, 10)}.`,
+            payload: { i18nKey: 'notifications.reminders.certificateExpired', reminderDays: 0 },
+        });
+        expect(byItem('s-1')[0]).toMatchObject({
+            eventType: 'SURVEY_OVERDUE',
+            actionUrl: '/surveys/s-1',
+            title: 'Survey overdue: ANNUAL',
+            message: `ANNUAL (Vessel One) was due on ${inDays(-2).toISOString().slice(0, 10)}.`,
+            payload: { i18nKey: 'notifications.reminders.surveyOverdue', i18nParams: { surveyType: 'ANNUAL' }, surveyId: 's-1' },
+        });
+        expect(byItem('s-2')[0]).toMatchObject({
+            eventType: 'SURVEY_DUE',
+            title: 'Survey due: Hull',
+            payload: { i18nKey: 'notifications.reminders.surveyDue', i18nParams: { name: 'Hull', days: 20 }, reminderDays: 30 },
+        });
+    });
+
+    it('pages through large tenants and skips items nobody can receive or that are not yet due', async () => {
+        const full = Array.from({ length: EXPIRY_REMINDER_BATCH_SIZE }, (_, index) => certificate(`c-${index}`, inDays(90)));
+        const db = tenantDb({ user: { findMany: vi.fn().mockResolvedValue([]) }, facilityAssignment: { findMany: vi.fn().mockResolvedValue([]) } });
+        db.certificate.findMany.mockResolvedValueOnce(full).mockResolvedValueOnce([certificate('c-last', inDays(1))]);
+
+        await expect(enqueueCompanyExpiryReminders(db as never, 'company-1', now)).resolves.toBe(0);
+
+        expect(db.certificate.findMany).toHaveBeenCalledTimes(2);
+        expect(db.certificate.findMany.mock.calls[1][0]).toMatchObject({ cursor: { id: `c-${EXPIRY_REMINDER_BATCH_SIZE - 1}` }, skip: 1 });
+        expect(db.notificationOutbox.createMany).not.toHaveBeenCalled();
+    });
+});
 
 describe('runCompanyExpiryCheck', () => {
     beforeEach(() => vi.clearAllMocks());
 
-    it('updates certificates and surveys through the tenant-scoped client', async () => {
+    it('updates statuses, then queues reminders, all through the tenant-scoped client', async () => {
+        const db = tenantDb();
+        db.certificate.findMany.mockResolvedValueOnce([certificate('c-1', inDays(2))]);
+        mocks.getTenantPrisma.mockReturnValue(db);
         mocks.checkExpiryStatus.mockResolvedValue(2);
         mocks.checkSurveyDueStatus.mockResolvedValue(1);
 
-        await expect(runCompanyExpiryCheck('company-a', now)).resolves.toMatchObject({ certificates: 2, surveys: 1 });
+        await expect(runCompanyExpiryCheck('company-a', now)).resolves.toEqual({ certificates: 2, surveys: 1, reminders: 2 });
 
         expect(mocks.getTenantPrisma).toHaveBeenCalledWith('company-a');
-        expect(mocks.checkExpiryStatus).toHaveBeenCalledWith({ companyId: 'company-a' }, 'company-a', now);
-        expect(mocks.checkSurveyDueStatus).toHaveBeenCalledWith({ companyId: 'company-a' }, 'company-a', now);
+        expect(mocks.checkExpiryStatus).toHaveBeenCalledWith(db, 'company-a', now);
+        expect(mocks.checkSurveyDueStatus).toHaveBeenCalledWith(db, 'company-a', now);
+        expect(mocks.checkSurveyDueStatus.mock.invocationCallOrder[0])
+            .toBeLessThan(db.certificate.findMany.mock.invocationCallOrder[0]);
     });
 });
 
 describe('runExpiryCheck', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        mocks.getTenantPrisma.mockImplementation(() => tenantDb());
         mocks.checkExpiryStatus.mockResolvedValue(1);
         mocks.checkSurveyDueStatus.mockResolvedValue(0);
     });
@@ -54,7 +248,7 @@ describe('runExpiryCheck', () => {
 
         const totals = await runExpiryCheck(now);
 
-        expect(totals).toMatchObject({ companies: EXPIRY_COMPANY_BATCH_SIZE + 1, failedCompanies: 0, certificates: EXPIRY_COMPANY_BATCH_SIZE + 1 });
+        expect(totals).toMatchObject({ companies: EXPIRY_COMPANY_BATCH_SIZE + 1, failedCompanies: 0, certificates: EXPIRY_COMPANY_BATCH_SIZE + 1, reminders: 0 });
         expect(mocks.companyFindMany).toHaveBeenCalledTimes(2);
         const [first, second] = mocks.companyFindMany.mock.calls.map(([args]) => args);
         expect(first).toMatchObject({ take: EXPIRY_COMPANY_BATCH_SIZE, orderBy: { id: 'asc' }, where: { isActive: true, status: { not: 'suspended' } } });
