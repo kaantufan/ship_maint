@@ -43,6 +43,7 @@ export type PartScheduleState = {
     currentRunningHours: number;
     lastMaintenanceHours: number | null;
     maintenanceIntervalHours: number | null;
+    nextMaintenanceHours: number | null;
 };
 
 const LAST_HOURS_ABOVE_COUNTER = {
@@ -54,7 +55,9 @@ const LAST_HOURS_ABOVE_COUNTER = {
  * Next-due values for a part edit, computed the way an approved maintenance
  * record computes them: last maintenance (date or counter) plus the interval.
  * Only recomputes when an input of that schedule actually changed. A part never
- * maintained in Neryth counts its calendar from when it was entered.
+ * maintained in Neryth counts its calendar from when it was entered, and its
+ * hours from the start of the current hours cycle (or the counter when tracking
+ * is switched on now).
  */
 export function derivePartSchedule(
     existing: PartScheduleState,
@@ -73,7 +76,10 @@ export function derivePartSchedule(
 
     const enabled = (changes.runningHoursEnabled as boolean | undefined) ?? existing.runningHoursEnabled;
     if (enabled) {
-        const counter = existing.currentRunningHours;
+        // While tracking is off no reading can be recorded, so switching it on may set the starting counter.
+        const counter = existing.runningHoursEnabled
+            ? existing.currentRunningHours
+            : (changes.currentRunningHours as number | undefined) ?? existing.currentRunningHours;
         const intervalHours = (changes.maintenanceIntervalHours as number | undefined) ?? existing.maintenanceIntervalHours;
         const lastHours = (changes.lastMaintenanceHours as number | undefined) ?? existing.lastMaintenanceHours;
         if (changes.lastMaintenanceHours !== undefined && (lastHours as number) > counter) {
@@ -84,7 +90,10 @@ export function derivePartSchedule(
             || intervalHours !== existing.maintenanceIntervalHours
             || lastHours !== existing.lastMaintenanceHours
         ) {
-            data.nextMaintenanceHours = intervalHours ? (lastHours ?? counter) + intervalHours : null;
+            const cycleStart = existing.runningHoursEnabled && existing.nextMaintenanceHours != null && existing.maintenanceIntervalHours
+                ? existing.nextMaintenanceHours - existing.maintenanceIntervalHours
+                : counter;
+            data.nextMaintenanceHours = intervalHours ? (lastHours ?? cycleStart) + intervalHours : null;
         }
     }
     return { data };
@@ -136,13 +145,15 @@ export async function updatePartWithVersion(
                 currentRunningHours: true,
                 lastMaintenanceHours: true,
                 maintenanceIntervalHours: true,
+                nextMaintenanceHours: true,
             },
         });
         if (!existing) {
             return { outcome: 'not_found' } as const;
         }
-        // The counter only moves through a running-hours reading, which keeps the no-backwards rule and a log.
-        if (changes.currentRunningHours !== undefined && Number(changes.currentRunningHours) !== existing.currentRunningHours) {
+        // A tracked counter only moves through a running-hours reading, which keeps the no-backwards rule and a log.
+        const counterLocked = existing.runningHoursEnabled;
+        if (counterLocked && changes.currentRunningHours !== undefined && Number(changes.currentRunningHours) !== existing.currentRunningHours) {
             return {
                 outcome: 'invalid',
                 code: 'RUNNING_HOURS_USE_READING',
@@ -161,7 +172,7 @@ export async function updatePartWithVersion(
             },
             data: {
                 ...changes,
-                currentRunningHours: undefined,
+                currentRunningHours: counterLocked ? undefined : changes.currentRunningHours,
                 ...schedule.data,
                 version: { increment: 1 },
             },

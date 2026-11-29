@@ -755,6 +755,22 @@ describe('FacilityDetail running-hours counter changes (audit item 3)', () => {
         expect(mockPartsAPI.update.mock.calls[0][1].currentRunningHours).toBeUndefined();
     });
 
+    it('keeps the counter editable when tracking is switched on for an untracked part', async () => {
+        const untracked = { ...part, runningHoursEnabled: false, currentRunningHours: 0, nextMaintenanceHours: null };
+        mockFacilitiesAPI.getById.mockResolvedValue({ data: { ...facility, systems: [{ ...facility.systems[0], parts: [untracked] }] } });
+        renderPage();
+        fireEvent.click(await screen.findByRole('button', { expanded: false }));
+        fireEvent.click(screen.getByRole('button', { name: `Edit: ${part.name}` }));
+        fireEvent.click(screen.getByLabelText('runningHours.tracking'));
+        fireEvent.change(await screen.findByLabelText('runningHours.currentCounter'), { target: { value: '5000' } });
+        fireEvent.submit(screen.getByPlaceholderText('facilities.partNamePlaceholder').closest('form')!);
+
+        await waitFor(() => expect(mockPartsAPI.update).toHaveBeenCalledWith('part-1', expect.objectContaining({
+            runningHoursEnabled: true,
+            currentRunningHours: 5000,
+        })));
+    });
+
     it('lets an admin lower the counter only after confirming it as a correction with a reason', async () => {
         renderPage();
         const dialog = await openCounterDialog();

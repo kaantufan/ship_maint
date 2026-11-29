@@ -352,8 +352,8 @@ export default function FacilityDetail() {
             warningDaysBefore: data.warningDaysBefore ? Number(data.warningDaysBefore) : undefined,
             maintenanceIntervalHours: data.maintenanceIntervalHours ? Number(data.maintenanceIntervalHours) : undefined,
             warningHoursBefore: data.warningHoursBefore ? Number(data.warningHoursBefore) : undefined,
-            // The counter of an existing part only changes through a recorded reading.
-            currentRunningHours: !editing && data.currentRunningHours ? Number(data.currentRunningHours) : undefined,
+            // A tracked counter only changes through a recorded reading; a part switching tracking on sets its start.
+            currentRunningHours: !editing?.runningHoursEnabled && data.currentRunningHours ? Number(data.currentRunningHours) : undefined,
             substitutePartNumber: data.substitutePartNumber?.trim() || undefined,
             substitutePartNote: data.substitutePartNote?.trim() || undefined,
             // Sent only when entered or changed, so an untouched edit never rewrites the maintenance history.
@@ -803,7 +803,7 @@ export default function FacilityDetail() {
                         {partForm.watch('runningHoursEnabled') && (
                             <div className="space-y-3 ml-6 bg-n-accent/5 p-3 rounded-lg border border-n-accent/10">
                                 <div className="grid grid-cols-2 gap-3">
-                                    {partModal.editing ? (
+                                    {partModal.editing?.runningHoursEnabled ? (
                                         <div>
                                             <p className="label text-xs">{i18t('runningHours.currentCounter')}</p>
                                             <p className="text-sm text-n-text">{i18t('runningHours.currentLabel', { hours: Math.round(partModal.editing.currentRunningHours || 0) })}</p>

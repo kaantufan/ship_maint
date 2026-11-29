@@ -264,6 +264,7 @@ describe('equipment entered with its real maintenance state (audit item 2)', () 
         currentRunningHours: 0,
         lastMaintenanceHours: null,
         maintenanceIntervalHours: null,
+        nextMaintenanceHours: null,
     };
 
     it('creates a part whose first due date counts from the given last maintenance date', async () => {
@@ -353,6 +354,26 @@ describe('equipment entered with its real maintenance state (audit item 2)', () 
             .toEqual({ data: { nextMaintenanceHours: 1450 } });
     });
 
+    it('keeps an overdue hours cycle overdue when only the interval changes', () => {
+        const overdue = { ...base, runningHoursEnabled: true, currentRunningHours: 700, maintenanceIntervalHours: 500, nextMaintenanceHours: 500 };
+        expect(derivePartSchedule(overdue, { maintenanceIntervalHours: 450 })).toEqual({ data: { nextMaintenanceHours: 450 } });
+    });
+
+    it('lets a part that switches tracking on set its starting counter', async () => {
+        expect(derivePartSchedule(base, { runningHoursEnabled: true, currentRunningHours: 5000, maintenanceIntervalHours: 500 }))
+            .toEqual({ data: { nextMaintenanceHours: 5500 } });
+
+        db.part.findFirst.mockResolvedValue({ ...base, id: 'part-1' });
+        db.part.updateMany.mockResolvedValue({ count: 1 });
+        const res = createMockRes();
+        await getRouteHandler('put', '/:id')(
+            createMockReq({ user: admin(), params: { id: 'part-1' }, body: { expectedVersion: 1, runningHoursEnabled: true, currentRunningHours: 5000, maintenanceIntervalHours: 500 } }),
+            res,
+        );
+        expect(res.statusCode).toBe(200);
+        expect(db.part.updateMany.mock.calls[0][0].data).toMatchObject({ currentRunningHours: 5000, nextMaintenanceHours: 5500 });
+    });
+
     it('rejects a last-maintenance counter above the current counter on edit', async () => {
         db.part.findFirst.mockResolvedValue({ ...base, id: 'part-1', runningHoursEnabled: true, currentRunningHours: 300 });
         const res = createMockRes();
@@ -390,7 +411,7 @@ describe('equipment entered with its real maintenance state (audit item 2)', () 
 describe('PUT /parts/:id running-hours counter (audit item 3)', () => {
     const existing = {
         id: 'part-1', createdAt: new Date('2026-06-01T00:00:00.000Z'), lastMaintenanceDate: null, maintenanceIntervalDays: 90,
-        runningHoursEnabled: true, currentRunningHours: 1250, lastMaintenanceHours: null, maintenanceIntervalHours: null,
+        runningHoursEnabled: true, currentRunningHours: 1250, lastMaintenanceHours: null, maintenanceIntervalHours: null, nextMaintenanceHours: null,
     };
 
     it('refuses to move the counter through a part edit', async () => {
