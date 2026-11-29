@@ -781,8 +781,11 @@ check_sendgrid_monitor_freshness() {
 
 # pg-boss runs inside the API process and a failed start is only logged, so judge
 # the scheduler by its own history: every scheduled job needs a completed run
-# within its cron period plus slack. Keep the list in step with JOBS in
-# backend/src/services/jobQueue.ts (monitor-status.test.cjs enforces it).
+# within its cron period plus slack. pg-boss rewrites pgboss.schedule.updated_on
+# on every successful start, so a job registered inside its window counts as
+# fresh (first enablement, writes re-enabled, a newly added job). Keep the list
+# in step with JOBS in backend/src/services/jobQueue.ts (monitor-status.test.cjs
+# enforces it).
 check_job_scheduler() {
     local result name max_age age stale=0
     if [ "${CUTOVER_WRITE_MODE:-blocked}" != enabled ]; then
@@ -791,12 +794,12 @@ check_job_scheduler() {
     fi
     result=$(run_monitor_local_probe docker compose -f "$COMPOSE_FILE" exec -T db \
         psql -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-neryth}" -AtF '|' -c \
-        "SELECT name, EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - max(completed_on)))::bigint FROM pgboss.job WHERE state = 'completed' GROUP BY name;" \
+        "SELECT s.name, EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - GREATEST(s.updated_on, max(j.completed_on))))::bigint FROM pgboss.schedule s LEFT JOIN pgboss.job j ON j.name = s.name AND j.state = 'completed' GROUP BY s.name, s.updated_on;" \
         2>/dev/null) || { log "❌ Job scheduler: pg-boss job history unavailable"; return 1; }
     while read -r name max_age; do
         age=$(awk -F'|' -v job="$name" '$1 == job { print $2 }' <<< "$result")
         if [[ ! "$age" =~ ^[0-9]+$ ]] || [ "$age" -gt "$max_age" ]; then
-            log "❌ Job scheduler: ${name} has no successful run in the last ${max_age}s"
+            log "❌ Job scheduler: ${name} has no successful run or fresh registration in the last ${max_age}s"
             stale=1
         fi
     done <<'JOBS'
@@ -922,7 +925,13 @@ check_tls_certificate || monitor_record_availability_failure
 check_queue_lag || monitor_record_readiness_failure
 check_clamav_signatures || monitor_record_readiness_failure
 check_sendgrid_monitor_freshness || monitor_record_readiness_failure
-check_job_scheduler || monitor_record_readiness_failure
+# Deploy gates (expected SHA) and the rollback gate (no release identity) must
+# not roll back or block on a scheduler the previous release already left stale.
+if [ -z "$MONITOR_EXPECTED_RELEASE_SHA" ] && [ "$CHECK_RELEASE_IDENTITY" = true ]; then
+    check_job_scheduler || monitor_record_readiness_failure
+else
+    check_job_scheduler || log "ℹ️  Job scheduler: reported only during deploy transition or rollback"
+fi
 if [ "${BACKUP_OFFSITE_MODE:-b2}" = owner-mac-pull ]; then
     check_owner_mac_backup_freshness || monitor_record_readiness_failure
     log "ℹ️  WAL provider archive: disabled by zero-cost owner-Mac recovery policy"

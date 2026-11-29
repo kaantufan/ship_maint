@@ -94,7 +94,7 @@ test('job scheduler check passes only when every scheduled job completed within 
 
   const stale = runJobSchedulerCheck({ psql: freshHistory.replace('work-order-generation|60', 'work-order-generation|93601') });
   assert.equal(stale.status, 1);
-  assert.match(stale.stdout, /work-order-generation has no successful run in the last 93600s/);
+  assert.match(stale.stdout, /work-order-generation has no successful run or fresh registration in the last 93600s/);
 
   const missing = runJobSchedulerCheck({ psql: freshHistory.replace(/^procurement-outbox-drain\|60$/m, '') });
   assert.equal(missing.status, 1);
@@ -115,6 +115,40 @@ test('job scheduler check fails closed without history and stays quiet while wri
   const blocked = runJobSchedulerCheck({ cutover: 'blocked', probeStatus: 1 });
   assert.equal(blocked.status, 0, blocked.stdout + blocked.stderr);
   assert.match(blocked.stdout, /quiesced while CUTOVER_WRITE_MODE=blocked/);
+});
+
+test('job scheduler age counts a schedule registered inside the window as fresh', () => {
+  // The age comes from SQL, so pin its shape: every scheduled job is listed and
+  // its age is measured from the later of its last completion and its (re)registration.
+  const functionSource = monitorSource.match(/^check_job_scheduler\(\) \{[\s\S]*?^\}/m)[0];
+  assert.match(functionSource, /FROM pgboss\.schedule s LEFT JOIN pgboss\.job j ON j\.name = s\.name AND j\.state = 'completed'/);
+  assert.match(functionSource, /GREATEST\(s\.updated_on, max\(j\.completed_on\)\)/);
+});
+
+test('deploy and rollback gates report a stale scheduler without failing the monitor', () => {
+  const gate = monitorSource.match(/^# Deploy gates[\s\S]*?^fi$/m)?.[0];
+  assert.ok(gate, 'scheduler gate block is missing from monitor.sh');
+  const run = (env) => spawnSync('bash', ['-c', `set -euo pipefail
+readiness_errors=0
+log() { printf '%s\\n' "$1"; }
+monitor_record_readiness_failure() { readiness_errors=$((readiness_errors + 1)); }
+check_job_scheduler() { return 1; }
+${gate}
+printf 'errors=%s\\n' "$readiness_errors"`], { cwd: root, encoding: 'utf8', env: { ...process.env, ...env } });
+
+  const cron = run({ MONITOR_EXPECTED_RELEASE_SHA: '', CHECK_RELEASE_IDENTITY: 'true' });
+  assert.equal(cron.status, 0, cron.stderr);
+  assert.match(cron.stdout, /errors=1/);
+
+  for (const env of [
+    { MONITOR_EXPECTED_RELEASE_SHA: 'a'.repeat(40), CHECK_RELEASE_IDENTITY: 'true' },
+    { MONITOR_EXPECTED_RELEASE_SHA: '', CHECK_RELEASE_IDENTITY: 'false' },
+  ]) {
+    const transition = run(env);
+    assert.equal(transition.status, 0, transition.stderr);
+    assert.match(transition.stdout, /errors=0/);
+    assert.match(transition.stdout, /reported only during deploy transition or rollback/);
+  }
 });
 
 test('public cache and certificate failures remain availability failures', () => {
