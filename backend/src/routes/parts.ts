@@ -57,7 +57,8 @@ const LAST_HOURS_ABOVE_COUNTER = {
  * Only recomputes when an input of that schedule actually changed. A part never
  * maintained in Neryth counts its calendar from when it was entered, and its
  * hours from the start of the current hours cycle (or the counter when tracking
- * is switched on now).
+ * is switched on now). Switching tracking on drops a stored last-maintenance
+ * counter above the counter, so next-due never starts from inconsistent numbers.
  */
 export function derivePartSchedule(
     existing: PartScheduleState,
@@ -76,17 +77,22 @@ export function derivePartSchedule(
 
     const enabled = (changes.runningHoursEnabled as boolean | undefined) ?? existing.runningHoursEnabled;
     if (enabled) {
-        // While tracking is off no reading can be recorded, so switching it on may set the starting counter.
-        const counter = existing.runningHoursEnabled
-            ? existing.currentRunningHours
-            : (changes.currentRunningHours as number | undefined) ?? existing.currentRunningHours;
+        const switchingOn = !existing.runningHoursEnabled;
+        // While tracking is off no reading can be recorded, so switching it on may raise the starting counter.
+        const counter = switchingOn && changes.currentRunningHours !== undefined
+            ? Number(changes.currentRunningHours)
+            : existing.currentRunningHours;
         const intervalHours = (changes.maintenanceIntervalHours as number | undefined) ?? existing.maintenanceIntervalHours;
-        const lastHours = (changes.lastMaintenanceHours as number | undefined) ?? existing.lastMaintenanceHours;
+        let lastHours = (changes.lastMaintenanceHours as number | undefined) ?? existing.lastMaintenanceHours;
         if (changes.lastMaintenanceHours !== undefined && (lastHours as number) > counter) {
             return { error: LAST_HOURS_ABOVE_COUNTER };
         }
+        if (switchingOn && lastHours != null && lastHours > counter) {
+            lastHours = null;
+            data.lastMaintenanceHours = null;
+        }
         if (
-            enabled !== existing.runningHoursEnabled
+            switchingOn
             || intervalHours !== existing.maintenanceIntervalHours
             || lastHours !== existing.lastMaintenanceHours
         ) {
@@ -117,6 +123,7 @@ export async function updatePartWithVersion(
     companyId: string,
     expectedVersion: number,
     changes: Record<string, unknown>,
+    actorId: string | null = null,
 ): Promise<PartUpdateResult> {
     const activePartScope = {
         id: partId,
@@ -156,9 +163,13 @@ export async function updatePartWithVersion(
         if (existing.version !== expectedVersion) {
             return { outcome: 'conflict' } as const;
         }
-        // A tracked counter only moves through a running-hours reading, which keeps the no-backwards rule and a log.
-        const counterLocked = existing.runningHoursEnabled;
-        if (counterLocked && changes.currentRunningHours !== undefined && Number(changes.currentRunningHours) !== existing.currentRunningHours) {
+        // The counter only moves through a logged reading. The one exception is switching tracking on
+        // (readings are refused while it is off): the starting counter may go up and is logged as a reading.
+        // A lower counter must use the reading endpoint's admin correction once tracking is on.
+        const newCounter = changes.currentRunningHours !== undefined ? Number(changes.currentRunningHours) : existing.currentRunningHours;
+        const counterChanged = newCounter !== existing.currentRunningHours;
+        const switchingTrackingOn = !existing.runningHoursEnabled && changes.runningHoursEnabled === true;
+        if (counterChanged && (!switchingTrackingOn || newCounter < existing.currentRunningHours)) {
             return {
                 outcome: 'invalid',
                 code: 'RUNNING_HOURS_USE_READING',
@@ -177,13 +188,28 @@ export async function updatePartWithVersion(
             },
             data: {
                 ...changes,
-                currentRunningHours: counterLocked ? undefined : changes.currentRunningHours,
+                currentRunningHours: counterChanged ? newCounter : undefined,
                 ...schedule.data,
                 version: { increment: 1 },
             },
         });
         if (updated.count !== 1) {
             return { outcome: 'conflict' } as const;
+        }
+        if (counterChanged) {
+            const recorder = actorId
+                ? await tx.user.findFirst({ where: { id: actorId }, select: { name: true } })
+                : null;
+            await tx.runningHoursLog.create({
+                data: {
+                    reading: newCounter,
+                    notes: null,
+                    partId,
+                    recordedById: actorId,
+                    recordedByNameSnapshot: recorder?.name ?? null,
+                    companyId,
+                },
+            });
         }
 
         const part = await tx.part.findFirst({
@@ -650,6 +676,7 @@ router.put('/:id',
                     lastMaintenanceDate: rawLastDate ? new Date(rawLastDate) : undefined,
                     lastMaintenanceHours: typeof lastMaintenanceHours === 'number' ? lastMaintenanceHours : undefined,
                 },
+                req.user!.id,
             );
 
             if (result.outcome === 'not_found') {

@@ -37,11 +37,11 @@ function getRouteHandler(method: string, path: string) {
     throw new Error(`Route ${method.toUpperCase()} ${path} not found`);
 }
 
-let db: MockPrismaClient;
+let db: MockPrismaClient & { runningHoursLog: { create: ReturnType<typeof vi.fn> } };
 
 beforeEach(() => {
     vi.clearAllMocks();
-    db = createMockPrisma();
+    db = Object.assign(createMockPrisma(), { runningHoursLog: { create: vi.fn().mockResolvedValue({ id: 'log-1' }) } });
     mockGetTenantPrisma.mockReturnValue(db);
 });
 
@@ -502,5 +502,62 @@ describe('PUT /parts/:id stale form (review point 6)', () => {
         expect(res.statusCode).toBe(409);
         expect(res.body.error.code).toBe('OPTIMISTIC_LOCK');
         expect(db.part.updateMany).not.toHaveBeenCalled();
+    });
+});
+
+describe('PUT /parts/:id switching running hours back on (review point 1)', () => {
+    const switchedOff = {
+        id: 'part-1', version: 4, createdAt: new Date('2026-06-01T00:00:00.000Z'), lastMaintenanceDate: null, maintenanceIntervalDays: 90,
+        runningHoursEnabled: false, currentRunningHours: 1500, lastMaintenanceHours: 1000, maintenanceIntervalHours: 500, nextMaintenanceHours: 1500,
+    };
+    const put = async (body: Record<string, unknown>) => {
+        const res = createMockRes();
+        await getRouteHandler('put', '/:id')(
+            createMockReq({ user: createMockPersonnel({ role: UserRole.ADMIN, id: 'admin-1' }), params: { id: 'part-1' }, body: { expectedVersion: 4, ...body } }),
+            res,
+        );
+        return res;
+    };
+
+    beforeEach(() => {
+        db.part.findFirst.mockResolvedValue(switchedOff);
+        db.part.updateMany.mockResolvedValue({ count: 1 });
+        db.user.findFirst.mockResolvedValue({ name: 'Ada Admin' });
+    });
+
+    it('refuses a lower starting counter without a logged correction', async () => {
+        const res = await put({ runningHoursEnabled: true, currentRunningHours: 200 });
+
+        expect(res.statusCode).toBe(400);
+        expect(res.body.error.code).toBe('RUNNING_HOURS_USE_READING');
+        expect(db.part.updateMany).not.toHaveBeenCalled();
+        expect(db.runningHoursLog.create).not.toHaveBeenCalled();
+    });
+
+    it('logs a higher starting counter as a reading and keeps next-due on the last maintenance', async () => {
+        const res = await put({ runningHoursEnabled: true, currentRunningHours: 1800 });
+
+        expect(res.statusCode).toBe(200);
+        expect(db.part.updateMany.mock.calls[0][0].data).toMatchObject({ currentRunningHours: 1800, nextMaintenanceHours: 1500 });
+        expect(db.runningHoursLog.create).toHaveBeenCalledWith({
+            data: expect.objectContaining({ reading: 1800, partId: 'part-1', recordedById: 'admin-1', recordedByNameSnapshot: 'Ada Admin' }),
+        });
+    });
+
+    it('drops a stored last-maintenance counter above the counter when tracking comes back on', async () => {
+        db.part.findFirst.mockResolvedValue({ ...switchedOff, currentRunningHours: 900 });
+
+        const res = await put({ runningHoursEnabled: true });
+
+        expect(res.statusCode).toBe(200);
+        expect(db.part.updateMany.mock.calls[0][0].data).toMatchObject({ lastMaintenanceHours: null, nextMaintenanceHours: 1400 });
+        expect(db.runningHoursLog.create).not.toHaveBeenCalled();
+    });
+
+    it('does not move the counter of a part that stays untracked', async () => {
+        const res = await put({ runningHoursEnabled: false, currentRunningHours: 1600 });
+
+        expect(res.statusCode).toBe(400);
+        expect(res.body.error.code).toBe('RUNNING_HOURS_USE_READING');
     });
 });
