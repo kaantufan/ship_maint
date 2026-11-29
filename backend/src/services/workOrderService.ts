@@ -100,11 +100,14 @@ export class WorkOrderMaterialsNotReturnedError extends BusinessRuleError {
     }
 }
 
-/** The planned-maintenance scheduler recognises its own orders by part + type PLANNED. */
+/**
+ * The scheduler treats any PLANNED order on a part as covering that part. Clearing the part, or
+ * changing the type away from PLANNED, would make the next run create a duplicate for it.
+ */
 export class WorkOrderPlannedEquipmentLockedError extends BusinessRuleError {
     readonly code = 'WORK_ORDER_PLANNED_EQUIPMENT_LOCKED';
 
-    constructor(message = 'The system and part of a planned maintenance work order cannot be changed') {
+    constructor(message = 'A planned maintenance work order with a part must keep a part and stay planned') {
         super(message);
         this.name = 'WorkOrderPlannedEquipmentLockedError';
     }
@@ -597,7 +600,9 @@ export async function updateWorkOrder(
     const partChanged = changes(input.partId, existing.partId);
     const assigneeChanged = changes(input.assignedToId, existing.assignedToId);
 
-    if (existing.type === 'PLANNED' && (systemChanged || partChanged)) {
+    // Moving to another part or adding one is fine: the old part is regenerated only when it is due.
+    if (existing.type === 'PLANNED' && existing.partId
+        && ((input.partId !== undefined && !input.partId) || (input.type !== undefined && input.type !== 'PLANNED'))) {
         throw new WorkOrderPlannedEquipmentLockedError();
     }
 

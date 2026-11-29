@@ -468,17 +468,40 @@ describe('updateWorkOrder', () => {
             await expect(updateWorkOrder(db, 'wo-1', { version: 1, title: 'Assigned' }, technician, { ownOnly: true })).resolves.toBeTruthy();
         });
 
-        it('refuses to move a planned order to another part or system, but allows other fields', async () => {
+        it('refuses to clear the part of a planned order or to change its type, nothing else', async () => {
             const planned = buildWorkOrder({ type: 'PLANNED', version: 1, systemId: 'system-1', partId: 'part-1' });
-            for (const change of [{ partId: 'part-2' }, { partId: null }, { systemId: 'system-2' }]) {
+            for (const change of [{ partId: null }, { partId: '' }, { type: 'CORRECTIVE' as never }]) {
                 db.workOrder.findFirst.mockResolvedValueOnce(planned);
                 await expect(updateWorkOrder(db, 'wo-1', { version: 1, ...change }, testUser))
                     .rejects.toBeInstanceOf(WorkOrderPlannedEquipmentLockedError);
             }
             expect(db.workOrder.updateMany).not.toHaveBeenCalled();
+        });
+
+        it('lets a planned order move to another part, change system with its part, or gain a part', async () => {
+            const planned = buildWorkOrder({ type: 'PLANNED', version: 1, systemId: 'system-1', partId: 'part-1' });
+            db.system.findFirst.mockResolvedValue({ facilityId: 'facility-1' });
 
             stubUpdated(planned);
-            await expect(updateWorkOrder(db, 'wo-1', { version: 1, partId: 'part-1', title: 'Same part' }, testUser)).resolves.toBeTruthy();
+            db.part.findFirst.mockResolvedValue({ systemId: 'system-1', system: { facilityId: 'facility-1' } });
+            await expect(updateWorkOrder(db, 'wo-1', { version: 1, partId: 'part-2' }, testUser)).resolves.toBeTruthy();
+
+            stubUpdated(planned);
+            db.part.findFirst.mockResolvedValue({ systemId: 'system-2', system: { facilityId: 'facility-1' } });
+            await expect(updateWorkOrder(db, 'wo-1', { version: 1, systemId: 'system-2', partId: 'part-3' }, testUser)).resolves.toBeTruthy();
+
+            stubUpdated(buildWorkOrder({ type: 'PLANNED', version: 1, systemId: null, partId: null }));
+            await expect(updateWorkOrder(db, 'wo-1', { version: 1, type: 'CORRECTIVE' as never, partId: 'part-3' }, testUser)).resolves.toBeTruthy();
+            expect(db.workOrder.updateMany).toHaveBeenCalledTimes(3);
+        });
+
+        it('keeps the part-belongs-to-system check when a planned order changes system only', async () => {
+            db.workOrder.findFirst.mockResolvedValueOnce(buildWorkOrder({ type: 'PLANNED', version: 1, systemId: 'system-1', partId: 'part-1' }));
+            db.facility.findFirst.mockResolvedValue({ id: 'facility-1' });
+            db.system.findFirst.mockResolvedValue({ facilityId: 'facility-1' });
+            db.part.findFirst.mockResolvedValue({ systemId: 'system-1', system: { facilityId: 'facility-1' } });
+            await expect(updateWorkOrder(db, 'wo-1', { version: 1, systemId: 'system-2' }, testUser))
+                .rejects.toThrow('Part must belong to the selected system');
         });
 
         it('does not re-validate an unchanged assignee, system or part', async () => {
