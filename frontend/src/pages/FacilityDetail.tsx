@@ -282,7 +282,13 @@ export default function FacilityDetail() {
                     if (refreshedPart) {
                         // Fields the user did not touch take the stored values, so the retry does not
                         // send stale data back (e.g. a last maintenance an approval has since set).
-                        partForm.reset(partFormValues(refreshedPart), { keepDirtyValues: true });
+                        const refreshedValues = partFormValues(refreshedPart);
+                        partForm.reset(refreshedValues, { keepDirtyValues: true });
+                        // A record approved meanwhile locks last maintenance: show the stored value, not the typed one.
+                        if ((refreshedPart.maintenanceRecords?.length ?? 0) > 0) {
+                            partForm.setValue('lastMaintenanceDate', refreshedValues.lastMaintenanceDate);
+                            partForm.setValue('lastMaintenanceHours', refreshedValues.lastMaintenanceHours);
+                        }
                         setPartModal((current) => (
                             current.isOpen && current.editing?.id === variables.partId
                                 ? { ...current, editing: refreshedPart }
@@ -384,8 +390,9 @@ export default function FacilityDetail() {
             substitutePartNumber: data.substitutePartNumber?.trim() || undefined,
             substitutePartNote: data.substitutePartNote?.trim() || undefined,
             // Sent only when entered or changed (null = emptied), so an untouched edit never rewrites the maintenance history.
-            lastMaintenanceDate: enteredDate !== storedDate ? (enteredDate ?? null) : undefined,
-            lastMaintenanceHours: data.runningHoursEnabled && enteredHours !== storedHours ? (enteredHours ?? null) : undefined,
+            // Locked once an approved record exists: never sent, the records own these values.
+            lastMaintenanceDate: !lastMaintenanceLocked && enteredDate !== storedDate ? (enteredDate ?? null) : undefined,
+            lastMaintenanceHours: !lastMaintenanceLocked && data.runningHoursEnabled && enteredHours !== storedHours ? (enteredHours ?? null) : undefined,
         };
         if (partModal.editing) {
             partMutations.update.mutate({

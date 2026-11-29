@@ -1025,6 +1025,24 @@ describe('FacilityDetail part retry after a 409 (review point A)', () => {
         expect(mockPartsAPI.update.mock.calls[1][1].lastMaintenanceDate).toBeUndefined();
     });
 
+    it('shows and keeps the approved date when the user had typed one and a record landed meanwhile', async () => {
+        const nameInput = await renameAndHitConflict({
+            ...stored, version: 2, lastMaintenanceDate: '2026-11-20T00:00:00.000Z', maintenanceRecords: [{ id: 'record-1' }],
+        }, '2026-10-01');
+
+        const dateInput = screen.getByLabelText('parts.lastMaintenanceDate');
+        await waitFor(() => expect(dateInput).toHaveValue('2026-11-20'));
+        expect(dateInput).toHaveAttribute('readonly');
+        expect(nameInput).toHaveValue('Renamed pump');
+        fireEvent.submit(nameInput.closest('form')!);
+
+        await waitFor(() => expect(mockPartsAPI.update).toHaveBeenCalledTimes(2));
+        const retry = mockPartsAPI.update.mock.calls[1][1];
+        expect(retry).toMatchObject({ name: 'Renamed pump', expectedVersion: 2 });
+        expect(retry.lastMaintenanceDate).toBeUndefined();
+        expect(retry.lastMaintenanceHours).toBeUndefined();
+    });
+
     it('keeps the date the user typed through the refresh', async () => {
         const nameInput = await renameAndHitConflict({ ...stored, version: 2, lastMaintenanceDate: '2026-10-01T00:00:00.000Z' }, '2026-07-15');
         expect(screen.getByLabelText('parts.lastMaintenanceDate')).toHaveValue('2026-07-15');
