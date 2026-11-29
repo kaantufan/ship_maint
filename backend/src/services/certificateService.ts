@@ -117,6 +117,15 @@ export function calculateCertificateStatus(expiryDate: Date): CertificateStatus 
 }
 
 /**
+ * The status to show: the expiry date decides ACTIVE / EXPIRING_SOON / EXPIRED (same rule as
+ * certificateStatusWhere), so a badge never disagrees with the cards and filters while the
+ * stored value waits for the daily job. RENEWED and SUSPENDED come from storage.
+ */
+export function displayCertificateStatus(status: CertificateStatus, expiryDate: Date): CertificateStatus {
+    return DATE_DERIVED_CERTIFICATE_STATUSES.includes(status) ? calculateCertificateStatus(expiryDate) : status;
+}
+
+/**
  * Get days until expiry
  */
 export function getDaysUntilExpiry(expiryDate: Date): number {
@@ -182,13 +191,13 @@ export async function listCertificates(
         const calculatedStatus = calculateCertificateStatus(cert.expiryDate);
         const daysUntilExpiry = getDaysUntilExpiry(cert.expiryDate);
 
+        const status = displayCertificateStatus(cert.status, cert.expiryDate);
         return {
             ...cert,
+            status,
             calculatedStatus,
             daysUntilExpiry,
-            needsUpdate: cert.status !== calculatedStatus
-                && cert.status !== CertificateStatus.RENEWED
-                && cert.status !== CertificateStatus.SUSPENDED,
+            needsUpdate: cert.status !== status,
         };
     });
 
@@ -259,11 +268,14 @@ export async function getCertificateById(
     const calculatedStatus = calculateCertificateStatus(certificate.expiryDate);
     const daysUntilExpiry = getDaysUntilExpiry(certificate.expiryDate);
 
+    const status = displayCertificateStatus(certificate.status, certificate.expiryDate);
     return {
         ...certificate,
+        status,
         calculatedStatus,
         daysUntilExpiry,
-        needsUpdate: certificate.status !== calculatedStatus,
+        // Stored value is stale until the daily job runs; never true for RENEWED or SUSPENDED.
+        needsUpdate: certificate.status !== status,
     };
 }
 

@@ -2,13 +2,20 @@ import { describe, expect, it, vi } from 'vitest';
 import { SurveyStatus } from '@prisma/client';
 
 const tenantDb = vi.hoisted(() => ({
-    survey: { count: vi.fn(), groupBy: vi.fn() },
+    survey: { count: vi.fn(), groupBy: vi.fn(), findMany: vi.fn(), findFirst: vi.fn(), update: vi.fn() },
 }));
 
 vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma: vi.fn(() => tenantDb) }));
 vi.mock('../config/logger', () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 
-import { checkSurveyDueStatus, getSurveyStats, surveyStatusWhere } from './surveyService';
+import {
+    checkSurveyDueStatus,
+    deriveSurveyStatus,
+    getSurveyById,
+    getSurveyStats,
+    listSurveys,
+    surveyStatusWhere,
+} from './surveyService';
 
 const DAY = 24 * 60 * 60 * 1000;
 const now = new Date('2026-11-29T10:00:00.000Z');
@@ -80,3 +87,45 @@ describe('getSurveyStats', () => {
         expect(Object.keys(dueSoon.dueDate)).toEqual(['gt', 'lte']);
     });
 });
+
+describe('deriveSurveyStatus', () => {
+    it('gives exactly the status whose surveyStatusWhere range holds the due date', () => {
+        const statuses = [SurveyStatus.SCHEDULED, SurveyStatus.DUE_SOON, SurveyStatus.OVERDUE];
+        for (const offset of [-400, -1.0001, -1, -0.9999, 0, 29.9999, 30, 30.0001, 400]) {
+            const dueDate = new Date(now.getTime() + offset * DAY);
+            const inRange = statuses.filter((status) => {
+                const range = surveyStatusWhere(status, now).dueDate as { lte?: Date; gt?: Date };
+                return (range.lte === undefined || dueDate <= range.lte) && (range.gt === undefined || dueDate > range.gt);
+            });
+            expect(inRange, `offset ${offset}`).toEqual([deriveSurveyStatus(SurveyStatus.SCHEDULED, dueDate, now)]);
+        }
+        expect(deriveSurveyStatus(SurveyStatus.POSTPONED, new Date(now.getTime() - 10 * DAY), now)).toBe(SurveyStatus.POSTPONED);
+    });
+});
+
+describe('survey reads show the date-derived status', () => {
+    const overdueDue = new Date(Date.now() - 5 * DAY);
+
+    it('lists and opens a stale SCHEDULED survey as OVERDUE, and filters by the same rule', async () => {
+        tenantDb.survey.findMany.mockResolvedValue([
+            { id: 's-1', status: SurveyStatus.SCHEDULED, dueDate: overdueDue },
+            { id: 's-2', status: SurveyStatus.POSTPONED, dueDate: overdueDue },
+        ]);
+        tenantDb.survey.count.mockResolvedValue(2);
+
+        const { surveys } = await listSurveys('company-1', { status: SurveyStatus.OVERDUE });
+
+        expect(surveys.map((survey) => survey.status)).toEqual([SurveyStatus.OVERDUE, SurveyStatus.POSTPONED]);
+        expect(tenantDb.survey.findMany.mock.calls.at(-1)![0].where).toMatchObject({
+            companyId: 'company-1',
+            status: { in: [SurveyStatus.SCHEDULED, SurveyStatus.DUE_SOON, SurveyStatus.OVERDUE] },
+            dueDate: { lte: expect.any(Date) },
+        });
+
+        tenantDb.survey.findFirst.mockResolvedValueOnce({ id: 's-1', status: SurveyStatus.DUE_SOON, dueDate: overdueDue });
+        await expect(getSurveyById('s-1', 'company-1')).resolves.toMatchObject({ status: SurveyStatus.OVERDUE });
+        tenantDb.survey.findFirst.mockResolvedValueOnce(null);
+        await expect(getSurveyById('missing', 'company-1')).resolves.toBeNull();
+    });
+});
+

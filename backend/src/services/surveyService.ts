@@ -116,6 +116,22 @@ export function surveyStatusWhere(status: SurveyStatus, now = new Date()): Prism
 }
 
 /**
+ * The status the due date gives a date-derived survey (the rule of surveyStatusWhere);
+ * IN_PROGRESS, COMPLETED and POSTPONED are returned as stored.
+ */
+export function deriveSurveyStatus(status: SurveyStatus, dueDate: Date, now = new Date()): SurveyStatus {
+    if (!DATE_DERIVED_SURVEY_STATUSES.includes(status)) return status;
+    const days = Math.ceil((dueDate.getTime() - now.getTime()) / DAY_MS);
+    if (days < 0) return SurveyStatus.OVERDUE;
+    return days <= SURVEY_DUE_SOON_DAYS ? SurveyStatus.DUE_SOON : SurveyStatus.SCHEDULED;
+}
+
+/** Shown status: the date decides, so lists, details and filters agree before the daily job runs. */
+function withDisplayStatus<T extends { status: SurveyStatus; dueDate: Date }>(survey: T): T {
+    return { ...survey, status: deriveSurveyStatus(survey.status, survey.dueDate) };
+}
+
+/**
  * Move every date-derived survey of a company to the status its due date implies.
  * Set-based and safe to run twice. Returns the number of surveys changed.
  */
@@ -159,7 +175,7 @@ export async function listSurveys(
     }
 
     if (filters.status) {
-        where.status = filters.status;
+        Object.assign(where, surveyStatusWhere(filters.status));
     }
 
     if (filters.surveyType) {
@@ -205,7 +221,7 @@ export async function listSurveys(
         db.survey.count({ where }),
     ]);
 
-    return { surveys, total };
+    return { surveys: surveys.map(withDisplayStatus), total };
 }
 
 /**
@@ -251,7 +267,7 @@ export async function getSurveyById(
         },
     });
 
-    return survey;
+    return survey ? withDisplayStatus(survey) : null;
 }
 
 export async function createSurveyFinding(

@@ -7,6 +7,7 @@ import {
     calculateCertificateStatus,
     certificateStatusWhere,
     checkExpiryStatus,
+    getCertificateById,
     getCertificateStats,
     listCertificates,
 } from './certificateService';
@@ -114,5 +115,30 @@ describe('certificate counts and filters follow the expiry date', () => {
 
         await listCertificates(prisma as never, 'company-1', { status: CertificateStatus.RENEWED });
         expect(prisma.certificate.findMany.mock.calls[1][0].where).toEqual({ companyId: 'company-1', status: CertificateStatus.RENEWED });
+    });
+});
+
+describe('certificate reads show the date-derived status', () => {
+    it('shows a stale ACTIVE certificate as EXPIRED and keeps RENEWED from storage', async () => {
+        const expired = new Date(Date.now() - 3 * DAY);
+        const prisma = {
+            certificate: {
+                findMany: vi.fn().mockResolvedValue([
+                    { id: 'c-1', status: CertificateStatus.ACTIVE, expiryDate: expired },
+                    { id: 'c-2', status: CertificateStatus.RENEWED, expiryDate: expired },
+                ]),
+                count: vi.fn().mockResolvedValue(2),
+                findFirst: vi.fn().mockResolvedValue({ id: 'c-2', status: CertificateStatus.RENEWED, expiryDate: expired }),
+            },
+        };
+
+        const { certificates } = await listCertificates(prisma as never, 'company-1', {});
+        expect(certificates.map(({ status, needsUpdate }) => ({ status, needsUpdate }))).toEqual([
+            { status: CertificateStatus.EXPIRED, needsUpdate: true },
+            { status: CertificateStatus.RENEWED, needsUpdate: false },
+        ]);
+        // A renewed certificate no longer reports a status mismatch.
+        await expect(getCertificateById(prisma as never, 'c-2', 'company-1'))
+            .resolves.toMatchObject({ status: CertificateStatus.RENEWED, needsUpdate: false });
     });
 });
