@@ -222,8 +222,10 @@ router.get('/stats', authenticate, async (req: Request, res: Response) => {
         ]);
 
         // Overdue / due soon by the product-wide rule (utils/maintenanceDue.ts); each part once.
-        // shortcut: scheduled parts are read and evaluated in memory (the rule compares columns,
-        // which a Prisma filter cannot); fine for fleet-sized tenants, move to SQL past thousands.
+        // shortcut: every scheduled part of the scope is read and classified in memory on each dashboard
+        // load (a plan-sized scan per load, behind the 30-second per-user cache), because the rule compares
+        // columns, which a Prisma filter cannot. Upgrade to one count query with the four comparisons in SQL
+        // (date overdue/soon, hours overdue/soon) once a tenant has tens of thousands of scheduled items.
         const scheduledParts = await db.part.findMany({
             where: { ...partWhere, OR: [{ nextMaintenanceDate: { not: null } }, HOURS_TRACKED_WHERE] },
             select: {
