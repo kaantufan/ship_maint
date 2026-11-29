@@ -442,6 +442,7 @@
     "projectMilestones": "Proje Dönüm Noktaları",
     "complianceRatio": "{{total}} içinden {{compliant}} uyumlu",
     "noUpcomingExpirations": "Yaklaşan sona erme yok",
+    "expiredCerts": "Süresi dolmuş: {{count}}",
     "slaMet": "SLA Karşılandı",
     "atRisk": "Risk Altında",
     "breach": "İhlal",
@@ -1858,7 +1859,25 @@
     "ago": "önce",
     "close": "Bildirimi kapat",
     "markAsRead": "Okundu işaretle",
-    "deleteNotification": "Bildirimi sil"
+    "deleteNotification": "Bildirimi sil",
+    "reminders": {
+      "certificateExpiring": {
+        "title": "Sertifikanın süresi doluyor: {{name}}",
+        "message": "{{name}} ({{facility}}) {{days}} gün sonra, {{date}} tarihinde sona eriyor."
+      },
+      "certificateExpired": {
+        "title": "Sertifikanın süresi doldu: {{name}}",
+        "message": "{{name}} ({{facility}}) {{date}} tarihinde sona erdi."
+      },
+      "surveyDue": {
+        "title": "Sörvey yaklaşıyor: {{name}}",
+        "message": "{{name}} ({{facility}}) {{days}} gün sonra, {{date}} tarihinde yapılmalı."
+      },
+      "surveyOverdue": {
+        "title": "Sörvey gecikti: {{name}}",
+        "message": "{{name}} ({{facility}}) {{date}} tarihinde yapılmalıydı."
+      }
+    }
   },
   "manuals": {
     "title": "Kılavuzlar",
@@ -2016,6 +2035,11 @@
     "expiringSoon": "Yakında Sona Erecek",
     "expired": "Süresi Dolmuş",
     "renewed": "Yenilendi",
+    "renew": "Yenile",
+    "renewTitle": "Sertifikayı yenile",
+    "renewHint": "Mevcut sertifika geçmişte \"yenilendi\" olarak kalır. Aşağıdaki tarihlerle yeni bir sertifika oluşturulur.",
+    "renewSuccess": "Sertifika yenilendi",
+    "renewFailed": "Sertifika yenilenemedi",
     "suspended": "Askıya Alındı",
     "expiringAlert": "{{count}} sertifikanın süresi 30 gün içinde dolacak",
     "expiredAlert": "{{count}} sertifikanın süresi doldu",
@@ -2080,7 +2104,6 @@
   },
   "surveys": {
     "title": "Sörveyler",
-    "subtitle": "anket kayıtlı",
     "create": "Yeni Anket",
     "edit": "Anketi Düzenle",
     "filter": "Filtrele",
@@ -2111,7 +2134,6 @@
     "notesPlaceholder": "Ek notlar...",
     "findings": "Bulgular",
     "finding": "bulgu",
-    "findingsPlural": "bulgu",
     "noDescription": "Açıklama yok",
     "surveyor": "Denetçi",
     "daysOverdue": "gün gecikmiş",
@@ -2152,6 +2174,8 @@
     "noNumber": "Numara yok",
     "selectFacilityHint": "Mevcut sertifikaları görmek için bir {{facility}} seçin",
     "updateStatus": "Durumu Güncelle",
+    "statusFollowsDueDate": "Planlandı, Yaklaşıyor ve Gecikmiş durumları son tarihe göre değişir. Süre uzatmasını son tarihi değiştirerek ya da Ertelendi'yi seçerek kaydedin.",
+    "followDueDate": "Son tarihe göre",
     "types": {
       "ANNUAL": "Yıllık Sörvey",
       "INTERMEDIATE": "Ara Sörvey",

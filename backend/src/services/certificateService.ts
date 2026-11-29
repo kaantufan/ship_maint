@@ -73,6 +73,33 @@ export interface RenewCertificateData {
     metadata?: Record<string, unknown>;
 }
 
+export const CERTIFICATE_EXPIRING_SOON_DAYS = 30;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Statuses that follow the expiry date; RENEWED and SUSPENDED are set by people. */
+export const DATE_DERIVED_CERTIFICATE_STATUSES: CertificateStatus[] = [
+    CertificateStatus.ACTIVE,
+    CertificateStatus.EXPIRING_SOON,
+    CertificateStatus.EXPIRED,
+];
+
+/**
+ * Query filter for the certificates calculateCertificateStatus maps to `status`, so counts,
+ * filters and the daily job agree with the dates even when the stored status is stale.
+ */
+export function certificateStatusWhere(status: CertificateStatus, now = new Date()): Prisma.CertificateWhereInput {
+    if (!DATE_DERIVED_CERTIFICATE_STATUSES.includes(status)) return { status };
+    // ceil(days) < 0 means a full day has passed since the expiry date.
+    const expiredBy = new Date(now.getTime() - DAY_MS);
+    const soonBy = new Date(now.getTime() + CERTIFICATE_EXPIRING_SOON_DAYS * DAY_MS);
+    const expiryDate = status === CertificateStatus.EXPIRED
+        ? { lte: expiredBy }
+        : status === CertificateStatus.EXPIRING_SOON
+            ? { gt: expiredBy, lte: soonBy }
+            : { gt: soonBy };
+    return { status: { in: DATE_DERIVED_CERTIFICATE_STATUSES }, expiryDate };
+}
+
 /**
  * Calculate certificate status based on expiry date
  */
@@ -82,11 +109,20 @@ export function calculateCertificateStatus(expiryDate: Date): CertificateStatus 
 
     if (daysUntilExpiry < 0) {
         return CertificateStatus.EXPIRED;
-    } else if (daysUntilExpiry <= 30) {
+    } else if (daysUntilExpiry <= CERTIFICATE_EXPIRING_SOON_DAYS) {
         return CertificateStatus.EXPIRING_SOON;
     } else {
         return CertificateStatus.ACTIVE;
     }
+}
+
+/**
+ * The status to show: the expiry date decides ACTIVE / EXPIRING_SOON / EXPIRED (same rule as
+ * certificateStatusWhere), so a badge never disagrees with the cards and filters while the
+ * stored value waits for the daily job. RENEWED and SUSPENDED come from storage.
+ */
+export function displayCertificateStatus(status: CertificateStatus, expiryDate: Date): CertificateStatus {
+    return DATE_DERIVED_CERTIFICATE_STATUSES.includes(status) ? calculateCertificateStatus(expiryDate) : status;
 }
 
 /**
@@ -116,7 +152,8 @@ export async function listCertificates(
     }
 
     if (status) {
-        whereClause.status = status as CertificateStatus;
+        // Same date rule as the statistic cards, so a filter shows what its card counts.
+        Object.assign(whereClause, certificateStatusWhere(status as CertificateStatus));
     }
 
     if (facilityId) {
@@ -154,13 +191,13 @@ export async function listCertificates(
         const calculatedStatus = calculateCertificateStatus(cert.expiryDate);
         const daysUntilExpiry = getDaysUntilExpiry(cert.expiryDate);
 
+        const status = displayCertificateStatus(cert.status, cert.expiryDate);
         return {
             ...cert,
+            status,
             calculatedStatus,
             daysUntilExpiry,
-            needsUpdate: cert.status !== calculatedStatus
-                && cert.status !== CertificateStatus.RENEWED
-                && cert.status !== CertificateStatus.SUSPENDED,
+            needsUpdate: cert.status !== status,
         };
     });
 
@@ -231,11 +268,14 @@ export async function getCertificateById(
     const calculatedStatus = calculateCertificateStatus(certificate.expiryDate);
     const daysUntilExpiry = getDaysUntilExpiry(certificate.expiryDate);
 
+    const status = displayCertificateStatus(certificate.status, certificate.expiryDate);
     return {
         ...certificate,
+        status,
         calculatedStatus,
         daysUntilExpiry,
-        needsUpdate: certificate.status !== calculatedStatus,
+        // Stored value is stale until the daily job runs; never true for RENEWED or SUSPENDED.
+        needsUpdate: certificate.status !== status,
     };
 }
 
@@ -482,30 +522,26 @@ export async function deleteCertificate(
 }
 
 /**
- * Check and update expiry status for all certificates in a company
+ * Move every date-derived certificate of a company to the status its expiry date implies.
+ * Set-based, so it loads nothing into memory and running it twice changes nothing.
  * Returns count of updated certificates
  */
 export async function checkExpiryStatus(
     prisma: TenantPrismaClient,
-    companyId: string
+    companyId: string,
+    now = new Date(),
 ): Promise<number> {
-    // RENEWED and SUSPENDED are set by people, not derived from the expiry date.
-    const certificates = await prisma.certificate.findMany({
-        where: { companyId, status: { notIn: [CertificateStatus.RENEWED, CertificateStatus.SUSPENDED] } },
-    });
-
     let updatedCount = 0;
-
-    for (const cert of certificates) {
-        const calculatedStatus = calculateCertificateStatus(cert.expiryDate);
-
-        if (cert.status !== calculatedStatus) {
-            await prisma.certificate.update({
-                where: { id: cert.id },
-                data: { status: calculatedStatus },
-            });
-            updatedCount++;
-        }
+    for (const status of DATE_DERIVED_CERTIFICATE_STATUSES) {
+        const { count } = await prisma.certificate.updateMany({
+            where: {
+                companyId,
+                ...certificateStatusWhere(status, now),
+                status: { in: DATE_DERIVED_CERTIFICATE_STATUSES.filter((other) => other !== status) },
+            },
+            data: { status },
+        });
+        updatedCount += count;
     }
 
     logger.info(`Updated ${updatedCount} certificate statuses for company ${companyId}`);
@@ -526,6 +562,8 @@ export async function getCertificateStats(
         companyId,
         ...(facilityId && { facilityId: Array.isArray(facilityId) ? { in: facilityId } : facilityId }),
     };
+    // Counted from the expiry date, so the cards are right before the daily job has run.
+    const now = new Date();
 
     const [
         total,
@@ -536,13 +574,13 @@ export async function getCertificateStats(
     ] = await Promise.all([
         prisma.certificate.count({ where: whereClause }),
         prisma.certificate.count({
-            where: { ...whereClause, status: CertificateStatus.ACTIVE },
+            where: { ...whereClause, ...certificateStatusWhere(CertificateStatus.ACTIVE, now) },
         }),
         prisma.certificate.count({
-            where: { ...whereClause, status: CertificateStatus.EXPIRING_SOON },
+            where: { ...whereClause, ...certificateStatusWhere(CertificateStatus.EXPIRING_SOON, now) },
         }),
         prisma.certificate.count({
-            where: { ...whereClause, status: CertificateStatus.EXPIRED },
+            where: { ...whereClause, ...certificateStatusWhere(CertificateStatus.EXPIRED, now) },
         }),
         prisma.certificate.groupBy({
             by: ['classSociety'],

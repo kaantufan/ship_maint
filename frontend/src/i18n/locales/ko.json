@@ -398,6 +398,7 @@
     "projectMilestones": "프로젝트 마일스톤",
     "complianceRatio": "{{total}}개 중 {{compliant}}개 준수",
     "noUpcomingExpirations": "예정된 만료 없음",
+    "expiredCerts": "이미 만료됨: {{count}}건",
     "slaMet": "SLA 충족",
     "atRisk": "위험 상태",
     "breach": "위반",
@@ -1461,16 +1462,15 @@
   "surveys": {
     "clearFilters": "필터 지우기",
     "statuses": {
-      "DUE_SOON": "D U E_ S O O N",
-      "SCHEDULED": "S C H E D U L E D",
-      "OVERDUE": "O V E R D U E",
-      "POSTPONED": "P O S T P O N E D",
-      "COMPLETED": "C O M P L E T E D",
-      "IN_PROGRESS": "I N_ P R O G R E S S"
+      "DUE_SOON": "임박",
+      "SCHEDULED": "예정",
+      "OVERDUE": "기한 초과",
+      "POSTPONED": "연기",
+      "COMPLETED": "완료",
+      "IN_PROGRESS": "진행 중"
     },
-    "findingsPlural": "Findings Plural",
     "addFirst": "첫 번째 추가",
-    "notesPlaceholder": "Notes Placeholder",
+    "notesPlaceholder": "추가 메모...",
     "classSocietyRequired": "선급 협회는 필수입니다",
     "update": "업데이트",
     "notes": "메모",
@@ -1479,9 +1479,9 @@
     "create": "생성",
     "allTypes": "모든 유형",
     "updated": "업데이트됨",
-    "noSurveysFilterHint": "No Surveys Filter Hint",
+    "noSurveysFilterHint": "필터를 바꿔 보세요",
     "createFailed": "생성에 실패했습니다",
-    "descriptionPlaceholder": "Description Placeholder",
+    "descriptionPlaceholder": "검사 설명 또는 범위...",
     "dueToday": "오늘 기한",
     "surveyorEmailPlaceholder": "검사관 이메일 주소",
     "statusUpdateFailed": "상태 업데이트에 실패했습니다",
@@ -1492,8 +1492,7 @@
     "statusUpdated": "상태가 업데이트되었습니다",
     "noSurveysHint": "아직 등록된 검사가 없습니다",
     "estimatedCost": "예상 비용",
-    "subtitle": "Subtitle",
-    "surveyorNamePlaceholder": "Surveyor Name Placeholder",
+    "surveyorNamePlaceholder": "검사관 이름",
     "deleteTitle": "검사 삭제",
     "delete": "삭제",
     "classSociety": "선급 협회",
@@ -1511,12 +1510,12 @@
     "edit": "편집",
     "windowEnd": "기간 종료",
     "surveyorName": "검사관 이름",
-    "loadErrorDesc": "Load Error Desc",
+    "loadErrorDesc": "연결을 확인하고 다시 시도하세요.",
     "status": "상태",
     "noSurveys": "검사 없음",
     "markCompleted": "완료로 표시",
     "typeRequired": "유형은 필수입니다",
-    "deleteConfirm": "Delete Confirm",
+    "deleteConfirm": "이 검사를 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다.",
     "search": "검색",
     "windowStart": "기간 시작",
     "cancel": "취소",
@@ -1532,6 +1531,8 @@
     "noNumber": "번호 없음",
     "selectFacilityHint": "사용 가능한 인증서를 보려면 시설을 선택하세요",
     "updateStatus": "상태 업데이트",
+    "statusFollowsDueDate": "예정, 임박, 기한 초과는 기한에 따라 정해집니다. 연장은 기한을 바꾸거나 '연기'를 선택해 기록하세요.",
+    "followDueDate": "기한에 따름",
     "types": {
       "ANNUAL": "연차 검사",
       "INTERMEDIATE": "중간 검사",
@@ -1902,6 +1903,11 @@
     "statusMismatch": "상태 업데이트 필요",
     "viewDocument": "문서 보기",
     "renewed": "갱신됨",
+    "renew": "갱신",
+    "renewTitle": "증명서 갱신",
+    "renewHint": "현재 증명서는 '갱신됨'으로 이력에 남고, 아래 날짜로 새 증명서가 생성됩니다.",
+    "renewSuccess": "증명서가 갱신되었습니다",
+    "renewFailed": "증명서를 갱신하지 못했습니다",
     "checkExpiry": "만료 확인",
     "issuedBy": "발급 기관",
     "name": "증명서 이름",
@@ -2342,7 +2348,25 @@
     "all": "전체",
     "close": "알림 닫기",
     "markAsRead": "읽음으로 표시",
-    "deleteNotification": "알림 삭제"
+    "deleteNotification": "알림 삭제",
+    "reminders": {
+      "certificateExpiring": {
+        "title": "증명서 만료 임박: {{name}}",
+        "message": "{{name}}({{facility}})이(가) {{days}}일 후 {{date}}에 만료됩니다."
+      },
+      "certificateExpired": {
+        "title": "증명서 만료됨: {{name}}",
+        "message": "{{name}}({{facility}})이(가) {{date}}에 만료되었습니다."
+      },
+      "surveyDue": {
+        "title": "검사 예정: {{name}}",
+        "message": "{{name}}({{facility}}) 검사 기한은 {{days}}일 후 {{date}}입니다."
+      },
+      "surveyOverdue": {
+        "title": "검사 기한 초과: {{name}}",
+        "message": "{{name}}({{facility}}) 검사 기한은 {{date}}이었습니다."
+      }
+    }
   },
   "sla": {
     "facilityRequired": "SLA를 구성하기 전에 시설을 선택하세요.",

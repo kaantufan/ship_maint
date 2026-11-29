@@ -68,6 +68,7 @@ describe('notification preference procurement event coverage', () => {
             'SLA_WARNING',
             'SLA_BREACH',
             'CERTIFICATE_EXPIRING',
+            'SURVEY_DUE',
             'LOW_STOCK',
             'MAINTENANCE_REMINDER',
             'COUNTER_THRESHOLD',

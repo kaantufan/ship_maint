@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { SurveyFindingSeverity } from '@prisma/client';
+import { SurveyFindingSeverity, SurveyStatus } from '@prisma/client';
 import { createMockReq, createMockRes, createMockUser } from '../__tests__/helpers';
 
 const { db, assertFacilityAccessMock, assertFacilityReadAccessMock } = vi.hoisted(() => ({
@@ -44,6 +44,7 @@ import {
   createSurveyFinding,
   getSurveyById,
   SurveyFindingRuleError,
+  updateSurveyStatus,
 } from '../services/surveyService';
 
 type RouteLayer = {
@@ -190,5 +191,58 @@ describe('survey finding routes', () => {
     const res = createMockRes();
     await layer!.route!.stack.at(-1)!.handle(createMockReq({ user: createMockUser({ role: 'ADMIN' as never }), params: { id: 'survey-1' } }), res);
     expect(res.statusCode).toBe(403);
+  });
+});
+
+describe('PATCH /surveys/:id/status', () => {
+  const patch = async (body: Record<string, unknown>) => {
+    const layer = (router as unknown as { stack: RouteLayer[] }).stack
+      .find((entry) => entry.route?.path === '/:id/status' && entry.route.methods.patch);
+    const res = createMockRes();
+    await layer!.route!.stack.at(-1)!.handle(createMockReq({ user: createMockUser(), params: { id: 'survey-1' }, body }), res);
+    return res;
+  };
+  const dueDate = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000);
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    assertFacilityAccessMock.mockResolvedValue(true);
+    vi.mocked(updateSurveyStatus).mockResolvedValue({ id: 'survey-1' } as never);
+    vi.mocked(getSurveyById).mockResolvedValue({ id: 'survey-1', facilityId: 'facility-1', status: SurveyStatus.POSTPONED, dueDate } as never);
+  });
+
+  it.each([SurveyStatus.SCHEDULED, SurveyStatus.DUE_SOON, SurveyStatus.OVERDUE])('refuses %s: the due date decides it', async (status) => {
+    const res = await patch({ status });
+    expect(res.statusCode).toBe(400);
+    expect(res.body.error.code).toBe('SURVEY_STATUS_FOLLOWS_DUE_DATE');
+    expect(updateSurveyStatus).not.toHaveBeenCalled();
+  });
+
+  it('needs exactly one of status and followDueDate: true', async () => {
+    for (const body of [{}, { followDueDate: false }, { status: SurveyStatus.POSTPONED, followDueDate: true }]) {
+      const res = await patch(body);
+      expect(res.statusCode, JSON.stringify(body)).toBe(400);
+      expect(res.body.error.code).toBe('VALIDATION_ERROR');
+    }
+    expect(updateSurveyStatus).not.toHaveBeenCalled();
+  });
+
+  it('sets a person-set status as asked', async () => {
+    const res = await patch({ status: SurveyStatus.IN_PROGRESS });
+    expect(res.statusCode).toBe(200);
+    expect(updateSurveyStatus).toHaveBeenCalledWith('survey-1', expect.any(String), SurveyStatus.IN_PROGRESS);
+  });
+
+  it('hands a postponed survey back to its due date, but never reopens a completed one', async () => {
+    const res = await patch({ followDueDate: true });
+    expect(res.statusCode).toBe(200);
+    expect(updateSurveyStatus).toHaveBeenCalledWith('survey-1', expect.any(String), SurveyStatus.OVERDUE);
+
+    vi.mocked(updateSurveyStatus).mockClear();
+    vi.mocked(getSurveyById).mockResolvedValue({ id: 'survey-1', facilityId: 'facility-1', status: SurveyStatus.COMPLETED, dueDate } as never);
+    const completed = await patch({ followDueDate: true });
+    expect(completed.statusCode).toBe(409);
+    expect(completed.body.error.code).toBe('SURVEY_COMPLETED');
+    expect(updateSurveyStatus).not.toHaveBeenCalled();
   });
 });

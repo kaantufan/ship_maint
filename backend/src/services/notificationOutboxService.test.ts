@@ -112,6 +112,32 @@ describe('notification outbox processor', () => {
     expect(tenant.notificationOutbox.updateMany.mock.calls.at(-1)?.[0].data.lastError).toContain('UNKNOWN_NOTIFICATION_EVENT');
   });
 
+  it('delivers a certificate reminder in-app with its translation key and honours the IN_APP preference', async () => {
+    const reminder = row({
+      eventType: 'CERTIFICATE_EXPIRED',
+      actionUrl: '/certificates/cert-1',
+      payload: { i18nKey: 'notifications.reminders.certificateExpired', i18nParams: { name: 'IOPP' }, certificateId: 'cert-1' },
+    });
+    const tenant = db();
+    expect(await processNotificationOutboxRow(tenant, reminder)).toBe('sent');
+    expect(tenant.notification.upsert.mock.calls[0][0].create).toMatchObject({
+      type: 'CERTIFICATE_EXPIRED',
+      metadata: expect.objectContaining({
+        actionUrl: '/certificates/cert-1',
+        facilityId: 'facility-1',
+        i18nKey: 'notifications.reminders.certificateExpired',
+        i18nParams: { name: 'IOPP' },
+      }),
+    });
+    expect(tenant.notificationPreference.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ channel: NotificationOutboxChannel.IN_APP, type: 'CERTIFICATE_EXPIRING' }),
+    }));
+
+    const muted = db({ notificationPreference: { findFirst: vi.fn().mockResolvedValue({ enabled: false }) } });
+    expect(await processNotificationOutboxRow(muted, reminder)).toBe('sent');
+    expect(muted.notification.upsert).not.toHaveBeenCalled();
+  });
+
   it('delivers the exact evaluation review event to the fixed operator without tenant-recipient preferences', async () => {
     const tenant = db();
     const result = await processNotificationOutboxRow(tenant, row({

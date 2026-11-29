@@ -137,6 +137,58 @@ function jsonResponse(payload: unknown, status = 200) {
     });
 }
 
+describe('locale values', () => {
+    // A filler once wrote enum names letter by letter ("C O M P L E T E D") into 8 locales.
+    it('never holds an enum name split into letters', () => {
+        const spaced = /^(?:[A-Z]_? ){2,}[A-Z_]+$/;
+        const found: string[] = [];
+        const walk = (value: unknown, path: string) => {
+            if (typeof value === 'string') {
+                if (spaced.test(value)) found.push(path);
+            } else if (value && typeof value === 'object') {
+                for (const [key, child] of Object.entries(value)) walk(child, `${path}.${key}`);
+            }
+        };
+        for (const [locale, bundle] of Object.entries(activeLocales)) walk(bundle, locale);
+        expect(found).toEqual([]);
+    });
+
+    // The same filler also wrote a key's own name as its value ("Delete Confirm", "Subtitle").
+    it('never holds the key name spelled out where English says something else', () => {
+        const enValues = new Map<string, string>();
+        const flatten = (value: unknown, path: string[], visit: (path: string[], value: string) => void) => {
+            if (typeof value === 'string') visit(path, value);
+            else if (value && typeof value === 'object') {
+                for (const [key, child] of Object.entries(value)) flatten(child, [...path, key], visit);
+            }
+        };
+        flatten(en, [], (path, value) => enValues.set(path.join('.'), value));
+        const found: string[] = [];
+        for (const [locale, bundle] of Object.entries(activeLocales)) {
+            if (locale === 'en') continue;
+            flatten(bundle, [], (path, value) => {
+                const segment = path[path.length - 1];
+                if (segment.length < 3) return;
+                const spelled = segment.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/_/g, ' ');
+                const titled = spelled.replace(/(^| )([a-z])/g, (_match, space: string, letter: string) => space + letter.toUpperCase());
+                if ((value === spelled || value === titled) && value !== enValues.get(path.join('.'))) {
+                    found.push(`${locale}.${path.join('.')}`);
+                }
+            });
+        }
+        expect(found).toEqual([]);
+    });
+
+    it('translates every survey status in every locale', () => {
+        const keys = Object.keys(en.surveys.statuses).sort();
+        for (const [locale, bundle] of Object.entries(activeLocales)) {
+            const statuses = bundle.surveys.statuses as Record<string, string>;
+            expect(Object.keys(statuses).sort(), locale).toEqual(keys);
+            for (const key of keys) expect(statuses[key], `${locale}.${key}`).not.toBe(key);
+        }
+    });
+});
+
 describe('locale asset cache resilience', () => {
     afterEach(() => {
         vi.useRealTimers();

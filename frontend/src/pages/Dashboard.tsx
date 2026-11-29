@@ -397,7 +397,7 @@ export default function Dashboard() {
                     {(() => {
                         // Real data wiring — widgets without props render an empty state
                         const widgetProps: Record<string, object> = {
-                            'certs-expiring': { count: stats.expiringCerts ?? 0 },
+                            'certs-expiring': { count: stats.expiringCerts ?? 0, expiredCount: stats.expiredCerts ?? 0 },
                         };
                         return sectorWidgets.map((W) => {
                             const Comp = W.component;

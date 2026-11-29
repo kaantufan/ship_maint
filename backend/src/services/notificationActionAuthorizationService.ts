@@ -12,6 +12,8 @@ const UUID_PATH_SEGMENT = '[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-
 const WORK_ORDER_PATH = new RegExp(`^/work-orders/(${UUID_PATH_SEGMENT})$`, 'i');
 const MATERIAL_REQUEST_PATH = new RegExp(`^/material-requests/(${UUID_PATH_SEGMENT})$`, 'i');
 const PURCHASE_ORDER_PATH = new RegExp(`^/purchase-orders/(${UUID_PATH_SEGMENT})$`, 'i');
+const CERTIFICATE_PATH = new RegExp(`^/certificates/(${UUID_PATH_SEGMENT})$`, 'i');
+const SURVEY_PATH = new RegExp(`^/surveys/(${UUID_PATH_SEGMENT})$`, 'i');
 
 type NotificationActionMetadata = {
   actionUrl?: unknown;
@@ -167,6 +169,24 @@ export async function authorizeNotificationAction(
       // Lower roles may open only their own request; managers and admins retain
       // the broader facility-scoped reader contract.
       assertCanReadMaterialRequest({ ...actor, name: '' }, request);
+    } catch {
+      fail(403, 'NOTIFICATION_ACTION_FORBIDDEN', 'Notification action is no longer available');
+    }
+    return { notificationId: notification.id, actionUrl };
+  }
+
+  // Certificate and survey reminders: readable by anyone who can still see the vessel.
+  const certificateMatch = CERTIFICATE_PATH.exec(actionUrl);
+  const surveyMatch = certificateMatch ? null : SURVEY_PATH.exec(actionUrl);
+  if (certificateMatch || surveyMatch) {
+    const where = { id: (certificateMatch ?? surveyMatch)![1], companyId: actor.companyId };
+    const record = certificateMatch
+      ? await db.certificate.findFirst({ where, select: { id: true, facilityId: true } })
+      : await db.survey.findFirst({ where, select: { id: true, facilityId: true } });
+    if (!record) fail(403, 'NOTIFICATION_ACTION_FORBIDDEN', 'Notification action is no longer available');
+    assertFacilitySnapshot(record.facilityId, snapshotFacilityId);
+    try {
+      await assertEntityFacilityAccess(db, actor, record.facilityId);
     } catch {
       fail(403, 'NOTIFICATION_ACTION_FORBIDDEN', 'Notification action is no longer available');
     }

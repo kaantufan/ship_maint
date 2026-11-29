@@ -398,6 +398,7 @@
     "projectMilestones": "معالم المشروع",
     "complianceRatio": "{{compliant}} من {{total}} متوافق",
     "noUpcomingExpirations": "لا توجد تواريخ انتهاء صلاحية قادمة",
+    "expiredCerts": "منتهية الصلاحية بالفعل: {{count}}",
     "slaMet": "SLA محقق",
     "atRisk": "في خطر",
     "breach": "خرق",
@@ -1461,16 +1462,15 @@
   "surveys": {
     "clearFilters": "مسح عوامل التصفية",
     "statuses": {
-      "DUE_SOON": "D U E_ S O O N",
-      "SCHEDULED": "S C H E D U L E D",
-      "OVERDUE": "O V E R D U E",
-      "POSTPONED": "P O S T P O N E D",
-      "COMPLETED": "C O M P L E T E D",
-      "IN_PROGRESS": "I N_ P R O G R E S S"
+      "DUE_SOON": "مستحقة قريبًا",
+      "SCHEDULED": "مجدولة",
+      "OVERDUE": "متأخرة",
+      "POSTPONED": "مؤجلة",
+      "COMPLETED": "مكتملة",
+      "IN_PROGRESS": "قيد التنفيذ"
     },
-    "findingsPlural": "Findings Plural",
     "addFirst": "إضافة أول عنصر",
-    "notesPlaceholder": "Notes Placeholder",
+    "notesPlaceholder": "ملاحظات إضافية...",
     "classSocietyRequired": "هيئة التصنيف مطلوبة",
     "update": "تحديث",
     "notes": "الملاحظات",
@@ -1479,9 +1479,9 @@
     "create": "إنشاء",
     "allTypes": "جميع الأنواع",
     "updated": "تم التحديث",
-    "noSurveysFilterHint": "No Surveys Filter Hint",
+    "noSurveysFilterHint": "جرّب تغيير عوامل التصفية",
     "createFailed": "فشل الإنشاء",
-    "descriptionPlaceholder": "Description Placeholder",
+    "descriptionPlaceholder": "وصف المعاينة أو نطاقها...",
     "dueToday": "مستحق اليوم",
     "surveyorEmailPlaceholder": "surveyor@example.com",
     "statusUpdateFailed": "فشل تحديث الحالة",
@@ -1492,8 +1492,7 @@
     "statusUpdated": "تم تحديث الحالة",
     "noSurveysHint": "ابدأ بإضافة أول معاينة",
     "estimatedCost": "التكلفة المقدرة",
-    "subtitle": "Subtitle",
-    "surveyorNamePlaceholder": "Surveyor Name Placeholder",
+    "surveyorNamePlaceholder": "اسم المعاين",
     "deleteTitle": "حذف المعاينة",
     "delete": "حذف",
     "classSociety": "هيئة التصنيف",
@@ -1511,12 +1510,12 @@
     "edit": "تعديل",
     "windowEnd": "نهاية النافذة الزمنية",
     "surveyorName": "اسم المعاين",
-    "loadErrorDesc": "Load Error Desc",
+    "loadErrorDesc": "تحقق من اتصالك وحاول مرة أخرى.",
     "status": "الحالة",
     "noSurveys": "لا توجد معاينات",
     "markCompleted": "تعليم كمكتمل",
     "typeRequired": "النوع مطلوب",
-    "deleteConfirm": "Delete Confirm",
+    "deleteConfirm": "هل تريد حذف هذه المعاينة؟ لا يمكن التراجع عن هذا الإجراء.",
     "search": "بحث",
     "windowStart": "بداية النافذة الزمنية",
     "cancel": "إلغاء",
@@ -1532,6 +1531,8 @@
     "noNumber": "لا يوجد رقم",
     "selectFacilityHint": "اختر {{facility}} لعرض الشهادات المتاحة",
     "updateStatus": "تحديث الحالة",
+    "statusFollowsDueDate": "تتحدد حالات مجدولة وقريبة ومتأخرة من تاريخ الاستحقاق. لتسجيل تمديد، غيّر تاريخ الاستحقاق أو اختر مؤجلة.",
+    "followDueDate": "حسب تاريخ الاستحقاق",
     "types": {
       "ANNUAL": "المعاينة السنوية",
       "INTERMEDIATE": "المعاينة الوسيطة",
@@ -1902,6 +1903,11 @@
     "statusMismatch": "يلزم تحديث الحالة",
     "viewDocument": "عرض المستند",
     "renewed": "مُجدَّدة",
+    "renew": "تجديد",
+    "renewTitle": "تجديد الشهادة",
+    "renewHint": "تبقى الشهادة الحالية في السجل بحالة \"مُجدَّدة\"، وتُنشأ شهادة جديدة بالتواريخ أدناه.",
+    "renewSuccess": "تم تجديد الشهادة",
+    "renewFailed": "تعذّر تجديد الشهادة",
     "checkExpiry": "التحقق من الانتهاء",
     "issuedBy": "جهة الإصدار",
     "name": "اسم الشهادة",
@@ -2342,7 +2348,25 @@
     "all": "الكل",
     "close": "إغلاق الإشعار",
     "markAsRead": "تعليم كمقروء",
-    "deleteNotification": "حذف الإشعار"
+    "deleteNotification": "حذف الإشعار",
+    "reminders": {
+      "certificateExpiring": {
+        "title": "شهادة على وشك الانتهاء: {{name}}",
+        "message": "تنتهي {{name}} ({{facility}}) خلال {{days}} يومًا، في {{date}}."
+      },
+      "certificateExpired": {
+        "title": "شهادة منتهية: {{name}}",
+        "message": "انتهت {{name}} ({{facility}}) في {{date}}."
+      },
+      "surveyDue": {
+        "title": "معاينة مستحقة: {{name}}",
+        "message": "تستحق {{name}} ({{facility}}) خلال {{days}} يومًا، في {{date}}."
+      },
+      "surveyOverdue": {
+        "title": "معاينة متأخرة: {{name}}",
+        "message": "كانت {{name}} ({{facility}}) مستحقة في {{date}}."
+      }
+    }
   },
   "sla": {
     "facilityRequired": "اختر منشأة قبل إعداد SLA.",

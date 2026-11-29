@@ -201,6 +201,12 @@ export const surveysAPI = {
         return data;
     },
 
+    /** Hand an in-progress or postponed survey back to its due date (the server picks the status). */
+    followDueDate: async (id: string) => {
+        const { data } = await api.patch(`/surveys/${id}/status`, { followDueDate: true });
+        return data;
+    },
+
     createFinding: async (surveyId: string, finding: {
         description: string;
         severity: SurveyEvidenceFinding['severity'];

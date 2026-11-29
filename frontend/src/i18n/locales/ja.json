@@ -398,6 +398,7 @@
     "projectMilestones": "プロジェクトマイルストーン",
     "complianceRatio": "{{total}}件中{{compliant}}件が準拠",
     "noUpcomingExpirations": "近日中の期限切れはありません",
+    "expiredCerts": "期限切れ: {{count}} 件",
     "slaMet": "SLA達成",
     "atRisk": "リスクあり",
     "breach": "違反",
@@ -1468,7 +1469,6 @@
       "COMPLETED": "完了",
       "IN_PROGRESS": "進行中"
     },
-    "findingsPlural": "件の指摘事項",
     "addFirst": "最初のサーベイを追加",
     "notesPlaceholder": "追加メモ...",
     "classSocietyRequired": "船級協会は必須です",
@@ -1492,7 +1492,6 @@
     "statusUpdated": "ステータスが更新されました",
     "noSurveysHint": "新しいサーベイを追加して始めましょう",
     "estimatedCost": "見積コスト",
-    "subtitle": "件のサーベイ記録",
     "surveyorNamePlaceholder": "検査員の氏名",
     "deleteTitle": "サーベイを削除",
     "delete": "削除",
@@ -1532,6 +1531,8 @@
     "noNumber": "番号なし",
     "selectFacilityHint": "利用可能な証明書を確認するには{{facility}}を選択してください",
     "updateStatus": "ステータスを更新",
+    "statusFollowsDueDate": "予定・まもなく期限・期限超過は期限日から自動で決まります。延長は期限日を変更するか「延期」を選んで記録してください。",
+    "followDueDate": "期限日に従う",
     "types": {
       "ANNUAL": "年次検査",
       "INTERMEDIATE": "中間検査",
@@ -1902,6 +1903,11 @@
     "statusMismatch": "ステータスの更新が必要です",
     "viewDocument": "ドキュメントを表示",
     "renewed": "更新済み",
+    "renew": "更新",
+    "renewTitle": "証明書を更新",
+    "renewHint": "現在の証明書は「更新済み」として履歴に残り、以下の日付で新しい証明書が作成されます。",
+    "renewSuccess": "証明書を更新しました",
+    "renewFailed": "証明書を更新できませんでした",
     "checkExpiry": "期限を確認",
     "issuedBy": "発行者",
     "name": "証明書名",
@@ -2342,7 +2348,25 @@
     "all": "すべて",
     "close": "通知を閉じる",
     "markAsRead": "既読にする",
-    "deleteNotification": "通知を削除"
+    "deleteNotification": "通知を削除",
+    "reminders": {
+      "certificateExpiring": {
+        "title": "証明書の期限が近づいています: {{name}}",
+        "message": "{{name}}（{{facility}}）は{{days}}日後の{{date}}に期限切れになります。"
+      },
+      "certificateExpired": {
+        "title": "証明書の期限が切れました: {{name}}",
+        "message": "{{name}}（{{facility}}）は{{date}}に期限切れになりました。"
+      },
+      "surveyDue": {
+        "title": "サーベイの期日が近づいています: {{name}}",
+        "message": "{{name}}（{{facility}}）の期日は{{days}}日後の{{date}}です。"
+      },
+      "surveyOverdue": {
+        "title": "サーベイの期日を過ぎています: {{name}}",
+        "message": "{{name}}（{{facility}}）の期日は{{date}}でした。"
+      }
+    }
   },
   "sla": {
     "facilityRequired": "SLA を設定する前に施設を選択してください。",

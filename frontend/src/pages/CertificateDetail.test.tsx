@@ -1,10 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { format } from 'date-fns';
 
 const mocks = vi.hoisted(() => ({
     navigate: vi.fn(),
     invalidateQueries: vi.fn(),
-    certificatesAPI: { getById: vi.fn(), delete: vi.fn() },
+    certificatesAPI: { getById: vi.fn(), delete: vi.fn(), renew: vi.fn() },
+    toast: { success: vi.fn(), error: vi.fn() },
+    canRenew: true,
 }));
 
 vi.mock('react-router-dom', async (importOriginal) => {
@@ -19,7 +22,10 @@ vi.mock('../services/api', () => ({ certificatesAPI: mocks.certificatesAPI }));
 vi.mock('../store/authStore', () => ({
     useAuthStore: () => ({ user: { role: 'ADMIN' } }),
     canWriteWithPermission: () => true,
+    isRoleAtLeast: () => mocks.canRenew,
+    hasPermission: () => true,
 }));
+vi.mock('react-hot-toast', () => ({ default: mocks.toast }));
 vi.mock('../hooks/useTerminology', () => ({ useTerminology: () => ({ facility: 'Vessel' }) }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('framer-motion', () => ({ motion: new Proxy({}, { get: (_target, tag) => tag }) }));
@@ -83,5 +89,79 @@ describe('CertificateDetail renewal evidence', () => {
         expect(screen.queryByRole('link', { name: /certificates\.viewDocument/ })).toBeNull();
         expect(screen.getAllByText('javascript:alert(1)').length).toBeGreaterThan(0);
         certificate.documentUrl = null as never;
+    });
+});
+
+describe('CertificateDetail renewal', () => {
+    const current = { ...certificate, renewedCertificate: null, previousCertificate: null, status: 'EXPIRING_SOON' };
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mocks.canRenew = true;
+        Object.assign(certificate, current);
+    });
+
+    // The modal's submit button shares the header button's label; it comes last in the page.
+    const submit = () => {
+        const buttons = screen.getAllByRole('button', { name: 'certificates.renew' });
+        fireEvent.click(buttons[buttons.length - 1]);
+    };
+    const open = () => {
+        render(<CertificateDetail />);
+        fireEvent.click(screen.getByRole('button', { name: /certificates\.renew$/ }));
+    };
+
+    it('renews through the backend endpoint and opens the new certificate', async () => {
+        mocks.certificatesAPI.renew.mockResolvedValue({ data: { id: 'certificate-next' } });
+        open();
+        expect(screen.getByLabelText(/certificates\.issuedDate/)).toHaveValue(format(new Date(), 'yyyy-MM-dd'));
+        fireEvent.change(screen.getByLabelText(/certificates\.issuedDate/), { target: { value: '2026-12-01' } });
+        fireEvent.change(screen.getByLabelText(/certificates\.expiryDate/), { target: { value: '2031-12-01' } });
+        fireEvent.change(screen.getByLabelText('certificates.certificateNo'), { target: { value: ' CERT-200 ' } });
+        expect(screen.getByLabelText('certificates.issuedBy')).toHaveValue('Flag State');
+        submit();
+
+        await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith('/certificates/certificate-next'));
+        expect(mocks.certificatesAPI.renew).toHaveBeenCalledWith('certificate-current', {
+            issuedDate: '2026-12-01',
+            expiryDate: '2031-12-01',
+            certificateNo: 'CERT-200',
+            issuedBy: 'Flag State',
+            notes: undefined,
+        });
+        expect(mocks.invalidateQueries).toHaveBeenCalledWith({ queryKey: ['certificates'] });
+        expect(mocks.toast.success).toHaveBeenCalledWith('certificates.renewSuccess');
+    });
+
+    it('stops an expiry date that is not after the issue date before calling the server', () => {
+        open();
+        fireEvent.change(screen.getByLabelText(/certificates\.issuedDate/), { target: { value: '2026-12-01' } });
+        fireEvent.change(screen.getByLabelText(/certificates\.expiryDate/), { target: { value: '2026-12-01' } });
+        submit();
+
+        expect(mocks.toast.error).toHaveBeenCalledWith('certificates.expiryBeforeIssue');
+        expect(mocks.certificatesAPI.renew).not.toHaveBeenCalled();
+    });
+
+    it('shows the server reason when the renewal is refused', async () => {
+        mocks.certificatesAPI.renew.mockRejectedValue({ response: { data: { error: { code: 'CERTIFICATE_RENEWAL_CONFLICT' } } } });
+        open();
+        fireEvent.change(screen.getByLabelText(/certificates\.expiryDate/), { target: { value: '2099-01-01' } });
+        submit();
+
+        await waitFor(() => expect(mocks.toast.error).toHaveBeenCalledWith(['errors.CERTIFICATE_RENEWAL_CONFLICT', 'certificates.renewFailed']));
+        expect(mocks.navigate).not.toHaveBeenCalled();
+    });
+
+    it('hides Renew from users the endpoint rejects and on a certificate already renewed', () => {
+        mocks.canRenew = false;
+        const { unmount } = render(<CertificateDetail />);
+        expect(screen.queryByRole('button', { name: /certificates\.renew$/ })).toBeNull();
+        unmount();
+
+        mocks.canRenew = true;
+        Object.assign(certificate, { status: 'RENEWED' });
+        render(<CertificateDetail />);
+        expect(screen.queryByRole('button', { name: /certificates\.renew$/ })).toBeNull();
     });
 });

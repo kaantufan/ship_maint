@@ -37,6 +37,10 @@ import {
     surveyStatusColorClass,
 } from '../lib/surveyLabels';
 
+/** Set by the due date on the server, never by a button. */
+const DATE_DRIVEN_STATUSES = new Set<SurveyStatus>([SurveyStatus.SCHEDULED, SurveyStatus.DUE_SOON, SurveyStatus.OVERDUE]);
+const FOLLOW_DUE_DATE = 'FOLLOW_DUE_DATE';
+
 const MALWARE_STATUS_KEYS: Record<string, string> = {
     NOT_SCANNED: 'manuals.malwareStatus.NOT_SCANNED',
     PENDING: 'manuals.malwareStatus.PENDING',
@@ -66,7 +70,9 @@ export default function SurveyDetail() {
 
     // Status mutation
     const statusMutation = useMutation({
-        mutationFn: (status: SurveyStatus) => surveysAPI.updateStatus(id!, status),
+        mutationFn: (status: SurveyStatus | typeof FOLLOW_DUE_DATE) => (status === FOLLOW_DUE_DATE
+            ? surveysAPI.followDueDate(id!)
+            : surveysAPI.updateStatus(id!, status)),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: queryKeys.surveys.detail(id!) });
             queryClient.invalidateQueries({ queryKey: queryKeys.surveys.all() });
@@ -228,8 +234,10 @@ export default function SurveyDetail() {
                     <label className="label text-xs uppercase tracking-wide">
                         {i18t('surveys.updateStatus')}
                     </label>
+                    <p className="text-xs text-n-muted mt-1">{i18t('surveys.statusFollowsDueDate')}</p>
                     <div className="flex flex-wrap gap-2 mt-2">
-                        {SURVEY_STATUS_DEFINITIONS.map((option) => (
+                        {/* Scheduled, due soon and overdue follow the due date (the daily job sets them). */}
+                        {SURVEY_STATUS_DEFINITIONS.filter((option) => !DATE_DRIVEN_STATUSES.has(option.value)).map((option) => (
                             <button
                                 key={option.value}
                                 onClick={() => statusMutation.mutate(option.value as SurveyStatus)}
@@ -246,6 +254,16 @@ export default function SurveyDetail() {
                                 {resolveSurveyStatusLabel(option.value, i18t)}
                             </button>
                         ))}
+                        {(survey.status === SurveyStatus.IN_PROGRESS || survey.status === SurveyStatus.POSTPONED) && (
+                            // Back to the due date; a completed survey is not reopened.
+                            <button
+                                onClick={() => statusMutation.mutate(FOLLOW_DUE_DATE)}
+                                disabled={statusMutation.isPending}
+                                className="px-3 py-1.5 rounded-lg text-sm font-medium bg-n-panel-alt hover:bg-n-border/40 text-n-muted"
+                            >
+                                {i18t('surveys.followDueDate')}
+                            </button>
+                        )}
                     </div>
                 </div>
             )}

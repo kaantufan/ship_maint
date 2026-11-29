@@ -122,6 +122,43 @@ describe('SurveyDetail canonical workflow', () => {
         });
     });
 
+    it('offers only person-set statuses; the due date decides scheduled, due soon and overdue', () => {
+        renderPage();
+
+        expect(screen.getByText('surveys.statusFollowsDueDate')).toBeInTheDocument();
+        for (const status of ['SCHEDULED', 'DUE_SOON', 'OVERDUE']) {
+            expect(screen.queryByRole('button', { name: `surveys.statuses.${status}` })).toBeNull();
+        }
+        for (const status of ['IN_PROGRESS', 'COMPLETED', 'POSTPONED']) {
+            expect(screen.getByRole('button', { name: `surveys.statuses.${status}` })).toBeInTheDocument();
+        }
+        // Already following its date: nothing to go back to.
+        expect(screen.queryByRole('button', { name: 'surveys.followDueDate' })).toBeNull();
+    });
+
+    it('returns a postponed survey to its due date', () => {
+        mocks.useQuery.mockReturnValue({
+            data: { data: { ...survey, status: SurveyStatus.POSTPONED } },
+            isLoading: false,
+            isError: false,
+        });
+        renderPage();
+
+        fireEvent.click(screen.getByRole('button', { name: 'surveys.followDueDate' }));
+        expect(mocks.statusMutate).toHaveBeenCalledWith('FOLLOW_DUE_DATE');
+    });
+
+    it('never offers to reopen a completed survey', () => {
+        mocks.useQuery.mockReturnValue({
+            data: { data: { ...survey, status: SurveyStatus.COMPLETED } },
+            isLoading: false,
+            isError: false,
+        });
+        renderPage();
+
+        expect(screen.queryByRole('button', { name: 'surveys.followDueDate' })).toBeNull();
+    });
+
     it('navigates edit exactly to the dedicated route form', () => {
         renderPage();
 

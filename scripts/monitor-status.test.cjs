@@ -81,7 +81,7 @@ const scheduledJobs = [...fs.readFileSync(path.join(root, 'backend', 'src', 'ser
 const freshHistory = scheduledJobs.map((name) => `${name}|60|completed`).join('\n');
 
 test('job scheduler check covers every pg-boss scheduled job and counts as a readiness failure', () => {
-  assert.equal(scheduledJobs.length, 9);
+  assert.equal(scheduledJobs.length, 10);
   const listed = monitorSource.match(/<<'JOBS'\n([\s\S]*?)\nJOBS\n/)[1].split('\n').map((line) => line.split(' ')[0]);
   assert.deepEqual([...listed].sort(), [...scheduledJobs].sort());
   assert.ok(monitorSource.includes('check_job_scheduler || monitor_record_readiness_failure'));

@@ -442,6 +442,7 @@
     "projectMilestones": "Project Milestones",
     "complianceRatio": "{{compliant}} of {{total}} compliant",
     "noUpcomingExpirations": "No upcoming expirations",
+    "expiredCerts": "{{count}} already expired",
     "slaMet": "SLA Met",
     "atRisk": "At Risk",
     "breach": "Breach",
@@ -1923,6 +1924,11 @@
     "notesPlaceholder": "Additional information about this certificate...",
     "expiryBeforeIssue": "Expiry date must be after issued date",
     "renewed": "Renewed",
+    "renew": "Renew",
+    "renewTitle": "Renew certificate",
+    "renewHint": "The current certificate stays in the history as renewed. A new certificate is created with the dates below.",
+    "renewSuccess": "Certificate renewed",
+    "renewFailed": "Could not renew the certificate",
     "suspended": "Suspended",
     "expiryUpdated": "{{count}} certificate(s) updated",
     "checkExpiryFailed": "Failed to check certificate expiry",
@@ -2007,7 +2013,25 @@
     "ago": "ago",
     "close": "Close notification",
     "markAsRead": "Mark as read",
-    "deleteNotification": "Delete notification"
+    "deleteNotification": "Delete notification",
+    "reminders": {
+      "certificateExpiring": {
+        "title": "Certificate expiring: {{name}}",
+        "message": "{{name}} ({{facility}}) expires in {{days}} days, on {{date}}."
+      },
+      "certificateExpired": {
+        "title": "Certificate expired: {{name}}",
+        "message": "{{name}} ({{facility}}) expired on {{date}}."
+      },
+      "surveyDue": {
+        "title": "Survey due: {{name}}",
+        "message": "{{name}} ({{facility}}) is due in {{days}} days, on {{date}}."
+      },
+      "surveyOverdue": {
+        "title": "Survey overdue: {{name}}",
+        "message": "{{name}} ({{facility}}) was due on {{date}}."
+      }
+    }
   },
   "manuals": {
     "title": "Manuals",
@@ -2213,7 +2237,6 @@
     "filter": "Filter",
     "finding": "Finding",
     "findings": "Findings",
-    "findingsPlural": "Findings",
     "loadError": "Failed to load surveys",
     "loadErrorDesc": "Check your connection and try again.",
     "markCompleted": "Mark Completed",
@@ -2236,7 +2259,6 @@
       "POSTPONED": "Postponed",
       "SCHEDULED": "Scheduled"
     },
-    "subtitle": "survey records",
     "surveyType": "Survey Type",
     "surveyor": "Surveyor",
     "surveyorEmail": "Surveyor Email",
@@ -2258,6 +2280,8 @@
     "noNumber": "No number",
     "selectFacilityHint": "Select a facility to see available certificates",
     "updateStatus": "Update Status",
+    "statusFollowsDueDate": "Scheduled, due soon and overdue follow the due date. To record an extension, change the due date or choose Postponed.",
+    "followDueDate": "Follow due date",
     "types": {
       "ANNUAL": "Annual Survey",
       "INTERMEDIATE": "Intermediate Survey",

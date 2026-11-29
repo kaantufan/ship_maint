@@ -398,6 +398,7 @@
     "projectMilestones": "Hitos del Proyecto",
     "complianceRatio": "{{compliant}} de {{total}} conformes",
     "noUpcomingExpirations": "No hay vencimientos próximos",
+    "expiredCerts": "Ya vencidos: {{count}}",
     "slaMet": "SLA Cumplido",
     "atRisk": "En Riesgo",
     "breach": "Incumplimiento",
@@ -1461,16 +1462,15 @@
   "surveys": {
     "clearFilters": "Borrar filtros",
     "statuses": {
-      "DUE_SOON": "D U E_ S O O N",
-      "SCHEDULED": "S C H E D U L E D",
-      "OVERDUE": "O V E R D U E",
-      "POSTPONED": "P O S T P O N E D",
-      "COMPLETED": "C O M P L E T E D",
-      "IN_PROGRESS": "I N_ P R O G R E S S"
+      "DUE_SOON": "Próxima",
+      "SCHEDULED": "Programada",
+      "OVERDUE": "Vencida",
+      "POSTPONED": "Pospuesta",
+      "COMPLETED": "Completada",
+      "IN_PROGRESS": "En curso"
     },
-    "findingsPlural": "Findings Plural",
     "addFirst": "Agregar la primera",
-    "notesPlaceholder": "Notes Placeholder",
+    "notesPlaceholder": "Notas adicionales...",
     "classSocietyRequired": "Se requiere sociedad de clasificación",
     "update": "Actualizar",
     "notes": "Notas",
@@ -1479,9 +1479,9 @@
     "create": "Crear",
     "allTypes": "Todos los tipos",
     "updated": "Actualizada",
-    "noSurveysFilterHint": "No Surveys Filter Hint",
+    "noSurveysFilterHint": "Pruebe a cambiar los filtros",
     "createFailed": "La creación falló",
-    "descriptionPlaceholder": "Description Placeholder",
+    "descriptionPlaceholder": "Descripción o alcance de la inspección...",
     "dueToday": "Vence hoy",
     "surveyorEmailPlaceholder": "Correo electrónico del inspector",
     "statusUpdateFailed": "No se pudo actualizar el estado",
@@ -1492,8 +1492,7 @@
     "statusUpdated": "Estado actualizado",
     "noSurveysHint": "Aún no se han agregado inspecciones",
     "estimatedCost": "Costo estimado",
-    "subtitle": "Subtitle",
-    "surveyorNamePlaceholder": "Surveyor Name Placeholder",
+    "surveyorNamePlaceholder": "Nombre del inspector",
     "deleteTitle": "Eliminar inspección",
     "delete": "Eliminar",
     "classSociety": "Sociedad de clasificación",
@@ -1511,12 +1510,12 @@
     "edit": "Editar",
     "windowEnd": "Fin de la ventana",
     "surveyorName": "Nombre del inspector",
-    "loadErrorDesc": "Load Error Desc",
+    "loadErrorDesc": "Compruebe su conexión e inténtelo de nuevo.",
     "status": "Estado",
     "noSurveys": "Sin inspecciones",
     "markCompleted": "Marcar como completada",
     "typeRequired": "Se requiere tipo",
-    "deleteConfirm": "Delete Confirm",
+    "deleteConfirm": "¿Seguro que desea eliminar esta inspección? Esta acción no se puede deshacer.",
     "search": "Buscar",
     "windowStart": "Inicio de la ventana",
     "cancel": "Cancelar",
@@ -1532,6 +1531,8 @@
     "noNumber": "Sin número",
     "selectFacilityHint": "Selecciona una instalación para ver los certificados disponibles",
     "updateStatus": "Actualizar Estado",
+    "statusFollowsDueDate": "Programada, próxima y vencida dependen de la fecha de vencimiento. Para registrar una prórroga, cambie la fecha de vencimiento o elija Pospuesta.",
+    "followDueDate": "Según la fecha de vencimiento",
     "types": {
       "ANNUAL": "Inspección anual",
       "INTERMEDIATE": "Inspección intermedia",
@@ -1902,6 +1903,11 @@
     "statusMismatch": "Se necesita actualizar el estado",
     "viewDocument": "Ver documento",
     "renewed": "Renovado",
+    "renew": "Renovar",
+    "renewTitle": "Renovar certificado",
+    "renewHint": "El certificado actual se conserva en el historial como renovado. Se crea un certificado nuevo con las fechas siguientes.",
+    "renewSuccess": "Certificado renovado",
+    "renewFailed": "No se pudo renovar el certificado",
     "checkExpiry": "Verificar vencimiento",
     "issuedBy": "Emitido por",
     "name": "Nombre del certificado",
@@ -2342,7 +2348,25 @@
     "all": "Todas",
     "close": "Cerrar notificación",
     "markAsRead": "Marcar como leída",
-    "deleteNotification": "Eliminar notificación"
+    "deleteNotification": "Eliminar notificación",
+    "reminders": {
+      "certificateExpiring": {
+        "title": "Certificado por vencer: {{name}}",
+        "message": "{{name}} ({{facility}}) vence en {{days}} días, el {{date}}."
+      },
+      "certificateExpired": {
+        "title": "Certificado vencido: {{name}}",
+        "message": "{{name}} ({{facility}}) venció el {{date}}."
+      },
+      "surveyDue": {
+        "title": "Inspección próxima: {{name}}",
+        "message": "{{name}} ({{facility}}) vence en {{days}} días, el {{date}}."
+      },
+      "surveyOverdue": {
+        "title": "Inspección vencida: {{name}}",
+        "message": "{{name}} ({{facility}}) debía realizarse el {{date}}."
+      }
+    }
   },
   "sla": {
     "facilityRequired": "Seleccione una instalación antes de configurar un SLA.",

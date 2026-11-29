@@ -3,6 +3,9 @@ import { getTenantPrisma } from '../config/tenantPrisma';
 import { authenticate } from '../middleware';
 import logger from '../config/logger';
 import cache, { cacheKey } from '../config/cache';
+import { CertificateStatus, SurveyStatus } from '@prisma/client';
+import { certificateStatusWhere, DATE_DERIVED_CERTIFICATE_STATUSES } from '../services/certificateService';
+import { DATE_DERIVED_SURVEY_STATUSES, surveyStatusWhere } from '../services/surveyService';
 
 const router = Router();
 const FLEET_CACHE_VERSION = 'v1';
@@ -104,19 +107,10 @@ router.get('/overview', authenticate, async (req: Request, res: Response) => {
                         gte: now,
                         lte: new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000)},
                     ...partFacilityFilter}}),
-            db.certificate.count({ where: { facilityId, expiryDate: { lt: now }, status: { not: 'RENEWED' } } }),
-            db.certificate.count({
-                where: {
-                    facilityId,
-                    expiryDate: {
-                        gte: now,
-                        lte: new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000)},
-                    status: { not: 'RENEWED' }}}),
-            db.survey.count({
-                where: {
-                    facilityId,
-                    dueDate: { lt: now },
-                    status: { notIn: ['COMPLETED', 'POSTPONED'] }}}),
+            // Same date rule as the certificate and survey cards, lists and badges.
+            db.certificate.count({ where: { facilityId, ...certificateStatusWhere(CertificateStatus.EXPIRED, now) } }),
+            db.certificate.count({ where: { facilityId, ...certificateStatusWhere(CertificateStatus.EXPIRING_SOON, now) } }),
+            db.survey.count({ where: { facilityId, ...surveyStatusWhere(SurveyStatus.OVERDUE, now) } }),
             db.workOrder.count({ where: { facilityId, status: { in: ['OPEN', 'IN_PROGRESS'] } } }),
         ]);
 
@@ -164,7 +158,6 @@ router.get('/health-scores', authenticate, async (req: Request, res: Response) =
         const db = getTenantPrisma(user.companyId) as any;
         const now = new Date();
         const sevenDaysLater = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
-        const thirtyDaysLater = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
 
         const facilities = await db.facility.findMany({
             where: { id: facilityId, deletedAt: null },
@@ -196,21 +189,9 @@ router.get('/health-scores', authenticate, async (req: Request, res: Response) =
                             deletedAt: null,
                             system: { facilityId, deletedAt: null },
                             nextMaintenanceDate: { gte: now, lte: sevenDaysLater }}}),
-                    db.certificate.count({
-                        where: {
-                            facilityId,
-                            expiryDate: { lt: now },
-                            status: { not: 'RENEWED' }}}),
-                    db.certificate.count({
-                        where: {
-                            facilityId,
-                            expiryDate: { gte: now, lte: thirtyDaysLater },
-                            status: { not: 'RENEWED' }}}),
-                    db.survey.count({
-                        where: {
-                            facilityId,
-                            dueDate: { lt: now },
-                            status: { notIn: ['COMPLETED', 'POSTPONED'] }}}),
+                    db.certificate.count({ where: { facilityId, ...certificateStatusWhere(CertificateStatus.EXPIRED, now) } }),
+                    db.certificate.count({ where: { facilityId, ...certificateStatusWhere(CertificateStatus.EXPIRING_SOON, now) } }),
+                    db.survey.count({ where: { facilityId, ...surveyStatusWhere(SurveyStatus.OVERDUE, now) } }),
                     db.part.count({
                         where: {
                             deletedAt: null,
@@ -297,7 +278,7 @@ router.get('/alerts', authenticate, async (req: Request, res: Response) => {
                 where: {
                     facilityId,
                     expiryDate: { lte: thirtyDays },
-                    status: { not: 'RENEWED' }},
+                    status: { in: DATE_DERIVED_CERTIFICATE_STATUSES }},
                 select: {
                     id: true,
                     name: true,
@@ -310,7 +291,7 @@ router.get('/alerts', authenticate, async (req: Request, res: Response) => {
                 where: {
                     facilityId,
                     dueDate: { lte: sevenDays },
-                    status: { notIn: ['COMPLETED', 'POSTPONED'] }},
+                    status: { in: DATE_DERIVED_SURVEY_STATUSES }},
                 select: {
                     id: true,
                     surveyType: true,
@@ -341,9 +322,9 @@ router.get('/alerts', authenticate, async (req: Request, res: Response) => {
         expiringCerts.forEach((c: any) => {
             const daysLeft = Math.ceil((new Date(c.expiryDate).getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
             alerts.push({
-                type: daysLeft <= 0 ? 'expired_certificate' : 'expiring_certificate',
-                severity: daysLeft <= 0 ? 'critical' : daysLeft <= 7 ? 'high' : 'medium',
-                title: daysLeft <= 0 ? `Expired: ${c.name}` : `Expiring: ${c.name}`,
+                type: daysLeft < 0 ? 'expired_certificate' : 'expiring_certificate',
+                severity: daysLeft < 0 ? 'critical' : daysLeft <= 7 ? 'high' : 'medium',
+                title: daysLeft < 0 ? `Expired: ${c.name}` : `Expiring: ${c.name}`,
                 subtitle: c.facility?.name,
                 facilityId: c.facility?.id,
                 facilityName: c.facility?.name,
@@ -355,9 +336,9 @@ router.get('/alerts', authenticate, async (req: Request, res: Response) => {
         overdueSurveys.forEach((s: any) => {
             const daysLeft = Math.ceil((new Date(s.dueDate).getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
             alerts.push({
-                type: daysLeft <= 0 ? 'overdue_survey' : 'upcoming_survey',
-                severity: daysLeft <= 0 ? 'critical' : 'high',
-                title: daysLeft <= 0 ? `Overdue survey: ${s.surveyType}` : `Upcoming survey: ${s.surveyType}`,
+                type: daysLeft < 0 ? 'overdue_survey' : 'upcoming_survey',
+                severity: daysLeft < 0 ? 'critical' : 'high',
+                title: daysLeft < 0 ? `Overdue survey: ${s.surveyType}` : `Upcoming survey: ${s.surveyType}`,
                 subtitle: `${s.facility?.name} · ${s.classSociety}`,
                 facilityId: s.facility?.id,
                 facilityName: s.facility?.name,

@@ -398,6 +398,7 @@
     "projectMilestones": "Вехи проекта",
     "complianceRatio": "{{compliant}} из {{total}} соответствуют",
     "noUpcomingExpirations": "Нет предстоящих истечений срока",
+    "expiredCerts": "Уже истекли: {{count}}",
     "slaMet": "SLA соблюдён",
     "atRisk": "Под угрозой",
     "breach": "Нарушение",
@@ -1461,16 +1462,15 @@
   "surveys": {
     "clearFilters": "Сбросить фильтры",
     "statuses": {
-      "DUE_SOON": "D U E_ S O O N",
-      "SCHEDULED": "S C H E D U L E D",
-      "OVERDUE": "O V E R D U E",
-      "POSTPONED": "P O S T P O N E D",
-      "COMPLETED": "C O M P L E T E D",
-      "IN_PROGRESS": "I N_ P R O G R E S S"
+      "DUE_SOON": "Скоро срок",
+      "SCHEDULED": "Запланировано",
+      "OVERDUE": "Просрочено",
+      "POSTPONED": "Отложено",
+      "COMPLETED": "Завершено",
+      "IN_PROGRESS": "Выполняется"
     },
-    "findingsPlural": "Findings Plural",
     "addFirst": "Добавить первое",
-    "notesPlaceholder": "Notes Placeholder",
+    "notesPlaceholder": "Дополнительные примечания...",
     "classSocietyRequired": "Требуется классификационное общество",
     "update": "Обновить",
     "notes": "Примечания",
@@ -1479,9 +1479,9 @@
     "create": "Создать",
     "allTypes": "Все типы",
     "updated": "Обновлено",
-    "noSurveysFilterHint": "No Surveys Filter Hint",
+    "noSurveysFilterHint": "Попробуйте изменить фильтры",
     "createFailed": "Не удалось создать",
-    "descriptionPlaceholder": "Description Placeholder",
+    "descriptionPlaceholder": "Описание или объём освидетельствования...",
     "dueToday": "Срок сегодня",
     "surveyorEmailPlaceholder": "Email инспектора",
     "statusUpdateFailed": "Не удалось обновить статус",
@@ -1492,8 +1492,7 @@
     "statusUpdated": "Статус обновлён",
     "noSurveysHint": "Освидетельствования не найдены",
     "estimatedCost": "Ориентировочная стоимость",
-    "subtitle": "Subtitle",
-    "surveyorNamePlaceholder": "Surveyor Name Placeholder",
+    "surveyorNamePlaceholder": "Имя инспектора",
     "deleteTitle": "Удалить освидетельствование",
     "delete": "Удалить",
     "classSociety": "Классификационное общество",
@@ -1511,12 +1510,12 @@
     "edit": "Изменить",
     "windowEnd": "Конец окна",
     "surveyorName": "Имя инспектора",
-    "loadErrorDesc": "Load Error Desc",
+    "loadErrorDesc": "Проверьте подключение и повторите попытку.",
     "status": "Статус",
     "noSurveys": "Нет освидетельствований",
     "markCompleted": "Отметить как завершённое",
     "typeRequired": "Требуется тип",
-    "deleteConfirm": "Delete Confirm",
+    "deleteConfirm": "Удалить это освидетельствование? Это действие нельзя отменить.",
     "search": "Поиск",
     "windowStart": "Начало окна",
     "cancel": "Отмена",
@@ -1532,6 +1531,8 @@
     "noNumber": "Без номера",
     "selectFacilityHint": "Выберите {{facility}}, чтобы увидеть доступные сертификаты",
     "updateStatus": "Обновить статус",
+    "statusFollowsDueDate": "Статусы «Запланировано», «Скоро срок» и «Просрочено» определяются сроком выполнения. Чтобы записать продление, измените срок или выберите «Отложено».",
+    "followDueDate": "По сроку",
     "types": {
       "ANNUAL": "Ежегодное освидетельствование",
       "INTERMEDIATE": "Промежуточное освидетельствование",
@@ -1902,6 +1903,11 @@
     "statusMismatch": "Требуется обновление статуса",
     "viewDocument": "Просмотреть документ",
     "renewed": "Продлён",
+    "renew": "Продлить",
+    "renewTitle": "Продлить сертификат",
+    "renewHint": "Текущий сертификат останется в истории как продлённый. С указанными ниже датами будет создан новый сертификат.",
+    "renewSuccess": "Сертификат продлён",
+    "renewFailed": "Не удалось продлить сертификат",
     "checkExpiry": "Проверить срок действия",
     "issuedBy": "Кем выдан",
     "name": "Название сертификата",
@@ -2342,7 +2348,25 @@
     "all": "Все",
     "close": "Закрыть уведомление",
     "markAsRead": "Отметить как прочитанное",
-    "deleteNotification": "Удалить уведомление"
+    "deleteNotification": "Удалить уведомление",
+    "reminders": {
+      "certificateExpiring": {
+        "title": "Срок сертификата истекает: {{name}}",
+        "message": "{{name}} ({{facility}}): срок истекает через {{days}} дн., {{date}}."
+      },
+      "certificateExpired": {
+        "title": "Срок сертификата истёк: {{name}}",
+        "message": "{{name}} ({{facility}}): срок истёк {{date}}."
+      },
+      "surveyDue": {
+        "title": "Скоро освидетельствование: {{name}}",
+        "message": "{{name}} ({{facility}}): срок через {{days}} дн., {{date}}."
+      },
+      "surveyOverdue": {
+        "title": "Освидетельствование просрочено: {{name}}",
+        "message": "{{name}} ({{facility}}): срок был {{date}}."
+      }
+    }
   },
   "sla": {
     "facilityRequired": "Выберите объект перед настройкой SLA.",

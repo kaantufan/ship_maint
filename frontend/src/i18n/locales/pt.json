@@ -398,6 +398,7 @@
     "projectMilestones": "Marcos do Projeto",
     "complianceRatio": "{{compliant}} de {{total}} em conformidade",
     "noUpcomingExpirations": "Nenhum vencimento próximo",
+    "expiredCerts": "Já expirados: {{count}}",
     "slaMet": "SLA Cumprido",
     "atRisk": "Em Risco",
     "breach": "Violação",
@@ -1461,16 +1462,15 @@
   "surveys": {
     "clearFilters": "Limpar filtros",
     "statuses": {
-      "DUE_SOON": "D U E_ S O O N",
-      "SCHEDULED": "S C H E D U L E D",
-      "OVERDUE": "O V E R D U E",
-      "POSTPONED": "P O S T P O N E D",
-      "COMPLETED": "C O M P L E T E D",
-      "IN_PROGRESS": "I N_ P R O G R E S S"
+      "DUE_SOON": "Próxima",
+      "SCHEDULED": "Agendada",
+      "OVERDUE": "Atrasada",
+      "POSTPONED": "Adiada",
+      "COMPLETED": "Concluída",
+      "IN_PROGRESS": "Em andamento"
     },
-    "findingsPlural": "Findings Plural",
     "addFirst": "Adicionar primeira",
-    "notesPlaceholder": "Notes Placeholder",
+    "notesPlaceholder": "Notas adicionais...",
     "classSocietyRequired": "Sociedade classificadora obrigatória",
     "update": "Atualizar",
     "notes": "Notas",
@@ -1479,9 +1479,9 @@
     "create": "Criar",
     "allTypes": "Todos os tipos",
     "updated": "Atualizada",
-    "noSurveysFilterHint": "No Surveys Filter Hint",
+    "noSurveysFilterHint": "Tente alterar os filtros",
     "createFailed": "Falha ao criar",
-    "descriptionPlaceholder": "Description Placeholder",
+    "descriptionPlaceholder": "Descrição ou escopo da vistoria...",
     "dueToday": "Vence hoje",
     "surveyorEmailPlaceholder": "E-mail do vistoriador",
     "statusUpdateFailed": "Falha ao atualizar o status",
@@ -1492,8 +1492,7 @@
     "statusUpdated": "Status atualizado",
     "noSurveysHint": "Comece adicionando sua primeira vistoria",
     "estimatedCost": "Custo estimado",
-    "subtitle": "Subtitle",
-    "surveyorNamePlaceholder": "Surveyor Name Placeholder",
+    "surveyorNamePlaceholder": "Nome do vistoriador",
     "deleteTitle": "Excluir vistoria",
     "delete": "Excluir",
     "classSociety": "Sociedade classificadora",
@@ -1511,12 +1510,12 @@
     "edit": "Editar",
     "windowEnd": "Fim da janela",
     "surveyorName": "Nome do vistoriador",
-    "loadErrorDesc": "Load Error Desc",
+    "loadErrorDesc": "Verifique sua conexão e tente novamente.",
     "status": "Status",
     "noSurveys": "Nenhuma vistoria",
     "markCompleted": "Marcar como concluída",
     "typeRequired": "Tipo obrigatório",
-    "deleteConfirm": "Delete Confirm",
+    "deleteConfirm": "Tem certeza de que deseja excluir esta vistoria? Esta ação não pode ser desfeita.",
     "search": "Pesquisar",
     "windowStart": "Início da janela",
     "cancel": "Cancelar",
@@ -1532,6 +1531,8 @@
     "noNumber": "Sem número",
     "selectFacilityHint": "Selecione uma instalação para ver os certificados disponíveis",
     "updateStatus": "Atualizar Status",
+    "statusFollowsDueDate": "Agendada, próxima e atrasada seguem a data de vencimento. Para registrar uma prorrogação, altere a data de vencimento ou escolha Adiada.",
+    "followDueDate": "Seguir a data de vencimento",
     "types": {
       "ANNUAL": "Vistoria anual",
       "INTERMEDIATE": "Vistoria intermediária",
@@ -1902,6 +1903,11 @@
     "statusMismatch": "Atualização de status necessária",
     "viewDocument": "Ver documento",
     "renewed": "Renovado",
+    "renew": "Renovar",
+    "renewTitle": "Renovar certificado",
+    "renewHint": "O certificado atual fica no histórico como renovado. Um novo certificado é criado com as datas abaixo.",
+    "renewSuccess": "Certificado renovado",
+    "renewFailed": "Não foi possível renovar o certificado",
     "checkExpiry": "Verificar validade",
     "issuedBy": "Emitido por",
     "name": "Nome do certificado",
@@ -2342,7 +2348,25 @@
     "all": "Todas",
     "close": "Fechar notificação",
     "markAsRead": "Marcar como lida",
-    "deleteNotification": "Excluir notificação"
+    "deleteNotification": "Excluir notificação",
+    "reminders": {
+      "certificateExpiring": {
+        "title": "Certificado a expirar: {{name}}",
+        "message": "{{name}} ({{facility}}) expira em {{days}} dias, em {{date}}."
+      },
+      "certificateExpired": {
+        "title": "Certificado expirado: {{name}}",
+        "message": "{{name}} ({{facility}}) expirou em {{date}}."
+      },
+      "surveyDue": {
+        "title": "Vistoria próxima: {{name}}",
+        "message": "{{name}} ({{facility}}) vence em {{days}} dias, em {{date}}."
+      },
+      "surveyOverdue": {
+        "title": "Vistoria atrasada: {{name}}",
+        "message": "{{name}} ({{facility}}) venceu em {{date}}."
+      }
+    }
   },
   "sla": {
     "facilityRequired": "Selecione uma instalação antes de configurar um SLA.",

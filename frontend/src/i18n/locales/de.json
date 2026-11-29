@@ -398,6 +398,7 @@
     "projectMilestones": "Projektmeilensteine",
     "complianceRatio": "{{compliant}} von {{total}} konform",
     "noUpcomingExpirations": "Keine bevorstehenden Ablauftermine",
+    "expiredCerts": "Bereits abgelaufen: {{count}}",
     "slaMet": "SLA Erfüllt",
     "atRisk": "Gefährdet",
     "breach": "Verletzung",
@@ -1550,6 +1551,11 @@
     "notes": "Notizen",
     "notesPlaceholder": "Zusätzliche Informationen zu diesem Zertifikat...",
     "renewed": "Erneuert",
+    "renew": "Erneuern",
+    "renewTitle": "Zertifikat erneuern",
+    "renewHint": "Das aktuelle Zertifikat bleibt als erneuert im Verlauf. Mit den folgenden Daten wird ein neues Zertifikat angelegt.",
+    "renewSuccess": "Zertifikat erneuert",
+    "renewFailed": "Zertifikat konnte nicht erneuert werden",
     "searchPlaceholder": "Zertifikate durchsuchen...",
     "status": "Status",
     "statusMismatch": "Statusaktualisierung erforderlich",
@@ -1822,7 +1828,25 @@
     "unread": "Ungelesen",
     "close": "Benachrichtigung schließen",
     "markAsRead": "Als gelesen markieren",
-    "deleteNotification": "Benachrichtigung löschen"
+    "deleteNotification": "Benachrichtigung löschen",
+    "reminders": {
+      "certificateExpiring": {
+        "title": "Zertifikat läuft ab: {{name}}",
+        "message": "{{name}} ({{facility}}) läuft in {{days}} Tagen ab, am {{date}}."
+      },
+      "certificateExpired": {
+        "title": "Zertifikat abgelaufen: {{name}}",
+        "message": "{{name}} ({{facility}}) ist am {{date}} abgelaufen."
+      },
+      "surveyDue": {
+        "title": "Besichtigung fällig: {{name}}",
+        "message": "{{name}} ({{facility}}) ist in {{days}} Tagen fällig, am {{date}}."
+      },
+      "surveyOverdue": {
+        "title": "Besichtigung überfällig: {{name}}",
+        "message": "{{name}} ({{facility}}) war am {{date}} fällig."
+      }
+    }
   },
   "onboarding": {
     "buttons": {
@@ -2190,12 +2214,12 @@
     "daysOverdue": "Tage überfällig",
     "daysRemaining": "Verbleibende Tage",
     "delete": "Löschen",
-    "deleteConfirm": "Delete Confirm",
+    "deleteConfirm": "Möchten Sie diese Besichtigung wirklich löschen? Dies kann nicht rückgängig gemacht werden.",
     "deleteFailed": "Löschen fehlgeschlagen",
     "deleteTitle": "Besichtigung löschen",
     "deleted": "Gelöscht",
     "description": "Beschreibung",
-    "descriptionPlaceholder": "Description Placeholder",
+    "descriptionPlaceholder": "Beschreibung oder Umfang der Besichtigung...",
     "dueDate": "Fälligkeitsdatum",
     "dueDateRequired": "Fälligkeitsdatum erforderlich",
     "dueToday": "Heute fällig",
@@ -2204,36 +2228,34 @@
     "filter": "Filter",
     "finding": "Feststellung",
     "findings": "Feststellungen",
-    "findingsPlural": "Findings Plural",
     "loadError": "Ladefehler",
-    "loadErrorDesc": "Load Error Desc",
+    "loadErrorDesc": "Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.",
     "markCompleted": "Als abgeschlossen markieren",
     "noDescription": "Keine Beschreibung",
     "noSurveys": "Keine Besichtigungen",
-    "noSurveysFilterHint": "No Surveys Filter Hint",
+    "noSurveysFilterHint": "Ändern Sie die Filter",
     "noSurveysHint": "Noch keine Besichtigungen. Beginnen Sie, indem Sie eine hinzufügen.",
     "notes": "Notizen",
-    "notesPlaceholder": "Notes Placeholder",
+    "notesPlaceholder": "Weitere Notizen...",
     "search": "Suche",
     "searchPlaceholder": "Besichtigungen durchsuchen...",
     "status": "Status",
     "statusUpdateFailed": "Statusaktualisierung fehlgeschlagen",
     "statusUpdated": "Status aktualisiert",
     "statuses": {
-      "COMPLETED": "C O M P L E T E D",
-      "DUE_SOON": "D U E_ S O O N",
-      "IN_PROGRESS": "I N_ P R O G R E S S",
-      "OVERDUE": "O V E R D U E",
-      "POSTPONED": "P O S T P O N E D",
-      "SCHEDULED": "S C H E D U L E D"
+      "COMPLETED": "Abgeschlossen",
+      "DUE_SOON": "Bald fällig",
+      "IN_PROGRESS": "In Bearbeitung",
+      "OVERDUE": "Überfällig",
+      "POSTPONED": "Verschoben",
+      "SCHEDULED": "Geplant"
     },
-    "subtitle": "Subtitle",
     "surveyType": "Besichtigungsart",
     "surveyor": "Besichtiger",
     "surveyorEmail": "E-Mail des Besichtigers",
     "surveyorEmailPlaceholder": "E-Mail des Besichtigers",
     "surveyorName": "Name des Besichtigers",
-    "surveyorNamePlaceholder": "Surveyor Name Placeholder",
+    "surveyorNamePlaceholder": "Name des Besichtigers",
     "title": "Besichtigungen",
     "typeRequired": "Typ erforderlich",
     "update": "Aktualisieren",
@@ -2249,6 +2271,8 @@
     "noNumber": "Keine Nummer",
     "selectFacilityHint": "Wählen Sie eine {{facility}} aus, um verfügbare Zertifikate zu sehen",
     "updateStatus": "Status aktualisieren",
+    "statusFollowsDueDate": "Geplant, bald fällig und überfällig ergeben sich aus dem Fälligkeitsdatum. Eine Verlängerung erfassen Sie, indem Sie das Fälligkeitsdatum ändern oder „Verschoben“ wählen.",
+    "followDueDate": "Nach Fälligkeitsdatum",
     "types": {
       "ANNUAL": "Jahresbesichtigung",
       "INTERMEDIATE": "Zwischenbesichtigung",

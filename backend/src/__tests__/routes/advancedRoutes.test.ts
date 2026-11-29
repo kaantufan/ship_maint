@@ -405,6 +405,18 @@ describe('Fleet Routes', () => {
             expect(res.body.data).toHaveProperty('healthStatus');
             expect(res.body.data.totalFacilities).toBe(1);
             expect(res.body.data.openWorkOrders).toBe(7);
+
+            // Same date rule as the cards, lists and badges: expired only a full day after the
+            // expiry date, never RENEWED or SUSPENDED; overdue surveys exclude person-set statuses.
+            const [expired, expiring] = mockPrisma.certificate.count.mock.calls.slice(-2).map(([args]: Array<{ where: { expiryDate: object } }>) => args.where);
+            const derivedCerts = { in: ['ACTIVE', 'EXPIRING_SOON', 'EXPIRED'] };
+            expect(expired).toMatchObject({ status: derivedCerts, expiryDate: { lte: expect.any(Date) } });
+            expect(Object.keys(expired.expiryDate)).toEqual(['lte']);
+            expect(expiring).toMatchObject({ status: derivedCerts, expiryDate: { gt: expect.any(Date), lte: expect.any(Date) } });
+            expect(mockPrisma.survey.count.mock.calls.at(-1)[0].where).toMatchObject({
+                status: { in: ['SCHEDULED', 'DUE_SOON', 'OVERDUE'] },
+                dueDate: { lte: expect.any(Date) },
+            });
         });
 
         it('calculates health score correctly with penalties', async () => {
