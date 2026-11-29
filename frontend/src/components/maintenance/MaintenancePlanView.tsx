@@ -29,6 +29,8 @@ type Translate = (key: string, options?: Record<string, unknown>) => string;
 export function remainingLabels(row: MaintenancePlanRow, t: Translate): string[] {
     const lines: string[] = [];
     if (row.daysOverdue !== null) lines.push(t('maintenancePlan.overdueDays', { value: row.daysOverdue }));
+    // Due today is not overdue yet (product rule); it becomes overdue the next day.
+    else if (row.daysRemaining === 0) lines.push(t('maintenancePlan.dueToday'));
     else if (row.daysRemaining !== null) lines.push(t('maintenancePlan.daysLeft', { value: row.daysRemaining }));
     if (row.hoursRemaining !== null) {
         lines.push(row.hoursRemaining < 0

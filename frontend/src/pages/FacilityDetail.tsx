@@ -761,7 +761,7 @@ export default function FacilityDetail() {
                                                                 {part.nextMaintenanceHours != null && (
                                                                     <span className={`ml-1 ${
                                                                         (part.nextMaintenanceHours - (part.currentRunningHours || 0)) <= 0 ? 'text-n-crit font-semibold' :
-                                                                        (part.nextMaintenanceHours - (part.currentRunningHours || 0)) <= (part.warningHoursBefore || 50) ? 'text-n-warn' :
+                                                                        (part.nextMaintenanceHours - (part.currentRunningHours || 0)) <= (part.warningHoursBefore ?? 50) ? 'text-n-warn' :
                                                                         ''
                                                                     }`}>
                                                                         / {Math.round(part.nextMaintenanceHours)}h

@@ -737,6 +737,7 @@
     "hoursLeft": "{{value}} sa kaldı",
     "overdueDays": "{{value}} gün gecikti",
     "overdueHours": "{{value}} sa gecikti",
+    "dueToday": "Bugün",
     "dueNow": "Vadesi şimdi",
     "createWorkOrder": "İş emri aç",
     "awaitingApproval": "Yapıldı, onay bekliyor",

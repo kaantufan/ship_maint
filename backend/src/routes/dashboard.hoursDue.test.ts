@@ -47,6 +47,7 @@ function trackedPart(id: string, current: number, next: number, nextDate: Date |
         runningHoursEnabled: true,
         currentRunningHours: current,
         nextMaintenanceHours: next,
+        warningDaysBefore: 7,
         warningHoursBefore: 50,
         system: { name: 'Propulsion', facility: { id: 'facility-1', name: 'MV One' } },
         ...extra,
@@ -123,11 +124,30 @@ describe('dashboard lists and counts equipment due by running hours (audit task 
         ]);
     });
 
+    it('uses the shared rule for dates: due today is upcoming, not overdue; a day later it is overdue by 1 day', async () => {
+        const startOfToday = new Date(Math.floor(now / DAY) * DAY);
+        const dateOnly = (id: string, date: Date) => ({ ...trackedPart(id, 0, 0, date), runningHoursEnabled: false, nextMaintenanceHours: null });
+        db.part.findMany.mockResolvedValue([
+            dateOnly('due-today', startOfToday),
+            dateOnly('due-yesterday', new Date(startOfToday.getTime() - DAY)),
+        ]);
+        const overdue = response();
+        await handler('/overdue')({ user: admin, query: {} }, overdue);
+        expect(overdue.body.data).toEqual([expect.objectContaining({ id: 'due-yesterday', daysOverdue: 1 })]);
+
+        const upcoming = response();
+        await handler('/upcoming')({ user: admin, query: {} }, upcoming);
+        expect(upcoming.body.data).toEqual([expect.objectContaining({ id: 'due-today', daysRemaining: 0 })]);
+        // The window starts a day back so a date due earlier today is read.
+        expect(db.part.findMany.mock.calls[1][0].where.OR[0].nextMaintenanceDate.gt.getTime()).toBe(now - DAY);
+
+        db.part.count.mockResolvedValueOnce(2);
+        const stats = response();
+        await handler('/stats')({ user: admin, query: {} }, stats);
+        expect(stats.body.data).toEqual(expect.objectContaining({ overdueMaintenance: 1, upcomingMaintenance: 1 }));
+    });
     it('counts each part once: hours overdue adds to overdue, hours in window adds to upcoming', async () => {
-        db.part.count
-            .mockResolvedValueOnce(10) // parts
-            .mockResolvedValueOnce(1) // overdue by date
-            .mockResolvedValueOnce(1); // upcoming by date (7 days)
+        db.part.count.mockResolvedValueOnce(10); // parts
         db.part.findMany.mockResolvedValue([
             trackedPart('a', 1520, 1500, new Date(now + 60 * DAY)), // overdue by hours only
             trackedPart('b', 1520, 1500, new Date(now - DAY)), // overdue by both: already counted
@@ -139,17 +159,17 @@ describe('dashboard lists and counts equipment due by running hours (audit task 
 
         await handler('/stats')({ user: admin, query: {} }, res);
 
-        // Date counts were 1 overdue (b) and 1 upcoming (c); a and c move to overdue, d joins upcoming.
+        // a, b, c are overdue (hours or date), d is due by hours, e is not due; each part once.
         expect(res.body.data).toEqual(expect.objectContaining({
             overdueMaintenance: 3,
             upcomingMaintenance: 1,
             criticalAlerts: 3,
             healthScore: 70,
         }));
+        // Every scheduled part is classified in memory by the shared rule (utils/maintenanceDue.ts).
         expect(db.part.findMany.mock.calls[0][0].where).toMatchObject({
             deletedAt: null,
-            runningHoursEnabled: true,
-            nextMaintenanceHours: { not: null },
+            OR: [{ nextMaintenanceDate: { not: null } }, { runningHoursEnabled: true, nextMaintenanceHours: { not: null } }],
             system: { deletedAt: null, facility: { deletedAt: null, isActive: true } },
         });
     });

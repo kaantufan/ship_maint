@@ -185,7 +185,8 @@ describe('GET /maintenance-plan filters, pagination and order', () => {
             'date-overdue-3d', 'hours-overdue-48h', 'due-in-an-hour', 'hours-soon-24h', 'date-soon-2d', 'planned-far',
         ]);
         expect(res.body.counts).toEqual({ OVERDUE: 2, DUE_SOON: 3, PLANNED: 1 });
-        expect(res.body.data[0]).toMatchObject({ status: 'OVERDUE', daysOverdue: 3, hoursRemaining: null, hoursTracked: false });
+        // Due 2 days 23 h ago: the due day itself does not count, so 2 days overdue.
+        expect(res.body.data[0]).toMatchObject({ status: 'OVERDUE', daysOverdue: 2, hoursRemaining: null, hoursTracked: false });
         expect(res.body.data[1]).toMatchObject({ status: 'OVERDUE', daysOverdue: null, hoursRemaining: -48, hoursTracked: true, intervalHours: 500 });
     });
 
@@ -294,7 +295,8 @@ describe('plan status agrees with the scheduler and the dashboard', () => {
     it('gives the expected status at each boundary', () => {
         const status = Object.fromEntries(boundaries().map((p) => [p.id, planDueState(p, new Date(now)).status]));
         expect(status).toEqual({
-            'date-was-due-earlier-today': 'OVERDUE',
+            // Product rule (29 Nov): due today is not overdue yet.
+            'date-was-due-earlier-today': 'DUE_SOON',
             'date-due-now': 'DUE_SOON',
             'date-at-warning-edge': 'DUE_SOON',
             'date-past-warning-edge': 'PLANNED',

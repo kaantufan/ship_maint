@@ -693,6 +693,7 @@
     "hoursLeft": "残り{{value}}時間",
     "overdueDays": "{{value}}日超過",
     "overdueHours": "{{value}}時間超過",
+    "dueToday": "本日期限",
     "dueNow": "今が期限",
     "createWorkOrder": "作業指示を作成",
     "awaitingApproval": "完了・承認待ち",

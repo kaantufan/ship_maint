@@ -693,6 +693,7 @@
     "hoursLeft": "متبقٍ {{value}} س",
     "overdueDays": "متأخر {{value}} يوم",
     "overdueHours": "متأخر {{value}} س",
+    "dueToday": "مستحق اليوم",
     "dueNow": "مستحق الآن",
     "createWorkOrder": "إنشاء أمر عمل",
     "awaitingApproval": "مُنجز، بانتظار الموافقة",

@@ -693,6 +693,7 @@
     "hoursLeft": "{{value}}시간 남음",
     "overdueDays": "{{value}}일 초과",
     "overdueHours": "{{value}}시간 초과",
+    "dueToday": "오늘 기한",
     "dueNow": "지금 기한",
     "createWorkOrder": "작업 지시 만들기",
     "awaitingApproval": "완료, 승인 대기",

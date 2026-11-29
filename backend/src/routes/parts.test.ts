@@ -149,6 +149,31 @@ describe('component facility visibility', () => {
     });
 });
 
+describe('GET /parts maintenance status (one due-state rule, utils/maintenanceDue.ts)', () => {
+    afterEach(() => vi.useRealTimers());
+
+    it('maps the shared rule to OVERDUE / WARNING / OK: due today is not overdue, hours at the threshold are, warning 0 means 0', async () => {
+        const now = Date.UTC(2026, 10, 29, 10);
+        const today = new Date(Date.UTC(2026, 10, 29));
+        vi.useFakeTimers({ now, toFake: ['Date'] });
+        const base = { warningDaysBefore: 7, runningHoursEnabled: false, currentRunningHours: 0, nextMaintenanceHours: null, warningHoursBefore: 50, system: { facility: { id: 'f', name: 'F' } }, maintenanceRecords: [] };
+        db.part.findMany.mockResolvedValue([
+            { ...base, id: 'today', nextMaintenanceDate: today },
+            { ...base, id: 'yesterday', nextMaintenanceDate: new Date(today.getTime() - 24 * 60 * 60 * 1000) },
+            { ...base, id: 'at-threshold', nextMaintenanceDate: null, runningHoursEnabled: true, currentRunningHours: 1500, nextMaintenanceHours: 1500 },
+            { ...base, id: 'warning-zero', nextMaintenanceDate: null, runningHoursEnabled: true, currentRunningHours: 1490, nextMaintenanceHours: 1500, warningHoursBefore: 0 },
+            { ...base, id: 'hours-soon', nextMaintenanceDate: null, runningHoursEnabled: true, currentRunningHours: 1490, nextMaintenanceHours: 1500 },
+        ]);
+        const res = createMockRes();
+        await getRouteHandler('get', '/')(createMockReq({ user: createMockPersonnel(), query: {} }), res);
+        const byId = Object.fromEntries((res.body as { data: Array<{ id: string }> }).data.map((part) => [part.id, part]));
+        expect(byId.today).toMatchObject({ maintenanceStatus: 'WARNING', daysRemaining: 0, hoursStatus: 'OK' });
+        expect(byId.yesterday).toMatchObject({ maintenanceStatus: 'OVERDUE', daysRemaining: -1 });
+        expect(byId['at-threshold']).toMatchObject({ maintenanceStatus: 'OVERDUE', hoursStatus: 'OVERDUE', hoursRemaining: 0 });
+        expect(byId['warning-zero']).toMatchObject({ maintenanceStatus: 'OK', hoursStatus: 'OK', hoursRemaining: 10 });
+        expect(byId['hours-soon']).toMatchObject({ maintenanceStatus: 'WARNING', hoursStatus: 'WARNING' });
+    });
+});
 describe('POST /parts failure response', () => {
     it('does not echo database error details to the client', async () => {
         db.system.findFirst.mockResolvedValue({ id: 'system-1' });

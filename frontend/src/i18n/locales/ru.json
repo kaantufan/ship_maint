@@ -693,6 +693,7 @@
     "hoursLeft": "осталось {{value}} ч",
     "overdueDays": "просрочено на {{value}} дн.",
     "overdueHours": "просрочено на {{value}} ч",
+    "dueToday": "Срок сегодня",
     "dueNow": "Срок сейчас",
     "createWorkOrder": "Создать наряд",
     "awaitingApproval": "Выполнено, ждёт утверждения",

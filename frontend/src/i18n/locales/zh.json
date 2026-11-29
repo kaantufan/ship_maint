@@ -693,6 +693,7 @@
     "hoursLeft": "剩余 {{value}} 小时",
     "overdueDays": "逾期 {{value}} 天",
     "overdueHours": "逾期 {{value}} 小时",
+    "dueToday": "今天到期",
     "dueNow": "现在到期",
     "createWorkOrder": "创建工单",
     "awaitingApproval": "已完成，待审批",

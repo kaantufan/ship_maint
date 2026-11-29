@@ -737,6 +737,7 @@
     "hoursLeft": "{{value}} h left",
     "overdueDays": "{{value}} d overdue",
     "overdueHours": "{{value}} h overdue",
+    "dueToday": "Due today",
     "dueNow": "Due now",
     "createWorkOrder": "Create work order",
     "awaitingApproval": "Done, awaiting approval",

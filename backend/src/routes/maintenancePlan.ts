@@ -4,8 +4,9 @@ import { getTenantPrisma } from '../config/tenantPrisma';
 import { authenticate } from '../middleware';
 import logger from '../config/logger';
 import { parsePositiveInteger } from '../utils/queryParams';
-import { OPEN_WORK_ORDER_STATUSES, plannedMaintenanceDue } from '../utils/workOrderScheduler';
-import { buildActivePartScope, hoursDue } from './dashboard';
+import { OPEN_WORK_ORDER_STATUSES } from '../utils/workOrderScheduler';
+import { maintenanceDueState, type DueFields } from '../utils/maintenanceDue';
+import { buildActivePartScope } from './dashboard';
 import {
     DOCUMENT_FACILITY_INCLUDE,
     FacilityScopeError,
@@ -39,39 +40,24 @@ const SCHEDULED_WHERE: Prisma.PartWhereInput[] = [
 export type PlanStatus = 'OVERDUE' | 'DUE_SOON' | 'PLANNED';
 const STATUS_RANK: Record<PlanStatus, number> = { OVERDUE: 0, DUE_SOON: 1, PLANNED: 2 };
 
-type DueInput = {
-    nextMaintenanceDate: Date | null;
-    warningDaysBefore: number;
-    runningHoursEnabled: boolean;
-    currentRunningHours: number;
-    nextMaintenanceHours: number | null;
-    warningHoursBefore: number;
-};
-
 /**
- * Plan status from the two existing rules, so the plan, the dashboard and the scheduler agree:
- * overdue is the dashboard's (date passed, or counter at/over its threshold); due soon is the
- * scheduler's window in which it opens the planned work order; otherwise planned.
+ * Plan status from the product-wide due-state rule (utils/maintenanceDue.ts), which the
+ * scheduler, the dashboard and the parts list use too; OK is shown as "planned".
  * `urgencyDays` merges date and hours into one ordering: days to the due date or the remaining
  * hours counted at 24 h a day (the earliest the counter can get there), whichever is sooner.
  */
-export function planDueState(part: DueInput, now: Date) {
-    const window = plannedMaintenanceDue(part, now);
-    const hours = hoursDue(part);
-    const dateOverdue = !!part.nextMaintenanceDate && part.nextMaintenanceDate.getTime() < now.getTime();
-    const status: PlanStatus = dateOverdue || hours.hoursOverdue
-        ? 'OVERDUE'
-        : window.dueByDate || window.dueByHours ? 'DUE_SOON' : 'PLANNED';
+export function planDueState(part: DueFields, now: Date) {
+    const due = maintenanceDueState(part, now);
+    const status: PlanStatus = due.status === 'OK' ? 'PLANNED' : due.status;
     const candidates = [
         part.nextMaintenanceDate ? (part.nextMaintenanceDate.getTime() - now.getTime()) / DAY_MS : null,
-        hours.hoursRemaining === null ? null : hours.hoursRemaining / 24,
+        due.hoursRemaining === null ? null : due.hoursRemaining / 24,
     ].filter((value): value is number => value !== null);
     return {
         status,
-        daysRemaining: window.daysUntilDue,
-        // Same arithmetic as GET /dashboard/overdue.
-        daysOverdue: dateOverdue ? Math.ceil((now.getTime() - part.nextMaintenanceDate!.getTime()) / DAY_MS) : null,
-        hoursRemaining: hours.hoursRemaining === null ? null : Math.round(hours.hoursRemaining),
+        daysRemaining: due.daysUntilDue,
+        daysOverdue: due.dateOverdue ? -due.daysUntilDue! : null,
+        hoursRemaining: due.hoursRemaining === null ? null : Math.round(due.hoursRemaining),
         urgencyDays: candidates.length ? Math.min(...candidates) : null,
     };
 }

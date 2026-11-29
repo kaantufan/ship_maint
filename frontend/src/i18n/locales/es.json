@@ -693,6 +693,7 @@
     "hoursLeft": "quedan {{value}} h",
     "overdueDays": "{{value}} d de retraso",
     "overdueHours": "{{value}} h de retraso",
+    "dueToday": "Vence hoy",
     "dueNow": "Vence ahora",
     "createWorkOrder": "Crear orden de trabajo",
     "awaitingApproval": "Hecho, pendiente de aprobación",

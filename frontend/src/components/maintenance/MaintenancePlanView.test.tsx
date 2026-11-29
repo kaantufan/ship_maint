@@ -309,6 +309,7 @@ describe('remainingLabels', () => {
     const t = (key: string, options?: Record<string, unknown>) => `${key}${options ? `:${options.value}` : ''}`;
     it('describes days and hours, due now at the threshold', () => {
         expect(remainingLabels(row('x', { daysRemaining: 5 }), t)).toEqual(['maintenancePlan.daysLeft:5']);
+        expect(remainingLabels(row('x', { daysRemaining: 0 }), t)).toEqual(['maintenancePlan.dueToday']);
         expect(remainingLabels(row('x', { daysRemaining: null, hoursRemaining: 0 }), t)).toEqual(['maintenancePlan.dueNow']);
         expect(remainingLabels(row('x', { daysRemaining: null, hoursRemaining: 120 }), t)).toEqual(['maintenancePlan.hoursLeft:120']);
         expect(remainingLabels(row('x', { daysRemaining: null }), t)).toEqual([]);

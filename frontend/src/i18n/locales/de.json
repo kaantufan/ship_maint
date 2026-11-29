@@ -693,6 +693,7 @@
     "hoursLeft": "noch {{value}} h",
     "overdueDays": "{{value}} T überfällig",
     "overdueHours": "{{value}} h überfällig",
+    "dueToday": "Heute fällig",
     "dueNow": "Jetzt fällig",
     "createWorkOrder": "Arbeitsauftrag anlegen",
     "awaitingApproval": "Erledigt, wartet auf Freigabe",

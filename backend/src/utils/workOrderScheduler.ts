@@ -10,6 +10,7 @@ import {
 import { retryOnWorkOrderNumberCollision } from '../services/workOrderService';
 import { notifyMobileRecordChanged } from '../services/mobileDeliveryNotifier';
 import logger from '../config/logger';
+import { maintenanceDueState } from './maintenanceDue';
 
 /** How long a cancelled planned order keeps an hours-due part from getting a new one. */
 const HOURS_CANCEL_COOL_OFF_DAYS = 14;
@@ -61,17 +62,10 @@ type DueFields = Pick<SchedulerPart,
  * Whether a part is due for planned work, by date or by running hours. Both use their warning
  * window: the calendar path opens the order warningDaysBefore days early, so the hours path opens
  * it warningHoursBefore hours early. Whichever comes first opens the one order of the cycle.
+ * The product-wide due-state function, so the scheduler, dashboard, parts list and plan agree.
  */
 export function plannedMaintenanceDue(part: DueFields, now: Date) {
-    const daysUntilDue = part.nextMaintenanceDate
-        ? Math.ceil((part.nextMaintenanceDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24))
-        : null;
-    const hoursRemaining = part.runningHoursEnabled && part.nextMaintenanceHours !== null
-        ? part.nextMaintenanceHours - part.currentRunningHours
-        : null;
-    const dueByDate = daysUntilDue !== null && daysUntilDue <= part.warningDaysBefore;
-    const dueByHours = hoursRemaining !== null && hoursRemaining <= part.warningHoursBefore;
-    return { daysUntilDue, hoursRemaining, dueByDate, dueByHours };
+    return maintenanceDueState(part, now);
 }
 
 const PRIORITY_RANK = { LOW: 0, MEDIUM: 1, HIGH: 2, CRITICAL: 3 } as const;
