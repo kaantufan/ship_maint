@@ -82,7 +82,7 @@ beforeEach(() => {
 
 describe('operator support inbox', () => {
     it('lists threads with the unread count, opens one, and renders hostile text inertly', async () => {
-        mocks.adminSupportAPI.list.mockResolvedValue([thread]);
+        mocks.adminSupportAPI.list.mockResolvedValue({ threads: [thread], hasMore: false });
         mocks.adminSupportAPI.get.mockResolvedValue({
             ...thread,
             messages: [{ id: 'message-1', body: HOSTILE, createdAt: '2026-11-29T09:00:00.000Z', senderAdminId: null }],
@@ -101,7 +101,7 @@ describe('operator support inbox', () => {
 
     it('ignores a feedback state in the URL on the threads tab (support role deep link)', async () => {
         setAdmin('PLATFORM_SUPPORT', ['support.read']);
-        mocks.adminSupportAPI.list.mockResolvedValue([]);
+        mocks.adminSupportAPI.list.mockResolvedValue({ threads: [], hasMore: false });
         renderPage(<AdminSupport />, '/admin/support?tab=feedback&status=NEW');
 
         expect(await screen.findByText('feedback.support.noInbox')).toBeInTheDocument();
@@ -109,7 +109,7 @@ describe('operator support inbox', () => {
     });
 
     it('filters by state and shows the empty state', async () => {
-        mocks.adminSupportAPI.list.mockResolvedValue([]);
+        mocks.adminSupportAPI.list.mockResolvedValue({ threads: [], hasMore: false });
         renderPage(<AdminSupport />);
 
         expect(await screen.findByText('feedback.support.noInbox')).toBeInTheDocument();
@@ -117,8 +117,34 @@ describe('operator support inbox', () => {
         await waitFor(() => expect(mocks.adminSupportAPI.list).toHaveBeenLastCalledWith({ status: 'OPEN' }));
     });
 
+    it('pages through threads with the state filter kept, and goes back to page 1 when the filter changes', async () => {
+        mocks.adminSupportAPI.list.mockImplementation(async ({ page = 1 }: { page?: number }) => ({
+            threads: [{ ...thread, id: `thread-${page}`, subject: `Thread on page ${page}` }],
+            hasMore: page < 2,
+        }));
+        renderPage(<AdminSupport />, '/admin/support?status=OPEN');
+
+        expect(await screen.findByText('Thread on page 1')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'common.previous' })).toBeDisabled();
+        fireEvent.click(screen.getByRole('button', { name: 'common.next' }));
+        expect(await screen.findByText('Thread on page 2')).toBeInTheDocument();
+        expect(mocks.adminSupportAPI.list).toHaveBeenLastCalledWith({ status: 'OPEN', page: 2 });
+        expect(screen.getByRole('button', { name: 'common.next' })).toBeDisabled();
+
+        fireEvent.change(screen.getByLabelText('common.status'), { target: { value: 'CLOSED' } });
+        await waitFor(() => expect(mocks.adminSupportAPI.list).toHaveBeenLastCalledWith({ status: 'CLOSED' }));
+    });
+
+    it('shows no pager when everything fits on one page', async () => {
+        mocks.adminSupportAPI.list.mockResolvedValue({ threads: [thread], hasMore: false });
+        renderPage(<AdminSupport />);
+
+        expect(await screen.findByText(`Pump alarm ${HOSTILE}`)).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'common.next' })).toBeNull();
+    });
+
     it('shows a retryable error when threads cannot be loaded', async () => {
-        mocks.adminSupportAPI.list.mockRejectedValueOnce(new Error('offline')).mockResolvedValue([]);
+        mocks.adminSupportAPI.list.mockRejectedValueOnce(new Error('offline')).mockResolvedValue({ threads: [], hasMore: false });
         renderPage(<AdminSupport />);
 
         const alert = await screen.findByRole('alert');
@@ -154,7 +180,7 @@ describe('operator support inbox', () => {
 
     it('keeps the support role on threads only and read-only without reply permission', async () => {
         setAdmin('PLATFORM_SUPPORT', ['support.read']);
-        mocks.adminSupportAPI.list.mockResolvedValue([thread]);
+        mocks.adminSupportAPI.list.mockResolvedValue({ threads: [thread], hasMore: false });
         mocks.adminSupportAPI.get.mockResolvedValue({ ...thread, messages: [] });
         renderPage(<AdminSupport />, '/admin/support?tab=feedback');
 

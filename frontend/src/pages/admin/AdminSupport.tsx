@@ -30,20 +30,22 @@ function Threads({ companyId }: { companyId: string }) {
     const status = (THREAD_STATUSES as readonly string[]).includes(params.get('status') ?? '') ? params.get('status')! : '';
     const [selectedId, setSelectedId] = useState('');
     const [reply, setReply] = useState('');
-    const threads = useQuery({ queryKey: ['admin', 'support', companyId, status], queryFn: () => adminSupportAPI.list({ ...(companyId ? { companyId } : {}), ...(status ? { status } : {}) }) });
+    const [page, setPage] = useState(1);
+    const threads = useQuery({ queryKey: ['admin', 'support', companyId, status, page], queryFn: () => adminSupportAPI.list({ ...(companyId ? { companyId } : {}), ...(status ? { status } : {}), ...(page > 1 ? { page } : {}) }) });
     const selected = useQuery({ queryKey: ['admin', 'support', 'thread', selectedId], queryFn: () => adminSupportAPI.get(selectedId), enabled: Boolean(selectedId) });
     const refresh = () => { void client.invalidateQueries({ queryKey: ['admin', 'support'] }); void client.invalidateQueries({ queryKey: ['admin', 'support-summary'] }); };
     // Opening a thread marks its tenant messages read on the server; refresh the unread badges.
     useEffect(() => {
         if (!selected.data) return;
-        void client.invalidateQueries({ queryKey: ['admin', 'support', companyId, status] });
+        void client.invalidateQueries({ queryKey: ['admin', 'support', companyId, status, page] });
         void client.invalidateQueries({ queryKey: ['admin', 'support-summary'] });
-    }, [client, companyId, selected.data, status]);
+    }, [client, companyId, page, selected.data, status]);
     const send = useMutation({ mutationFn: () => adminSupportAPI.reply(selectedId, reply), onSuccess: () => { setReply(''); refresh(); } });
     const setThreadStatus = useMutation({ mutationFn: (next: string) => adminSupportAPI.updateStatus(selectedId, next), onSuccess: refresh });
-    const changeStatusFilter = (value: string) => { const next = new URLSearchParams(params); if (value) next.set('status', value); else next.delete('status'); setParams(next); setSelectedId(''); };
+    const changeStatusFilter = (value: string) => { const next = new URLSearchParams(params); if (value) next.set('status', value); else next.delete('status'); setParams(next); setSelectedId(''); setPage(1); };
     const mutationError = send.error || setThreadStatus.error;
     const thread = selected.data;
+    const items = threads.data?.threads ?? [];
 
     return (
         <div className="grid gap-6 lg:grid-cols-[340px_1fr]">
@@ -57,9 +59,9 @@ function Threads({ companyId }: { companyId: string }) {
                 </div>
                 {threads.isLoading && <p className="p-5 text-sm text-n-muted">{t('common.loading')}</p>}
                 {threads.isError && <LoadFailed message={t('admin.inbox.loadFailed')} onRetry={() => void threads.refetch()} retryLabel={t('common.retry')} />}
-                {!threads.isLoading && !threads.isError && !threads.data?.length && <p className="p-5 text-sm text-n-muted">{t('feedback.support.noInbox')}</p>}
+                {!threads.isLoading && !threads.isError && !items.length && <p className="p-5 text-sm text-n-muted">{t('feedback.support.noInbox')}</p>}
                 <div className="divide-y divide-n-border">
-                    {(threads.data ?? []).map((item) => {
+                    {items.map((item) => {
                         const unread = item._count?.messages ?? 0;
                         return (
                             <button type="button" key={item.id} onClick={() => setSelectedId(item.id)} className={`block w-full px-5 py-4 text-left ${selectedId === item.id ? 'bg-n-accent/10' : ''}`}>
@@ -76,6 +78,13 @@ function Threads({ companyId }: { companyId: string }) {
                         );
                     })}
                 </div>
+                {(page > 1 || threads.data?.hasMore) && (
+                    <div className="flex items-center justify-between gap-3 border-t border-n-border p-4 text-xs text-n-muted">
+                        <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage(page - 1)}>{t('common.previous')}</Button>
+                        <span>{page}</span>
+                        <Button variant="outline" size="sm" disabled={!threads.data?.hasMore} onClick={() => setPage(page + 1)}>{t('common.next')}</Button>
+                    </div>
+                )}
             </section>
             <section className="card min-h-[480px] overflow-hidden">
                 {selected.isError && <LoadFailed message={t('admin.inbox.loadFailed')} onRetry={() => void selected.refetch()} retryLabel={t('common.retry')} />}

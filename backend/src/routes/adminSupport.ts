@@ -141,20 +141,26 @@ router.get(
     requireAdminPermission('support.read'),
     query('companyId').optional().isUUID(),
     query('status').optional().isIn(Object.values(SupportThreadStatus)),
+    query('page').optional().isInt({ min: 1, max: 10000 }).toInt(),
+    query('pageSize').optional().isInt({ min: 1, max: 100 }).toInt(),
     async (req, res) => {
         if (invalid(req, res)) return;
 
         try {
-            const threads = await prisma.supportThread.findMany({
+            const page = Number(req.query.page) || 1;
+            const pageSize = Number(req.query.pageSize) || 50;
+            // One extra row tells whether a next page exists without a count query.
+            const rows = await prisma.supportThread.findMany({
                 where: visibleThreadWhere(req, {
                     companyId: (req.query.companyId as string) || undefined,
                     status: (req.query.status as SupportThreadStatus) || undefined,
                 }),
-                orderBy: { lastMessageAt: 'desc' },
-                take: 200,
+                orderBy: [{ lastMessageAt: 'desc' }, { id: 'desc' }],
+                skip: (page - 1) * pageSize,
+                take: pageSize + 1,
                 include: threadInclude,
             });
-            res.json({ data: threads });
+            res.json({ data: rows.slice(0, pageSize), pagination: { page, pageSize, hasMore: rows.length > pageSize } });
         } catch {
             res.status(500).json({ error: { code: 'SUPPORT_THREAD_LIST_FAILED', message: 'Support threads could not be loaded.' } });
         }
