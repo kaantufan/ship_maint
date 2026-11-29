@@ -4,7 +4,9 @@ import { describe, expect, it, vi } from 'vitest';
 import DashboardToday from './DashboardToday';
 
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({
+    t: (key: string, values?: { part?: string }) => (key === 'dashboard.activityMaintenance' ? `${values?.part} maintenance` : key),
+  }),
 }));
 
 const overdue = [
@@ -55,7 +57,8 @@ describe('DashboardToday priority hierarchy', () => {
     expect(screen.queryByText('dashboard.actionCenter')).not.toBeInTheDocument();
     expect(screen.queryByText('Pending approval')).not.toBeInTheDocument();
     expect(screen.getByText('Critical priority')).toBeInTheDocument();
-    expect(screen.getByText('Next task')).toBeInTheDocument();
+    // Upcoming items are named in the reader's language from the part name.
+    expect(screen.getByText('Next task maintenance')).toBeInTheDocument();
   });
 
   it('badges show the full count even when only the top three rows are listed', () => {

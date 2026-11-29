@@ -201,7 +201,7 @@ export default function DashboardToday({
                       className="flex min-h-[52px] items-center justify-between gap-3 rounded-lg border border-n-border bg-n-bg px-3 py-2 transition-colors hover:bg-n-panel-alt focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-n-accent"
                     >
                       <span className="min-w-0">
-                        <span className="block truncate text-sm font-medium text-n-text">{item.name ?? item.title}</span>
+                        <span className="block truncate text-sm font-medium text-n-text">{item.name ? t('dashboard.activityMaintenance', { part: item.name }) : item.title}</span>
                         <span className="block truncate text-xs text-n-muted">{[item.facility, item.system].filter(Boolean).join(' · ')}</span>
                       </span>
                       {item.daysRemaining != null && <DaysBadge days={item.daysRemaining} />}

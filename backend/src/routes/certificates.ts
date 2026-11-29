@@ -32,7 +32,8 @@ const isAdminRole = (role: UserRole): boolean =>
 // falls back to BUSINESS_RULE; move the codes onto the service errors when it is next changed.
 const CERTIFICATE_RULE_CODES: Record<string, string> = {
     'Expiry date must be after issued date': 'CERTIFICATE_EXPIRY_BEFORE_ISSUE',
-    'Facility not found or access denied': 'FACILITY_ACCESS_DENIED',
+    // Thrown only when the facility does not exist in the company.
+    'Facility not found or access denied': 'FACILITY_NOT_FOUND',
     'Renewed certificate history is immutable': 'CERTIFICATE_RENEWED_LOCKED',
     'Certificate already has a renewal successor': 'CERTIFICATE_ALREADY_RENEWED',
     'Certificate renewal lineage cannot be deleted': 'CERTIFICATE_RENEWAL_DELETE_FORBIDDEN',

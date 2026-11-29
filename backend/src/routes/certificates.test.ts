@@ -281,7 +281,7 @@ describe('certificate refusal codes for the translated client message', () => {
         ['Certificate renewal lineage cannot be deleted', 'CERTIFICATE_RENEWAL_DELETE_FORBIDDEN'],
         ['Renewed certificate history is immutable', 'CERTIFICATE_RENEWED_LOCKED'],
         ['Expiry date must be after issued date', 'CERTIFICATE_EXPIRY_BEFORE_ISSUE'],
-        ['Facility not found or access denied', 'FACILITY_ACCESS_DENIED'],
+        ['Facility not found or access denied', 'FACILITY_NOT_FOUND'],
         ['Some other certificate rule', 'BUSINESS_RULE'],
     ])('answers "%s" with 400 %s', async (message, code) => {
         db.facilityAssignment.findFirst.mockResolvedValue({ id: 'assignment-1' });

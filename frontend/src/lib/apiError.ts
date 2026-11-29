@@ -27,7 +27,10 @@ export function apiErrorReason(error: unknown): string | undefined {
 
 export function apiErrorMessage(error: unknown, fallback: string): string {
     if (!error || typeof error !== 'object') return fallback;
-    const body = (error as { response?: { data?: ApiErrorBody } }).response?.data;
+    const response = (error as { response?: { status?: unknown; data?: ApiErrorBody } }).response;
+    // A server failure says nothing the user can act on; the caller's text names the action that failed.
+    if (typeof response?.status === 'number' && response.status >= 500) return fallback;
+    const body = response?.data;
     if (!body) return fallback;
     if (typeof body.error === 'string') return body.error;
     if (

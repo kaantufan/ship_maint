@@ -23,20 +23,32 @@ vi.mock('../lib/format', () => ({
     formatDate: (value: string | null) => `fmt(${value})`,
     formatNumber: (value: number) => `num(${value})`,
 }));
+// Real templates for the placeholder tests: a missing value stays as "{{name}}", like i18next does.
+const TEMPLATES: Record<string, string> = {
+    'notifications.events.lowStock.title': 'Low stock: {{item}}',
+    'notifications.events.lowStock.message': '{{item}} is at {{stock}}',
+    'notifications.events.maintenanceOverdue.title': 'Overdue: {{part}}',
+    'notifications.events.maintenanceOverdue.message': '{{part}} is {{days}} days overdue',
+};
 // Stand-in translator: shows which key and values were used, so the test needs no locale bundle.
 vi.mock('react-i18next', () => ({
     useTranslation: () => ({
-        t: (key: string, values?: Record<string, unknown>) => (values
-            ? `${key}[${['name', 'facility', 'days', 'date', 'part', 'hours', 'number'].map((name) => values[name]).filter((value) => value !== undefined).join('|')}]`
-            : key),
+        t: (key: string, values?: Record<string, unknown>) => (TEMPLATES[key]
+            ? TEMPLATES[key].replace(/\{\{(\w+)\}\}/g, (match, name: string) => (values?.[name] === undefined ? match : String(values[name])))
+            : values
+                ? `${key}[${['name', 'facility', 'days', 'date', 'part', 'hours', 'number'].map((name) => values[name]).filter((value) => value !== undefined).join('|')}]`
+                : key),
         // Event keys exist, except the message of an event whose stored message holds only names.
+        // auth.logout.* exists too: a real key outside the two notification subtrees.
         i18n: {
             exists: (key: string) => key.startsWith('notifications.reminders.')
+                || key.startsWith('auth.logout.')
                 || (key.startsWith('notifications.events.') && key !== 'notifications.events.workOrderAssigned.message'),
         },
     }),
 }));
 
+import i18next from 'i18next';
 import NotificationBell from './NotificationBell';
 
 function reminder(overrides: Record<string, unknown> = {}) {
@@ -95,6 +107,7 @@ describe('NotificationBell reminder text', () => {
     it('keeps the stored text for other notifications and for keys outside the reminder set', async () => {
         await openBell([
             reminder({ id: 'n-2', title: 'Approval needed', message: 'A part was requested', metadata: { actionUrl: '/material-requests/r-1' } }),
+            // auth.logout.title exists, so only the prefix guard keeps it out.
             reminder({ id: 'n-3', title: 'Stored title', message: 'Stored message', metadata: { i18nKey: 'auth.logout', i18nParams: {} } }),
         ]);
 
@@ -144,3 +157,56 @@ describe('NotificationBell event text', () => {
         expect(screen.queryByText('Work Order Assigned to You')).not.toBeInTheDocument();
     });
 });
+
+describe('NotificationBell placeholder safety', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        notificationsAPI.getUnreadCount.mockResolvedValue({ data: { count: 0 } });
+        procurementInboxAPI.count.mockResolvedValue({ data: { count: 0 } });
+    });
+
+    it('relies on i18next leaving a missing value as its placeholder', async () => {
+        const probe = i18next.createInstance();
+        await probe.init({ lng: 'en', resources: { en: { translation: { probe: 'Due in {{hours}} hours' } } } });
+        expect(probe.t('probe', {})).toBe('Due in {{hours}} hours');
+    });
+
+    it('shows the stored text when a param the text needs was not stored', async () => {
+        await openBell([reminder({
+            type: 'LOW_STOCK',
+            title: 'Low Stock Warning',
+            message: 'Filter stock is at 1 (minimum 2)',
+            metadata: { i18nKey: 'notifications.events.lowStock', i18nParams: { item: 'Filter' } },
+        })]);
+
+        expect(await screen.findByText('Low Stock Warning')).toBeInTheDocument();
+        expect(screen.getByText('Filter stock is at 1 (minimum 2)')).toBeInTheDocument();
+        expect(screen.queryByText(/\{\{/)).not.toBeInTheDocument();
+    });
+
+    it('shows the stored text when a number param is not finite', async () => {
+        await openBell([reminder({
+            type: 'MAINTENANCE_OVERDUE',
+            title: 'Overdue: Pump',
+            message: 'Pump maintenance is 3 days overdue (Vessel -> Cooling)',
+            metadata: { i18nKey: 'notifications.events.maintenanceOverdue', i18nParams: { part: 'Pump', days: Number.NaN } },
+        })]);
+
+        expect(await screen.findByText('Overdue: Pump')).toBeInTheDocument();
+        expect(screen.getByText('Pump maintenance is 3 days overdue (Vessel -> Cooling)')).toBeInTheDocument();
+        expect(screen.queryByText(/\{\{/)).not.toBeInTheDocument();
+    });
+
+    it('translates when every param is present', async () => {
+        await openBell([reminder({
+            type: 'LOW_STOCK',
+            title: 'Low Stock Warning',
+            message: 'Filter stock is at 1 (minimum 2)',
+            metadata: { i18nKey: 'notifications.events.lowStock', i18nParams: { item: 'Filter', stock: '1' } },
+        })]);
+
+        expect(await screen.findByText('Low stock: Filter')).toBeInTheDocument();
+        expect(screen.getByText('Filter is at 1')).toBeInTheDocument();
+    });
+});
+

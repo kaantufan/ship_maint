@@ -132,10 +132,13 @@ function notificationText(
         // A survey without its own description is named by its type, in the reader's language.
         ...(params.surveyType && params.name === params.surveyType ? { name: resolveSurveyTypeLabel(params.surveyType, t) } : {}),
     };
-    return {
-        title: t(`${key}.title`, values),
-        message: exists(`${key}.message`) ? t(`${key}.message`, values) : notification.message,
-    };
+    const title = t(`${key}.title`, values);
+    const message = exists(`${key}.message`) ? t(`${key}.message`, values) : notification.message;
+    // A value the row did not store (or a dropped non-text one) would leave "{{name}}" on screen.
+    if (/\{\{\s*[\w.]+\s*\}\}/.test(`${title}\n${message}`)) {
+        return { title: notification.title, message: notification.message };
+    }
+    return { title, message };
 }
 
 export default function NotificationBell() {

@@ -126,6 +126,16 @@ describe('localizeApiErrorMessage status fallback', () => {
         expect(localizeApiErrorMessage('SOME_UNMAPPED_CODE', 'English text', 404)).toBe('English text');
     });
 
+    it('prefers the caller text that names the action on a server failure, and the server text on a refusal', () => {
+        expect(apiErrorMessage({ response: { status: 500, data: { error: 'Server-side text' } } }, 'Could not delete survey'))
+            .toBe('Could not delete survey');
+        expect(apiErrorMessage({ response: { status: 503, data: { error: { code: 'X', message: 'Down' } } } }, 'Could not delete survey'))
+            .toBe('Could not delete survey');
+        expect(apiErrorMessage({ request: {} }, 'Could not delete survey')).toBe('Could not delete survey');
+        expect(apiErrorMessage({ response: { status: 409, data: { error: 'A completed survey cannot be reopened.' } } }, 'Could not delete survey'))
+            .toBe('A completed survey cannot be reopened.');
+    });
+
     it('translates a structured message that apiErrorMessage reads from a 2xx body', async () => {
         await i18next.changeLanguage('tr');
         expect(apiErrorMessage({ response: { status: 200, data: { error: { code: 'WORK_ORDER_CLOSED', message: 'Closed' } } } }, 'Fallback'))
