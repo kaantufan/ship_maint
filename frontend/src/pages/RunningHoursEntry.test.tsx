@@ -212,4 +212,41 @@ describe('RunningHoursEntry', () => {
         fireEvent.click(await screen.findByRole('button', { name: 'runningHours.implausibleConfirm' }));
         await waitFor(() => expect(mockRunningHoursAPI.bulkUpdate).toHaveBeenCalledWith('fac-1', [{ partId: 'engine', reading: 14500 }]));
     });
+
+    it('marks a failed chunk as not confirmed and later rows as not sent, and does not resend what the server already saved', async () => {
+        const many = Array.from({ length: 60 }, (_, i) => ({
+            id: `p${i}`, name: `Machine ${i}`, partNumber: null, systemId: 's1', systemName: 'Power',
+            currentRunningHours: 100, nextMaintenanceHours: null, warningHoursBefore: 50, hoursRemaining: null, lastReadingAt: null,
+        }));
+        mockRunningHoursAPI.getOverview.mockResolvedValue({ data: many });
+        const ok = (chunk: Array<{ partId: string; reading: number }>) => ({
+            data: { results: chunk.map(({ partId, reading }) => ({ partId, ok: true, reading, hoursRemaining: null, due: false, workOrder: null })) },
+        });
+        mockRunningHoursAPI.bulkUpdate
+            .mockImplementationOnce(async (_facility: string, chunk: Array<{ partId: string; reading: number }>) => ok(chunk))
+            .mockRejectedValueOnce(new Error('timeout'));
+        renderPage();
+        await screen.findByText('Machine 0');
+        for (const row of many) fireEvent.change(input(row.name), { target: { value: '110' } });
+
+        fireEvent.click(screen.getByRole('button', { name: 'runningHours.bulkSave' }));
+
+        expect(await screen.findByText('runningHours.bulkSummaryIncomplete:{"unconfirmed":25,"notSent":10}')).toBeInTheDocument();
+        expect(screen.getAllByText('runningHours.bulkRowUnconfirmed')).toHaveLength(25);
+        expect(screen.getAllByText('runningHours.bulkRowNotSent')).toHaveLength(10);
+        expect(mockRunningHoursAPI.bulkUpdate).toHaveBeenCalledTimes(2);
+
+        // The failed request did save its rows: the fresh overview shows them at the typed value.
+        mockRunningHoursAPI.getOverview.mockResolvedValue({
+            data: many.map((row, i) => (i >= 25 && i < 50 ? { ...row, currentRunningHours: 110 } : row)),
+        });
+        mockRunningHoursAPI.bulkUpdate.mockImplementation(async (_facility: string, chunk: Array<{ partId: string; reading: number }>) => ok(chunk));
+        fireEvent.click(screen.getByRole('button', { name: 'runningHours.bulkSave' }));
+
+        await waitFor(() => expect(mockRunningHoursAPI.bulkUpdate).toHaveBeenCalledTimes(3));
+        expect(mockRunningHoursAPI.bulkUpdate.mock.calls[2][1].map((row: { partId: string }) => row.partId))
+            .toEqual(Array.from({ length: 10 }, (_, i) => `p${50 + i}`));
+        expect(await screen.findByText('runningHours.bulkSummary:{"saved":35,"failed":0}')).toBeInTheDocument();
+        expect(screen.queryByText('runningHours.bulkRowUnconfirmed')).toBeNull();
+    });
 });

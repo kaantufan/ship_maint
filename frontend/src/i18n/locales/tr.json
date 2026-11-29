@@ -3642,6 +3642,9 @@
     "bulkRowChanged": "Sayaç bu arada değişti; yenileyip tekrar girin",
     "bulkRowGone": "Bu ekipmanda artık çalışma saati takibi yok",
     "bulkProgress": "Kaydediliyor: {{done}} / {{total}}...",
+    "bulkSummaryIncomplete": "{{unconfirmed}} satır doğrulanamadı (kaydedilmiş olabilir), {{notSent}} satır gönderilmedi. Kontrol edip kalanları göndermek için yeniden kaydedin.",
+    "bulkRowUnconfirmed": "Doğrulanamadı: kaydedilmiş olabilir",
+    "bulkRowNotSent": "Gönderilmedi",
     "implausibleTitle": "Sayacı kontrol edin",
     "implausibleMessage": "{{parts}}: sayaç son okumadan bu yana günde 24 saatten fazla artmış olur. Yine de kaydedilsin mi?",
     "implausibleConfirm": "Yine de kaydet"

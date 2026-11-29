@@ -3642,6 +3642,9 @@
     "bulkRowChanged": "计数在此期间已变化；请刷新后重新输入",
     "bulkRowGone": "该设备已不再记录运行小时",
     "bulkProgress": "正在保存：{{done}} / {{total}}...",
+    "bulkSummaryIncomplete": "{{unconfirmed}} 条未确认（可能已保存），{{notSent}} 条未发送。再次保存以核对并发送其余内容。",
+    "bulkRowUnconfirmed": "未确认：可能已保存",
+    "bulkRowNotSent": "未发送",
     "implausibleTitle": "请核对计数",
     "implausibleMessage": "{{parts}}：自上次读数以来，计数每天增加将超过 24 小时。仍要保存吗？",
     "implausibleConfirm": "仍然保存"

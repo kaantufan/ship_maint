@@ -3642,6 +3642,9 @@
     "bulkRowChanged": "The counter changed meanwhile; refresh and enter it again",
     "bulkRowGone": "This equipment no longer tracks running hours",
     "bulkProgress": "Saving {{done}} of {{total}}...",
+    "bulkSummaryIncomplete": "{{unconfirmed}} not confirmed (they may have been saved), {{notSent}} not sent. Save again to check and send the rest.",
+    "bulkRowUnconfirmed": "Not confirmed: may have been saved",
+    "bulkRowNotSent": "Not sent",
     "implausibleTitle": "Check the counter",
     "implausibleMessage": "{{parts}}: the counter would rise by more than 24 hours per day since the last reading. Save anyway?",
     "implausibleConfirm": "Save anyway"

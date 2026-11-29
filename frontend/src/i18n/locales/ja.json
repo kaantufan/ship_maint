@@ -3642,6 +3642,9 @@
     "bulkRowChanged": "その間にカウンターが変わりました。更新して再入力してください",
     "bulkRowGone": "この機器は稼働時間を記録しなくなりました",
     "bulkProgress": "保存中: {{done}} / {{total}}...",
+    "bulkSummaryIncomplete": "未確認 {{unconfirmed}} 件（保存済みの可能性あり）、未送信 {{notSent}} 件。もう一度保存すると確認して残りを送信します。",
+    "bulkRowUnconfirmed": "未確認: 保存済みの可能性あり",
+    "bulkRowNotSent": "未送信",
     "implausibleTitle": "カウンターを確認してください",
     "implausibleMessage": "{{parts}}: 前回の読み取りから1日あたり24時間を超えて増えることになります。保存しますか？",
     "implausibleConfirm": "このまま保存"

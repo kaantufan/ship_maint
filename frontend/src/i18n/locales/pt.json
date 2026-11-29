@@ -3642,6 +3642,9 @@
     "bulkRowChanged": "O contador mudou nesse meio-tempo; atualize e digite de novo",
     "bulkRowGone": "Este equipamento não registra mais horas de funcionamento",
     "bulkProgress": "Salvando {{done}} de {{total}}...",
+    "bulkSummaryIncomplete": "{{unconfirmed}} não confirmadas (podem ter sido salvas), {{notSent}} não enviadas. Salve de novo para verificar e enviar o restante.",
+    "bulkRowUnconfirmed": "Não confirmado: pode ter sido salvo",
+    "bulkRowNotSent": "Não enviado",
     "implausibleTitle": "Confira o contador",
     "implausibleMessage": "{{parts}}: o contador subiria mais de 24 horas por dia desde a última leitura. Salvar mesmo assim?",
     "implausibleConfirm": "Salvar mesmo assim"

@@ -50,6 +50,8 @@ export default function RunningHoursEntry() {
     const [saving, setSaving] = useState(false);
     const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
     const [unconfirmed, setUnconfirmed] = useState<Array<{ partId: string; reading: number }> | null>(null);
+    // Rows of a chunk that failed (the server may still have saved them) and rows never sent.
+    const [incomplete, setIncomplete] = useState<Record<string, 'unconfirmed' | 'notSent'>>({});
 
     const { data: facility } = useQuery({
         queryKey: queryKeys.facilities.detail(facilityId),
@@ -89,12 +91,34 @@ export default function RunningHoursEntry() {
     };
 
     // Chunk by chunk; each saved row leaves the inputs at once, so a retry never sends it again.
-    const send = async (readings: Array<{ partId: string; reading: number }>) => {
+    const send = async (requested: Array<{ partId: string; reading: number }>) => {
         setSaving(true);
         setResults([]);
-        setProgress({ done: 0, total: readings.length });
+        let readings = requested;
+        let start = 0;
         try {
-            for (let start = 0; start < readings.length; start += BULK_CHUNK_SIZE) {
+            if (Object.keys(incomplete).length > 0) {
+                // After a failed chunk: a row whose stored counter already equals the typed value was
+                // saved by that request, so it is reported as saved rather than sent again.
+                const fresh = (await overview.refetch()).data?.data ?? [];
+                const alreadySaved = readings.filter(({ partId, reading }) => fresh.find((row) => row.id === partId)?.currentRunningHours === reading);
+                setResults(alreadySaved.map(({ partId, reading }) => {
+                    const row = fresh.find((candidate) => candidate.id === partId)!;
+                    return {
+                        partId, ok: true, reading, hoursRemaining: row.hoursRemaining, workOrder: null,
+                        due: row.hoursRemaining !== null && row.hoursRemaining <= row.warningHoursBefore,
+                    };
+                }));
+                setValues((current) => {
+                    const next = { ...current };
+                    for (const { partId } of alreadySaved) delete next[partId];
+                    return next;
+                });
+                readings = readings.filter((reading) => !alreadySaved.includes(reading));
+            }
+            setIncomplete({});
+            setProgress({ done: 0, total: readings.length });
+            for (; start < readings.length; start += BULK_CHUNK_SIZE) {
                 const response = await runningHoursAPI.bulkUpdate(facilityId, readings.slice(start, start + BULK_CHUNK_SIZE));
                 const saved = response.data.results;
                 setResults((current) => [...(current ?? []), ...saved]);
@@ -107,6 +131,9 @@ export default function RunningHoursEntry() {
             }
         } catch {
             setRowErrors({ _form: t('runningHours.updateFailed') });
+            setIncomplete(Object.fromEntries(readings.slice(start).map(({ partId }, index) => (
+                [partId, index < BULK_CHUNK_SIZE ? 'unconfirmed' : 'notSent'] as const
+            ))));
         } finally {
             setSaving(false);
             setProgress(null);
@@ -118,6 +145,8 @@ export default function RunningHoursEntry() {
     };
 
     const savedCount = results?.filter((result) => result.ok).length ?? 0;
+    const unconfirmedCount = Object.values(incomplete).filter((state) => state === 'unconfirmed').length;
+    const notSentCount = Object.values(incomplete).filter((state) => state === 'notSent').length;
     const failedCount = (results?.length ?? 0) - savedCount;
     const becameDue = (results ?? []).filter((result): result is Extract<RunningHoursBulkResult, { ok: true }> => result.ok && result.due);
     const nameOf = (partId: string) => rows.find((row) => row.id === partId)?.name ?? partId;
@@ -155,6 +184,11 @@ export default function RunningHoursEntry() {
                             <h2 id="running-hours-result-heading" className="font-semibold text-n-text">
                                 {t('runningHours.bulkSummary', { saved: savedCount, failed: failedCount })}
                             </h2>
+                            {unconfirmedCount + notSentCount > 0 && (
+                                <p className="text-sm text-n-warn">
+                                    {t('runningHours.bulkSummaryIncomplete', { unconfirmed: unconfirmedCount, notSent: notSentCount })}
+                                </p>
+                            )}
                             {becameDue.length > 0 && (
                                 <div>
                                     <p className="text-sm text-n-text-sub">{t('runningHours.bulkBecameDue')}</p>
@@ -217,12 +251,16 @@ export default function RunningHoursEntry() {
                                             onChange={(event) => setValues((current) => ({ ...current, [row.id]: event.target.value }))}
                                             className="input min-h-11 w-full"
                                             aria-invalid={error ? true : undefined}
-                                            aria-describedby={error || result?.ok ? `${inputId}-status` : undefined}
+                                            aria-describedby={error || result?.ok || incomplete[row.id] ? `${inputId}-status` : undefined}
                                         />
                                         {error ? (
                                             <p id={`${inputId}-status`} className="mt-1 text-xs text-n-crit">{error}</p>
                                         ) : result?.ok ? (
                                             <p id={`${inputId}-status`} className="mt-1 text-xs text-n-ok">{t('runningHours.bulkRowSaved')}</p>
+                                        ) : incomplete[row.id] ? (
+                                            <p id={`${inputId}-status`} className="mt-1 text-xs text-n-warn">
+                                                {t(incomplete[row.id] === 'unconfirmed' ? 'runningHours.bulkRowUnconfirmed' : 'runningHours.bulkRowNotSent')}
+                                            </p>
                                         ) : null}
                                     </div>
                                 </div>

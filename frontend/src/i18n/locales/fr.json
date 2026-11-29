@@ -3642,6 +3642,9 @@
     "bulkRowChanged": "Le compteur a changé entre-temps ; actualisez et saisissez-le à nouveau",
     "bulkRowGone": "Cet équipement ne suit plus les heures de marche",
     "bulkProgress": "Enregistrement : {{done}} sur {{total}}...",
+    "bulkSummaryIncomplete": "{{unconfirmed}} non confirmés (ils ont peut-être été enregistrés), {{notSent}} non envoyés. Enregistrez à nouveau pour vérifier et envoyer le reste.",
+    "bulkRowUnconfirmed": "Non confirmé : peut-être enregistré",
+    "bulkRowNotSent": "Non envoyé",
     "implausibleTitle": "Vérifiez le compteur",
     "implausibleMessage": "{{parts}} : le compteur augmenterait de plus de 24 heures par jour depuis le dernier relevé. Enregistrer quand même ?",
     "implausibleConfirm": "Enregistrer quand même"
