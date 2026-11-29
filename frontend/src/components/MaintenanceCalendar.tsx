@@ -256,7 +256,7 @@ export default function MaintenanceCalendar({ upcoming, overdue }: Props) {
                                             <span className={`text-xs font-medium ${event.daysRemaining <= 3 ? 'text-n-crit' :
                                                     event.daysRemaining <= 7 ? 'text-n-warn' : 'text-n-accent'
                                                 }`}>
-                                                {t('calendar.daysRemaining', { count: event.daysRemaining })}
+                                                {event.daysRemaining === 0 ? t('maintenancePlan.dueToday') : t('calendar.daysRemaining', { count: event.daysRemaining })}
                                             </span>
                                         )}
                                     </div>
