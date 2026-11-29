@@ -31,12 +31,6 @@ const cases: Array<{
         legacy: 'PDF_WORKER_CONCURRENCY',
         defaultValue: 2,
     },
-    {
-        kind: 'prediction',
-        canonical: 'WORKER_PREDICTION_CONCURRENCY',
-        legacy: 'PREDICTION_WORKER_CONCURRENCY',
-        defaultValue: 2,
-    },
 ];
 
 describe('getWorkerConcurrency', () => {

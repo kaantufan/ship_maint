@@ -75,7 +75,6 @@ import {
     scheduleDocumentMalwareScan,
     scheduleDocumentProcessing,
     schedulePDFGeneration,
-    schedulePrediction,
     type DocumentJobData,
 } from './index';
 
@@ -108,16 +107,13 @@ describe.sequential('BullMQ queue lifecycle', () => {
         await expect(scheduleDocumentMalwareScan({
             documentId: 'doc-1', companyId: 'company-1', attemptToken: 'attempt-1',
         })).resolves.toBeNull();
-        await expect(schedulePrediction({
-            partId: 'part-1', companyId: 'company-1', facilityId: 'facility-1', algorithm: 'mtbf',
-        })).resolves.toBeNull();
         await expect(schedulePDFGeneration({
             reportType: 'custom', companyId: 'company-1', generatedBy: 'user-1',
         })).resolves.toBeNull();
         await expect(closeQueues()).resolves.toBeUndefined();
 
         expect(state.logger.warn).toHaveBeenCalledWith('Skipping queue initialization — Redis not available');
-        expect(state.logger.warn).toHaveBeenCalledTimes(5);
+        expect(state.logger.warn).toHaveBeenCalledTimes(4);
 
         state.redisConnectReject = true;
 
@@ -149,16 +145,11 @@ describe.sequential('BullMQ queue lifecycle', () => {
         await expect(scheduleDocumentMalwareScan({
             documentId: 'doc-1', companyId: 'company-1', attemptToken: 'attempt-2',
         })).resolves.toEqual({ id: 'malware-attempt-attempt-2' });
-        await expect(schedulePrediction({
-            partId: 'part-1', companyId: 'company-1', facilityId: 'facility-1', algorithm: 'weibull',
-        }, { delay: 20, priority: 3, jobId: 'prediction-explicit' }))
-            .resolves.toEqual({ id: 'prediction-explicit' });
         await expect(schedulePDFGeneration({
             reportType: 'work-order', companyId: 'company-1', generatedBy: 'user-1',
         }, { delay: 30, priority: 4, jobId: 'pdf-explicit' }))
             .resolves.toEqual({ id: 'pdf-explicit' });
 
-        const predictionQueue = state.queues.get(QUEUE_NAMES.PREDICTION_CALCULATION)!;
         const documentQueue = state.queues.get(QUEUE_NAMES.DOCUMENT_PROCESSING)!;
         const malwareQueue = state.queues.get(QUEUE_NAMES.DOCUMENT_MALWARE_SCAN)!;
         const pdfQueue = state.queues.get(QUEUE_NAMES.PDF_GENERATION)!;
@@ -168,10 +159,6 @@ describe.sequential('BullMQ queue lifecycle', () => {
         documentQueue.listeners.get('failed')?.(undefined, new Error('document failed'));
         malwareQueue.listeners.get('completed')?.({ id: 'job-malware', data: { documentId: 'doc-1' } });
         malwareQueue.listeners.get('failed')?.(undefined, new Error('SCANNER_TIMEOUT'));
-        predictionQueue.listeners.get('completed')?.({
-            id: 'job-prediction', data: { partId: 'part-1', algorithm: 'mtbf' },
-        });
-        predictionQueue.listeners.get('failed')?.(undefined, new Error('prediction failed'));
         pdfQueue.listeners.get('completed')?.({
             id: 'job-pdf', data: { reportType: 'custom', companyId: 'company-1' },
         });

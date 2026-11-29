@@ -1,4 +1,4 @@
-export type WorkerKind = 'document' | 'documentMalware' | 'email' | 'pdf' | 'prediction';
+export type WorkerKind = 'document' | 'documentMalware' | 'email' | 'pdf';
 
 const CONCURRENCY_ENV: Record<
     WorkerKind,
@@ -22,11 +22,6 @@ const CONCURRENCY_ENV: Record<
     pdf: {
         canonical: 'WORKER_PDF_CONCURRENCY',
         legacy: 'PDF_WORKER_CONCURRENCY',
-        defaultValue: 2,
-    },
-    prediction: {
-        canonical: 'WORKER_PREDICTION_CONCURRENCY',
-        legacy: 'PREDICTION_WORKER_CONCURRENCY',
         defaultValue: 2,
     },
 };

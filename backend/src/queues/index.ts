@@ -88,7 +88,6 @@ export function initializeRedisConnection(): void {
 export const QUEUE_NAMES = {
     DOCUMENT_PROCESSING: 'document-processing',
     DOCUMENT_MALWARE_SCAN: 'document-malware-scan',
-    PREDICTION_CALCULATION: 'prediction-calculation',
     PDF_GENERATION: 'pdf-generation',
 } as const;
 
@@ -133,16 +132,6 @@ export function isDocumentRagFileTypeSupported(fileType: string): boolean {
     return DOCUMENT_RAG_SUPPORTED_FILE_TYPES.has(fileType);
 }
 
-export type PredictionAlgorithm = 'mtbf' | 'weibull' | 'anomaly';
-
-export interface PredictionJobData {
-    partId: string;
-    companyId: string;
-    facilityId: string;
-    algorithm: PredictionAlgorithm;
-    triggeredBy?: string; // User ID or 'system'
-}
-
 export interface PDFJobData {
     reportType: 'work-order' | 'maintenance' | 'inventory' | 'custom';
     companyId: string;
@@ -166,7 +155,7 @@ export interface PDFJobData {
 }
 
 // Union type for all job data types
-export type JobData = DocumentJobData | DocumentMalwareScanJobData | PredictionJobData | PDFJobData;
+export type JobData = DocumentJobData | DocumentMalwareScanJobData | PDFJobData;
 
 // ============================================
 // Queue Instances (lazily initialized)
@@ -191,7 +180,6 @@ const defaultQueueOptions: Partial<QueueOptions> = {
 // Queues are created only when Redis is available
 let documentQueue: Queue<DocumentJobData> | null = null;
 let documentMalwareScanQueue: Queue<DocumentMalwareScanJobData> | null = null;
-let predictionQueue: Queue<PredictionJobData> | null = null;
 let pdfQueue: Queue<PDFJobData> | null = null;
 let queues: Record<QueueName, Queue<any>> | null = null;
 
@@ -230,19 +218,6 @@ export function initializeQueues(): void {
         },
     );
 
-    predictionQueue = new Queue<PredictionJobData>(QUEUE_NAMES.PREDICTION_CALCULATION, {
-        ...defaultQueueOptions,
-        connection: queueConnection,
-        defaultJobOptions: {
-            ...defaultQueueOptions.defaultJobOptions,
-            attempts: 2,
-            backoff: {
-                type: 'fixed',
-                delay: 30000,
-            },
-        },
-    });
-
     pdfQueue = new Queue<PDFJobData>(QUEUE_NAMES.PDF_GENERATION, {
         ...defaultQueueOptions,
         connection: queueConnection,
@@ -259,7 +234,6 @@ export function initializeQueues(): void {
     queues = {
         [QUEUE_NAMES.DOCUMENT_PROCESSING]: documentQueue,
         [QUEUE_NAMES.DOCUMENT_MALWARE_SCAN]: documentMalwareScanQueue,
-        [QUEUE_NAMES.PREDICTION_CALCULATION]: predictionQueue,
         [QUEUE_NAMES.PDF_GENERATION]: pdfQueue,
     };
 
@@ -269,7 +243,7 @@ export function initializeQueues(): void {
     logger.info('BullMQ queues initialized successfully');
 }
 
-export { documentQueue, documentMalwareScanQueue, predictionQueue, pdfQueue, queues };
+export { documentQueue, documentMalwareScanQueue, pdfQueue, queues };
 
 // ============================================
 // Job Scheduling Helpers
@@ -349,21 +323,6 @@ export async function scheduleDocumentMalwareScan(
     });
 }
 
-export async function schedulePrediction(
-    data: PredictionJobData,
-    options?: { delay?: number; priority?: number; jobId?: string }
-): Promise<Job<PredictionJobData> | null> {
-    if (!predictionQueue) {
-        logger.warn('Prediction queue not available — Redis is offline. Job skipped.');
-        return null;
-    }
-    return predictionQueue.add('generate-prediction', data, {
-        delay: options?.delay,
-        priority: options?.priority,
-        jobId: options?.jobId || `pred-${data.partId}-${Date.now()}`,
-    });
-}
-
 export async function schedulePDFGeneration(
     data: PDFJobData,
     options?: { delay?: number; priority?: number; jobId?: string }
@@ -390,7 +349,6 @@ export async function closeQueues(): Promise<void> {
     const closePromises: Promise<void>[] = [];
     if (documentQueue) closePromises.push(documentQueue.close());
     if (documentMalwareScanQueue) closePromises.push(documentMalwareScanQueue.close());
-    if (predictionQueue) closePromises.push(predictionQueue.close());
     if (pdfQueue) closePromises.push(pdfQueue.close());
 
     await Promise.all(closePromises);
@@ -402,7 +360,7 @@ export async function closeQueues(): Promise<void> {
 }
 
 function setupQueueEvents(): void {
-    if (!documentQueue || !documentMalwareScanQueue || !predictionQueue || !pdfQueue) return;
+    if (!documentQueue || !documentMalwareScanQueue || !pdfQueue) return;
 
     const malwareScanQueueEvents = documentMalwareScanQueue as unknown as {
         on(event: 'completed', listener: (job: Job<DocumentMalwareScanJobData>) => void): void;
@@ -446,23 +404,6 @@ function setupQueueEvents(): void {
             documentId: job?.data.documentId,
             errorCode: err.message,
             attempts: job?.attemptsMade,
-        });
-    });
-
-    // Prediction queue events
-    predictionQueue.on('completed' as any, (job: Job<PredictionJobData>) => {
-        logger.info('Prediction calculation completed', {
-            jobId: job.id,
-            partId: job.data.partId,
-            algorithm: job.data.algorithm,
-        });
-    });
-
-    predictionQueue.on('failed' as any, (job: Job<PredictionJobData> | undefined, err: Error) => {
-        logger.error('Prediction calculation failed', {
-            jobId: job?.id,
-            partId: job?.data.partId,
-            error: err.message,
         });
     });
 
