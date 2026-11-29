@@ -1098,6 +1098,19 @@ describe('mobile durable-sync processor', () => {
             expect(rejected.events).toContain('load:WORK_ORDER_COMPLETION_SUBMIT');
         });
 
+        it('stops holding the completion once the retrying reading has had 5 attempts', async () => {
+            const stuck = batchOf('measurement-first');
+            const rows = await stuck.state.db.mobileSyncOperation.findMany();
+            for (const row of rows as Array<{ operationType: string; attemptCount: number }>) {
+                if (row.operationType === 'MEASUREMENT_APPEND') row.attemptCount = 5;
+            }
+            stuck.state.db.part.findFirst.mockRejectedValue(new Error('same failure every time'));
+            await createMobileSyncProcessor({
+                tenantDb: () => stuck.state.db as never, now: () => new Date('2026-08-12T10:00:00.000Z'), random: () => 0, concurrency: 4,
+            }).processBatch(COMPANY_ID, 'batch-id');
+            expect(stuck.events).toContain('load:WORK_ORDER_COMPLETION_SUBMIT');
+        });
+
         it('runs the planned-work-order rule for the measured part once the reading has committed', async () => {
             const { state } = batchOf('measurement-first');
             const processor = createMobileSyncProcessor({
