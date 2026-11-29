@@ -77,7 +77,7 @@ check_job_scheduler`], {
 const scheduledJobs = [...fs.readFileSync(path.join(root, 'backend', 'src', 'services', 'jobQueue.ts'), 'utf8')
   .match(/const JOBS = \{([\s\S]*?)\} as const/)[1]
   .matchAll(/:\s*'([^']+)'/g)].map((match) => match[1]);
-const freshHistory = scheduledJobs.map((name) => `${name}|60`).join('\n');
+const freshHistory = scheduledJobs.map((name) => `${name}|60|completed`).join('\n');
 
 test('job scheduler check covers every pg-boss scheduled job and counts as a readiness failure', () => {
   assert.equal(scheduledJobs.length, 9);
@@ -88,17 +88,27 @@ test('job scheduler check covers every pg-boss scheduled job and counts as a rea
 });
 
 test('job scheduler check passes only when every scheduled job completed within its window', () => {
-  const fresh = runJobSchedulerCheck({ psql: `${freshHistory}\nwebhook-delivery|99999999` });
+  const fresh = runJobSchedulerCheck({ psql: `${freshHistory}\nwebhook-delivery|99999999|failed` });
   assert.equal(fresh.status, 0, fresh.stdout + fresh.stderr);
   assert.match(fresh.stdout, /every scheduled job ran within its window/);
 
-  const stale = runJobSchedulerCheck({ psql: freshHistory.replace('work-order-generation|60', 'work-order-generation|93601') });
+  const stale = runJobSchedulerCheck({ psql: freshHistory.replace('work-order-generation|60|completed', 'work-order-generation|93601|completed') });
   assert.equal(stale.status, 1);
   assert.match(stale.stdout, /work-order-generation has no successful run or fresh registration in the last 93600s/);
 
-  const missing = runJobSchedulerCheck({ psql: freshHistory.replace(/^procurement-outbox-drain\|60$/m, '') });
+  const missing = runJobSchedulerCheck({ psql: freshHistory.replace('procurement-outbox-drain|60|completed', '') });
   assert.equal(missing.status, 1);
   assert.match(missing.stdout, /procurement-outbox-drain has no successful run/);
+
+  // A latest terminal failure is stale even when a restart just refreshed the schedule.
+  const failed = runJobSchedulerCheck({ psql: freshHistory.replace('work-order-generation|60|completed', 'work-order-generation|60|failed') });
+  assert.equal(failed.status, 1);
+  assert.match(failed.stdout, /work-order-generation failed on its latest finished run/);
+  assert.equal(failed.stdout.match(/❌/g)?.length, 1);
+
+  // Registered inside the window but not run yet: the grace applies.
+  const pending = runJobSchedulerCheck({ psql: freshHistory.replace('error-tracking-retention|60|completed', 'error-tracking-retention|300|none') });
+  assert.equal(pending.status, 0, pending.stdout);
 
   // A queue that never started leaves no completed rows at all.
   const dead = runJobSchedulerCheck({ psql: '' });
@@ -117,12 +127,15 @@ test('job scheduler check fails closed without history and stays quiet while wri
   assert.match(blocked.stdout, /quiesced while CUTOVER_WRITE_MODE=blocked/);
 });
 
-test('job scheduler age counts a schedule registered inside the window as fresh', () => {
-  // The age comes from SQL, so pin its shape: every scheduled job is listed and
-  // its age is measured from the later of its last completion and its (re)registration.
+test('job scheduler query measures age from completion or registration and reports the latest terminal state', () => {
+  // The age comes from SQL, so pin its shape: every scheduled job is listed, its
+  // age is the later of last completion and (re)registration, and the latest
+  // finished row (completed or failed) decides whether it is currently failing.
   const functionSource = monitorSource.match(/^check_job_scheduler\(\) \{[\s\S]*?^\}/m)[0];
-  assert.match(functionSource, /FROM pgboss\.schedule s LEFT JOIN pgboss\.job j ON j\.name = s\.name AND j\.state = 'completed'/);
-  assert.match(functionSource, /GREATEST\(s\.updated_on, max\(j\.completed_on\)\)/);
+  assert.match(functionSource, /FROM pgboss\.schedule s LEFT JOIN LATERAL/);
+  assert.match(functionSource, /GREATEST\(s\.updated_on, c\.last_ok\)/);
+  assert.match(functionSource, /SELECT max\(completed_on\) AS last_ok FROM pgboss\.job WHERE name = s\.name AND state = 'completed'/);
+  assert.match(functionSource, /SELECT state FROM pgboss\.job WHERE name = s\.name AND state IN \('completed', 'failed'\) ORDER BY completed_on DESC LIMIT 1/);
 });
 
 test('deploy and rollback gates report a stale scheduler without failing the monitor', () => {

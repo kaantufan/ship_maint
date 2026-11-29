@@ -787,18 +787,25 @@ check_sendgrid_monitor_freshness() {
 # in step with JOBS in backend/src/services/jobQueue.ts (monitor-status.test.cjs
 # enforces it).
 check_job_scheduler() {
-    local result name max_age age stale=0
+    local result name max_age row age last stale=0
     if [ "${CUTOVER_WRITE_MODE:-blocked}" != enabled ]; then
         log "ℹ️  Job scheduler: quiesced while CUTOVER_WRITE_MODE=${CUTOVER_WRITE_MODE:-blocked}"
         return 0
     fi
     result=$(run_monitor_local_probe docker compose -f "$COMPOSE_FILE" exec -T db \
         psql -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-neryth}" -AtF '|' -c \
-        "SELECT s.name, EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - GREATEST(s.updated_on, max(j.completed_on))))::bigint FROM pgboss.schedule s LEFT JOIN pgboss.job j ON j.name = s.name AND j.state = 'completed' GROUP BY s.name, s.updated_on;" \
+        "SELECT s.name, EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - GREATEST(s.updated_on, c.last_ok)))::bigint, COALESCE(f.state::text, 'none') FROM pgboss.schedule s LEFT JOIN LATERAL (SELECT max(completed_on) AS last_ok FROM pgboss.job WHERE name = s.name AND state = 'completed') c ON true LEFT JOIN LATERAL (SELECT state FROM pgboss.job WHERE name = s.name AND state IN ('completed', 'failed') ORDER BY completed_on DESC LIMIT 1) f ON true;" \
         2>/dev/null) || { log "❌ Job scheduler: pg-boss job history unavailable"; return 1; }
     while read -r name max_age; do
-        age=$(awk -F'|' -v job="$name" '$1 == job { print $2 }' <<< "$result")
-        if [[ ! "$age" =~ ^[0-9]+$ ]] || [ "$age" -gt "$max_age" ]; then
+        row=$(awk -F'|' -v job="$name" '$1 == job { print $2 "|" $3 }' <<< "$result")
+        age="${row%%|*}"
+        last="${row#*|}"
+        # A terminal failure (pg-boss sets completed_on, keeps it 7 days) is never
+        # excused by the registration grace: restarts must not hide a nightly failure.
+        if [ "$last" = failed ]; then
+            log "❌ Job scheduler: ${name} failed on its latest finished run"
+            stale=1
+        elif [[ ! "$age" =~ ^[0-9]+$ ]] || [ "$age" -gt "$max_age" ]; then
             log "❌ Job scheduler: ${name} has no successful run or fresh registration in the last ${max_age}s"
             stale=1
         fi
