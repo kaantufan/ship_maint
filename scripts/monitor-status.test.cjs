@@ -59,6 +59,64 @@ test('ClamAV and backup failures stay readiness failures rather than public HTTP
     /check_clamav_(?:container|signatures) \|\| monitor_record_availability_failure/);
 });
 
+function runJobSchedulerCheck({ psql = '', probeStatus = 0, cutover = 'enabled' } = {}) {
+  const functionSource = monitorSource.match(/^check_job_scheduler\(\) \{[\s\S]*?^\}/m)?.[0];
+  assert.ok(functionSource, 'check_job_scheduler is missing from monitor.sh');
+  return spawnSync('bash', ['-c', `set -euo pipefail
+COMPOSE_FILE=docker-compose.prod.yml
+log() { printf '%s\\n' "$1"; }
+run_monitor_local_probe() { printf '%s' "$HARNESS_PSQL"; return "$HARNESS_PROBE_STATUS"; }
+${functionSource}
+check_job_scheduler`], {
+    cwd: root,
+    encoding: 'utf8',
+    env: { ...process.env, CUTOVER_WRITE_MODE: cutover, HARNESS_PSQL: psql, HARNESS_PROBE_STATUS: String(probeStatus) },
+  });
+}
+
+const scheduledJobs = [...fs.readFileSync(path.join(root, 'backend', 'src', 'services', 'jobQueue.ts'), 'utf8')
+  .match(/const JOBS = \{([\s\S]*?)\} as const/)[1]
+  .matchAll(/:\s*'([^']+)'/g)].map((match) => match[1]);
+const freshHistory = scheduledJobs.map((name) => `${name}|60`).join('\n');
+
+test('job scheduler check covers every pg-boss scheduled job and counts as a readiness failure', () => {
+  assert.equal(scheduledJobs.length, 9);
+  const listed = monitorSource.match(/<<'JOBS'\n([\s\S]*?)\nJOBS\n/)[1].split('\n').map((line) => line.split(' ')[0]);
+  assert.deepEqual([...listed].sort(), [...scheduledJobs].sort());
+  assert.ok(monitorSource.includes('check_job_scheduler || monitor_record_readiness_failure'));
+  assert.doesNotMatch(monitorSource, /check_job_scheduler \|\| monitor_record_availability_failure/);
+});
+
+test('job scheduler check passes only when every scheduled job completed within its window', () => {
+  const fresh = runJobSchedulerCheck({ psql: `${freshHistory}\nwebhook-delivery|99999999` });
+  assert.equal(fresh.status, 0, fresh.stdout + fresh.stderr);
+  assert.match(fresh.stdout, /every scheduled job ran within its window/);
+
+  const stale = runJobSchedulerCheck({ psql: freshHistory.replace('work-order-generation|60', 'work-order-generation|93601') });
+  assert.equal(stale.status, 1);
+  assert.match(stale.stdout, /work-order-generation has no successful run in the last 93600s/);
+
+  const missing = runJobSchedulerCheck({ psql: freshHistory.replace(/^procurement-outbox-drain\|60$/m, '') });
+  assert.equal(missing.status, 1);
+  assert.match(missing.stdout, /procurement-outbox-drain has no successful run/);
+
+  // A queue that never started leaves no completed rows at all.
+  const dead = runJobSchedulerCheck({ psql: '' });
+  assert.equal(dead.status, 1);
+  assert.equal(dead.stdout.match(/has no successful run/g)?.length, scheduledJobs.length);
+});
+
+test('job scheduler check fails closed without history and stays quiet while writes are blocked', () => {
+  const unavailable = runJobSchedulerCheck({ probeStatus: 1 });
+  assert.equal(unavailable.status, 1);
+  assert.match(unavailable.stdout, /pg-boss job history unavailable/);
+
+  // The failing probe proves the quiesced path never consults pg-boss history.
+  const blocked = runJobSchedulerCheck({ cutover: 'blocked', probeStatus: 1 });
+  assert.equal(blocked.status, 0, blocked.stdout + blocked.stderr);
+  assert.match(blocked.stdout, /quiesced while CUTOVER_WRITE_MODE=blocked/);
+});
+
 test('public cache and certificate failures remain availability failures', () => {
   for (const command of [
     'check_service_worker || monitor_record_availability_failure',

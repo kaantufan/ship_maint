@@ -52,7 +52,7 @@ vi.mock('./errorTrackingRetentionService', () => ({
     purgeExpiredErrorTrackingLogs: mocks.purgeExpiredErrorTrackingLogs,
 }));
 
-import { enqueueJob, initJobQueue, JOBS, stopJobQueue } from './jobQueue';
+import { enqueueJob, getJobQueueHealth, initJobQueue, JOBS, stopJobQueue } from './jobQueue';
 
 describe('job queue procurement outbox worker', () => {
     beforeEach(() => {
@@ -177,6 +177,31 @@ describe('job queue procurement outbox worker', () => {
             'Failed to initialize pg-boss',
             expect.objectContaining({ error: expect.any(Error) }),
         );
+        mocks.queryRaw.mockResolvedValueOnce([]);
+        await expect(getJobQueueHealth()).resolves.toMatchObject({ state: 'failed' });
+    });
+
+    it('reports a started queue with each scheduled job last success from pg-boss history', async () => {
+        await initJobQueue();
+        mocks.queryRaw.mockResolvedValueOnce([
+            { name: JOBS.PROCUREMENT_OUTBOX_DRAIN, completedOn: new Date('2026-11-29T08:00:00.000Z') },
+            { name: 'webhook-delivery', completedOn: new Date('2026-11-29T08:01:00.000Z') },
+        ]);
+
+        const health = await getJobQueueHealth();
+
+        expect(health.state).toBe('started');
+        expect(Object.keys(health.lastSuccessAt!)).toEqual(Object.values(JOBS));
+        expect(health.lastSuccessAt![JOBS.PROCUREMENT_OUTBOX_DRAIN]).toBe('2026-11-29T08:00:00.000Z');
+        expect(health.lastSuccessAt![JOBS.WORK_ORDER_GENERATION]).toBeNull();
+    });
+
+    it('keeps the queue state readable when pg-boss history cannot be queried', async () => {
+        await initJobQueue();
+        mocks.queryRaw.mockRejectedValueOnce(new Error('relation "pgboss.job" does not exist'));
+
+        await expect(getJobQueueHealth()).resolves.toEqual({ state: 'started', lastSuccessAt: null });
+        expect(mocks.logger.warn).toHaveBeenCalledWith('pg-boss job history unavailable', expect.any(Object));
     });
 
     it('durably fails the invitation sender closed when a scheduled monitor run fails', async () => {

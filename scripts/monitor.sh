@@ -779,6 +779,41 @@ check_sendgrid_monitor_freshness() {
     log "✅ SendGrid monitor: fresh (${age}s)"
 }
 
+# pg-boss runs inside the API process and a failed start is only logged, so judge
+# the scheduler by its own history: every scheduled job needs a completed run
+# within its cron period plus slack. Keep the list in step with JOBS in
+# backend/src/services/jobQueue.ts (monitor-status.test.cjs enforces it).
+check_job_scheduler() {
+    local result name max_age age stale=0
+    if [ "${CUTOVER_WRITE_MODE:-blocked}" != enabled ]; then
+        log "ℹ️  Job scheduler: quiesced while CUTOVER_WRITE_MODE=${CUTOVER_WRITE_MODE:-blocked}"
+        return 0
+    fi
+    result=$(run_monitor_local_probe docker compose -f "$COMPOSE_FILE" exec -T db \
+        psql -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-neryth}" -AtF '|' -c \
+        "SELECT name, EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - max(completed_on)))::bigint FROM pgboss.job WHERE state = 'completed' GROUP BY name;" \
+        2>/dev/null) || { log "❌ Job scheduler: pg-boss job history unavailable"; return 1; }
+    while read -r name max_age; do
+        age=$(awk -F'|' -v job="$name" '$1 == job { print $2 }' <<< "$result")
+        if [[ ! "$age" =~ ^[0-9]+$ ]] || [ "$age" -gt "$max_age" ]; then
+            log "❌ Job scheduler: ${name} has no successful run in the last ${max_age}s"
+            stale=1
+        fi
+    done <<'JOBS'
+maintenance-notifications 25200
+work-order-generation 93600
+procurement-outbox-drain 900
+sendgrid-deliverability-monitor 900
+sendgrid-daily-escalation 93600
+storage-deletion-reconcile 900
+subscription-lifecycle-reconcile 7200
+self-service-verification-commands 900
+error-tracking-retention 93600
+JOBS
+    [ "$stale" -eq 0 ] || return 1
+    log "✅ Job scheduler: every scheduled job ran within its window"
+}
+
 # Probe URLs can carry provider secrets. Put them in a short-lived owner-only
 # curl config so they never appear in the process argument list or monitor log.
 curl_secret_url() {
@@ -887,6 +922,7 @@ check_tls_certificate || monitor_record_availability_failure
 check_queue_lag || monitor_record_readiness_failure
 check_clamav_signatures || monitor_record_readiness_failure
 check_sendgrid_monitor_freshness || monitor_record_readiness_failure
+check_job_scheduler || monitor_record_readiness_failure
 if [ "${BACKUP_OFFSITE_MODE:-b2}" = owner-mac-pull ]; then
     check_owner_mac_backup_freshness || monitor_record_readiness_failure
     log "ℹ️  WAL provider archive: disabled by zero-cost owner-Mac recovery policy"

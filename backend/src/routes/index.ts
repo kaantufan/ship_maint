@@ -71,6 +71,7 @@ import { requireRole } from '../middleware/requireRole';
 import { UserRole } from '@prisma/client';
 import { prisma } from '../config/database';
 import { isCoreRequestPlaneReady } from '../services/coreReadiness';
+import { getJobQueueHealth } from '../services/jobQueue';
 
 const router = Router();
 const startTime = Date.now();
@@ -109,6 +110,11 @@ router.get('/health/detailed', authenticateAdmin, async (req, res) => {
         checks.database = { status: 'error' };
         checks.status = 'degraded';
     }
+
+    // Admin-only on purpose: /health, /health/ready and /health/live ignore the
+    // scheduler so a failed queue never fails liveness or restart-loops the API.
+    checks.jobQueue = await getJobQueueHealth();
+    if (checks.jobQueue.state === 'failed') checks.status = 'degraded';
 
     const statusCode = checks.status === 'ok' ? 200 : 503;
     res.status(statusCode).json(checks);
