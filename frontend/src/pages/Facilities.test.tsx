@@ -13,8 +13,10 @@ const api = vi.hoisted(() => ({
     delete: vi.fn(),
     getSectors: vi.fn(),
 }));
+const toastError = vi.hoisted(() => vi.fn());
 
 vi.mock('../services/api', () => ({ facilitiesAPI: api }));
+vi.mock('react-hot-toast', () => ({ default: { success: vi.fn(), error: toastError } }));
 vi.mock('../hooks/useTerminology', () => ({
     useTerminology: () => ({
         facility: 'Facility', facilities: 'Facilities', system: 'System', systems: 'Systems', part: 'Part', parts: 'Parts',
@@ -203,6 +205,26 @@ describe('Facilities sector (audit item 1)', () => {
 
         await waitFor(() => expect(api.update).toHaveBeenCalledWith('f1', expect.objectContaining({ sector: 'MARITIME' })));
         await waitFor(() => expect(useFacilityStore.getState().currentFacility?.sector).toBe('MARITIME'));
+    });
+
+    it('shows the message, never the error object, when saving a facility fails', async () => {
+        const envelope = (message: string) => ({ response: { data: { error: { code: 'SOME_RULE', message } } } });
+        api.getAll.mockResolvedValue({ data: [{ id: 'f1', name: 'Ship One', sector: 'MARITIME', _count: { systems: 0 } }] });
+        api.create.mockRejectedValueOnce(envelope('Facility limit reached'));
+        api.update.mockRejectedValueOnce(envelope('Name already used'));
+        renderPage(makeUser('ADMIN'));
+
+        fireEvent.click(await screen.findByRole('button', { name: 'New Facility' }));
+        fireEvent.change(screen.getByPlaceholderText('E.g.: Ocean Voyager'), { target: { value: 'Ship Two' } });
+        await screen.findByRole('button', { name: /Maritime/ });
+        fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+        await waitFor(() => expect(toastError).toHaveBeenCalledWith('Facility limit reached'));
+        fireEvent.click(screen.getByRole('button', { name: 'Close test modal' }));
+
+        fireEvent.click(await screen.findByRole('button', { name: 'common.edit' }));
+        fireEvent.click(await screen.findByRole('button', { name: 'Update' }));
+        await waitFor(() => expect(toastError).toHaveBeenCalledWith('Name already used'));
+        expect(toastError).not.toHaveBeenCalledWith(expect.any(Object));
     });
 });
 
