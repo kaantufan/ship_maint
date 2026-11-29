@@ -575,6 +575,14 @@
     "confirmDeleteTimeEntryTitle": "要删除此工时记录吗？",
     "totalTime": "总工时",
     "checklistStepRemoved": "步骤已移除",
+    "commentPhotos": {
+      "invalid": "{{name}}：只能附加 JPEG、PNG、GIF 或 WebP 照片",
+      "tooLarge": "{{name}} 超过 10 MB，未附加",
+      "rateLimited": "上传次数过多。请等待几分钟后再添加 {{name}}",
+      "failed": "无法上传 {{name}}，请重试",
+      "uploading": "正在上传照片…",
+      "unavailable": "不可用"
+    },
     "quickFilters": {
       "label": "快速筛选",
       "mine": "分配给我",

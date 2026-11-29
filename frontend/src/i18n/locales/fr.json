@@ -575,6 +575,14 @@
     "confirmDeleteTimeEntryTitle": "Supprimer l'entrée de temps ?",
     "totalTime": "Temps total",
     "checklistStepRemoved": "Étape supprimée",
+    "commentPhotos": {
+      "invalid": "{{name}} : seules les photos JPEG, PNG, GIF ou WebP peuvent être jointes",
+      "tooLarge": "{{name}} dépasse 10 Mo et n'a pas été joint",
+      "rateLimited": "Trop d'envois. Attendez quelques minutes, puis ajoutez à nouveau {{name}}",
+      "failed": "Impossible d'envoyer {{name}}. Réessayez",
+      "uploading": "Envoi de la photo…",
+      "unavailable": "non disponible"
+    },
     "quickFilters": {
       "label": "Filtres rapides",
       "mine": "Qui me sont attribués",

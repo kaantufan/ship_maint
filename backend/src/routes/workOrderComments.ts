@@ -5,9 +5,46 @@ import { broadcastComment } from '../socket/socketServer';
 import { UserRole } from '@prisma/client';
 import { isAdminRole } from '../config/rbac';
 import { withLockedWorkOrderAccess } from '../socket/middleware/socketAuth';
-import { ForbiddenError, NotFoundError } from '../utils/errors';
+import { BadRequestError, ForbiddenError, NotFoundError } from '../utils/errors';
 
 const router = Router();
+
+const MAX_COMMENT_ATTACHMENTS = 10;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const INVALID_ATTACHMENTS = 'INVALID_ATTACHMENTS';
+
+type AccessTransaction = Parameters<Parameters<typeof withLockedWorkOrderAccess>[3]>[0];
+
+/**
+ * A comment attachment is a reference to a document already uploaded to this work order
+ * (POST /documents/upload/wo/:id), never a client-supplied URL. Returns null when malformed.
+ */
+function parseAttachmentIds(value: unknown): string[] | null {
+    if (value === undefined || value === null) return [];
+    if (!Array.isArray(value) || value.length > MAX_COMMENT_ATTACHMENTS) return null;
+    const ids = value.map((item: unknown) => (
+        item && typeof item === 'object' ? (item as { documentId?: unknown }).documentId : undefined
+    ));
+    if (!ids.every((id): id is string => typeof id === 'string' && UUID_PATTERN.test(id))) return null;
+    return [...new Set(ids)];
+}
+
+/** Store name and type from the document row so a client cannot spoof them. */
+async function resolveAttachments(tx: AccessTransaction, companyId: string, workOrderId: string, ids: string[]) {
+    if (ids.length === 0) return [];
+    const documents = await tx.document.findMany({
+        where: { companyId, workOrderId, id: { in: ids } },
+        select: { id: true, fileName: true, fileType: true },
+    });
+    if (documents.length !== ids.length) {
+        throw new BadRequestError('Attachments must be documents of this work order', INVALID_ATTACHMENTS);
+    }
+    const byId = new Map(documents.map((document) => [document.id, document]));
+    return ids.map((id) => {
+        const document = byId.get(id)!;
+        return { documentId: document.id, name: document.fileName, type: document.fileType };
+    });
+}
 
 // All routes require authentication
 router.use(authenticate);
@@ -74,10 +111,19 @@ router.post(
         try {
             const { id: workOrderId } = req.params;
             const companyId = req.user!.companyId;
-            const { content, attachments } = req.body;
+            const { content = '', attachments } = req.body;
 
-            // Validate content
-            if (!content || typeof content !== 'string' || content.trim().length === 0) {
+            const attachmentIds = parseAttachmentIds(attachments);
+            if (!attachmentIds) {
+                res.status(400).json({
+                    success: false,
+                    error: { code: INVALID_ATTACHMENTS, message: 'Attachments must be a list of work-order document ids' }
+                });
+                return;
+            }
+
+            // Validate content; a photo-only comment needs no text.
+            if (typeof content !== 'string' || (content.trim().length === 0 && attachmentIds.length === 0)) {
                 res.status(400).json({
                     success: false,
                     error: { code: 'INVALID_CONTENT', message: 'Comment content is required' }
@@ -89,15 +135,6 @@ router.post(
                 res.status(400).json({
                     success: false,
                     error: { code: 'CONTENT_TOO_LONG', message: 'Comment exceeds 5000 characters' }
-                });
-                return;
-            }
-
-            // Validate attachments if provided
-            if (attachments && !Array.isArray(attachments)) {
-                res.status(400).json({
-                    success: false,
-                    error: { code: 'INVALID_ATTACHMENTS', message: 'Attachments must be an array' }
                 });
                 return;
             }
@@ -115,7 +152,7 @@ router.post(
                             userId: access.actor.id,
                             userNameSnapshot: access.actor.name,
                             content: content.trim(),
-                            attachments: attachments || [],
+                            attachments: await resolveAttachments(tx, companyId, workOrderId, attachmentIds),
                         },
                         include: {
                             user: { select: { id: true, name: true, email: true } },
@@ -156,6 +193,15 @@ router.put(
                 return;
             }
 
+            const attachmentIds = attachments === undefined ? null : parseAttachmentIds(attachments);
+            if (attachments !== undefined && !attachmentIds) {
+                res.status(400).json({
+                    success: false,
+                    error: { code: INVALID_ATTACHMENTS, message: 'Attachments must be a list of work-order document ids' }
+                });
+                return;
+            }
+
             const result = await withLockedWorkOrderAccess(
                 workOrderIdentity(req),
                 workOrderId,
@@ -173,7 +219,7 @@ router.put(
                         where: { id: existing.id },
                         data: {
                             content: content.trim(),
-                            ...(attachments !== undefined ? { attachments } : {}),
+                            ...(attachmentIds ? { attachments: await resolveAttachments(tx, companyId, workOrderId, attachmentIds) } : {}),
                         },
                         include: {
                             user: { select: { id: true, name: true, email: true } },

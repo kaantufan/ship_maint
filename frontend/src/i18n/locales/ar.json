@@ -575,6 +575,14 @@
     "confirmDeleteTimeEntryTitle": "هل تريد حذف إدخال الوقت؟",
     "totalTime": "إجمالي الوقت",
     "checklistStepRemoved": "تمت إزالة الخطوة",
+    "commentPhotos": {
+      "invalid": "{{name}}: يمكن إرفاق صور JPEG أو PNG أو GIF أو WebP فقط",
+      "tooLarge": "حجم {{name}} أكبر من 10 ميغابايت ولم يتم إرفاقه",
+      "rateLimited": "عدد كبير جدًا من عمليات الرفع. انتظر بضع دقائق ثم أضف {{name}} مرة أخرى",
+      "failed": "تعذّر رفع {{name}}. حاول مرة أخرى",
+      "uploading": "جارٍ رفع الصورة…",
+      "unavailable": "غير متاح"
+    },
     "quickFilters": {
       "label": "عوامل تصفية سريعة",
       "mine": "المعيّنة لي",

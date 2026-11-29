@@ -1,8 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { mockWorkOrdersAPI, mockDocumentsAPI, mockToast, mockNavigate, mockAuthState } = vi.hoisted(() => ({
+const { mockWorkOrdersAPI, mockDocumentsAPI, mockToast, mockNavigate, mockAuthState, commentInputProps } = vi.hoisted(() => ({
+    commentInputProps: { current: null as null | { canAttach?: boolean; onSubmit: (content: string, attachments: Array<{ documentId: string }>) => Promise<void> } },
     mockWorkOrdersAPI: {
         getById: vi.fn(),
         getComments: vi.fn(),
@@ -15,6 +16,7 @@ const { mockWorkOrdersAPI, mockDocumentsAPI, mockToast, mockNavigate, mockAuthSt
         delete: vi.fn(),
         assign: vi.fn(),
         getAssignablePersonnel: vi.fn(),
+        addComment: vi.fn(),
     },
     mockDocumentsAPI: {
         openDownload: vi.fn(),
@@ -62,7 +64,10 @@ vi.mock('../components/workorders/CommentPanel', () => ({
     CommentPanel: () => null,
 }));
 vi.mock('../components/workorders/CommentInput', () => ({
-    CommentInput: () => null,
+    CommentInput: (props: NonNullable<typeof commentInputProps.current>) => {
+        commentInputProps.current = props;
+        return null;
+    },
 }));
 vi.mock('../components/workorders/WorkOrderMaterials', () => ({
     default: () => null,
@@ -549,6 +554,32 @@ describe('WorkOrderDetail', () => {
             const del = await screen.findByRole('button', { name: 'workOrders.deleteChecklistStep' });
             expect(del.className).toContain('focus-visible:opacity-100');
             expect(del.className).toContain('[@media(hover:none)]:opacity-100');
+        });
+    });
+
+    describe('comment photos', () => {
+        it('lets the assignee attach photos and refreshes the documents list after a photo comment', async () => {
+            mockAuthState.user = { id: 'technician-1', role: 'TECHNICIAN' };
+            mockWorkOrdersAPI.getById.mockResolvedValue({ data: buildWorkOrder({ status: 'IN_PROGRESS', assignedToId: 'technician-1' }) });
+            mockWorkOrdersAPI.addComment.mockResolvedValue({ data: { id: 'c-1', content: '', attachments: [] } });
+            const { client } = renderWorkOrder();
+            await screen.findByRole('button', { name: 'workOrders.complete' });
+            expect(commentInputProps.current?.canAttach).toBe(true);
+            const invalidateSpy = vi.spyOn(client, 'invalidateQueries');
+
+            await act(async () => {
+                await commentInputProps.current!.onSubmit('', [{ documentId: 'doc-9' }]);
+            });
+            expect(mockWorkOrdersAPI.addComment).toHaveBeenCalledWith('wo-1', '', [{ documentId: 'doc-9' }]);
+            expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.workOrders.all() });
+        });
+
+        it('does not offer photos to a technician who may comment but not upload', async () => {
+            mockAuthState.user = { id: 'technician-2', role: 'TECHNICIAN' };
+            mockWorkOrdersAPI.getById.mockResolvedValue({ data: buildWorkOrder({ status: 'OPEN', assignedToId: 'technician-1' }) });
+            renderWorkOrder();
+            await screen.findByText('Inspect pump');
+            await waitFor(() => expect(commentInputProps.current?.canAttach).toBe(false));
         });
     });
 

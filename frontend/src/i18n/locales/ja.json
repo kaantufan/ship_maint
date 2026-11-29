@@ -575,6 +575,14 @@
     "confirmDeleteTimeEntryTitle": "作業時間記録を削除しますか？",
     "totalTime": "合計時間",
     "checklistStepRemoved": "ステップを削除しました",
+    "commentPhotos": {
+      "invalid": "{{name}}: 添付できるのは JPEG、PNG、GIF、WebP の写真のみです",
+      "tooLarge": "{{name}} は 10 MB を超えているため添付されませんでした",
+      "rateLimited": "アップロードが多すぎます。数分待ってから {{name}} をもう一度追加してください",
+      "failed": "{{name}} をアップロードできませんでした。もう一度お試しください",
+      "uploading": "写真をアップロードしています…",
+      "unavailable": "表示できません"
+    },
     "quickFilters": {
       "label": "クイックフィルター",
       "mine": "自分の担当",

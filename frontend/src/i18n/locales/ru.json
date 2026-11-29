@@ -575,6 +575,14 @@
     "confirmDeleteTimeEntryTitle": "Удалить запись времени?",
     "totalTime": "Общее время",
     "checklistStepRemoved": "Шаг удалён",
+    "commentPhotos": {
+      "invalid": "{{name}}: можно прикрепить только фото JPEG, PNG, GIF или WebP",
+      "tooLarge": "{{name}} больше 10 МБ и не прикреплён",
+      "rateLimited": "Слишком много загрузок. Подождите несколько минут и добавьте {{name}} снова",
+      "failed": "Не удалось загрузить {{name}}. Повторите попытку",
+      "uploading": "Загрузка фото…",
+      "unavailable": "недоступно"
+    },
     "quickFilters": {
       "label": "Быстрые фильтры",
       "mine": "Назначены мне",

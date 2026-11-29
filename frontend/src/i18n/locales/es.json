@@ -575,6 +575,14 @@
     "confirmDeleteTimeEntryTitle": "¿Eliminar el registro de tiempo?",
     "totalTime": "Tiempo total",
     "checklistStepRemoved": "Paso eliminado",
+    "commentPhotos": {
+      "invalid": "{{name}}: solo se pueden adjuntar fotos JPEG, PNG, GIF o WebP",
+      "tooLarge": "{{name}} supera los 10 MB y no se adjuntó",
+      "rateLimited": "Demasiadas subidas. Espere unos minutos y vuelva a añadir {{name}}",
+      "failed": "No se pudo subir {{name}}. Inténtelo de nuevo",
+      "uploading": "Subiendo foto…",
+      "unavailable": "no disponible"
+    },
     "quickFilters": {
       "label": "Filtros rápidos",
       "mine": "Asignadas a mí",

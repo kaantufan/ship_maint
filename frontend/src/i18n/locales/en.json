@@ -619,6 +619,14 @@
     "confirmDeleteTimeEntryTitle": "Delete time entry?",
     "totalTime": "Total Time",
     "checklistStepRemoved": "Step removed",
+    "commentPhotos": {
+      "invalid": "{{name}}: only JPEG, PNG, GIF or WebP photos can be attached",
+      "tooLarge": "{{name}} is larger than 10 MB and was not attached",
+      "rateLimited": "Too many uploads. Wait a few minutes, then add {{name}} again",
+      "failed": "{{name}} could not be uploaded. Try again",
+      "uploading": "Uploading photo…",
+      "unavailable": "not available"
+    },
     "quickFilters": {
       "label": "Quick filters",
       "mine": "Assigned to me",

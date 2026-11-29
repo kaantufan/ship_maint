@@ -39,7 +39,7 @@ interface Comment {
         name: string;
         avatar?: string;
     };
-    attachments: Array<{ url: string; type: string; name: string }>;
+    attachments: Array<{ documentId?: string; url?: string; type?: string; name?: string; fileName?: string }>;
 }
 
 export default function WorkOrderDetail() {
@@ -95,7 +95,7 @@ export default function WorkOrderDetail() {
         setComments(newComments);
     }, []);
 
-    const handleCommentSubmit = async (content: string, attachments: Array<{ url: string; type: string; name: string }>) => {
+    const handleCommentSubmit = async (content: string, attachments: Array<{ documentId: string }>) => {
         if (!id) return;
         try {
             const res = await workOrdersAPI.addComment(id, content, attachments);
@@ -104,6 +104,8 @@ export default function WorkOrderDetail() {
                 const newComment = res.data;
                 setComments(prev => [...prev, newComment]);
             }
+            // The photos were uploaded as work-order documents; refresh that list too.
+            if (attachments.length > 0) await invalidate();
         } catch (error: any) {
             toast.error(error.response?.data?.error?.message || i18t('workOrders.comment.sendFailed'));
             throw error;
@@ -113,7 +115,8 @@ export default function WorkOrderDetail() {
     const handleCommentEdit = useCallback(async (comment: Comment) => {
         if (!id || !comment.content.trim()) return;
         try {
-            const res = await workOrdersAPI.updateComment(id, comment.id, comment.content, comment.attachments);
+            // Editing changes the text only; the stored attachments are kept server-side.
+            const res = await workOrdersAPI.updateComment(id, comment.id, comment.content);
             if (res.data) {
                 setComments(prev => prev.map(c => c.id === comment.id ? { ...c, ...res.data } : c));
                 setEditingComment(null);
@@ -651,6 +654,7 @@ export default function WorkOrderDetail() {
                                 isConnected={isConnected}
                                 onSubmit={handleCommentSubmit}
                                 disabled={isFinished}
+                                canAttach={canManage || isAssignee}
                             />
                         )}
                     </div>

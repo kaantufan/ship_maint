@@ -575,6 +575,14 @@
     "confirmDeleteTimeEntryTitle": "Zeiteintrag löschen?",
     "totalTime": "Gesamtzeit",
     "checklistStepRemoved": "Schritt entfernt",
+    "commentPhotos": {
+      "invalid": "{{name}}: Es können nur JPEG-, PNG-, GIF- oder WebP-Fotos angehängt werden",
+      "tooLarge": "{{name}} ist größer als 10 MB und wurde nicht angehängt",
+      "rateLimited": "Zu viele Uploads. Warten Sie einige Minuten und fügen Sie {{name}} dann erneut hinzu",
+      "failed": "{{name}} konnte nicht hochgeladen werden. Bitte erneut versuchen",
+      "uploading": "Foto wird hochgeladen…",
+      "unavailable": "nicht verfügbar"
+    },
     "quickFilters": {
       "label": "Schnellfilter",
       "mine": "Mir zugewiesen",
