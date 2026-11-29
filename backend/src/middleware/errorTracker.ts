@@ -47,8 +47,12 @@ export const errorTracker = async (
     next(err);
 };
 
-/** Value too long, unique, foreign key, invalid value, null/missing value, out of range, malformed id, record not found. */
-const INPUT_CAUSED_PRISMA_CODES = new Set(['P2000', 'P2002', 'P2003', 'P2006', 'P2011', 'P2012', 'P2019', 'P2020', 'P2023', 'P2025']);
+/**
+ * Value too long, unique, foreign key, invalid or missing value, relation rules, input and range errors,
+ * malformed id, record not found. P2011 (null constraint) is NOT here: the client checks required fields
+ * itself, so the database refusing a null usually means schema drift, which the operator must see.
+ */
+const INPUT_CAUSED_PRISMA_CODES = new Set(['P2000', 'P2002', 'P2003', 'P2006', 'P2012', 'P2014', 'P2015', 'P2017', 'P2018', 'P2019', 'P2020', 'P2023', 'P2025', 'P2033']);
 
 /**
  * The status the response will get. The tracker runs before errorHandler sets it, so

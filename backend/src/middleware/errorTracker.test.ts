@@ -60,8 +60,8 @@ describe('errorTracker', () => {
     });
 
     it('keeps database faults that are not the caller\'s doing in the server view', async () => {
-        // a column missing after a bad migration, a connection pool timeout, a deadlock
-        for (const code of ['P2022', 'P2024', 'P2034']) {
+        // a null the database refused (schema drift), a column missing after a bad migration, a pool timeout, a deadlock
+        for (const code of ['P2011', 'P2022', 'P2024', 'P2034']) {
             expect(await track(Object.assign(new Error('database fault'), { name: 'PrismaClientKnownRequestError', code }))).toMatchObject({ type: 'SERVER_ERROR', statusCode: 500 });
         }
     });
