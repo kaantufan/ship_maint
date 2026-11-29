@@ -86,7 +86,7 @@ export default function FacilityDetail() {
 
     // Form hooks
     const systemForm = useForm<{ name: string; description?: string }>();
-    const partForm = useForm<{ name: string; partNumber?: string; description?: string; criticality?: string; maintenanceIntervalDays?: number; warningDaysBefore?: number; runningHoursEnabled?: boolean; currentRunningHours?: number; maintenanceIntervalHours?: number; warningHoursBefore?: number; substitutePartNumber?: string; substitutePartNote?: string }>();
+    const partForm = useForm<{ name: string; partNumber?: string; description?: string; criticality?: string; maintenanceIntervalDays?: number; warningDaysBefore?: number; runningHoursEnabled?: boolean; currentRunningHours?: number; maintenanceIntervalHours?: number; warningHoursBefore?: number; substitutePartNumber?: string; substitutePartNote?: string; lastMaintenanceDate?: string; lastMaintenanceHours?: number }>();
 
     // Running hours modal state
     const [runningHoursModal, setRunningHoursModal] = useState<{ isOpen: boolean; part?: any }>({ isOpen: false });
@@ -296,11 +296,13 @@ export default function FacilityDetail() {
                 maintenanceIntervalHours: part.maintenanceIntervalHours || undefined,
                 warningHoursBefore: part.warningHoursBefore || 50,
                 substitutePartNumber: part.substitutePartNumber || '',
-                substitutePartNote: part.substitutePartNote || ''
+                substitutePartNote: part.substitutePartNote || '',
+                lastMaintenanceDate: part.lastMaintenanceDate ? String(part.lastMaintenanceDate).slice(0, 10) : '',
+                lastMaintenanceHours: part.lastMaintenanceHours ?? undefined,
             });
             setPartModal({ isOpen: true, editing: part, systemId });
         } else {
-            partForm.reset({ name: '', partNumber: '', description: '', criticality: 'MEDIUM', maintenanceIntervalDays: 90, warningDaysBefore: 7, runningHoursEnabled: false, currentRunningHours: 0, maintenanceIntervalHours: undefined, warningHoursBefore: 50, substitutePartNumber: '', substitutePartNote: '' });
+            partForm.reset({ name: '', partNumber: '', description: '', criticality: 'MEDIUM', maintenanceIntervalDays: 90, warningDaysBefore: 7, runningHoursEnabled: false, currentRunningHours: 0, maintenanceIntervalHours: undefined, warningHoursBefore: 50, substitutePartNumber: '', substitutePartNote: '', lastMaintenanceDate: '', lastMaintenanceHours: undefined });
             setPartModal({ isOpen: true, systemId });
         }
     };
@@ -316,6 +318,9 @@ export default function FacilityDetail() {
     };
 
     const handlePartSubmit = (data: any) => {
+        const editing = partModal.editing;
+        const lastDate = data.lastMaintenanceDate || undefined;
+        const lastHours = data.runningHoursEnabled && Number.isFinite(data.lastMaintenanceHours) ? Number(data.lastMaintenanceHours) : undefined;
         const cleaned = {
             ...data,
             partNumber: data.partNumber?.trim() || undefined,
@@ -327,6 +332,9 @@ export default function FacilityDetail() {
             currentRunningHours: data.currentRunningHours ? Number(data.currentRunningHours) : undefined,
             substitutePartNumber: data.substitutePartNumber?.trim() || undefined,
             substitutePartNote: data.substitutePartNote?.trim() || undefined,
+            // Sent only when entered or changed, so an untouched edit never rewrites the maintenance history.
+            lastMaintenanceDate: lastDate !== (editing?.lastMaintenanceDate ? String(editing.lastMaintenanceDate).slice(0, 10) : undefined) ? lastDate : undefined,
+            lastMaintenanceHours: lastHours !== (editing?.lastMaintenanceHours ?? undefined) ? lastHours : undefined,
         };
         if (partModal.editing) {
             partMutations.update.mutate({
@@ -733,6 +741,11 @@ export default function FacilityDetail() {
                             <input id={fid('part-warn-days')} type="number" {...partForm.register('warningDaysBefore', { valueAsNumber: true })} className="input" />
                         </div>
                     </div>
+                    <div>
+                        <label className="label" htmlFor={fid('part-last-date')}>{i18t('parts.lastMaintenanceDate')}</label>
+                        <input id={fid('part-last-date')} type="date" max={format(new Date(), 'yyyy-MM-dd')} {...partForm.register('lastMaintenanceDate')} className="input" aria-describedby={fid('part-last-date-hint')} />
+                        <p id={fid('part-last-date-hint')} className="text-xs text-n-muted mt-1">{i18t('parts.lastMaintenanceHint')}</p>
+                    </div>
 
                     {/* Running Hours Section */}
                     <div className="border-t border-n-border pt-4">
@@ -764,6 +777,10 @@ export default function FacilityDetail() {
                                     <label className="label text-xs" htmlFor={fid('part-rh-warn')}>{i18t('runningHours.warningThreshold')}</label>
                                     <input id={fid('part-rh-warn')} type="number" step="0.1" {...partForm.register('warningHoursBefore', { valueAsNumber: true })} className="input w-1/2" placeholder="50" />
                                     <p className="text-xs text-n-muted mt-1">{i18t('runningHours.warningHint')}</p>
+                                </div>
+                                <div>
+                                    <label className="label text-xs" htmlFor={fid('part-rh-last')}>{i18t('runningHours.lastMaintenanceHours')}</label>
+                                    <input id={fid('part-rh-last')} type="number" step="0.1" min="0" {...partForm.register('lastMaintenanceHours', { valueAsNumber: true })} className="input w-1/2" />
                                 </div>
                             </div>
                         )}

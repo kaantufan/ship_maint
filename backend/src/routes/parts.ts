@@ -10,6 +10,7 @@ import {
     getAccessibleFacilityIds,
 } from '../services/facilityScopeService';
 import { buildErrorResponse } from '../utils/errors';
+import { calculateNextMaintenanceDate } from '../services/maintenanceService';
 
 const router = Router();
 
@@ -31,7 +32,63 @@ function buildActiveSystemScope(
 type PartUpdateResult =
     | { outcome: 'not_found' }
     | { outcome: 'conflict' }
+    | { outcome: 'invalid'; code: string; message: string }
     | { outcome: 'updated'; part: Record<string, unknown> };
+
+export type PartScheduleState = {
+    createdAt: Date;
+    lastMaintenanceDate: Date | null;
+    maintenanceIntervalDays: number;
+    runningHoursEnabled: boolean;
+    currentRunningHours: number;
+    lastMaintenanceHours: number | null;
+    maintenanceIntervalHours: number | null;
+};
+
+const LAST_HOURS_ABOVE_COUNTER = {
+    code: 'LAST_MAINTENANCE_HOURS_INVALID',
+    message: 'Counter at last maintenance cannot exceed the current counter',
+} as const;
+
+/**
+ * Next-due values for a part edit, computed the way an approved maintenance
+ * record computes them: last maintenance (date or counter) plus the interval.
+ * Only recomputes when an input of that schedule actually changed. A part never
+ * maintained in Neryth counts its calendar from when it was entered.
+ */
+export function derivePartSchedule(
+    existing: PartScheduleState,
+    changes: Record<string, unknown>,
+): { data: Record<string, unknown> } | { error: typeof LAST_HOURS_ABOVE_COUNTER } {
+    const data: Record<string, unknown> = {};
+
+    const intervalDays = (changes.maintenanceIntervalDays as number | undefined) ?? existing.maintenanceIntervalDays;
+    const lastDate = (changes.lastMaintenanceDate as Date | undefined) ?? existing.lastMaintenanceDate;
+    if (
+        intervalDays !== existing.maintenanceIntervalDays
+        || (lastDate?.getTime() ?? null) !== (existing.lastMaintenanceDate?.getTime() ?? null)
+    ) {
+        data.nextMaintenanceDate = calculateNextMaintenanceDate(lastDate ?? existing.createdAt, intervalDays);
+    }
+
+    const enabled = (changes.runningHoursEnabled as boolean | undefined) ?? existing.runningHoursEnabled;
+    if (enabled) {
+        const counter = (changes.currentRunningHours as number | undefined) ?? existing.currentRunningHours;
+        const intervalHours = (changes.maintenanceIntervalHours as number | undefined) ?? existing.maintenanceIntervalHours;
+        const lastHours = (changes.lastMaintenanceHours as number | undefined) ?? existing.lastMaintenanceHours;
+        if (changes.lastMaintenanceHours !== undefined && (lastHours as number) > counter) {
+            return { error: LAST_HOURS_ABOVE_COUNTER };
+        }
+        if (
+            enabled !== existing.runningHoursEnabled
+            || intervalHours !== existing.maintenanceIntervalHours
+            || lastHours !== existing.lastMaintenanceHours
+        ) {
+            data.nextMaintenanceHours = intervalHours ? (lastHours ?? counter) + intervalHours : null;
+        }
+    }
+    return { data };
+}
 
 type PartUpdateDatabase = {
     $transaction<T>(callback: (tx: any) => Promise<T>): Promise<T>;
@@ -70,10 +127,23 @@ export async function updatePartWithVersion(
     return db.$transaction(async (tx) => {
         const existing = await tx.part.findFirst({
             where: activePartScope,
-            select: { id: true },
+            select: {
+                id: true,
+                createdAt: true,
+                lastMaintenanceDate: true,
+                maintenanceIntervalDays: true,
+                runningHoursEnabled: true,
+                currentRunningHours: true,
+                lastMaintenanceHours: true,
+                maintenanceIntervalHours: true,
+            },
         });
         if (!existing) {
             return { outcome: 'not_found' } as const;
+        }
+        const schedule = derivePartSchedule(existing, changes);
+        if ('error' in schedule) {
+            return { outcome: 'invalid', ...schedule.error } as const;
         }
 
         const updated = await tx.part.updateMany({
@@ -83,6 +153,7 @@ export async function updatePartWithVersion(
             },
             data: {
                 ...changes,
+                ...schedule.data,
                 version: { increment: 1 },
             },
         });
@@ -428,7 +499,8 @@ router.post('/',
             const db = getTenantPrisma(req.user!.companyId);
             const { name, partNumber: rawPartNumber, description: rawDescription, criticality, maintenanceIntervalDays, warningDaysBefore, systemId,
                     runningHoursEnabled, currentRunningHours, maintenanceIntervalHours, warningHoursBefore,
-                    substitutePartNumber: rawSubPN, substitutePartNote: rawSubNote } = req.body;
+                    substitutePartNumber: rawSubPN, substitutePartNote: rawSubNote,
+                    lastMaintenanceDate: rawLastDate, lastMaintenanceHours: rawLastHours } = req.body;
             const partNumber = rawPartNumber?.trim() || null;
             const description = rawDescription?.trim() || null;
             const substitutePartNumber = rawSubPN?.trim() || null;
@@ -448,17 +520,23 @@ router.post('/',
             }
 
             const intervalDays = typeof maintenanceIntervalDays === 'number' ? maintenanceIntervalDays : 90;
-            const initialNextDate = new Date();
-            initialNextDate.setDate(initialNextDate.getDate() + intervalDays);
+            // Existing equipment: the first due date counts from its real last maintenance, else from today.
+            const lastMaintenanceDate = rawLastDate ? new Date(rawLastDate) : null;
+            const initialNextDate = calculateNextMaintenanceDate(lastMaintenanceDate ?? new Date(), intervalDays);
 
             // Calculate initial next maintenance hours if running hours enabled
             const isRunningHoursEnabled = runningHoursEnabled === true || runningHoursEnabled === 'true';
             const initialHours = typeof currentRunningHours === 'number' ? currentRunningHours : (Number(currentRunningHours) || 0);
             const intervalHours = typeof maintenanceIntervalHours === 'number' ? maintenanceIntervalHours : (maintenanceIntervalHours ? Number(maintenanceIntervalHours) : null);
             const warnHoursBefore = typeof warningHoursBefore === 'number' ? warningHoursBefore : (Number(warningHoursBefore) || 50);
+            const lastMaintenanceHours = isRunningHoursEnabled && typeof rawLastHours === 'number' ? rawLastHours : null;
+            if (lastMaintenanceHours !== null && lastMaintenanceHours > initialHours) {
+                res.status(400).json(buildErrorResponse(LAST_HOURS_ABOVE_COUNTER.code, LAST_HOURS_ABOVE_COUNTER.message));
+                return;
+            }
             let nextMaintenanceHours = null;
             if (isRunningHoursEnabled && intervalHours) {
-                nextMaintenanceHours = initialHours + intervalHours;
+                nextMaintenanceHours = (lastMaintenanceHours ?? initialHours) + intervalHours;
             }
 
             const part = await db.part.create({
@@ -468,7 +546,9 @@ router.post('/',
                     maintenanceIntervalDays: intervalDays,
                     warningDaysBefore: typeof warningDaysBefore === 'number' ? warningDaysBefore : 7,
                     systemId,
+                    lastMaintenanceDate,
                     nextMaintenanceDate: initialNextDate,
+                    lastMaintenanceHours,
                     runningHoursEnabled: isRunningHoursEnabled,
                     currentRunningHours: initialHours,
                     maintenanceIntervalHours: intervalHours,
@@ -516,7 +596,8 @@ router.put('/:id',
 
             const { name, partNumber: rawPN, description: rawDesc, criticality, maintenanceIntervalDays, warningDaysBefore,
                     runningHoursEnabled, currentRunningHours, maintenanceIntervalHours, warningHoursBefore,
-                    substitutePartNumber: rawSubPN, substitutePartNote: rawSubNote, expectedVersion } = req.body;
+                    substitutePartNumber: rawSubPN, substitutePartNote: rawSubNote, expectedVersion,
+                    lastMaintenanceDate: rawLastDate, lastMaintenanceHours } = req.body;
 
             const partNumber = rawPN !== undefined ? (rawPN?.trim() || null) : undefined;
             const description = rawDesc !== undefined ? (rawDesc?.trim() || null) : undefined;
@@ -531,12 +612,18 @@ router.put('/:id',
                 {
                     name, partNumber, description, criticality, maintenanceIntervalDays, warningDaysBefore,
                     runningHoursEnabled, currentRunningHours, maintenanceIntervalHours,
-                    warningHoursBefore, substitutePartNumber, substitutePartNote
+                    warningHoursBefore, substitutePartNumber, substitutePartNote,
+                    lastMaintenanceDate: rawLastDate ? new Date(rawLastDate) : undefined,
+                    lastMaintenanceHours: typeof lastMaintenanceHours === 'number' ? lastMaintenanceHours : undefined,
                 },
             );
 
             if (result.outcome === 'not_found') {
                 res.status(404).json(buildErrorResponse('PART_NOT_FOUND', 'Part not found'));
+                return;
+            }
+            if (result.outcome === 'invalid') {
+                res.status(400).json(buildErrorResponse(result.code, result.message));
                 return;
             }
             if (result.outcome === 'conflict') {

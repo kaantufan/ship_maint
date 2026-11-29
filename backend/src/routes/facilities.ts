@@ -294,6 +294,17 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
                                 partNumber: true,
                                 companyId: true,
                                 systemId: true,
+                                // The part edit form round-trips these; without them it reset them on save.
+                                description: true,
+                                lastMaintenanceDate: true,
+                                runningHoursEnabled: true,
+                                currentRunningHours: true,
+                                maintenanceIntervalHours: true,
+                                warningHoursBefore: true,
+                                lastMaintenanceHours: true,
+                                nextMaintenanceHours: true,
+                                substitutePartNumber: true,
+                                substitutePartNote: true,
                             }
                         }
                     }

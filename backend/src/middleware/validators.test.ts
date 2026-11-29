@@ -136,6 +136,17 @@ describe('validatePartUpdate', () => {
             expect(result.isEmpty()).toBe(false);
         }
     });
+
+    it('accepts a past last maintenance date and a zero counter reading, rejects a future date', async () => {
+        const body = { expectedVersion: 1, lastMaintenanceDate: '2026-09-10', lastMaintenanceHours: 0 };
+        expect((await runValidation(validatePartUpdate, body)).isEmpty()).toBe(true);
+        expect(body.lastMaintenanceHours).toBe(0);
+
+        const future = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
+        for (const bad of [{ lastMaintenanceDate: future }, { lastMaintenanceDate: 'yesterday' }, { lastMaintenanceHours: -1 }, { lastMaintenanceHours: '' }]) {
+            expect((await runValidation(validatePartUpdate, { expectedVersion: 1, ...bad })).isEmpty()).toBe(false);
+        }
+    });
 });
 
 describe('validateStockMovement', () => {

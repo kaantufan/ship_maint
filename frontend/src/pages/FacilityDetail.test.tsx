@@ -669,3 +669,58 @@ describe('FacilityDetail facility-scoped BOM inventory', () => {
         }));
     });
 });
+
+describe('FacilityDetail part last maintenance (audit item 2)', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mockAuthState.user.role = 'ADMIN';
+        mockFacilitiesAPI.getById.mockResolvedValue({ data: facility });
+        mockPartsAPI.create.mockResolvedValue({ success: true, data: {} });
+        mockPartsAPI.update.mockResolvedValue({ success: true, data: {} });
+    });
+
+    it('sends the last maintenance date and counter of existing equipment on create', async () => {
+        renderPage();
+        fireEvent.click(await screen.findByRole('button', { name: `Add Part: ${facility.systems[0].name}` }));
+        fireEvent.change(screen.getByPlaceholderText('facilities.partNamePlaceholder'), { target: { value: 'Fuel pump' } });
+        fireEvent.change(screen.getByLabelText('parts.lastMaintenanceDate'), { target: { value: '2026-09-10' } });
+        fireEvent.click(screen.getByLabelText('runningHours.tracking'));
+        fireEvent.change(await screen.findByLabelText('runningHours.currentCounter'), { target: { value: '4200' } });
+        fireEvent.change(screen.getByLabelText('runningHours.lastMaintenanceHours'), { target: { value: '4000' } });
+        fireEvent.submit(screen.getByPlaceholderText('facilities.partNamePlaceholder').closest('form')!);
+
+        await waitFor(() => expect(mockPartsAPI.create).toHaveBeenCalledWith(expect.objectContaining({
+            name: 'Fuel pump',
+            systemId: 'system-1',
+            lastMaintenanceDate: '2026-09-10',
+            lastMaintenanceHours: 4000,
+        })));
+    });
+
+    it('omits an empty last maintenance date so the server counts from today', async () => {
+        renderPage();
+        fireEvent.click(await screen.findByRole('button', { name: `Add Part: ${facility.systems[0].name}` }));
+        fireEvent.change(screen.getByPlaceholderText('facilities.partNamePlaceholder'), { target: { value: 'Fuel pump' } });
+        fireEvent.submit(screen.getByPlaceholderText('facilities.partNamePlaceholder').closest('form')!);
+
+        await waitFor(() => expect(mockPartsAPI.create).toHaveBeenCalled());
+        const payload = mockPartsAPI.create.mock.calls[0][0];
+        expect(payload.lastMaintenanceDate).toBeUndefined();
+        expect(payload.lastMaintenanceHours).toBeUndefined();
+    });
+
+    it('prefills the stored last maintenance date and only sends it when the admin changes it', async () => {
+        const maintained = { ...facility.systems[0].parts[0], lastMaintenanceDate: '2026-08-01T00:00:00.000Z', lastMaintenanceHours: 100 };
+        mockFacilitiesAPI.getById.mockResolvedValue({ data: { ...facility, systems: [{ ...facility.systems[0], parts: [maintained] }] } });
+        renderPage();
+        fireEvent.click(await screen.findByRole('button', { expanded: false }));
+        fireEvent.click(screen.getByRole('button', { name: `Edit: ${maintained.name}` }));
+
+        const dateInput = screen.getByLabelText('parts.lastMaintenanceDate') as HTMLInputElement;
+        expect(dateInput.value).toBe('2026-08-01');
+        fireEvent.submit(dateInput.closest('form')!);
+        await waitFor(() => expect(mockPartsAPI.update).toHaveBeenCalledTimes(1));
+        expect(mockPartsAPI.update.mock.calls[0][1].lastMaintenanceDate).toBeUndefined();
+        expect(mockPartsAPI.update.mock.calls[0][1].lastMaintenanceHours).toBeUndefined();
+    });
+});
