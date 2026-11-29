@@ -689,8 +689,8 @@ async function applyMeasurement(
         data: { currentRunningHours: reading, version: { increment: 1 } },
     });
     if (updated.count !== 1) fail('CONFLICT', 'MEASUREMENT_VERSION_CONFLICT', 'Meter state changed before the append committed');
-    // The reading belongs to one of the active orders on this meter the actor may execute; the
-    // earliest of their floors is the earliest moment it can have been taken.
+    // Floor: the order this reading was sent with (its batch carries that order's completion);
+    // otherwise the latest floor among this user's own active orders on the meter; none: server time.
     const parents = await tx.workOrder.findMany({
         where: {
             partId: part.id,
@@ -699,12 +699,19 @@ async function applyMeasurement(
             status: { notIn: ['COMPLETED', 'CANCELLED'] },
             ...technicianEntityScope(actor),
         },
-        select: { id: true, createdAt: true },
+        select: { id: true, createdAt: true, assignedToId: true },
     });
-    let floor: Date | null = null;
-    for (const parent of parents) {
-        const parentFloor = await workOrderTimeFloor(tx, parent, actor);
-        if (floor === null || parentFloor < floor) floor = parentFloor;
+    const sibling = await tx.mobileSyncOperation.findFirst({
+        where: { companyId: actor.companyId, batchId: operation.batchId, entityType: 'WorkOrder' },
+        select: { entityId: true },
+    });
+    const own = parents.find((parent) => parent.id === sibling?.entityId);
+    let floor: Date | null = own ? await workOrderTimeFloor(tx, own, actor) : null;
+    if (!own) {
+        for (const parent of parents.filter((candidate) => candidate.assignedToId === actor.id)) {
+            const parentFloor = await workOrderTimeFloor(tx, parent, actor);
+            if (floor === null || parentFloor > floor) floor = parentFloor;
+        }
     }
     const recordedAt = plausibleDeviceTime(operation.clientTimestamp, floor, context) ?? new Date();
     const log = await tx.runningHoursLog.create({

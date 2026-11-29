@@ -426,7 +426,7 @@ describe('mobile durable-sync processor', () => {
                     id: ENTITY_ID, isCompleted: false, createdAt: created,
                     workOrder: { id: ENTITY_ID, status: 'IN_PROGRESS', createdAt: created },
                 });
-                tx.workOrder.findMany.mockResolvedValue([{ id: ENTITY_ID, createdAt: created }]);
+                tx.workOrder.findMany.mockResolvedValue([{ id: ENTITY_ID, createdAt: created, assignedToId: USER_ID }]);
                 return tx;
             };
             const recordAll = async (clientTimestamp: string, recorded: Date, floorAudit: Date | null, context: { offlineWindowDays: number }) => {
@@ -509,6 +509,46 @@ describe('mobile durable-sync processor', () => {
                     startTime: new Date(recordedStart), endTime: new Date(recordedEnd), duration,
                 }) });
             }
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('takes a meter reading floor from its own order, else the latest of the own orders of the user', async () => {
+        vi.useFakeTimers();
+        try {
+            vi.setSystemTime(new Date('2026-08-12T12:00:00.000Z'));
+            const manager = { ...actor, role: UserRole.MANAGER, rank: { permissions: ['WORK_ORDER_MANAGE'] } };
+            const OTHER_ORDER = '00000000-0000-4000-8000-000000000044';
+            // Two active orders on the meter: the manager's own (assigned 09:00) and a colleague's (created 01:00).
+            const floors: Record<string, Date> = {
+                [ENTITY_ID]: new Date('2026-08-12T09:00:00.000Z'),
+                [OTHER_ORDER]: new Date('2026-08-12T01:00:00.000Z'),
+            };
+            const reading = async (sentAt: string, batchOrder: string | null) => {
+                const tx = domainDb();
+                tx.workOrder.findMany.mockResolvedValue([
+                    { id: ENTITY_ID, createdAt: new Date('2026-08-12T00:00:00.000Z'), assignedToId: USER_ID },
+                    { id: OTHER_ORDER, createdAt: floors[OTHER_ORDER], assignedToId: 'colleague' },
+                ]);
+                tx.workOrderAudit.findFirst.mockImplementation(async (input: { where: { workOrderId: string } }) => (
+                    input.where.workOrderId === ENTITY_ID ? { createdAt: floors[ENTITY_ID] } : null
+                ));
+                tx.mobileSyncOperation.findFirst.mockResolvedValue(batchOrder ? { entityId: batchOrder } : null);
+                await applyMobileOperation(tx as never, operation('MEASUREMENT_APPEND', { expectedVersion: 4, reading: 12 }, {
+                    entityType: 'Part', clientTimestamp: new Date(sentAt),
+                }) as never, manager);
+                expect(tx.mobileSyncOperation.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+                    where: { companyId: COMPANY_ID, batchId: 'batch-id', entityType: 'WorkOrder' },
+                }));
+                return (tx.runningHoursLog.create.mock.calls[0]![0] as { data: { recordedAt: Date } }).data.recordedAt.toISOString();
+            };
+            const serverNow = '2026-08-12T12:00:00.000Z';
+            // 05:00 is after the colleague's order existed but before the manager's own order was assigned.
+            expect(await reading('2026-08-12T05:00:00.000Z', ENTITY_ID)).toBe(serverNow); // sent with the manager's order
+            expect(await reading('2026-08-12T05:00:00.000Z', null)).toBe(serverNow); // latest of the manager's own orders
+            expect(await reading('2026-08-12T05:00:00.000Z', OTHER_ORDER)).toBe('2026-08-12T05:00:00.000Z'); // sent with the colleague's order
+            expect(await reading('2026-08-12T10:00:00.000Z', null)).toBe('2026-08-12T10:00:00.000Z');
         } finally {
             vi.useRealTimers();
         }
