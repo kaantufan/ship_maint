@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { prisma } from '../config/database';
 import {
     createNotification,
@@ -14,9 +15,241 @@ import logger from '../config/logger';
 // shorter list in the overdue scan below. Every status that is not COMPLETED or CANCELLED.
 const OPEN_WORK_ORDER_STATUSES = ['DRAFT', 'OPEN', 'IN_PROGRESS', 'ON_HOLD'] as const;
 
+const SCHEDULER_PART_SELECT = {
+    id: true,
+    name: true,
+    companyId: true,
+    nextMaintenanceDate: true,
+    lastMaintenanceDate: true,
+    maintenanceIntervalDays: true,
+    warningDaysBefore: true,
+    runningHoursEnabled: true,
+    currentRunningHours: true,
+    nextMaintenanceHours: true,
+    warningHoursBefore: true,
+    system: {
+        select: {
+            id: true,
+            name: true,
+            facility: { select: { id: true, name: true, companyId: true } }
+        }
+    },
+    // First active assignee only; deactivated/deleted users never receive generated work.
+    assignments: {
+        where: { user: { isActive: true, deletedAt: null } },
+        orderBy: { createdAt: 'asc' },
+        take: 1,
+        select: { companyId: true, user: { select: { id: true } } }
+    }
+} satisfies Prisma.PartSelect;
+
+type SchedulerPart = Prisma.PartGetPayload<{ select: typeof SCHEDULER_PART_SELECT }>;
+
+type DueFields = Pick<SchedulerPart,
+    'nextMaintenanceDate' | 'warningDaysBefore' | 'runningHoursEnabled'
+    | 'currentRunningHours' | 'nextMaintenanceHours' | 'warningHoursBefore'>;
+
 /**
- * Check parts approaching maintenance date and create planned work orders automatically.
- * Called by cron scheduler.
+ * Whether a part is due for planned work, by date or by running hours. Both use their warning
+ * window: the calendar path opens the order warningDaysBefore days early, so the hours path opens
+ * it warningHoursBefore hours early. Whichever comes first opens the one order of the cycle.
+ */
+export function plannedMaintenanceDue(part: DueFields, now: Date) {
+    const daysUntilDue = part.nextMaintenanceDate
+        ? Math.ceil((part.nextMaintenanceDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24))
+        : null;
+    const hoursRemaining = part.runningHoursEnabled && part.nextMaintenanceHours !== null
+        ? part.nextMaintenanceHours - part.currentRunningHours
+        : null;
+    const dueByDate = daysUntilDue !== null && daysUntilDue <= part.warningDaysBefore;
+    const dueByHours = hoursRemaining !== null && hoursRemaining <= part.warningHoursBefore;
+    return { daysUntilDue, hoursRemaining, dueByDate, dueByHours };
+}
+
+const PRIORITY_RANK = { LOW: 0, MEDIUM: 1, HIGH: 2, CRITICAL: 3 } as const;
+type Priority = keyof typeof PRIORITY_RANK;
+
+function plannedPriority(due: ReturnType<typeof plannedMaintenanceDue>): Priority {
+    const days = due.daysUntilDue;
+    const byDate: Priority = !due.dueByDate || days === null ? 'LOW'
+        : days < 0 ? 'CRITICAL'
+            : days <= 2 ? 'HIGH'
+                : days <= 7 ? 'MEDIUM'
+                    : 'LOW';
+    const byHours: Priority = !due.dueByHours ? 'LOW'
+        : (due.hoursRemaining ?? 0) <= 0 ? 'CRITICAL'
+            : 'MEDIUM';
+    return PRIORITY_RANK[byHours] > PRIORITY_RANK[byDate] ? byHours : byDate;
+}
+
+/**
+ * Open the planned work order for one part if it is due and its cycle has none yet.
+ * Returns the created order, or null (not due, already covered, no admin, or failed and logged).
+ */
+async function generateForPart(part: SchedulerPart, now: Date, companyAdminIds: string[]) {
+    const batchDue = plannedMaintenanceDue(part, now);
+    if (!batchDue.dueByDate && !batchDue.dueByHours) return null;
+
+    const facility = part.system.facility;
+    const companyId = facility.companyId;
+    if (part.companyId !== companyId) {
+        logger.error('Planned work order skipped: part and facility belong to different companies', {
+            partId: part.id, partCompanyId: part.companyId, facilityCompanyId: companyId
+        });
+        return null;
+    }
+    if (companyAdminIds.length === 0) return null;
+
+    // Leave unassigned unless the assignee belongs to this same company.
+    const assignedUserId = part.assignments.find(a => a.companyId === companyId)?.user.id ?? null;
+
+    try {
+        const created = await retryOnWorkOrderNumberCollision((workOrderNumber) => prisma.$transaction(async (tx) => {
+            // Serialise generation per part: a second runner waits here until the first
+            // has committed, then sees its work order in the check below.
+            await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`planned-work-order:${companyId}:${part.id}`}, 0))`;
+
+            // Re-read the due state under the lock: an approval may have advanced the cycle, a
+            // reading moved the counter, or the part been removed since the batch was read.
+            const livePart = await tx.part.findFirst({
+                where: { id: part.id, companyId, deletedAt: null },
+                select: {
+                    nextMaintenanceDate: true, warningDaysBefore: true, runningHoursEnabled: true,
+                    currentRunningHours: true, nextMaintenanceHours: true, warningHoursBefore: true,
+                }
+            });
+            if (!livePart) return null;
+            const current = { ...part, ...livePart };
+            const due = plannedMaintenanceDue(current, now);
+            if (!due.dueByDate && !due.dueByHours) return null;
+
+            // An hours cycle has no date to key a cancelled order on; it runs from the last
+            // approval (which moves nextMaintenanceHours), so a planned order cancelled since then
+            // belongs to this cycle.
+            const lastApproval = due.dueByHours
+                ? await tx.maintenanceRecord.findFirst({
+                    where: { companyId, partId: part.id, status: 'APPROVED', approvedAt: { not: null } },
+                    orderBy: { approvedAt: 'desc' },
+                    select: { approvedAt: true }
+                })
+                : null;
+
+            const alreadyGenerated = await tx.workOrder.findFirst({
+                where: {
+                    companyId,
+                    partId: part.id,
+                    deletedAt: null,
+                    type: 'PLANNED',
+                    OR: [
+                        { status: { in: [...OPEN_WORK_ORDER_STATUSES] } },
+                        // Completed, record not yet approved/rejected. A completed order with
+                        // no record does not block: completion creates the record in the same
+                        // transaction, so a missing one is legacy data or a deleted record and
+                        // the part is still due.
+                        { status: 'COMPLETED', maintenanceRecord: { companyId, status: 'PENDING' } },
+                        // shortcut: this one case still keys on the user-editable scheduledDate
+                        // (the owner has not decided otherwise); a cancelled cycle is not regenerated.
+                        ...(current.nextMaintenanceDate
+                            ? [{ status: 'CANCELLED' as const, scheduledDate: current.nextMaintenanceDate }]
+                            : []),
+                        ...(due.dueByHours
+                            ? [{ status: 'CANCELLED' as const, ...(lastApproval?.approvedAt ? { createdAt: { gte: lastApproval.approvedAt } } : {}) }]
+                            : [])
+                    ]
+                },
+                select: { id: true }
+            });
+            if (alreadyGenerated) return null;
+
+            // Hours already reached: due now. Otherwise the calendar date is the deadline.
+            const hoursReached = due.dueByHours && (due.hoursRemaining ?? 0) <= 0;
+            const workOrder = await tx.workOrder.create({
+                data: {
+                    workOrderNumber,
+                    type: 'PLANNED',
+                    priority: plannedPriority(due),
+                    status: assignedUserId ? 'OPEN' : 'DRAFT',
+                    title: `${part.name} - Planned Maintenance`,
+                    description: `Planned maintenance for ${facility.name} > ${part.system.name} > ${part.name}.\nLast maintenance: ${part.lastMaintenanceDate?.toLocaleDateString('en-US') || 'Unknown'}\nMaintenance interval: ${part.maintenanceIntervalDays} days`,
+                    scheduledDate: due.dueByDate ? current.nextMaintenanceDate : now,
+                    dueDate: hoursReached ? now : current.nextMaintenanceDate,
+                    facilityId: facility.id,
+                    systemId: part.system.id,
+                    partId: part.id,
+                    assignedToId: assignedUserId,
+                    createdById: companyAdminIds[0],
+                    companyId
+                },
+                select: { id: true, workOrderNumber: true }
+            });
+            return { workOrder, due };
+        }));
+
+        if (!created) return null;
+        const { workOrder, due } = created;
+        const hoursLead = due.dueByHours && (!due.dueByDate || (due.hoursRemaining ?? 0) <= 0);
+        const remaining = hoursLead
+            ? ((due.hoursRemaining ?? 0) <= 0 ? 'OVERDUE' : `${Math.round(due.hoursRemaining ?? 0)} hours remaining`)
+            : ((due.daysUntilDue ?? 0) < 0 ? 'OVERDUE' : `${due.daysUntilDue} days remaining`);
+
+        // Notify assigned user
+        if (assignedUserId) {
+            await createNotification(
+                assignedUserId,
+                'WORK_ORDER_ASSIGNED',
+                'Automatic Work Order Created',
+                `${workOrder.workOrderNumber} - ${part.name} planned maintenance`,
+                {
+                    workOrderId: workOrder.id,
+                    workOrderNumber: workOrder.workOrderNumber,
+                    facilityName: facility.name,
+                    partName: part.name,
+                    daysUntilDue: due.daysUntilDue,
+                    hoursRemaining: due.hoursRemaining
+                },
+                companyId
+            );
+        }
+
+        // Notify all admins (from cache, no extra query)
+        const adminIds = companyAdminIds.filter(id => id !== assignedUserId);
+        if (adminIds.length > 0) {
+            await createBulkNotifications(
+                adminIds,
+                'WORK_ORDER_ASSIGNED',
+                'Automatic Work Order Created',
+                `${workOrder.workOrderNumber} - ${part.name} planned maintenance (${remaining})`,
+                { workOrderId: workOrder.id, workOrderNumber: workOrder.workOrderNumber },
+                companyId
+            );
+        }
+        return workOrder;
+    } catch (error) {
+        logger.error(`Failed to create work order for part ${part.name}`, { error });
+        return null;
+    }
+}
+
+/**
+ * Run the planned-work-order rule for one part right away (after a running-hours reading),
+ * instead of waiting for the nightly run. Same lock, re-read and de-duplication as that run, so
+ * the two can overlap safely. Returns the created order or null.
+ */
+export async function generatePlannedWorkOrderForPart(companyId: string, partId: string) {
+    const now = new Date();
+    const part = await prisma.part.findFirst({
+        where: { id: partId, companyId, ...schedulablePartWhere(now) },
+        select: SCHEDULER_PART_SELECT
+    });
+    if (!part) return null;
+    const adminsByCompany = new Map<string, string[]>();
+    await loadCompanyAdmins([part.system.facility.companyId], adminsByCompany);
+    return generateForPart(part, now, adminsByCompany.get(part.system.facility.companyId) ?? []);
+}
+
+/**
+ * Check parts approaching maintenance (by date or running hours) and create planned work orders
+ * automatically. Called by cron scheduler.
  *
  * Runs outside any request, so it uses the unscoped client by design. Tenant safety rests on
  * one rule: every query and write below is keyed by the companyId of the facility row of the
@@ -24,13 +257,14 @@ const OPEN_WORK_ORDER_STATUSES = ['DRAFT', 'OPEN', 'IN_PROGRESS', 'ON_HOLD'] as 
  *
  * Idempotency: a part gets a new planned work order only when it has no non-deleted PLANNED
  * order that is (1) open, (2) COMPLETED with its maintenance record still PENDING or not created
- * yet (awaiting a decision), or (3) CANCELLED for the current due date. The check and the create
+ * yet (awaiting a decision), or (3) CANCELLED for the current due date, or, when the part is due
+ * by running hours, cancelled since its last approved maintenance. The check and the create
  * run in one transaction behind a per-part advisory lock, so repeated runs, a boot run overlapping
- * the cron run, or several replicas cannot double-create. Rules 1 and 2 do not look at any date
- * (scheduledDate is user-editable). Approval advances part.nextMaintenanceDate, so an order whose
- * record is APPROVED stops blocking; a REJECTED record leaves the part due, so it does not block
- * either and a replacement is generated. Soft-deleted orders do not count: deleting a generated
- * order re-generates it.
+ * the cron run, a reading request, or several replicas cannot double-create. Rules 1 and 2 do not
+ * look at any date (scheduledDate is user-editable). Approval advances part.nextMaintenanceDate
+ * (and nextMaintenanceHours), so an order whose record is APPROVED stops blocking; a REJECTED
+ * record leaves the part due, so it does not block either and a replacement is generated.
+ * Soft-deleted orders do not count: deleting a generated order re-generates it.
  *
  * Follow-up (not applied: needs product approval, because it also forbids a user from creating a
  * second PLANNED work order for the same part and date, and a pre-check for existing duplicates):
@@ -53,30 +287,14 @@ export async function generatePlannedWorkOrders() {
     let cursor: string | undefined;
     for (;;) {
         const parts = await prisma.part.findMany({
-            where: { nextMaintenanceDate: { not: null }, ...schedulablePartWhere(now) },
-            select: {
-                id: true,
-                name: true,
-                companyId: true,
-                nextMaintenanceDate: true,
-                lastMaintenanceDate: true,
-                maintenanceIntervalDays: true,
-                warningDaysBefore: true,
-                system: {
-                    select: {
-                        id: true,
-                        name: true,
-                        facility: { select: { id: true, name: true, companyId: true } }
-                    }
-                },
-                // First active assignee only; deactivated/deleted users never receive generated work.
-                assignments: {
-                    where: { user: { isActive: true, deletedAt: null } },
-                    orderBy: { createdAt: 'asc' },
-                    take: 1,
-                    select: { companyId: true, user: { select: { id: true } } }
-                }
+            where: {
+                OR: [
+                    { nextMaintenanceDate: { not: null } },
+                    { runningHoursEnabled: true, nextMaintenanceHours: { not: null } }
+                ],
+                ...schedulablePartWhere(now)
             },
+            select: SCHEDULER_PART_SELECT,
             orderBy: { id: 'asc' },
             take: PART_SCAN_BATCH_SIZE,
             ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {})
@@ -87,131 +305,8 @@ export async function generatePlannedWorkOrders() {
         await loadCompanyAdmins(parts.map(p => p.system.facility.companyId), adminsByCompany);
 
         for (const part of parts) {
-            if (!part.nextMaintenanceDate) continue;
-
-            const daysUntilDue = Math.ceil(
-                (part.nextMaintenanceDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)
-            );
-
-            // Only create if within warning window
-            if (daysUntilDue > part.warningDaysBefore) continue;
-
-            const facility = part.system.facility;
-            const companyId = facility.companyId;
-            if (part.companyId !== companyId) {
-                logger.error('Planned work order skipped: part and facility belong to different companies', {
-                    partId: part.id, partCompanyId: part.companyId, facilityCompanyId: companyId
-                });
-                continue;
-            }
-
-            const companyAdminIds = adminsByCompany.get(companyId) || [];
-            if (companyAdminIds.length === 0) continue;
-
-            // Leave unassigned unless the assignee belongs to this same company.
-            const assignedUserId = part.assignments.find(a => a.companyId === companyId)?.user.id ?? null;
-
-            const priority = daysUntilDue < 0 ? 'CRITICAL'
-                : daysUntilDue <= 2 ? 'HIGH'
-                    : daysUntilDue <= 7 ? 'MEDIUM'
-                        : 'LOW';
-
-            try {
-                const workOrder = await retryOnWorkOrderNumberCollision((workOrderNumber) => prisma.$transaction(async (tx) => {
-                    // Serialise generation per part: a second runner waits here until the first
-                    // has committed, then sees its work order in the check below.
-                    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`planned-work-order:${companyId}:${part.id}`}, 0))`;
-
-                    // Re-read the due date under the lock: an approval may have advanced the cycle
-                    // (or the part been removed) since the batch was read.
-                    const livePart = await tx.part.findFirst({
-                        where: { id: part.id, companyId, deletedAt: null },
-                        select: { nextMaintenanceDate: true }
-                    });
-                    if (!livePart?.nextMaintenanceDate
-                        || livePart.nextMaintenanceDate.getTime() !== part.nextMaintenanceDate!.getTime()) {
-                        return null;
-                    }
-
-                    const alreadyGenerated = await tx.workOrder.findFirst({
-                        where: {
-                            companyId,
-                            partId: part.id,
-                            deletedAt: null,
-                            type: 'PLANNED',
-                            OR: [
-                                { status: { in: [...OPEN_WORK_ORDER_STATUSES] } },
-                                // Completed, record not yet approved/rejected. A completed order with
-                                // no record does not block: completion creates the record in the same
-                                // transaction, so a missing one is legacy data or a deleted record and
-                                // the part is still due.
-                                { status: 'COMPLETED', maintenanceRecord: { companyId, status: 'PENDING' } },
-                                // shortcut: this one case still keys on the user-editable scheduledDate
-                                // (the owner has not decided otherwise); a cancelled cycle is not regenerated.
-                                { status: 'CANCELLED', scheduledDate: part.nextMaintenanceDate }
-                            ]
-                        },
-                        select: { id: true }
-                    });
-                    if (alreadyGenerated) return null;
-
-                    return tx.workOrder.create({
-                        data: {
-                            workOrderNumber,
-                            type: 'PLANNED',
-                            priority,
-                            status: assignedUserId ? 'OPEN' : 'DRAFT',
-                            title: `${part.name} - Planned Maintenance`,
-                            description: `Planned maintenance for ${facility.name} > ${part.system.name} > ${part.name}.\nLast maintenance: ${part.lastMaintenanceDate?.toLocaleDateString('en-US') || 'Unknown'}\nMaintenance interval: ${part.maintenanceIntervalDays} days`,
-                            scheduledDate: part.nextMaintenanceDate,
-                            dueDate: part.nextMaintenanceDate,
-                            facilityId: facility.id,
-                            systemId: part.system.id,
-                            partId: part.id,
-                            assignedToId: assignedUserId,
-                            createdById: companyAdminIds[0],
-                            companyId
-                        },
-                        select: { id: true, workOrderNumber: true }
-                    });
-                }));
-
-                if (!workOrder) continue;
-                createdCount++;
-
-                // Notify assigned user
-                if (assignedUserId) {
-                    await createNotification(
-                        assignedUserId,
-                        'WORK_ORDER_ASSIGNED',
-                        'Automatic Work Order Created',
-                        `${workOrder.workOrderNumber} - ${part.name} planned maintenance`,
-                        {
-                            workOrderId: workOrder.id,
-                            workOrderNumber: workOrder.workOrderNumber,
-                            facilityName: facility.name,
-                            partName: part.name,
-                            daysUntilDue
-                        },
-                        companyId
-                    );
-                }
-
-                // Notify all admins (from cache, no extra query)
-                const adminIds = companyAdminIds.filter(id => id !== assignedUserId);
-                if (adminIds.length > 0) {
-                    await createBulkNotifications(
-                        adminIds,
-                        'WORK_ORDER_ASSIGNED',
-                        'Automatic Work Order Created',
-                        `${workOrder.workOrderNumber} - ${part.name} planned maintenance (${daysUntilDue < 0 ? 'OVERDUE' : daysUntilDue + ' days remaining'})`,
-                        { workOrderId: workOrder.id, workOrderNumber: workOrder.workOrderNumber },
-                        companyId
-                    );
-                }
-            } catch (error) {
-                logger.error(`Failed to create work order for part ${part.name}`, { error });
-            }
+            const workOrder = await generateForPart(part, now, adminsByCompany.get(part.system.facility.companyId) || []);
+            if (workOrder) createdCount++;
         }
 
         if (parts.length < PART_SCAN_BATCH_SIZE) break;

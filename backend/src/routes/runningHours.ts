@@ -7,6 +7,7 @@ import { LogAction, NotificationType } from '@prisma/client';
 import logger from '../config/logger';
 import { parsePositiveInteger } from '../utils/queryParams';
 import { createBulkNotifications } from '../utils/notifications';
+import { generatePlannedWorkOrderForPart } from '../utils/workOrderScheduler';
 import { getAccessibleFacilityIds } from '../services/facilityScopeService';
 import { isAdminRole } from '../config/rbac';
 
@@ -250,6 +251,16 @@ router.post('/:partId/running-hours',
                 }
             } catch (notifErr) {
                 logger.error('Failed to send running hours notification', { error: notifErr });
+            }
+
+            // Hours due opens the planned work order now rather than at the nightly run; the
+            // scheduler's per-part lock and de-duplication make this safe to overlap with it.
+            if (part.nextMaintenanceHours != null && part.nextMaintenanceHours - reading <= part.warningHoursBefore) {
+                try {
+                    await generatePlannedWorkOrderForPart(user.companyId, partId);
+                } catch (scheduleErr) {
+                    logger.error('Failed to open planned work order after running hours reading', { error: scheduleErr, partId });
+                }
             }
 
             res.status(201).json({ success: true, data: result });

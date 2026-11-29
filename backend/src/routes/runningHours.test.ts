@@ -3,7 +3,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMockPrisma, type MockPrismaClient } from '../__tests__/helpers/mockPrisma';
 import { createMockPersonnel, createMockReq, createMockRes } from '../__tests__/helpers';
 
-const { mockGetTenantPrisma } = vi.hoisted(() => ({ mockGetTenantPrisma: vi.fn() }));
+const { mockGetTenantPrisma, mockGenerateForPart } = vi.hoisted(() => ({
+    mockGetTenantPrisma: vi.fn(),
+    mockGenerateForPart: vi.fn(),
+}));
 
 vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma: mockGetTenantPrisma }));
 vi.mock('../config/logger', () => ({
@@ -20,6 +23,7 @@ vi.mock('express-validator', () => ({
     validationResult: vi.fn(() => ({ isEmpty: () => true, array: () => [] })),
 }));
 vi.mock('../utils/notifications', () => ({ createBulkNotifications: vi.fn() }));
+vi.mock('../utils/workOrderScheduler', () => ({ generatePlannedWorkOrderForPart: mockGenerateForPart }));
 vi.mock('../services/facilityScopeService', () => ({
     getAccessibleFacilityIds: vi.fn().mockResolvedValue(null),
 }));
@@ -166,5 +170,37 @@ describe('correction against the counter the admin saw (review point 2)', () => 
             data: { currentRunningHours: 125 },
         });
         expect(db.part.updateMany.mock.calls[0][0].data).not.toHaveProperty('nextMaintenanceHours');
+    });
+});
+
+describe('a reading that makes the part due opens the planned work order (audit finding 22)', () => {
+    beforeEach(() => {
+        db.user.findMany.mockResolvedValue([]);
+    });
+
+    it('runs the scheduler for this part when the reading enters the warning window', async () => {
+        db.part.findFirst.mockResolvedValue({ ...part, nextMaintenanceHours: 1500 });
+
+        const res = await post(UserRole.TECHNICIAN, { reading: 1460 });
+
+        expect(res.statusCode).toBe(201);
+        expect(mockGenerateForPart).toHaveBeenCalledWith(expect.any(String), 'part-1');
+    });
+
+    it('leaves the scheduler alone while the part is not due', async () => {
+        db.part.findFirst.mockResolvedValue({ ...part, nextMaintenanceHours: 1500 });
+
+        await post(UserRole.TECHNICIAN, { reading: 1300 });
+
+        expect(mockGenerateForPart).not.toHaveBeenCalled();
+    });
+
+    it('still records the reading when opening the work order fails', async () => {
+        db.part.findFirst.mockResolvedValue({ ...part, nextMaintenanceHours: 1500 });
+        mockGenerateForPart.mockRejectedValueOnce(new Error('queue down'));
+
+        const res = await post(UserRole.TECHNICIAN, { reading: 1600 });
+
+        expect(res.statusCode).toBe(201);
     });
 });
