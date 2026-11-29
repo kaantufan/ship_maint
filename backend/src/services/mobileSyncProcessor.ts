@@ -274,6 +274,14 @@ async function applyWorkOrderTransition(tx: TenantPrismaClient, operation: Mobil
     const payload = exactPayload(operation.payload, ['expectedVersion']);
     const version = expectedVersion(operation, payload);
     const workOrder = await loadWorkOrder(tx, operation, actor);
+    if (target === 'IN_PROGRESS' && workOrder.status === 'IN_PROGRESS') {
+        // Started already (office, web or an earlier partial sync). Authorization and assignee scope
+        // were checked exactly as for a fresh start; later operations keep their own version checks.
+        return {
+            serverVersion: String(workOrder.version),
+            payload: { status: target, version: workOrder.version, actorId: actor.id },
+        };
+    }
     const expectedStatus = target === 'IN_PROGRESS' ? 'OPEN' : 'IN_PROGRESS';
     if (workOrder.status !== expectedStatus || workOrder.version !== version) {
         fail('CONFLICT', 'WORK_ORDER_STATE_CONFLICT', 'Work order state or version changed');
@@ -326,6 +334,34 @@ async function checklistItemsAnsweredNo(
     return answeredNo ? open : null;
 }
 
+/**
+ * True when this device's start of the work order was satisfied without a version bump at
+ * exactly `version` (it was already IN_PROGRESS when the app read it). The app then expects
+ * version + 1 at completion; the current version still equals `version`, so nothing changed since.
+ */
+async function startWasSatisfiedAt(
+    tx: TenantPrismaClient,
+    operation: MobileSyncOperation,
+    actor: MobileActor,
+    version: number,
+): Promise<boolean> {
+    const start = await tx.mobileSyncOperation.findFirst({
+        where: {
+            companyId: actor.companyId,
+            facilityId: operation.facilityId,
+            userId: actor.id,
+            deviceId: operation.deviceId,
+            operationType: 'WORK_ORDER_START',
+            entityId: operation.entityId,
+            status: 'APPLIED',
+            baseVersion: String(version),
+            serverVersion: String(version),
+        },
+        select: { id: true },
+    });
+    return start !== null;
+}
+
 function checklistNoFindings(items: ReadonlyArray<{ description: string }>): string {
     // shortcut: fixed English wording like the other server-written mobile comments; translate when server texts are localized.
     return `Checklist answered No:\n${items.map((item) => `- ${item.description}`).join('\n')}`.slice(0, 10_000);
@@ -333,8 +369,11 @@ function checklistNoFindings(items: ReadonlyArray<{ description: string }>): str
 
 async function applyCompletion(tx: TenantPrismaClient, operation: MobileSyncOperation, actor: MobileActor) {
     const payload = exactPayload(operation.payload, ['expectedVersion', 'workDescription', 'actualHours', 'notes']);
-    const version = expectedVersion(operation, payload);
+    const expected = expectedVersion(operation, payload);
     const workOrder = await loadWorkOrder(tx, operation, actor);
+    const version = workOrder.version === expected - 1 && await startWasSatisfiedAt(tx, operation, actor, workOrder.version)
+        ? workOrder.version
+        : expected;
     if (workOrder.status !== 'IN_PROGRESS' || workOrder.version !== version) {
         fail('CONFLICT', 'WORK_ORDER_STATE_CONFLICT', 'Work order must still be IN_PROGRESS at the expected version');
     }

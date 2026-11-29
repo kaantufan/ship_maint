@@ -404,6 +404,42 @@ describe('mobile durable-sync processor', () => {
         }
     });
 
+    it('treats a start of an already started work order as satisfied and keeps the completion version check', async () => {
+        const started = domainDb({ status: 'IN_PROGRESS', version: 4 });
+        await expect(applyMobileOperation(started as never, operation('WORK_ORDER_START', { expectedVersion: 3 }) as never, actor))
+            .resolves.toMatchObject({ serverVersion: '4', payload: { status: 'IN_PROGRESS', version: 4 } });
+        expect(started.workOrder.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({ assignedToId: USER_ID }),
+        }));
+        expect(started.workOrder.updateMany).not.toHaveBeenCalled();
+        await expect(applyMobileOperation(domainDb({ status: 'COMPLETED' }) as never,
+            operation('WORK_ORDER_START', { expectedVersion: 4 }) as never, actor))
+            .rejects.toMatchObject({ state: 'CONFLICT', code: 'WORK_ORDER_STATE_CONFLICT' });
+
+        // The app read version 4 already IN_PROGRESS and expects 5 at completion; its start was satisfied at 4.
+        const completion = operation('WORK_ORDER_COMPLETION_SUBMIT', { expectedVersion: 5 }, { deviceId: 'device-id' }) as never;
+        const afterSatisfiedStart = domainDb({ status: 'IN_PROGRESS', version: 4 });
+        afterSatisfiedStart.workOrderChecklist.findFirst.mockResolvedValue(null);
+        afterSatisfiedStart.mobileSyncOperation.findFirst.mockResolvedValue({ id: 'start-receipt' });
+        await expect(applyMobileOperation(afterSatisfiedStart as never, completion, actor))
+            .resolves.toMatchObject({ serverVersion: '5', payload: { status: 'COMPLETED', version: 5 } });
+        expect(afterSatisfiedStart.mobileSyncOperation.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({
+                userId: USER_ID, deviceId: 'device-id', operationType: 'WORK_ORDER_START', entityId: ENTITY_ID,
+                status: 'APPLIED', baseVersion: '4', serverVersion: '4',
+            }),
+        }));
+        expect(afterSatisfiedStart.workOrder.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({ status: 'IN_PROGRESS', version: 4 }),
+        }));
+
+        const changedSince = domainDb({ status: 'IN_PROGRESS', version: 4 });
+        changedSince.workOrderChecklist.findFirst.mockResolvedValue(null);
+        await expect(applyMobileOperation(changedSince as never, completion, actor))
+            .rejects.toMatchObject({ state: 'CONFLICT', code: 'WORK_ORDER_STATE_CONFLICT' });
+        expect(changedSince.workOrder.updateMany).not.toHaveBeenCalled();
+    });
+
     it('completes a job whose open checklist items were answered No on the phone and records the finding', async () => {
         const completion = operation('WORK_ORDER_COMPLETION_SUBMIT', { expectedVersion: 4 }) as never;
         const answeredNo = domainDb({ status: 'IN_PROGRESS', partId: 'part-id' });
