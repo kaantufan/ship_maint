@@ -252,23 +252,23 @@ describe('MaintenancePlanView', () => {
         expect(await screen.findByText('Item a')).toBeInTheDocument();
     });
 
-    it('exports every page of the current filter to CSV, and says when the bound cut it', async () => {
-        mocks.getPlan.mockImplementation(async (params: Record<string, string>) => (params.limit === '100'
-            ? { ...response([row(`p${params.page}`)]), pagination: { page: Number(params.page), limit: 100, total: 2500, pages: 25 } }
+    it('exports the current filter to CSV in one request, and says when the bound cut it', async () => {
+        mocks.getPlan.mockImplementation(async (params: Record<string, string>) => (params.export === 'true'
+            ? { ...response([row('p1'), row('p2')]), pagination: { page: 1, limit: 1000, total: 2500, pages: 3 } }
             : response([row('a'), row('b')])));
         renderView('/maintenance?status=PLANNED');
         await screen.findByText('Item a');
         fireEvent.click(screen.getByRole('button', { name: /maintenancePlan.exportCsv/ }));
         await waitFor(() => expect(mocks.saveCsv).toHaveBeenCalled());
-        const exportCalls = mocks.getPlan.mock.calls.filter(([params]) => params.limit === '100');
-        expect(exportCalls).toHaveLength(10);
-        expect(exportCalls[0][0]).toMatchObject({ facilityId: 'facility-1', status: 'PLANNED', page: '1' });
+        const exportCalls = mocks.getPlan.mock.calls.filter(([params]) => params.export === 'true');
+        expect(exportCalls).toHaveLength(1);
+        expect(exportCalls[0][0]).toEqual({ facilityId: 'facility-1', status: 'PLANNED', export: 'true' });
         const [fileName, csv] = mocks.saveCsv.mock.calls[0];
         expect(fileName).toMatch(/^maintenance-plan-\d{4}-\d{2}-\d{2}\.csv$/);
         expect(csv.charCodeAt(0)).toBe(0xfeff);
         expect(csv).toContain('"Item p1"');
         expect(csv).toContain('"2026-10-30"');
-        expect(mocks.toast).toHaveBeenCalledWith('maintenancePlan.exportTruncated:10');
+        expect(mocks.toast).toHaveBeenCalledWith('maintenancePlan.exportTruncated:2');
     });
 
     it('prints the current filter and reports a blocked popup or a failed export', async () => {

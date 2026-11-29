@@ -24,6 +24,8 @@ const router = Router();
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const PLAN_MAX_PAGE_SIZE = 100;
+/** One export request returns at most this many rows of the current filter, in one scan. */
+const PLAN_EXPORT_MAX_ROWS = 1000;
 const HISTORY_MAX_PARTS = 200;
 const HISTORY_MAX_PART_IDS = 100;
 const HISTORY_MAX_EVENTS = 2000;
@@ -158,8 +160,10 @@ function sendError(res: Response, error: unknown, code: string, message: string)
 }
 
 /**
- * GET /maintenance-plan?facilityId&systemId&status&q&hoursOnly&sort&dir&page&limit
+ * GET /maintenance-plan?facilityId&systemId&status&q&hoursOnly&sort&dir&page&limit&export
  * Every scheduled part in scope with its due state, sorted by urgency by default, paginated.
+ * export=true returns the first PLAN_EXPORT_MAX_ROWS rows of the same filter in one response
+ * (page and limit ignored); pagination.total tells the caller whether rows were left out.
  */
 router.get('/', authenticate, async (req: Request, res: Response) => {
     try {
@@ -172,12 +176,14 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
         const sort = optionalScalar(req.query.sort, 'sort') ?? 'urgency';
         const dir = optionalScalar(req.query.dir, 'dir') ?? 'asc';
         const hoursOnly = req.query.hoursOnly === 'true';
+        const exportMode = optionalScalar(req.query.export, 'export');
+        if (exportMode !== undefined && exportMode !== 'true') throw new PlanQueryError('INVALID_PLAN_FILTER', 'export must be true');
         const own = (table: object, key: string) => Object.prototype.hasOwnProperty.call(table, key);
         if (status && !own(STATUS_RANK, status)) throw new PlanQueryError('INVALID_PLAN_FILTER', 'status must be OVERDUE, DUE_SOON or PLANNED');
         if (!own(SORTERS, sort)) throw new PlanQueryError('INVALID_PLAN_SORT', `sort must be one of ${Object.keys(SORTERS).join(', ')}`);
         if (dir !== 'asc' && dir !== 'desc') throw new PlanQueryError('INVALID_PLAN_SORT', 'dir must be asc or desc');
-        const page = parsePositiveInteger(req.query.page, 1, 1_000_000);
-        const limit = parsePositiveInteger(req.query.limit, 25, PLAN_MAX_PAGE_SIZE);
+        const page = exportMode ? 1 : parsePositiveInteger(req.query.page, 1, 1_000_000);
+        const limit = exportMode ? PLAN_EXPORT_MAX_ROWS : parsePositiveInteger(req.query.limit, 25, PLAN_MAX_PAGE_SIZE);
 
         const accessibleFacilityIds = await getAccessibleFacilityIds(db, user);
         if (facilityId) await assertEntityFacilityAccess(db, user, facilityId, accessibleFacilityIds);

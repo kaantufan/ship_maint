@@ -232,6 +232,17 @@ describe('GET /maintenance-plan filters, pagination and order', () => {
         expect(beyond.body.pagination.limit).toBe(25);
     });
 
+    it('exports the first 1,000 rows of the filter in one scan, ignoring page and limit, and validates the flag', async () => {
+        db.part.findMany.mockResolvedValue(Array.from({ length: 1200 }, (_, i) => byDate(`p${String(i).padStart(4, '0')}`, (i + 30) * DAY)));
+        const res = await plan(admin, { export: 'true', page: '3', limit: '5' });
+        expect(db.part.findMany).toHaveBeenCalledTimes(1);
+        expect(res.body.data).toHaveLength(1000);
+        expect(res.body.data[0].id).toBe('p0000');
+        expect(res.body.pagination).toEqual({ page: 1, limit: 1000, total: 1200, pages: 2 });
+        expect((await plan(admin, { export: 'yes' })).statusCode).toBe(400);
+        expect((await plan(admin, { export: ['true'] })).statusCode).toBe(400);
+    });
+
     it('reports how much of the scope has equipment and a schedule, for the empty states', async () => {
         db.part.count.mockResolvedValueOnce(4).mockResolvedValueOnce(0);
         const res = await plan(admin);

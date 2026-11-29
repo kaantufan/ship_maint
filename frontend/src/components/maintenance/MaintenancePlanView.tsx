@@ -20,8 +20,6 @@ import StatusBadge from '../StatusBadge';
 import WorkOrderCreateModal from '../WorkOrderCreateModal';
 
 const PAGE_SIZE = 25;
-const EXPORT_PAGE_SIZE = 100;
-const EXPORT_MAX_PAGES = 10;
 const STATUSES: MaintenancePlanStatus[] = ['OVERDUE', 'DUE_SOON', 'PLANNED'];
 const FILTER_KEYS = ['scope', 'system', 'status', 'q', 'hours', 'sort', 'dir', 'page'];
 
@@ -127,14 +125,10 @@ export default function MaintenancePlanView() {
     const runExport = async (kind: 'csv' | 'print') => {
         setExporting(true);
         try {
-            const all: MaintenancePlanRow[] = [];
-            let total = 0;
-            for (let next = 1; next <= EXPORT_MAX_PAGES; next += 1) {
-                const result = await maintenanceAPI.getPlan({ ...apiParams, page: String(next), limit: String(EXPORT_PAGE_SIZE) });
-                all.push(...result.data);
-                total = result.pagination.total;
-                if (next >= result.pagination.pages) break;
-            }
+            // One request: the server returns the first rows of this filter up to its export cap.
+            const result = await maintenanceAPI.getPlan({ ...apiParams, export: 'true' });
+            const all = result.data;
+            const total = result.pagination.total;
             if (total > all.length) toast(t('maintenancePlan.exportTruncated', { value: all.length }));
             const table = planTable(all, t, term);
             if (kind === 'csv') {
