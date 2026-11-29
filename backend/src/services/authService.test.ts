@@ -380,7 +380,7 @@ describe('AuthService', () => {
 
         describe('new-device mail after a logout', () => {
             const newDeviceMails = () => mockPrisma.notificationOutbox.create.mock.calls
-                .filter(([call]) => call.data.eventType === 'SECURITY_NEW_DEVICE_LOGIN');
+                .filter((args: unknown[]) => (args[0] as { data: { eventType: string } }).data.eventType === 'SECURITY_NEW_DEVICE_LOGIN');
             const loginWithHistory = async (history: Array<{ userAgent: string; ipAddress: string; lastIpAddress: string }>) => {
                 mockPrisma.refreshToken.create.mockResolvedValue({ id: 'refresh-new' });
                 // First read: active sessions (none, the user logged out). Second: recent switched-off ones.
