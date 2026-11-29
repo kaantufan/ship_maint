@@ -498,36 +498,44 @@ export async function reviewMaintenanceRecordInTransaction(
 
         if (input.status === 'APPROVED') {
             const part = existing.part;
-            const nextDate = calculateNextMaintenanceDate(
-                existing.performedDate,
-                part.maintenanceIntervalDays,
-            );
-            const partUpdateData: any = {
-                lastMaintenanceDate: existing.performedDate,
-                nextMaintenanceDate: nextDate,
-                version: { increment: 1 }
-            };
             const hoursReading = part.runningHoursEnabled ? existing.runningHoursReading : null;
-            if (hoursReading !== null) {
-                partUpdateData.lastMaintenanceHours = hoursReading;
-                if (part.maintenanceIntervalHours) {
-                    partUpdateData.nextMaintenanceHours = hoursReading + part.maintenanceIntervalHours;
-                }
-            }
-
-            const updateResult = await tx.part.updateMany({
-                where: {
-                    id: existing.partId,
-                    companyId: user.companyId,
-                    deletedAt: null,
-                    version: (part as any).version
-                },
-                data: partUpdateData
-            });
-            if (updateResult.count === 0) {
-                throw new OptimisticLockError(
-                    'Part was modified by another user during approval. Please try again.'
+            // Out-of-order approval (an older record, e.g. offline work synced late): it joins the
+            // history, but the part's last maintenance and next due only ever move forward.
+            const olderThanPart = (part.lastMaintenanceDate !== null
+                    && existing.performedDate.getTime() < part.lastMaintenanceDate.getTime())
+                || (hoursReading !== null && part.lastMaintenanceHours !== null
+                    && hoursReading < part.lastMaintenanceHours);
+            if (!olderThanPart) {
+                const nextDate = calculateNextMaintenanceDate(
+                    existing.performedDate,
+                    part.maintenanceIntervalDays,
                 );
+                const partUpdateData: any = {
+                    lastMaintenanceDate: existing.performedDate,
+                    nextMaintenanceDate: nextDate,
+                    version: { increment: 1 }
+                };
+                if (hoursReading !== null) {
+                    partUpdateData.lastMaintenanceHours = hoursReading;
+                    if (part.maintenanceIntervalHours) {
+                        partUpdateData.nextMaintenanceHours = hoursReading + part.maintenanceIntervalHours;
+                    }
+                }
+
+                const updateResult = await tx.part.updateMany({
+                    where: {
+                        id: existing.partId,
+                        companyId: user.companyId,
+                        deletedAt: null,
+                        version: (part as any).version
+                    },
+                    data: partUpdateData
+                });
+                if (updateResult.count === 0) {
+                    throw new OptimisticLockError(
+                        'Part was modified by another user during approval. Please try again.'
+                    );
+                }
             }
             if (hoursReading !== null) {
                 // The counter never goes down on approval; a higher reading raises it and is logged like any reading.

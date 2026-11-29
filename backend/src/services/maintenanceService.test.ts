@@ -1006,6 +1006,102 @@ describe('maintenanceService', () => {
             });
         });
 
+        describe('out-of-order approvals only move the schedule forward', () => {
+            type PartState = {
+                lastMaintenanceDate: Date | null; nextMaintenanceDate: Date | null;
+                lastMaintenanceHours: number | null; nextMaintenanceHours: number | null; currentRunningHours: number;
+            };
+            /** Approve one record against the part as it stands, then apply what the service wrote. */
+            async function approve(part: PartState, performedDate: string, reading: number | null, hours: boolean) {
+                vi.clearAllMocks();
+                db.maintenanceRecord.updateMany.mockResolvedValue({ count: 1 });
+                db.facility.findFirst.mockResolvedValue({ id: 'facility-1', name: 'Main Facility' });
+                const stored = buildPart({
+                    id: 'part-1', version: 1, maintenanceIntervalDays: 30, runningHoursEnabled: hours,
+                    maintenanceIntervalHours: hours ? 500 : null, ...part,
+                });
+                db.maintenanceRecord.findFirst.mockResolvedValue(buildMaintenanceRecord({
+                    id: 'mr-x', status: MaintenanceStatus.PENDING, partId: 'part-1', performedDate: new Date(performedDate),
+                    runningHoursReading: reading, part: stored,
+                }));
+                // The counter raise only matches when the reading is above the stored counter, like the real CAS.
+                db.part.updateMany.mockImplementation(async (args: { where: { currentRunningHours?: { lt: number } }; data: object }) => ({
+                    count: 'currentRunningHours' in args.data ? Number(args.where.currentRunningHours!.lt > part.currentRunningHours) : 1,
+                }));
+                await reviewMaintenanceRecord(db as unknown as Parameters<typeof reviewMaintenanceRecord>[0], 'mr-x', { status: 'APPROVED' }, buildAdminUser());
+
+                // The record itself is always approved and kept.
+                expect(db.maintenanceRecord.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+                    data: expect.objectContaining({ status: 'APPROVED' }),
+                }));
+                const calls = db.part.updateMany.mock.calls.map((call) => call[0]);
+                const schedule = calls.find((call) => 'lastMaintenanceDate' in call.data);
+                const counter = calls.find((call) => 'currentRunningHours' in call.data);
+                const next: PartState = { ...part };
+                if (schedule) Object.assign(next, {
+                    lastMaintenanceDate: schedule.data.lastMaintenanceDate,
+                    nextMaintenanceDate: schedule.data.nextMaintenanceDate,
+                    ...(schedule.data.lastMaintenanceHours !== undefined ? {
+                        lastMaintenanceHours: schedule.data.lastMaintenanceHours,
+                        nextMaintenanceHours: schedule.data.nextMaintenanceHours,
+                    } : {}),
+                });
+                if (counter && counter.where.currentRunningHours.lt > next.currentRunningHours) next.currentRunningHours = counter.data.currentRunningHours;
+                return { next, scheduleMoved: Boolean(schedule), counterTried: Boolean(counter) };
+            }
+            const fresh = (): PartState => ({
+                lastMaintenanceDate: new Date('2026-01-01'), nextMaintenanceDate: new Date('2026-01-31'),
+                lastMaintenanceHours: 1000, nextMaintenanceHours: 1500, currentRunningHours: 1000,
+            });
+
+            it('newer then older (dates only): the older approval leaves the schedule on the newer record', async () => {
+                const first = await approve(fresh(), '2026-03-01', null, false);
+                expect(first.scheduleMoved).toBe(true);
+                const second = await approve(first.next, '2026-02-01', null, false);
+                expect(second.scheduleMoved).toBe(false);
+                expect(second.next.lastMaintenanceDate).toEqual(new Date('2026-03-01'));
+                expect(second.next.nextMaintenanceDate).toEqual(new Date('2026-03-31'));
+            });
+
+            it('older then newer (dates only): each approval moves the schedule forward', async () => {
+                const first = await approve(fresh(), '2026-02-01', null, false);
+                const second = await approve(first.next, '2026-03-01', null, false);
+                expect([first.scheduleMoved, second.scheduleMoved]).toEqual([true, true]);
+                expect(second.next.lastMaintenanceDate).toEqual(new Date('2026-03-01'));
+            });
+
+            it('newer then older (counters): hours schedule stays on the newer reading, the counter never goes down', async () => {
+                const first = await approve(fresh(), '2026-03-01', 1400, true);
+                expect(first.next).toMatchObject({ lastMaintenanceHours: 1400, nextMaintenanceHours: 1900, currentRunningHours: 1400 });
+                const second = await approve(first.next, '2026-02-01', 1200, true);
+                expect(second.scheduleMoved).toBe(false);
+                expect(second.next).toMatchObject({
+                    lastMaintenanceDate: new Date('2026-03-01'), lastMaintenanceHours: 1400, nextMaintenanceHours: 1900, currentRunningHours: 1400,
+                });
+                // Second-wave rule intact: the raise is still attempted and only a higher reading would win.
+                expect(second.counterTried).toBe(true);
+                expect(db.runningHoursLog.create).not.toHaveBeenCalled();
+            });
+
+            it('older then newer (counters): both move the hours schedule forward', async () => {
+                const first = await approve(fresh(), '2026-02-01', 1200, true);
+                const second = await approve(first.next, '2026-03-01', 1400, true);
+                expect([first.scheduleMoved, second.scheduleMoved]).toEqual([true, true]);
+                expect(second.next).toMatchObject({ lastMaintenanceHours: 1400, nextMaintenanceHours: 1900, currentRunningHours: 1400 });
+            });
+
+            it('a record with a lower counter than the last maintenance does not move the schedule either', async () => {
+                const result = await approve({ ...fresh(), lastMaintenanceHours: 1400, currentRunningHours: 1400 }, '2026-03-01', 1200, true);
+                expect(result.scheduleMoved).toBe(false);
+            });
+
+            it('a part with no last maintenance yet takes the first approved record', async () => {
+                const result = await approve({ ...fresh(), lastMaintenanceDate: null, lastMaintenanceHours: null }, '2025-06-01', 900, true);
+                expect(result.scheduleMoved).toBe(true);
+                expect(result.next.lastMaintenanceHours).toBe(900);
+            });
+        });
+
         it('propagates notification failure so the approval transaction rolls back', async () => {
             const part = buildPart({
                 id: 'part-1', version: 1, runningHoursEnabled: false,
