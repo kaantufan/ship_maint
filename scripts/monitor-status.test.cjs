@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 
@@ -138,29 +139,54 @@ test('job scheduler query measures age from completion or registration and repor
   assert.match(functionSource, /SELECT state FROM pgboss\.job WHERE name = s\.name AND state IN \('completed', 'failed'\) ORDER BY completed_on DESC LIMIT 1/);
 });
 
-test('deploy and rollback gates report a stale scheduler without failing the monitor', () => {
+test('deploy and rollback gates report a stale scheduler without failing the monitor, whatever .env says', () => {
+  const snapshot = monitorSource.match(/^# Snapshot the caller[\s\S]*?^if \[ -f "\$\{PROJECT_DIR\}\/\.env" \]; then[\s\S]*?^fi$/m)?.[0];
   const gate = monitorSource.match(/^# Deploy gates[\s\S]*?^fi$/m)?.[0];
-  assert.ok(gate, 'scheduler gate block is missing from monitor.sh');
-  const run = (env) => spawnSync('bash', ['-c', `set -euo pipefail
+  assert.ok(snapshot && gate, 'scheduler snapshot or gate block is missing from monitor.sh');
+  const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-monitor-gate-'));
+  const run = (callerEnv, envFile) => {
+    fs.writeFileSync(path.join(projectDir, '.env'), envFile, { mode: 0o600 });
+    const env = { ...process.env, ...callerEnv, HARNESS_PROJECT_DIR: projectDir };
+    for (const name of ['MONITOR_EXPECTED_RELEASE_SHA', 'CHECK_RELEASE_IDENTITY']) {
+      if (!(name in callerEnv)) delete env[name];
+    }
+    return spawnSync('bash', ['-c', `set -euo pipefail
+PROJECT_DIR="$HARNESS_PROJECT_DIR"
+source scripts/lib/load-env-file-without-eval.sh
+stat() { case "$2" in '%u') id -u ;; '%a') echo 600 ;; esac; }
 readiness_errors=0
 log() { printf '%s\\n' "$1"; }
 monitor_record_readiness_failure() { readiness_errors=$((readiness_errors + 1)); }
 check_job_scheduler() { return 1; }
+${snapshot}
 ${gate}
-printf 'errors=%s\\n' "$readiness_errors"`], { cwd: root, encoding: 'utf8', env: { ...process.env, ...env } });
+printf 'errors=%s identity=%s\\n' "$readiness_errors" "\${CHECK_RELEASE_IDENTITY:-unset}"`], { cwd: root, encoding: 'utf8', env });
+  };
 
-  const cron = run({ MONITOR_EXPECTED_RELEASE_SHA: '', CHECK_RELEASE_IDENTITY: 'true' });
-  assert.equal(cron.status, 0, cron.stderr);
-  assert.match(cron.stdout, /errors=1/);
+  try {
+    // Cron: .env cannot turn the scheduler into log-only, yet keeps its own value for other checks.
+    const cron = run({}, 'CHECK_RELEASE_IDENTITY=false\n');
+    assert.equal(cron.status, 0, cron.stderr);
+    assert.match(cron.stdout, /errors=1 identity=false/);
+    assert.match(run({}, '').stdout, /errors=1/);
 
-  for (const env of [
-    { MONITOR_EXPECTED_RELEASE_SHA: 'a'.repeat(40), CHECK_RELEASE_IDENTITY: 'true' },
-    { MONITOR_EXPECTED_RELEASE_SHA: '', CHECK_RELEASE_IDENTITY: 'false' },
-  ]) {
-    const transition = run(env);
-    assert.equal(transition.status, 0, transition.stderr);
-    assert.match(transition.stdout, /errors=0/);
-    assert.match(transition.stdout, /reported only during deploy transition or rollback/);
+    // Rollback gate (identity false) stays log-only even when .env says true.
+    const rollback = run({ CHECK_RELEASE_IDENTITY: 'false' }, 'CHECK_RELEASE_IDENTITY=true\n');
+    assert.equal(rollback.status, 0, rollback.stderr);
+    assert.match(rollback.stdout, /errors=0 identity=true/);
+    assert.match(rollback.stdout, /reported only during deploy transition or rollback/);
+
+    // Deploy gate (expected SHA) is log-only.
+    const deploy = run({ MONITOR_EXPECTED_RELEASE_SHA: 'a'.repeat(40), CHECK_RELEASE_IDENTITY: 'true' }, '');
+    assert.equal(deploy.status, 0, deploy.stderr);
+    assert.match(deploy.stdout, /errors=0/);
+
+    // .env may not forge the snapshot itself.
+    const forged = run({}, 'MONITOR_SCHEDULER_LOG_ONLY=true\n');
+    assert.notEqual(forged.status, 0);
+    assert.match(forged.stderr, /may not override protected variable MONITOR_SCHEDULER_LOG_ONLY/);
+  } finally {
+    fs.rmSync(projectDir, { recursive: true, force: true });
   }
 });
 

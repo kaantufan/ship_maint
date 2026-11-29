@@ -20,9 +20,18 @@ source "${SCRIPT_DIR}/lib/backup-manifest.sh"
 
 mkdir -p "$(dirname "$LOG_FILE")"
 
+# Snapshot the caller's deploy/rollback signals before .env loads: only deploy.sh
+# may make the scheduler result log-only (.env may still set CHECK_RELEASE_IDENTITY
+# for its other uses). The snapshot name itself is protected from .env below.
+if [ -n "${MONITOR_EXPECTED_RELEASE_SHA:-}" ] || [ "${CHECK_RELEASE_IDENTITY:-true}" != true ]; then
+    MONITOR_SCHEDULER_LOG_ONLY=true
+else
+    MONITOR_SCHEDULER_LOG_ONLY=false
+fi
+
 if [ -f "${PROJECT_DIR}/.env" ]; then
     load_env_file_without_eval "${PROJECT_DIR}/.env" \
-        'LOG_FILE MONITOR_EXPECTED_RELEASE_SHA MONITOR_EXPECTED_BACKEND_IMAGE_ID MONITOR_EXPECTED_WORKER_IMAGE_ID MONITOR_EXPECTED_FRONTEND_IMAGE_ID'
+        'LOG_FILE MONITOR_EXPECTED_RELEASE_SHA MONITOR_EXPECTED_BACKEND_IMAGE_ID MONITOR_EXPECTED_WORKER_IMAGE_ID MONITOR_EXPECTED_FRONTEND_IMAGE_ID MONITOR_SCHEDULER_LOG_ONLY'
 fi
 
 APP_DOMAIN="${APP_DOMAIN:-localhost}"
@@ -934,7 +943,8 @@ check_clamav_signatures || monitor_record_readiness_failure
 check_sendgrid_monitor_freshness || monitor_record_readiness_failure
 # Deploy gates (expected SHA) and the rollback gate (no release identity) must
 # not roll back or block on a scheduler the previous release already left stale.
-if [ -z "$MONITOR_EXPECTED_RELEASE_SHA" ] && [ "$CHECK_RELEASE_IDENTITY" = true ]; then
+# Decided by the pre-.env snapshot, never by values .env can set.
+if [ "$MONITOR_SCHEDULER_LOG_ONLY" = false ]; then
     check_job_scheduler || monitor_record_readiness_failure
 else
     check_job_scheduler || log "ℹ️  Job scheduler: reported only during deploy transition or rollback"
