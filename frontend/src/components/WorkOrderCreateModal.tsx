@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Plus, Warning as AlertTriangle, XCircle } from '@phosphor-icons/react';
 import toast from 'react-hot-toast';
+import { apiErrorMessage } from '../lib/apiError';
 import Modal from './Modal';
 import { workOrdersAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
@@ -283,7 +284,7 @@ function WorkOrderCreateModal({
         } catch (error: any) {
             console.error('Failed to create work order:', error);
             const offlineMessage = offlineMutationMessage(error, (key, defaultValue) => i18t(key, defaultValue));
-            toast.error(offlineMessage || error.response?.data?.error?.message || error.response?.data?.error || i18t('workOrders.createFailed', 'Could not create work order'));
+            toast.error(offlineMessage || apiErrorMessage(error, i18t('workOrders.createFailed', 'Could not create work order')));
         } finally {
             setSubmitting(false);
         }

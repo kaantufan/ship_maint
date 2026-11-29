@@ -17,6 +17,7 @@ import {
 } from '@phosphor-icons/react';
 import { motion, useReducedMotion } from 'framer-motion';
 import toast from 'react-hot-toast';
+import { apiErrorMessage } from '../lib/apiError';
 import HintButton from '../components/HintButton';
 import Modal from '../components/Modal';
 import ConfirmDialog from '../components/ConfirmDialog';
@@ -97,7 +98,7 @@ export default function Facilities() {
             closeModal();
         },
         onError: (error: any) => {
-            toast.error(error.response?.data?.error || i18t('facilities.addFailed', { facility: t.facility }));
+            toast.error(apiErrorMessage(error, i18t('facilities.addFailed', { facility: t.facility })));
         }
     });
 
@@ -115,7 +116,7 @@ export default function Facilities() {
             closeModal();
         },
         onError: (error: any) => {
-            toast.error(error.response?.data?.error || i18t('facilities.updateFailed', { facility: t.facility }));
+            toast.error(apiErrorMessage(error, i18t('facilities.updateFailed', { facility: t.facility })));
         }
     });
 
@@ -127,7 +128,7 @@ export default function Facilities() {
             setDeleteId(null);
         },
         onError: (error: any) => {
-            toast.error(error.response?.data?.error || i18t('facilities.deleteFailed', { facility: t.facility }));
+            toast.error(apiErrorMessage(error, i18t('facilities.deleteFailed', { facility: t.facility })));
         }
     });
 

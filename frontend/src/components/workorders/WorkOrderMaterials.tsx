@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Package, Plus, CheckCircle } from '@phosphor-icons/react';
 import toast from 'react-hot-toast';
+import { apiErrorMessage } from '../../lib/apiError';
 import Decimal from 'decimal.js';
 import { inventoryAPI, workOrderMaterialsAPI } from '../../services/api';
 import { queryKeys } from '../../services/queryKeys';
@@ -117,7 +118,7 @@ export default function WorkOrderMaterials({ workOrderId, facilityId, partId, ca
         },
         onError: (error: any) => {
             if (error.response?.status === 409) void invalidate();
-            toast.error(offlineMutationMessage(error, (key, defaultValue) => t(key, defaultValue)) || error.response?.data?.error?.message || error.response?.data?.error || t('common.operationFailed', 'Operation failed'));
+            toast.error(offlineMutationMessage(error, (key, defaultValue) => t(key, defaultValue)) || apiErrorMessage(error, t('common.operationFailed', 'Operation failed')));
         },
     });
 
@@ -135,7 +136,7 @@ export default function WorkOrderMaterials({ workOrderId, facilityId, partId, ca
                 setBomAlreadyApplied(true);
             }
             if (error.response?.status === 409) void invalidate();
-            toast.error(offlineMutationMessage(error, (key, defaultValue) => t(key, defaultValue)) || error.response?.data?.error?.message || error.response?.data?.error || t('workOrders.applyBomFailed', 'Could not apply BOM materials'));
+            toast.error(offlineMutationMessage(error, (key, defaultValue) => t(key, defaultValue)) || apiErrorMessage(error, t('workOrders.applyBomFailed', 'Could not apply BOM materials')));
         },
     });
 
@@ -162,7 +163,7 @@ export default function WorkOrderMaterials({ workOrderId, facilityId, partId, ca
         },
         onError: (error: any) => {
             if (error.response?.status === 409) void invalidate();
-            toast.error(offlineMutationMessage(error, (key, defaultValue) => t(key, defaultValue)) || error.response?.data?.error?.message || error.response?.data?.error || t('common.operationFailed', 'Operation failed'));
+            toast.error(offlineMutationMessage(error, (key, defaultValue) => t(key, defaultValue)) || apiErrorMessage(error, t('common.operationFailed', 'Operation failed')));
         },
     });
 

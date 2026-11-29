@@ -26,6 +26,7 @@ import ConfirmDialog from '../components/ConfirmDialog';
 import FormErrorSummary from '../components/FormErrorSummary';
 import { useUnsavedChangesGuard } from '../hooks/useUnsavedChangesGuard';
 import { offlineMutationMessage } from '../db/offlinePolicy';
+import { apiErrorMessage } from '../lib/apiError';
 import Decimal from 'decimal.js';
 import { parseMoneyDecimalString, parseQuantityDecimalString, type DecimalString } from '../lib/decimalString';
 
@@ -236,9 +237,7 @@ export default function PurchaseOrderCreate({ purchaseOrder, onClose }: { purcha
       const offlineMessage = offlineMutationMessage(error, (key, defaultValue) => t(key, defaultValue));
       setSubmitErrors([
         offlineMessage
-          || error.response?.data?.error?.message
-          || error.response?.data?.error
-          || t('common.operationFailed'),
+          || apiErrorMessage(error, t('common.operationFailed')),
       ]);
     }
   };

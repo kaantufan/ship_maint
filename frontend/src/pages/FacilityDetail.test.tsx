@@ -438,6 +438,24 @@ describe('FacilityDetail responsive hierarchy actions', () => {
         ));
     });
 
+    it('shows the message, never the error object, when deleting a system or adding a part fails', async () => {
+        const envelope = (message: string) => ({ response: { data: { error: { code: 'SOME_RULE', message } } } });
+        mockSystemsAPI.delete.mockRejectedValueOnce(envelope('System still has parts'));
+        mockPartsAPI.create.mockRejectedValueOnce(envelope('Part number already used'));
+        renderPage();
+
+        fireEvent.click(await screen.findByRole('button', { name: `Delete: ${facility.systems[0].name}` }));
+        const confirms = await screen.findAllByRole('button', { name: 'Delete' });
+        fireEvent.click(confirms[confirms.length - 1]);
+        await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith('System still has parts'));
+
+        fireEvent.click(screen.getByRole('button', { name: `Add Part: ${facility.systems[0].name}` }));
+        fireEvent.change(screen.getByPlaceholderText('facilities.partNamePlaceholder'), { target: { value: 'Fuel pump' } });
+        fireEvent.submit(screen.getByPlaceholderText('facilities.partNamePlaceholder').closest('form')!);
+        await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith('Part number already used'));
+        expect(mockToast.error).not.toHaveBeenCalledWith(expect.any(Object));
+    });
+
     it('keeps the part dialog and draft open, refetches, and retries with the refreshed version on conflict', async () => {
         const refreshedFacility = {
             ...facility,

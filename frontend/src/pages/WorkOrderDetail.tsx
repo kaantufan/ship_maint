@@ -162,7 +162,7 @@ export default function WorkOrderDetail() {
             await invalidate();
         },
         onError: (error: any) => {
-            toast.error(error.response?.data?.error?.message || error.response?.data?.error || i18t('workOrders.documents.uploadError', 'Failed to upload document'));
+            toast.error(apiErrorMessage(error, i18t('workOrders.documents.uploadError', 'Failed to upload document')));
         },
     });
 
