@@ -125,6 +125,27 @@ describe('WorkspaceLoginService', () => {
         }
     });
 
+    it('runs the compares one after another in candidate order, starting each only when the previous one finished', async () => {
+        // Nine rows: the overflow case still compares exactly the first eight, in order.
+        mockPrisma.user.findMany.mockResolvedValue(Array.from({ length: 9 }, (_, index) => candidate({
+            id: `user-${index + 1}`, companyId: `company-${index + 1}`, passwordHash: `$2a$12$hash-${index + 1}`,
+        })));
+        const finish: Array<(match: boolean) => void> = [];
+        mockBcrypt.compare.mockImplementation(() => new Promise<boolean>((resolve) => { finish.push(resolve); }));
+
+        const pending = service.prepare('chief@example.com', 'password123', 'browser-nonce');
+        for (let step = 1; step <= 8; step += 1) {
+            await vi.waitFor(() => expect(mockBcrypt.compare).toHaveBeenCalledTimes(step));
+            // Nothing else starts while this compare is still running.
+            await new Promise((resolve) => setImmediate(resolve));
+            expect(mockBcrypt.compare).toHaveBeenCalledTimes(step);
+            finish[step - 1](true);
+        }
+
+        await expect(pending).resolves.toEqual({ kind: 'invalid' });
+        expect(mockBcrypt.compare.mock.calls.map(([, hash]) => hash)).toEqual(Array.from({ length: 8 }, (_, index) => `$2a$12$hash-${index + 1}`));
+    });
+
     it('does not expose a workspace selection for an account pending mobile deletion', async () => {
         mockPrisma.user.findMany.mockResolvedValue([candidate({ mobileDeletionRequestedAt: new Date() })]);
         mockBcrypt.compare.mockResolvedValueOnce(true);

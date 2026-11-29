@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import type { Response } from 'express';
 import { createMockReq, createMockRes, createMockNext } from '../__tests__/helpers';
 
 // Mock logger and sentry to avoid side effects
@@ -15,6 +16,7 @@ vi.mock('../config/sentry', () => ({
 }));
 
 import { errorHandler, notFoundHandler } from './errorHandler';
+import { captureException } from '../config/sentry';
 
 describe('errorHandler middleware', () => {
     beforeEach(() => {
@@ -34,17 +36,33 @@ describe('errorHandler middleware', () => {
         expect(res.body.error).toEqual({ code: 'INTERNAL_ERROR', message: 'Internal server error' });
     });
 
-    it('handles PrismaClientKnownRequestError with 400', () => {
-        const err = new Error('Unique constraint failed');
-        err.name = 'PrismaClientKnownRequestError';
-        const req = createMockReq();
-        const res = createMockRes();
-        const { next } = createMockNext();
+    const prismaError = (code: string) =>
+        Object.assign(new Error(`Invalid prisma call: column "secret_col" ${code}`), { name: 'PrismaClientKnownRequestError', code });
 
-        errorHandler(err, req, res as any, next);
+    it('answers a Prisma error caused by the caller\'s input with 400', () => {
+        for (const code of ['P2002', 'P2003', 'P2023', 'P2025']) {
+            const res = createMockRes();
+            errorHandler(prismaError(code), createMockReq(), res as unknown as Response, createMockNext().next);
 
-        expect(res.statusCode).toBe(400);
-        expect(res.body.error).toEqual({ code: 'DATABASE_ERROR', message: 'Database operation failed' });
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error).toEqual({ code: 'DATABASE_ERROR', message: 'Database operation failed' });
+        }
+        expect(captureException).not.toHaveBeenCalled();
+    });
+
+    it('answers a database fault (null refused, missing column, pool timeout, deadlock) with 500 and no Prisma text', () => {
+        const originalEnv = process.env.NODE_ENV;
+        process.env.NODE_ENV = 'production';
+        for (const code of ['P2011', 'P2022', 'P2024', 'P2034']) {
+            const res = createMockRes();
+            errorHandler(prismaError(code), createMockReq(), res as unknown as Response, createMockNext().next);
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body.error).toEqual({ code: 'INTERNAL_ERROR', message: 'Internal server error' });
+            expect(JSON.stringify(res.body)).not.toContain('secret_col');
+        }
+        expect(captureException).toHaveBeenCalledTimes(4);
+        process.env.NODE_ENV = originalEnv;
     });
 
     it('handles ValidationError with 400', () => {

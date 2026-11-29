@@ -1,7 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import logger from '../config/logger';
 import { captureException } from '../config/sentry';
-import { buildErrorResponse, ErrorCode, HttpError } from '../utils/errors';
+import { buildErrorResponse, ErrorCode, HttpError, INPUT_CAUSED_PRISMA_CODES } from '../utils/errors';
 
 /**
  * Detect malformed JSON body raised by `express.json()` body parser.
@@ -100,8 +100,9 @@ export const errorHandler = (
         return;
     }
 
-    // ── 5. Prisma known errors → 400 ──
-    if (err.name === 'PrismaClientKnownRequestError') {
+    // ── 5. Prisma known errors caused by the caller's input → 400 ──
+    // Any other code (missing column, pool timeout, deadlock) is a server fault and falls through to 500.
+    if (err.name === 'PrismaClientKnownRequestError' && INPUT_CAUSED_PRISMA_CODES.has(String((err as { code?: unknown }).code))) {
         logger.warn('Prisma known error', {
             error: err.message,
             method: req.method,

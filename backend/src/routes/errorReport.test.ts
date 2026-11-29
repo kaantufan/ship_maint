@@ -16,8 +16,8 @@ import {
     boundErrorReportMetadata,
     createErrorReportRouter,
     ERROR_REPORT_MAX_BODY_BYTES,
-    redactSensitiveQueryParams,
 } from './errorReport';
+import { redactSensitiveQueryParams } from '../utils/errorTextRedaction';
 
 let server: http.Server | undefined;
 
@@ -67,6 +67,31 @@ describe('POST /api/error-report', () => {
             componentStack: 'at App',
             url: 'https://app.neryth.com/verify-email?token=[REDACTED]',
         });
+    });
+
+    it('redacts a token in the URL, a JWT in the message and an e-mail in the stack before storing', async () => {
+        const url = await start();
+        const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJ1c2VySWQiOiJ1LTEifQ.c2lnbmF0dXJlLXZhbHVl';
+        const resetToken = 'Zq8xLmN3pR7sT1vW5yA9bC2dE6fG0hJ4kQ';
+        await post(url, {
+            message: `Request failed with ${jwt}`,
+            stackTrace: 'Error: boom\n    at submit (profile for ada@acme.test)',
+            endpoint: `/invite/${resetToken}?access_token=at-secret-1&lang=tr`,
+            metadata: { url: `https://app.neryth.com/reset-password?token=meta-secret-2#code=frag-secret-3`, note: `owner ada@acme.test sent ${jwt}` },
+        });
+
+        const data = mocks.prisma.errorTrackingLog.create.mock.calls[0][0].data;
+        expect(data.message).toBe('Request failed with [REDACTED]');
+        expect(data.stackTrace).toBe('Error: boom\n    at submit (profile for [email])');
+        expect(data.endpoint).toBe('/invite/[REDACTED]?access_token=[REDACTED]&lang=tr');
+        expect(data.metadata).toEqual({
+            url: 'https://app.neryth.com/reset-password?token=[REDACTED]#[REDACTED]',
+            note: 'owner [email] sent [REDACTED]',
+        });
+        const stored = JSON.stringify(data);
+        for (const secret of [jwt, resetToken, 'at-secret-1', 'meta-secret-2', 'frag-secret-3', 'ada@acme.test']) {
+            expect(stored).not.toContain(secret);
+        }
     });
 
     it('keeps client-chosen types in the FRONTEND_ namespace so a report cannot pose as a server error', async () => {

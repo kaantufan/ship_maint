@@ -59,8 +59,8 @@ describe('release identity on the admin-only detailed health', () => {
         await live.route!.stack[0].handle({}, res);
         expect(res.json).toHaveBeenCalledWith({ status: 'alive' });
         const detailed = layers.find((l) => l.route?.path === '/health/detailed')!;
-        // authenticateAdmin guards the only route that carries the release.
-        expect(detailed.route!.stack.length).toBe(2);
+        // The operator guards (auth, no recovery session, MFA enrollment, security.read) sit before the only route that carries the release.
+        expect(detailed.route!.stack.length).toBe(5);
     });
 });
 

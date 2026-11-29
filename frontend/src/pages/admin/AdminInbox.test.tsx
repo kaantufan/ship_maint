@@ -249,6 +249,8 @@ describe('operator landing signals', () => {
         await waitFor(() => expect(screen.getAllByText('admin.inbox.loadFailed').length).toBeGreaterThan(0));
         expect(screen.queryByText('admin.signals.newErrorGroups')).toBeNull();
         expect(mocks.adminErrorsAPI.summary).not.toHaveBeenCalled();
+        // The detailed health route needs security.read as well, so the backend build is not asked for.
+        expect(mocks.adminReleaseAPI.backend).not.toHaveBeenCalled();
     });
 
     it('never shows the feedback tile while the summary is still loading', () => {

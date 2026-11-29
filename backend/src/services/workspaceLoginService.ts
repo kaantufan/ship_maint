@@ -121,12 +121,12 @@ export class WorkspaceLoginService {
         const overflow = discovered.length > MAX_PASSWORD_COMPARISONS;
         const candidates = discovered.slice(0, MAX_PASSWORD_COMPARISONS);
         // One compare per candidate, at least one (dummy hash) so an unknown
-        // email costs the same as a single-membership email.
-        const passwordMatches = await Promise.all(
-            Array.from({ length: Math.max(1, candidates.length) }, (_, index) => (
-                bcrypt.compare(password, candidates[index]?.passwordHash ?? DUMMY_BCRYPT_HASH)
-            )),
-        );
+        // email costs the same as a single-membership email. One after another, never stopping
+        // early: bcryptjs blocks the event loop ~100 ms per chunk, and in parallel all 8 chunks ran back to back.
+        const passwordMatches: boolean[] = [];
+        for (let index = 0; index < Math.max(1, candidates.length); index += 1) {
+            passwordMatches.push(await bcrypt.compare(password, candidates[index]?.passwordHash ?? DUMMY_BCRYPT_HASH));
+        }
 
         // Do not allow an overflow condition to reveal that the account has
         // more memberships than the supported bounded authentication window.

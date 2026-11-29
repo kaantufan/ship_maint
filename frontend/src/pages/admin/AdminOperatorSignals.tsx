@@ -24,7 +24,8 @@ export default function AdminOperatorSignals() {
     const canReadErrors = useAdminCan('security.read');
     const support = useQuery({ queryKey: ['admin', 'support-summary'], queryFn: () => adminSupportAPI.summary(), enabled: canReadSupport, refetchInterval: 60_000 });
     const errors = useQuery({ queryKey: ['admin', 'errors-summary'], queryFn: () => adminErrorsAPI.summary(), enabled: canReadErrors, refetchInterval: 60_000 });
-    const backend = useQuery({ queryKey: ['admin', 'release'], queryFn: () => adminReleaseAPI.backend(), refetchInterval: 300_000 });
+    // /health/detailed needs security.read too; without it the backend build reads "unknown".
+    const backend = useQuery({ queryKey: ['admin', 'release'], queryFn: () => adminReleaseAPI.backend(), enabled: canReadErrors, refetchInterval: 300_000 });
     const frontendSha = frontendReleaseSha();
     const backendSha = backend.data?.sha ?? null;
     const unknown = t('admin.errorReports.unknown');
