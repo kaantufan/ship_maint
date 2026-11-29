@@ -1150,6 +1150,8 @@ describe('maintenanceService', () => {
                 const sql = db.$queryRaw.mock.calls.map((call) => (call[0] as TemplateStringsArray).join('?'));
                 const lockAt = sql.findIndex((text) => text.includes('FROM "parts"'));
                 expect(lockAt).toBeGreaterThan(sql.findIndex((text) => text.includes('FROM "facilities"')));
+                // Not FOR UPDATE: that would conflict with the key-share lock of a child-row insert.
+                expect(sql[lockAt]).toMatch(/FOR NO KEY UPDATE$/);
                 expect(db.part.findFirst).toHaveBeenCalledWith({ where: { id: 'part-1', companyId: 'company-1', deletedAt: null } });
                 expect(db.part.updateMany).not.toHaveBeenCalled();
             });

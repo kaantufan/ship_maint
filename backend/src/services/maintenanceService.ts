@@ -159,14 +159,18 @@ async function assertLiveMaintenanceActorScope(
     }
 }
 
-/** Lock a part row after its facility lock so a concurrent move cannot bypass the live scope. */
+/**
+ * Lock a part row after its facility lock so a concurrent move cannot bypass the live scope.
+ * NO KEY UPDATE still serialises with every writer of the part row, but not with the key-share
+ * lock an insert of a child row (reading log, record) takes, which deadlocked with an approval.
+ */
 async function lockMaintenancePart(
     tx: TenantPrismaClient,
     partId: string,
     companyId: string,
 ): Promise<void> {
     if (typeof (tx as any).$queryRaw !== 'function') return;
-    await (tx as any).$queryRaw`SELECT "id" FROM "parts" WHERE "id" = ${partId} AND "companyId" = ${companyId} FOR UPDATE`;
+    await (tx as any).$queryRaw`SELECT "id" FROM "parts" WHERE "id" = ${partId} AND "companyId" = ${companyId} FOR NO KEY UPDATE`;
 }
 
 /** Lock a maintenance record row before checking owner/status and mutating it. */
