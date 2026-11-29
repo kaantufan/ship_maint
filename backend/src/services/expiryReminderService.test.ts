@@ -36,8 +36,14 @@ const now = new Date('2026-11-29T05:00:00.000Z');
 const inDays = (days: number) => new Date(now.getTime() + days * DAY);
 const companies = (count: number, offset = 0) => Array.from({ length: count }, (_, index) => ({ id: `company-${offset + index}` }));
 
-const admin = { id: 'admin-1', name: 'Owner' };
-const manager = { id: 'manager-1', name: 'Chief Engineer' };
+// A signed-in user as isUserAuthenticationEligible sees it.
+const person = (id: string, name: string, overrides: Record<string, unknown> = {}) => ({
+    id, name, status: 'APPROVED', role: UserRole.ADMIN, invitedById: null, passwordHash: 'hash',
+    emailVerified: true, createdAt: new Date('2026-08-01T00:00:00.000Z'), isActive: true, deletedAt: null,
+    mobileDeletionRequestedAt: null, ...overrides,
+});
+const admin = person('admin-1', 'Owner');
+const manager = person('manager-1', 'Chief Engineer', { role: UserRole.MANAGER });
 
 function certificate(id: string, expiryDate: Date, facilityId = 'facility-1') {
     return { id, name: `Cert ${id}`, expiryDate, facilityId, facility: { name: `Vessel ${facilityId}` } };
@@ -128,7 +134,7 @@ describe('enqueueCompanyExpiryReminders', () => {
 
         expect(db.user.findMany).toHaveBeenCalledWith({
             where: { companyId: 'company-1', role: { in: [UserRole.ADMIN, UserRole.SUPER_ADMIN] }, isActive: true, deletedAt: null },
-            select: { id: true, name: true },
+            select: expect.objectContaining({ id: true, name: true, status: true, passwordHash: true }),
         });
         expect(db.certificate.findMany.mock.calls[0][0]).toMatchObject({
             where: {
@@ -173,7 +179,7 @@ describe('enqueueCompanyExpiryReminders', () => {
                 facilityId: { in: ['facility-1', 'facility-2'] },
                 user: { role: UserRole.MANAGER, isActive: true, deletedAt: null },
             },
-            select: { facilityId: true, user: { select: { id: true, name: true } } },
+            select: { facilityId: true, user: { select: expect.objectContaining({ id: true, name: true, status: true }) } },
         });
         // Facilities already looked up are cached, so the survey batch asks for nothing new.
         expect(db.facilityAssignment.findMany).toHaveBeenCalledTimes(1);
@@ -225,13 +231,35 @@ describe('enqueueCompanyExpiryReminders', () => {
         await enqueueCompanyExpiryReminders(first as never, 'company-1', now);
 
         // A week later a new admin exists; the old certificate is still unrenewed.
-        const later = tenantDb({ user: { findMany: vi.fn().mockResolvedValue([admin, { id: 'admin-new', name: 'New Admin' }]) } });
+        const later = tenantDb({ user: { findMany: vi.fn().mockResolvedValue([admin, person('admin-new', 'New Admin')]) } });
         later.certificate.findMany.mockResolvedValueOnce(items());
         await enqueueCompanyExpiryReminders(later as never, 'company-1', new Date(now.getTime() + 7 * DAY));
 
         const forNewAdmin = queuedRows(later).filter((row) => row.recipientId === 'admin-new');
         expect(forNewAdmin.map((row) => row.actionUrl)).toEqual(['/certificates/c-soon']);
         expect(queuedRows(first).some((row) => row.actionUrl === '/certificates/c-old')).toBe(false);
+    });
+
+    it('skips people who cannot sign in, such as an invitation not yet accepted', async () => {
+        const db = tenantDb({
+            user: {
+                findMany: vi.fn().mockResolvedValue([
+                    admin,
+                    person('invited-admin', 'Invited', { status: 'PENDING', invitedById: 'admin-1', passwordHash: '' }),
+                ]),
+            },
+            facilityAssignment: {
+                findMany: vi.fn().mockResolvedValue([
+                    { facilityId: 'facility-1', user: person('invited-manager', 'Invited', { role: UserRole.MANAGER, status: 'PENDING', invitedById: 'admin-1', passwordHash: '' }) },
+                    { facilityId: 'facility-1', user: manager },
+                ]),
+            },
+        });
+        db.certificate.findMany.mockResolvedValueOnce([certificate('c-1', inDays(3))]);
+
+        await enqueueCompanyExpiryReminders(db as never, 'company-1', now);
+
+        expect(queuedRows(db).map((row) => row.recipientId)).toEqual(['admin-1', 'manager-1']);
     });
 
     it('pages through large tenants and skips items nobody can receive or that are not yet due', async () => {

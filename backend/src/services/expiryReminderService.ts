@@ -3,6 +3,7 @@ import { prisma } from '../config/database';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import type { TenantPrismaClient } from '../config/tenantPrisma';
 import logger from '../config/logger';
+import { isUserAuthenticationEligible } from '../utils/userAuthorizationVersion';
 import { checkExpiryStatus, DATE_DERIVED_CERTIFICATE_STATUSES } from './certificateService';
 import { checkSurveyDueStatus, DATE_DERIVED_SURVEY_STATUSES } from './surveyService';
 
@@ -58,6 +59,16 @@ export function reminderStep(days: number): number | null {
 }
 
 type Recipient = { id: string; name: string };
+
+/** The fields isUserAuthenticationEligible reads, so an invitation not yet accepted gets nothing. */
+const RECIPIENT_SELECT = {
+    id: true, name: true, status: true, role: true, invitedById: true, passwordHash: true,
+    emailVerified: true, createdAt: true, isActive: true, deletedAt: true, mobileDeletionRequestedAt: true,
+} as const;
+
+function eligibleRecipient<T extends Parameters<typeof isUserAuthenticationEligible>[0] & Recipient>(user: T): Recipient[] {
+    return isUserAuthenticationEligible(user) ? [{ id: user.id, name: user.name }] : [];
+}
 type ReminderItem = {
     kind: 'certificate' | 'survey';
     id: string;
@@ -134,10 +145,10 @@ export async function enqueueCompanyExpiryReminders(
     companyId: string,
     now = new Date(),
 ): Promise<number> {
-    const admins: Recipient[] = await db.user.findMany({
+    const admins: Recipient[] = (await db.user.findMany({
         where: { companyId, role: { in: ADMIN_ROLES }, isActive: true, deletedAt: null },
-        select: { id: true, name: true },
-    });
+        select: RECIPIENT_SELECT,
+    })).flatMap(eligibleRecipient);
     const managersByFacility = new Map<string, Recipient[]>();
     const horizon = new Date(now.getTime() + Math.max(...EXPIRY_REMINDER_DAYS) * DAY_MS);
     const dateWindow = { gt: new Date(now.getTime() - EXPIRED_REMINDER_WINDOW_DAYS * DAY_MS), lte: horizon };
@@ -153,10 +164,12 @@ export async function enqueueCompanyExpiryReminders(
                     facilityId: { in: missing },
                     user: { role: UserRole.MANAGER, isActive: true, deletedAt: null },
                 },
-                select: { facilityId: true, user: { select: { id: true, name: true } } },
+                select: { facilityId: true, user: { select: RECIPIENT_SELECT } },
             });
             for (const id of missing) managersByFacility.set(id, []);
-            for (const assignment of assignments) managersByFacility.get(assignment.facilityId)!.push(assignment.user);
+            for (const assignment of assignments) {
+                managersByFacility.get(assignment.facilityId)!.push(...eligibleRecipient(assignment.user));
+            }
         }
         const rows = items.flatMap((item) => {
             const recipients = new Map([...admins, ...managersByFacility.get(item.facilityId)!].map((user) => [user.id, user]));
