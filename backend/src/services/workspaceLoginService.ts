@@ -39,6 +39,7 @@ export interface WorkspaceLoginCandidate {
 export type WorkspaceLoginPreparation =
     | { kind: 'direct'; candidate: WorkspaceLoginCandidate }
     | { kind: 'invalid' }
+    | { kind: 'company_inactive' }
     | {
         kind: 'selection_required';
         workspaceSelectionToken: string;
@@ -151,7 +152,17 @@ export class WorkspaceLoginService {
         });
 
         if (valid.length === 0) {
-            return { kind: 'invalid' };
+            // Only a caller who knows the password can reach this distinction, after the same
+            // compares: a matched, live, eligible user whose company is not active is told so.
+            // A deactivated, deleted or otherwise ineligible user stays `invalid`.
+            const companyInactive = candidates.some((candidate, index) => (
+                passwordMatches[index]
+                && candidate.isActive
+                && candidate.deletedAt === null
+                && isUserAuthenticationEligible(candidate)
+                && !isCompanyAuthenticationEligible(candidate.company)
+            ));
+            return { kind: companyInactive ? 'company_inactive' : 'invalid' };
         }
         if (valid.length === 1) {
             const [{ userId, companyId, passwordHashDigest }] = valid;
