@@ -724,6 +724,8 @@ export const initSocketServer = (httpServer: HttpServer, originPolicy: SocketOri
                 || !WORK_ORDER_ID_PATTERN.test(workOrderId)
                 || typeof content !== 'string'
                 || !isCommentAttachmentList(attachments)
+                // Attachments must be work-order documents (REST route); no client sends them here.
+                || (attachments !== undefined && attachments.length > 0)
             ) {
                 socket.emit('error', { code: 'INVALID_PAYLOAD', message: 'Invalid comment payload' });
                 return;
@@ -788,7 +790,7 @@ export const initSocketServer = (httpServer: HttpServer, originPolicy: SocketOri
                                 userId: access.actor.id,
                                 userNameSnapshot: access.actor.name,
                                 content: content.trim(),
-                                attachments: attachments || [],
+                                attachments: [],
                             },
                             include: {
                                 user: { select: { id: true, name: true, email: true } },

@@ -633,4 +633,26 @@ describe('disconnectPersonnelSockets', () => {
         });
         expect(socketMocks.withLockedWorkOrderAccess).not.toHaveBeenCalled();
     });
+
+    it('rejects well-formed client-supplied attachments; photos go through the document upload', async () => {
+        const user = authData('user-socket-attachment');
+        const socket = createSocket('socket-attachment');
+        await authenticateAndConnect(socket, user);
+        const workOrderId = '66666666-6666-4666-8666-666666666666';
+        await socket.handlers.get('join:workorder')!(workOrderId);
+
+        await socket.handlers.get('comment:send')!({
+            workOrderId,
+            content: 'see link',
+            attachments: [{ url: 'https://tracker.example/pixel.png', type: 'image/png', name: 'pixel.png' }],
+        });
+
+        expect(socket.emit).toHaveBeenCalledWith('error', { code: 'INVALID_PAYLOAD', message: 'Invalid comment payload' });
+        expect(socketMocks.withLockedWorkOrderAccess).not.toHaveBeenCalled();
+
+        await socket.handlers.get('comment:send')!({ workOrderId, content: 'text only', attachments: [] });
+        expect(socketMocks.commentCreate).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({ content: 'text only', attachments: [] }),
+        }));
+    });
 });
