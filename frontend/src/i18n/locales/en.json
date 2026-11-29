@@ -879,6 +879,7 @@
     "rankRequired": "Choose a personnel duty. Managers and technicians cannot work without one.",
     "noRanksDefined": "No personnel duties exist yet. Managers and technicians need one.",
     "createRank": "Create a duty",
+    "chooseRank": "Choose a duty",
     "denial": {
       "lastActiveAdmin": "Add another administrator before changing this account's permission or deactivating it.",
       "actionUnavailable": "This action is not available for this account."

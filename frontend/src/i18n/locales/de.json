@@ -839,6 +839,7 @@
     "rankRequired": "Wählen Sie eine Personalaufgabe. Manager und Techniker können ohne sie nicht arbeiten.",
     "noRanksDefined": "Es gibt noch keine Personalaufgaben. Manager und Techniker benötigen eine.",
     "createRank": "Aufgabe anlegen",
+    "chooseRank": "Aufgabe wählen",
     "denial": {
       "lastActiveAdmin": "Fügen Sie einen weiteren Administrator hinzu, bevor Sie die Berechtigung dieses Kontos ändern oder es deaktivieren.",
       "actionUnavailable": "Diese Aktion ist für dieses Konto nicht verfügbar."

@@ -378,7 +378,7 @@ describe('Access Management', () => {
         renderPage('ADMIN');
 
         fireEvent.click(await screen.findByRole('button', { name: 'Create user' }));
-        await screen.findByLabelText('Operational rank');
+        fireEvent.change(await screen.findByLabelText('Operational rank'), { target: { value: 'rank-junior' } });
         fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Grace Hopper' } });
         fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'grace@example.com' } });
         fireEvent.submit(screen.getByRole('dialog').querySelector('form') as HTMLFormElement);
@@ -392,13 +392,19 @@ describe('Access Management', () => {
         expect(mockToast.success).toHaveBeenCalledWith('Invitation request queued. Current status: Queued. Inbox placement is not confirmed.');
     });
 
-    it('preselects the most junior duty for operational roles and sends the chosen one', async () => {
+    it('preselects no duty and sends only an explicit choice', async () => {
         mockTenantAccessAPI.create.mockResolvedValue({ data: accessUser });
         renderPage('ADMIN');
 
         fireEvent.click(await screen.findByRole('button', { name: 'Create user' }));
         const rank = await screen.findByLabelText('Operational rank');
-        expect(rank).toHaveValue('rank-junior');
+        expect(rank).toHaveValue('');
+        expect(screen.getByRole('dialog').querySelector('button[type="submit"]')).toBeDisabled();
+        fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Grace Hopper' } });
+        fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'grace@example.com' } });
+        fireEvent.submit(screen.getByRole('dialog').querySelector('form') as HTMLFormElement);
+        expect(mockTenantAccessAPI.create).not.toHaveBeenCalled();
+
         fireEvent.change(rank, { target: { value: 'rank-lead' } });
         fireEvent.change(screen.getByLabelText('Access role'), { target: { value: 'MANAGER' } });
         fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Grace Hopper' } });
@@ -452,7 +458,7 @@ describe('Access Management', () => {
         renderPage('ADMIN');
 
         fireEvent.click(await screen.findByRole('button', { name: 'Create user' }));
-        await screen.findByLabelText('Operational rank');
+        fireEvent.change(await screen.findByLabelText('Operational rank'), { target: { value: 'rank-junior' } });
         fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Grace Hopper' } });
         fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'grace@example.com' } });
         fireEvent.submit(screen.getByRole('dialog').querySelector('form') as HTMLFormElement);
@@ -483,7 +489,7 @@ describe('Access Management', () => {
         renderPage('ADMIN');
 
         fireEvent.click(await screen.findByRole('button', { name: 'Create user' }));
-        await screen.findByLabelText('Operational rank');
+        fireEvent.change(await screen.findByLabelText('Operational rank'), { target: { value: 'rank-junior' } });
         fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Limit Test' } });
         fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'limit@example.com' } });
         fireEvent.submit(screen.getByRole('dialog').querySelector('form') as HTMLFormElement);
@@ -1150,7 +1156,7 @@ describe('Access Management', () => {
             fireEvent.click(await screen.findByRole('button', { name: 'Approve Ada Lovelace' }));
         } else {
             fireEvent.click(await screen.findByRole('button', { name: 'Create user' }));
-            await screen.findByLabelText('Operational rank');
+            fireEvent.change(await screen.findByLabelText('Operational rank'), { target: { value: 'rank-junior' } });
             fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Grace Hopper' } });
             fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'grace@example.com' } });
             fireEvent.submit(screen.getByRole('dialog').querySelector('form') as HTMLFormElement);

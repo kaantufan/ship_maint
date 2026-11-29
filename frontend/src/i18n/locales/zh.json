@@ -839,6 +839,7 @@
     "rankRequired": "请选择人员职责。经理和技术员没有职责无法工作。",
     "noRanksDefined": "尚未创建任何人员职责。经理和技术员需要一个职责。",
     "createRank": "创建职责",
+    "chooseRank": "请选择职责",
     "denial": {
       "lastActiveAdmin": "更改此账户权限或停用此账户前，请先添加另一位管理员。",
       "actionUnavailable": "此账户无法执行该操作。"

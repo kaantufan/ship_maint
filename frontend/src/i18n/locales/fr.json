@@ -839,6 +839,7 @@
     "rankRequired": "Choisissez une fonction du personnel. Les responsables et les techniciens ne peuvent pas travailler sans.",
     "noRanksDefined": "Aucune fonction du personnel n'existe encore. Les responsables et les techniciens en ont besoin d'une.",
     "createRank": "Créer une fonction",
+    "chooseRank": "Choisissez une fonction",
     "denial": {
       "lastActiveAdmin": "Ajoutez un autre administrateur avant de modifier l’autorisation de ce compte ou de le désactiver.",
       "actionUnavailable": "Cette action n’est pas disponible pour ce compte."

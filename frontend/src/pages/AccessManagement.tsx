@@ -540,8 +540,8 @@ function AccessManagementContent() {
             .sort((a, b) => a.level - b.level),
         [ranksQuery.data],
     );
-    // Default to the most junior duty: the least privilege an administrator can widen.
-    const selectedRankId = draft.operationalRankId || ranks[ranks.length - 1]?.id || '';
+    // No preselection: a rank's level says nothing about its permissions, so the admin must choose.
+    const selectedRankId = draft.operationalRankId;
     const draftNeedsRank = needsOperationalRank(draft.accessRole);
     const rankMissing = draftNeedsRank && !selectedRankId;
 
@@ -1243,6 +1243,7 @@ function AccessManagementContent() {
                             <label className="label" htmlFor="access-rank">{t('accessManagement.operationalRank', 'Personnel duty')}</label>
                             {ranks.length > 0 ? (
                                 <select id="access-rank" className="input" required value={selectedRankId} onChange={(event) => setDraft((current) => ({ ...current, operationalRankId: event.target.value }))}>
+                                    <option value="">{t('accessManagement.chooseRank', 'Choose a duty')}</option>
                                     {ranks.map((rank) => <option key={rank.id} value={rank.id}>{rank.name}</option>)}
                                 </select>
                             ) : ranksQuery.isLoading ? (

@@ -879,6 +879,7 @@
     "rankRequired": "Bir personel görevi seçin. Yönetici ve teknisyenler görev olmadan çalışamaz.",
     "noRanksDefined": "Henüz personel görevi tanımlanmamış. Yönetici ve teknisyenlerin bir göreve ihtiyacı var.",
     "createRank": "Görev oluştur",
+    "chooseRank": "Bir görev seçin",
     "denial": {
       "lastActiveAdmin": "Bu hesabın yetkisini değiştirmeden veya hesabı kapatmadan önce başka bir yönetici ekleyin.",
       "actionUnavailable": "Bu işlem bu hesap için kullanılamıyor."

@@ -839,6 +839,7 @@
     "rankRequired": "Escolha uma função do pessoal. Gerentes e técnicos não podem trabalhar sem uma.",
     "noRanksDefined": "Ainda não existem funções do pessoal. Gerentes e técnicos precisam de uma.",
     "createRank": "Criar função",
+    "chooseRank": "Escolha uma função",
     "denial": {
       "lastActiveAdmin": "Adicione outro administrador antes de alterar a permissão desta conta ou desativá-la.",
       "actionUnavailable": "Esta ação não está disponível para esta conta."
