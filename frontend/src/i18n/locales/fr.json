@@ -252,6 +252,7 @@
     "demoAccounts": "Comptes de demonstration",
     "welcomeMessage": "Bienvenue !",
     "loginFailed": "Echec de la connexion",
+    "resetPasswordEverywhere": "Réinitialiser le mot de passe et se déconnecter partout",
     "secureAccess": "Acces securise",
     "secureAccessDesc": "Systeme d'autorisation base sur les roles",
     "realTimeReporting": "Rapports en temps reel",
@@ -833,6 +834,15 @@
     "loadError": "Impossible de charger les accès du locataire",
     "noUsers": "Aucun utilisateur du locataire",
     "noRank": "Aucune fonction attribuée",
+    "noRankWarning": "Aucune fonction du personnel : cette personne ne peut pas encore créer d'ordres de travail ni utiliser les autorisations de grade.",
+    "assignRank": "Attribuer une fonction",
+    "rankRequired": "Choisissez une fonction du personnel. Les responsables et les techniciens ne peuvent pas travailler sans.",
+    "noRanksDefined": "Aucune fonction du personnel n'existe encore. Les responsables et les techniciens en ont besoin d'une.",
+    "createRank": "Créer une fonction",
+    "chooseRank": "Choisissez une fonction",
+    "addFacility": "Ajouter un site",
+    "noRanksHint": "Ajouter un site crée les fonctions par défaut. Une fonction que vous créez ne coche rien au départ : cochez ce dont la personne a besoin, sinon elle ne pourra toujours pas créer d'ordres de travail.",
+    "ranksLoadError": "Les fonctions du personnel n'ont pas pu être chargées.",
     "denial": {
       "lastActiveAdmin": "Ajoutez un autre administrateur avant de modifier l’autorisation de ce compte ou de le désactiver.",
       "actionUnavailable": "Cette action n’est pas disponible pour ce compte."
@@ -1111,6 +1121,26 @@
         "SETTINGS_VIEW": {
           "label": "Voir les paramètres",
           "description": "Peut voir les paramètres du système"
+        },
+        "MAINTENANCE_MANAGE": {
+          "label": "Gérer les maintenances des autres",
+          "description": "Peut ajouter des photos et documents aux maintenances réalisées par d'autres"
+        },
+        "DOCUMENT_MANAGE": {
+          "label": "Gérer les manuels",
+          "description": "Peut téléverser, réviser et modifier des manuels et relancer l'analyse des documents"
+        },
+        "CERTIFICATE_CREATE": {
+          "label": "Créer des certificats",
+          "description": "Peut ajouter des certificats"
+        },
+        "CERTIFICATE_UPDATE": {
+          "label": "Modifier les certificats",
+          "description": "Peut modifier les certificats"
+        },
+        "CERTIFICATE_DELETE": {
+          "label": "Supprimer des certificats",
+          "description": "Peut supprimer des certificats"
         }
       },
       "permissionsHint": "Cochez les cases pour accorder des autorisations à ce grade",
@@ -1122,8 +1152,10 @@
       "deleteMessage": "Êtes-vous sûr de vouloir supprimer ce grade ?",
       "newRank": "Nouveau grade",
       "title": "Grades",
-      "hint": "Définissez les grades du personnel et les niveaux d'autorité. Sélectionnez les autorisations en cochant les cases pour chaque grade. Les grades de niveau supérieur héritent des autorisations des niveaux inférieurs.",
+      "hint": "Définissez les grades du personnel et les niveaux d'autorité. Sélectionnez les autorisations en cochant les cases pour chaque grade. Chaque grade n'a que les autorisations cochées pour lui ; rien n'est hérité des autres grades.",
       "noPermissions": "Aucune autorisation",
+      "uiOnlyNote": "Masque seulement des boutons dans l'application web ; le serveur ne le vérifie pas encore.",
+      "newRankHint": "Une nouvelle fonction ne coche rien au départ : les personnes qui l'ont ne peuvent rien faire qui exige une autorisation tant que vous ne la cochez pas.",
       "count_other": "{{count}} grades définis"
     },
     "maintenanceTypes": {
@@ -1264,12 +1296,15 @@
     "tryAgainOrSupport": "Veuillez réessayer ou contacter le support si le problème persiste.",
     "TURNSTILE_FAILED": "La vérification anti-robot a échoué. Actualisez la page et réessayez.",
     "INVALID_CREDENTIALS": "Adresse e-mail ou mot de passe incorrect.",
+    "DEVICE_LIMIT_REACHED": "Vous êtes connecté sur le nombre maximal d'appareils. Pour libérer une place, déconnectez-vous d'un appareil que vous n'utilisez plus, ou supprimez-en un dans Sessions actives depuis un appareil encore connecté. Si vous n'avez accès à aucun d'eux, réinitialisez votre mot de passe : cela vous déconnecte de tous les appareils.",
     "VALIDATION_ERROR": "Certains champs sont invalides. Vérifiez le formulaire et réessayez.",
     "INVALID_INPUT": "Les données envoyées sont invalides.",
     "NOT_FOUND": "L'enregistrement demandé est introuvable.",
     "INTERNAL_ERROR": "Un problème est survenu de notre côté. Veuillez réessayer.",
     "FORBIDDEN": "Vous n'avez pas l'autorisation d'effectuer cette action.",
     "INSUFFICIENT_ROLE": "Votre rôle ne permet pas cette action.",
+    "NO_OPERATIONAL_RANK": "Aucune fonction du personnel (grade) n'est attribuée à votre compte, cette action n'est donc pas autorisée. Demandez à votre administrateur de vous en attribuer une.",
+    "INSUFFICIENT_PERMISSION": "Votre fonction du personnel (grade) n'inclut pas l'autorisation pour cette action. Contactez votre administrateur.",
     "FACILITY_ACCESS_DENIED": "Vous n'avez pas accès à ce site.",
     "FACILITY_NOT_FOUND": "Site introuvable.",
     "NO_FACILITY_CONTEXT": "Sélectionnez d'abord un site.",
@@ -2201,6 +2236,8 @@
     "pendingTitle": "Consultez votre messagerie",
     "queuedTruth": "Votre demande a été acceptée et l’e-mail de vérification a été mis en file. La livraison et l’arrivée en boîte de réception ne sont pas confirmées.",
     "inboxGuidance": "Utilisez le lien à sa réception. S’il est absent, vérifiez les courriers indésirables avant de réessayer.",
+    "noEmailHint": "Aucun e-mail après quelques minutes ? Le code d’espace de travail choisi est peut-être déjà utilisé, ou cette adresse a peut-être déjà un compte. Réessayez avec un autre code d’espace de travail, ou connectez-vous.",
+    "tryDifferentCode": "Essayer un autre code d’espace de travail",
     "copyright": "© {{year}} Neryth. Tous droits réservés.",
     "successToast": "Votre demande a été acceptée ; la vérification de l’e-mail est en attente.",
     "failedToast": "L'inscription a échoué. Veuillez réessayer.",

@@ -296,6 +296,7 @@
     "demoAccounts": "Demo Accounts",
     "welcomeMessage": "Welcome!",
     "loginFailed": "Login failed",
+    "resetPasswordEverywhere": "Reset password and sign out everywhere",
     "secureAccess": "Secure Access",
     "secureAccessDesc": "Role-based authorization system",
     "realTimeReporting": "Real-time Reporting",
@@ -873,6 +874,15 @@
     "loadError": "Could not load tenant access",
     "noUsers": "No tenant users",
     "noRank": "No personnel duty assigned",
+    "noRankWarning": "No personnel duty: this person cannot create work orders or use rank permissions yet.",
+    "assignRank": "Assign a duty",
+    "rankRequired": "Choose a personnel duty. Managers and technicians cannot work without one.",
+    "noRanksDefined": "No personnel duties exist yet. Managers and technicians need one.",
+    "createRank": "Create a duty",
+    "chooseRank": "Choose a duty",
+    "addFacility": "Add a facility",
+    "noRanksHint": "Adding a facility creates the default duties. A duty you create starts with nothing ticked: tick what the person needs, or they still cannot create work orders.",
+    "ranksLoadError": "Personnel duties could not be loaded.",
     "denial": {
       "lastActiveAdmin": "Add another administrator before changing this account's permission or deactivating it.",
       "actionUnavailable": "This action is not available for this account."
@@ -1117,7 +1127,7 @@
     "ranks": {
       "title": "Ranks",
       "count": "{{count}} rank defined",
-      "hint": "Define personnel ranks and authority levels. Select permissions by ticking checkboxes for each rank. Higher level ranks inherit permissions from lower levels.",
+      "hint": "Define personnel ranks and authority levels. Select permissions by ticking checkboxes for each rank. Each rank has only the permissions ticked for it; nothing is inherited from other ranks.",
       "new": "New Rank",
       "newRank": "New Rank",
       "editRank": "Edit Rank",
@@ -1171,6 +1181,26 @@
         "SETTINGS_VIEW": {
           "label": "View Settings",
           "description": "Can view system settings"
+        },
+        "MAINTENANCE_MANAGE": {
+          "label": "Manage Others' Maintenance",
+          "description": "Can add photos and documents to maintenance records done by others"
+        },
+        "DOCUMENT_MANAGE": {
+          "label": "Manage Manuals",
+          "description": "Can upload, revise and edit manuals and retry document scans"
+        },
+        "CERTIFICATE_CREATE": {
+          "label": "Create Certificates",
+          "description": "Can add certificates"
+        },
+        "CERTIFICATE_UPDATE": {
+          "label": "Edit Certificates",
+          "description": "Can edit certificates"
+        },
+        "CERTIFICATE_DELETE": {
+          "label": "Delete Certificates",
+          "description": "Can delete certificates"
         }
       },
       "permissionsHint": "Tick checkboxes to grant permissions to this rank",
@@ -1179,6 +1209,8 @@
       "deleteTitle": "Delete Rank",
       "deleteMessage": "Are you sure you want to delete this rank?",
       "noPermissions": "No permissions",
+      "uiOnlyNote": "Only hides buttons in the web app; the server does not check this yet.",
+      "newRankHint": "A new duty starts with nothing ticked: people with it can do nothing that needs a permission until you tick it.",
       "count_other": "{{count}} ranks defined"
     },
     "maintenanceTypes": {
@@ -1533,6 +1565,8 @@
     "pendingTitle": "Check your email",
     "queuedTruth": "Your request was accepted and the verification email was queued. Delivery and inbox placement are not confirmed.",
     "inboxGuidance": "Use the verification link when it arrives. If you cannot find it, check Spam or Junk before trying again.",
+    "noEmailHint": "No email after a few minutes? The workspace code you chose may already be in use, or this email may already have an account. Try again with a different workspace code, or sign in.",
+    "tryDifferentCode": "Try a different workspace code",
     "copyright": "© {{year}} Neryth. All rights reserved.",
     "successToast": "Your request was accepted; email verification is pending.",
     "failedToast": "Registration failed. Please try again.",
@@ -1612,12 +1646,15 @@
     "tryAgainOrSupport": "Please try again or contact support if the problem persists.",
     "TURNSTILE_FAILED": "Bot verification failed. Refresh the page and try again.",
     "INVALID_CREDENTIALS": "Invalid email or password.",
+    "DEVICE_LIMIT_REACHED": "You are signed in on the maximum number of devices. To free a slot, sign out on a device you no longer use, or remove one under Active Sessions on a device that is still signed in. If you cannot reach any of them, reset your password: this signs you out on every device.",
     "VALIDATION_ERROR": "Some fields are invalid. Check the form and try again.",
     "INVALID_INPUT": "The submitted data is invalid.",
     "NOT_FOUND": "The requested record was not found.",
     "INTERNAL_ERROR": "Something went wrong on our side. Please try again.",
     "FORBIDDEN": "You do not have permission to perform this action.",
     "INSUFFICIENT_ROLE": "Your role does not allow this action.",
+    "NO_OPERATIONAL_RANK": "No personnel duty (rank) is assigned to your account, so this action is not allowed. Ask your administrator to assign one.",
+    "INSUFFICIENT_PERMISSION": "Your personnel duty (rank) does not include permission for this action. Ask your administrator.",
     "FACILITY_ACCESS_DENIED": "You do not have access to this facility.",
     "FACILITY_NOT_FOUND": "Facility not found.",
     "NO_FACILITY_CONTEXT": "Select a facility first.",

@@ -138,6 +138,20 @@ describe('Register public evaluation surface', () => {
         expect(screen.getByText('register.inboxGuidance')).toBeInTheDocument();
     });
 
+    it('names both silent causes after the generic 202 and returns to the form to change the code', async () => {
+        await renderPage();
+        const user = await completeForm();
+        await user.click(screen.getByRole('button', { name: 'register.createAccount' }));
+
+        expect(await screen.findByText('register.noEmailHint')).toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: 'register.tryDifferentCode' }));
+
+        const subdomain = await screen.findByLabelText('register.subdomain');
+        expect(subdomain).toHaveValue('pilot-co');
+        await waitFor(() => expect(subdomain).toHaveFocus());
+        expect(screen.getByLabelText('register.email')).toHaveValue('pilot@example.com');
+    });
+
     it('requires legal consent and restores focus to the error summary', async () => {
         await renderPage();
         const user = await completeForm();

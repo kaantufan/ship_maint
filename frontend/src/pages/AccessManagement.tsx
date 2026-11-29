@@ -14,6 +14,7 @@ import {
     UserCircle,
 } from '@phosphor-icons/react';
 import {
+    ranksAPI,
     tenantAccessAPI,
     type TenantAccessAction,
     type TenantAccessMutationResponse,
@@ -50,7 +51,11 @@ interface CreateDraft {
     name: string;
     email: string;
     accessRole: TenantAssignableRole;
+    operationalRankId: string;
 }
+
+// Manager and technician permissions come only from the personnel duty (rank).
+const needsOperationalRank = (role: TenantAssignableRole) => role === 'MANAGER' || role === 'TECHNICIAN';
 
 interface ErrorEnvelope {
     response?: {
@@ -490,9 +495,10 @@ function AccessManagementContent() {
         name: '',
         email: '',
         accessRole: 'TECHNICIAN',
+        operationalRankId: '',
     });
     const resetCreateDraft = useCallback(() => {
-        setDraft({ name: '', email: '', accessRole: 'TECHNICIAN' });
+        setDraft({ name: '', email: '', accessRole: 'TECHNICIAN', operationalRankId: '' });
     }, []);
     const {
         isOpen: isCreateOpen,
@@ -522,6 +528,22 @@ function AccessManagementContent() {
         queryFn: tenantAccessAPI.getAll,
         staleTime: 30_000,
     });
+
+    const ranksQuery = useQuery({
+        queryKey: queryKeys.ranks.all(),
+        queryFn: () => ranksAPI.getAll(),
+        enabled: isCreateOpen,
+    });
+    const ranks = useMemo(
+        () => ((ranksQuery.data?.data ?? []) as { id: string; name: string; level: number }[])
+            .slice()
+            .sort((a, b) => a.level - b.level),
+        [ranksQuery.data],
+    );
+    // No preselection: a rank's level says nothing about its permissions, so the admin must choose.
+    const selectedRankId = draft.operationalRankId;
+    const draftNeedsRank = needsOperationalRank(draft.accessRole);
+    const rankMissing = draftNeedsRank && !selectedRankId;
 
     const refreshUsers = () => queryClient.invalidateQueries({ queryKey: queryKeys.tenantAccess.all() });
     const reportSuccess = (message: string) => {
@@ -725,6 +747,12 @@ function AccessManagementContent() {
             reportSuccess(invitationQueuedMessage(response, t));
         },
         onError: (error: unknown) => {
+            if (errorCode(error) === 'OPERATIONAL_RANK_REQUIRED') {
+                reportError(t('accessManagement.rankRequired', {
+                    defaultValue: 'Choose a personnel duty. Managers and technicians cannot work without one.',
+                }));
+                return;
+            }
             if (errorCode(error) === 'USER_LIMIT_REACHED') {
                 void refreshUsers();
                 reportError(t('accessManagement.userLimitReached', {
@@ -794,11 +822,12 @@ function AccessManagementContent() {
 
     const submitCreate = (event: React.FormEvent<HTMLFormElement>) => {
         event.preventDefault();
-        if (!draft.name.trim() || !draft.email.trim() || createMutation.isPending) return;
+        if (!draft.name.trim() || !draft.email.trim() || rankMissing || createMutation.isPending) return;
         createMutation.mutate({
             name: draft.name.trim(),
             email: draft.email.trim(),
             accessRole: draft.accessRole,
+            ...(draftNeedsRank && { operationalRankId: selectedRankId }),
         });
     };
     const openReconciliation = (
@@ -986,12 +1015,19 @@ function AccessManagementContent() {
                                                     </p>
                                                 )}
                                             </td>
-                                            <td className={user.operationalRank
+                                            <td className={user.operationalRank || needsOperationalRank(user.accessRole)
                                                 ? 'block py-2 align-top 2xl:table-cell 2xl:px-4 2xl:py-4'
                                                 : 'hidden align-top 2xl:table-cell 2xl:px-4 2xl:py-4'}>
                                                 <p className="mb-1 text-xs font-medium uppercase tracking-wide text-n-muted 2xl:hidden">{t('accessManagement.operationalRank', 'Personnel duty')}</p>
                                                 {user.operationalRank ? (
                                                     <span>{user.operationalRank.name}</span>
+                                                ) : needsOperationalRank(user.accessRole) ? (
+                                                    <p className="max-w-64 text-xs leading-relaxed text-n-warn">
+                                                        {t('accessManagement.noRankWarning', 'No personnel duty: this person cannot create work orders or use rank permissions yet.')}{' '}
+                                                        <Link to="/personnel" className="font-medium text-n-accent hover:underline">
+                                                            {t('accessManagement.assignRank', 'Assign a duty')}
+                                                        </Link>
+                                                    </p>
                                                 ) : (
                                                     <span className="text-n-muted" aria-label={t('accessManagement.noRank', 'No personnel duty assigned')}>—</span>
                                                 )}
@@ -1202,9 +1238,42 @@ function AccessManagementContent() {
                             {TENANT_ASSIGNABLE_ROLES.map((role) => <option key={role} value={role}>{roleLabel(role, translate)}</option>)}
                         </select>
                     </div>
+                    {draftNeedsRank && (
+                        <div>
+                            <label className="label" htmlFor="access-rank">{t('accessManagement.operationalRank', 'Personnel duty')}</label>
+                            {ranks.length > 0 ? (
+                                <select id="access-rank" className="input" required value={selectedRankId} onChange={(event) => setDraft((current) => ({ ...current, operationalRankId: event.target.value }))}>
+                                    <option value="">{t('accessManagement.chooseRank', 'Choose a duty')}</option>
+                                    {ranks.map((rank) => <option key={rank.id} value={rank.id}>{rank.name}</option>)}
+                                </select>
+                            ) : ranksQuery.isLoading ? (
+                                <p role="status" className="text-sm text-n-muted">{t('common.loading', 'Loading...')}</p>
+                            ) : ranksQuery.isError ? (
+                                <p role="alert" className="text-sm text-n-crit">
+                                    {t('accessManagement.ranksLoadError', 'Personnel duties could not be loaded.')}{' '}
+                                    <button type="button" className="font-medium text-n-accent hover:underline" onClick={() => void ranksQuery.refetch()}>
+                                        {t('common.retry', 'Retry')}
+                                    </button>
+                                </p>
+                            ) : (
+                                <p role="alert" className="text-sm text-n-crit">
+                                    {t('accessManagement.noRanksDefined', 'No personnel duties exist yet. Managers and technicians need one.')}{' '}
+                                    <Link to="/settings?tab=ranks" className="font-medium text-n-accent hover:underline">
+                                        {t('accessManagement.createRank', 'Create a duty')}
+                                    </Link>{' '}
+                                    <Link to="/facility-setup" className="font-medium text-n-accent hover:underline">
+                                        {t('accessManagement.addFacility', 'Add a facility')}
+                                    </Link>
+                                    <span className="mt-1 block text-n-muted">
+                                        {t('accessManagement.noRanksHint', 'Adding a facility creates the default duties. A duty you create starts with nothing ticked: tick what the person needs, or they still cannot create work orders.')}
+                                    </span>
+                                </p>
+                            )}
+                        </div>
+                    )}
                     <div className="flex justify-end gap-3 pt-2">
                         <button type="button" className="btn-secondary min-h-11" onClick={closeCreate}>{t('common.cancel', 'Cancel')}</button>
-                        <button type="submit" className="btn-primary min-h-11" disabled={createMutation.isPending}>
+                        <button type="submit" className="btn-primary min-h-11" disabled={createMutation.isPending || rankMissing}>
                             {createMutation.isPending && <Loader2 className="me-2 h-4 w-4 animate-spin" aria-hidden="true" />}
                             {t('accessManagement.create', 'Create user')}
                         </button>

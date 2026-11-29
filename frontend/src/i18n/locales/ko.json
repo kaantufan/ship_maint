@@ -252,6 +252,7 @@
     "demoAccounts": "데모 계정",
     "welcomeMessage": "환영합니다!",
     "loginFailed": "로그인 실패",
+    "resetPasswordEverywhere": "비밀번호 재설정 후 모든 기기에서 로그아웃",
     "secureAccess": "보안 접근",
     "secureAccessDesc": "역할 기반 권한 시스템",
     "realTimeReporting": "실시간 보고서",
@@ -833,6 +834,15 @@
     "loadError": "테넌트 액세스를 불러오지 못했습니다",
     "noUsers": "테넌트 사용자가 없습니다",
     "noRank": "담당 업무가 지정되지 않음",
+    "noRankWarning": "담당 업무 없음: 이 사용자는 아직 작업 지시를 만들거나 직급 권한을 사용할 수 없습니다.",
+    "assignRank": "담당 업무 지정",
+    "rankRequired": "담당 업무를 선택하세요. 관리자와 기술자는 담당 업무 없이 작업할 수 없습니다.",
+    "noRanksDefined": "아직 담당 업무가 없습니다. 관리자와 기술자에게는 담당 업무가 필요합니다.",
+    "createRank": "담당 업무 만들기",
+    "chooseRank": "담당 업무 선택",
+    "addFacility": "시설 추가",
+    "noRanksHint": "시설을 추가하면 기본 담당 업무가 만들어집니다. 직접 만든 담당 업무는 아무것도 선택되지 않은 상태로 시작합니다. 필요한 권한을 선택하지 않으면 작업 지시를 만들 수 없습니다.",
+    "ranksLoadError": "담당 업무를 불러오지 못했습니다.",
     "denial": {
       "lastActiveAdmin": "이 계정의 권한을 변경하거나 비활성화하기 전에 다른 관리자를 추가하세요.",
       "actionUnavailable": "이 계정에서는 이 작업을 사용할 수 없습니다."
@@ -1111,6 +1121,26 @@
         "SETTINGS_VIEW": {
           "label": "설정 보기",
           "description": "시스템 설정을 볼 수 있습니다"
+        },
+        "MAINTENANCE_MANAGE": {
+          "label": "다른 사람의 유지보수 관리",
+          "description": "다른 사람이 수행한 유지보수 기록에 사진과 문서를 추가할 수 있습니다"
+        },
+        "DOCUMENT_MANAGE": {
+          "label": "매뉴얼 관리",
+          "description": "매뉴얼을 업로드·개정·수정하고 문서 검사를 다시 시도할 수 있습니다"
+        },
+        "CERTIFICATE_CREATE": {
+          "label": "인증서 생성",
+          "description": "인증서를 추가할 수 있습니다"
+        },
+        "CERTIFICATE_UPDATE": {
+          "label": "인증서 수정",
+          "description": "인증서를 수정할 수 있습니다"
+        },
+        "CERTIFICATE_DELETE": {
+          "label": "인증서 삭제",
+          "description": "인증서를 삭제할 수 있습니다"
         }
       },
       "permissionsHint": "체크박스를 선택하여 이 직급에 권한을 부여합니다",
@@ -1122,8 +1152,10 @@
       "deleteMessage": "이 직급을 정말 삭제하시겠습니까?",
       "newRank": "새 직급",
       "title": "직급",
-      "hint": "인원의 직급과 권한 레벨을 정의합니다. 각 직급의 체크박스를 선택하여 권한을 지정합니다. 상위 레벨 직급은 하위 레벨의 권한을 상속받습니다.",
+      "hint": "인원의 직급과 권한 레벨을 정의합니다. 각 직급의 체크박스를 선택하여 권한을 지정합니다. 각 직급에는 해당 직급에 선택한 권한만 있으며, 다른 직급에서 상속되지 않습니다.",
       "noPermissions": "권한 없음",
+      "uiOnlyNote": "웹 앱의 버튼만 숨깁니다. 서버는 아직 이를 확인하지 않습니다.",
+      "newRankHint": "새 담당 업무는 아무것도 선택되지 않은 상태로 시작합니다. 선택하기 전까지 이 담당 업무의 사용자는 권한이 필요한 작업을 할 수 없습니다.",
       "count_other": "{{count}}개 직급 정의됨"
     },
     "maintenanceTypes": {
@@ -1264,12 +1296,15 @@
     "tryAgainOrSupport": "다시 시도해 주시고, 문제가 계속되면 지원팀에 문의하세요.",
     "TURNSTILE_FAILED": "봇 확인에 실패했습니다. 페이지를 새로 고친 후 다시 시도하세요.",
     "INVALID_CREDENTIALS": "이메일 또는 비밀번호가 올바르지 않습니다.",
+    "DEVICE_LIMIT_REACHED": "로그인할 수 있는 최대 기기 수에 도달했습니다. 더 이상 쓰지 않는 기기에서 로그아웃하거나, 아직 로그인된 기기의 활성 세션에서 기기를 제거하세요. 어느 기기에도 접근할 수 없다면 비밀번호를 재설정하세요. 모든 기기에서 로그아웃됩니다.",
     "VALIDATION_ERROR": "일부 필드가 올바르지 않습니다. 양식을 확인한 후 다시 시도하세요.",
     "INVALID_INPUT": "제출된 데이터가 올바르지 않습니다.",
     "NOT_FOUND": "요청한 레코드를 찾을 수 없습니다.",
     "INTERNAL_ERROR": "서버에서 문제가 발생했습니다. 다시 시도하세요.",
     "FORBIDDEN": "이 작업을 수행할 권한이 없습니다.",
     "INSUFFICIENT_ROLE": "현재 역할로는 이 작업을 할 수 없습니다.",
+    "NO_OPERATIONAL_RANK": "계정에 담당 업무(직급)가 지정되지 않아 이 작업을 할 수 없습니다. 관리자에게 지정을 요청하세요.",
+    "INSUFFICIENT_PERMISSION": "담당 업무(직급)에 이 작업 권한이 없습니다. 관리자에게 문의하세요.",
     "FACILITY_ACCESS_DENIED": "이 시설에 대한 접근 권한이 없습니다.",
     "FACILITY_NOT_FOUND": "시설을 찾을 수 없습니다.",
     "NO_FACILITY_CONTEXT": "먼저 시설을 선택하세요.",
@@ -2201,6 +2236,8 @@
     "pendingTitle": "이메일을 확인하세요",
     "queuedTruth": "요청이 접수되었고 확인 이메일이 대기열에 추가되었습니다. 전송 및 받은편지함 도착은 확인되지 않았습니다.",
     "inboxGuidance": "이메일이 도착하면 확인 링크를 사용하세요. 보이지 않으면 다시 시도하기 전에 스팸함을 확인하세요.",
+    "noEmailHint": "몇 분이 지나도 이메일이 오지 않나요? 선택한 워크스페이스 코드가 이미 사용 중이거나 이 이메일로 이미 계정이 있을 수 있습니다. 다른 워크스페이스 코드로 다시 시도하거나 로그인하세요.",
+    "tryDifferentCode": "다른 워크스페이스 코드 시도",
     "copyright": "© {{year}} Neryth. 모든 권리 보유.",
     "successToast": "요청이 접수되었습니다. 이메일 확인이 대기 중입니다.",
     "failedToast": "등록에 실패했습니다. 다시 시도하십시오.",

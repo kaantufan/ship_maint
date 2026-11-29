@@ -122,6 +122,24 @@ test('live reset fails before network access unless every manual mail assertion 
   assert.match(result.stderr, /requires every manual mail assertion to be pass/);
 });
 
+test('live provision of an operational role requires a personnel duty before network access', () => {
+  for (const role of ['TECHNICIAN', 'manager']) {
+    const result = spawnSync(process.execPath, [script, '--mode', 'live', '--phase', 'provision'], {
+      cwd: root,
+      encoding: 'utf8',
+      env: { ...process.env, COMMISSION_BASE_URL: 'https://commission.invalid', COMMISSION_MEMBER_ROLE: role, COMMISSION_MEMBER_RANK_ID: '' },
+    });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /COMMISSION_MEMBER_RANK_ID is required/);
+  }
+  const viewer = spawnSync(process.execPath, [script, '--mode', 'live', '--phase', 'provision'], {
+    cwd: root,
+    encoding: 'utf8',
+    env: { ...process.env, COMMISSION_BASE_URL: 'https://commission.invalid', COMMISSION_MEMBER_ROLE: 'VIEWER' },
+  });
+  assert.doesNotMatch(viewer.stderr, /COMMISSION_MEMBER_RANK_ID/);
+});
+
 test('live activate consumes a different Turnstile token for every login attempt', async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-turnstile-live-'));
   const tokenFile = path.join(directory, 'tokens');

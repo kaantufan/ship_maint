@@ -252,6 +252,7 @@
     "demoAccounts": "Cuentas de demostracin",
     "welcomeMessage": "Bienvenido!",
     "loginFailed": "Inicio de sesion fallido",
+    "resetPasswordEverywhere": "Restablecer contraseña y cerrar sesión en todas partes",
     "secureAccess": "Acceso seguro",
     "secureAccessDesc": "Sistema de autorizacion basado en roles",
     "realTimeReporting": "Informes en tiempo real",
@@ -833,6 +834,15 @@
     "loadError": "No se pudo cargar el acceso del inquilino",
     "noUsers": "No hay usuarios del inquilino",
     "noRank": "Sin función de personal asignada",
+    "noRankWarning": "Sin función del personal: esta persona aún no puede crear órdenes de trabajo ni usar permisos de rango.",
+    "assignRank": "Asignar función",
+    "rankRequired": "Elija una función del personal. Los gerentes y técnicos no pueden trabajar sin una.",
+    "noRanksDefined": "Aún no existen funciones del personal. Los gerentes y técnicos necesitan una.",
+    "createRank": "Crear función",
+    "chooseRank": "Elija una función",
+    "addFacility": "Añadir instalación",
+    "noRanksHint": "Al añadir una instalación se crean las funciones predeterminadas. Una función que usted cree empieza sin nada marcado: marque lo que la persona necesita, o seguirá sin poder crear órdenes de trabajo.",
+    "ranksLoadError": "No se pudieron cargar las funciones del personal.",
     "denial": {
       "lastActiveAdmin": "Añada otro administrador antes de cambiar el permiso de esta cuenta o desactivarla.",
       "actionUnavailable": "Esta acción no está disponible para esta cuenta."
@@ -1065,20 +1075,20 @@
       "editRank": "Editar rango",
       "permissions": {
         "WORK_ORDER_CREATE": {
-          "label": "WORK_ORDER_CREATE",
-          "description": "Yeni iş emri oluşturabilir"
+          "label": "Crear órdenes de trabajo",
+          "description": "Puede crear nuevas órdenes de trabajo"
         },
         "WORK_ORDER_MANAGE": {
-          "label": "WORK_ORDER_MANAGE",
-          "description": "İş emirlerini düzenleyebilir ve silebilir"
+          "label": "Gestionar órdenes de trabajo",
+          "description": "Puede editar y eliminar órdenes de trabajo"
         },
         "WORK_ORDER_APPROVE": {
           "label": "WORK_ORDER_APPROVE",
           "description": "Bekleyen iş emirlerini onaylayabilir"
         },
         "MAINTENANCE_CREATE": {
-          "label": "MAINTENANCE_CREATE",
-          "description": "Bakım kayıtları oluşturabilir"
+          "label": "Crear mantenimiento",
+          "description": "Puede crear registros de mantenimiento"
         },
         "MAINTENANCE_APPROVE": {
           "label": "MAINTENANCE_APPROVE",
@@ -1111,6 +1121,26 @@
         "SETTINGS_VIEW": {
           "label": "SETTINGS_VIEW",
           "description": "Sistem ayarlarını görüntüleyebilir"
+        },
+        "MAINTENANCE_MANAGE": {
+          "label": "Gestionar mantenimientos ajenos",
+          "description": "Puede añadir fotos y documentos a registros de mantenimiento de otros"
+        },
+        "DOCUMENT_MANAGE": {
+          "label": "Gestionar manuales",
+          "description": "Puede subir, revisar y editar manuales y reintentar el análisis de documentos"
+        },
+        "CERTIFICATE_CREATE": {
+          "label": "Crear certificados",
+          "description": "Puede añadir certificados"
+        },
+        "CERTIFICATE_UPDATE": {
+          "label": "Editar certificados",
+          "description": "Puede editar certificados"
+        },
+        "CERTIFICATE_DELETE": {
+          "label": "Eliminar certificados",
+          "description": "Puede eliminar certificados"
         }
       },
       "permissionsHint": "Marque las casillas para otorgar permisos a este rango",
@@ -1122,8 +1152,10 @@
       "deleteMessage": "¿Está seguro de que desea eliminar este rango?",
       "newRank": "Nuevo rango",
       "title": "Rangos",
-      "hint": "Defina rangos de personal y niveles de autoridad. Seleccione los permisos marcando las casillas de cada rango. Los rangos de nivel superior heredan los permisos de los niveles inferiores.",
+      "hint": "Defina rangos de personal y niveles de autoridad. Seleccione los permisos marcando las casillas de cada rango. Cada rango tiene solo los permisos marcados para él; no se hereda nada de otros rangos.",
       "noPermissions": "Sin permisos",
+      "uiOnlyNote": "Solo oculta botones en la aplicación web; el servidor aún no lo comprueba.",
+      "newRankHint": "Una función nueva empieza sin nada marcado: quienes la tengan no podrán hacer nada que requiera permiso hasta que lo marque.",
       "count_other": "{{count}} rangos definidos"
     },
     "maintenanceTypes": {
@@ -1264,12 +1296,15 @@
     "tryAgainOrSupport": "Inténtalo de nuevo o contacta con soporte si el problema persiste.",
     "TURNSTILE_FAILED": "La verificación anti-bots ha fallado. Recarga la página e inténtalo de nuevo.",
     "INVALID_CREDENTIALS": "Correo electrónico o contraseña incorrectos.",
+    "DEVICE_LIMIT_REACHED": "Ha iniciado sesión en el número máximo de dispositivos. Para liberar un espacio, cierre sesión en un dispositivo que ya no use o elimine uno en Sesiones activas desde un dispositivo que siga conectado. Si no puede acceder a ninguno, restablezca su contraseña: así se cerrará la sesión en todos los dispositivos.",
     "VALIDATION_ERROR": "Algunos campos no son válidos. Revisa el formulario e inténtalo de nuevo.",
     "INVALID_INPUT": "Los datos enviados no son válidos.",
     "NOT_FOUND": "No se encontró el registro solicitado.",
     "INTERNAL_ERROR": "Algo salió mal en nuestro servidor. Inténtalo de nuevo.",
     "FORBIDDEN": "No tienes permiso para realizar esta acción.",
     "INSUFFICIENT_ROLE": "Tu rol no permite esta acción.",
+    "NO_OPERATIONAL_RANK": "Su cuenta no tiene una función del personal (rango) asignada, por lo que esta acción no está permitida. Pida a su administrador que le asigne una.",
+    "INSUFFICIENT_PERMISSION": "Su función del personal (rango) no incluye permiso para esta acción. Consulte a su administrador.",
     "FACILITY_ACCESS_DENIED": "No tienes acceso a esta instalación.",
     "FACILITY_NOT_FOUND": "Instalación no encontrada.",
     "NO_FACILITY_CONTEXT": "Selecciona primero una instalación.",
@@ -2201,6 +2236,8 @@
     "pendingTitle": "Revise su correo",
     "queuedTruth": "Su solicitud fue aceptada y el correo de verificación quedó en cola. La entrega y la llegada a la bandeja no están confirmadas.",
     "inboxGuidance": "Use el enlace cuando llegue. Si no lo encuentra, revise Spam o Correo no deseado antes de volver a intentarlo.",
+    "noEmailHint": "¿No llega ningún correo tras unos minutos? Es posible que el código de espacio de trabajo elegido ya esté en uso o que este correo ya tenga una cuenta. Inténtelo de nuevo con otro código de espacio de trabajo o inicie sesión.",
+    "tryDifferentCode": "Probar otro código de espacio de trabajo",
     "copyright": "© {{year}} Neryth. Todos los derechos reservados.",
     "successToast": "Su solicitud fue aceptada; la verificación del correo está pendiente.",
     "failedToast": "El registro falló. Inténtelo de nuevo.",

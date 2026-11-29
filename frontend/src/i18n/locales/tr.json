@@ -296,6 +296,7 @@
     "demoAccounts": "Demo Hesapları",
     "welcomeMessage": "Hoş geldiniz!",
     "loginFailed": "Giriş başarısız",
+    "resetPasswordEverywhere": "Şifreyi sıfırla ve tüm cihazlarda çıkış yap",
     "secureAccess": "Güvenli Erişim",
     "secureAccessDesc": "Rol tabanlı yetkilendirme sistemi",
     "realTimeReporting": "Anlık Raporlama",
@@ -873,6 +874,15 @@
     "loadError": "Kiracı erişimi yüklenemedi",
     "noUsers": "Kiracı kullanıcısı yok",
     "noRank": "Personel görevi atanmadı",
+    "noRankWarning": "Personel görevi yok: bu kişi henüz iş emri açamaz ve rütbe izinlerini kullanamaz.",
+    "assignRank": "Görev ata",
+    "rankRequired": "Bir personel görevi seçin. Yönetici ve teknisyenler görev olmadan çalışamaz.",
+    "noRanksDefined": "Henüz personel görevi tanımlanmamış. Yönetici ve teknisyenlerin bir göreve ihtiyacı var.",
+    "createRank": "Görev oluştur",
+    "chooseRank": "Bir görev seçin",
+    "addFacility": "Tesis ekle",
+    "noRanksHint": "Tesis eklemek varsayılan görevleri oluşturur. Kendi oluşturduğunuz görevde hiçbir izin işaretli gelmez: kişinin ihtiyacı olanları işaretleyin, yoksa yine iş emri açamaz.",
+    "ranksLoadError": "Personel görevleri yüklenemedi.",
     "denial": {
       "lastActiveAdmin": "Bu hesabın yetkisini değiştirmeden veya hesabı kapatmadan önce başka bir yönetici ekleyin.",
       "actionUnavailable": "Bu işlem bu hesap için kullanılamıyor."
@@ -1117,7 +1127,7 @@
     "ranks": {
       "title": "Rütbeler",
       "count": "{{count}} rütbe tanımlı",
-      "hint": "Personel rütbelerini ve yetki seviyelerini tanımlayın. Her rütbe için onay kutularını işaretleyerek izinleri seçin. Yüksek seviyeli rütbeler düşük seviyelerden izin devralır.",
+      "hint": "Personel rütbelerini ve yetki seviyelerini tanımlayın. Her rütbe için onay kutularını işaretleyerek izinleri seçin. Her rütbe yalnızca kendisi için işaretlenen izinlere sahiptir; başka rütbelerden izin devralınmaz.",
       "new": "Yeni Rütbe",
       "newRank": "Yeni Rütbe",
       "editRank": "Rütbeyi Düzenle",
@@ -1171,6 +1181,26 @@
         "SETTINGS_VIEW": {
           "label": "Ayarları Görüntüle",
           "description": "Sistem ayarlarını görüntüleyebilir"
+        },
+        "MAINTENANCE_MANAGE": {
+          "label": "Başkalarının Bakımını Yönet",
+          "description": "Başkalarının yaptığı bakım kayıtlarına fotoğraf ve belge ekleyebilir"
+        },
+        "DOCUMENT_MANAGE": {
+          "label": "Kılavuzları Yönet",
+          "description": "Kılavuz yükleyebilir, revize edip düzenleyebilir ve belge taramasını yeniden başlatabilir"
+        },
+        "CERTIFICATE_CREATE": {
+          "label": "Sertifika Ekle",
+          "description": "Sertifika ekleyebilir"
+        },
+        "CERTIFICATE_UPDATE": {
+          "label": "Sertifikaları Düzenle",
+          "description": "Sertifikaları düzenleyebilir"
+        },
+        "CERTIFICATE_DELETE": {
+          "label": "Sertifika Sil",
+          "description": "Sertifika silebilir"
         }
       },
       "permissionsHint": "Bu rütbeye izin vermek için onay kutularını işaretleyin",
@@ -1179,6 +1209,8 @@
       "deleteTitle": "Rütbeyi Sil",
       "deleteMessage": "Bu rütbeyi silmek istediğinizden emin misiniz?",
       "noPermissions": "İzin yok",
+      "uiOnlyNote": "Yalnızca web uygulamasındaki düğmeleri gizler; sunucu bunu henüz kontrol etmiyor.",
+      "newRankHint": "Yeni görevde hiçbir izin işaretli gelmez: siz işaretleyene kadar bu görevdeki kişiler izin gerektiren hiçbir işi yapamaz.",
       "count_other": "{{count}} rütbe tanımlı"
     },
     "maintenanceTypes": {
@@ -1533,6 +1565,8 @@
     "pendingTitle": "E-postanızı kontrol edin",
     "queuedTruth": "Talebiniz kabul edildi ve doğrulama e-postası kuyruğa alındı. Teslimat ve gelen kutusuna ulaşma doğrulanmış değildir.",
     "inboxGuidance": "E-posta ulaştığında doğrulama bağlantısını kullanın. Bulamazsanız yeniden denemeden önce Spam veya Gereksiz klasörünü kontrol edin.",
+    "noEmailHint": "Birkaç dakika içinde e-posta gelmediyse seçtiğiniz çalışma alanı kodu zaten kullanılıyor olabilir ya da bu e-postayla zaten bir hesap açılmış olabilir. Farklı bir çalışma alanı koduyla yeniden deneyin veya giriş yapın.",
+    "tryDifferentCode": "Farklı bir çalışma alanı kodu dene",
     "copyright": "© {{year}} Neryth. Tüm hakları saklıdır.",
     "successToast": "Talebiniz kabul edildi; e-posta doğrulaması bekleniyor.",
     "failedToast": "Kayıt başarısız. Lütfen tekrar deneyin.",
@@ -1612,12 +1646,15 @@
     "tryAgainOrSupport": "Lütfen tekrar deneyin veya sorun devam ederse destek ile iletişime geçin.",
     "TURNSTILE_FAILED": "Bot doğrulaması başarısız oldu. Sayfayı yenileyip tekrar deneyin.",
     "INVALID_CREDENTIALS": "E-posta veya şifre hatalı.",
+    "DEVICE_LIMIT_REACHED": "İzin verilen en fazla cihazda oturumunuz açık. Yer açmak için artık kullanmadığınız bir cihazda çıkış yapın ya da oturumu hâlâ açık bir cihazda Aktif Oturumlar sayfasından bir cihazı kaldırın. Hiçbirine ulaşamıyorsanız şifrenizi sıfırlayın: bu, tüm cihazlarda oturumu kapatır.",
     "VALIDATION_ERROR": "Bazı alanlar geçersiz. Formu kontrol edip tekrar deneyin.",
     "INVALID_INPUT": "Gönderilen veriler geçersiz.",
     "NOT_FOUND": "İstenen kayıt bulunamadı.",
     "INTERNAL_ERROR": "Sunucu tarafında bir sorun oluştu. Lütfen tekrar deneyin.",
     "FORBIDDEN": "Bu işlemi gerçekleştirmek için yetkiniz yok.",
     "INSUFFICIENT_ROLE": "Rolünüz bu işleme izin vermiyor.",
+    "NO_OPERATIONAL_RANK": "Hesabınıza personel görevi (rütbe) atanmadığı için bu işlem yapılamıyor. Yöneticinizden bir görev atamasını isteyin.",
+    "INSUFFICIENT_PERMISSION": "Personel görevinizin (rütbenizin) bu işlem için izni yok. Yöneticinize başvurun.",
     "FACILITY_ACCESS_DENIED": "Bu tesise erişiminiz yok.",
     "FACILITY_NOT_FOUND": "Tesis bulunamadı.",
     "NO_FACILITY_CONTEXT": "Önce bir tesis seçin.",

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import jwt from 'jsonwebtoken';
+import { UserRole } from '@prisma/client';
 import express, { type Response } from 'express';
 import { createMockReq, createMockRes, createMockNext, createMockUser } from '../__tests__/helpers';
 import type { MockResponse } from '../__tests__/helpers/mockExpress';
@@ -668,6 +669,22 @@ describe('hasPermission middleware', () => {
         hasPermission('ADMIN_ONLY_PERM')(req, res as any, next);
 
         expect(res.statusCode).toBe(403);
+        expect(res.body.error.code).toBe('INSUFFICIENT_PERMISSION');
+        expect(next).not.toHaveBeenCalled();
+    });
+
+    it.each([UserRole.TECHNICIAN, UserRole.MANAGER])('tells a %s without a rank that the rank is missing', (role) => {
+        const req = createMockReq({
+            user: createMockUser({ role, rank: null }),
+        });
+        const res = createMockRes();
+        const { next } = createMockNext();
+
+        hasPermission('WORK_ORDER_CREATE')(req, res as unknown as Response, next);
+
+        expect(res.statusCode).toBe(403);
+        expect(res.body.error.code).toBe('NO_OPERATIONAL_RANK');
+        expect(next).not.toHaveBeenCalled();
     });
 
     it('never lets a VIEWER rank elevate into a write permission', () => {

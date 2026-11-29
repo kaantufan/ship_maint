@@ -284,19 +284,19 @@ function FacilityTypesTab() {
 // ==========================================
 // RANK PERMISSIONS DEFINITION
 // ==========================================
+// Only permissions something checks. Retired ids (WORK_ORDER_APPROVE, MAINTENANCE_APPROVE,
+// INVENTORY_*, FACILITY_MANAGE, PERSONNEL_MANAGE, REPORT_*, SETTINGS_VIEW) are not offered,
+// but a rank's stored values are kept and sent back unchanged on save.
+// Existing ranks may still hold them: before enforcing a retired id anywhere, review existing ranks.
 const RANK_PERMISSIONS = [
     { id: 'WORK_ORDER_CREATE', label: 'Create Work Orders', description: 'Can create new work orders' },
     { id: 'WORK_ORDER_MANAGE', label: 'Manage Work Orders', description: 'Can edit and delete work orders' },
-    { id: 'WORK_ORDER_APPROVE', label: 'Approve Work Orders', description: 'Can approve pending work orders' },
-    { id: 'MAINTENANCE_CREATE', label: 'Create Maintenance', description: 'Can create maintenance records' },
-    { id: 'MAINTENANCE_APPROVE', label: 'Approve Maintenance', description: 'Can approve maintenance records' },
-    { id: 'INVENTORY_MANAGE', label: 'Manage Inventory', description: 'Can add, edit, delete inventory items' },
-    { id: 'INVENTORY_VIEW', label: 'View Inventory', description: 'Can view inventory and stock levels' },
-    { id: 'FACILITY_MANAGE', label: 'Manage Facilities', description: 'Can create and edit facilities' },
-    { id: 'PERSONNEL_MANAGE', label: 'Manage Personnel', description: 'Can manage users and assignments' },
-    { id: 'REPORT_VIEW', label: 'View Reports', description: 'Can view reports and analytics' },
-    { id: 'REPORT_EXPORT', label: 'Export Reports', description: 'Can export data and reports' },
-    { id: 'SETTINGS_VIEW', label: 'View Settings', description: 'Can view system settings' },
+    { id: 'MAINTENANCE_CREATE', label: 'Create Maintenance', description: 'Can create maintenance records', uiOnly: true },
+    { id: 'MAINTENANCE_MANAGE', label: "Manage Others' Maintenance", description: 'Can add photos and documents to maintenance records done by others' },
+    { id: 'DOCUMENT_MANAGE', label: 'Manage Manuals', description: 'Can upload, revise and edit manuals and retry document scans' },
+    { id: 'CERTIFICATE_CREATE', label: 'Create Certificates', description: 'Can add certificates' },
+    { id: 'CERTIFICATE_UPDATE', label: 'Edit Certificates', description: 'Can edit certificates' },
+    { id: 'CERTIFICATE_DELETE', label: 'Delete Certificates', description: 'Can delete certificates' },
 ];
 
 // ==========================================
@@ -384,7 +384,7 @@ function RanksTab() {
             <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
                     <p className="text-sm text-n-muted">{i18t('settings.ranks.count', '{{count}} rank(s) defined', { count: items.length })}</p>
-                    <HintButton hint={i18t('settings.ranks.hint', 'Define personnel ranks and authority levels. Select permissions by ticking checkboxes for each rank. Higher level ranks inherit permissions from lower levels.')} />
+                    <HintButton hint={i18t('settings.ranks.hint', 'Define personnel ranks and authority levels. Select permissions by ticking checkboxes for each rank. Each rank has only the permissions ticked for it; nothing is inherited from other ranks.')} />
                 </div>
                 <button className="btn-primary btn-sm" onClick={() => open()}>
                     <Plus className="w-4 h-4 me-1" /> {i18t('settings.ranks.new', 'New Rank')}
@@ -405,14 +405,16 @@ function RanksTab() {
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-n-border">
-                            {items.map((item: any) => (
+                            {items.map((item: { id: string; name: string; level: number; permissions?: string[] }) => {
+                                const shownPermissions = (item.permissions || []).filter((perm: string) => RANK_PERMISSIONS.some(p => p.id === perm));
+                                return (
                                 <tr key={item.id} className="hover:bg-n-accent/[0.09] transition-colors duration-200 ease-maritime">
                                     <td className="px-4 py-3 font-medium text-n-text">{item.name}</td>
                                     <td className="px-4 py-3 text-center text-sm text-n-muted">{item.level}</td>
                                     <td className="px-4 py-3">
                                         <div className="flex flex-wrap gap-1">
-                                            {(item.permissions || []).length > 0 ? (
-                                                (item.permissions || []).slice(0, 4).map((perm: string) => {
+                                            {shownPermissions.length > 0 ? (
+                                                shownPermissions.slice(0, 4).map((perm: string) => {
                                                     const permDef = RANK_PERMISSIONS.find(p => p.id === perm);
                                                     return (
                                                         <span key={perm} className="badge badge-info text-[10px]">
@@ -423,8 +425,8 @@ function RanksTab() {
                                             ) : (
                                                 <span className="text-xs text-n-muted">{i18t('settings.ranks.noPermissions', 'No permissions')}</span>
                                             )}
-                                            {(item.permissions || []).length > 4 && (
-                                                <span className="text-xs text-n-muted">+{(item.permissions || []).length - 4} {i18t('common.more', 'more')}</span>
+                                            {shownPermissions.length > 4 && (
+                                                <span className="text-xs text-n-muted">+{shownPermissions.length - 4} {i18t('common.more', 'more')}</span>
                                             )}
                                         </div>
                                     </td>
@@ -435,7 +437,8 @@ function RanksTab() {
                                         </div>
                                     </td>
                                 </tr>
-                            ))}
+                                );
+                            })}
                         </tbody>
                     </table>
                 </div>
@@ -459,6 +462,7 @@ function RanksTab() {
                     <div>
                         <label className="label">{i18t('settings.ranks.permissionsLabel', 'Permissions')}</label>
                         <p className="text-xs text-n-muted mb-3">{i18t('settings.ranks.permissionsHint', 'Tick checkboxes to grant permissions to this rank')}</p>
+                        {!editing && <p className="text-xs text-n-warn mb-3">{i18t('settings.ranks.newRankHint', 'A new duty starts with nothing ticked: people with it can do nothing that needs a permission until you tick it.')}</p>}
                         <div className="grid grid-cols-2 md:grid-cols-3 gap-3 max-h-72 overflow-y-auto p-3 bg-n-panel-alt/50 rounded-card border border-n-border/50">
                             {RANK_PERMISSIONS.map((perm) => {
                                 const isSelected = selectedPermissions.includes(perm.id);
@@ -486,6 +490,11 @@ function RanksTab() {
                                             <p className="text-[10px] text-n-muted leading-tight mt-0.5">
                                                 {i18t(`settings.ranks.permissions.${perm.id}.description`, perm.description)}
                                             </p>
+                                            {perm.uiOnly && (
+                                                <p className="text-[10px] text-n-warn leading-tight mt-0.5">
+                                                    {i18t('settings.ranks.uiOnlyNote', 'Only hides buttons in the web app; the server does not check this yet.')}
+                                                </p>
+                                            )}
                                         </div>
                                     </label>
                                 );

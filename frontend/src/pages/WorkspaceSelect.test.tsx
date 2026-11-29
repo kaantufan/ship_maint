@@ -128,6 +128,18 @@ describe('WorkspaceSelect', () => {
         expect(mockToast.success).toHaveBeenCalledWith('Welcome!');
     });
 
+    it('explains a device-limit rejection instead of calling it an expired selection', async () => {
+        mockAuthAPI.selectWorkspace.mockRejectedValue({
+            response: { status: 409, data: { error: 'limit', errorCode: 'DEVICE_LIMIT_REACHED' } },
+        });
+        renderPage();
+
+        fireEvent.click(screen.getByRole('button', { name: 'Fleet One' }));
+
+        await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith('errors.DEVICE_LIMIT_REACHED'));
+        expect(screen.getByTestId('location')).toHaveTextContent('/login');
+    });
+
     it('clears the challenge when the user chooses a different email', async () => {
         renderPage();
         fireEvent.click(screen.getByRole('button', { name: 'Use a different email' }));

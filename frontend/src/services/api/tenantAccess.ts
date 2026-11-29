@@ -94,6 +94,7 @@ export interface CreateTenantAccessInput {
     name: string;
     email: string;
     accessRole: TenantAssignableRole;
+    operationalRankId?: string;
 }
 
 export interface ChangeTenantAccessRoleInput {
