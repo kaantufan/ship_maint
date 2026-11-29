@@ -218,6 +218,10 @@ export function ProductionMyWork() {
   const selectedWorkRunnerAllowed = !requester && selectedWork !== null && !blocked && !loading;
   const detail = useWorkDetail(selectedWorkRunnerAllowed ? selectedWork!.workOrderId : null);
   const unsentWork = useUnsentWork();
+  // Frozen or removed rows belong to another authorization or no longer to this list.
+  const localStates = useMemo(() => Object.fromEntries((unsentWork.data ?? [])
+    .filter((work) => work.facilityId === snapshot.activeFacility?.id && work.reason !== 'FROZEN' && work.reason !== 'REMOVED')
+    .map((work) => [work.localId, work.status])), [snapshot.activeFacility?.id, unsentWork.data]);
   const cameraCaptureOverride = runtime.cameraCaptureOverride?.();
   // Task mode: work being executed (an editable local draft) fills the screen (tab bar hidden, dock
   // pinned). The not-started overview and submitted receipts keep the tab bar. Presentation only;
@@ -262,6 +266,7 @@ export function ProductionMyWork() {
         if (localId !== selectedWork?.localId) await runtime.selectWork(localId);
         setNavigation({ scope: selectedScope, browsing: false, evidenceBusy: false });
       }}
+      localStates={localStates}
       selectedDraft={selectedDraft}
       selectedWorkLocalId={snapshot.selectedWorkLocalId}
       stale={stale || retainedWorkStale}

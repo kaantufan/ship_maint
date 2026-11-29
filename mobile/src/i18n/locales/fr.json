@@ -378,6 +378,18 @@
         "DEFERRED": "Reporté",
         "CORRECTION_REQUIRED": "Correction prête à modifier",
         "OMITTED": "Omis"
+      },
+      "unknownJob": "Une intervention qui n’est plus sur ce téléphone",
+      "reasons": {
+        "RETRY": "L’envoi n’a pas abouti. Il sera relancé automatiquement tant que Neryth est ouverte.",
+        "CHANGED": "L’intervention a été modifiée au bureau après sa lecture par ce téléphone. Touchez « Corriger la modification locale » pour la renvoyer sur la version actuelle.",
+        "INCOMPLETE": "Le bureau voit encore des points de contrôle ouverts ou un minuteur en cours sur cette intervention.",
+        "TIME_OVERLAP": "Le temps enregistré chevauche du temps déjà saisi pour vous.",
+        "NOT_FOUND": "L’intervention ou l’élément ne vous est plus attribué ou n’existe plus.",
+        "DEPENDENCY": "Une étape précédente de cette intervention n’a pas été acceptée ; cette étape n’a donc pas été appliquée.",
+        "ACCESS": "Votre accès a changé, le compte est en lecture seule ou vous vous êtes déconnecté avant l’envoi.",
+        "EVIDENCE": "Une photo ou un fichier n’a pas encore passé les contrôles du serveur.",
+        "OTHER": "Le serveur n’a pas accepté cette étape. Prévenez le bureau si elle reste ici."
       }
     },
     "receipts": {

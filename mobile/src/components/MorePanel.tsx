@@ -86,6 +86,8 @@ export function MorePanel() {
             onRecovered={(receipt) => {
               if (receipt.outcome === 'CORRECTION_REQUIRED') router.navigate('/(tabs)');
             }}
+            unsentWork={unsentWork.data ?? []}
+            workItems={snapshot.workItems}
           />
           <Action label={t('field.more.syncNow')} variant="primary" disabled={!snapshot.online || !canWrite} onError={() => setActionError(true)} onPress={() => runtime.resumeOnline()} testID="sync-now" />
           <UnsentWorkCard items={stuckUnsentWork(unsentWork.data)} />

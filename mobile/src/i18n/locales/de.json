@@ -378,6 +378,18 @@
         "DEFERRED": "Zurückgestellt",
         "CORRECTION_REQUIRED": "Korrektur bereit zum Bearbeiten",
         "OMITTED": "Ausgelassen"
+      },
+      "unknownJob": "Ein Auftrag, der nicht mehr auf diesem Telefon ist",
+      "reasons": {
+        "RETRY": "Das Senden wurde nicht abgeschlossen. Es wird automatisch erneut versucht, solange Neryth geöffnet ist.",
+        "CHANGED": "Der Auftrag wurde im Büro geändert, nachdem dieses Telefon ihn gelesen hat. Tippen Sie auf „Lokale Änderung korrigieren“, um ihn erneut gegen den aktuellen Auftrag zu senden.",
+        "INCOMPLETE": "Das Büro sieht bei diesem Auftrag noch offene Checklistenpunkte oder einen laufenden Timer.",
+        "TIME_OVERLAP": "Die erfasste Zeit überschneidet sich mit bereits für Sie gebuchter Zeit.",
+        "NOT_FOUND": "Der Auftrag oder Eintrag ist Ihnen nicht mehr zugewiesen oder existiert nicht mehr.",
+        "DEPENDENCY": "Ein früherer Schritt dieses Auftrags wurde nicht angenommen, daher wurde dieser Schritt nicht übernommen.",
+        "ACCESS": "Ihr Zugriff hat sich geändert, das Konto ist schreibgeschützt oder Sie haben sich vor dem Senden abgemeldet.",
+        "EVIDENCE": "Ein Foto oder eine Datei hat die Serverprüfung noch nicht bestanden.",
+        "OTHER": "Der Server hat diesen Schritt nicht angenommen. Informieren Sie das Büro, wenn er hier bleibt."
       }
     },
     "receipts": {

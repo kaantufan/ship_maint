@@ -378,6 +378,18 @@
         "DEFERRED": "Deferred",
         "CORRECTION_REQUIRED": "Correction ready to edit",
         "OMITTED": "Omitted"
+      },
+      "unknownJob": "A job that is no longer on this phone",
+      "reasons": {
+        "RETRY": "Sending did not finish. It will be tried again automatically while Neryth is open.",
+        "CHANGED": "The job was changed in the office after this phone read it. Tap “Correct local change” to send it again against the current job.",
+        "INCOMPLETE": "The office still sees open checklist items or a running timer on this job.",
+        "TIME_OVERLAP": "The recorded time overlaps time already logged for you.",
+        "NOT_FOUND": "The job or item is no longer assigned to you, or no longer exists.",
+        "DEPENDENCY": "An earlier step of this job was not accepted, so this step was not applied.",
+        "ACCESS": "Your access changed, the account is read-only, or you signed out before this was sent.",
+        "EVIDENCE": "A photo or file has not passed the server checks yet.",
+        "OTHER": "The server did not accept this step. Tell the office if it stays here."
       }
     },
     "receipts": {

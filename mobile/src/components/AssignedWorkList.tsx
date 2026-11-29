@@ -111,6 +111,7 @@ export function AssignedWorkList({
   stale = false,
   showSelectionHint = true,
   selectedDraft = null,
+  localStates = {},
 }: {
   workItems: readonly CachedAssignedWork[];
   selectedWorkLocalId: string | null;
@@ -118,8 +119,10 @@ export function AssignedWorkList({
   loading?: boolean;
   stale?: boolean;
   showSelectionHint?: boolean;
-  // Progress and local state are only known for the open draft, so only its row shows them.
+  // Progress is only known for the open draft, so only its row shows it.
   selectedDraft?: WorkExecutionDraft | null;
+  /** Local send state of every other job with a draft on this phone, by localId. */
+  localStates?: Readonly<Record<string, WorkExecutionReceiptState>>;
 }) {
   const { t, i18n } = useTranslation();
   const { palette, tokens } = useAppTheme();
@@ -222,7 +225,7 @@ export function AssignedWorkList({
                 busy={selectingLocalId === work.localId}
                 chips={chips}
                 disabled={selectingLocalId !== null}
-                localState={draft?.status ?? null}
+                localState={draft?.status ?? localStates[work.localId] ?? null}
                 onPress={() => {
                   if (selecting.current) return;
                   selecting.current = true;

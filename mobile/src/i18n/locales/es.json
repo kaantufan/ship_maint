@@ -378,6 +378,18 @@
         "DEFERRED": "Aplazado",
         "CORRECTION_REQUIRED": "Corrección lista para editar",
         "OMITTED": "Omitido"
+      },
+      "unknownJob": "Un trabajo que ya no está en este teléfono",
+      "reasons": {
+        "RETRY": "El envío no terminó. Se volverá a intentar automáticamente mientras Neryth esté abierta.",
+        "CHANGED": "El trabajo se modificó en la oficina después de que este teléfono lo leyera. Toque «Corregir cambio local» para enviarlo de nuevo sobre el trabajo actual.",
+        "INCOMPLETE": "La oficina todavía ve elementos de la lista abiertos o un temporizador en marcha en este trabajo.",
+        "TIME_OVERLAP": "El tiempo registrado se solapa con tiempo ya registrado para usted.",
+        "NOT_FOUND": "El trabajo o el elemento ya no está asignado a usted o ya no existe.",
+        "DEPENDENCY": "Un paso anterior de este trabajo no fue aceptado, por eso este paso no se aplicó.",
+        "ACCESS": "Su acceso cambió, la cuenta es de solo lectura o cerró sesión antes de que esto se enviara.",
+        "EVIDENCE": "Una foto o un archivo aún no ha superado las comprobaciones del servidor.",
+        "OTHER": "El servidor no aceptó este paso. Avise a la oficina si sigue aquí."
       }
     },
     "receipts": {

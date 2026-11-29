@@ -378,6 +378,18 @@
         "DEFERRED": "Ertelendi",
         "CORRECTION_REQUIRED": "Düzeltme düzenlemeye hazır",
         "OMITTED": "Atlandı"
+      },
+      "unknownJob": "Artık bu telefonda olmayan bir iş",
+      "reasons": {
+        "RETRY": "Gönderim tamamlanmadı. Neryth açıkken kendiliğinden yeniden denenecek.",
+        "CHANGED": "Bu telefon işi okuduktan sonra iş ofiste değiştirildi. Güncel işe göre yeniden göndermek için “Yerel değişikliği düzelt”e dokunun.",
+        "INCOMPLETE": "Ofis bu işte hâlâ açık kontrol maddesi ya da çalışan bir süre sayacı görüyor.",
+        "TIME_OVERLAP": "Kaydedilen süre, sizin için daha önce girilmiş bir süreyle çakışıyor.",
+        "NOT_FOUND": "İş ya da kalem artık size atanmış değil ya da artık yok.",
+        "DEPENDENCY": "Bu işin önceki bir adımı kabul edilmedi, bu yüzden bu adım uygulanmadı.",
+        "ACCESS": "Yetkiniz değişti, hesap salt okunur ya da bu gönderilmeden önce çıkış yaptınız.",
+        "EVIDENCE": "Bir fotoğraf ya da dosya sunucu denetimlerinden henüz geçmedi.",
+        "OTHER": "Sunucu bu adımı kabul etmedi. Burada kalırsa ofise bildirin."
       }
     },
     "receipts": {
