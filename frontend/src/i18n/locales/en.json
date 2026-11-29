@@ -2275,6 +2275,10 @@
       "purchaseOrderCancelled": {
         "title": "Purchase order cancelled",
         "message": "Purchase order {{number}} was cancelled."
+      },
+      "supportReply": {
+        "title": "Neryth support replied",
+        "message": "Neryth support replied to your support message. Open your support request to read the answer."
       }
     }
   },

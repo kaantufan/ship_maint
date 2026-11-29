@@ -2610,6 +2610,10 @@
       "purchaseOrderCancelled": {
         "title": "Bon de commande annulé",
         "message": "Le bon de commande {{number}} a été annulé."
+      },
+      "supportReply": {
+        "title": "Le support Neryth a répondu",
+        "message": "Le support Neryth a répondu à votre message. Ouvrez votre demande pour lire la réponse."
       }
     }
   },

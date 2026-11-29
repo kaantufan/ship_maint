@@ -2121,6 +2121,10 @@
       "purchaseOrderCancelled": {
         "title": "Satın alma emri iptal edildi",
         "message": "{{number}} numaralı satın alma emri iptal edildi."
+      },
+      "supportReply": {
+        "title": "Neryth destek yanıtladı",
+        "message": "Neryth destek ekibi destek mesajınızı yanıtladı. Yanıtı okumak için destek talebinizi açın."
       }
     }
   },

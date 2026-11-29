@@ -2090,6 +2090,10 @@
       "purchaseOrderCancelled": {
         "title": "Bestellung storniert",
         "message": "Bestellung {{number}} wurde storniert."
+      },
+      "supportReply": {
+        "title": "Antwort vom Neryth-Support",
+        "message": "Der Neryth-Support hat auf Ihre Supportnachricht geantwortet. Öffnen Sie Ihre Anfrage, um die Antwort zu lesen."
       }
     }
   },

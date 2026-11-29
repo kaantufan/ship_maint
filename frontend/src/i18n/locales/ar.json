@@ -2610,6 +2610,10 @@
       "purchaseOrderCancelled": {
         "title": "أُلغي أمر الشراء",
         "message": "أُلغي أمر الشراء {{number}}."
+      },
+      "supportReply": {
+        "title": "ردّ دعم Neryth",
+        "message": "ردّ دعم Neryth على رسالتك. افتح طلب الدعم لقراءة الرد."
       }
     }
   },

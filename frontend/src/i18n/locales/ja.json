@@ -2610,6 +2610,10 @@
       "purchaseOrderCancelled": {
         "title": "発注書がキャンセルされました",
         "message": "発注書{{number}}がキャンセルされました。"
+      },
+      "supportReply": {
+        "title": "Neryth サポートから返信がありました",
+        "message": "Neryth サポートがお問い合わせに返信しました。お問い合わせを開いて返信をご確認ください。"
       }
     }
   },

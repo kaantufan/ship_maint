@@ -2610,6 +2610,10 @@
       "purchaseOrderCancelled": {
         "title": "采购订单已取消",
         "message": "采购订单 {{number}} 已取消。"
+      },
+      "supportReply": {
+        "title": "Neryth 支持已回复",
+        "message": "Neryth 支持已回复您的支持消息。请打开您的支持请求查看回复。"
       }
     }
   },
