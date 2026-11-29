@@ -155,6 +155,10 @@ describe('validateRunningHoursLog', () => {
         expect((await runValidation(validateRunningHoursLog, { reading: 10, correction: true })).isEmpty()).toBe(true);
         expect((await runValidation(validateRunningHoursLog, { reading: 10 })).isEmpty()).toBe(true);
         expect((await runValidation(validateRunningHoursLog, { reading: 10, correction: 'yes' })).isEmpty()).toBe(false);
+        const shown = { reading: 10, correction: true, expectedCurrent: '1250.5' as unknown as number };
+        expect((await runValidation(validateRunningHoursLog, shown)).isEmpty()).toBe(true);
+        expect(shown.expectedCurrent).toBe(1250.5);
+        expect((await runValidation(validateRunningHoursLog, { reading: 10, expectedCurrent: -1 })).isEmpty()).toBe(false);
     });
 });
 

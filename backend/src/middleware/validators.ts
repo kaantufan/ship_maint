@@ -630,6 +630,11 @@ export const validateRunningHoursLog = [
         .optional()
         .isBoolean({ strict: true })
         .withMessage('correction must be a boolean'),
+    body('expectedCurrent')
+        .optional()
+        .isFloat({ min: 0 })
+        .withMessage('expectedCurrent must be a non-negative number')
+        .toFloat(),
 ];
 
 // BOM (Bill of Materials) validations

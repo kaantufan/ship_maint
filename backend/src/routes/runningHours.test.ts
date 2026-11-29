@@ -75,7 +75,7 @@ describe('POST /parts/:partId/running-hours downward correction (audit item 3)',
     });
 
     it('does not let a technician correct the counter downwards', async () => {
-        const res = await post(UserRole.TECHNICIAN, { reading: 125, notes: 'typo', correction: true });
+        const res = await post(UserRole.TECHNICIAN, { reading: 125, notes: 'typo', correction: true, expectedCurrent: 1250 });
 
         expect(res.statusCode).toBe(403);
         expect(res.body.error.code).toBe('RUNNING_HOURS_CORRECTION_FORBIDDEN');
@@ -83,7 +83,7 @@ describe('POST /parts/:partId/running-hours downward correction (audit item 3)',
     });
 
     it('requires a reason for a correction', async () => {
-        const res = await post(UserRole.ADMIN, { reading: 125, notes: '  ', correction: true });
+        const res = await post(UserRole.ADMIN, { reading: 125, notes: '  ', correction: true, expectedCurrent: 1250 });
 
         expect(res.statusCode).toBe(400);
         expect(res.body.error.code).toBe('RUNNING_HOURS_CORRECTION_REASON_REQUIRED');
@@ -91,7 +91,7 @@ describe('POST /parts/:partId/running-hours downward correction (audit item 3)',
     });
 
     it('records an admin correction as a reading plus an activity log with the previous value', async () => {
-        const res = await post(UserRole.ADMIN, { reading: 125, notes: 'Entered 1250 instead of 125', correction: true });
+        const res = await post(UserRole.ADMIN, { reading: 125, notes: 'Entered 1250 instead of 125', correction: true, expectedCurrent: 1250 });
 
         expect(res.statusCode).toBe(201);
         expect(db.runningHoursLog.create).toHaveBeenCalledWith(expect.objectContaining({
@@ -121,7 +121,7 @@ describe('POST /parts/:partId/running-hours downward correction (audit item 3)',
     it('answers 409 when the counter moved before the correction committed', async () => {
         db.part.updateMany.mockResolvedValue({ count: 0 });
 
-        const res = await post(UserRole.ADMIN, { reading: 125, notes: 'typo', correction: true });
+        const res = await post(UserRole.ADMIN, { reading: 125, notes: 'typo', correction: true, expectedCurrent: 1250 });
 
         expect(res.statusCode).toBe(409);
         expect(db.activityLog.create).not.toHaveBeenCalled();
@@ -136,5 +136,35 @@ describe('POST /parts/:partId/running-hours downward correction (audit item 3)',
             data: { currentRunningHours: 1300 },
         });
         expect(db.activityLog.create).not.toHaveBeenCalled();
+    });
+});
+
+describe('correction against the counter the admin saw (review point 2)', () => {
+    it('refuses a correction based on a counter that moved since the dialog opened', async () => {
+        db.part.findFirst.mockResolvedValue({ ...part, currentRunningHours: 1600 });
+
+        const res = await post(UserRole.ADMIN, { reading: 1450, notes: 'typo', correction: true, expectedCurrent: 1500 });
+
+        expect(res.statusCode).toBe(409);
+        expect(res.body.error.code).toBe('RUNNING_HOURS_CONFLICT');
+        expect(db.runningHoursLog.create).not.toHaveBeenCalled();
+        expect(db.part.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('requires the shown counter for a correction', async () => {
+        const res = await post(UserRole.ADMIN, { reading: 125, notes: 'typo', correction: true });
+
+        expect(res.statusCode).toBe(400);
+        expect(res.body.error.code).toBe('RUNNING_HOURS_EXPECTED_CURRENT_REQUIRED');
+    });
+
+    it('applies the correction only while the counter still holds the shown value', async () => {
+        await post(UserRole.ADMIN, { reading: 125, notes: 'typo', correction: true, expectedCurrent: 1250 });
+
+        expect(db.part.updateMany).toHaveBeenCalledWith({
+            where: { id: 'part-1', currentRunningHours: 1250 },
+            data: { currentRunningHours: 125 },
+        });
+        expect(db.part.updateMany.mock.calls[0][0].data).not.toHaveProperty('nextMaintenanceHours');
     });
 });

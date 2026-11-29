@@ -785,7 +785,7 @@ describe('FacilityDetail running-hours counter changes (audit item 3)', () => {
 
         fireEvent.change(within(dialog).getByLabelText('measurements.note'), { target: { value: 'Typo: 1200 was entered as 120' } });
         fireEvent.click(within(dialog).getByRole('button', { name: 'common.update' }));
-        await waitFor(() => expect(mockRunningHoursAPI.update).toHaveBeenCalledWith('part-1', 100, 'Typo: 1200 was entered as 120', true));
+        await waitFor(() => expect(mockRunningHoursAPI.update).toHaveBeenCalledWith('part-1', 100, 'Typo: 1200 was entered as 120', { correction: true, expectedCurrent: 120 }));
     });
 
     it('does not offer the downward correction to a technician', async () => {
@@ -875,5 +875,37 @@ describe('FacilityDetail part update errors as services/client exposes them (rev
         fireEvent.submit(screen.getByPlaceholderText('facilities.partNamePlaceholder').closest('form')!);
 
         await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith('Change the counter with Update Counter.'));
+    });
+});
+
+describe('FacilityDetail counter correction conflict (review point 2)', () => {
+    const part = facility.systems[0].parts[0];
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mockAuthState.user.role = 'ADMIN';
+    });
+
+    it('reloads the stored counter into the dialog when it moved before the correction', async () => {
+        mockFacilitiesAPI.getById
+            .mockResolvedValueOnce({ data: facility })
+            .mockResolvedValue({ data: { ...facility, systems: [{ ...facility.systems[0], parts: [{ ...part, currentRunningHours: 160 }] }] } });
+        mockRunningHoursAPI.update.mockRejectedValue({
+            response: { status: 409, data: { errorCode: 'RUNNING_HOURS_CONFLICT', error: 'The counter changed in the meantime.' } },
+        });
+        renderPage();
+        fireEvent.click(await screen.findByRole('button', { expanded: false }));
+        fireEvent.click(await screen.findByRole('button', { name: `Update counter: ${part.name}` }));
+        const dialog = await screen.findByRole('dialog');
+        fireEvent.change(within(dialog).getByLabelText(/^runningHours.newValueLabel/), { target: { value: '100' } });
+        fireEvent.click(within(dialog).getByLabelText('runningHours.correctionConfirm'));
+        fireEvent.change(within(dialog).getByLabelText('measurements.note'), { target: { value: 'typo' } });
+        fireEvent.click(within(dialog).getByRole('button', { name: 'common.update' }));
+
+        expect(await within(dialog).findByRole('alert')).toHaveTextContent('The counter changed in the meantime.');
+        expect(mockRunningHoursAPI.update).toHaveBeenCalledWith('part-1', 100, 'typo', { correction: true, expectedCurrent: 120 });
+        await waitFor(() => expect(within(dialog).getByPlaceholderText('>= 160')).toBeInTheDocument());
+        expect(within(dialog).getByLabelText('runningHours.correctionConfirm')).not.toBeChecked();
+        expect(mockToast.error).not.toHaveBeenCalled();
     });
 });

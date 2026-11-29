@@ -398,14 +398,32 @@ export default function FacilityDetail() {
         setRhError('');
         setRhLoading(true);
         try {
-            await runningHoursAPI.update(runningHoursModal.part.id, reading, rhNotes || undefined, isCorrection || undefined);
+            await runningHoursAPI.update(
+                runningHoursModal.part.id,
+                reading,
+                rhNotes || undefined,
+                isCorrection ? { correction: true, expectedCurrent: runningHoursModal.part.currentRunningHours || 0 } : undefined,
+            );
             toast.success(i18t('runningHours.updated'));
             queryClient.invalidateQueries({ queryKey: queryKeys.facilities.detail(id!) });
             setRunningHoursModal({ isOpen: false });
             setRhReading('');
             setRhNotes('');
         } catch (err: any) {
-            toast.error(mutationErrorMessage(err, i18t('runningHours.updateFailed')));
+            const message = mutationErrorMessage(err, i18t('runningHours.updateFailed'));
+            if (err?.response?.data?.errorCode === 'RUNNING_HOURS_CONFLICT' && id) {
+                // Someone recorded a reading meanwhile: show the stored counter so the admin decides again.
+                const detailKey = queryKeys.facilities.detail(id);
+                await queryClient.refetchQueries({ queryKey: detailKey, exact: true, type: 'active' });
+                const refreshedPart = queryClient.getQueryData<{ data?: { systems?: Array<{ parts?: Array<{ id: string }> }> } }>(detailKey)?.data?.systems
+                    ?.flatMap((system) => system.parts ?? [])
+                    .find((candidate) => candidate.id === runningHoursModal.part.id);
+                if (refreshedPart) setRunningHoursModal((current) => (current.isOpen ? { ...current, part: refreshedPart } : current));
+                setRhCorrection(false);
+                setRhError(message);
+                return;
+            }
+            toast.error(message);
         } finally {
             setRhLoading(false);
         }
