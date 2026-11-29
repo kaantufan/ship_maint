@@ -820,11 +820,7 @@ router.delete('/:id',
                 return;
             }
 
-            // Delete checklist items first (cascade should handle, but being explicit)
-            await db.workOrderChecklist.deleteMany({
-                where: { workOrderId: req.params.id }
-            });
-
+            // Soft delete only: the checklist stays with the row as part of its history.
             await db.workOrder.update({
                 where: { id: req.params.id },
                 data: { deletedAt: new Date() }

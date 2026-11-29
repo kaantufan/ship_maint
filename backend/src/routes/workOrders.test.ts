@@ -1670,10 +1670,9 @@ describe('DELETE /:id - soft delete work order', () => {
         expect(res.body.error).toBe('Cannot delete completed work order');
     });
 
-    it('should delete checklist items before soft-deleting the work order', async () => {
+    it('keeps the checklist of a soft-deleted work order as history', async () => {
         const wo = buildWorkOrder({ id: 'wo-1', status: 'OPEN' });
         mockPrisma.workOrder.findFirst.mockResolvedValue(wo);
-        mockPrisma.workOrderChecklist.deleteMany.mockResolvedValue({ count: 3 });
         mockPrisma.workOrder.update.mockResolvedValue({ ...wo, deletedAt: new Date() });
 
         const req = createMockReq({
@@ -1683,15 +1682,16 @@ describe('DELETE /:id - soft delete work order', () => {
 
         await handler(req, res);
 
-        expect(mockPrisma.workOrderChecklist.deleteMany).toHaveBeenCalledWith({
-            where: { workOrderId: 'wo-1' }});
-        expect(mockPrisma.workOrder.update).toHaveBeenCalled();
+        expect(res.statusCode).toBe(200);
+        expect(mockPrisma.workOrderChecklist.deleteMany).not.toHaveBeenCalled();
+        expect(mockPrisma.workOrder.update).toHaveBeenCalledWith({
+            where: { id: 'wo-1' }, data: { deletedAt: expect.any(Date) } });
     });
 
     it('should return 500 when database throws', async () => {
         const wo = buildWorkOrder({ id: 'wo-1', status: 'DRAFT' });
         mockPrisma.workOrder.findFirst.mockResolvedValue(wo);
-        mockPrisma.workOrderChecklist.deleteMany.mockRejectedValue(new Error('DB fail'));
+        mockPrisma.workOrder.update.mockRejectedValue(new Error('DB fail'));
 
         const req = createMockReq({
             user: createMockUser(),
