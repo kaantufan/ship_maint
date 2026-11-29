@@ -882,6 +882,7 @@
     "chooseRank": "Choose a duty",
     "addFacility": "Add a facility",
     "noRanksHint": "Adding a facility creates the default duties. A duty you create starts with nothing ticked: tick what the person needs, or they still cannot create work orders.",
+    "ranksLoadError": "Personnel duties could not be loaded.",
     "denial": {
       "lastActiveAdmin": "Add another administrator before changing this account's permission or deactivating it.",
       "actionUnavailable": "This action is not available for this account."

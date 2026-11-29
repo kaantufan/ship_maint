@@ -842,6 +842,7 @@
     "chooseRank": "Aufgabe wählen",
     "addFacility": "Anlage hinzufügen",
     "noRanksHint": "Beim Hinzufügen einer Anlage werden die Standardaufgaben angelegt. Eine selbst angelegte Aufgabe hat zunächst nichts angekreuzt: Kreuzen Sie an, was die Person braucht, sonst kann sie weiterhin keine Arbeitsaufträge anlegen.",
+    "ranksLoadError": "Personalaufgaben konnten nicht geladen werden.",
     "denial": {
       "lastActiveAdmin": "Fügen Sie einen weiteren Administrator hinzu, bevor Sie die Berechtigung dieses Kontos ändern oder es deaktivieren.",
       "actionUnavailable": "Diese Aktion ist für dieses Konto nicht verfügbar."

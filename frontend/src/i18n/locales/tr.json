@@ -882,6 +882,7 @@
     "chooseRank": "Bir görev seçin",
     "addFacility": "Tesis ekle",
     "noRanksHint": "Tesis eklemek varsayılan görevleri oluşturur. Kendi oluşturduğunuz görevde hiçbir izin işaretli gelmez: kişinin ihtiyacı olanları işaretleyin, yoksa yine iş emri açamaz.",
+    "ranksLoadError": "Personel görevleri yüklenemedi.",
     "denial": {
       "lastActiveAdmin": "Bu hesabın yetkisini değiştirmeden veya hesabı kapatmadan önce başka bir yönetici ekleyin.",
       "actionUnavailable": "Bu işlem bu hesap için kullanılamıyor."

@@ -842,6 +842,7 @@
     "chooseRank": "Choisissez une fonction",
     "addFacility": "Ajouter un site",
     "noRanksHint": "Ajouter un site crée les fonctions par défaut. Une fonction que vous créez ne coche rien au départ : cochez ce dont la personne a besoin, sinon elle ne pourra toujours pas créer d'ordres de travail.",
+    "ranksLoadError": "Les fonctions du personnel n'ont pas pu être chargées.",
     "denial": {
       "lastActiveAdmin": "Ajoutez un autre administrateur avant de modifier l’autorisation de ce compte ou de le désactiver.",
       "actionUnavailable": "Cette action n’est pas disponible pour ce compte."

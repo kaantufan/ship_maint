@@ -1248,6 +1248,13 @@ function AccessManagementContent() {
                                 </select>
                             ) : ranksQuery.isLoading ? (
                                 <p role="status" className="text-sm text-n-muted">{t('common.loading', 'Loading...')}</p>
+                            ) : ranksQuery.isError ? (
+                                <p role="alert" className="text-sm text-n-crit">
+                                    {t('accessManagement.ranksLoadError', 'Personnel duties could not be loaded.')}{' '}
+                                    <button type="button" className="font-medium text-n-accent hover:underline" onClick={() => void ranksQuery.refetch()}>
+                                        {t('common.retry', 'Retry')}
+                                    </button>
+                                </p>
                             ) : (
                                 <p role="alert" className="text-sm text-n-crit">
                                     {t('accessManagement.noRanksDefined', 'No personnel duties exist yet. Managers and technicians need one.')}{' '}

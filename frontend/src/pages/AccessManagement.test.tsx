@@ -453,6 +453,20 @@ describe('Access Management', () => {
         expect(mockTenantAccessAPI.create).not.toHaveBeenCalled();
     });
 
+    it('offers a retry instead of "no duties" when the duty list fails to load', async () => {
+        mockRanksAPI.getAll.mockRejectedValueOnce(new Error('network reset'));
+        renderPage('ADMIN');
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Create user' }));
+        expect(await screen.findByText('Personnel duties could not be loaded.')).toBeInTheDocument();
+        expect(screen.queryByText(/No personnel duties exist yet/)).not.toBeInTheDocument();
+        expect(screen.getByRole('dialog').querySelector('button[type="submit"]')).toBeDisabled();
+
+        fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+        expect(await screen.findByLabelText('Operational rank')).toBeInTheDocument();
+        expect(mockRanksAPI.getAll).toHaveBeenCalledTimes(2);
+    });
+
     it('explains a server-side missing-duty rejection', async () => {
         mockTenantAccessAPI.create.mockRejectedValue({
             response: { status: 400, data: { error: 'x', errorCode: 'OPERATIONAL_RANK_REQUIRED' } },

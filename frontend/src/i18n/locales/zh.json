@@ -842,6 +842,7 @@
     "chooseRank": "请选择职责",
     "addFacility": "添加设施",
     "noRanksHint": "添加设施会创建默认职责。您自己创建的职责初始未勾选任何权限：请勾选此人需要的权限，否则其仍无法创建工单。",
+    "ranksLoadError": "无法加载人员职责。",
     "denial": {
       "lastActiveAdmin": "更改此账户权限或停用此账户前，请先添加另一位管理员。",
       "actionUnavailable": "此账户无法执行该操作。"

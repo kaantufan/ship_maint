@@ -842,6 +842,7 @@
     "chooseRank": "Escolha uma função",
     "addFacility": "Adicionar instalação",
     "noRanksHint": "Adicionar uma instalação cria as funções padrão. Uma função criada por você começa sem nada marcado: marque o que a pessoa precisa, ou ela continuará sem poder criar ordens de serviço.",
+    "ranksLoadError": "Não foi possível carregar as funções do pessoal.",
     "denial": {
       "lastActiveAdmin": "Adicione outro administrador antes de alterar a permissão desta conta ou desativá-la.",
       "actionUnavailable": "Esta ação não está disponível para esta conta."
