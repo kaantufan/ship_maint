@@ -8,7 +8,11 @@ import {
     PART_SCAN_BATCH_SIZE
 } from './notifications';
 import { retryOnWorkOrderNumberCollision } from '../services/workOrderService';
+import { notifyMobileRecordChanged } from '../services/mobileDeliveryNotifier';
 import logger from '../config/logger';
+
+/** How long a cancelled planned order keeps an hours-due part from getting a new one. */
+const HOURS_CANCEL_COOL_OFF_DAYS = 14;
 
 // ON_HOLD is paused but still open work, so it blocks a duplicate planned work order
 // (the same view getWorkOrderStats takes). It is never reported overdue, hence the
@@ -88,7 +92,8 @@ function plannedPriority(due: ReturnType<typeof plannedMaintenanceDue>): Priorit
 // browser), so generated text is language-neutral: names the tenant entered, ISO dates and units.
 // The order's PLANNED type is shown translated by every client.
 function plannedTitle(partName: string, maintenanceType: { name: string; companyId: string } | null | undefined, companyId: string) {
-    return maintenanceType && maintenanceType.companyId === companyId ? `${partName} - ${maintenanceType.name}` : partName;
+    const title = maintenanceType && maintenanceType.companyId === companyId ? `${partName} - ${maintenanceType.name}` : partName;
+    return title;
 }
 
 const isoDay = (date: Date | null) => (date ? date.toISOString().slice(0, 10) : '—');
@@ -136,6 +141,27 @@ async function generateForPart(part: SchedulerPart, now: Date, companyAdminIds: 
             // has committed, then sees its work order in the check below.
             await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`planned-work-order:${companyId}:${part.id}`}, 0))`;
 
+            // Open or awaiting-decision orders first, the part second: an approval does not take
+            // this lock, so reading in this order means an approval committing in between either
+            // still shows its record PENDING here or has already moved the cycle read below.
+            const openOrder = await tx.workOrder.findFirst({
+                where: {
+                    companyId,
+                    partId: part.id,
+                    deletedAt: null,
+                    type: 'PLANNED',
+                    OR: [
+                        { status: { in: [...OPEN_WORK_ORDER_STATUSES] } },
+                        // Completed, record not yet approved/rejected. A completed order with
+                        // no record does not block: completion creates the record in the same
+                        // transaction, so a missing one is legacy data or a deleted record and
+                        // the part is still due.
+                        { status: 'COMPLETED', maintenanceRecord: { companyId, status: 'PENDING' } },
+                    ]
+                },
+                select: { id: true, status: true, version: true, dueDate: true, facilityId: true, assignedToId: true, createdById: true }
+            });
+
             // Re-read the due state under the lock: an approval may have advanced the cycle, a
             // reading moved the counter, or the part been removed since the batch was read.
             const livePart = await tx.part.findFirst({
@@ -149,45 +175,62 @@ async function generateForPart(part: SchedulerPart, now: Date, companyAdminIds: 
             const current = { ...part, ...livePart };
             const due = plannedMaintenanceDue(current, now);
             if (!due.dueByDate && !due.dueByHours) return null;
+            // Hours already reached: due now. Otherwise the calendar date is the deadline.
+            const hoursReached = due.dueByHours && (due.hoursRemaining ?? 0) <= 0;
 
-            // An hours cycle has no date to key a cancelled order on; it runs from the last
-            // approval (which moves nextMaintenanceHours), so a planned order cancelled since then
-            // belongs to this cycle. The same record names the tenant's maintenance type for the title.
+            if (openOrder) {
+                // An order opened early in the warning window must not look harmless once the
+                // counter reaches the threshold: give a not-yet-started one what a new overdue order
+                // gets. Version-checked like every edit; once its due date is today it no longer
+                // matches, so this happens at most once per order.
+                if (hoursReached && (openOrder.status === 'DRAFT' || openOrder.status === 'OPEN')
+                    && (openOrder.dueDate === null || openOrder.dueDate.getTime() > now.getTime())) {
+                    const escalated = await tx.workOrder.updateMany({
+                        where: {
+                            id: openOrder.id, companyId, version: openOrder.version, status: openOrder.status,
+                            OR: [{ dueDate: null }, { dueDate: { gt: now } }],
+                        },
+                        data: { dueDate: now, priority: 'CRITICAL', version: { increment: 1 } },
+                    });
+                    if (escalated.count === 1) return { kind: 'escalated' as const, order: openOrder };
+                }
+                return null;
+            }
+
             const lastApproval = await tx.maintenanceRecord.findFirst({
                 where: { companyId, partId: part.id, status: 'APPROVED', approvedAt: { not: null } },
                 orderBy: { approvedAt: 'desc' },
-                select: { approvedAt: true, maintenanceType: { select: { name: true, companyId: true } } }
+                select: { maintenanceType: { select: { name: true, companyId: true } } }
             });
 
-            const alreadyGenerated = await tx.workOrder.findFirst({
+            const cancelledThisCycle = await tx.workOrder.findFirst({
                 where: {
                     companyId,
                     partId: part.id,
                     deletedAt: null,
                     type: 'PLANNED',
-                    OR: [
-                        { status: { in: [...OPEN_WORK_ORDER_STATUSES] } },
-                        // Completed, record not yet approved/rejected. A completed order with
-                        // no record does not block: completion creates the record in the same
-                        // transaction, so a missing one is legacy data or a deleted record and
-                        // the part is still due.
-                        { status: 'COMPLETED', maintenanceRecord: { companyId, status: 'PENDING' } },
-                        // shortcut: this one case still keys on the user-editable scheduledDate
-                        // (the owner has not decided otherwise); a cancelled cycle is not regenerated.
-                        ...(current.nextMaintenanceDate
-                            ? [{ status: 'CANCELLED' as const, scheduledDate: current.nextMaintenanceDate }]
-                            : []),
-                        ...(due.dueByHours
-                            ? [{ status: 'CANCELLED' as const, ...(lastApproval?.approvedAt ? { createdAt: { gte: lastApproval.approvedAt } } : {}) }]
-                            : [])
-                    ]
+                    status: 'CANCELLED',
+                    // A date-due part is decided by the date rule alone. An hours-only due part
+                    // has no stored threshold to key a cancelled order on (no such field on the
+                    // work order), so a cancellation covers it for HOURS_CANCEL_COOL_OFF_DAYS only.
+                    ...(due.dueByDate
+                        ? { scheduledDate: current.nextMaintenanceDate }
+                        : {
+                            auditTrail: {
+                                some: {
+                                    action: 'STATUS_CHANGE',
+                                    newValue: 'CANCELLED',
+                                    createdAt: { gte: new Date(now.getTime() - HOURS_CANCEL_COOL_OFF_DAYS * 24 * 60 * 60 * 1000) },
+                                },
+                            },
+                        }),
                 },
                 select: { id: true }
             });
-            if (alreadyGenerated) return null;
+            // shortcut: the date case keys on the user-editable scheduledDate (the owner has not
+            // decided otherwise); a cancelled cycle is not regenerated.
+            if (cancelledThisCycle) return null;
 
-            // Hours already reached: due now. Otherwise the calendar date is the deadline.
-            const hoursReached = due.dueByHours && (due.hoursRemaining ?? 0) <= 0;
             const workOrder = await tx.workOrder.create({
                 data: {
                     workOrderNumber,
@@ -207,10 +250,18 @@ async function generateForPart(part: SchedulerPart, now: Date, companyAdminIds: 
                 },
                 select: { id: true, workOrderNumber: true }
             });
-            return { workOrder, due };
+            return { kind: 'created' as const, workOrder, due };
         }));
 
         if (!created) return null;
+        if (created.kind === 'escalated') {
+            const { order } = created;
+            notifyMobileRecordChanged({
+                companyId, facilityId: order.facilityId, workOrderId: order.id, userIds: [order.assignedToId, order.createdById],
+            });
+            logger.info('Planned work order escalated: running hours reached', { workOrderId: order.id, partId: part.id });
+            return null;
+        }
         const { workOrder, due } = created;
         const hoursLead = due.dueByHours && (!due.dueByDate || (due.hoursRemaining ?? 0) <= 0);
         const remaining = hoursLead
@@ -282,8 +333,9 @@ export async function generatePlannedWorkOrderForPart(companyId: string, partId:
  *
  * Idempotency: a part gets a new planned work order only when it has no non-deleted PLANNED
  * order that is (1) open, (2) COMPLETED with its maintenance record still PENDING or not created
- * yet (awaiting a decision), or (3) CANCELLED for the current due date, or, when the part is due
- * by running hours, cancelled since its last approved maintenance. The check and the create
+ * yet (awaiting a decision), or (3) CANCELLED for the current due date or, when the part is due
+ * by running hours only, cancelled in the last 14 days. A not-started order found by rule 1
+ * when the counter has reached its threshold is brought to overdue (due today, CRITICAL). The check and the create
  * run in one transaction behind a per-part advisory lock, so repeated runs, a boot run overlapping
  * the cron run, a reading request, or several replicas cannot double-create. Rules 1 and 2 do not
  * look at any date (scheduledDate is user-editable). Approval advances part.nextMaintenanceDate

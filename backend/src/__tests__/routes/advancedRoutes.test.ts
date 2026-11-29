@@ -241,6 +241,9 @@ vi.mock('bcryptjs', () => ({
         hash: vi.fn().mockResolvedValue('$2a$10$hashedkey')},
     hash: vi.fn().mockResolvedValue('$2a$10$hashedkey')}));
 
+// The scheduler pulls in the mobile notifier, which needs the real crypto this file mocks.
+vi.mock('../../utils/workOrderScheduler', () => ({ generatePlannedWorkOrderForPart: vi.fn().mockResolvedValue(null) }));
+
 vi.mock('../../utils/notifications', () => ({
     createBulkNotifications: vi.fn().mockResolvedValue(undefined)}));
 
