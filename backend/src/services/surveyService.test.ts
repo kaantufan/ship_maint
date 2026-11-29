@@ -132,12 +132,9 @@ describe('survey reads show the date-derived status', () => {
 });
 
 describe('date-driven survey statuses are not a manual choice', () => {
-    it('stores what the due date implies when SCHEDULED, DUE_SOON or OVERDUE is requested', async () => {
-        tenantDb.survey.findFirst.mockResolvedValue({ id: 's-1', status: SurveyStatus.POSTPONED, dueDate: new Date(Date.now() - 3 * DAY), completedDate: null });
+    it('stores the status it is given; the route decides which ones a person may set', async () => {
+        tenantDb.survey.findFirst.mockResolvedValue({ id: 's-1', status: SurveyStatus.SCHEDULED, dueDate: new Date(), completedDate: null });
         tenantDb.survey.update.mockResolvedValue({});
-
-        await updateSurveyStatus('s-1', 'company-1', SurveyStatus.SCHEDULED);
-        expect(tenantDb.survey.update.mock.calls.at(-1)![0].data).toEqual({ status: SurveyStatus.OVERDUE });
 
         await updateSurveyStatus('s-1', 'company-1', SurveyStatus.POSTPONED);
         expect(tenantDb.survey.update.mock.calls.at(-1)![0].data).toEqual({ status: SurveyStatus.POSTPONED });

@@ -39,6 +39,7 @@ import {
 
 /** Set by the due date on the server, never by a button. */
 const DATE_DRIVEN_STATUSES = new Set<SurveyStatus>([SurveyStatus.SCHEDULED, SurveyStatus.DUE_SOON, SurveyStatus.OVERDUE]);
+const FOLLOW_DUE_DATE = 'FOLLOW_DUE_DATE';
 
 const MALWARE_STATUS_KEYS: Record<string, string> = {
     NOT_SCANNED: 'manuals.malwareStatus.NOT_SCANNED',
@@ -69,7 +70,9 @@ export default function SurveyDetail() {
 
     // Status mutation
     const statusMutation = useMutation({
-        mutationFn: (status: SurveyStatus) => surveysAPI.updateStatus(id!, status),
+        mutationFn: (status: SurveyStatus | typeof FOLLOW_DUE_DATE) => (status === FOLLOW_DUE_DATE
+            ? surveysAPI.followDueDate(id!)
+            : surveysAPI.updateStatus(id!, status)),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: queryKeys.surveys.detail(id!) });
             queryClient.invalidateQueries({ queryKey: queryKeys.surveys.all() });
@@ -251,10 +254,10 @@ export default function SurveyDetail() {
                                 {resolveSurveyStatusLabel(option.value, i18t)}
                             </button>
                         ))}
-                        {!DATE_DRIVEN_STATUSES.has(survey.status) && (
-                            // Back from a person-set status: the server stores what the due date implies.
+                        {(survey.status === SurveyStatus.IN_PROGRESS || survey.status === SurveyStatus.POSTPONED) && (
+                            // Back to the due date; a completed survey is not reopened.
                             <button
-                                onClick={() => statusMutation.mutate(SurveyStatus.SCHEDULED)}
+                                onClick={() => statusMutation.mutate(FOLLOW_DUE_DATE)}
                                 disabled={statusMutation.isPending}
                                 className="px-3 py-1.5 rounded-lg text-sm font-medium bg-n-panel-alt hover:bg-n-border/40 text-n-muted"
                             >

@@ -621,12 +621,8 @@ export async function updateSurveyStatus(
         throw new Error('Survey not found');
     }
 
-    // SCHEDULED / DUE_SOON / OVERDUE are not a person's choice: any of them means
-    // "follow the due date", so store what the date implies.
     const updateData: Prisma.SurveyUpdateInput = {
-        status: DATE_DERIVED_SURVEY_STATUSES.includes(status)
-            ? deriveSurveyStatus(SurveyStatus.SCHEDULED, existing.dueDate)
-            : status,
+        status,
     };
 
     // Auto-set completed date when status changes to completed

@@ -145,7 +145,18 @@ describe('SurveyDetail canonical workflow', () => {
         renderPage();
 
         fireEvent.click(screen.getByRole('button', { name: 'surveys.followDueDate' }));
-        expect(mocks.statusMutate).toHaveBeenCalledWith(SurveyStatus.SCHEDULED);
+        expect(mocks.statusMutate).toHaveBeenCalledWith('FOLLOW_DUE_DATE');
+    });
+
+    it('never offers to reopen a completed survey', () => {
+        mocks.useQuery.mockReturnValue({
+            data: { data: { ...survey, status: SurveyStatus.COMPLETED } },
+            isLoading: false,
+            isError: false,
+        });
+        renderPage();
+
+        expect(screen.queryByRole('button', { name: 'surveys.followDueDate' })).toBeNull();
     });
 
     it('navigates edit exactly to the dedicated route form', () => {

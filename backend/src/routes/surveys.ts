@@ -18,7 +18,9 @@ import {
     createSurveyFinding,
     SurveyFindingRuleError,
     CreateSurveyInput,
-    UpdateSurveyInput} from '../services/surveyService';
+    UpdateSurveyInput,
+    DATE_DERIVED_SURVEY_STATUSES,
+    deriveSurveyStatus} from '../services/surveyService';
 import logger from '../config/logger';
 
 const router = Router();
@@ -54,9 +56,11 @@ const validateSurveyUpdate = [
     body('actualCost').optional().isFloat({ min: 0 }).withMessage('Cost must be positive'),
 ];
 
+// Body is { status } for a person-set status, or { followDueDate: true } to hand the status back to the due date.
 const validateStatusUpdate = [
     param('id').isUUID().withMessage('Valid survey ID is required'),
-    body('status').notEmpty().isIn(Object.values(SurveyStatus)).withMessage('Invalid status'),
+    body('status').optional().isIn(Object.values(SurveyStatus)).withMessage('Invalid status'),
+    body('followDueDate').optional().isBoolean({ strict: true }).withMessage('followDueDate must be true'),
 ];
 
 // ============================================
@@ -505,6 +509,23 @@ router.patch('/:id/status',
                 return;
             }
 
+            const { status, followDueDate } = req.body;
+            if ((followDueDate === true) === (status !== undefined)) {
+                res.status(400).json({
+                    error: { code: 'VALIDATION_ERROR', message: 'Send either a status or followDueDate: true' }
+                });
+                return;
+            }
+            if (DATE_DERIVED_SURVEY_STATUSES.includes(status)) {
+                res.status(400).json({
+                    error: {
+                        code: 'SURVEY_STATUS_FOLLOWS_DUE_DATE',
+                        message: 'Scheduled, due soon and overdue follow the due date; send followDueDate: true instead',
+                    }
+                });
+                return;
+            }
+
             const user = req.user!;
 
             // Check existing survey exists and user has access
@@ -523,8 +544,20 @@ router.patch('/:id/status',
                 return;
             }
 
-            const { status } = req.body;
-            const survey = await updateSurveyStatus(req.params.id, user.companyId, status as SurveyStatus);
+            if (followDueDate === true && existing.status === SurveyStatus.COMPLETED) {
+                res.status(409).json({
+                    error: { code: 'SURVEY_COMPLETED', message: 'A completed survey is not reopened' }
+                });
+                return;
+            }
+
+            const survey = await updateSurveyStatus(
+                req.params.id,
+                user.companyId,
+                followDueDate === true
+                    ? deriveSurveyStatus(SurveyStatus.SCHEDULED, existing.dueDate)
+                    : status as SurveyStatus,
+            );
 
             res.json({
                 success: true,
