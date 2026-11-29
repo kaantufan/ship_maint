@@ -170,7 +170,7 @@ async function lockMaintenancePart(
     companyId: string,
 ): Promise<void> {
     if (typeof (tx as any).$queryRaw !== 'function') return;
-    await (tx as any).$queryRaw`SELECT "id" FROM "parts" WHERE "id" = ${partId} AND "companyId" = ${companyId} FOR NO KEY UPDATE`;
+    await tx.$queryRaw`SELECT "id" FROM "parts" WHERE "id" = ${partId} AND "companyId" = ${companyId} FOR NO KEY UPDATE`;
 }
 
 /** Lock a maintenance record row before checking owner/status and mutating it. */
