@@ -207,17 +207,40 @@ export function getTenantPrisma(companyId: string) {
                     scopeReadWhere(modelKey(model), args);
                     return query(args);
                 },
-                // findUnique and findUniqueOrThrow: Prisma >=5 accepts extra scalar filters
-                // beside the unique field (or compound-unique wrapper), so the tenant predicate
-                // rides in the same SQL statement and the call stays on the caller's transaction
-                // connection. (findUnique used to re-run as findFirst on the base client, which
-                // left the transaction.)
+                // Prisma >=5 accepts extra scalar filters beside the unique field, so the
+                // tenant predicate rides in the same SQL statement and the call stays on the
+                // caller's transaction connection.
                 async findUniqueOrThrow({ model, args, query }) {
                     scopeUniqueWhere(modelKey(model), args);
                     return query(args);
                 },
                 async findUnique({ model, args, query }) {
-                    scopeUniqueWhere(modelKey(model), args);
+                    const key = modelKey(model);
+                    if (TENANT_SCOPED_MODELS.has(key)) {
+                        // shortcut: runs outside the caller's transaction (findFirst on the base client); switch to scoped findUnique once the batched-lookup Postgres test in tenant-prisma-operations.postgres.test.ts passes on a real database
+                        // Execute as findFirst on the base client so tenant ownership is
+                        // part of the SQL predicate. Post-query checks are unsafe when a
+                        // caller's `select` omits companyId/deletedAt.
+                        // Prisma compound-unique wrappers (for example
+                        // `{ username_companyId: { username, companyId } }`) are
+                        // valid for findUnique but not for findFirst. Flatten the
+                        // wrapper into scalar predicates before adding our scope.
+                        const uniqueWhere = (args.where ?? {}) as Record<string, unknown>;
+                        const where: Record<string, unknown> = {};
+                        for (const [field, value] of Object.entries(uniqueWhere)) {
+                            if (value && typeof value === 'object' && !Array.isArray(value) && !(value instanceof Date)) {
+                                Object.assign(where, value);
+                            } else {
+                                where[field] = value;
+                            }
+                        }
+                        where.companyId = companyId;
+                        if (SOFT_DELETE_MODELS.has(key)) where.deletedAt = null;
+                        return (prisma as any)[delegateName(model)].findFirst({
+                            ...args,
+                            where,
+                        });
+                    }
                     return query(args);
                 },
                 // Totals hide soft-deleted rows exactly like the list reads do.

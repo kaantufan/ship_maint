@@ -661,43 +661,59 @@ describe('getTenantPrisma', () => {
             expect(args.where).toHaveProperty('deletedAt', null);
         });
 
-        it('findUnique runs on the caller connection with the tenant and soft-delete predicate', async () => {
-            const mockQuery = vi.fn(async () => null);
+        it('findUnique blocks cross-tenant access', async () => {
+            mockPrismaBase.user.findFirst.mockResolvedValue(null);
+            const mockQuery = vi.fn();
             const args = { where: { id: 'x' } };
 
             const result = await allModels.findUnique({ model: 'User', args, query: mockQuery });
 
             expect(result).toBeNull();
-            expect(mockQuery).toHaveBeenCalledWith({
+            expect(mockPrismaBase.user.findFirst).toHaveBeenCalledWith({
                 where: { id: 'x', companyId: 'tenant-001', deletedAt: null },
             });
-            // Never re-run on the base client: that would leave the caller's transaction.
-            expect(mockPrismaBase.user.findFirst).not.toHaveBeenCalled();
         });
 
-        it('findUnique returns the row the scoped query found', async () => {
+        it('findUnique allows same-tenant access', async () => {
             const record = { id: 'x', companyId: 'tenant-001', deletedAt: null };
-            const mockQuery = vi.fn(async () => record);
+            mockPrismaBase.user.findFirst.mockResolvedValue(record);
+            const mockQuery = vi.fn();
+            const args = { where: { id: 'x' } };
 
-            const result = await allModels.findUnique({ model: 'User', args: { where: { id: 'x' } }, query: mockQuery });
+            const result = await allModels.findUnique({ model: 'User', args, query: mockQuery });
 
             expect(result).toEqual(record);
         });
 
+        it('findUnique blocks soft-deleted records', async () => {
+            mockPrismaBase.user.findFirst.mockResolvedValue(null);
+            const mockQuery = vi.fn();
+            const args = { where: { id: 'x' } };
+
+            const result = await allModels.findUnique({ model: 'User', args, query: mockQuery });
+
+            expect(result).toBeNull();
+        });
+
         it('findUnique stays tenant-scoped when select omits companyId', async () => {
-            const mockQuery = vi.fn(async () => ({ id: 'x' }));
+            mockPrismaBase.user.findFirst.mockResolvedValue({ id: 'x' });
             const args = { where: { id: 'x' }, select: { id: true } };
 
-            await allModels.findUnique({ model: 'User', args, query: mockQuery });
+            const result = await allModels.findUnique({
+                model: 'User',
+                args,
+                query: vi.fn(),
+            });
 
-            expect(mockQuery).toHaveBeenCalledWith({
+            expect(result).toEqual({ id: 'x' });
+            expect(mockPrismaBase.user.findFirst).toHaveBeenCalledWith({
                 where: { id: 'x', companyId: 'tenant-001', deletedAt: null },
                 select: { id: true },
             });
         });
 
-        it('findUnique keeps a compound unique selector and still pins the caller tenant', async () => {
-            const mockQuery = vi.fn(async () => null);
+        it('findUnique flattens compound unique selectors for findFirst', async () => {
+            mockPrismaBase.user.findFirst.mockResolvedValue({ id: 'x' });
             const args = {
                 where: {
                     username_companyId: {
@@ -707,12 +723,11 @@ describe('getTenantPrisma', () => {
                 },
             };
 
-            await allModels.findUnique({ model: 'User', args, query: mockQuery });
+            await allModels.findUnique({ model: 'User', args, query: vi.fn() });
 
-            // The foreign companyId inside the wrapper and ours outside are ANDed: no row can match.
-            expect(mockQuery).toHaveBeenCalledWith({
+            expect(mockPrismaBase.user.findFirst).toHaveBeenCalledWith({
                 where: {
-                    username_companyId: { username: 'technician', companyId: 'different-tenant' },
+                    username: 'technician',
                     companyId: 'tenant-001',
                     deletedAt: null,
                 },

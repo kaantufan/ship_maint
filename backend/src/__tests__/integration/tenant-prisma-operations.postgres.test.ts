@@ -85,8 +85,11 @@ if (!tenantNegativeConfigured) {
             await prisma.facility.delete({ where: { id } });
         });
 
-        // TEN-10: findUnique runs on Prisma's `query` callback, so it stays on the transaction connection.
-        it('findUnique inside an interactive transaction sees its own uncommitted write', async () => {
+        // TEN-10 residual (not a tenant leak): the findUnique override reads through the base
+        // client, so inside an interactive transaction it cannot see the transaction's own
+        // uncommitted rows. Tenant scoping is unaffected. Delete `.fails` once findUnique is
+        // moved onto Prisma's `query` callback (only after the batched-lookup test below passes).
+        it.fails('findUnique inside an interactive transaction sees its own uncommitted write', async () => {
             const id = crypto.randomUUID();
             await dbA.$transaction(async (tx) => {
                 await tx.facility.create({ data: { id, companyId: companyA, name: `tn-tx-${suffix}`, sector: 'MARITIME' } });
@@ -94,6 +97,27 @@ if (!tenantNegativeConfigured) {
                 expect(seen?.id).toBe(id);
             });
             await prisma.facility.delete({ where: { id } });
+        });
+
+        // LIVE-PATH SECURITY CHECK. Prisma batches findUnique/findUniqueOrThrow calls made in one tick
+        // into a single query, keyed on model, argument field names and selection, not values. The
+        // tenant client adds companyId/deletedAt beside the unique selector. If this test fails on a
+        // real database, a tenant can receive another tenant's (or a deleted) row: a LIVE vulnerability.
+        it('batched findUniqueOrThrow lookups in one tick keep each tenant and the soft-delete filter apart', async () => {
+            const dbB = (await import('../../config/tenantPrisma')).getTenantPrisma(companyB);
+            const deletedA = crypto.randomUUID();
+            await prisma.facility.create({ data: { id: deletedA, companyId: companyA, name: `tn-batch-sd-${suffix}`, sector: 'MARITIME', deletedAt: new Date() } });
+            try {
+                const trio = () => [
+                    dbA.facility.findUniqueOrThrow({ where: { id: facilityB } }).then(() => 'leak', () => 'rejected'),
+                    dbB.facility.findUniqueOrThrow({ where: { id: facilityB } }).then((row) => row.id, () => 'missing'),
+                    dbA.facility.findUniqueOrThrow({ where: { id: deletedA } }).then(() => 'leak', () => 'rejected'),
+                ];
+                const results = await Promise.all(Array.from({ length: 5 }, trio).flat());
+                expect(results).toEqual(Array.from({ length: 5 }, () => ['rejected', facilityB, 'rejected']).flat());
+            } finally {
+                await prisma.facility.delete({ where: { id: deletedA } });
+            }
         });
 
         it('count, aggregate and groupBy leave soft-deleted rows out of the totals', async () => {
