@@ -270,7 +270,8 @@ describe('enqueueCompanyExpiryReminders', () => {
         await expect(enqueueCompanyExpiryReminders(db as never, 'company-1', now)).resolves.toBe(0);
 
         expect(db.certificate.findMany).toHaveBeenCalledTimes(2);
-        expect(db.certificate.findMany.mock.calls[1][0]).toMatchObject({ cursor: { id: `c-${EXPIRY_REMINDER_BATCH_SIZE - 1}` }, skip: 1 });
+        expect(db.certificate.findMany.mock.calls[1][0].where).toMatchObject({ id: { gt: `c-${EXPIRY_REMINDER_BATCH_SIZE - 1}` } });
+        expect(db.certificate.findMany.mock.calls[1][0].cursor).toBeUndefined();
         expect(db.notificationOutbox.createMany).not.toHaveBeenCalled();
     });
 });
@@ -314,8 +315,9 @@ describe('runExpiryCheck', () => {
         expect(mocks.companyFindMany).toHaveBeenCalledTimes(2);
         const [first, second] = mocks.companyFindMany.mock.calls.map(([args]) => args);
         expect(first).toMatchObject({ take: EXPIRY_COMPANY_BATCH_SIZE, orderBy: { id: 'asc' }, where: { isActive: true, status: { not: 'suspended' } } });
-        expect(first.cursor).toBeUndefined();
-        expect(second).toMatchObject({ cursor: { id: `company-${EXPIRY_COMPANY_BATCH_SIZE - 1}` }, skip: 1 });
+        expect(first.where.id).toBeUndefined();
+        expect(second.where).toMatchObject({ id: { gt: `company-${EXPIRY_COMPANY_BATCH_SIZE - 1}` } });
+        expect(second.cursor).toBeUndefined();
     });
 
     it('stops at the next tenant once pg-boss aborts a timed-out run', async () => {

@@ -182,9 +182,11 @@ export async function enqueueCompanyExpiryReminders(
 
     let cursor: string | undefined;
     for (;;) {
+        // Keyset paging by id: a deleted cursor row cannot end the walk early.
         const certificates = await db.certificate.findMany({
             where: {
                 companyId,
+                ...(cursor ? { id: { gt: cursor } } : {}),
                 status: { in: DATE_DERIVED_CERTIFICATE_STATUSES },
                 expiryDate: dateWindow,
                 facility: liveFacility,
@@ -192,7 +194,6 @@ export async function enqueueCompanyExpiryReminders(
             select: { id: true, name: true, expiryDate: true, facilityId: true, facility: { select: { name: true } } },
             orderBy: { id: 'asc' },
             take: EXPIRY_REMINDER_BATCH_SIZE,
-            ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
         });
         if (certificates.length === 0) break;
         cursor = certificates[certificates.length - 1].id;
@@ -212,6 +213,7 @@ export async function enqueueCompanyExpiryReminders(
         const surveys = await db.survey.findMany({
             where: {
                 companyId,
+                ...(surveyCursor ? { id: { gt: surveyCursor } } : {}),
                 status: { in: DATE_DERIVED_SURVEY_STATUSES },
                 dueDate: dateWindow,
                 facility: liveFacility,
@@ -219,7 +221,6 @@ export async function enqueueCompanyExpiryReminders(
             select: { id: true, surveyType: true, description: true, dueDate: true, facilityId: true, facility: { select: { name: true } } },
             orderBy: { id: 'asc' },
             take: EXPIRY_REMINDER_BATCH_SIZE,
-            ...(surveyCursor ? { cursor: { id: surveyCursor }, skip: 1 } : {}),
         });
         if (surveys.length === 0) break;
         surveyCursor = surveys[surveys.length - 1].id;
@@ -261,6 +262,7 @@ export async function runExpiryCheck(now = new Date(), signal?: AbortSignal) {
     for (;;) {
         const companies = await prisma.company.findMany({
             where: {
+                ...(cursor ? { id: { gt: cursor } } : {}),
                 isActive: true,
                 status: { not: 'suspended' },
                 OR: [{ subscriptionEndDate: null }, { subscriptionEndDate: { gte: now } }],
@@ -268,7 +270,6 @@ export async function runExpiryCheck(now = new Date(), signal?: AbortSignal) {
             select: { id: true },
             orderBy: { id: 'asc' },
             take: EXPIRY_COMPANY_BATCH_SIZE,
-            ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
         });
         if (companies.length === 0) break;
         cursor = companies[companies.length - 1].id;
