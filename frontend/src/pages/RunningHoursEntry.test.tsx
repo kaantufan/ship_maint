@@ -238,15 +238,17 @@ describe('RunningHoursEntry', () => {
 
         // The failed request did save its rows: the fresh overview shows them at the typed value.
         mockRunningHoursAPI.getOverview.mockResolvedValue({
-            data: many.map((row, i) => (i >= 25 && i < 50 ? { ...row, currentRunningHours: 110 } : row)),
+            data: many.map((row, i) => (i < 50 ? { ...row, currentRunningHours: 110 } : row)),
         });
+        // A newly typed row that happens to equal the stored counter is still sent (its own reading).
+        fireEvent.change(input('Machine 0'), { target: { value: '110' } });
         mockRunningHoursAPI.bulkUpdate.mockImplementation(async (_facility: string, chunk: Array<{ partId: string; reading: number }>) => ok(chunk));
         fireEvent.click(screen.getByRole('button', { name: 'runningHours.bulkSave' }));
 
         await waitFor(() => expect(mockRunningHoursAPI.bulkUpdate).toHaveBeenCalledTimes(3));
         expect(mockRunningHoursAPI.bulkUpdate.mock.calls[2][1].map((row: { partId: string }) => row.partId))
-            .toEqual(Array.from({ length: 10 }, (_, i) => `p${50 + i}`));
-        expect(await screen.findByText('runningHours.bulkSummary:{"saved":35,"failed":0}')).toBeInTheDocument();
+            .toEqual(['p0', ...Array.from({ length: 10 }, (_, i) => `p${50 + i}`)]);
+        expect(await screen.findByText('runningHours.bulkSummary:{"saved":36,"failed":0}')).toBeInTheDocument();
         expect(screen.queryByText('runningHours.bulkRowUnconfirmed')).toBeNull();
     });
 });

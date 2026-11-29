@@ -101,7 +101,9 @@ export default function RunningHoursEntry() {
                 // After a failed chunk: a row whose stored counter already equals the typed value was
                 // saved by that request, so it is reported as saved rather than sent again.
                 const fresh = (await overview.refetch()).data?.data ?? [];
-                const alreadySaved = readings.filter(({ partId, reading }) => fresh.find((row) => row.id === partId)?.currentRunningHours === reading);
+                // Only rows of the failed chunk: a newly typed value equal to the stored counter is still sent.
+                const alreadySaved = readings.filter(({ partId, reading }) => incomplete[partId] === 'unconfirmed'
+                    && fresh.find((row) => row.id === partId)?.currentRunningHours === reading);
                 setResults(alreadySaved.map(({ partId, reading }) => {
                     const row = fresh.find((candidate) => candidate.id === partId)!;
                     return {
