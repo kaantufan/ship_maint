@@ -59,10 +59,12 @@ export default function WorkOrderEditModal({ isOpen, onClose, workOrder, onSaved
     // which fields the user changed, even if the detail query refetches meanwhile.
     const [base, setBase] = useState(() => ({ version: workOrder.version, form: toForm(workOrder) }));
     const [conflict, setConflict] = useState(false);
+    // Fields both the user and someone else changed, with the other person's value (backend wins if not saved).
+    const [contested, setContested] = useState<Array<{ key: keyof EditForm; theirs: string }>>([]);
     const [saving, setSaving] = useState(false);
     const facilityId = workOrder.facilityId ?? undefined;
-    // The scheduler recognises its planned orders by part, so their equipment is fixed (backend rule).
-    const equipmentLocked = workOrder.type === 'PLANNED';
+    // The scheduler counts a planned order with a part as covering that part (backend rule).
+    const partRequired = workOrder.type === 'PLANNED' && Boolean(base.form.partId);
 
     useEffect(() => {
         if (!isOpen) return;
@@ -70,23 +72,41 @@ export default function WorkOrderEditModal({ isOpen, onClose, workOrder, onSaved
         setForm(opened);
         setBase({ version: workOrder.version, form: opened });
         setConflict(false);
+        setContested([]);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [isOpen]);
 
     // After a 409 the refreshed record becomes the new base: fields the user left alone take its
-    // values, fields the user typed in keep their text, and the next save uses the new version.
+    // values, fields the user typed in keep their text and are listed when the other person
+    // changed them too, and the next save uses the new version.
     useEffect(() => {
         if (!conflict || workOrder.version === base.version) return;
         const fresh = toForm(workOrder);
-        setForm((current) => {
-            const merged = { ...current };
-            for (const key of Object.keys(fresh) as Array<keyof EditForm>) {
-                if (current[key] === base.form[key]) merged[key] = fresh[key];
-            }
-            return merged;
-        });
+        const merged = { ...form };
+        const both: Array<{ key: keyof EditForm; theirs: string }> = [];
+        for (const key of Object.keys(fresh) as Array<keyof EditForm>) {
+            if (form[key] === base.form[key]) merged[key] = fresh[key];
+            else if (fresh[key] !== base.form[key] && fresh[key] !== form[key]) both.push({ key, theirs: fresh[key] });
+        }
+        setForm(merged);
+        setContested(both);
         setBase({ version: workOrder.version, form: fresh });
-    }, [conflict, workOrder, base]);
+    }, [conflict, workOrder, base, form]);
+
+    const fieldLabel: Record<keyof EditForm, string> = {
+        title: i18t('workOrders.workOrderTitle'),
+        description: i18t('common.description'),
+        priority: i18t('workOrders.priority'),
+        dueDate: i18t('workOrders.dueDate'),
+        systemId: t.system,
+        partId: t.part,
+    };
+    // Ids mean nothing to a reader, so system and part are named without a value.
+    const theirValue = (key: keyof EditForm, value: string) => {
+        if (key === 'systemId' || key === 'partId') return null;
+        if (key === 'priority') return i18t(PRIORITY_KEYS[value] ?? value);
+        return value || '—';
+    };
 
     const systemsQuery = useQuery({
         queryKey: queryKeys.systems.byFacility(facilityId),
@@ -105,7 +125,7 @@ export default function WorkOrderEditModal({ isOpen, onClose, workOrder, onSaved
     const loadingScope = systemsQuery.isFetching || partsQuery.isFetching;
 
     const handleSave = async () => {
-        if (!form.title.trim() || loadingScope) return;
+        if (!form.title.trim() || loadingScope || (partRequired && !form.partId)) return;
         const initial = base.form;
         const payload: Record<string, unknown> = { version: base.version };
         if (form.title.trim() !== initial.title) payload.title = form.title.trim();
@@ -126,6 +146,7 @@ export default function WorkOrderEditModal({ isOpen, onClose, workOrder, onSaved
             await onSaved();
         } catch (error) {
             if ((error as { response?: { status?: number } }).response?.status === 409) {
+                setContested([]);
                 setConflict(true);
                 await onSaved();
                 return;
@@ -140,9 +161,24 @@ export default function WorkOrderEditModal({ isOpen, onClose, workOrder, onSaved
         <Modal isOpen={isOpen} onClose={() => { if (!saving) onClose(); }} title={i18t('workOrders.edit.title')} size="lg">
             <div className="space-y-4">
                 {conflict && (
-                    <p role="alert" className="text-sm text-n-warn bg-n-warn/10 border border-n-warn/20 rounded-lg p-3">
-                        {i18t('workOrders.editNotices.conflict')}
-                    </p>
+                    <div role="alert" className="text-sm text-n-warn bg-n-warn/10 border border-n-warn/20 rounded-lg p-3 space-y-1">
+                        <p>{i18t('workOrders.editNotices.conflict')}</p>
+                        {contested.length > 0 && (
+                            <>
+                                <p className="font-medium">{i18t('workOrders.editNotices.sameField')}</p>
+                                <ul className="list-disc ps-5 break-words">
+                                    {contested.map(({ key, theirs }) => {
+                                        const value = theirValue(key, theirs);
+                                        return (
+                                            <li key={key}>
+                                                {fieldLabel[key]}{value !== null && <>: <span className="font-medium">{value}</span></>}
+                                            </li>
+                                        );
+                                    })}
+                                </ul>
+                            </>
+                        )}
+                    </div>
                 )}
                 <div>
                     <label className="label" htmlFor={fid('title')}>{i18t('workOrders.workOrderTitle')} <span aria-hidden="true">*</span></label>
@@ -188,7 +224,7 @@ export default function WorkOrderEditModal({ isOpen, onClose, workOrder, onSaved
                                 value={form.systemId}
                                 onChange={(e) => setForm({ ...form, systemId: e.target.value, partId: '' })}
                                 className="input w-full"
-                                disabled={equipmentLocked || systemsQuery.isFetching}
+                                disabled={systemsQuery.isFetching}
                             >
                                 <option value="">{i18t('common.select')}</option>
                                 {systems.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
@@ -201,13 +237,13 @@ export default function WorkOrderEditModal({ isOpen, onClose, workOrder, onSaved
                                 value={form.partId}
                                 onChange={(e) => setForm({ ...form, partId: e.target.value })}
                                 className="input w-full"
-                                disabled={equipmentLocked || !form.systemId || partsQuery.isFetching}
+                                disabled={!form.systemId || partsQuery.isFetching}
                             >
-                                <option value="">{form.systemId ? i18t('common.select') : i18t('components.selectSystemFirst')}</option>
+                                <option value="" disabled={partRequired}>{form.systemId ? i18t('common.select') : i18t('components.selectSystemFirst')}</option>
                                 {parts.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                             </select>
                         </div>
-                        {equipmentLocked && (
+                        {partRequired && (
                             <p className="sm:col-span-2 text-xs text-n-muted">{i18t('workOrders.editNotices.plannedEquipmentLocked')}</p>
                         )}
                     </div>
@@ -218,7 +254,7 @@ export default function WorkOrderEditModal({ isOpen, onClose, workOrder, onSaved
                 <button
                     type="button"
                     onClick={handleSave}
-                    disabled={saving || loadingScope || !form.title.trim()}
+                    disabled={saving || loadingScope || !form.title.trim() || (partRequired && !form.partId)}
                     className="btn-primary"
                 >
                     {saving ? i18t('common.saving') : i18t('common.save')}

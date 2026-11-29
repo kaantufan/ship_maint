@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
@@ -51,7 +51,7 @@ describe('WorkOrderEditModal', () => {
         mocks.getParts.mockImplementation(async (systemId: string) => ({
             data: systemId === 'system-1' ? [{ id: 'part-1', name: 'Pump' }] : [{ id: 'part-2', name: 'Filter' }],
         }));
-        mocks.update.mockResolvedValue({ data: {} });
+        mocks.update.mockReset().mockResolvedValue({ data: {} });
     });
 
     it('prefills the current values and sends only the changed fields with the version', async () => {
@@ -149,13 +149,82 @@ describe('WorkOrderEditModal', () => {
         await waitFor(() => expect(onClose).toHaveBeenCalled());
     });
 
-    it('shows the system and part of a planned order read-only with a hint', async () => {
+    it('lets a planned order with a part change equipment but never leave the part empty', async () => {
         renderModal({ type: 'PLANNED' });
-        await screen.findByRole('option', { name: 'Pump' });
-        expect(screen.getByLabelText('System')).toBeDisabled();
-        expect(screen.getByLabelText('Part')).toBeDisabled();
+        await screen.findByRole('option', { name: 'Fuel' });
         expect(screen.getByText('workOrders.editNotices.plannedEquipmentLocked')).toBeInTheDocument();
-        expect(screen.getByLabelText('workOrders.priority')).not.toBeDisabled();
+
+        fireEvent.change(screen.getByLabelText('System'), { target: { value: 'system-2' } });
+        const save = screen.getByRole('button', { name: 'common.save' });
+        await screen.findByRole('option', { name: 'Filter' });
+        expect(save).toBeDisabled();
+        expect(screen.getByLabelText('Part').querySelector('option[value=""]')).toBeDisabled();
+
+        fireEvent.change(screen.getByLabelText('Part'), { target: { value: 'part-2' } });
+        expect(save).not.toBeDisabled();
+        fireEvent.click(save);
+        await waitFor(() => expect(mocks.update).toHaveBeenCalledWith('wo-1', { version: 3, systemId: 'system-2', partId: 'part-2' }));
+    });
+
+    it('lets a planned order without a part stay without one', async () => {
+        renderModal({ type: 'PLANNED', systemId: null, partId: null });
+        await screen.findByRole('option', { name: 'Cooling' });
+        expect(screen.queryByText('workOrders.editNotices.plannedEquipmentLocked')).not.toBeInTheDocument();
+        expect(screen.getByLabelText('System')).not.toBeDisabled();
+    });
+
+    describe('conflict notice', () => {
+        async function conflictAfter(edit: () => void, refreshed: Partial<typeof workOrder>) {
+            mocks.update.mockRejectedValueOnce({ response: { status: 409 } }).mockResolvedValueOnce({ data: {} });
+            const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+            const view = (wo: typeof workOrder) => (
+                <QueryClientProvider client={client}>
+                    <WorkOrderEditModal isOpen onClose={vi.fn()} workOrder={wo} onSaved={vi.fn().mockResolvedValue(undefined)} />
+                </QueryClientProvider>
+            );
+            const { rerender } = render(view(workOrder));
+            await screen.findByRole('option', { name: 'Pump' });
+            edit();
+            fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+            await screen.findByRole('alert');
+            rerender(view({ ...workOrder, version: 4, ...refreshed }));
+            return screen.getByRole('alert');
+        }
+
+        it('names a field both people changed and shows the other value; the user text stays', async () => {
+            const alert = await conflictAfter(() => {
+                fireEvent.change(screen.getByLabelText(/workOrders.workOrderTitle/), { target: { value: 'My title' } });
+                fireEvent.change(screen.getByLabelText('workOrders.priority'), { target: { value: 'HIGH' } });
+            }, { priority: 'CRITICAL', description: 'Their note' });
+
+            await waitFor(() => expect(alert).toHaveTextContent('workOrders.editNotices.sameField'));
+            expect(within(alert).getByRole('listitem')).toHaveTextContent('workOrders.priority: workOrders.critical');
+            expect(screen.getByLabelText('workOrders.priority')).toHaveValue('HIGH');
+            expect(screen.getByLabelText('common.description')).toHaveValue('Their note');
+            expect(screen.getByLabelText(/workOrders.workOrderTitle/)).toHaveValue('My title');
+        });
+
+        it('lists nothing when the other person changed different fields', async () => {
+            const alert = await conflictAfter(() => {
+                fireEvent.change(screen.getByLabelText('common.description'), { target: { value: 'Mine' } });
+            }, { title: 'Renamed by B', dueDate: '2026-12-09T00:00:00.000Z' });
+
+            await waitFor(() => expect(screen.getByLabelText('workOrders.dueDate')).toHaveValue('2026-12-09'));
+            expect(alert).not.toHaveTextContent('workOrders.editNotices.sameField');
+            expect(screen.getByLabelText(/workOrders.workOrderTitle/)).toHaveValue('Renamed by B');
+            expect(screen.getByLabelText('common.description')).toHaveValue('Mine');
+        });
+
+        it('lists nothing when both made the same change, and names a contested part without an id', async () => {
+            const alert = await conflictAfter(() => {
+                fireEvent.change(screen.getByLabelText('workOrders.priority'), { target: { value: 'LOW' } });
+                fireEvent.change(screen.getByLabelText('Part'), { target: { value: '' } });
+            }, { priority: 'LOW', partId: 'part-9' });
+
+            await waitFor(() => expect(screen.getByLabelText('workOrders.priority')).toHaveValue('LOW'));
+            await waitFor(() => expect(within(alert).getAllByRole('listitem')).toHaveLength(1));
+            expect(within(alert).getByRole('listitem')).toHaveTextContent(/^Part$/);
+        });
     });
 
     it('shows the server message when the update is rejected', async () => {

@@ -621,7 +621,8 @@
     "checklistStepRemoved": "Step removed",
     "editNotices": {
       "conflict": "Someone else changed this work order. Your changes are kept and the other fields were refreshed; check them and save again.",
-      "plannedEquipmentLocked": "System and part of a planned maintenance work order cannot be changed."
+      "sameField": "You and the other person both changed these fields; saving replaces their value:",
+      "plannedEquipmentLocked": "A planned maintenance work order must keep a part, so the part cannot be left empty."
     },
     "cancelMaterialsNote": "Used materials stay deducted from stock; return unused ones under Materials Used.",
     "saveAsDraft": "Save as draft",
@@ -1637,7 +1638,7 @@
     "WORK_ORDER_NOT_FOUND": "Work order not found",
     "WORK_ORDER_FETCH_FAILED": "Failed to fetch work order",
     "WORK_ORDER_WAITING_FORBIDDEN": "Only the assignee or an admin can set the waiting reason",
-    "WORK_ORDER_PLANNED_EQUIPMENT_LOCKED": "System and part of a planned maintenance work order cannot be changed.",
+    "WORK_ORDER_PLANNED_EQUIPMENT_LOCKED": "A planned maintenance work order with a part must keep a part and stay planned.",
     "WORK_ORDER_MATERIALS_NOT_RETURNED": "Materials are recorded as used on this work order, so it cannot be deleted. Keep it (cancel it if the job is not going ahead) and return any unused materials under Materials Used.",
     "PERSONNEL_NOT_FOUND": "Personnel not found",
     "PERSONNEL_RANK_FORBIDDEN": "You do not have permission to manage this personnel rank",

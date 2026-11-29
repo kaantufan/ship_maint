@@ -577,7 +577,8 @@
     "checklistStepRemoved": "Étape supprimée",
     "editNotices": {
       "conflict": "Quelqu'un d'autre a modifié cet ordre de travail. Vos modifications sont conservées et les autres champs ont été actualisés ; vérifiez-les puis enregistrez à nouveau.",
-      "plannedEquipmentLocked": "Le système et la pièce d'un ordre de maintenance planifiée ne peuvent pas être modifiés."
+      "sameField": "Vous et l'autre personne avez modifié ces champs ; enregistrer remplace sa valeur :",
+      "plannedEquipmentLocked": "Un ordre de maintenance planifiée doit garder une pièce ; la pièce ne peut pas rester vide."
     },
     "cancelMaterialsNote": "Les matériaux utilisés restent déduits du stock ; retournez ceux non utilisés dans Matériaux utilisés.",
     "saveAsDraft": "Enregistrer comme brouillon",
@@ -1289,7 +1290,7 @@
     "WORK_ORDER_NOT_FOUND": "Ordre de travail introuvable",
     "WORK_ORDER_FETCH_FAILED": "Impossible de récupérer l'ordre de travail",
     "WORK_ORDER_WAITING_FORBIDDEN": "Seul l'assigné ou un administrateur peut définir la raison d'attente",
-    "WORK_ORDER_PLANNED_EQUIPMENT_LOCKED": "Le système et la pièce d'un ordre de maintenance planifiée ne peuvent pas être modifiés.",
+    "WORK_ORDER_PLANNED_EQUIPMENT_LOCKED": "Un ordre de maintenance planifiée avec une pièce doit garder une pièce et rester planifié.",
     "WORK_ORDER_MATERIALS_NOT_RETURNED": "Des matériaux sont enregistrés comme utilisés sur cet ordre de travail, il ne peut donc pas être supprimé. Conservez-le (annulez-le si le travail n'a pas lieu) et retournez les matériaux non utilisés dans Matériaux utilisés.",
     "PERSONNEL_NOT_FOUND": "Personnel introuvable",
     "PERSONNEL_RANK_FORBIDDEN": "Vous n'avez pas la permission de gérer le personnel avec ce rang",

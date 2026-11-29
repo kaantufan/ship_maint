@@ -577,7 +577,8 @@
     "checklistStepRemoved": "Etapa removida",
     "editNotices": {
       "conflict": "Outra pessoa alterou esta ordem de trabalho. Suas alterações foram mantidas e os demais campos foram atualizados; confira-os e salve novamente.",
-      "plannedEquipmentLocked": "O sistema e a peça de uma ordem de manutenção planejada não podem ser alterados."
+      "sameField": "Você e a outra pessoa alteraram estes campos; salvar substitui o valor dela:",
+      "plannedEquipmentLocked": "Uma ordem de manutenção planejada deve manter uma peça; a peça não pode ficar vazia."
     },
     "cancelMaterialsNote": "Os materiais usados continuam descontados do estoque; devolva os não usados em Materiais usados.",
     "saveAsDraft": "Salvar como rascunho",
@@ -1289,7 +1290,7 @@
     "WORK_ORDER_NOT_FOUND": "Ordem de serviço não encontrada",
     "WORK_ORDER_FETCH_FAILED": "Falha ao obter ordem de serviço",
     "WORK_ORDER_WAITING_FORBIDDEN": "Somente o responsável ou administrador pode definir o motivo de espera",
-    "WORK_ORDER_PLANNED_EQUIPMENT_LOCKED": "O sistema e a peça de uma ordem de manutenção planejada não podem ser alterados.",
+    "WORK_ORDER_PLANNED_EQUIPMENT_LOCKED": "Uma ordem de manutenção planejada com peça deve manter uma peça e continuar planejada.",
     "WORK_ORDER_MATERIALS_NOT_RETURNED": "Esta ordem de trabalho tem materiais registrados como usados, por isso não pode ser excluída. Mantenha-a (cancele-a se o trabalho não for feito) e devolva os materiais não usados em Materiais usados.",
     "PERSONNEL_NOT_FOUND": "Pessoal não encontrado",
     "PERSONNEL_RANK_FORBIDDEN": "Você não tem permissão para gerenciar pessoal com esta classificação",
