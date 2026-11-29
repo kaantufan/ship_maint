@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
 import { createMockReq, createMockRes } from '../__tests__/helpers';
 
 const db = vi.hoisted(() => ({ errorTrackingLog: { create: vi.fn().mockResolvedValue({}) } }));
@@ -33,9 +33,26 @@ describe('errorTracker', () => {
         db.errorTrackingLog.create.mockClear();
         const res = createMockRes();
         res.statusCode = responseStatus;
-        await errorTracker(error, createMockReq({ originalUrl: '/api/anything', method: 'POST' }), res as unknown as Response, vi.fn());
+        await errorTracker(error, createMockReq({ originalUrl: '/api/anything', method: 'POST', user: { id: 'user-1', companyId: 'company-1' } as Request['user'] }), res as unknown as Response, vi.fn());
         return db.errorTrackingLog.create.mock.calls[0][0].data as { type: string; statusCode: number };
     };
+
+    it('stores no row for an anonymous client error, but still stores anonymous server errors and god sessions', async () => {
+        const parseError = Object.assign(new SyntaxError('Unexpected token x in JSON at position 0'), { status: 400, type: 'entity.parse.failed' });
+        const anonymous = async (error: Error, extra: Record<string, unknown> = {}) => {
+            db.errorTrackingLog.create.mockClear();
+            const next = vi.fn();
+            await errorTracker(error, createMockReq({ originalUrl: '/api/auth/login', method: 'POST', ...extra }), createMockRes() as unknown as Response, next);
+            expect(next).toHaveBeenCalledWith(error);
+            return db.errorTrackingLog.create.mock.calls.length;
+        };
+
+        expect(await anonymous(parseError)).toBe(0);
+        expect(await anonymous(Object.assign(new Error('request entity too large'), { status: 413 }))).toBe(0);
+        expect(await anonymous(Object.assign(new Error('ENOENT'), { code: 'ENOENT' }))).toBe(0);
+        expect(await anonymous(new Error('boom'))).toBe(1);
+        expect(await anonymous(parseError, { isGodSession: true })).toBe(1);
+    });
 
     it('stores a malformed JSON body (body-parser SyntaxError, status 400) as a client error, not a server row', async () => {
         const parseError = Object.assign(new SyntaxError('Unexpected token x in JSON at position 0'), { status: 400, type: 'entity.parse.failed' });

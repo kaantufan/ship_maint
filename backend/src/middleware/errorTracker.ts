@@ -15,6 +15,13 @@ export const errorTracker = async (
     next: NextFunction
 ): Promise<void> => {
     const statusCode = trackedStatus(err, res);
+    // A malformed or oversized body is rejected before the rate limiter and before authentication, so an
+    // anonymous client error would let anyone add rows without limit. No reader needs them: the operator
+    // view shows server and browser rows only. errorHandler still logs each one.
+    if (statusCode < 500 && !req.user?.id && !req.isGodSession) {
+        next(err);
+        return;
+    }
 
     try {
         await prisma.errorTrackingLog.create({
