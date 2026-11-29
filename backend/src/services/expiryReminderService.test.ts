@@ -28,6 +28,7 @@ import {
     getExpiryReminderPolicy,
     reminderStep,
     runCompanyExpiryCheck,
+    stepStart,
     runExpiryCheck,
 } from './expiryReminderService';
 
@@ -58,6 +59,8 @@ function tenantDb(overrides: Record<string, unknown> = {}) {
         certificate: { findMany: vi.fn().mockResolvedValue([]) },
         survey: { findMany: vi.fn().mockResolvedValue([]) },
         notificationOutbox: {
+            // null: the tenant has no reminder row yet, i.e. its first run.
+            findFirst: vi.fn().mockResolvedValue(null),
             createMany: vi.fn(async ({ data }: { data: unknown[] }) => ({ count: data.length })),
         },
         ...overrides,
@@ -72,6 +75,18 @@ describe('reminderStep', () => {
     it('returns the nearest step reached: 60, 30, 7 days, then 0 once expired, for 30 days only', () => {
         expect([61, 60, 31, 30, 8, 7, 1, 0, -1, -29, -30, -400].map(reminderStep))
             .toEqual([null, 60, 60, 30, 30, 7, 7, 7, 0, 0, null, null]);
+    });
+});
+
+describe('stepStart', () => {
+    it('is the first instant at which reminderStep reaches the step', () => {
+        const date = new Date('2027-01-15T00:00:00.000Z');
+        const days = (at: Date) => Math.ceil((date.getTime() - at.getTime()) / DAY);
+        for (const step of [60, 30, 7, 0]) {
+            const start = stepStart(date, step);
+            expect(reminderStep(days(start)), `step ${step} at start`).toBe(step);
+            expect(reminderStep(days(new Date(start.getTime() - 1))), `step ${step} just before`).not.toBe(step);
+        }
     });
 });
 
@@ -181,7 +196,7 @@ describe('enqueueCompanyExpiryReminders', () => {
                 facilityId: { in: ['facility-1', 'facility-2'] },
                 user: { role: UserRole.MANAGER, isActive: true, deletedAt: null },
             },
-            select: { facilityId: true, user: { select: expect.objectContaining({ id: true, name: true, status: true }) } },
+            select: { facilityId: true, createdAt: true, user: { select: expect.objectContaining({ id: true, name: true, status: true }) } },
         });
         // Facilities already looked up are cached, so the survey batch asks for nothing new.
         expect(db.facilityAssignment.findMany).toHaveBeenCalledTimes(1);
@@ -226,20 +241,41 @@ describe('enqueueCompanyExpiryReminders', () => {
         expect(new Set(queuedRows(db).map((row) => row.actionUrl))).toEqual(new Set(['/certificates/c-recent']));
     });
 
-    it('gives a recipient added later no old backlog', async () => {
-        const items = () => [certificate('c-old', inDays(-90)), certificate('c-soon', inDays(20))];
+    it('gives a recipient added later only the steps that begin after they joined', async () => {
+        const items = () => [certificate('c-old', inDays(-90)), certificate('c-soon', inDays(20)), certificate('c-next', inDays(37))];
         const first = tenantDb();
         first.certificate.findMany.mockResolvedValueOnce(items());
         await enqueueCompanyExpiryReminders(first as never, 'company-1', now);
+        // The first run gives the people already there the current picture.
+        expect(queuedRows(first).filter((row) => row.recipientId === 'admin-1').map((row) => row.actionUrl))
+            .toEqual(['/certificates/c-soon', '/certificates/c-next']);
 
-        // A week later a new admin exists; the old certificate is still unrenewed.
-        const later = tenantDb({ user: { findMany: vi.fn().mockResolvedValue([admin, person('admin-new', 'New Admin')]) } });
-        later.certificate.findMany.mockResolvedValueOnce(items());
-        await enqueueCompanyExpiryReminders(later as never, 'company-1', new Date(now.getTime() + 7 * DAY));
+        // A week later: reminders exist, and an admin and a manager joined yesterday.
+        const later = now.getTime() + 7 * DAY;
+        const joined = new Date(later - DAY);
+        const db = tenantDb({
+            user: { findMany: vi.fn().mockResolvedValue([admin, person('admin-new', 'New Admin', { createdAt: joined })]) },
+            facilityAssignment: {
+                findMany: vi.fn().mockResolvedValue([
+                    { facilityId: 'facility-1', createdAt: joined, user: person('manager-new', 'New Manager', { role: UserRole.MANAGER }) },
+                    // An admin also assigned to the vessel keeps the start of their admin account.
+                    { facilityId: 'facility-1', createdAt: joined, user: admin },
+                ]),
+            },
+        });
+        db.notificationOutbox.findFirst.mockResolvedValue({ id: 'earlier-reminder' });
+        db.certificate.findMany.mockResolvedValueOnce(items());
+        await enqueueCompanyExpiryReminders(db as never, 'company-1', new Date(later));
 
-        const forNewAdmin = queuedRows(later).filter((row) => row.recipientId === 'admin-new');
-        expect(forNewAdmin.map((row) => row.actionUrl)).toEqual(['/certificates/c-soon']);
-        expect(queuedRows(first).some((row) => row.actionUrl === '/certificates/c-old')).toBe(false);
+        const byRecipient = (id: string) => queuedRows(db).filter((row) => row.recipientId === id).map((row) => row.actionUrl);
+        // c-soon entered its 30-day step 16 days before they joined; c-next entered it today.
+        expect(byRecipient('admin-new')).toEqual(['/certificates/c-next']);
+        expect(byRecipient('manager-new')).toEqual(['/certificates/c-next']);
+        expect(byRecipient('admin-1')).toEqual(['/certificates/c-soon', '/certificates/c-next']);
+        expect(db.notificationOutbox.findFirst).toHaveBeenCalledWith({
+            where: { companyId: 'company-1', eventType: { in: ['CERTIFICATE_EXPIRING', 'CERTIFICATE_EXPIRED', 'SURVEY_DUE', 'SURVEY_OVERDUE'] } },
+            select: { id: true },
+        });
     });
 
     it('skips people who cannot sign in, such as an invitation not yet accepted', async () => {

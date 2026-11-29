@@ -19,8 +19,8 @@ export const EXPIRY_REMINDER_BATCH_SIZE = 500;
 export const EXPIRY_REMINDER_DAYS = [60, 30, 7] as const;
 /**
  * The expired / overdue step is only for items that crossed the line in this many days.
- * Older ones are not reminded (the dashboard and list filters still show them), so a first
- * run or a newly added recipient never receives a backlog.
+ * Older ones are not reminded (the dashboard and list filters still show them). A recipient
+ * added later gets only the steps that begin after they became a recipient (see recipientSince).
  */
 export const EXPIRED_REMINDER_WINDOW_DAYS = 30;
 
@@ -62,7 +62,19 @@ export function reminderStep(days: number): number | null {
     return reached.length > 0 ? Math.min(...reached) : null;
 }
 
-type Recipient = { id: string; name: string };
+/**
+ * since: steps that began before this moment are not sent to this person. null on a tenant's
+ * first reminder run, so the people who are recipients at deployment get the current picture once.
+ */
+type Recipient = { id: string; name: string; since: Date | null };
+
+/**
+ * The moment an item entered a step: days <= step holds from date - step days on; the
+ * expired step (days < 0) from one day after the date. Same rule as daysLeft/reminderStep.
+ */
+export function stepStart(date: Date, step: number): Date {
+    return new Date(date.getTime() + (step === 0 ? DAY_MS : -step * DAY_MS));
+}
 
 /** The fields isUserAuthenticationEligible reads, so an invitation not yet accepted gets nothing. */
 const RECIPIENT_SELECT = {
@@ -70,8 +82,11 @@ const RECIPIENT_SELECT = {
     emailVerified: true, createdAt: true, isActive: true, deletedAt: true, mobileDeletionRequestedAt: true,
 } as const;
 
-function eligibleRecipient<T extends Parameters<typeof isUserAuthenticationEligible>[0] & Recipient>(user: T): Recipient[] {
-    return isUserAuthenticationEligible(user) ? [{ id: user.id, name: user.name }] : [];
+function eligibleRecipient<T extends Parameters<typeof isUserAuthenticationEligible>[0] & { id: string; name: string }>(
+    user: T,
+    since: Date | null,
+): Recipient[] {
+    return isUserAuthenticationEligible(user) ? [{ id: user.id, name: user.name, since }] : [];
 }
 type ReminderItem = {
     kind: 'certificate' | 'survey';
@@ -92,6 +107,9 @@ function reminderRows(
     const days = daysLeft(item.date, now);
     const step = reminderStep(days);
     if (step === null || recipients.length === 0) return [];
+    const started = stepStart(item.date, step);
+    const current = recipients.filter((recipient) => !recipient.since || started >= recipient.since);
+    if (current.length === 0) return [];
     const past = step === 0;
     const certificate = item.kind === 'certificate';
     const eventType = certificate
@@ -111,7 +129,7 @@ function reminderRows(
         : (past ? 'surveyOverdue' : 'surveyDue')}`;
     // The date is part of the key: a changed expiry or due date starts a new reminder cycle.
     const domainEventId = `${item.kind}-expiry:${item.id}:${item.date.toISOString()}:${step}`;
-    return recipients.map((recipient) => ({
+    return current.map((recipient) => ({
         companyId,
         facilityId: item.facilityId,
         domainEventId,
@@ -149,10 +167,18 @@ export async function enqueueCompanyExpiryReminders(
     companyId: string,
     now = new Date(),
 ): Promise<number> {
+    // A tenant with no reminder row yet is on its first run: no late-recipient rule then.
+    const firstRun = !(await db.notificationOutbox.findFirst({
+        where: { companyId, eventType: { in: Object.keys(REMINDER_POLICIES) } },
+        select: { id: true },
+    }));
+    // shortcut: an admin counts from account creation and a manager from the vessel assignment;
+    // no timestamp exists for a promotion, reactivation or accepted invitation, so those count
+    // from creation too. A dated role/activation history would tighten this.
     const admins: Recipient[] = (await db.user.findMany({
         where: { companyId, role: { in: ADMIN_ROLES }, isActive: true, deletedAt: null },
         select: RECIPIENT_SELECT,
-    })).flatMap(eligibleRecipient);
+    })).flatMap((user) => eligibleRecipient(user, firstRun ? null : user.createdAt));
     const managersByFacility = new Map<string, Recipient[]>();
     const horizon = new Date(now.getTime() + Math.max(...EXPIRY_REMINDER_DAYS) * DAY_MS);
     const dateWindow = { gt: new Date(now.getTime() - EXPIRED_REMINDER_WINDOW_DAYS * DAY_MS), lte: horizon };
@@ -168,15 +194,20 @@ export async function enqueueCompanyExpiryReminders(
                     facilityId: { in: missing },
                     user: { role: UserRole.MANAGER, isActive: true, deletedAt: null },
                 },
-                select: { facilityId: true, user: { select: RECIPIENT_SELECT } },
+                select: { facilityId: true, createdAt: true, user: { select: RECIPIENT_SELECT } },
             });
             for (const id of missing) managersByFacility.set(id, []);
             for (const assignment of assignments) {
-                managersByFacility.get(assignment.facilityId)!.push(...eligibleRecipient(assignment.user));
+                managersByFacility.get(assignment.facilityId)!
+                    .push(...eligibleRecipient(assignment.user, firstRun ? null : assignment.createdAt));
             }
         }
         const rows = items.flatMap((item) => {
-            const recipients = new Map([...admins, ...managersByFacility.get(item.facilityId)!].map((user) => [user.id, user]));
+            // First entry wins, so an admin who is also assigned keeps the admin (earlier) start.
+            const recipients = new Map<string, Recipient>();
+            for (const user of [...admins, ...managersByFacility.get(item.facilityId)!]) {
+                if (!recipients.has(user.id)) recipients.set(user.id, user);
+            }
             return reminderRows(companyId, item, [...recipients.values()], now);
         });
         if (rows.length === 0) return;
