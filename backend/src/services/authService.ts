@@ -45,6 +45,8 @@ export interface TokenPair {
 export interface LoginSessionResult extends TokenPair {
     isNewDevice: boolean;
     deviceInfo: DeviceInfo;
+    /** Dead device sessions retired at this login; the caller must drop the user's sockets when > 0. */
+    revokedStaleDeviceSessions: number;
     user: {
         id: string;
         email: string;
@@ -494,22 +496,65 @@ export class AuthService {
                 )
             ) return null;
 
-            const sessions = await tx.deviceSession.findMany({
+            const sessions: Array<{
+                id: string;
+                userAgent: string;
+                refreshTokenId: string | null;
+                refreshToken: { expiresAt: Date; revokedAt: Date | null } | null;
+            }> = await tx.deviceSession.findMany({
                 where: { userId, companyId, isActive: true },
                 select: {
                     id: true,
                     userAgent: true,
                     refreshTokenId: true,
                     lastActiveAt: true,
+                    refreshToken: { select: { expiresAt: true, revokedAt: true } },
                 },
                 orderBy: { lastActiveAt: 'desc' },
             });
-            const existingSession = sessions.find((session: { userAgent: string }) => (
+            const existingSession = sessions.find((session) => (
                 isSameDevice(session.userAgent, userAgent)
             ));
             const maxDevices = authorizationState.role === UserRole.ADMIN ? 5 : 3;
 
-            if (!existingSession && sessions.length >= maxDevices) {
+            // A session whose refresh token is revoked, expired or already purged can never refresh
+            // again (refreshTokens refuses it). Retire it exactly like an explicit device removal:
+            // token revoked, session off, every access token of the user invalidated (the login
+            // route then drops the user's sockets), so nothing it issued stays usable.
+            const now = new Date();
+            const staleSessions = sessions.filter((session) => session !== existingSession && (
+                !session.refreshToken
+                || session.refreshToken.revokedAt !== null
+                || session.refreshToken.expiresAt < now
+            ));
+            if (staleSessions.length > 0) {
+                await tx.refreshToken.updateMany({
+                    where: {
+                        id: { in: staleSessions.flatMap((session) => session.refreshTokenId ?? []) },
+                        userId,
+                        companyId,
+                        revokedAt: null,
+                    },
+                    data: { revokedAt: now },
+                });
+                const retired = await tx.deviceSession.updateMany({
+                    where: { id: { in: staleSessions.map((session) => session.id) }, userId, companyId, isActive: true },
+                    data: { isActive: false, deleteConfirmToken: null, deleteConfirmExpires: null },
+                });
+                if (retired.count !== staleSessions.length) throw new Error('Device session changed during login');
+                const updatedAt = nextAuthorizationUpdatedAt(authorizationState.updatedAt);
+                const authorizationInvalidated = await tx.user.updateMany({
+                    where: { id: userId, updatedAt: authorizationState.updatedAt },
+                    data: { updatedAt },
+                });
+                if (authorizationInvalidated.count !== 1) {
+                    throw new Error('User authorization changed during login');
+                }
+                // The pair issued below must carry the new authorization version.
+                authorizationState.updatedAt = updatedAt;
+            }
+
+            if (!existingSession && sessions.length - staleSessions.length >= maxDevices) {
                 // Never silently evict a device here: its already-issued access
                 // JWT and socket would otherwise remain usable until expiry.
                 // Explicit removal performs the full authz-version bump and
@@ -584,6 +629,7 @@ export class AuthService {
                 refreshToken: issued.refreshToken,
                 isNewDevice: !existingSession,
                 deviceInfo,
+                revokedStaleDeviceSessions: staleSessions.length,
                 user: {
                     id: authorizationState.id,
                     email: authorizationState.email,

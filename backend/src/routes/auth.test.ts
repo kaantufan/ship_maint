@@ -965,6 +965,24 @@ describe('Auth Routes', () => {
             expect(mockEmailService.sendNewDeviceAlert).not.toHaveBeenCalled();
         });
 
+        it('drops the user sockets and cached authorization when the login retired dead device sessions', async () => {
+            mockPrisma.user.findUnique.mockResolvedValue(buildMockDbUser());
+            mockBcrypt.compare.mockResolvedValue(true);
+            mockAuthService.generateLoginSession.mockResolvedValue(buildMockLoginSession({ revokedStaleDeviceSessions: 2 }));
+            const req = createMockReq({
+                method: 'POST',
+                body: { identifier: 'test@example.com', password: 'password123' },
+                tenantId: 'company-1',
+                headers: { 'user-agent': 'Chrome/120', 'content-type': 'application/json' }});
+            const res = buildRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(200);
+            expect(mockInvalidateUserCache).toHaveBeenCalledWith('user-1');
+            expect(mockDisconnectPersonnelSockets).toHaveBeenCalledWith('company-1', ['user-1'], 'device-session-removed');
+        });
+
         it('returns the canonical device-limit contract without evicting a session', async () => {
             mockPrisma.user.findUnique.mockResolvedValue(buildMockDbUser());
             mockBcrypt.compare.mockResolvedValue(true);
