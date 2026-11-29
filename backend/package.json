@@ -73,7 +73,6 @@
         "bullmq": "^5.44.0",
         "cookie-parser": "^1.4.7",
         "cors": "^2.8.5",
-        "crypto-js": "^4.2.0",
         "dotenv": "^16.4.1",
         "express": "^4.22.3",
         "express-rate-limit": "^8.2.1",
