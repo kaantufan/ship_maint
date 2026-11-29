@@ -1090,6 +1090,49 @@ describe('generatePlannedWorkOrders', () => {
         expect(mockPrisma.workOrder.create).not.toHaveBeenCalled();
     });
 
+    describe('language-neutral generated text (audit: titles were fixed English)', () => {
+        beforeEach(() => {
+            mockPrisma.part.findMany.mockResolvedValue([schedulerPart()]);
+        });
+
+        it('titles the order with the part name and the tenant maintenance type of its last approved record', async () => {
+            mockPrisma.maintenanceRecord.findFirst.mockResolvedValue({
+                approvedAt: new Date('2026-01-22T00:00:00Z'),
+                maintenanceType: { name: 'Periyodik Bakım', companyId: 'comp-wo' },
+            });
+
+            await generatePlannedWorkOrders();
+
+            expect(mockPrisma.workOrder.create.mock.calls[0][0].data.title).toBe('Pump Seal - Periyodik Bakım');
+        });
+
+        it('uses the part name alone without a type of this tenant, and a description of names, dates and units', async () => {
+            mockPrisma.maintenanceRecord.findFirst.mockResolvedValue({
+                approvedAt: new Date('2026-01-22T00:00:00Z'),
+                maintenanceType: { name: 'Foreign', companyId: 'other-company' },
+            });
+
+            await generatePlannedWorkOrders();
+
+            const data = mockPrisma.workOrder.create.mock.calls[0][0].data;
+            expect(data.title).toBe('Pump Seal');
+            expect(data.description).toBe('MV Atlantic › Cooling › Pump Seal\n2026-01-22 → 2026-02-24 (30 d)');
+        });
+
+        it('adds the counter line for an hours-tracked part', async () => {
+            const part = {
+                ...schedulerPart(), runningHoursEnabled: true, currentRunningHours: 1490.4, nextMaintenanceHours: 1500,
+                warningHoursBefore: 50, lastMaintenanceHours: 1000, maintenanceIntervalHours: 500,
+            };
+            mockPrisma.part.findMany.mockResolvedValue([part]);
+            mockPrisma.maintenanceRecord.findFirst.mockResolvedValue(null);
+
+            await generatePlannedWorkOrders();
+
+            expect(mockPrisma.workOrder.create.mock.calls[0][0].data.description.split('\n')[2]).toBe('1490 h / 1500 h (500 h)');
+        });
+    });
+
     describe('due by running hours (audit finding 22)', () => {
         const FAR_DATE = new Date('2026-12-01T00:00:00Z');
         const hoursPart = (current: number, next: number | null = 1500, overrides: Record<string, unknown> = {}) => ({

@@ -27,6 +27,8 @@ const SCHEDULER_PART_SELECT = {
     currentRunningHours: true,
     nextMaintenanceHours: true,
     warningHoursBefore: true,
+    lastMaintenanceHours: true,
+    maintenanceIntervalHours: true,
     system: {
         select: {
             id: true,
@@ -82,6 +84,31 @@ function plannedPriority(due: ReturnType<typeof plannedMaintenanceDue>): Priorit
     return PRIORITY_RANK[byHours] > PRIORITY_RANK[byDate] ? byHours : byDate;
 }
 
+// The server stores no language for a tenant, facility or user (the UI language lives in the
+// browser), so generated text is language-neutral: names the tenant entered, ISO dates and units.
+// The order's PLANNED type is shown translated by every client.
+function plannedTitle(partName: string, maintenanceType: { name: string; companyId: string } | null | undefined, companyId: string) {
+    return maintenanceType && maintenanceType.companyId === companyId ? `${partName} - ${maintenanceType.name}` : partName;
+}
+
+const isoDay = (date: Date | null) => (date ? date.toISOString().slice(0, 10) : '—');
+
+function plannedDescription(
+    facilityName: string,
+    part: SchedulerPart,
+    current: Pick<SchedulerPart, 'nextMaintenanceDate' | 'nextMaintenanceHours' | 'currentRunningHours' | 'runningHoursEnabled'>,
+) {
+    const lines = [
+        `${facilityName} › ${part.system.name} › ${part.name}`,
+        `${isoDay(part.lastMaintenanceDate)} → ${isoDay(current.nextMaintenanceDate)} (${part.maintenanceIntervalDays} d)`,
+    ];
+    if (current.runningHoursEnabled && current.nextMaintenanceHours !== null) {
+        const interval = part.maintenanceIntervalHours ? ` (${part.maintenanceIntervalHours} h)` : '';
+        lines.push(`${Math.round(current.currentRunningHours)} h / ${Math.round(current.nextMaintenanceHours)} h${interval}`);
+    }
+    return lines.join('\n');
+}
+
 /**
  * Open the planned work order for one part if it is due and its cycle has none yet.
  * Returns the created order, or null (not due, already covered, no admin, or failed and logged).
@@ -125,14 +152,12 @@ async function generateForPart(part: SchedulerPart, now: Date, companyAdminIds: 
 
             // An hours cycle has no date to key a cancelled order on; it runs from the last
             // approval (which moves nextMaintenanceHours), so a planned order cancelled since then
-            // belongs to this cycle.
-            const lastApproval = due.dueByHours
-                ? await tx.maintenanceRecord.findFirst({
-                    where: { companyId, partId: part.id, status: 'APPROVED', approvedAt: { not: null } },
-                    orderBy: { approvedAt: 'desc' },
-                    select: { approvedAt: true }
-                })
-                : null;
+            // belongs to this cycle. The same record names the tenant's maintenance type for the title.
+            const lastApproval = await tx.maintenanceRecord.findFirst({
+                where: { companyId, partId: part.id, status: 'APPROVED', approvedAt: { not: null } },
+                orderBy: { approvedAt: 'desc' },
+                select: { approvedAt: true, maintenanceType: { select: { name: true, companyId: true } } }
+            });
 
             const alreadyGenerated = await tx.workOrder.findFirst({
                 where: {
@@ -169,8 +194,8 @@ async function generateForPart(part: SchedulerPart, now: Date, companyAdminIds: 
                     type: 'PLANNED',
                     priority: plannedPriority(due),
                     status: assignedUserId ? 'OPEN' : 'DRAFT',
-                    title: `${part.name} - Planned Maintenance`,
-                    description: `Planned maintenance for ${facility.name} > ${part.system.name} > ${part.name}.\nLast maintenance: ${part.lastMaintenanceDate?.toLocaleDateString('en-US') || 'Unknown'}\nMaintenance interval: ${part.maintenanceIntervalDays} days`,
+                    title: plannedTitle(part.name, lastApproval?.maintenanceType, companyId),
+                    description: plannedDescription(facility.name, part, current),
                     scheduledDate: due.dueByDate ? current.nextMaintenanceDate : now,
                     dueDate: hoursReached ? now : current.nextMaintenanceDate,
                     facilityId: facility.id,
