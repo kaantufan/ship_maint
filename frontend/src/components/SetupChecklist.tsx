@@ -7,10 +7,11 @@ import {
     canManagePersonnel,
     canWriteWithPermission,
     isAdmin,
+    isTenantAdmin,
     useAuthStore,
 } from "../store/authStore";
 import { useFacilityStore } from "../store/facilityStore";
-import { CAPABILITY_KEYS } from "../config/capabilityRegistry";
+import { CAPABILITY_KEYS, isModuleHidden } from "../config/capabilityRegistry";
 import { useFacilityFeatures } from "../hooks/useFacilityFeatures";
 import {
     PRINCIPAL_STORAGE_NAMESPACE,
@@ -68,7 +69,7 @@ export default function SetupChecklist({ facilityCount, personnelCount, partsCou
 
         return [
             ...(isAdmin(user) ? [{ key: "facility", done: facilityCount > 0, label: t("onboarding.setup.firstFacility", { defaultValue: "Add your first {{facility}}", facility: term.facility }), to: "/facilities", duration: t("onboarding.setup.duration1m", "1 min") }] : []),
-            ...(canManagePersonnel(user) ? [{ key: "personnel", done: personnelCount > 0, label: t("onboarding.setup.firstPersonnel", "Invite your first team member"), to: "/personnel", duration: t("onboarding.setup.duration30s", "30 sec") }] : []),
+            ...(canManagePersonnel(user) ? [{ key: "personnel", done: personnelCount > 0, label: t("onboarding.setup.firstPersonnel", "Invite your first team member"), to: isTenantAdmin(user) ? "/access-management?create=true" : "/personnel", duration: t("onboarding.setup.duration30s", "30 sec") }] : []),
             ...(isAdmin(user) ? [{
                 key: "parts",
                 done: partsCount > 0,
@@ -85,6 +86,7 @@ export default function SetupChecklist({ facilityCount, personnelCount, partsCou
             // after the current facility's fresh server snapshot proves the
             // module is enabled and grants the exact configure capability.
             ...(user?.role === 'ADMIN'
+                && !isModuleHidden('sla')
                 && hasAuthoritativeSnapshot
                 && features.SLA
                 && slaEnabled

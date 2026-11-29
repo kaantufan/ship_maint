@@ -107,6 +107,7 @@ vi.mock('../components/QRPrintSheet', () => ({
 
 import FacilityDetail from './FacilityDetail';
 import { queryKeys } from '../services/queryKeys';
+import { isModuleHidden } from '../config/capabilityRegistry';
 
 const facility = {
     id: 'facility-1',
@@ -214,8 +215,10 @@ describe('FacilityDetail responsive hierarchy actions', () => {
         expect(partLabel).toHaveClass('break-words', 'min-w-0');
         expect(partLabel.parentElement?.parentElement).toHaveClass('flex-col', 'sm:flex-row');
 
+        expect(screen.queryByRole('button', { name: `Add measurement: ${partName}` }) !== null)
+            .toBe(!isModuleHidden('manual-measurements'));
         for (const name of [
-            `Add measurement: ${partName}`,
+            ...(isModuleHidden('manual-measurements') ? [] : [`Add measurement: ${partName}`]),
             `Bill of materials: ${partName}`,
             `Update counter: ${partName}`,
             `Edit: ${partName}`,
@@ -309,6 +312,11 @@ describe('FacilityDetail responsive hierarchy actions', () => {
     it('shows the SLA module toggle only for the authoritative configure capability', async () => {
         renderPage();
 
+        if (isModuleHidden('sla')) {
+            await screen.findByRole('heading', { name: facility.name });
+            expect(screen.queryByRole('switch', { name: 'facilities.slaModule' })).toBeNull();
+            return;
+        }
         const toggle = await screen.findByRole('switch', { name: 'facilities.slaModule' });
         expect(toggle).toHaveAttribute('aria-checked', 'false');
 

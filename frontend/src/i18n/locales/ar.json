@@ -1225,6 +1225,7 @@
     "terminologySubtitle": "تخصيص المفاهيم الأساسية لتناسب صناعتك",
     "apiTitle": "API والتكاملات",
     "apiSubtitle": "إدارة مفاتيح API واشتراكات webhook",
+    "apiKeysOnlySubtitle": "إدارة مفاتيح API",
     "brandingTitle": "إعدادات العلامة التجارية",
     "brandingSubtitle": "تخصيص مظهر التطبيق",
     "feedbackAllTypes": "جميع الأنواع",

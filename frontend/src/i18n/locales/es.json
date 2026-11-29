@@ -1225,6 +1225,7 @@
     "terminologySubtitle": "Personaliza los conceptos clave según tu industria",
     "apiTitle": "API e integraciones",
     "apiSubtitle": "Gestiona claves API y suscripciones de webhooks",
+    "apiKeysOnlySubtitle": "Gestiona claves API",
     "brandingTitle": "Configuración de marca",
     "brandingSubtitle": "Personaliza la apariencia de la aplicación",
     "feedbackAllTypes": "Todos los tipos",

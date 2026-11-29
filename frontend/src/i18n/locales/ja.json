@@ -1225,6 +1225,7 @@
     "terminologySubtitle": "業界に合わせて主要な概念をカスタマイズ",
     "apiTitle": "API と統合",
     "apiSubtitle": "API キーと webhook サブスクリプションを管理",
+    "apiKeysOnlySubtitle": "API キーを管理",
     "brandingTitle": "ブランド設定",
     "brandingSubtitle": "アプリケーションの外観をカスタマイズ",
     "feedbackAllTypes": "すべてのタイプ",

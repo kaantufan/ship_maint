@@ -327,6 +327,8 @@ describe('Access Management', () => {
         expect(adminIds).toContain('access-management');
         expect(managerIds).not.toContain('access-management');
         expect(superAdminIds).not.toContain('access-management');
+        // One menu entry for people: the tenant admin opens Personnel from here.
+        expect(adminIds).not.toContain('personnel');
     });
 
     it('does not expose the access-management command to non-admin users', () => {
@@ -444,7 +446,7 @@ describe('Access Management', () => {
         fireEvent.click(await screen.findByRole('button', { name: 'Create user' }));
         const link = await screen.findByRole('link', { name: 'Create a duty' });
         expect(link).toHaveAttribute('href', '/settings?tab=ranks');
-        expect(screen.getByRole('link', { name: 'Add a facility' })).toHaveAttribute('href', '/facility-setup');
+        expect(screen.getByRole('link', { name: 'Add a facility' })).toHaveAttribute('href', '/facilities?create=true');
         expect(screen.getByText(/A duty you create starts with nothing ticked/)).toBeInTheDocument();
         expect(screen.getByRole('dialog').querySelector('button[type="submit"]')).toBeDisabled();
         fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Grace Hopper' } });

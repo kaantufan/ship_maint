@@ -8,7 +8,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { getSidebarDefinitionsForSector, getSidebarItemsForSector } from '../config/sidebarRegistry';
-import { CAPABILITY_KEYS, type CapabilityMap } from '../config/capabilityRegistry';
+import { CAPABILITY_KEYS, isModuleHidden, type CapabilityMap } from '../config/capabilityRegistry';
 import { getWidgetsForSector } from '../config/dashboardWidgetRegistry';
 import type { Sector } from '../store/facilityStore';
 import type { User, UserRole } from '../store/authStore';
@@ -105,7 +105,7 @@ describe('Sidebar registry — RBAC-aware items', () => {
 
         expect(ids).toContain('reports');
         expect(ids).toContain('purchase-orders');
-        expect(ids).toContain('sla');
+        expect(ids.includes('sla')).toBe(!isModuleHidden('sla'));
         expect(ids).not.toContain('checklists');
     });
 
@@ -126,7 +126,7 @@ describe('Sidebar registry — RBAC-aware items', () => {
         );
 
         expect(withoutCapability.map((item) => item.id)).not.toContain('checklists');
-        expect(withCapability.map((item) => item.id)).toContain('checklists');
+        expect(withCapability.map((item) => item.id).includes('checklists')).toBe(!isModuleHidden('checklists'));
     });
 });
 
@@ -186,29 +186,18 @@ describe('Sidebar — REFERENCE section per sector', () => {
 });
 
 describe('Widget registry — sector composition', () => {
-    it('MANUFACTURING gets OEEDashboard', () => {
-        const ids = getWidgetsForSector('MANUFACTURING').map((w) => w.id);
-        expect(ids).toContain('oee');
+    // OEE, network uptime, seasonal tasks, project milestones and compliance
+    // status have no data source yet, so no sector shows them.
+    it.each(SECTORS)('%s shows no widget that only has an empty state', (sector) => {
+        const ids = getWidgetsForSector(sector).map((w) => w.id);
+        for (const id of ['oee', 'network-uptime', 'seasonal-tasks', 'project-milestones', 'compliance-status']) {
+            expect(ids).not.toContain(id);
+        }
     });
 
-    it('TELECOMMUNICATIONS gets NetworkUptimeBoard', () => {
-        const ids = getWidgetsForSector('TELECOMMUNICATIONS').map((w) => w.id);
-        expect(ids).toContain('network-uptime');
-    });
-
-    it('AGRICULTURE gets SeasonalTaskBoard', () => {
-        const ids = getWidgetsForSector('AGRICULTURE').map((w) => w.id);
-        expect(ids).toContain('seasonal-tasks');
-    });
-
-    it('CONSTRUCTION gets ProjectMilestones', () => {
-        const ids = getWidgetsForSector('CONSTRUCTION').map((w) => w.id);
-        expect(ids).toContain('project-milestones');
-    });
-
-    it('MARITIME gets CertificatesExpiring + ComplianceStatus', () => {
+    it('MARITIME gets CertificatesExpiring only', () => {
         const ids = getWidgetsForSector('MARITIME').map((w) => w.id);
-        expect(ids).toEqual(expect.arrayContaining(['certs-expiring', 'compliance-status']));
+        expect(ids).toEqual(['certs-expiring']);
     });
 
     it('DEFAULT gets no sector-specific widgets', () => {

@@ -7,6 +7,7 @@ import { buildPaletteCommands } from '../lib/paletteCommands';
 import {
     CAPABILITY_KEYS,
     getNavigationItem,
+    isModuleHidden,
     type CapabilityMap,
     type NavigationItemDef,
     type NavigationItemId,
@@ -129,6 +130,19 @@ describe('capability navigation surface matrix', () => {
         expect(paletteDecision(item, capabilities, facilityId, sector)).toBe(true);
         expect(directRouteDecision(item, capabilities, facilityId, 'ready')).toBe(true);
         expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    it('hides every listed module on desktop, mobile, palette and direct URL even with full capabilities', () => {
+        const capabilities = Object.fromEntries(Object.values(CAPABILITY_KEYS).map((key) => [key, true])) as CapabilityMap;
+        for (const id of ['sla', 'checklists', 'compliance'].filter(isModuleHidden)) {
+            const item = getNavigationItem(id)!;
+            const sector = item.sectorScope?.[0] ?? 'DEFAULT';
+            expect(desktopDecision(item, sector, capabilities, 'facility-current'), id).toBe(false);
+            expect(mobileDecision(item, capabilities, 'facility-current', sector), id).toBe(false);
+            expect(paletteDecision(item, capabilities, 'facility-current', sector), id).toBe(false);
+            expect(directRouteDecision(item, capabilities, 'facility-current', 'ready'), id).toBe(false);
+            cleanup();
+        }
     });
 
     it('rejects legacy fleet.read when authoritative facilities.read is denied', () => {

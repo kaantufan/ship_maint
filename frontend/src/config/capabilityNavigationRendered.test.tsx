@@ -8,6 +8,7 @@ import { useFacilityStore } from '../store/facilityStore';
 import type { Sector } from '../store/facilityStore';
 import {
     CAPABILITY_KEYS,
+    isModuleHidden,
     type CapabilityMap,
 } from './capabilityRegistry';
 import {
@@ -272,14 +273,13 @@ describe('rendered capability parity across the desktop shell and direct URLs', 
         if (['ADMIN', 'SUPER_ADMIN', 'MANAGER', 'TECHNICIAN', 'VIEWER'].includes(role)) {
             expect(reportsLink).not.toBeNull();
             expect(purchaseOrdersLink).not.toBeNull();
-            expect(slaLink).not.toBeNull();
+            expect(slaLink !== null).toBe(!isModuleHidden('sla'));
         } else {
             expect(reportsLink).toBeNull();
             expect(purchaseOrdersLink).toBeNull();
             expect(slaLink).toBeNull();
         }
-        if (['ADMIN', 'SUPER_ADMIN'].includes(role)) expect(checklistsLink).not.toBeNull();
-        else expect(checklistsLink).toBeNull();
+        expect(checklistsLink !== null).toBe(['ADMIN', 'SUPER_ADMIN'].includes(role) && !isModuleHidden('checklists'));
         expect(screen.queryByRole('link', { name: 'Systems' })).toHaveAttribute('href', '/assets');
     });
 
@@ -408,14 +408,13 @@ describe('rendered mobile, palette and shortcut surfaces', () => {
         if (['ADMIN', 'SUPER_ADMIN', 'MANAGER', 'TECHNICIAN', 'VIEWER'].includes(role)) {
             expect(reportsCommand).not.toBeNull();
             expect(procurementCommand).not.toBeNull();
-            expect(slaCommand).not.toBeNull();
+            expect(slaCommand !== null).toBe(!isModuleHidden('sla'));
         } else {
             expect(reportsCommand).toBeNull();
             expect(procurementCommand).toBeNull();
             expect(slaCommand).toBeNull();
         }
-        if (['ADMIN', 'SUPER_ADMIN'].includes(role)) expect(checklistsCommand).not.toBeNull();
-        else expect(checklistsCommand).toBeNull();
+        expect(checklistsCommand !== null).toBe(['ADMIN', 'SUPER_ADMIN'].includes(role) && !isModuleHidden('checklists'));
 
         fireEvent.keyDown(window, { key: 'Escape' });
         fireEvent.keyDown(window, { key: '?' });

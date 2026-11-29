@@ -26,11 +26,13 @@ export interface SectorWidgetDef {
     order: number;
 }
 
+// Widgets that nothing feeds with data are hidden with `visibleFor: []` until
+// they have a source; the comment on each keeps the sectors to restore.
 export const SECTOR_WIDGETS: SectorWidgetDef[] = [
     {
         id: 'oee',
         component: OEEDashboard,
-        visibleFor: ['MANUFACTURING'],
+        visibleFor: [], // no data source yet; was ['MANUFACTURING']
         order: 1,
     },
     {
@@ -42,25 +44,25 @@ export const SECTOR_WIDGETS: SectorWidgetDef[] = [
     {
         id: 'network-uptime',
         component: NetworkUptimeBoard,
-        visibleFor: ['ENERGY', 'TELECOMMUNICATIONS'],
+        visibleFor: [], // no data source yet; was ['ENERGY', 'TELECOMMUNICATIONS']
         order: 3,
     },
     {
         id: 'seasonal-tasks',
         component: SeasonalTaskBoard,
-        visibleFor: ['AGRICULTURE'],
+        visibleFor: [], // no data source yet; was ['AGRICULTURE']
         order: 4,
     },
     {
         id: 'project-milestones',
         component: ProjectMilestones,
-        visibleFor: ['CONSTRUCTION'],
+        visibleFor: [], // no data source yet; was ['CONSTRUCTION']
         order: 5,
     },
     {
         id: 'compliance-status',
         component: ComplianceStatus,
-        visibleFor: ['MARITIME', 'AVIATION', 'ENERGY', 'WATER_WASTEWATER'],
+        visibleFor: [], // no data source yet; was ['MARITIME', 'AVIATION', 'ENERGY', 'WATER_WASTEWATER']
         order: 6,
     },
 ];
