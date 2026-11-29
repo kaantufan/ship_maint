@@ -75,4 +75,15 @@ export const equipmentImportAPI = {
         const { data } = await api.post(`/facilities/${facilityId}/equipment-import`, csvForm(file, input), multipart);
         return data.data;
     },
+    copyPreview: async (facilityId: string, sourceFacilityId: string): Promise<{ summary: EquipmentPlanSummary }> => {
+        const { data } = await api.get(`/facilities/${facilityId}/equipment-copy/preview`, { params: { sourceFacilityId } });
+        return data.data;
+    },
+    copy: async (
+        facilityId: string,
+        input: { sourceFacilityId: string; duplicates: EquipmentDuplicateMode; operationId: string },
+    ): Promise<EquipmentWriteResult> => {
+        const { data } = await api.post(`/facilities/${facilityId}/equipment-copy`, input);
+        return data.data;
+    },
 };

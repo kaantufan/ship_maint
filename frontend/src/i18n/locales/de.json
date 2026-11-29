@@ -2812,7 +2812,9 @@
   },
   "equipmentImport": {
     "importButton": "Ausrüstung importieren",
+    "copyButton": "Ausrüstung kopieren",
     "importTitle": "Ausrüstung aus CSV importieren",
+    "copyTitle": "Ausrüstung aus einer anderen Anlage kopieren",
     "importIntro": "Eine Zeile pro Teil. Speichern Sie Ihre Excel-Tabelle als CSV (am besten „CSV UTF-8“) und laden Sie sie hoch. Gespeichert wird erst nach Ihrer Bestätigung.",
     "rulesHint": "Datum: 29.11.2026 oder 2026-11-29 (Tag zuerst). Dezimalzahlen: 1250,5 oder 1250.5, ohne Tausendertrennzeichen. Ja/Nein: yes oder no. Systeme werden über den Namen zugeordnet (Groß-/Kleinschreibung und zusätzliche Leerzeichen egal); ein neuer Name legt ein neues System an.",
     "downloadTemplate": "Vorlage herunterladen",
@@ -2843,6 +2845,12 @@
     "resultTitle": "Fertig",
     "result": "Angelegte Teile: {{parts}} · Neue Systeme: {{systems}} · Übersprungene Duplikate: {{skipped}} · Fehlerhafte Zeilen: {{errors}}",
     "replayed": "Dieser Import war bereits gespeichert; nichts wurde doppelt angelegt.",
+    "copyIntro": "Kopiert die Systeme und Teile der gewählten Anlage mit Namen, Teilenummern, Beschreibungen und Wartungsintervallen. Die Historie wird nicht kopiert: Zähler beginnen bei 0, die nächste Wartung zählt ab heute.",
+    "copySource": "Kopieren aus",
+    "copySelectPlaceholder": "Anlage wählen",
+    "copyNoSources": "Es gibt keine andere Anlage zum Kopieren.",
+    "confirmCopy": "Jetzt kopieren ({{parts}})",
+    "copying": "Wird kopiert…",
     "status": {
       "ok": "Bereit",
       "duplicate": "Duplikat",
@@ -2892,7 +2900,10 @@
       "FILE_TOO_LARGE": "Die Datei darf höchstens 1 MB groß sein.",
       "FILE_NOT_CSV": "Wählen Sie eine .csv-Datei.",
       "INVALID_UPLOAD": "Laden Sie genau eine CSV-Datei hoch.",
-      "FILE_CHANGED": "Die Datei wurde nach der Prüfung geändert. Prüfen Sie sie erneut."
+      "FILE_CHANGED": "Die Datei wurde nach der Prüfung geändert. Prüfen Sie sie erneut.",
+      "COPY_TOO_LARGE": "Die Quellanlage hat mehr als {{max}} Teile.",
+      "SAME_FACILITY": "Wählen Sie eine andere Anlage als Quelle.",
+      "SOURCE_FACILITY_NOT_FOUND": "Die Quellanlage wurde nicht gefunden oder ist nicht mehr aktiv."
     },
     "template": {
       "system1": "Hauptmotor",

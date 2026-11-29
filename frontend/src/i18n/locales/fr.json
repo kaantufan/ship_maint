@@ -2812,7 +2812,9 @@
   },
   "equipmentImport": {
     "importButton": "Importer des équipements",
+    "copyButton": "Copier des équipements",
     "importTitle": "Importer des équipements depuis un CSV",
+    "copyTitle": "Copier les équipements d'un autre site",
     "importIntro": "Une ligne par pièce. Enregistrez votre feuille Excel au format CSV (de préférence « CSV UTF-8 ») et importez-la. Rien n'est enregistré avant votre confirmation.",
     "rulesHint": "Dates : 29.11.2026 ou 2026-11-29 (jour en premier). Décimales : 1250,5 ou 1250.5, sans séparateur de milliers. Oui/non : yes ou no. Les systèmes sont reconnus par leur nom, sans tenir compte de la casse ni des espaces en trop ; un nouveau nom crée un nouveau système.",
     "downloadTemplate": "Télécharger le modèle",
@@ -2843,6 +2845,12 @@
     "resultTitle": "Terminé",
     "result": "Pièces créées : {{parts}} · Nouveaux systèmes : {{systems}} · Doublons ignorés : {{skipped}} · Lignes en erreur : {{errors}}",
     "replayed": "Cette importation était déjà enregistrée ; rien n'a été ajouté deux fois.",
+    "copyIntro": "Copie les systèmes et les pièces du site choisi avec leurs noms, références, descriptions et intervalles de maintenance. L'historique n'est pas copié : les compteurs partent de 0 et la prochaine maintenance est comptée à partir d'aujourd'hui.",
+    "copySource": "Copier depuis",
+    "copySelectPlaceholder": "Choisissez un site",
+    "copyNoSources": "Aucun autre site à copier.",
+    "confirmCopy": "Copier maintenant ({{parts}})",
+    "copying": "Copie en cours…",
     "status": {
       "ok": "Prête",
       "duplicate": "Doublon",
@@ -2892,7 +2900,10 @@
       "FILE_TOO_LARGE": "Le fichier ne doit pas dépasser 1 Mo.",
       "FILE_NOT_CSV": "Choisissez un fichier .csv.",
       "INVALID_UPLOAD": "Importez un seul fichier CSV.",
-      "FILE_CHANGED": "Le fichier a changé après la vérification. Vérifiez-le à nouveau."
+      "FILE_CHANGED": "Le fichier a changé après la vérification. Vérifiez-le à nouveau.",
+      "COPY_TOO_LARGE": "Le site source compte plus de {{max}} pièces.",
+      "SAME_FACILITY": "Choisissez un autre site source.",
+      "SOURCE_FACILITY_NOT_FOUND": "Le site source est introuvable ou n'est plus actif."
     },
     "template": {
       "system1": "Moteur principal",

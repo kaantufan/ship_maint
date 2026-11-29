@@ -2812,7 +2812,9 @@
   },
   "equipmentImport": {
     "importButton": "Importar equipos",
+    "copyButton": "Copiar equipos",
     "importTitle": "Importar equipos desde CSV",
+    "copyTitle": "Copiar equipos de otra instalación",
     "importIntro": "Una fila por pieza. Guarde su hoja de Excel como CSV (mejor «CSV UTF-8») y súbala. No se guarda nada hasta que confirme.",
     "rulesHint": "Fechas: 29.11.2026 o 2026-11-29 (primero el día). Decimales: 1250,5 o 1250.5, sin separador de miles. Sí/no: yes o no. Los sistemas se asocian por nombre, sin distinguir mayúsculas ni espacios extra; un nombre nuevo crea un sistema nuevo.",
     "downloadTemplate": "Descargar plantilla",
@@ -2843,6 +2845,12 @@
     "resultTitle": "Listo",
     "result": "Piezas creadas: {{parts}} · Sistemas nuevos: {{systems}} · Duplicados omitidos: {{skipped}} · Filas con errores: {{errors}}",
     "replayed": "Esta importación ya estaba guardada; no se añadió nada dos veces.",
+    "copyIntro": "Copia los sistemas y piezas de la instalación elegida con sus nombres, números de pieza, descripciones e intervalos de mantenimiento. El historial no se copia: los contadores empiezan en 0 y el próximo mantenimiento se cuenta desde hoy.",
+    "copySource": "Copiar desde",
+    "copySelectPlaceholder": "Seleccione una instalación",
+    "copyNoSources": "No hay otra instalación desde la que copiar.",
+    "confirmCopy": "Copiar ahora ({{parts}})",
+    "copying": "Copiando…",
     "status": {
       "ok": "Lista",
       "duplicate": "Duplicada",
@@ -2892,7 +2900,10 @@
       "FILE_TOO_LARGE": "El archivo debe ocupar 1 MB o menos.",
       "FILE_NOT_CSV": "Elija un archivo .csv.",
       "INVALID_UPLOAD": "Suba un único archivo CSV.",
-      "FILE_CHANGED": "El archivo cambió después de comprobarlo. Vuelva a comprobarlo."
+      "FILE_CHANGED": "El archivo cambió después de comprobarlo. Vuelva a comprobarlo.",
+      "COPY_TOO_LARGE": "La instalación de origen tiene más de {{max}} piezas.",
+      "SAME_FACILITY": "Elija otra instalación de origen.",
+      "SOURCE_FACILITY_NOT_FOUND": "No se encontró la instalación de origen o ya no está activa."
     },
     "template": {
       "system1": "Motor principal",

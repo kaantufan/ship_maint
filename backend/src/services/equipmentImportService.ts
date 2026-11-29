@@ -5,6 +5,7 @@ import type { TenantPrismaClient } from '../config/tenantPrisma';
 import { validatePartCreate, validateSystemCreate } from '../middleware/validators';
 import { buildNewPartSchedule, type NewPartSchedule } from '../routes/parts';
 import {
+    EQUIPMENT_CSV_MAX_ROWS,
     type EquipmentField,
     type EquipmentRowValues,
     type ParsedEquipmentRow,
@@ -356,4 +357,78 @@ export function importEquipmentRows(
         description: 'Equipment imported from CSV',
         metadata: { fileSha256: input.fileSha256, encoding: input.encoding, rows: input.candidates.length },
     }, async () => input.candidates);
+}
+
+/**
+ * Copy rows of a source facility: structure and settings only. Counters start at 0 and the last
+ * maintenance is empty, so next-due counts from today as for a newly entered part.
+ */
+export async function loadCopyCandidates(
+    db: Pick<TenantTx, 'facility' | 'system'>,
+    sourceFacilityId: string,
+): Promise<CandidateRow[] | 'source_not_found' | 'too_large'> {
+    const source = await db.facility.findFirst({ where: { id: sourceFacilityId, deletedAt: null, isActive: true }, select: { id: true } });
+    if (!source) return 'source_not_found';
+    const systems = await db.system.findMany({
+        where: { facilityId: sourceFacilityId, deletedAt: null },
+        orderBy: { createdAt: 'asc' },
+        select: {
+            name: true,
+            description: true,
+            parts: {
+                where: { deletedAt: null },
+                orderBy: { createdAt: 'asc' },
+                select: {
+                    name: true, partNumber: true, description: true, criticality: true,
+                    maintenanceIntervalDays: true, warningDaysBefore: true, runningHoursEnabled: true,
+                    maintenanceIntervalHours: true, warningHoursBefore: true,
+                    substitutePartNumber: true, substitutePartNote: true,
+                },
+            },
+        },
+    });
+    const candidates: CandidateRow[] = [];
+    for (const system of systems) {
+        for (const part of system.parts) {
+            const schedule = buildNewPartSchedule({
+                maintenanceIntervalDays: part.maintenanceIntervalDays,
+                runningHoursEnabled: part.runningHoursEnabled,
+                currentRunningHours: 0,
+                maintenanceIntervalHours: part.maintenanceIntervalHours,
+                warningHoursBefore: part.warningHoursBefore,
+            });
+            if ('error' in schedule) continue; // unreachable: no last-maintenance counter is copied
+            candidates.push({
+                rowNumber: candidates.length + 1,
+                systemName: system.name,
+                systemDescription: system.description,
+                name: part.name,
+                partNumber: part.partNumber,
+                issues: [],
+                part: {
+                    ...schedule.data,
+                    name: part.name,
+                    partNumber: part.partNumber,
+                    description: part.description,
+                    criticality: part.criticality,
+                    warningDaysBefore: part.warningDaysBefore,
+                    substitutePartNumber: part.substitutePartNumber,
+                    substitutePartNote: part.substitutePartNote,
+                },
+            });
+        }
+    }
+    return candidates.length > EQUIPMENT_CSV_MAX_ROWS ? 'too_large' : candidates;
+}
+
+export function copyFacilityEquipment(
+    db: TenantPrismaClient,
+    input: WriteInput & { sourceFacilityId: string },
+): Promise<EquipmentWriteOutcome> {
+    return writePlannedEquipment(db, {
+        ...input,
+        entityType: 'EquipmentCopy',
+        description: 'Equipment copied from another facility',
+        metadata: { sourceFacilityId: input.sourceFacilityId },
+    }, (tx) => loadCopyCandidates(tx, input.sourceFacilityId));
 }

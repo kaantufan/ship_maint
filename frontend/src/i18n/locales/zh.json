@@ -2812,7 +2812,9 @@
   },
   "equipmentImport": {
     "importButton": "导入设备",
+    "copyButton": "复制设备",
     "importTitle": "从 CSV 导入设备",
+    "copyTitle": "从其他场所复制设备",
     "importIntro": "每行一个部件。将 Excel 表格另存为 CSV（最好是“CSV UTF-8”）后上传。确认之前不会保存任何内容。",
     "rulesHint": "日期：29.11.2026 或 2026-11-29（日在前）。小数：1250,5 或 1250.5，不要千位分隔符。是/否：yes 或 no。系统按名称匹配（忽略大小写和多余空格）；新名称会创建新系统。",
     "downloadTemplate": "下载模板",
@@ -2843,6 +2845,12 @@
     "resultTitle": "完成",
     "result": "已创建部件：{{parts}} · 新系统：{{systems}} · 跳过的重复项：{{skipped}} · 有错误的行：{{errors}}",
     "replayed": "此次导入此前已保存；没有任何内容被重复添加。",
+    "copyIntro": "复制所选场所的系统和部件，包括名称、部件编号、说明和保养间隔。不复制历史记录：计数器从 0 开始，下次保养从今天起算。",
+    "copySource": "复制来源",
+    "copySelectPlaceholder": "选择场所",
+    "copyNoSources": "没有其他可复制的场所。",
+    "confirmCopy": "立即复制（{{parts}}）",
+    "copying": "正在复制…",
     "status": {
       "ok": "就绪",
       "duplicate": "重复",
@@ -2892,7 +2900,10 @@
       "FILE_TOO_LARGE": "文件不能超过 1 MB。",
       "FILE_NOT_CSV": "请选择 .csv 文件。",
       "INVALID_UPLOAD": "请只上传一个 CSV 文件。",
-      "FILE_CHANGED": "检查后文件已更改。请重新检查。"
+      "FILE_CHANGED": "检查后文件已更改。请重新检查。",
+      "COPY_TOO_LARGE": "来源场所的部件超过 {{max}} 个。",
+      "SAME_FACILITY": "请选择其他来源场所。",
+      "SOURCE_FACILITY_NOT_FOUND": "未找到来源场所或其已不再启用。"
     },
     "template": {
       "system1": "主机",

@@ -2812,7 +2812,9 @@
   },
   "equipmentImport": {
     "importButton": "Ekipman içe aktar",
+    "copyButton": "Ekipman kopyala",
     "importTitle": "CSV'den ekipman içe aktar",
+    "copyTitle": "Başka bir tesisten ekipman kopyala",
     "importIntro": "Her satır bir parça. Excel tablonuzu CSV olarak kaydedin (en iyisi “CSV UTF-8”) ve yükleyin. Siz onaylamadan hiçbir şey kaydedilmez.",
     "rulesHint": "Tarih: 29.11.2026 ya da 2026-11-29 (önce gün). Ondalık: 1250,5 ya da 1250.5; binlik ayırıcı kullanmayın. Evet/hayır: evet ya da hayır. Sistemler adla eşleşir (büyük/küçük harf ve fazla boşluk önemsiz); yeni bir ad yeni sistem açar.",
     "downloadTemplate": "Şablonu indir",
@@ -2843,6 +2845,12 @@
     "resultTitle": "Tamamlandı",
     "result": "Oluşturulan parça: {{parts}} · Yeni sistem: {{systems}} · Atlanan yinelenen: {{skipped}} · Hatalı satır: {{errors}}",
     "replayed": "Bu aktarım zaten kaydedilmişti; hiçbir şey iki kez eklenmedi.",
+    "copyIntro": "Seçilen tesisin sistemlerini ve parçalarını adı, parça numarası, açıklaması ve bakım aralıklarıyla kopyalar. Geçmiş kopyalanmaz: sayaçlar 0'dan başlar, sonraki bakım bugünden sayılır.",
+    "copySource": "Kopyalanacak tesis",
+    "copySelectPlaceholder": "Tesis seçin",
+    "copyNoSources": "Kopyalanabilecek başka tesis yok.",
+    "confirmCopy": "Şimdi kopyala ({{parts}})",
+    "copying": "Kopyalanıyor…",
     "status": {
       "ok": "Hazır",
       "duplicate": "Yinelenen",
@@ -2892,7 +2900,10 @@
       "FILE_TOO_LARGE": "Dosya en çok 1 MB olabilir.",
       "FILE_NOT_CSV": ".csv uzantılı bir dosya seçin.",
       "INVALID_UPLOAD": "Tek bir CSV dosyası yükleyin.",
-      "FILE_CHANGED": "Dosya denetlendikten sonra değişti. Yeniden denetleyin."
+      "FILE_CHANGED": "Dosya denetlendikten sonra değişti. Yeniden denetleyin.",
+      "COPY_TOO_LARGE": "Kaynak tesiste {{max}} parçadan fazla var.",
+      "SAME_FACILITY": "Kopyalamak için başka bir tesis seçin.",
+      "SOURCE_FACILITY_NOT_FOUND": "Kaynak tesis bulunamadı ya da artık etkin değil."
     },
     "template": {
       "system1": "Ana makine",

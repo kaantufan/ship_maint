@@ -2812,7 +2812,9 @@
   },
   "equipmentImport": {
     "importButton": "設備をインポート",
+    "copyButton": "設備をコピー",
     "importTitle": "CSVから設備をインポート",
+    "copyTitle": "別の拠点から設備をコピー",
     "importIntro": "1行に1部品です。ExcelのシートをCSV（できれば「CSV UTF-8」）で保存してアップロードしてください。確定するまで何も保存されません。",
     "rulesHint": "日付：29.11.2026 または 2026-11-29（日が先）。小数：1250,5 または 1250.5（桁区切りなし）。はい/いいえ：yes または no。システムは名前で照合します（大文字小文字・余分な空白は無視）。新しい名前なら新しいシステムを作成します。",
     "downloadTemplate": "テンプレートをダウンロード",
@@ -2843,6 +2845,12 @@
     "resultTitle": "完了",
     "result": "作成した部品：{{parts}} · 新しいシステム：{{systems}} · スキップした重複：{{skipped}} · エラーの行：{{errors}}",
     "replayed": "このインポートはすでに保存されていました。二重に追加されたものはありません。",
+    "copyIntro": "選択した拠点のシステムと部品を、名前・部品番号・説明・保守間隔とともにコピーします。履歴はコピーされません。カウンターは0から始まり、次回保守は今日から数えます。",
+    "copySource": "コピー元",
+    "copySelectPlaceholder": "拠点を選択",
+    "copyNoSources": "コピーできる他の拠点がありません。",
+    "confirmCopy": "今すぐコピー（{{parts}}）",
+    "copying": "コピー中…",
     "status": {
       "ok": "準備完了",
       "duplicate": "重複",
@@ -2892,7 +2900,10 @@
       "FILE_TOO_LARGE": "ファイルは1MB以下にしてください。",
       "FILE_NOT_CSV": ".csvファイルを選択してください。",
       "INVALID_UPLOAD": "CSVファイルを1つだけアップロードしてください。",
-      "FILE_CHANGED": "確認後にファイルが変更されました。もう一度確認してください。"
+      "FILE_CHANGED": "確認後にファイルが変更されました。もう一度確認してください。",
+      "COPY_TOO_LARGE": "コピー元の拠点の部品が{{max}}を超えています。",
+      "SAME_FACILITY": "別のコピー元の拠点を選んでください。",
+      "SOURCE_FACILITY_NOT_FOUND": "コピー元の拠点が見つからないか、有効ではありません。"
     },
     "template": {
       "system1": "主機関",

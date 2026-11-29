@@ -10,8 +10,10 @@ import { FacilityScopeError, assertEntityFacilityAccess } from '../services/faci
 import { buildErrorResponse } from '../utils/errors';
 import { EQUIPMENT_CSV_MAX_BYTES, EQUIPMENT_CSV_MAX_ROWS, EquipmentCsvError, parseEquipmentCsv } from '../services/equipmentCsv';
 import {
+    copyFacilityEquipment,
     importEquipmentRows,
     isPartOverdue,
+    loadCopyCandidates,
     loadFacilityEquipment,
     planEquipmentRows,
     summarizePlan,
@@ -188,6 +190,63 @@ router.post('/:facilityId/equipment-import', ...uploadChain, async (req: Request
         sendWriteOutcome(res, outcome);
     } catch (error) {
         sendFailure(res, error, 'EQUIPMENT_IMPORT_FAILED');
+    }
+});
+
+function readSourceFacilityId(req: Request, value: unknown, res: Response): string | null {
+    if (typeof value !== 'string' || !value) {
+        res.status(400).json(buildErrorResponse('VALIDATION_ERROR', 'sourceFacilityId is required'));
+        return null;
+    }
+    if (value === req.params.facilityId) {
+        res.status(400).json(buildErrorResponse('SAME_FACILITY', 'Choose another facility to copy from'));
+        return null;
+    }
+    return value;
+}
+
+const copyChain = [authenticate, requireRole('ADMIN'), importLimiter, requireTargetFacility];
+
+router.get('/:facilityId/equipment-copy/preview', ...copyChain, async (req: Request, res: Response) => {
+    try {
+        const sourceFacilityId = readSourceFacilityId(req, req.query.sourceFacilityId, res);
+        if (!sourceFacilityId) return;
+        const db = getTenantPrisma(req.user!.companyId);
+        await assertEntityFacilityAccess(db, req.user!, sourceFacilityId);
+        const candidates = await loadCopyCandidates(db, sourceFacilityId);
+        if (typeof candidates === 'string') {
+            sendWriteOutcome(res, { outcome: candidates });
+            return;
+        }
+        const planned = planEquipmentRows(candidates, await loadFacilityEquipment(db, req.params.facilityId));
+        res.json({ success: true, data: { summary: summarizePlan(planned) } });
+    } catch (error) {
+        sendFailure(res, error, 'EQUIPMENT_COPY_PREVIEW_FAILED');
+    }
+});
+
+router.post('/:facilityId/equipment-copy', ...copyChain, async (req: Request, res: Response) => {
+    try {
+        const options = readWriteOptions(req.body ?? {});
+        if (!options) {
+            res.status(400).json(buildErrorResponse('VALIDATION_ERROR', 'duplicates (skip or import) and operationId (UUID) are required'));
+            return;
+        }
+        const sourceFacilityId = readSourceFacilityId(req, req.body.sourceFacilityId, res);
+        if (!sourceFacilityId) return;
+        const user = req.user!;
+        const db = getTenantPrisma(user.companyId);
+        await assertEntityFacilityAccess(db, user, sourceFacilityId);
+        const outcome = await copyFacilityEquipment(db, {
+            companyId: user.companyId,
+            facilityId: req.params.facilityId,
+            actor: { id: user.id, name: user.name },
+            ...options,
+            sourceFacilityId,
+        });
+        sendWriteOutcome(res, outcome);
+    } catch (error) {
+        sendFailure(res, error, 'EQUIPMENT_COPY_FAILED');
     }
 });
 

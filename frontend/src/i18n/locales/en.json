@@ -2812,7 +2812,9 @@
   },
   "equipmentImport": {
     "importButton": "Import equipment",
+    "copyButton": "Copy equipment",
     "importTitle": "Import equipment from CSV",
+    "copyTitle": "Copy equipment from another facility",
     "importIntro": "One row per part. Save your Excel sheet as CSV (“CSV UTF-8” is best) and upload it. Nothing is saved until you confirm.",
     "rulesHint": "Dates: 29.11.2026 or 2026-11-29 (day first). Decimals: 1250,5 or 1250.5, without a thousands separator. Yes/no: yes or no. Systems are matched by name, ignoring case and extra spaces; a new name creates a new system.",
     "downloadTemplate": "Download template",
@@ -2843,6 +2845,12 @@
     "resultTitle": "Done",
     "result": "Parts created: {{parts}} · New systems: {{systems}} · Duplicates skipped: {{skipped}} · Rows with errors: {{errors}}",
     "replayed": "This import had already been saved; nothing was added twice.",
+    "copyIntro": "Copies the systems and parts of the selected facility with their names, part numbers, descriptions and maintenance intervals. History is not copied: counters start at 0 and the next maintenance counts from today.",
+    "copySource": "Copy from",
+    "copySelectPlaceholder": "Select a facility",
+    "copyNoSources": "There is no other facility to copy from.",
+    "confirmCopy": "Copy now ({{parts}})",
+    "copying": "Copying…",
     "status": {
       "ok": "Ready",
       "duplicate": "Duplicate",
@@ -2892,7 +2900,10 @@
       "FILE_TOO_LARGE": "The file must be 1 MB or smaller.",
       "FILE_NOT_CSV": "Choose a .csv file.",
       "INVALID_UPLOAD": "Upload a single CSV file.",
-      "FILE_CHANGED": "The file changed after it was checked. Check it again."
+      "FILE_CHANGED": "The file changed after it was checked. Check it again.",
+      "COPY_TOO_LARGE": "The source facility has more than {{max}} parts.",
+      "SAME_FACILITY": "Choose another facility to copy from.",
+      "SOURCE_FACILITY_NOT_FOUND": "The source facility was not found or is no longer active."
     },
     "template": {
       "system1": "Main engine",
