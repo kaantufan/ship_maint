@@ -41,6 +41,19 @@ describe('report export security boundaries', () => {
     }
   });
 
+  it.each([
+    ['x;=HYPERLINK("https://attacker.test","click")', `"x;'=HYPERLINK(""https://attacker.test"",""click"")"`],
+    ['a;+1;-2\t@x', "a;'+1;'-2\t'@x"],
+    ['a;\t=x', "a;'\t'=x"],
+  ])('neutralizes a formula trigger after a ; or tab inside the cell: %j', (value, expected) => {
+    expect(exportToCSV(report([value])).split(/\r?\n/)).toContain(expected);
+  });
+
+  it('keeps plain negative numbers and inner minus signs as they were', () => {
+    const lines = exportToCSV(report(['-5', '2026-11-29', 'a-b; c'])).split(/\r?\n/);
+    expect(lines).toEqual(expect.arrayContaining(["'-5", '2026-11-29', 'a-b; c']));
+  });
+
   it('rejects oversized CSV and JSON before returning an unbounded response', () => {
     const oversized = report(['x'.repeat(MAX_EXPORT_BYTES)]);
 

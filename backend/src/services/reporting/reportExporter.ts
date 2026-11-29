@@ -438,7 +438,9 @@ export function exportToJSON(report: ReportResult): string {
 // ─── Helpers ────────────────────────────────────────────────────────────
 
 function escapeCSV(value: string): string {
-  const neutralized = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+  // A `;`-locale Excel splits this comma file at `;` (and paste splits at tabs), so a trigger after one
+  // starts a new cell as much as a leading one does: prefix every such trigger with the apostrophe.
+  const neutralized = value.replace(/(^|[;\t])(?=[=+\-@\t\r])/g, "$1'");
   if (neutralized.includes(',') || neutralized.includes('"') || neutralized.includes('\n') || neutralized.includes('\r')) {
     return `"${neutralized.replace(/"/g, '""')}"`;
   }

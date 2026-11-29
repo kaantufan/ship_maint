@@ -230,6 +230,18 @@ describe('Reports response normalization', () => {
         expect(csv).toBe(`"value"\n"'${prefix}cmd|calc"`);
     });
 
+    it.each([
+        ['x;=HYPERLINK("https://attacker.test","click")', `"x;'=HYPERLINK(""https://attacker.test"",""click"")"`],
+        ['a;+1;-2\t@x', `"a;'+1;'-2\t'@x"`],
+        ['-5', `"'-5"`],
+        ['a-b; c', '"a-b; c"'],
+    ])('neutralizes formula triggers after ; or tab inside a cell: %j', (value, expected) => {
+        const csv = serializeGeneratedReport({
+            title: 'Formula test', summary: {}, reportData: {}, metrics: [], rows: [{ value }], columns: ['value'],
+        }, 'csv');
+        expect(csv).toBe(`"value"\n${expected}`);
+    });
+
     it('rejects oversized local CSV and JSON downloads', () => {
         const result = {
             title: 'Oversized report',
