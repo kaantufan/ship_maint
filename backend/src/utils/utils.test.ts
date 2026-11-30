@@ -12,6 +12,7 @@ const { mockPrisma, mockGenerateWorkOrderNumber, mockNotifyMobile } = vi.hoisted
         maintenanceRecord: { findUnique: vi.fn(), findFirst: vi.fn() },
         $transaction: vi.fn(),
         $executeRaw: vi.fn(),
+        $queryRaw: vi.fn(),
     },
     mockGenerateWorkOrderNumber: vi.fn(),
 }));
@@ -896,6 +897,7 @@ describe('generatePlannedWorkOrders', () => {
         vi.setSystemTime(new Date('2026-02-22T12:00:00Z'));
         mockPrisma.$transaction.mockImplementation(async (fn: (tx: typeof mockPrisma) => unknown) => fn(mockPrisma));
         mockPrisma.$executeRaw.mockResolvedValue(1);
+        mockPrisma.$queryRaw.mockResolvedValue([]);
         // The part as re-read under the lock, and "no work order generated yet".
         mockPrisma.part.findFirst.mockResolvedValue({ nextMaintenanceDate: DUE_IN_2_DAYS });
         mockPrisma.workOrder.findFirst.mockResolvedValue(null);
@@ -1421,6 +1423,34 @@ describe('generatePlannedWorkOrders', () => {
             });
             expect(mockNotifyMobile).toHaveBeenCalledWith(expect.objectContaining({ workOrderId: 'early-wo', userIds: ['tech-1', 'admin-wo'] }));
             expect(mockPrisma.workOrder.create).not.toHaveBeenCalled();
+        });
+
+        it('key-shares the rows the change-feed trigger needs before it updates the order row', async () => {
+            const part = hoursPart(1500);
+            mockPrisma.part.findMany.mockResolvedValue([part]);
+            mockPrisma.part.findFirst.mockResolvedValue(live(part));
+            mockPrisma.workOrder.findFirst.mockResolvedValueOnce({ ...earlyOrder });
+            const steps: string[] = [];
+            mockPrisma.$queryRaw.mockImplementation(async (strings: TemplateStringsArray) => {
+                steps.push(strings.join('?').replace(/\s+/g, ' '));
+                return [];
+            });
+            mockPrisma.workOrder.updateMany.mockImplementation(async () => { steps.push('update order'); return { count: 1 }; });
+
+            await generatePlannedWorkOrders();
+
+            // Company, then the assignee and creator (sorted), then the facility, then the order row.
+            expect(steps).toEqual([
+                'SELECT "id" FROM "companies" WHERE "id" = ? FOR KEY SHARE',
+                'SELECT "id" FROM "users" WHERE "id" IN (?) AND "companyId" = ? ORDER BY "id" FOR KEY SHARE',
+                'SELECT "id" FROM "facilities" WHERE "id" = ? AND "companyId" = ? FOR KEY SHARE',
+                'update order',
+            ]);
+            const [companyCall, userCall, facilityCall] = mockPrisma.$queryRaw.mock.calls;
+            expect(companyCall.slice(1)).toEqual(['comp-wo']);
+            expect((userCall[1] as { values: unknown[] }).values).toEqual(['admin-wo', 'tech-1']);
+            expect(userCall[2]).toBe('comp-wo');
+            expect(facilityCall.slice(1)).toEqual(['fac1', 'comp-wo']);
         });
 
         it('never escalates an order twice, so a due date set by hand afterwards stands', async () => {

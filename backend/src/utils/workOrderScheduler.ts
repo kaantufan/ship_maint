@@ -32,6 +32,26 @@ export async function lockPlannedWorkOrderPart(
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`planned-work-order:${companyId}:${partId}`}, 0))`;
 }
 
+/**
+ * Updating a work order fires the mobile change-feed trigger, whose event inserts take key-share
+ * locks on the company, the assignee and creator rows and the facility. A web or mobile start holds
+ * those rows for update and then waits for the order row, so take them before the order row, in the
+ * order those writers use (company, users, facility).
+ */
+async function keyShareChangeFeedParents(
+    tx: Pick<Prisma.TransactionClient, '$queryRaw'>,
+    companyId: string,
+    order: { facilityId: string | null; assignedToId: string | null; createdById: string | null },
+): Promise<void> {
+    if (!order.facilityId) return; // the trigger writes nothing for an order without a facility
+    const userIds = [...new Set([order.assignedToId, order.createdById].filter((id): id is string => id !== null))].sort();
+    await tx.$queryRaw`SELECT "id" FROM "companies" WHERE "id" = ${companyId} FOR KEY SHARE`;
+    if (userIds.length > 0) {
+        await tx.$queryRaw`SELECT "id" FROM "users" WHERE "id" IN (${Prisma.join(userIds)}) AND "companyId" = ${companyId} ORDER BY "id" FOR KEY SHARE`;
+    }
+    await tx.$queryRaw`SELECT "id" FROM "facilities" WHERE "id" = ${order.facilityId} AND "companyId" = ${companyId} FOR KEY SHARE`;
+}
+
 /** A planned order that already covers the part's cycle: open, or completed and awaiting approval. */
 export function coveringPlannedWorkOrderWhere(companyId: string, partId: string): Prisma.WorkOrderWhereInput {
     return {
@@ -212,6 +232,7 @@ async function generateForPart(part: SchedulerPart, now: Date, companyAdminIds: 
                 if (hoursReached && (openOrder.status === 'DRAFT' || openOrder.status === 'OPEN')
                     && openOrder.auditTrail.length === 0
                     && (openOrder.dueDate === null || openOrder.dueDate.getTime() > escalatedAt.getTime())) {
+                    await keyShareChangeFeedParents(tx, companyId, openOrder);
                     const escalated = await tx.workOrder.updateMany({
                         where: {
                             id: openOrder.id, companyId, version: openOrder.version, status: openOrder.status,
