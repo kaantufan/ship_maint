@@ -381,16 +381,24 @@ describe('AuthService', () => {
         describe('new-device mail after a logout', () => {
             const newDeviceMails = () => mockPrisma.notificationOutbox.create.mock.calls
                 .filter((args: unknown[]) => (args[0] as { data: { eventType: string } }).data.eventType === 'SECURITY_NEW_DEVICE_LOGIN');
-            const loginWithHistory = async (history: Array<{ userAgent: string; ipAddress: string; lastIpAddress: string }>) => {
+            type History = { userAgent: string; ipAddress: string; lastIpAddress: string; lastActiveAt?: Date };
+            const loginWithHistory = async (history: History[]) => {
                 mockPrisma.refreshToken.create.mockResolvedValue({ id: 'refresh-new' });
-                // First read: active sessions (none, the user logged out). Second: recent switched-off ones.
-                mockPrisma.deviceSession.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce(history);
+                // First read: active sessions (none, the user logged out). Second: switched-off ones, filtered
+                // by the query's lastActiveAt bounds as the database would.
+                mockPrisma.deviceSession.findMany.mockResolvedValueOnce([]).mockImplementationOnce(async (
+                    args: { where: { lastActiveAt: { gte: Date; gt: Date } } },
+                ) => history
+                    .map((session) => ({ ...session, lastActiveAt: session.lastActiveAt ?? new Date(Date.now() - 3_600_000) }))
+                    .filter((session) => session.lastActiveAt >= args.where.lastActiveAt.gte
+                        && session.lastActiveAt > args.where.lastActiveAt.gt));
                 return service.generateLoginSession('user-1', 'company-1', 'password123', request);
             };
             const sameBrowser = 'Mozilla/5.0 (Windows NT 10.0) Chrome/121.0';
+            const sameDevice = { userAgent: sameBrowser, ipAddress: '10.0.0.77', lastIpAddress: '10.0.0.77' };
 
-            it('does not mail when the same browser family and OS was used on the same network in the last 90 days', async () => {
-                const result = await loginWithHistory([{ userAgent: sameBrowser, ipAddress: '10.0.0.77', lastIpAddress: '10.0.0.77' }]);
+            it('does not mail after a plain logout and re-login on the same browser and network', async () => {
+                const result = await loginWithHistory([sameDevice]);
 
                 expect(result?.isNewDevice).toBe(true);
                 expect(mockPrisma.deviceSession.create).toHaveBeenCalledOnce();
@@ -400,13 +408,31 @@ describe('AuthService', () => {
                         userId: 'user-1',
                         companyId: 'company-1',
                         isActive: false,
-                        lastActiveAt: { gte: expect.any(Date) },
+                        lastActiveAt: { gte: expect.any(Date), gt: buildAuthorizationState().updatedAt },
                     },
                 }));
                 const since = mockPrisma.deviceSession.findMany.mock.calls.at(-1)?.[0].where.lastActiveAt.gte as Date;
-                expect(Date.now() - since.getTime()).toBeGreaterThanOrEqual(90 * 86_400_000 - 5_000);
-                expect(Date.now() - since.getTime()).toBeLessThanOrEqual(90 * 86_400_000 + 5_000);
+                expect(Date.now() - since.getTime()).toBeGreaterThanOrEqual(30 * 86_400_000 - 5_000);
+                expect(Date.now() - since.getTime()).toBeLessThanOrEqual(30 * 86_400_000 + 5_000);
             });
+
+            it('mails again once the same device was last seen more than 30 days ago', async () => {
+                await loginWithHistory([{ ...sameDevice, lastActiveAt: new Date(Date.now() - 31 * 86_400_000) }]);
+
+                expect(newDeviceMails()).toHaveLength(1);
+            });
+
+            // Each of these moves the user row's updatedAt past the old session's last activity (they are
+            // pinned below and in routes/auth.test.ts); a plain logout does not.
+            it.each(['a device removal', 'log out everywhere', 'a password change', 'refresh-token reuse detection'])(
+                'mails for the same browser and network after %s', async () => {
+                    mockPrisma.user.findFirst.mockResolvedValue(buildAuthorizationState({ updatedAt: new Date(Date.now() - 600_000) }));
+
+                    await loginWithHistory([sameDevice]);
+
+                    expect(newDeviceMails()).toHaveLength(1);
+                },
+            );
 
             it('also recognises the network the old session was last active on', async () => {
                 await loginWithHistory([{ userAgent: sameBrowser, ipAddress: '192.0.2.4', lastIpAddress: '10.0.0.200' }]);
@@ -777,6 +803,31 @@ describe('AuthService', () => {
             });
         });
 
+        it('on reuse also moves the authorization version and switches the sessions off, so the next login mails', async () => {
+            const storedToken = buildRefreshToken({
+                id: 'old-rotated-token',
+                revokedAt: new Date(Date.now() - REFRESH_ROTATION_RETRY_GRACE_MS - 1),
+                replacedBy: 'replacement-hash',
+                user: buildUser({ id: 'user-1' }),
+            });
+            mockPrisma.refreshToken.findUnique.mockResolvedValue(storedToken);
+            const previous = new Date('2026-11-01T00:00:00.000Z');
+            mockPrisma.user.findFirst.mockResolvedValue({ updatedAt: previous });
+            mockPrisma.user.updateMany.mockResolvedValue({ count: 1 });
+
+            await expect(service.refreshTokens('replayed-old-token')).resolves.toBeNull();
+
+            expect(mockPrisma.user.updateMany).toHaveBeenCalledWith({
+                where: { id: storedToken.userId, companyId: storedToken.companyId, updatedAt: previous },
+                data: { updatedAt: expect.any(Date) },
+            });
+            expect((mockPrisma.user.updateMany.mock.calls[0][0].data.updatedAt as Date).getTime()).toBeGreaterThan(previous.getTime());
+            expect(mockPrisma.deviceSession.updateMany).toHaveBeenCalledWith({
+                where: { userId: storedToken.userId, companyId: storedToken.companyId, isActive: true },
+                data: { isActive: false },
+            });
+        });
+
         it('should return null and revoke token when it is expired', async () => {
             const storedToken = buildRefreshToken({
                 id: 'token-1',
@@ -985,6 +1036,9 @@ describe('AuthService', () => {
                 },
                 data: { isActive: false },
             });
+            // A plain logout leaves the user row alone, so the same device stays known for the new-device mail.
+            expect(mockPrisma.user.updateMany).not.toHaveBeenCalled();
+            expect(mockPrisma.user.update).not.toHaveBeenCalled();
         });
 
         it('should return false when token does not exist or is already revoked', async () => {

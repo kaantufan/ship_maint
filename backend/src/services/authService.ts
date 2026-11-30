@@ -103,7 +103,7 @@ interface LockoutRule {
 
 const MINUTE_MS = 60 * 1000;
 const HOUR_MS = 60 * MINUTE_MS;
-const KNOWN_DEVICE_WINDOW_MS = 90 * 24 * HOUR_MS;
+const KNOWN_DEVICE_WINDOW_MS = 30 * 24 * HOUR_MS;
 
 /**
  * Failed-login lockout thresholds.
@@ -604,7 +604,10 @@ export class AuthService {
                 const deviceSessionId = crypto.randomUUID();
                 const deviceSessionCreatedAt = new Date();
                 // Logout switches the session off, so a re-login always makes a new row. Mail only when no
-                // session of this user in the last 90 days had the same browser family + OS on the same network.
+                // session of this user in the last 30 days had the same browser family + OS on the same network.
+                // A session last active before the user row's updatedAt does not count: device removal,
+                // log-out-everywhere, refresh-token reuse, password changes and deactivation all move it,
+                // a plain logout does not.
                 const network = ipNetwork(ipAddress);
                 const recentSessions: Array<{ userAgent: string; ipAddress: string; lastIpAddress: string }> = network
                     ? await tx.deviceSession.findMany({
@@ -612,7 +615,10 @@ export class AuthService {
                             userId,
                             companyId,
                             isActive: false,
-                            lastActiveAt: { gte: new Date(now.getTime() - KNOWN_DEVICE_WINDOW_MS) },
+                            lastActiveAt: {
+                                gte: new Date(now.getTime() - KNOWN_DEVICE_WINDOW_MS),
+                                gt: authorizationState.updatedAt,
+                            },
                         },
                         select: { userAgent: true, ipAddress: true, lastIpAddress: true },
                         orderBy: { lastActiveAt: 'desc' },
@@ -763,6 +769,20 @@ export class AuthService {
                         throw new RefreshAlreadyRotatedError();
                     }
                 }
+                // Reuse of a rotated token means it was copied: end everything, like "log out everywhere".
+                // The authorization bump voids every access token of the user (web and mobile) and makes
+                // the next login from any of these devices send the new-device mail again.
+                // The user row is already locked above.
+                const owner = await tx.user.findFirst({
+                    where: { id: discoveredToken.userId, companyId: discoveredToken.companyId },
+                    select: { updatedAt: true },
+                });
+                if (owner) {
+                    await tx.user.updateMany({
+                        where: { id: discoveredToken.userId, companyId: discoveredToken.companyId, updatedAt: owner.updatedAt },
+                        data: { updatedAt: nextAuthorizationUpdatedAt(owner.updatedAt) },
+                    });
+                }
                 await tx.refreshToken.updateMany({
                     where: {
                         userId: discoveredToken.userId,
@@ -770,6 +790,10 @@ export class AuthService {
                         revokedAt: null,
                     },
                     data: { revokedAt: new Date() },
+                });
+                await tx.deviceSession.updateMany({
+                    where: { userId: discoveredToken.userId, companyId: discoveredToken.companyId, isActive: true },
+                    data: { isActive: false },
                 });
                 return null;
             }

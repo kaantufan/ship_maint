@@ -71,11 +71,15 @@ bölümü). Aşağıdakiler kodun dışında, sırayla senin yapacağın işler.
   birkaç denemeden sonra kalıcı olarak düşer (sessizce: kullanıcı yalnızca
   "posta kuyruğa alındı" mesajını görür). Davetlerde durum Erişim
   Yönetimi'nde görünür ve yeniden gönderilebilir.
-- **Yeni cihaz girişi postası** artık yalnızca son 90 günde aynı tarayıcı
+- **Yeni cihaz girişi postası** artık yalnızca son 30 günde aynı tarayıcı
   ailesi ve işletim sistemiyle aynı ağdan (IPv4 /24, IPv6 /48) giriş
   yapılmamışsa gider; çıkış yapıp aynı tarayıcıdan, aynı ağdan yeniden
-  girmek posta üretmez. Bedeli: parolayı ele geçiren biri aynı ağda aynı
-  tarayıcı/işletim sistemini kullanırsa uyarı gitmez.
+  girmek posta üretmez. Cihaz kaldırma, "her yerden çıkış", şifre
+  değişikliği, hesabın kapatılması ya da çalınmış oturum anahtarının yeniden
+  kullanılması geçmişi sıfırlar: ondan sonraki ilk giriş yine posta üretir.
+  Bedeli: parolayı ele geçiren biri, kullanıcının son 30 gün içinde ve bu
+  olaylardan sonra kullandığı ağda aynı tarayıcı/işletim sistemini
+  kullanırsa uyarı gitmez.
 - **Reply-To bir Gmail adresi.** `noreply@neryth.com` gönderenle birlikte
   ücretsiz posta Reply-To, spam filtreleri için hafif bir olumsuz sinyal.
   Cloudflare Email Routing ile `support@neryth.com` adresini bu kutuya
