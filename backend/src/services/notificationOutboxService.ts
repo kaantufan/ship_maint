@@ -168,7 +168,8 @@ async function withRecipientScopeLock<T>(
 }
 
 function validActionUrl(value: string): boolean {
-  if (!value.startsWith('/') || value.startsWith('//')) return false;
+  // URL parsing treats a backslash like a slash, so "/\host" would leave the app origin.
+  if (!value.startsWith('/') || value.startsWith('//') || value.includes('\\')) return false;
   return !Array.from(value).some((character) => {
     const code = character.charCodeAt(0);
     return code < 32 || code === 127;
@@ -405,13 +406,19 @@ async function deliverInApp(db: TenantPrismaClient, row: ClaimedOutboxRow, notif
   });
 }
 
+// The row stores an in-app path; a mail needs it absolute, and only on the configured app origin.
+function appLink(path: string): string | undefined {
+  if (!validActionUrl(path)) return undefined;
+  const link = new URL(path, config.appUrl);
+  return link.origin === new URL(config.appUrl).origin ? link.toString() : undefined;
+}
+
 async function deliverEmail(row: ClaimedOutboxRow, policyType: string, correlationId: string) {
   if (!row.recipientEmailSnapshot) throw new Error('NOTIFICATION_EMAIL_MISSING');
   const rendered = renderEmailTemplate('PROCUREMENT_EVENT', {
     title: row.title,
     message: row.message,
-    // The row stores an in-app path (validActionUrl); a mail needs it absolute on the configured app origin.
-    actionUrl: new URL(row.actionUrl, config.appUrl).toString(),
+    actionUrl: appLink(row.actionUrl),
     eventType: policyType,
     payload: row.payload,
   });
