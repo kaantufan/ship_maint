@@ -1162,6 +1162,13 @@ describe('mobile field request boundary', () => {
         expect(advisoryQuery?.values).toEqual([
             scopedHash.readInt32BE(0), scopedHash.readInt32BE(4),
         ]);
+        // The web review's order (user, facility, assignment) even without a subscription lock.
+        const lockSteps = vi.mocked(db.$queryRaw).mock.calls.map(([query]) => {
+            const sql = queryText(query);
+            return sql.includes('pg_advisory_xact_lock') ? 'advisory' : sql.match(/FROM "(\w+)"/)?.[1];
+        });
+        expect(lockSteps).toEqual(['mobile_devices', 'users', 'facilities', 'facility_assignments', 'advisory']);
+        expect(queryText(vi.mocked(db.$queryRaw).mock.calls[1]![0])).toMatch(/FOR UPDATE\s*$/);
         expect(mocks.reviewMaintenanceRecordMock).toHaveBeenCalledWith(
             mocks.transactionDb,
             MAINTENANCE_RECORD_ID,

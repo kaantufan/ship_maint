@@ -58,7 +58,7 @@ type PersistedWorkOrderCommentEvent = {
     attachments: unknown;
     createdAt: Date;
     updatedAt: Date;
-    user: { id: string; name: string; email: string } | null;
+    user: { id: string; name: string } | null;
     isUpdate?: true;
 };
 
@@ -790,7 +790,7 @@ export const initSocketServer = (httpServer: HttpServer, originPolicy: SocketOri
                                 attachments: [],
                             },
                             include: {
-                                user: { select: { id: true, name: true, email: true } },
+                                user: { select: { id: true, name: true } },
                             },
                         });
                         return { comment, room: lockedRoom, actor: access.actor };
@@ -803,7 +803,6 @@ export const initSocketServer = (httpServer: HttpServer, originPolicy: SocketOri
                     user: {
                         id: locked.actor.id,
                         name: locked.actor.name,
-                        email: locked.comment.user?.email ?? '',
                     }
                 };
 

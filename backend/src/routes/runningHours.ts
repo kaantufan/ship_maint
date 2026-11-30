@@ -3,7 +3,7 @@ import { requireRole } from '../middleware/requireRole';
 import { validationResult } from 'express-validator';
 import { getTenantPrisma, type TenantPrismaClient } from '../config/tenantPrisma';
 import { authenticate, validateRunningHoursLog } from '../middleware';
-import { LogAction, NotificationType } from '@prisma/client';
+import { LogAction, NotificationType, UserRole } from '@prisma/client';
 import logger from '../config/logger';
 import { parsePositiveInteger } from '../utils/queryParams';
 import { createBulkNotifications } from '../utils/notifications';
@@ -148,30 +148,9 @@ async function recordRunningHoursReading(
             }
         });
 
-        // Advance the counter with a compare-and-set predicate. The
-        // initial read above is only an authorization/UX snapshot;
-        // concurrent readings must never be able to move the counter
-        // backwards after a larger reading has committed.
-        // A correction only applies while the counter still holds the value the admin's dialog showed.
-        const counterUpdate = await tx.part.updateMany({
-            where: {
-                id: partId,
-                currentRunningHours: isCorrection ? expectedCurrent : { lte: reading },
-                // Every correction is decided against the last-maintenance reading it read: an approval
-                // committed meanwhile answers 409, and the retry then lowers it if needed.
-                ...(isCorrection ? { lastMaintenanceHours: part.lastMaintenanceHours } : {}),
-            },
-            data: {
-                currentRunningHours: reading,
-                ...(lowersLastMaintenance ? {
-                    lastMaintenanceHours: reading,
-                    ...(part.maintenanceIntervalHours ? { nextMaintenanceHours: reading + part.maintenanceIntervalHours } : {}),
-                } : {}),
-            },
-        });
-        if (counterUpdate.count !== 1) {
-            throw new RunningHoursConflictError();
-        }
+        // Both log rows go in before the part row is locked: their foreign keys key-share the user,
+        // the company and (activity log) the facility, which approvals and record writers hold for
+        // update before they wait for the part. A refused compare-and-set below rolls them back.
         if (isCorrection) {
             await tx.activityLog.create({
                 data: {
@@ -197,15 +176,46 @@ async function recordRunningHoursReading(
             });
         }
 
+        // Advance the counter with a compare-and-set predicate. The
+        // initial read above is only an authorization/UX snapshot;
+        // concurrent readings must never be able to move the counter
+        // backwards after a larger reading has committed.
+        // A correction only applies while the counter still holds the value the admin's dialog showed.
+        const counterUpdate = await tx.part.updateMany({
+            where: {
+                id: partId,
+                currentRunningHours: isCorrection ? expectedCurrent : { lte: reading },
+                // Every correction is decided against the last-maintenance reading it read: an approval
+                // committed meanwhile answers 409, and the retry then lowers it if needed.
+                ...(isCorrection ? { lastMaintenanceHours: part.lastMaintenanceHours } : {}),
+            },
+            data: {
+                currentRunningHours: reading,
+                ...(lowersLastMaintenance ? {
+                    lastMaintenanceHours: reading,
+                    ...(part.maintenanceIntervalHours ? { nextMaintenanceHours: reading + part.maintenanceIntervalHours } : {}),
+                } : {}),
+            },
+        });
+        if (counterUpdate.count !== 1) {
+            throw new RunningHoursConflictError();
+        }
         return created;
     });
+
+    // The counter before this reading. A forward reading notifies only when it crosses a threshold,
+    // so re-sending the same or a later reading past it notifies nobody again. A correction (admin,
+    // guarded by the counter it saw, so it cannot be replayed) notifies on the state it leaves.
+    // shortcut: read before the write, so two concurrent readings crossing together may both notify.
+    const previousHours = part.currentRunningHours;
+    const crosses = (threshold: number) => isCorrection || previousHours < threshold;
 
     // Check if maintenance is due based on hours (fire-and-forget)
     try {
         if (nextMaintenanceHours !== null && nextMaintenanceHours !== undefined) {
             const hoursRemaining = nextMaintenanceHours - reading;
 
-            if (hoursRemaining <= 0) {
+            if (hoursRemaining <= 0 && crosses(nextMaintenanceHours)) {
                 // OVERDUE by hours
                 const assignedUserIds = part.assignments.map(a => a.userId);
                 const companyAdmins = await db.user.findMany({
@@ -237,7 +247,8 @@ async function recordRunningHoursReading(
                         user.companyId
                     );
                 }
-            } else if (hoursRemaining <= part.warningHoursBefore) {
+            } else if (hoursRemaining > 0 && hoursRemaining <= part.warningHoursBefore
+                && crosses(nextMaintenanceHours - part.warningHoursBefore)) {
                 // WARNING — approaching hours threshold
                 const assignedUserIds = part.assignments.map(a => a.userId);
                 const companyAdmins = await db.user.findMany({
@@ -280,7 +291,8 @@ async function recordRunningHoursReading(
     let workOrder: { id: string; workOrderNumber: string } | null = null;
     const hoursRemaining = nextMaintenanceHours != null ? nextMaintenanceHours - reading : null;
     const due = hoursRemaining !== null && hoursRemaining <= part.warningHoursBefore;
-    if (due) {
+    // An unchanged counter cannot make the part newly due; the scheduler covers it as before.
+    if (due && reading !== previousHours) {
         try {
             workOrder = await generatePlannedWorkOrderForPart(user.companyId, partId);
         } catch (scheduleErr) {
@@ -528,13 +540,15 @@ router.get('/:partId/running-hours', authenticate, async (req: Request, res: Res
         }
 
         const skip = (page - 1) * limit;
+        // Who recorded a reading is personnel data; REQUESTER sees the readings only (as in the history).
+        const hidePeople = user.role === UserRole.REQUESTER;
 
         const [logs, total] = await Promise.all([
             db.runningHoursLog.findMany({
                 where: { partId },
-                include: {
-                    recordedBy: { select: { id: true, name: true } }
-                },
+                ...(hidePeople
+                    ? { select: { id: true, reading: true, notes: true, recordedAt: true, createdAt: true, partId: true, companyId: true } }
+                    : { include: { recordedBy: { select: { id: true, name: true } } } }),
                 orderBy: { recordedAt: 'desc' },
                 skip,
                 take: Number(limit)
@@ -553,6 +567,10 @@ router.get('/:partId/running-hours', authenticate, async (req: Request, res: Res
             }
         });
     } catch (error) {
+        if (error instanceof FacilityScopeError) {
+            sendRunningHoursError(res, error.status, error.code, error.message);
+            return;
+        }
         logger.error('Error fetching running hours logs', { error });
         sendRunningHoursError(
             res,

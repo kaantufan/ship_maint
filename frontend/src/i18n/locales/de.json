@@ -1555,6 +1555,7 @@
     "MANUAL_FILE_INVALID": "Diese Datei kann nicht hochgeladen werden: Der Dateityp ist nicht erlaubt oder der Inhalt passt nicht zum Typ. Prüfen Sie die Datei und versuchen Sie es erneut.",
     "MANUAL_MOVE_ADMIN_REQUIRED": "Nur ein Admin kann ein Dokument in eine andere Anlage verschieben.",
     "EMAIL_ALREADY_IN_USE": "Diese E-Mail-Adresse wird bereits verwendet. Verwenden Sie eine andere Adresse.",
+    "TENANT_ACCESS_USERNAME_CONFLICT": "Gleichzeitig wurde eine andere Person mit demselben Namen hinzugefügt. Versuchen Sie es erneut.",
     "PERSONNEL_STATE_CHANGED": "Das Konto dieser Person wurde inzwischen geändert. Laden Sie die Seite neu und versuchen Sie es erneut.",
     "STALE_VERSION": "Dieses Konto wurde inzwischen geändert. Laden Sie die Seite neu und versuchen Sie es erneut.",
     "INVALID_RANK": "Die gewählte Personalaufgabe (Rang) ist ungültig. Wählen Sie eine andere.",

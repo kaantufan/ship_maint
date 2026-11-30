@@ -1555,6 +1555,7 @@
     "MANUAL_FILE_INVALID": "Este arquivo não pode ser enviado: o tipo não é permitido ou o conteúdo não corresponde ao tipo. Verifique o arquivo e tente novamente.",
     "MANUAL_MOVE_ADMIN_REQUIRED": "Somente um administrador pode mover um documento para outra instalação.",
     "EMAIL_ALREADY_IN_USE": "Este endereço de e-mail já está em uso. Use outro endereço.",
+    "TENANT_ACCESS_USERNAME_CONFLICT": "Outra pessoa com o mesmo nome estava sendo adicionada no mesmo momento. Tente novamente.",
     "PERSONNEL_STATE_CHANGED": "A conta desta pessoa mudou nesse meio-tempo. Recarregue a página e tente novamente.",
     "STALE_VERSION": "Esta conta mudou nesse meio-tempo. Recarregue a página e tente novamente.",
     "INVALID_RANK": "A função do pessoal (cargo) selecionada não é válida. Escolha outra.",

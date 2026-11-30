@@ -642,6 +642,37 @@ describe('PUT /parts/:id last maintenance once records exist (review point 3)', 
         });
     });
 
+    it('key-shares company, actor and facility before it updates the part, then writes the log', async () => {
+        db.maintenanceRecord.findFirst.mockResolvedValue(null);
+        db.part.findFirst.mockResolvedValue({ ...entered, system: { facilityId: 'facility-1' } });
+        const steps: string[] = [];
+        db.$queryRaw.mockImplementation(async (strings: TemplateStringsArray) => { steps.push(strings.join('?')); return []; });
+        db.part.updateMany.mockImplementation(async () => { steps.push('update part'); return { count: 1 }; });
+        db.activityLog.create.mockImplementation(async () => { steps.push('activity log'); return {}; });
+
+        expect((await put({ lastMaintenanceDate: '2026-11-01' })).statusCode).toBe(200);
+
+        expect(steps).toEqual([
+            'SELECT "id" FROM "companies" WHERE "id" = ? FOR KEY SHARE',
+            'SELECT "id" FROM "users" WHERE "id" = ? AND "companyId" = ? FOR KEY SHARE',
+            'SELECT "id" FROM "facilities" WHERE "id" = ? AND "companyId" = ? FOR KEY SHARE',
+            'update part',
+            'activity log',
+        ]);
+        expect(db.$queryRaw.mock.calls.map((call) => call.slice(1))).toEqual([
+            ['company-1'], ['admin-1', 'company-1'], ['facility-1', 'company-1'],
+        ]);
+    });
+
+    it('takes no row lock for an edit that writes no log row', async () => {
+        db.part.findFirst.mockResolvedValue({ ...entered, system: { facilityId: 'facility-1' } });
+
+        expect((await put({ name: 'Renamed' })).statusCode).toBe(200);
+
+        expect(db.$queryRaw).not.toHaveBeenCalled();
+        expect(db.part.updateMany).toHaveBeenCalledTimes(1);
+    });
+
     it('neither checks records nor logs when the stored values are sent back unchanged', async () => {
         const res = await put({ name: 'Pump', lastMaintenanceDate: '2026-09-10', lastMaintenanceHours: 1000 });
 

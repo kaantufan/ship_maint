@@ -599,7 +599,13 @@ export const adminAiUsageAPI = {
 };
 
 export const adminSupportAPI = {
-    list: async (params: { companyId?: string; status?: string } = {}) => extractAdminData<Array<{ id: string; subject: string; status: string; lastMessageAt: string; company: { id: string; name: string }; createdByUser: { id: string; name: string; email: string }; messages: Array<{ body: string; createdAt: string }>; _count?: { messages: number } }>>((await adminApi.get('/admin/support/threads', { params })).data),
+    list: async (params: { companyId?: string; status?: string; page?: number } = {}) => {
+        const body = (await adminApi.get('/admin/support/threads', { params })).data;
+        return {
+            threads: extractAdminData<Array<{ id: string; subject: string; status: string; lastMessageAt: string; company: { id: string; name: string }; createdByUser: { id: string; name: string; email: string }; messages: Array<{ body: string; createdAt: string }>; _count?: { messages: number } }>>(body),
+            hasMore: body?.pagination?.hasMore === true,
+        };
+    },
     summary: async () => extractAdminData<AdminSupportSummary>((await adminApi.get('/admin/support/summary')).data),
     updateFeedbackStatus: async (id: string, status: AdminFeedbackStatus) => { await adminApi.patch(`/admin/support/feedback/${id}`, { status }); },
     get: async (id: string) => extractAdminData<any>((await adminApi.get(`/admin/support/threads/${id}`)).data),

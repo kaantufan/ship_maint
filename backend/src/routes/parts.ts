@@ -263,6 +263,25 @@ export async function updatePartWithVersion(
             return { outcome: 'invalid', ...schedule.error } as const;
         }
 
+        const finalLastDate = lastDateChanged ? (changes.lastMaintenanceDate as Date | null) : existing.lastMaintenanceDate;
+        const finalLastHours = schedule.data.lastMaintenanceHours !== undefined
+            ? (schedule.data.lastMaintenanceHours as number | null)
+            : lastHoursChanged ? (changes.lastMaintenanceHours as number | null) : existing.lastMaintenanceHours;
+        const lastMaintenanceChanged = !sameTime(finalLastDate, existing.lastMaintenanceDate) || finalLastHours !== existing.lastMaintenanceHours;
+        // The log rows written after the part update key-share the company, the actor and the facility
+        // through their foreign keys. Approvals and record writers hold those for update and then wait
+        // for the part, so take the key-share locks first (company, user, facility), as they do.
+        // The rows cannot be inserted first: a refused compare-and-set below commits as a conflict.
+        if ((counterChanged || lastMaintenanceChanged) && typeof tx.$queryRaw === 'function') {
+            await tx.$queryRaw`SELECT "id" FROM "companies" WHERE "id" = ${companyId} FOR KEY SHARE`;
+            if (actorId) {
+                await tx.$queryRaw`SELECT "id" FROM "users" WHERE "id" = ${actorId} AND "companyId" = ${companyId} FOR KEY SHARE`;
+            }
+            if (lastMaintenanceChanged && existing.system?.facilityId) {
+                await tx.$queryRaw`SELECT "id" FROM "facilities" WHERE "id" = ${existing.system.facilityId} AND "companyId" = ${companyId} FOR KEY SHARE`;
+            }
+        }
+
         const updated = await tx.part.updateMany({
             where: {
                 ...activePartScope,
@@ -278,11 +297,6 @@ export async function updatePartWithVersion(
         if (updated.count !== 1) {
             return { outcome: 'conflict' } as const;
         }
-        const finalLastDate = lastDateChanged ? (changes.lastMaintenanceDate as Date | null) : existing.lastMaintenanceDate;
-        const finalLastHours = schedule.data.lastMaintenanceHours !== undefined
-            ? (schedule.data.lastMaintenanceHours as number | null)
-            : lastHoursChanged ? (changes.lastMaintenanceHours as number | null) : existing.lastMaintenanceHours;
-        const lastMaintenanceChanged = !sameTime(finalLastDate, existing.lastMaintenanceDate) || finalLastHours !== existing.lastMaintenanceHours;
         const recorder = actorId && (counterChanged || lastMaintenanceChanged)
             ? await tx.user.findFirst({ where: { id: actorId }, select: { name: true } })
             : null;

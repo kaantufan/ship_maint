@@ -4,6 +4,7 @@ import logger from '../config/logger';
 import { isRoleAtLeast } from '../config/rbac';
 import { isTenantAdmin, type FacilityScopeUser } from './facilityScopeService';
 import { generateWorkOrderNumber } from './workOrderService';
+import { coveringPlannedWorkOrderWhere, lockPlannedWorkOrderPart } from '../utils/workOrderScheduler';
 
 export type PMActor = FacilityScopeUser;
 
@@ -226,31 +227,32 @@ async function resolveAuthorizedPart(
 }
 
 /**
- * Lock the canonical parent chain in a stable order, then resolve it again.
- * This prevents a Part re-parent or assignment revocation from landing between
- * authorization and a PM-trigger/create mutation in the same transaction.
+ * Lock the parent chain top-down, in the order maintenance record create/update/delete and
+ * approvals use (the caller has already locked the user): facility, assignment, system, then
+ * the part with FOR NO KEY UPDATE. The facility is read before it is locked, so the chain is
+ * resolved again afterwards and a part or system that moved in between fails closed.
  */
 async function lockAndResolveAuthorizedPart(
     tx: PrismaLike,
     actor: LivePMActor,
     partId: string,
 ): Promise<AuthorizedPart> {
-    if (typeof tx.$queryRaw !== 'function') return resolveAuthorizedPart(tx, actor, partId);
+    const part = await resolveAuthorizedPart(tx, actor, partId);
+    if (typeof tx.$queryRaw !== 'function') return part;
 
-    await tx.$queryRaw`SELECT "id" FROM "parts" WHERE "id" = ${partId} AND "companyId" = ${actor.companyId} FOR UPDATE`;
-
-    let part = await resolveAuthorizedPart(tx, actor, partId);
-    await tx.$queryRaw`SELECT "id" FROM "systems" WHERE "id" = ${part.system.id} AND "companyId" = ${actor.companyId} FOR UPDATE`;
-
-    // System.facilityId is now stable. Resolve once more before locking the
-    // resulting facility and assignment rows.
-    part = await resolveAuthorizedPart(tx, actor, partId);
-    await tx.$queryRaw`SELECT "id" FROM "facilities" WHERE "id" = ${part.system.facilityId} AND "companyId" = ${actor.companyId} FOR UPDATE`;
+    const { facilityId } = part.system;
+    await tx.$queryRaw`SELECT "id" FROM "facilities" WHERE "id" = ${facilityId} AND "companyId" = ${actor.companyId} FOR UPDATE`;
     if (!isTenantAdmin(actor.role)) {
-        await tx.$queryRaw`SELECT "id" FROM "facility_assignments" WHERE "userId" = ${actor.id} AND "facilityId" = ${part.system.facilityId} AND "companyId" = ${actor.companyId} FOR UPDATE`;
+        await tx.$queryRaw`SELECT "id" FROM "facility_assignments" WHERE "userId" = ${actor.id} AND "facilityId" = ${facilityId} AND "companyId" = ${actor.companyId} FOR UPDATE`;
     }
+    await tx.$queryRaw`SELECT "id" FROM "systems" WHERE "id" = ${part.system.id} AND "companyId" = ${actor.companyId} FOR UPDATE`;
+    await tx.$queryRaw`SELECT "id" FROM "parts" WHERE "id" = ${partId} AND "companyId" = ${actor.companyId} FOR NO KEY UPDATE`;
 
-    return resolveAuthorizedPart(tx, actor, partId);
+    const locked = await resolveAuthorizedPart(tx, actor, partId);
+    if (locked.system.id !== part.system.id || locked.system.facilityId !== facilityId) {
+        throw new PMThresholdError(404, 'PART_NOT_FOUND', 'Part not found');
+    }
+    return locked;
 }
 
 function assertFacilityAssertion(
@@ -473,6 +475,10 @@ async function runTriggerTransaction(
     currentReading: number,
 ): Promise<{ breached: number; triggered: WorkOrder[] }> {
     return db.$transaction(async (tx: PrismaLike) => {
+        // The scheduler's per-part lock before any row lock, so the two cannot both open an order.
+        if (typeof tx.$executeRaw === 'function') {
+            await lockPlannedWorkOrderPart(tx, actor.companyId, partId);
+        }
         const liveActor = await resolveLiveActor(
             tx,
             actor,
@@ -481,6 +487,14 @@ async function runTriggerTransaction(
         );
         const part = await lockAndResolveAuthorizedPart(tx, liveActor, partId);
         const canonicalFacilityId = part.system.facilityId;
+
+        // The scheduler's de-duplication rule: one open or awaiting-approval planned order per
+        // part. Thresholds are left armed, so a later check fires them once that order is closed.
+        const covering = await tx.workOrder.findFirst({
+            where: coveringPlannedWorkOrderWhere(actor.companyId, part.id),
+            select: { id: true },
+        });
+        if (covering) return { breached: 0, triggered: [] };
 
         const thresholds = await tx.pMThreshold.findMany({
             where: {
@@ -532,6 +546,8 @@ async function runTriggerTransaction(
                 },
             });
             triggered.push(workOrder);
+            // This order now covers the part: further breached thresholds stay armed (same rule).
+            break;
         }
 
         return { breached: triggered.length, triggered };

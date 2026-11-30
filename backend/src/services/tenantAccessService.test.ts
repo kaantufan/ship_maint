@@ -1085,6 +1085,56 @@ describe('tenant access email and account lifecycle mutations', () => {
         expect(await run([])).toBe('mehmet.yilmaz');
     });
 
+    describe('when a concurrent invite takes the username first', () => {
+        const usernameTaken = Object.assign(new Error('Unique constraint failed'), {
+            code: 'P2002', meta: { target: ['username', 'companyId'] },
+        });
+
+        async function invite(createResults: unknown[], usernames: string[]) {
+            const { generateUsername } = await import('../utils/usernameGenerator');
+            for (const name of usernames) vi.mocked(generateUsername).mockResolvedValueOnce(name);
+            const db = dbWith();
+            const newUser = target({ id: 'new-user', status: UserStatus.PENDING, emailVerified: false });
+            db.user.findFirst.mockReset();
+            // One email-existence check per attempt, then the created account is read back.
+            createResults.forEach(() => db.user.findFirst.mockResolvedValueOnce(null));
+            db.user.findFirst.mockResolvedValue(newUser);
+            for (const result of createResults) {
+                if (result instanceof Error) db.user.create.mockRejectedValueOnce(result);
+                else db.user.create.mockResolvedValueOnce(result);
+            }
+            lockForCreate();
+            const outcome = createTenantAccess(db, actor, { name: 'Ada Lovelace', email: 'ada@example.com', operationalRankId: 'rank-1' });
+            return { db, outcome, newUser };
+        }
+
+        it('retries once in a new transaction with a regenerated username', async () => {
+            const { db, outcome, newUser } = await invite([usernameTaken, target({ id: 'new-user', status: UserStatus.PENDING, emailVerified: false })], ['ada.lovelace', 'ada.lovelace2']);
+
+            await expect(outcome).resolves.toMatchObject({ id: newUser.id });
+            expect(db.$transaction).toHaveBeenCalledTimes(2);
+            expect(db.user.create.mock.calls.map((call: Array<{ data: { username: string } }>) => call[0].data.username))
+                .toEqual(['ada.lovelace', 'ada.lovelace2']);
+        });
+
+        it('answers a coded 409 when the regenerated username is taken too', async () => {
+            const { db, outcome } = await invite([usernameTaken, usernameTaken], ['ada.lovelace', 'ada.lovelace2']);
+
+            await expect(outcome).rejects.toMatchObject({ statusCode: 409, code: 'TENANT_ACCESS_USERNAME_CONFLICT' });
+            expect(db.$transaction).toHaveBeenCalledTimes(2);
+        });
+
+        it('does not retry another unique violation', async () => {
+            const emailTaken = Object.assign(new Error('Unique constraint failed'), {
+                code: 'P2002', meta: { target: ['email', 'companyId'] },
+            });
+            const { db, outcome } = await invite([emailTaken], ['ada.lovelace']);
+
+            await expect(outcome).rejects.toBe(emailTaken);
+            expect(db.$transaction).toHaveBeenCalledTimes(1);
+        });
+    });
+
     it('creates a pending account with assignments and handles quota, email, and rank guards', async () => {
         const db = dbWith();
         const newUser = target({ id: 'new-user', status: UserStatus.PENDING, emailVerified: false });

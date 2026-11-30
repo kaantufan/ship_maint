@@ -150,9 +150,15 @@ describe('enqueueCompanyExpiryReminders', () => {
         await enqueueCompanyExpiryReminders(db as never, 'company-1', now);
 
         expect(db.user.findMany).toHaveBeenCalledWith({
-            where: { companyId: 'company-1', role: { in: [UserRole.ADMIN, UserRole.SUPER_ADMIN] }, isActive: true, deletedAt: null },
-            select: expect.objectContaining({ id: true, name: true, status: true, passwordHash: true }),
+            where: {
+                companyId: 'company-1', role: { in: [UserRole.ADMIN, UserRole.SUPER_ADMIN] }, isActive: true, deletedAt: null,
+                // A pending account counts only with a password set, decided in the query.
+                OR: [{ status: { not: 'PENDING' } }, { passwordHash: { not: '' } }],
+            },
+            select: expect.objectContaining({ id: true, name: true, status: true }),
         });
+        // The job never loads a password hash.
+        expect(db.user.findMany.mock.calls[0][0].select).not.toHaveProperty('passwordHash');
         expect(db.certificate.findMany.mock.calls[0][0]).toMatchObject({
             where: {
                 companyId: 'company-1',
@@ -194,7 +200,7 @@ describe('enqueueCompanyExpiryReminders', () => {
             where: {
                 companyId: 'company-1',
                 facilityId: { in: ['facility-1', 'facility-2'] },
-                user: { role: UserRole.MANAGER, isActive: true, deletedAt: null },
+                user: { role: UserRole.MANAGER, isActive: true, deletedAt: null, OR: [{ status: { not: 'PENDING' } }, { passwordHash: { not: '' } }] },
             },
             select: { facilityId: true, createdAt: true, user: { select: expect.objectContaining({ id: true, name: true, status: true }) } },
         });
@@ -319,6 +325,21 @@ describe('enqueueCompanyExpiryReminders', () => {
         await enqueueCompanyExpiryReminders(db as never, 'company-1', now);
 
         expect(queuedRows(db).map((row) => row.recipientId)).toEqual(['admin-1', 'manager-1']);
+        expect(db.facilityAssignment.findMany.mock.calls[0][0].select.user.select).not.toHaveProperty('passwordHash');
+    });
+
+    it('keeps a self-registered pending admin the query found with a password set', async () => {
+        // The row carries no hash: the query's passwordHash filter already decided it is set.
+        const { passwordHash: _hash, ...owner } = person('owner-1', 'Owner', { status: 'PENDING', invitedById: null });
+        const db = tenantDb({
+            user: { findMany: vi.fn().mockResolvedValue([owner]) },
+            facilityAssignment: { findMany: vi.fn().mockResolvedValue([]) },
+        });
+        db.certificate.findMany.mockResolvedValueOnce([certificate('c-1', inDays(3))]);
+
+        await enqueueCompanyExpiryReminders(db as never, 'company-1', now);
+
+        expect(queuedRows(db).map((row) => row.recipientId)).toEqual(['owner-1']);
     });
 
     it('pages through large tenants and skips items nobody can receive or that are not yet due', async () => {

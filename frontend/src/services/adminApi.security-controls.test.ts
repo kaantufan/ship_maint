@@ -206,6 +206,13 @@ describe('remaining platform control-plane adapters', () => {
         expect(transport.get).toHaveBeenCalledWith('/admin/errors/groups', { params: { source: 'browser', days: 7, limit: 50 } });
         expect(transport.get).toHaveBeenCalledWith('/admin/errors/error-1');
 
+        // Support threads come one page at a time; a missing pagination block means no next page.
+        transport.get.mockResolvedValueOnce({ data: { data: [{ id: 'thread-1' }], pagination: { page: 2, pageSize: 50, hasMore: true } } });
+        await expect(adminSupportAPI.list({ status: 'OPEN', page: 2 })).resolves.toEqual({ threads: [{ id: 'thread-1' }], hasMore: true });
+        expect(transport.get).toHaveBeenLastCalledWith('/admin/support/threads', { params: { status: 'OPEN', page: 2 } });
+        transport.get.mockResolvedValueOnce({ data: { data: [] } });
+        await expect(adminSupportAPI.list()).resolves.toEqual({ threads: [], hasMore: false });
+
         // A degraded (503) detailed health still carries the release, so it is read, not thrown.
         transport.get.mockResolvedValueOnce({ data: { status: 'degraded', release: { sha: 'a'.repeat(40), builtAt: null } } });
         await expect(adminReleaseAPI.backend()).resolves.toEqual({ sha: 'a'.repeat(40), builtAt: null });

@@ -27,7 +27,6 @@ export interface CommentWithUser {
     user: {
         id: string;
         name: string;
-        email: string;
     };
 }
 
@@ -59,7 +58,7 @@ export const createComment = async (input: CreateCommentInput): Promise<CommentW
         },
         include: {
             user: {
-                select: { id: true, name: true, email: true },
+                select: { id: true, name: true },
             },
         },
     });
@@ -88,7 +87,7 @@ export const getCommentsByWorkOrder = async (
         where: { workOrderId },
         include: {
             user: {
-                select: { id: true, name: true, email: true },
+                select: { id: true, name: true },
             },
         },
         orderBy: { createdAt: 'asc' },
@@ -110,7 +109,7 @@ export const getCommentById = async (
         where: { id: commentId },
         include: {
             user: {
-                select: { id: true, name: true, email: true },
+                select: { id: true, name: true },
             },
         },
     });
@@ -182,7 +181,7 @@ export const updateComment = async (
         },
         include: {
             user: {
-                select: { id: true, name: true, email: true },
+                select: { id: true, name: true },
             },
         },
     });

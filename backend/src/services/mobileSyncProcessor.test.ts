@@ -634,6 +634,23 @@ describe('mobile durable-sync processor', () => {
         }
     });
 
+    it('accepts an offline start after an hours-reached escalation but not after a human edit', async () => {
+        // The scheduler's escalation changes due date and priority and keeps the version (pinned in
+        // utils.test.ts), so the phone that downloaded version 4 can still start the order.
+        const escalated = domainDb({ status: 'OPEN', version: 4, priority: 'CRITICAL', dueDate: new Date('2026-08-12T10:00:00.000Z') });
+        await expect(applyMobileOperation(escalated as never, operation('WORK_ORDER_START', { expectedVersion: 4 }) as never, actor))
+            .resolves.toMatchObject({ serverVersion: '5', payload: { status: 'IN_PROGRESS', version: 5 } });
+        expect(escalated.workOrder.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({ status: 'OPEN', version: 4 }),
+        }));
+
+        // An office edit bumps the version: the start from the older download is still refused.
+        const edited = domainDb({ status: 'OPEN', version: 5 });
+        await expect(applyMobileOperation(edited as never, operation('WORK_ORDER_START', { expectedVersion: 4 }) as never, actor))
+            .rejects.toMatchObject({ state: 'CONFLICT', code: 'WORK_ORDER_STATE_CONFLICT' });
+        expect(edited.workOrder.updateMany).not.toHaveBeenCalled();
+    });
+
     it('accepts a start of an already started work order only at the version the app read', async () => {
         const started = domainDb({ status: 'IN_PROGRESS', version: 4 });
         await expect(applyMobileOperation(started as never, operation('WORK_ORDER_START', { expectedVersion: 4 }) as never, actor))

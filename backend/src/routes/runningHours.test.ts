@@ -134,7 +134,20 @@ describe('POST /parts/:partId/running-hours downward correction (audit item 3)',
         const res = await post(UserRole.ADMIN, { reading: 125, notes: 'typo', correction: true, expectedCurrent: 1250 });
 
         expect(res.statusCode).toBe(409);
-        expect(db.activityLog.create).not.toHaveBeenCalled();
+        // The audit row is written before the part lock; the refused write fails the transaction,
+        // so the row is rolled back with it.
+        expect(db.activityLog.create).toHaveBeenCalledTimes(1);
+        await expect(db.$transaction.mock.results[0].value).rejects.toThrow();
+    });
+
+    it('writes a forward reading log before it locks the part', async () => {
+        const steps: string[] = [];
+        db.runningHoursLog.create.mockImplementation(async () => { steps.push('reading log'); return { id: 'log-1', reading: 1300 }; });
+        db.part.updateMany.mockImplementation(async () => { steps.push('update part'); return { count: 1 }; });
+
+        await post(UserRole.TECHNICIAN, { reading: 1300 });
+
+        expect(steps).toEqual(['reading log', 'update part']);
     });
 
     it('keeps forward readings on the monotonic path without a correction log', async () => {
@@ -169,6 +182,21 @@ describe('a downward correction below the last-maintenance reading', () => {
                 metadata: expect.objectContaining({ lastMaintenanceHoursLowered: { from: 15000, to: 1500 } }),
             }),
         });
+    });
+
+    it('writes both log rows before it locks the part, so it never waits for the facility while holding it', async () => {
+        db.part.findFirst.mockResolvedValue(typo);
+        const steps: string[] = [];
+        db.runningHoursLog.create.mockImplementation(async () => { steps.push('reading log'); return { id: 'log-1', reading: 1500 }; });
+        db.activityLog.create.mockImplementation(async () => { steps.push('activity log'); return {}; });
+        db.part.updateMany.mockImplementation(async () => { steps.push('update part'); return { count: 1 }; });
+
+        expect((await correct(1500)).statusCode).toBe(201);
+        expect(steps).toEqual(['reading log', 'activity log', 'update part']);
+
+        // A refused compare-and-set still answers 409 (its transaction, with the log rows, rolls back).
+        db.part.updateMany.mockResolvedValueOnce({ count: 0 });
+        expect((await correct(1500)).statusCode).toBe(409);
     });
 
     it('changes nothing else when the corrected counter stays at or above the last-maintenance reading', async () => {
@@ -251,7 +279,10 @@ describe('a downward correction below the last-maintenance reading', () => {
         const res = await correct(1500);
 
         expect(res.statusCode).toBe(409);
-        expect(db.activityLog.create).not.toHaveBeenCalled();
+        // The audit row is written before the part lock; the refused write fails the transaction,
+        // so the row is rolled back with it.
+        expect(db.activityLog.create).toHaveBeenCalledTimes(1);
+        await expect(db.$transaction.mock.results[0].value).rejects.toThrow();
     });
 });
 
@@ -314,6 +345,60 @@ describe('a reading that makes the part due opens the planned work order (audit 
         const res = await post(UserRole.TECHNICIAN, { reading: 1600 });
 
         expect(res.statusCode).toBe(201);
+    });
+});
+
+describe('hours notices only when a reading crosses a threshold', () => {
+    // Part counter 1250, due at 1500 with a 50-hour warning window (due soon from 1450).
+    beforeEach(() => {
+        db.user.findMany.mockResolvedValue([{ id: 'admin-1' }]);
+    });
+    const at = (currentRunningHours: number) => db.part.findFirst.mockResolvedValue({ ...part, currentRunningHours, nextMaintenanceHours: 1500 });
+    const noticeTypes = () => vi.mocked(createBulkNotifications).mock.calls.map((call) => call[1]);
+
+    it('notifies nobody and runs no planned-order check for a re-sent reading equal to the counter', async () => {
+        at(1600);
+        expect((await post(UserRole.TECHNICIAN, { reading: 1600 })).statusCode).toBe(201);
+        at(1460);
+        expect((await post(UserRole.TECHNICIAN, { reading: 1460 })).statusCode).toBe(201);
+
+        expect(createBulkNotifications).not.toHaveBeenCalled();
+        expect(mockGenerateForPart).not.toHaveBeenCalled();
+    });
+
+    it('notifies once when a reading crosses into the warning window or past the due point', async () => {
+        at(1400);
+        await post(UserRole.TECHNICIAN, { reading: 1460 });
+        at(1460);
+        await post(UserRole.TECHNICIAN, { reading: 1520 });
+
+        expect(noticeTypes()).toEqual(['RUNNING_HOURS_DUE', 'RUNNING_HOURS_OVERDUE']);
+        expect(mockGenerateForPart).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not notify again for a later reading already past the threshold', async () => {
+        at(1460);
+        await post(UserRole.TECHNICIAN, { reading: 1470 });
+        at(1520);
+        await post(UserRole.TECHNICIAN, { reading: 1600 });
+
+        expect(createBulkNotifications).not.toHaveBeenCalled();
+        // The counter moved, so the planned-order rule still runs (it de-duplicates itself).
+        expect(mockGenerateForPart).toHaveBeenCalledTimes(2);
+    });
+
+    it('applies the same rule to bulk rows: a re-sent request notifies nobody', async () => {
+        at(1600);
+        const req = createMockReq({
+            user: createMockPersonnel({ role: UserRole.TECHNICIAN }),
+            body: { facilityId: 'facility-1', readings: [{ partId: 'part-1', reading: 1600 }] },
+        });
+        const res = createMockRes();
+        await routeHandler('post', '/running-hours/bulk')(req, res);
+
+        expect(res.statusCode).toBe(200);
+        expect(createBulkNotifications).not.toHaveBeenCalled();
+        expect(mockGenerateForPart).not.toHaveBeenCalled();
     });
 });
 
@@ -477,5 +562,59 @@ describe('running-hours overview for one facility (UX task 5)', () => {
         db.part.findMany.mockRejectedValue(new Error('db down'));
 
         expect((await overview({ facilityId: 'facility-1' })).statusCode).toBe(500);
+    });
+});
+
+describe('running-hours history of one part', () => {
+    const historyHandler = () => routeHandler('get', '/:partId/running-hours');
+    function history(role: UserRole) {
+        const res = createMockRes();
+        const req = createMockReq({ user: createMockPersonnel({ role }), params: { partId: 'part-1' }, query: {} });
+        return historyHandler()(req, res).then(() => res);
+    }
+
+    beforeEach(() => {
+        Object.assign(db.runningHoursLog, {
+            findMany: vi.fn().mockResolvedValue([{ id: 'log-1', reading: 1250 }]),
+            count: vi.fn().mockResolvedValue(1),
+        });
+    });
+
+    it('hides who recorded each reading from a REQUESTER without fetching it', async () => {
+        const res = await history(UserRole.REQUESTER);
+
+        expect(res.statusCode).toBe(200);
+        const query = (db.runningHoursLog as unknown as { findMany: ReturnType<typeof vi.fn> }).findMany.mock.calls[0][0];
+        expect(query.include).toBeUndefined();
+        expect(query.select).toEqual({
+            id: true, reading: true, notes: true, recordedAt: true, createdAt: true, partId: true, companyId: true,
+        });
+    });
+
+    it('shows the recorder to the other roles', async () => {
+        await history(UserRole.TECHNICIAN);
+
+        const query = (db.runningHoursLog as unknown as { findMany: ReturnType<typeof vi.fn> }).findMany.mock.calls[0][0];
+        expect(query.include).toEqual({ recordedBy: { select: { id: true, name: true } } });
+    });
+
+    it('answers 404 for a part outside the actor scope, like the part detail', async () => {
+        db.part.findFirst.mockResolvedValueOnce(null);
+
+        const res = await history(UserRole.REQUESTER);
+
+        expect(res.statusCode).toBe(404);
+        expect(res.body.error.code).toBe('PART_NOT_FOUND');
+    });
+
+    it('answers a refused scope with its own code instead of 500', async () => {
+        db.part.findFirst.mockRejectedValueOnce(
+            new FacilityScopeError(403, 'FACILITY_ACCESS_DENIED', 'You do not have access to this facility'),
+        );
+
+        const res = await history(UserRole.TECHNICIAN);
+
+        expect(res.statusCode).toBe(403);
+        expect(res.body.error.code).toBe('FACILITY_ACCESS_DENIED');
     });
 });

@@ -1905,6 +1905,7 @@
     "MANUAL_FILE_INVALID": "This file cannot be uploaded: its type is not allowed or its content does not match its type. Check the file and try again.",
     "MANUAL_MOVE_ADMIN_REQUIRED": "Only an admin can move a document to another facility.",
     "EMAIL_ALREADY_IN_USE": "This email address is already in use. Use a different address.",
+    "TENANT_ACCESS_USERNAME_CONFLICT": "Someone else with the same name was being added at the same moment. Try again.",
     "PERSONNEL_STATE_CHANGED": "This person's account changed in the meantime. Reload the page and try again.",
     "STALE_VERSION": "This account changed in the meantime. Reload the page and try again.",
     "INVALID_RANK": "The selected duty (rank) is not valid. Choose another one.",

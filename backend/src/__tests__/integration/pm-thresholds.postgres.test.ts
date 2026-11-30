@@ -168,6 +168,54 @@ describeWithDatabase('PM thresholds against disposable PostgreSQL', () => {
         expect(await prisma.workOrder.count({ where: { companyId, partId: assignedPartId } })).toBe(1);
     }, 30_000);
 
+    it('waits for the scheduler per-part lock and then skips the part its planned order covers', async () => {
+        await prisma.workOrder.updateMany({ where: { companyId, partId: assignedPartId }, data: { status: 'CANCELLED' } });
+        const threshold = await prisma.pMThreshold.create({
+            data: {
+                name: 'Scheduler race threshold',
+                triggerValue: 7000,
+                unit: 'hours',
+                partId: assignedPartId,
+                facilityId: assignedFacilityId,
+                companyId,
+            },
+        });
+
+        const schedulerLocked = createGate();
+        const releaseScheduler = createGate();
+        const scheduler = prisma.$transaction(async (tx) => {
+            await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`planned-work-order:${companyId}:${assignedPartId}`}, 0))`;
+            schedulerLocked.open();
+            await releaseScheduler.promise;
+            await tx.workOrder.create({
+                data: {
+                    workOrderNumber: `WO-SCHED-${suffix}`,
+                    title: 'Scheduler planned order',
+                    type: 'PLANNED',
+                    priority: 'MEDIUM',
+                    status: 'OPEN',
+                    facilityId: assignedFacilityId,
+                    partId: assignedPartId,
+                    createdById: userId,
+                    companyId,
+                },
+            });
+        });
+
+        await schedulerLocked.promise;
+        const check = checkAndTriggerPM(actor(), assignedPartId, 7000);
+        await expectStillPending(check);
+        releaseScheduler.open();
+        await scheduler;
+
+        await expect(check).resolves.toEqual({ breached: 0, triggered: [] });
+        const persisted = await prisma.pMThreshold.findUniqueOrThrow({ where: { id: threshold.id } });
+        expect(persisted.lastTriggeredAt).toBeNull();
+        expect(await prisma.workOrder.count({
+            where: { companyId, partId: assignedPartId, status: 'OPEN' },
+        })).toBe(1);
+    }, 30_000);
+
     it('denies an unassigned facility without creating or updating operational state', async () => {
         await expect(checkAndTriggerPM(actor(), unassignedPartId, 5000))
             .rejects.toMatchObject({ status: 404, code: 'PART_NOT_FOUND' });
@@ -181,6 +229,9 @@ describeWithDatabase('PM thresholds against disposable PostgreSQL', () => {
     });
 
     it('rolls back the threshold claim when work-order creation fails twice', async () => {
+        // An open planned order would make the check skip before it writes anything.
+        await prisma.workOrder.updateMany({ where: { companyId, partId: assignedPartId }, data: { status: 'CANCELLED' } });
+        const workOrderCountBefore = await prisma.workOrder.count({ where: { companyId, partId: assignedPartId } });
         const existingCollision = await prisma.workOrder.findFirst({
             where: { workOrderNumber: 'WO-PM-INTEGRATION', companyId },
         });
@@ -191,7 +242,7 @@ describeWithDatabase('PM thresholds against disposable PostgreSQL', () => {
                     title: 'Collision fixture',
                     type: 'PLANNED',
                     priority: 'MEDIUM',
-                    status: 'OPEN',
+                    status: 'CANCELLED',
                     facilityId: assignedFacilityId,
                     partId: assignedPartId,
                     createdById: userId,
@@ -220,7 +271,8 @@ describeWithDatabase('PM thresholds against disposable PostgreSQL', () => {
         const persisted = await prisma.pMThreshold.findUniqueOrThrow({ where: { id: threshold.id } });
         expect(persisted.lastTriggeredAt).toBeNull();
         expect(persisted.lastTriggeredVal).toBeNull();
-        expect(await prisma.workOrder.count({ where: { companyId, partId: assignedPartId } })).toBe(1);
+        expect(await prisma.workOrder.count({ where: { companyId, partId: assignedPartId } }))
+            .toBe(workOrderCountBefore + (existingCollision ? 0 : 1));
     }, 30_000);
 
     it('serializes live role, rank, and assignment revocations before authorizing the check', async () => {

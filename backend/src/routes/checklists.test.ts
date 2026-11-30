@@ -21,6 +21,7 @@ vi.mock('../services/checklistService', async (importOriginal) => {
 
 import router from './checklists';
 import * as checklistService from '../services/checklistService';
+import { FacilityScopeError } from '../services/facilityScopeService';
 
 type RouteLayer = {
   route?: {
@@ -72,6 +73,19 @@ describe('checklist route contracts', () => {
 
     expect(res.statusCode).toBe(403);
     expect(res.body).toEqual({ error: { code: 'FACILITY_FORBIDDEN', message: 'No access' } });
+  });
+
+  it('answers a facility scope refusal with its own 404 instead of 500', async () => {
+    vi.mocked(checklistService.getResponses).mockRejectedValue(
+      new FacilityScopeError(404, 'WORK_ORDER_NOT_FOUND', 'Work order not found'),
+    );
+    const req = createMockReq({ params: { woId: 'work-order-1' } });
+    const res = createMockRes();
+
+    await handler('get', '/work-orders/:woId/responses')(req, res);
+
+    expect(res.statusCode).toBe(404);
+    expect(res.body).toEqual({ error: { code: 'WORK_ORDER_NOT_FOUND', message: 'Work order not found' } });
   });
 
   it('uses the bounded fallback for unknown service failures', async () => {

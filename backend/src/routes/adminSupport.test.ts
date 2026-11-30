@@ -296,17 +296,68 @@ describe('admin support authorization and tenant writes', () => {
         expect(list.body.error.code).toBe('SUPPORT_THREAD_LIST_FAILED');
     });
 
-    it('lists threads newest first, capped, with the unread tenant-message count', async () => {
+    it('lists threads newest first, one page at a time, with the unread tenant-message count', async () => {
         const res = createMockRes();
         await getHandler('get', '/threads')(createMockReq({ adminUser: admin('PLATFORM_ADMIN'), query: { status: 'OPEN' } }), res);
 
         expect(mockPrisma.supportThread.findMany).toHaveBeenCalledWith(expect.objectContaining({
-            orderBy: { lastMessageAt: 'desc' },
-            take: 200,
+            where: expect.objectContaining({ status: 'OPEN' }),
+            orderBy: [{ lastMessageAt: 'desc' }, { id: 'desc' }],
+            skip: 0,
+            take: 51,
             include: expect.objectContaining({
                 _count: { select: { messages: { where: { senderAdminId: null, readAt: null } } } },
             }),
         }));
+    });
+
+    describe('thread paging', () => {
+        async function list(query: Record<string, string>) {
+            type Layer = { route?: { path: string; methods: Record<string, boolean>; stack: Array<{ handle: (...args: unknown[]) => unknown }> } };
+            const layer = (router as unknown as { stack: Layer[] }).stack.find((entry) => entry.route?.path === '/threads' && entry.route?.methods.get)!;
+            const req = createMockReq({ adminUser: admin('PLATFORM_ADMIN'), query });
+            const res = createMockRes();
+            // Run the validators too: getHandler skips them.
+            for (const entry of layer.route!.stack) {
+                let next = false;
+                await entry.handle(req, res, () => { next = true; });
+                if (!next) break;
+            }
+            return res;
+        }
+
+        it('reports a next page from one extra row and keeps the filters on every page', async () => {
+            const rows = Array.from({ length: 3 }, (_, index) => ({ id: `thread-${index}` }));
+            mockPrisma.supportThread.findMany.mockResolvedValueOnce(rows);
+
+            const res = await list({ companyId: '11111111-1111-4111-8111-111111111111', page: '3', pageSize: '2' });
+
+            expect(mockPrisma.supportThread.findMany).toHaveBeenCalledWith(expect.objectContaining({
+                where: expect.objectContaining({ companyId: '11111111-1111-4111-8111-111111111111' }),
+                skip: 4,
+                take: 3,
+            }));
+            expect(res.body).toEqual({ data: rows.slice(0, 2), pagination: { page: 3, pageSize: 2, hasMore: true } });
+        });
+
+        it('says there is no next page when the extra row is missing', async () => {
+            mockPrisma.supportThread.findMany.mockResolvedValueOnce([{ id: 'thread-1' }]);
+
+            const res = await list({});
+
+            expect(res.body.pagination).toEqual({ page: 1, pageSize: 50, hasMore: false });
+        });
+
+        it.each<Record<string, string>>([{ page: '0' }, { page: '10001' }, { pageSize: '0' }, { pageSize: '101' }, { page: 'x' }])(
+            'rejects out-of-bounds paging %o before querying',
+            async (query) => {
+                const res = await list(query);
+
+                expect(res.statusCode).toBe(400);
+                expect(res.body.error.code).toBe('INVALID_SUPPORT_REQUEST');
+                expect(mockPrisma.supportThread.findMany).not.toHaveBeenCalled();
+            },
+        );
     });
 
     it('changes feedback status and audits it in the same transaction', async () => {
