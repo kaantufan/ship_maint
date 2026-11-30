@@ -148,30 +148,9 @@ async function recordRunningHoursReading(
             }
         });
 
-        // Advance the counter with a compare-and-set predicate. The
-        // initial read above is only an authorization/UX snapshot;
-        // concurrent readings must never be able to move the counter
-        // backwards after a larger reading has committed.
-        // A correction only applies while the counter still holds the value the admin's dialog showed.
-        const counterUpdate = await tx.part.updateMany({
-            where: {
-                id: partId,
-                currentRunningHours: isCorrection ? expectedCurrent : { lte: reading },
-                // Every correction is decided against the last-maintenance reading it read: an approval
-                // committed meanwhile answers 409, and the retry then lowers it if needed.
-                ...(isCorrection ? { lastMaintenanceHours: part.lastMaintenanceHours } : {}),
-            },
-            data: {
-                currentRunningHours: reading,
-                ...(lowersLastMaintenance ? {
-                    lastMaintenanceHours: reading,
-                    ...(part.maintenanceIntervalHours ? { nextMaintenanceHours: reading + part.maintenanceIntervalHours } : {}),
-                } : {}),
-            },
-        });
-        if (counterUpdate.count !== 1) {
-            throw new RunningHoursConflictError();
-        }
+        // Both log rows go in before the part row is locked: their foreign keys key-share the user,
+        // the company and (activity log) the facility, which approvals and record writers hold for
+        // update before they wait for the part. A refused compare-and-set below rolls them back.
         if (isCorrection) {
             await tx.activityLog.create({
                 data: {
@@ -197,6 +176,30 @@ async function recordRunningHoursReading(
             });
         }
 
+        // Advance the counter with a compare-and-set predicate. The
+        // initial read above is only an authorization/UX snapshot;
+        // concurrent readings must never be able to move the counter
+        // backwards after a larger reading has committed.
+        // A correction only applies while the counter still holds the value the admin's dialog showed.
+        const counterUpdate = await tx.part.updateMany({
+            where: {
+                id: partId,
+                currentRunningHours: isCorrection ? expectedCurrent : { lte: reading },
+                // Every correction is decided against the last-maintenance reading it read: an approval
+                // committed meanwhile answers 409, and the retry then lowers it if needed.
+                ...(isCorrection ? { lastMaintenanceHours: part.lastMaintenanceHours } : {}),
+            },
+            data: {
+                currentRunningHours: reading,
+                ...(lowersLastMaintenance ? {
+                    lastMaintenanceHours: reading,
+                    ...(part.maintenanceIntervalHours ? { nextMaintenanceHours: reading + part.maintenanceIntervalHours } : {}),
+                } : {}),
+            },
+        });
+        if (counterUpdate.count !== 1) {
+            throw new RunningHoursConflictError();
+        }
         return created;
     });
 

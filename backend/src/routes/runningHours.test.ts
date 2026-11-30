@@ -134,7 +134,20 @@ describe('POST /parts/:partId/running-hours downward correction (audit item 3)',
         const res = await post(UserRole.ADMIN, { reading: 125, notes: 'typo', correction: true, expectedCurrent: 1250 });
 
         expect(res.statusCode).toBe(409);
-        expect(db.activityLog.create).not.toHaveBeenCalled();
+        // The audit row is written before the part lock; the refused write fails the transaction,
+        // so the row is rolled back with it.
+        expect(db.activityLog.create).toHaveBeenCalledTimes(1);
+        await expect(db.$transaction.mock.results[0].value).rejects.toThrow();
+    });
+
+    it('writes a forward reading log before it locks the part', async () => {
+        const steps: string[] = [];
+        db.runningHoursLog.create.mockImplementation(async () => { steps.push('reading log'); return { id: 'log-1', reading: 1300 }; });
+        db.part.updateMany.mockImplementation(async () => { steps.push('update part'); return { count: 1 }; });
+
+        await post(UserRole.TECHNICIAN, { reading: 1300 });
+
+        expect(steps).toEqual(['reading log', 'update part']);
     });
 
     it('keeps forward readings on the monotonic path without a correction log', async () => {
@@ -169,6 +182,21 @@ describe('a downward correction below the last-maintenance reading', () => {
                 metadata: expect.objectContaining({ lastMaintenanceHoursLowered: { from: 15000, to: 1500 } }),
             }),
         });
+    });
+
+    it('writes both log rows before it locks the part, so it never waits for the facility while holding it', async () => {
+        db.part.findFirst.mockResolvedValue(typo);
+        const steps: string[] = [];
+        db.runningHoursLog.create.mockImplementation(async () => { steps.push('reading log'); return { id: 'log-1', reading: 1500 }; });
+        db.activityLog.create.mockImplementation(async () => { steps.push('activity log'); return {}; });
+        db.part.updateMany.mockImplementation(async () => { steps.push('update part'); return { count: 1 }; });
+
+        expect((await correct(1500)).statusCode).toBe(201);
+        expect(steps).toEqual(['reading log', 'activity log', 'update part']);
+
+        // A refused compare-and-set still answers 409 (its transaction, with the log rows, rolls back).
+        db.part.updateMany.mockResolvedValueOnce({ count: 0 });
+        expect((await correct(1500)).statusCode).toBe(409);
     });
 
     it('changes nothing else when the corrected counter stays at or above the last-maintenance reading', async () => {
@@ -251,7 +279,10 @@ describe('a downward correction below the last-maintenance reading', () => {
         const res = await correct(1500);
 
         expect(res.statusCode).toBe(409);
-        expect(db.activityLog.create).not.toHaveBeenCalled();
+        // The audit row is written before the part lock; the refused write fails the transaction,
+        // so the row is rolled back with it.
+        expect(db.activityLog.create).toHaveBeenCalledTimes(1);
+        await expect(db.$transaction.mock.results[0].value).rejects.toThrow();
     });
 });
 
