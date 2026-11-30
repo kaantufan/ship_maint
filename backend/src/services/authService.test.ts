@@ -828,6 +828,21 @@ describe('AuthService', () => {
             });
         });
 
+        it('a token revoked without a successor (stale tab after logout or device removal) does not sign the user out everywhere', async () => {
+            const storedToken = buildRefreshToken({
+                id: 'logged-out-token',
+                revokedAt: new Date(Date.now() - 60_000),
+                replacedBy: null,
+                user: buildUser({ id: 'user-1' }),
+            });
+            mockPrisma.refreshToken.findUnique.mockResolvedValue(storedToken);
+
+            await expect(service.refreshTokens('stale-tab-token')).resolves.toBeNull();
+
+            expect(mockPrisma.user.updateMany).not.toHaveBeenCalled();
+            expect(mockPrisma.deviceSession.updateMany).not.toHaveBeenCalled();
+        });
+
         it('should return null and revoke token when it is expired', async () => {
             const storedToken = buildRefreshToken({
                 id: 'token-1',

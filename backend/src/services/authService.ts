@@ -769,14 +769,19 @@ export class AuthService {
                         throw new RefreshAlreadyRotatedError();
                     }
                 }
-                // Reuse of a rotated token means it was copied: end everything, like "log out everywhere".
-                // The authorization bump voids every access token of the user (web and mobile) and makes
-                // the next login from any of these devices send the new-device mail again.
+                // Reuse of a ROTATED token (it has a successor) means it was copied: end everything, like
+                // "log out everywhere". The authorization bump voids every access token of the user (web and
+                // mobile) and makes the next login from any of these devices send the new-device mail again.
+                // A token revoked with no successor (logout, device removal) is only a stale tab: it keeps the
+                // older behaviour (refresh tokens revoked below, access tokens run out on their own).
                 // The user row is already locked above.
-                const owner = await tx.user.findFirst({
-                    where: { id: discoveredToken.userId, companyId: discoveredToken.companyId },
-                    select: { updatedAt: true },
-                });
+                const copied = Boolean(storedToken.replacedBy);
+                const owner = copied
+                    ? await tx.user.findFirst({
+                        where: { id: discoveredToken.userId, companyId: discoveredToken.companyId },
+                        select: { updatedAt: true },
+                    })
+                    : null;
                 if (owner) {
                     await tx.user.updateMany({
                         where: { id: discoveredToken.userId, companyId: discoveredToken.companyId, updatedAt: owner.updatedAt },
@@ -791,10 +796,12 @@ export class AuthService {
                     },
                     data: { revokedAt: new Date() },
                 });
-                await tx.deviceSession.updateMany({
-                    where: { userId: discoveredToken.userId, companyId: discoveredToken.companyId, isActive: true },
-                    data: { isActive: false },
-                });
+                if (copied) {
+                    await tx.deviceSession.updateMany({
+                        where: { userId: discoveredToken.userId, companyId: discoveredToken.companyId, isActive: true },
+                        data: { isActive: false },
+                    });
+                }
                 return null;
             }
             if (storedToken.expiresAt < new Date()) {
