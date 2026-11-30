@@ -162,11 +162,11 @@ check_email_delivery_failures`], {
 test('e-mail delivery check fails on any dead-lettered or quarantined e-mail and counts as readiness', () => {
   const clean = runEmailDeliveryCheck({ psql: '0' });
   assert.equal(clean.status, 0, clean.stdout + clean.stderr);
-  assert.match(clean.stdout, /✅ E-mail delivery: no dead-lettered or quarantined e-mail in the last 24 hours/);
+  assert.match(clean.stdout, /✅ E-mail delivery: every e-mail of the last 24 hours was delivered or is still being retried/);
 
   const failed = runEmailDeliveryCheck({ psql: '3' });
   assert.equal(failed.status, 1);
-  assert.match(failed.stdout, /❌ E-mail delivery: 3 e-mail\(s\) dead-lettered or quarantined in the last 24 hours/);
+  assert.match(failed.stdout, /❌ E-mail delivery: 3 e-mail\(s\) of the last 24 hours not delivered/);
 
   for (const unavailable of [runEmailDeliveryCheck({ probeStatus: 1 }), runEmailDeliveryCheck({ psql: '' }), runEmailDeliveryCheck({ psql: 'ERROR' })]) {
     assert.equal(unavailable.status, 1);
@@ -185,8 +185,41 @@ test('e-mail delivery query reads only e-mail rows of the last 24 hours that rea
   assert.doesNotMatch(args, /\b(?:INSERT|UPDATE|DELETE|ALTER|DROP|TRUNCATE)\b/);
   assert.match(args, /"channel" = 'EMAIL'/);
   assert.match(args, /"createdAt" >= CURRENT_TIMESTAMP - INTERVAL '24 hours'/);
-  // Quarantined (submission result unknown) always counts; a dead letter only for a submission failure.
-  assert.match(args, /"status" = 'QUARANTINED' OR \("status" = 'DEAD_LETTER' AND "lastError" ~ '\^EMAIL_\|SUBMISSION_FAILED\$' AND "lastError" <> 'EMAIL_COMPLAINT_SUPPRESSED'\)/);
+  // Evaluate the row predicate on the real outbox codes: quarantine always counts; a dead letter counts
+  // only when a user's or operator's mail was lost; a disabled transport counts while the row is held.
+  const where = args.match(/AND \("status" = 'QUARANTINED' OR (.*)\);$/m)?.[1];
+  assert.ok(where, 'e-mail delivery predicate has an unexpected shape');
+  const deadPattern = new RegExp(where.match(/"lastError" ~ '([^']+)'/)[1]);
+  const deadExempt = where.match(/"lastError" NOT IN \(([^)]*)\)/)[1].match(/'([^']+)'/g).map((code) => code.slice(1, -1));
+  const heldCodes = where.match(/"status" IN \('PENDING', 'DEAD_LETTER'\) AND "lastError" IN \(([^)]*)\)/)[1]
+    .match(/'([^']+)'/g).map((code) => code.slice(1, -1));
+  const counts = (status, code) => status === 'QUARANTINED'
+    || (status === 'DEAD_LETTER' && deadPattern.test(code) && !deadExempt.includes(code))
+    || (['PENDING', 'DEAD_LETTER'].includes(status) && heldCodes.includes(code));
+
+  for (const code of ['EMAIL_SUBMISSION_REJECTED', 'EMAIL_SUBMISSION_EXHAUSTED', 'EMAIL_RECIPIENT_INVALID',
+    'EMAIL_PROVIDER_RESPONSE_INVALID', 'INVITATION_SUBMISSION_FAILED', 'SECURITY_EMAIL_SUBMISSION_FAILED',
+    'NOTIFICATION_OUTBOX_INTERNAL_FAILURE', 'JWT_SECRET_REQUIRED_FOR_INVITATIONS', 'INVALID_SUPPORT_THREAD_NOTICE',
+    'INVALID_MOBILE_DELETION_NOTICE', 'INVALID_NOTIFICATION_ACTION_URL', 'EVALUATION_ADMIN_ORIGIN_INVALID',
+    'SECURITY_OUTBOX_ROW_INVALID', 'INVITATION_ROW_INVALID']) {
+    assert.equal(counts('DEAD_LETTER', code), true, `dead letter ${code} must alert`);
+  }
+  for (const code of ['SENDGRID_INVITATION_SENDER_DISABLED', 'SENDGRID_INVITATION_SMTP_UNAVAILABLE',
+    'INVITATION_SMTP_UNAVAILABLE', 'SENDGRID_INVITATION_CORRELATION_INVALID']) {
+    assert.equal(counts('PENDING', code), true, `held ${code} must alert`);
+  }
+  for (const code of ['EMAIL_COMPLAINT_SUPPRESSED', 'SECURITY_ACTION_SUPERSEDED_OR_INVALID', 'SECURITY_ACTION_EXPIRED',
+    'INVITATION_EXPIRED_OR_SUPERSEDED', 'INVITATION_CONFIRMED_BEFORE_SUBMISSION', 'INVITATION_TERMINAL_BEFORE_SUBMISSION',
+    'NOTIFICATION_RECIPIENT_UNAVAILABLE', 'NOTIFICATION_RECIPIENT_FACILITY_ACCESS_REVOKED', 'SECURITY_RECIPIENT_UNAVAILABLE',
+    'NOTIFICATION_EMAIL_MISSING']) {
+    assert.equal(counts('DEAD_LETTER', code), false, `routine dead letter ${code} must not alert`);
+  }
+  // Lock contention keeps the row PENDING and it is sent on a later drain.
+  for (const code of ['INVITATION_RECIPIENT_LOCK_UNAVAILABLE', 'SECURITY_RECIPIENT_LOCK_UNAVAILABLE', 'EMAIL_SUBMISSION_EXHAUSTED']) {
+    assert.equal(counts('PENDING', code), false, `retrying ${code} must not alert`);
+  }
+  assert.equal(counts('QUARANTINED', 'EMAIL_RECIPIENT_LOCK_TIMEOUT'), true);
+  assert.equal(counts('SENT', 'SENDGRID_INVITATION_SENDER_DISABLED'), false);
 });
 
 test('deploy and rollback gates report a stale scheduler without failing the monitor, whatever .env says', () => {
