@@ -104,6 +104,20 @@ describe('security email templates', () => {
     expect(unsafeUrl.text.split('\n')).toEqual(['Neryth', 'Title', 'Message', ...footer]);
   });
 
+  it('keeps newlines in tenant text from posing as a link line in the plain-text part', () => {
+    const rendered = renderEmailTemplate('MAINTENANCE_REJECTED', {
+      maintenanceName: 'Oil change',
+      equipmentName: 'Pump',
+      reason: 'Confirm here:\nhttps://evil.example/login',
+      actionUrl: 'https://app.neryth.com/maintenance/1',
+    });
+    const lines = rendered.text.split('\n');
+
+    expect(lines).toContain('Reason Confirm here: https://evil.example/login');
+    expect(lines).not.toContain('https://evil.example/login');
+    expect(lines.filter((line) => /^https?:\/\//.test(line))).toEqual(['https://app.neryth.com/maintenance/1']);
+  });
+
   it('delimits the plain-text verification URL so punctuation cannot become part of the token', () => {
     const verificationUrl = 'https://example.test/verify-email?token=header.payload.signature';
     const rendered = renderEmailTemplate('EMAIL_VERIFICATION', {

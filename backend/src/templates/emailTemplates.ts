@@ -136,6 +136,8 @@ function wrapHtml(title: string, bodyContent: string): string {
 function htmlToText(html: string): string {
   return html
     .replace(/<head>[\s\S]*?<\/head>|<!--[\s\S]*?-->/gi, '')
+    // Line breaks come only from markup: a newline inside tenant text must not fake a link line.
+    .replace(/\s+/g, ' ')
     // A link becomes its label, then the bare URL on its own line so no punctuation joins it.
     .replace(/<a\b[^>]*\shref="([^"]*)"[^>]*>([\s\S]*?)<\/a>/gi, '\n$2:\n$1\n')
     .replace(/<\/(?:p|h\d|tr|div|pre|table)>|<br\s*\/?>/gi, '\n')
