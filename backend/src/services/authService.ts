@@ -21,7 +21,7 @@ import {
     UserAuthorizationState,
     USER_AUTHORIZATION_STATE_SELECT,
 } from '../utils/userAuthorizationVersion';
-import { DeviceInfo, isSameDevice, parseUserAgent } from '../utils/deviceParser';
+import { DeviceInfo, ipNetwork, isSameDevice, parseUserAgent } from '../utils/deviceParser';
 import {
     confirmSecurityEventInTransaction,
     digestSecurityActionToken,
@@ -103,6 +103,7 @@ interface LockoutRule {
 
 const MINUTE_MS = 60 * 1000;
 const HOUR_MS = 60 * MINUTE_MS;
+const KNOWN_DEVICE_WINDOW_MS = 30 * 24 * HOUR_MS;
 
 /**
  * Failed-login lockout thresholds.
@@ -602,6 +603,32 @@ export class AuthService {
             } else {
                 const deviceSessionId = crypto.randomUUID();
                 const deviceSessionCreatedAt = new Date();
+                // Logout switches the session off, so a re-login always makes a new row. Mail only when no
+                // session of this user in the last 30 days had the same browser family + OS on the same network.
+                // A session last active before the user row's updatedAt does not count: device removal,
+                // log-out-everywhere, refresh-token reuse, password changes and deactivation all move it,
+                // a plain logout does not.
+                const network = ipNetwork(ipAddress);
+                const recentSessions: Array<{ userAgent: string; ipAddress: string; lastIpAddress: string }> = network
+                    ? await tx.deviceSession.findMany({
+                        where: {
+                            userId,
+                            companyId,
+                            isActive: false,
+                            lastActiveAt: {
+                                gte: new Date(now.getTime() - KNOWN_DEVICE_WINDOW_MS),
+                                gt: authorizationState.updatedAt,
+                            },
+                        },
+                        select: { userAgent: true, ipAddress: true, lastIpAddress: true },
+                        orderBy: { lastActiveAt: 'desc' },
+                        take: 50,
+                    })
+                    : [];
+                const knownDevice = recentSessions.some((session) => (
+                    isSameDevice(session.userAgent, userAgent)
+                    && (ipNetwork(session.ipAddress) === network || ipNetwork(session.lastIpAddress) === network)
+                ));
                 await tx.deviceSession.create({
                     data: {
                         id: deviceSessionId,
@@ -618,7 +645,7 @@ export class AuthService {
                         createdAt: deviceSessionCreatedAt,
                     },
                 });
-                await queueNewDeviceLoginSecurityEvent(tx, {
+                if (!knownDevice) await queueNewDeviceLoginSecurityEvent(tx, {
                     companyId,
                     recipientId: userId,
                     deviceSessionId,
@@ -742,6 +769,25 @@ export class AuthService {
                         throw new RefreshAlreadyRotatedError();
                     }
                 }
+                // Reuse of a ROTATED token (it has a successor) means it was copied: end everything, like
+                // "log out everywhere". The authorization bump voids every access token of the user (web and
+                // mobile) and makes the next login from any of these devices send the new-device mail again.
+                // A token revoked with no successor (logout, device removal) is only a stale tab: it keeps the
+                // older behaviour (refresh tokens revoked below, access tokens run out on their own).
+                // The user row is already locked above.
+                const copied = Boolean(storedToken.replacedBy);
+                const owner = copied
+                    ? await tx.user.findFirst({
+                        where: { id: discoveredToken.userId, companyId: discoveredToken.companyId },
+                        select: { updatedAt: true },
+                    })
+                    : null;
+                if (owner) {
+                    await tx.user.updateMany({
+                        where: { id: discoveredToken.userId, companyId: discoveredToken.companyId, updatedAt: owner.updatedAt },
+                        data: { updatedAt: nextAuthorizationUpdatedAt(owner.updatedAt) },
+                    });
+                }
                 await tx.refreshToken.updateMany({
                     where: {
                         userId: discoveredToken.userId,
@@ -750,6 +796,12 @@ export class AuthService {
                     },
                     data: { revokedAt: new Date() },
                 });
+                if (copied) {
+                    await tx.deviceSession.updateMany({
+                        where: { userId: discoveredToken.userId, companyId: discoveredToken.companyId, isActive: true },
+                        data: { isActive: false },
+                    });
+                }
                 return null;
             }
             if (storedToken.expiresAt < new Date()) {

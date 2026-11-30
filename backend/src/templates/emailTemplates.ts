@@ -1,6 +1,5 @@
 /**
- * Email template system for Neryth CMMS.
- * 12 template types with inline-styled HTML and plain-text fallbacks.
+ * Email template system for Neryth: inline-styled HTML, with the plain-text part derived from it.
  */
 
 export type EmailTemplateId =
@@ -46,6 +45,7 @@ export interface EmailTemplateResult {
 }
 
 type EmailTemplateData = Record<string, unknown>;
+type RenderedEmail = Omit<EmailTemplateResult, 'text'>;
 
 function isEmailTemplateRecord(value: unknown): value is EmailTemplateData {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -57,12 +57,14 @@ function safeText(value: unknown, fallback = ''): string {
     : fallback;
 }
 
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+// A mail link must be absolute: https, or plain http only to a loopback development host.
 function isSafeEmailUrl(value: unknown): value is string {
   if (typeof value !== 'string' || value.length === 0) return false;
-  if (value.startsWith('/')) return !value.startsWith('//');
   try {
     const url = new URL(value);
-    return url.protocol === 'https:' || url.protocol === 'http:';
+    return url.protocol === 'https:' || (url.protocol === 'http:' && LOOPBACK_HOSTS.has(url.hostname));
   } catch {
     return false;
   }
@@ -120,7 +122,7 @@ function wrapHtml(title: string, bodyContent: string): string {
           <tr>
             <td style="background-color:#f9fafb;padding:20px 32px;text-align:center;border-top:1px solid #e5e7eb;">
               <p style="margin:0 0 8px;font-size:13px;color:#6b7280;">&copy; 2026 Neryth. All rights reserved.</p>
-              <p style="margin:0;font-size:12px;color:#9ca3af;">If you no longer wish to receive these emails, update your notification preferences in Neryth.</p>
+              <p style="margin:0;font-size:12px;color:#9ca3af;">You received this email because of activity on your Neryth account.</p>
             </td>
           </tr>
         </table>
@@ -129,6 +131,27 @@ function wrapHtml(title: string, bodyContent: string): string {
   </table>
 </body>
 </html>`;
+}
+
+function htmlToText(html: string): string {
+  return html
+    .replace(/<head>[\s\S]*?<\/head>|<!--[\s\S]*?-->/gi, '')
+    // Line breaks come only from markup: a newline inside tenant text must not fake a link line.
+    .replace(/\s+/g, ' ')
+    // A link becomes its label, then the bare URL on its own line so no punctuation joins it.
+    .replace(/<a\b[^>]*\shref="([^"]*)"[^>]*>([\s\S]*?)<\/a>/gi, '\n$2:\n$1\n')
+    .replace(/<\/(?:p|h\d|tr|div|pre|table)>|<br\s*\/?>/gi, '\n')
+    .replace(/<\/td>/gi, ' ')
+    .replace(/<[^>]*>/g, '')
+    .replace(/&quot;/g, '"')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&copy;/g, '\u00a9')
+    .replace(/&amp;/g, '&')
+    .split('\n')
+    .map((line) => line.replace(/[ \t]+/g, ' ').trim())
+    .filter(Boolean)
+    .join('\n');
 }
 
 function escapeHtml(str: unknown): string {
@@ -167,7 +190,7 @@ function facilityBadge(facilityName?: unknown): string {
 // Template renderers
 // ---------------------------------------------------------------------------
 
-function renderWelcome(data: EmailTemplateData): EmailTemplateResult {
+function renderWelcome(data: EmailTemplateData): RenderedEmail {
   const { userName, companyName, loginUrl } = data;
   const subject = `Welcome to Neryth, ${userName}!`;
   const body = `
@@ -180,11 +203,10 @@ function renderWelcome(data: EmailTemplateData): EmailTemplateResult {
   return {
     subject,
     html: wrapHtml(subject, body),
-    text: `Welcome to Neryth, ${userName}! Your account for ${companyName} is ready. ${loginUrl ? `Log in: ${loginUrl}` : ''}`,
   };
 }
 
-function renderEmailVerification(data: EmailTemplateData): EmailTemplateResult {
+function renderEmailVerification(data: EmailTemplateData): RenderedEmail {
   const { userName, code, expiresIn, verificationUrl } = data;
   const subject = 'Verify your email address';
   const usesLink = typeof verificationUrl === 'string' && verificationUrl.length > 0;
@@ -210,13 +232,10 @@ function renderEmailVerification(data: EmailTemplateData): EmailTemplateResult {
   return {
     subject,
     html: wrapHtml(subject, body),
-    text: usesLink
-      ? `Hi ${userName}, verify your email address:\n${verificationUrl}\nThis link expires in ${expiresIn}.`
-      : `Hi ${userName}, your verification code is: ${code}. It expires in ${expiresIn}.`,
   };
 }
 
-function renderPasswordReset(data: EmailTemplateData): EmailTemplateResult {
+function renderPasswordReset(data: EmailTemplateData): RenderedEmail {
   const { userName, resetUrl, expiresIn } = data;
   const subject = 'Reset your password';
   const body = `
@@ -230,11 +249,10 @@ function renderPasswordReset(data: EmailTemplateData): EmailTemplateResult {
   return {
     subject,
     html: wrapHtml(subject, body),
-    text: `Hi ${userName}, reset your password using this link: ${resetUrl}. Expires in ${expiresIn}.`,
   };
 }
 
-function renderNewDeviceLogin(data: EmailTemplateData): EmailTemplateResult {
+function renderNewDeviceLogin(data: EmailTemplateData): RenderedEmail {
   const userName = safeText(data.userName, 'there');
   const browser = safeText(data.browser, 'Unknown browser');
   const os = safeText(data.os, 'Unknown operating system');
@@ -262,11 +280,10 @@ function renderNewDeviceLogin(data: EmailTemplateData): EmailTemplateResult {
   return {
     subject,
     html: wrapHtml(subject, body),
-    text: `Hi ${userName}, a new ${deviceType} login was detected using ${browser} on ${os} from ${ipAddress} at ${occurredAt}.${devicesUrl ? ` Review devices: ${devicesUrl}` : ''}`,
   };
 }
 
-function renderDeviceDeletionConfirmation(data: EmailTemplateData): EmailTemplateResult {
+function renderDeviceDeletionConfirmation(data: EmailTemplateData): RenderedEmail {
   const userName = safeText(data.userName, 'there');
   const browser = safeText(data.browser, 'Unknown browser');
   const os = safeText(data.os, 'Unknown operating system');
@@ -290,42 +307,41 @@ function renderDeviceDeletionConfirmation(data: EmailTemplateData): EmailTemplat
   return {
     subject,
     html: wrapHtml(subject, body),
-    text: `Hi ${userName}, confirm removal of your ${deviceType} using ${browser} on ${os}: ${confirmUrl}. Expires in ${expiresIn}.`,
   };
 }
 
-function renderPasswordChanged(data: EmailTemplateData): EmailTemplateResult {
+function renderPasswordChanged(data: EmailTemplateData): RenderedEmail {
   const userName = safeText(data.userName, 'there');
   const subject = 'Your Neryth password was changed';
   const body = `${heading('Password Changed')}${paragraph(`Hi ${escapeHtml(userName)},`)}${paragraph('Your Neryth password was changed and all existing sessions were signed out. If you did not make this change, contact your administrator immediately.')}`;
-  return { subject, html: wrapHtml(subject, body), text: `Hi ${userName}, your Neryth password was changed and existing sessions were signed out. If this was not you, contact your administrator immediately.` };
+  return { subject, html: wrapHtml(subject, body) };
 }
 
-function renderEmailChangeNew(data: EmailTemplateData): EmailTemplateResult {
+function renderEmailChangeNew(data: EmailTemplateData): RenderedEmail {
   const userName = safeText(data.userName, 'there');
   const confirmUrl = safeText(data.confirmUrl);
   const expiresIn = safeText(data.expiresIn, '1 hour');
   const subject = 'Confirm your new Neryth email address';
   const body = `${heading('Confirm Email Change')}${paragraph(`Hi ${escapeHtml(userName)},`)}${paragraph('Confirm this email address to finish changing the email on your Neryth account.')}${confirmUrl ? actionButton(confirmUrl, 'Confirm New Email') : ''}${paragraph(`This link expires in <strong>${escapeHtml(expiresIn)}</strong>.`)}`;
-  return { subject, html: wrapHtml(subject, body), text: `Hi ${userName}, confirm your new Neryth email address: ${confirmUrl}. Expires in ${expiresIn}.` };
+  return { subject, html: wrapHtml(subject, body) };
 }
 
-function renderEmailChangeOld(data: EmailTemplateData): EmailTemplateResult {
+function renderEmailChangeOld(data: EmailTemplateData): RenderedEmail {
   const userName = safeText(data.userName, 'there');
   const newEmail = safeText(data.newEmail, 'the requested address');
   const subject = 'A Neryth email change was requested';
   const body = `${heading('Email Change Requested')}${paragraph(`Hi ${escapeHtml(userName)},`)}${paragraph(`Someone requested to change the email address on your Neryth account to <strong>${escapeHtml(newEmail)}</strong>. The change will only complete after the new address is confirmed.`)}${paragraph('If you did not request this, reset your password and contact your administrator immediately.')}`;
-  return { subject, html: wrapHtml(subject, body), text: `A Neryth email change to ${newEmail} was requested for your account. If this was not you, reset your password and contact your administrator.` };
+  return { subject, html: wrapHtml(subject, body) };
 }
 
-function renderAccountDeactivated(data: EmailTemplateData): EmailTemplateResult {
+function renderAccountDeactivated(data: EmailTemplateData): RenderedEmail {
   const userName = safeText(data.userName, 'there');
   const subject = 'Your Neryth account was deactivated';
   const body = `${heading('Account Deactivated')}${paragraph(`Hi ${escapeHtml(userName)},`)}${paragraph('Your Neryth account was deactivated. Existing sessions and devices were signed out. Contact your administrator if you believe this was a mistake.')}`;
-  return { subject, html: wrapHtml(subject, body), text: `Hi ${userName}, your Neryth account was deactivated and existing sessions/devices were signed out. Contact your administrator if this was a mistake.` };
+  return { subject, html: wrapHtml(subject, body) };
 }
 
-function renderWoAssigned(data: EmailTemplateData): EmailTemplateResult {
+function renderWoAssigned(data: EmailTemplateData): RenderedEmail {
   const { userName, woTitle, woNumber, dueDate, equipmentName, facilityName, actionUrl } = data;
   const subject = `Work Order #${woNumber} assigned to you`;
   const body = `
@@ -344,11 +360,10 @@ function renderWoAssigned(data: EmailTemplateData): EmailTemplateResult {
   return {
     subject,
     html: wrapHtml(subject, body),
-    text: `Hi ${userName}, Work Order #${woNumber} "${woTitle}" has been assigned to you.${equipmentName ? ` Equipment: ${equipmentName}.` : ''}${dueDate ? ` Due: ${dueDate}.` : ''}${facilityName ? ` Facility: ${facilityName}.` : ''}${actionUrl ? ` View: ${actionUrl}` : ''}`,
   };
 }
 
-function renderWoCompleted(data: EmailTemplateData): EmailTemplateResult {
+function renderWoCompleted(data: EmailTemplateData): RenderedEmail {
   const { woTitle, woNumber, completedBy, duration, cost, facilityName } = data;
   const subject = `Work Order #${woNumber} completed`;
   const body = `
@@ -365,11 +380,10 @@ function renderWoCompleted(data: EmailTemplateData): EmailTemplateResult {
   return {
     subject,
     html: wrapHtml(subject, body),
-    text: `Work Order #${woNumber} "${woTitle}" completed by ${completedBy}.${duration ? ` Duration: ${duration}.` : ''}${cost ? ` Cost: ${cost}.` : ''}${facilityName ? ` Facility: ${facilityName}.` : ''}`,
   };
 }
 
-function renderSlaWarning(data: EmailTemplateData): EmailTemplateResult {
+function renderSlaWarning(data: EmailTemplateData): RenderedEmail {
   const { woTitle, woNumber, timeRemaining, priority, facilityName, actionUrl } = data;
   const subject = `SLA Warning: WO #${woNumber} — ${timeRemaining} remaining`;
   const body = `
@@ -386,13 +400,12 @@ function renderSlaWarning(data: EmailTemplateData): EmailTemplateResult {
   return {
     subject,
     html: wrapHtml(subject, body),
-    text: `SLA Warning: WO #${woNumber} "${woTitle}" has ${timeRemaining} remaining.${priority ? ` Priority: ${priority}.` : ''}${facilityName ? ` Facility: ${facilityName}.` : ''}${actionUrl ? ` View: ${actionUrl}` : ''}`,
   };
 }
 
-function renderSlaBreach(data: EmailTemplateData): EmailTemplateResult {
+function renderSlaBreach(data: EmailTemplateData): RenderedEmail {
   const { woTitle, woNumber, timeOverdue, escalationLevel, facilityName, actionUrl } = data;
-  const subject = `SLA BREACH: WO #${woNumber} — overdue by ${timeOverdue}`;
+  const subject = `SLA breach: WO #${woNumber} — overdue by ${timeOverdue}`;
   const body = `
     ${heading('SLA Breach')}
     <div style="background-color:#fef2f2;border-left:4px solid #dc2626;padding:12px 16px;margin:0 0 16px;border-radius:0 4px 4px 0;">
@@ -409,11 +422,10 @@ function renderSlaBreach(data: EmailTemplateData): EmailTemplateResult {
   return {
     subject,
     html: wrapHtml(subject, body),
-    text: `SLA BREACH: WO #${woNumber} "${woTitle}" is overdue by ${timeOverdue}.${escalationLevel ? ` Escalation: ${escalationLevel}.` : ''}${facilityName ? ` Facility: ${facilityName}.` : ''}${actionUrl ? ` Resolve: ${actionUrl}` : ''}`,
   };
 }
 
-function renderCertificateExpiring(data: EmailTemplateData): EmailTemplateResult {
+function renderCertificateExpiring(data: EmailTemplateData): RenderedEmail {
   const { certName, certNumber, expiryDate, facilityName, actionUrl } = data;
   const subject = `Certificate expiring: ${certName}`;
   const body = `
@@ -430,11 +442,10 @@ function renderCertificateExpiring(data: EmailTemplateData): EmailTemplateResult
   return {
     subject,
     html: wrapHtml(subject, body),
-    text: `Certificate "${certName}"${certNumber ? ` (${certNumber})` : ''} expires on ${expiryDate}.${facilityName ? ` Facility: ${facilityName}.` : ''}${actionUrl ? ` View: ${actionUrl}` : ''}`,
   };
 }
 
-function renderLowStock(data: EmailTemplateData): EmailTemplateResult {
+function renderLowStock(data: EmailTemplateData): RenderedEmail {
   const { partName, partNumber, currentQty, minThreshold, facilityName } = data;
   const subject = `Low stock alert: ${partName}`;
   const body = `
@@ -453,11 +464,10 @@ function renderLowStock(data: EmailTemplateData): EmailTemplateResult {
   return {
     subject,
     html: wrapHtml(subject, body),
-    text: `Low stock: ${partName}${partNumber ? ` (${partNumber})` : ''} — current: ${currentQty}, minimum: ${minThreshold}.${facilityName ? ` Facility: ${facilityName}.` : ''}`,
   };
 }
 
-function renderMaintenanceReminder(data: EmailTemplateData): EmailTemplateResult {
+function renderMaintenanceReminder(data: EmailTemplateData): RenderedEmail {
   const { maintenanceName, equipmentName, reason, facilityName, actionUrl } = data;
   const subject = `Maintenance reminder: ${equipmentName}`;
   const body = `
@@ -474,11 +484,10 @@ function renderMaintenanceReminder(data: EmailTemplateData): EmailTemplateResult
   return {
     subject,
     html: wrapHtml(subject, body),
-    text: `Maintenance reminder: "${maintenanceName}" for ${equipmentName}.${reason ? ` Reason: ${reason}.` : ''}${facilityName ? ` Facility: ${facilityName}.` : ''}${actionUrl ? ` View: ${actionUrl}` : ''}`,
   };
 }
 
-function renderScheduledReport(data: EmailTemplateData): EmailTemplateResult {
+function renderScheduledReport(data: EmailTemplateData): RenderedEmail {
   const { companyName, period, stats } = data;
   const safeStats = isEmailTemplateRecord(stats) ? stats : {};
   const { woCompleted = 0, avgResolution = '-', teamActive = 0, incidents = 0 } = safeStats;
@@ -508,11 +517,10 @@ function renderScheduledReport(data: EmailTemplateData): EmailTemplateResult {
   return {
     subject,
     html: wrapHtml(subject, body),
-    text: `${period} Report for ${companyName}: ${woCompleted} WOs completed, avg resolution ${avgResolution}, ${teamActive} team members active, ${incidents} incidents.`,
   };
 }
 
-function renderCounterThreshold(data: EmailTemplateData): EmailTemplateResult {
+function renderCounterThreshold(data: EmailTemplateData): RenderedEmail {
   const { equipmentName, currentReading, threshold, unit, facilityName, actionUrl } = data;
   const subject = `Counter threshold reached: ${equipmentName}`;
   const body = `
@@ -529,13 +537,12 @@ function renderCounterThreshold(data: EmailTemplateData): EmailTemplateResult {
   return {
     subject,
     html: wrapHtml(subject, body),
-    text: `Counter threshold reached for ${equipmentName}: ${currentReading} ${unit || ''} (threshold: ${threshold} ${unit || ''}).${facilityName ? ` Facility: ${facilityName}.` : ''}${actionUrl ? ` View: ${actionUrl}` : ''}`,
   };
 }
 
-function renderWoOverdue(data: EmailTemplateData): EmailTemplateResult {
+function renderWoOverdue(data: EmailTemplateData): RenderedEmail {
   const { woTitle, woNumber, daysOverdue, priority, facilityName, actionUrl } = data;
-  const subject = `OVERDUE: Work Order #${woNumber} — ${daysOverdue} days late`;
+  const subject = `Overdue: Work Order #${woNumber} — ${daysOverdue} days late`;
   const body = `
     ${heading('Work Order Overdue')}
     <div style="background-color:#fef2f2;border-left:4px solid #dc2626;padding:12px 16px;margin:0 0 16px;border-radius:0 4px 4px 0;">
@@ -552,13 +559,12 @@ function renderWoOverdue(data: EmailTemplateData): EmailTemplateResult {
   return {
     subject,
     html: wrapHtml(subject, body),
-    text: `Work Order #${woNumber} "${woTitle}" is ${daysOverdue} days overdue.${priority ? ` Priority: ${priority}.` : ''}${facilityName ? ` Facility: ${facilityName}.` : ''}${actionUrl ? ` Resolve: ${actionUrl}` : ''}`,
   };
 }
 
-function renderCertificateExpired(data: EmailTemplateData): EmailTemplateResult {
+function renderCertificateExpired(data: EmailTemplateData): RenderedEmail {
   const { certName, certNumber, expiryDate, daysExpired, facilityName, actionUrl } = data;
-  const subject = `EXPIRED: ${certName} — action required`;
+  const subject = `Expired: ${certName} — action required`;
   const body = `
     ${heading('Certificate Expired')}
     <div style="background-color:#fef2f2;border-left:4px solid #dc2626;padding:12px 16px;margin:0 0 16px;border-radius:0 4px 4px 0;">
@@ -576,13 +582,12 @@ function renderCertificateExpired(data: EmailTemplateData): EmailTemplateResult 
   return {
     subject,
     html: wrapHtml(subject, body),
-    text: `Certificate "${certName}"${certNumber ? ` (${certNumber})` : ''} expired on ${expiryDate}.${daysExpired ? ` Days expired: ${daysExpired}.` : ''}${facilityName ? ` Facility: ${facilityName}.` : ''}${actionUrl ? ` Renew: ${actionUrl}` : ''}`,
   };
 }
 
-function renderStockOut(data: EmailTemplateData): EmailTemplateResult {
+function renderStockOut(data: EmailTemplateData): RenderedEmail {
   const { partName, partNumber, facilityName, actionUrl } = data;
-  const subject = `CRITICAL: ${partName} is out of stock`;
+  const subject = `Out of stock: ${partName}`;
   const body = `
     ${heading('Out of Stock Alert')}
     <div style="background-color:#fef2f2;border-left:4px solid #dc2626;padding:12px 16px;margin:0 0 16px;border-radius:0 4px 4px 0;">
@@ -599,13 +604,12 @@ function renderStockOut(data: EmailTemplateData): EmailTemplateResult {
   return {
     subject,
     html: wrapHtml(subject, body),
-    text: `CRITICAL: ${partName}${partNumber ? ` (${partNumber})` : ''} is out of stock.${facilityName ? ` Facility: ${facilityName}.` : ''}${actionUrl ? ` Order: ${actionUrl}` : ''}`,
   };
 }
 
-function renderMaintenanceOverdue(data: EmailTemplateData): EmailTemplateResult {
+function renderMaintenanceOverdue(data: EmailTemplateData): RenderedEmail {
   const { maintenanceName, equipmentName, daysOverdue, facilityName, actionUrl } = data;
-  const subject = `OVERDUE: Maintenance for ${equipmentName} — ${daysOverdue} days late`;
+  const subject = `Overdue: Maintenance for ${equipmentName} — ${daysOverdue} days late`;
   const body = `
     ${heading('Maintenance Overdue')}
     <div style="background-color:#fef2f2;border-left:4px solid #dc2626;padding:12px 16px;margin:0 0 16px;border-radius:0 4px 4px 0;">
@@ -622,11 +626,10 @@ function renderMaintenanceOverdue(data: EmailTemplateData): EmailTemplateResult 
   return {
     subject,
     html: wrapHtml(subject, body),
-    text: `Maintenance overdue: "${maintenanceName}" for ${equipmentName} — ${daysOverdue} days late.${facilityName ? ` Facility: ${facilityName}.` : ''}${actionUrl ? ` Schedule: ${actionUrl}` : ''}`,
   };
 }
 
-function renderMaintenanceApproved(data: EmailTemplateData): EmailTemplateResult {
+function renderMaintenanceApproved(data: EmailTemplateData): RenderedEmail {
   const { maintenanceName, equipmentName, approvedBy, approvedAt, facilityName, actionUrl } = data;
   const subject = `Approved: Maintenance for ${equipmentName}`;
   const body = `
@@ -644,11 +647,10 @@ function renderMaintenanceApproved(data: EmailTemplateData): EmailTemplateResult
   return {
     subject,
     html: wrapHtml(subject, body),
-    text: `Maintenance approved: "${maintenanceName}" for ${equipmentName}.${approvedBy ? ` Approved by: ${approvedBy}.` : ''}${approvedAt ? ` At: ${approvedAt}.` : ''}${facilityName ? ` Facility: ${facilityName}.` : ''}${actionUrl ? ` View: ${actionUrl}` : ''}`,
   };
 }
 
-function renderMaintenanceRejected(data: EmailTemplateData): EmailTemplateResult {
+function renderMaintenanceRejected(data: EmailTemplateData): RenderedEmail {
   const { maintenanceName, equipmentName, rejectedBy, rejectedAt, reason, facilityName, actionUrl } = data;
   const subject = `Rejected: Maintenance for ${equipmentName} — action required`;
   const body = `
@@ -669,11 +671,10 @@ function renderMaintenanceRejected(data: EmailTemplateData): EmailTemplateResult
   return {
     subject,
     html: wrapHtml(subject, body),
-    text: `Maintenance rejected: "${maintenanceName}" for ${equipmentName}.${rejectedBy ? ` Rejected by: ${rejectedBy}.` : ''}${reason ? ` Reason: ${reason}.` : ''}${facilityName ? ` Facility: ${facilityName}.` : ''}${actionUrl ? ` View: ${actionUrl}` : ''}`,
   };
 }
 
-function renderRunningHoursDue(data: EmailTemplateData): EmailTemplateResult {
+function renderRunningHoursDue(data: EmailTemplateData): RenderedEmail {
   const { equipmentName, currentReading, targetReading, hoursRemaining, unit, facilityName, actionUrl } = data;
   const subject = `Running hours due soon: ${equipmentName}`;
   const body = `
@@ -691,13 +692,12 @@ function renderRunningHoursDue(data: EmailTemplateData): EmailTemplateResult {
   return {
     subject,
     html: wrapHtml(subject, body),
-    text: `Running hours maintenance due for ${equipmentName}: ${currentReading}/${targetReading} ${unit || ''} (${hoursRemaining} ${unit || ''} remaining).${facilityName ? ` Facility: ${facilityName}.` : ''}${actionUrl ? ` Schedule: ${actionUrl}` : ''}`,
   };
 }
 
-function renderRunningHoursOverdue(data: EmailTemplateData): EmailTemplateResult {
+function renderRunningHoursOverdue(data: EmailTemplateData): RenderedEmail {
   const { equipmentName, currentReading, targetReading, hoursOverdue, unit, facilityName, actionUrl } = data;
-  const subject = `OVERDUE: Running hours for ${equipmentName} — ${hoursOverdue} ${unit || 'hours'} past`;
+  const subject = `Overdue: Running hours for ${equipmentName} — ${hoursOverdue} ${unit || 'hours'} past`;
   const body = `
     ${heading('Running Hours Maintenance Overdue')}
     <div style="background-color:#fef2f2;border-left:4px solid #dc2626;padding:12px 16px;margin:0 0 16px;border-radius:0 4px 4px 0;">
@@ -715,11 +715,10 @@ function renderRunningHoursOverdue(data: EmailTemplateData): EmailTemplateResult
   return {
     subject,
     html: wrapHtml(subject, body),
-    text: `Running hours OVERDUE for ${equipmentName}: ${currentReading}/${targetReading} ${unit || ''} (${hoursOverdue} ${unit || ''} past due).${facilityName ? ` Facility: ${facilityName}.` : ''}${actionUrl ? ` Schedule: ${actionUrl}` : ''}`,
   };
 }
 
-function renderSurveyDue(data: EmailTemplateData): EmailTemplateResult {
+function renderSurveyDue(data: EmailTemplateData): RenderedEmail {
   const { surveyType, surveyorName, dueDate, daysRemaining, facilityName, actionUrl } = data;
   const subject = `Survey due: ${surveyType} — ${daysRemaining} days remaining`;
   const body = `
@@ -737,13 +736,12 @@ function renderSurveyDue(data: EmailTemplateData): EmailTemplateResult {
   return {
     subject,
     html: wrapHtml(subject, body),
-    text: `Survey due: ${surveyType}${surveyorName ? ` by ${surveyorName}` : ''} — due ${dueDate} (${daysRemaining} days remaining).${facilityName ? ` Facility: ${facilityName}.` : ''}${actionUrl ? ` View: ${actionUrl}` : ''}`,
   };
 }
 
-function renderSurveyOverdue(data: EmailTemplateData): EmailTemplateResult {
+function renderSurveyOverdue(data: EmailTemplateData): RenderedEmail {
   const { surveyType, surveyorName, dueDate, daysOverdue, facilityName, actionUrl } = data;
-  const subject = `OVERDUE: ${surveyType} — ${daysOverdue} days late`;
+  const subject = `Overdue: ${surveyType} — ${daysOverdue} days late`;
   const body = `
     ${heading('Survey Overdue')}
     <div style="background-color:#fef2f2;border-left:4px solid #dc2626;padding:12px 16px;margin:0 0 16px;border-radius:0 4px 4px 0;">
@@ -761,11 +759,10 @@ function renderSurveyOverdue(data: EmailTemplateData): EmailTemplateResult {
   return {
     subject,
     html: wrapHtml(subject, body),
-    text: `Survey OVERDUE: ${surveyType}${surveyorName ? ` by ${surveyorName}` : ''} — due ${dueDate} (${daysOverdue} days late).${facilityName ? ` Facility: ${facilityName}.` : ''}${actionUrl ? ` Resolve: ${actionUrl}` : ''}`,
   };
 }
 
-function renderSystemAlert(data: EmailTemplateData): EmailTemplateResult {
+function renderSystemAlert(data: EmailTemplateData): RenderedEmail {
   const { alertType, severity, message, details, actionUrl } = data;
   const severityText = safeText(severity);
   const severityLabel = severityText.toUpperCase() || 'ALERT';
@@ -776,7 +773,7 @@ function renderSystemAlert(data: EmailTemplateData): EmailTemplateResult {
     critical: '#7f1d1d',
   };
   const color = colors[severityText] || colors.info;
-  const subject = `[${severityLabel}] ${alertType}`;
+  const subject = `System alert (${severityText || 'info'}): ${alertType}`;
   const body = `
     ${heading('System Alert')}
     <div style="background-color:${color}15;border-left:4px solid ${color};padding:12px 16px;margin:0 0 16px;border-radius:0 4px 4px 0;">
@@ -789,26 +786,22 @@ function renderSystemAlert(data: EmailTemplateData): EmailTemplateResult {
   return {
     subject,
     html: wrapHtml(subject, body),
-    text: `[${severityLabel}] ${alertType}: ${message}${details ? `\nDetails: ${details}` : ''}${actionUrl ? `\nView: ${actionUrl}` : ''}`,
   };
 }
 
-function renderProcurementEvent(data: EmailTemplateData): EmailTemplateResult {
+function renderProcurementEvent(data: EmailTemplateData): RenderedEmail {
   const title = String(data.title || 'Procurement update');
   const message = String(data.message || 'A procurement workflow update is available.');
-  const actionUrl = typeof data.actionUrl === 'string' && data.actionUrl.startsWith('/') && !data.actionUrl.startsWith('//')
-    ? data.actionUrl
-    : undefined;
+  const actionUrl = isSafeEmailUrl(data.actionUrl) ? data.actionUrl : undefined;
   const subject = title;
   const body = `${heading(title)}${paragraph(escapeHtml(message))}${actionUrl ? actionButton(actionUrl, 'Open in Neryth') : ''}`;
   return {
     subject,
     html: wrapHtml(subject, body),
-    text: `${message}${actionUrl ? ` Open in Neryth: ${actionUrl}` : ''}`,
   };
 }
 
-function renderEvaluationReviewRequest(data: EmailTemplateData): EmailTemplateResult {
+function renderEvaluationReviewRequest(data: EmailTemplateData): RenderedEmail {
   const companyName = safeText(data.companyName, 'Unknown company');
   const safeCompanySubject = companyName.replace(/[\r\n]+/g, ' ').slice(0, 160);
   const workspaceCode = safeText(data.workspaceCode, 'Unknown workspace');
@@ -830,20 +823,11 @@ function renderEvaluationReviewRequest(data: EmailTemplateData): EmailTemplateRe
   return {
     subject,
     html: wrapHtml(subject, body),
-    text: [
-      'A verified 30-day evaluation request is waiting for platform-admin review.',
-      `Company: ${companyName}`,
-      `Workspace: ${workspaceCode}`,
-      `Owner: ${ownerName} (${ownerEmail})`,
-      `Email verified at: ${verifiedAt}`,
-      ...(adminReviewUrl ? [`Review: ${adminReviewUrl}`] : []),
-      'The evaluation remains inactive until an authorized platform administrator approves it.',
-    ].join('\n'),
   };
 }
 
 // Operator-only; fields are internal ids and times, never contact or device data.
-function renderMobileDeletionRequestNotice(data: EmailTemplateData): EmailTemplateResult {
+function renderMobileDeletionRequestNotice(data: EmailTemplateData): RenderedEmail {
   const companyName = safeText(data.companyName, 'Unknown company');
   const companyId = safeText(data.companyId, 'Unknown id');
   const deletionRequestId = safeText(data.deletionRequestId, 'Unknown id');
@@ -865,19 +849,11 @@ function renderMobileDeletionRequestNotice(data: EmailTemplateData): EmailTempla
   return {
     subject,
     html: wrapHtml(subject, body),
-    text: [
-      'A mobile user requested deletion of their account. Fulfil it within 30 days.',
-      `Workspace: ${companyName} (${companyId})`,
-      `Request id: ${deletionRequestId}`,
-      `User id: ${userId} (role ${userRole})`,
-      `Requested at: ${requestedAt}`,
-      `Due by: ${dueAt}`,
-    ].join('\n'),
   };
 }
 
 // Operator-only; the tenant name and the inbox link, never the subject or message the tenant wrote.
-function renderSupportThreadNotice(data: EmailTemplateData): EmailTemplateResult {
+function renderSupportThreadNotice(data: EmailTemplateData): RenderedEmail {
   const companyName = safeText(data.companyName, 'Unknown company');
   const createdAt = safeText(data.createdAt, 'Unknown time');
   const inboxUrl = isSafeEmailUrl(data.adminReviewUrl) ? data.adminReviewUrl : undefined;
@@ -893,12 +869,6 @@ function renderSupportThreadNotice(data: EmailTemplateData): EmailTemplateResult
   return {
     subject,
     html: wrapHtml(subject, body),
-    text: [
-      'A tenant opened a support request. Read and answer it in the operator support inbox.',
-      `Workspace: ${companyName}`,
-      `Opened at: ${createdAt}`,
-      ...(inboxUrl ? [`Inbox: ${inboxUrl}`] : []),
-    ].join('\n'),
   };
 }
 
@@ -906,7 +876,7 @@ function renderSupportThreadNotice(data: EmailTemplateData): EmailTemplateResult
 // Template registry
 // ---------------------------------------------------------------------------
 
-const templateRenderers: Record<EmailTemplateId, (data: EmailTemplateData) => EmailTemplateResult> = {
+const templateRenderers: Record<EmailTemplateId, (data: EmailTemplateData) => RenderedEmail> = {
   WELCOME: renderWelcome,
   EMAIL_VERIFICATION: renderEmailVerification,
   PASSWORD_RESET: renderPasswordReset,
@@ -955,5 +925,7 @@ export function renderEmailTemplate(
   if (!renderer) {
     throw new Error(`Unknown email template: ${templateId}`);
   }
-  return renderer(sanitizeEmailTemplateData(data));
+  const rendered = renderer(sanitizeEmailTemplateData(data));
+  // The plain-text part is derived from the HTML so both always carry the same content and links.
+  return { ...rendered, text: htmlToText(rendered.html) };
 }

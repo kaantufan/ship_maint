@@ -479,6 +479,31 @@ describe('notification outbox processor', () => {
     expect(update.data.lastError).toContain('EMAIL_SUBMISSION_EXHAUSTED');
   });
 
+  it('mails the stored in-app path as an absolute link on the configured app origin', async () => {
+    const tenant = db({ notificationPreference: { findFirst: vi.fn().mockResolvedValue({ enabled: true }) } });
+
+    await expect(processNotificationOutboxRow(tenant, row({ channel: NotificationOutboxChannel.EMAIL }))).resolves.toBe('sent');
+
+    const expected = new URL('/material-requests/request-1', config.appUrl).toString();
+    const mail = sendMailMock.mock.calls.at(-1)?.[0];
+    expect(mail.html).toContain(`href="${expected}"`);
+    expect(mail.text).toContain(expected);
+    expect(mail.html).not.toContain('href="/');
+  });
+
+  it.each(['/\\evil.example/login', '/\\/evil.example', '/x\\..\\..\\evil'])(
+    'dead-letters the backslash path %s instead of mailing a link off the app origin',
+    async (actionUrl) => {
+      expect(new URL('/\\evil.example/login', config.appUrl).host).toBe('evil.example');
+      const tenant = db({ notificationPreference: { findFirst: vi.fn().mockResolvedValue({ enabled: true }) } });
+
+      await expect(processNotificationOutboxRow(tenant, row({ channel: NotificationOutboxChannel.EMAIL, actionUrl }))).resolves.toBe('dead');
+
+      expect(sendMailMock).not.toHaveBeenCalled();
+      expect(tenant.notificationOutbox.updateMany.mock.calls.at(-1)?.[0].data.lastError).toBe('INVALID_NOTIFICATION_ACTION_URL');
+    },
+  );
+
   it('dead-letters a permanent email submission failure without scheduling another attempt', async () => {
     sendMailMock.mockRejectedValue(Object.assign(new Error('EMAIL_SUBMISSION_REJECTED'), {
       name: 'EmailSubmissionError', code: 'EMAIL_SUBMISSION_REJECTED', retryable: false,

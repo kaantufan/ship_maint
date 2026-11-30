@@ -15,8 +15,10 @@ deployment, tenant isolation, malware scanning, AI quality, or rollback gates.
   forbidden. AI fails closed when its credential, configuration, daily token
   budget, retrieval-quality threshold, or tenant/facility evidence gate fails.
 - `SENDGRID_INVITATION_SMTP_ENABLED=false` and
-  `SENDGRID_EVENT_WEBHOOK_ENABLED=false`. Default mail uses the existing Gmail
-  SMTP account only; no SendGrid subscription or credit purchase is permitted.
+  `SENDGRID_EVENT_WEBHOOK_ENABLED=false`. Default mail goes through Resend SMTP
+  (free tier) from `noreply@neryth.com`, never from a free-mail mailbox; no
+  SendGrid subscription or credit purchase is permitted. Setup and checks:
+  `docs/runbooks/eposta-kendi-alan-adindan-gonderim.md`.
 - Application object storage uses the shared, owner-only Docker `uploads`
   volume with `STORAGE_PROVIDER=local`. The backend and worker share the same
   filesystem lock and enforce `STORAGE_BUDGET_HARD_LIMIT_BYTES=536870912`
@@ -45,12 +47,15 @@ AI_MAX_CONCURRENT=5
 AI_MAX_REQUESTS_PER_MINUTE=60
 AI_TOKEN_BUDGET_PER_DAY=100000
 
-SMTP_HOST=smtp.gmail.com
-SMTP_PORT=587
-SMTP_SECURE=false
-SMTP_USER=<reviewed Gmail mailbox>
-SMTP_PASS=<dedicated Google app password>
-EMAIL_FROM=<reviewed Gmail mailbox or verified alias>
+SMTP_HOST=<Resend SMTP host, confirmed in the dashboard>
+SMTP_PORT=<465 with SMTP_SECURE=true, or 587 with SMTP_SECURE=false>
+SMTP_SECURE=<true for 465, false for 587>
+SMTP_USER=<Resend SMTP user, confirmed in the dashboard>
+SMTP_PASS=<Resend API key with sending access only>
+EMAIL_FROM=Neryth <noreply@neryth.com>
+EMAIL_FROM_NAME=Neryth
+EMAIL_REPLY_TO=support.neryth@gmail.com
+EMAIL_ENVELOPE_FROM=
 
 SENDGRID_INVITATION_SMTP_ENABLED=false
 SENDGRID_INVITATION_SMTP_API_KEY=
@@ -220,7 +225,7 @@ do not redownload or overwrite the set.
    the exact candidate and require every configured retrieval, citation,
    abstention, contradiction, latency, tenant, and facility threshold to pass
    before serving pilot traffic. Do not lower a threshold to obtain a green run.
-12. Send one reviewed Gmail delivery to the owner-controlled pilot sink and
+12. Send one reviewed Resend delivery to the owner-controlled pilot sink and
    confirm the durable outbox state without enabling SendGrid.
 13. Exercise one isolated pilot tenant through login, facility creation, asset,
    work-order create/update/complete, document upload/download, notification,
@@ -237,7 +242,8 @@ GO requires all of the following at the same time:
 - database migrations are current and the app role remains least-privilege;
 - a fresh owner-Mac encrypted backup is acknowledged and a sample decrypt plus
   database/uploads validation succeeds;
-- Gmail SMTP succeeds while both SendGrid flags remain false;
+- Resend SMTP from `noreply@neryth.com` succeeds with SPF, DKIM (`neryth.com`)
+  and DMARC passing, while both SendGrid flags remain false;
 - AI is enabled, auto-recharge is disabled at the provider account, the daily
   token ceiling is enforced, and the exact-candidate AI/RAG quality gate passes;
 - malware scanner signatures are fresh and safe/EICAR behavior is correct;

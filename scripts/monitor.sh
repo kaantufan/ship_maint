@@ -788,6 +788,32 @@ check_sendgrid_monitor_freshness() {
     log "✅ SendGrid monitor: fresh (${age}s)"
 }
 
+# A refused or ambiguous submission ends DEAD_LETTER or QUARANTINED and nobody is told (a password
+# reset answers "queued" either way), so any such e-mail row of the last 24 hours is a failure:
+# - QUARANTINED: the submission result is unknown (includes the recipient-lock timeout);
+# - DEAD_LETTER on a submission failure (EMAIL_*, *SUBMISSION_FAILED, *INTERNAL_FAILURE), a missing
+#   secret (JWT_SECRET_REQUIRED*) or a row the sender refused as malformed (INVALID_*, *_INVALID: e.g.
+#   an operator notice whose admin origin drifted, so that notice is lost);
+# - a mail that never left because its transport is off (SENDGRID_INVITATION_SENDER_DISABLED and the
+#   other transport-unavailable codes): those stay PENDING and are retried, never dead-lettered.
+# Not counted: the recipient-lock codes (the row stays PENDING and is sent on a later drain), an
+# expired, superseded or already-confirmed action, a recipient who left or lost access, a missing
+# address, the deliberate EMAIL_COMPLAINT_SUPPRESSED and SECURITY_ACTION_SUPERSEDED_OR_INVALID (a newer
+# action replaced this one).
+check_email_delivery_failures() {
+    local count
+    count=$(run_monitor_local_probe docker compose -f "$COMPOSE_FILE" exec -T db \
+        psql -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-neryth}" -At -c \
+        "SELECT count(*) FROM \"notification_outbox\" WHERE \"channel\" = 'EMAIL' AND \"createdAt\" >= CURRENT_TIMESTAMP - INTERVAL '24 hours' AND (\"status\" = 'QUARANTINED' OR (\"status\" = 'DEAD_LETTER' AND \"lastError\" ~ '^(EMAIL_|INVALID_|JWT_SECRET_REQUIRED)|(SUBMISSION_FAILED|INTERNAL_FAILURE|_INVALID)\$' AND \"lastError\" NOT IN ('EMAIL_COMPLAINT_SUPPRESSED', 'SECURITY_ACTION_SUPERSEDED_OR_INVALID')) OR (\"status\" IN ('PENDING', 'DEAD_LETTER') AND \"lastError\" IN ('SENDGRID_INVITATION_SENDER_DISABLED', 'SENDGRID_INVITATION_SMTP_UNAVAILABLE', 'INVITATION_SMTP_UNAVAILABLE', 'SENDGRID_INVITATION_CORRELATION_INVALID')));" \
+        2>/dev/null) || { log "❌ E-mail delivery: outbox counts unavailable"; return 1; }
+    [[ "$count" =~ ^[0-9]+$ ]] || { log "❌ E-mail delivery: outbox counts unavailable"; return 1; }
+    if [ "$count" -gt 0 ]; then
+        log "❌ E-mail delivery: ${count} e-mail(s) of the last 24 hours not delivered (dead-lettered, quarantined or held by a disabled transport)"
+        return 1
+    fi
+    log "✅ E-mail delivery: every e-mail of the last 24 hours was delivered or is still being retried"
+}
+
 # pg-boss runs inside the API process and a failed start is only logged, so judge
 # the scheduler by its own history: every scheduled job needs a completed run
 # within its cron period plus slack. pg-boss rewrites pgboss.schedule.updated_on
@@ -942,6 +968,7 @@ check_tls_certificate || monitor_record_availability_failure
 check_queue_lag || monitor_record_readiness_failure
 check_clamav_signatures || monitor_record_readiness_failure
 check_sendgrid_monitor_freshness || monitor_record_readiness_failure
+check_email_delivery_failures || monitor_record_readiness_failure
 # Deploy gates (expected SHA) and the rollback gate (no release identity) must
 # not roll back or block on a scheduler the previous release already left stale.
 # Decided by the pre-.env snapshot, never by values .env can set.
