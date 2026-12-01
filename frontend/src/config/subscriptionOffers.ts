@@ -30,7 +30,10 @@ export function hasNoUserLimit(maxUsers: number): boolean {
     return maxUsers >= NO_USER_LIMIT_MIN_USERS;
 }
 
-/** Starting limits for a new tenant on a plan: the smallest fleet of the tier (backend getDefaultCompanyLimits). */
+/**
+ * Starting limits for a new tenant on a plan: the smallest fleet of the tier. Same numbers as the backend's
+ * getDefaultCompanyLimits, except enterprise (backend 999 vessels, here the tier minimum; always set by agreement).
+ */
 export function defaultTenantLimits(planCode: InternalPlanCode): { maxUsers: number; maxFacilities: number } {
     const offer = COMMERCIAL_OFFERS.find((candidate) => candidate.internalPlanCode === planCode)!;
     const users = offer.entitlements.operationalUsersPerActiveFacility;

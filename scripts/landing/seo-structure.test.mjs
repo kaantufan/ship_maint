@@ -150,6 +150,7 @@ test('every commercial page that claims work without a connection states the 7-d
       assert.match(text, locale === 'tr' ? /7 güne kadar/ : /up to 7 days/, `${route[locale]} states no offline limit`);
       assert.match(text, locale === 'tr' ? /Saha işi yapma yetkisi olan roller/ : /roles allowed to do field work/, `${route[locale]} omits the role restriction`);
       assert.doesNotMatch(text, /30 (?:days|güne)[^.]{0,30}(?:connection|bağlantı|extend|uzat)|(?:extend|uzat)[^.]{0,60}30/i, `${route[locale]} promises a 30-day offline period`);
+      assert.doesNotMatch(text, /(?:offline|connection|internet|bağlantı|çevrim\s*dışı)[^.]{0,60}30[ -]?(?:days?|gün)|30[ -]?(?:days?|gün)[^.]{0,60}(?:offline|connection|internet|bağlantı|çevrim\s*dışı)/i, `${route[locale]} puts a 30-day figure next to the offline claim`);
     }
   }
   assert.ok(claims >= 6, 'home, product and solutions carry the claim in both languages');

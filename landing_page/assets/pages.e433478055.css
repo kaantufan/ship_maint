@@ -162,6 +162,8 @@
   .pricing-table__corner, .pricing-table tbody th { position:sticky; inset-inline-start:0; z-index:2; box-shadow:8px 0 18px rgba(28,25,20,.06); }
   /* Narrow frozen column and a narrower example table, so at full scroll the last column clears it (360 px and up). */
   .pricing-table__corner, .pricing-table tbody th { width:112px; min-width:0; }
+  /* Opaque: the translucent desktop backgrounds let the scrolled columns show through the frozen one. */
+  .pricing-table .pricing-table__corner, .pricing-table tbody th, .pricing-table tbody tr:hover > th { background:rgb(244,239,227); }
   .pricing-table--examples { min-width:700px; }
   .pricing-table__plan { height:190px; width:auto; }
 }

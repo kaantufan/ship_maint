@@ -14,9 +14,9 @@ Bu üç madde yapılmadan gemi başına fiyatlandırmayı içeren sürüm canlı
 
    ```sql
    SELECT id, name, subdomain, plan, status, "isActive", "maxUsers", "maxFacilities",
-          (SELECT count(*) FROM users u WHERE u."companyId" = c.id) AS users,
+          (SELECT count(*) FROM users u WHERE u."companyId" = c.id AND u."isActive" AND u."deletedAt" IS NULL) AS active_users,
           (SELECT count(*) FROM facilities f WHERE f."companyId" = c.id AND f."deletedAt" IS NULL) AS vessels
-   FROM companies c WHERE plan IN ('basic','team','pro') ORDER BY plan, name;
+   FROM companies c WHERE plan IN ('basic','team','pro','professional') ORDER BY plan, name;
    ```
 
    Her kiracı için konsolda **Düzenle**:
@@ -26,6 +26,8 @@ Bu üç madde yapılmadan gemi başına fiyatlandırmayı içeren sürüm canlı
      doğru sınırlarla taşıyın ya da yenilemeye kadar olduğu gibi bırakın.
    - `pro` (Fleet Pro olarak görünecek): 3 veya daha az gemisi varsa Starter'a taşıyın; değilse Maks.
      Tesis = gemi sayısı (4–15), Maks. Kullanıcı = 999.
+   - `professional` (eski kod; konsolda "Fleet Pro" yazar ama sunucu ona Starter'ın depolama ve yapay zekâ
+     sınırlarını verir): planı konsoldan `pro` ya da `basic` olarak yeniden seçip sınırları yukarıdaki gibi girin.
    - Her durumda anlaşılan fiyatı müşterinin destek kaydına yazın.
 
 2. **Depolama.** Sunucudaki `STORAGE_BUDGET_HARD_LIMIT_BYTES` değerini kontrol edin (varsayılanı
@@ -33,7 +35,8 @@ Bu üç madde yapılmadan gemi başına fiyatlandırmayı içeren sürüm canlı
    kiracı için değil, **bütün kiracıların toplamı** içindir ve `storageService.ts` her yüklemeden önce
    uygular. Verilen sözler daha büyüktür: Kullanım Koşulları §4, Free ve Evaluation kiracılarına 250 MiB
    der; uygulamadaki kullanım kartı her paketin kendi sınırını gösterir (Starter 250 MiB, Fleet Pro
-   5 GB, Enterprise 100 GB). Varsayılan değerle iki kiracı 250 MiB'a ulaşınca sunucu dolar ve
+   5 GB, Enterprise 100 GB). Varsayılan değerle iki kiracı 250 MiB'a ulaşınca 512 MiB'ın 500'ü
+   dolmuş olur; sınır, dosyaların saklanan eski sürümlerini de saydığı için daha erken de dolabilir. Dolunca
    **herkesin** yüklemesi başarısız olur. Ücretli müşteriler fotoğraf yüklemeden önce sınırı ve diski
    büyütün.
 
