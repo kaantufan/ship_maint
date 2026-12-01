@@ -4344,7 +4344,7 @@
     "byAgreement": "بالاتفاق",
     "priceMonthly": "{{price}} لكل سفينة شهريًا",
     "priceAnnual": "{{price}} لكل سفينة شهريًا عند الدفع السنوي",
-    "proExtras": "تنقل Neryth بياناتك من Excel أو CSV ويحظى الدعم بالأولوية.",
+    "proExtras": "تنقل Neryth بياناتك من Excel أو CSV. دعم ذو أولوية: يُرد على طلباتك أولًا، دون التزام منفصل بزمن الرد.",
     "requestPlan": "اطلب هذه الباقة",
     "requestPlanSubject": "طلب تغيير الباقة: {{plan}}",
     "requestPlanBody": "نرغب في الانتقال إلى {{plan}}. الاستخدام الحالي: {{vessels}} سفن و{{users}} مستخدمين نشطين.",

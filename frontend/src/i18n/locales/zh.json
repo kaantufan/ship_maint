@@ -4344,7 +4344,7 @@
     "byAgreement": "按协议",
     "priceMonthly": "每艘船每月 {{price}}",
     "priceAnnual": "按年付款时每艘船每月 {{price}}",
-    "proExtras": "由 Neryth 从 Excel 或 CSV 迁移数据，并提供优先支持。",
+    "proExtras": "由 Neryth 从 Excel 或 CSV 迁移数据。优先支持：您的请求会被优先答复；不另行承诺响应时间。",
     "requestPlan": "申请此套餐",
     "requestPlanSubject": "套餐变更申请：{{plan}}",
     "requestPlanBody": "我们希望改用 {{plan}}。当前使用：{{vessels}} 艘船，{{users}} 个活跃用户。",

@@ -4344,7 +4344,7 @@
     "byAgreement": "Sur accord",
     "priceMonthly": "{{price}} par navire et par mois",
     "priceAnnual": "{{price}} par navire et par mois, en paiement annuel",
-    "proExtras": "Reprise des données Excel ou CSV par Neryth et support prioritaire.",
+    "proExtras": "Reprise des données Excel ou CSV par Neryth. Support prioritaire : vos demandes sont traitées en premier ; aucun délai de réponse distinct n'est garanti.",
     "requestPlan": "Demander cette offre",
     "requestPlanSubject": "Demande de changement d'offre : {{plan}}",
     "requestPlanBody": "Nous souhaitons passer à {{plan}}. Utilisation actuelle : {{vessels}} navires et {{users}} utilisateurs actifs.",

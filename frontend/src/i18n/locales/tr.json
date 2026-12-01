@@ -4344,7 +4344,7 @@
     "byAgreement": "Anlaşmayla",
     "priceMonthly": "Gemi başına aylık {{price}}",
     "priceAnnual": "Yıllık ödemede gemi başına aylık {{price}}",
-    "proExtras": "Excel veya CSV veri aktarımını Neryth yapar; destek önceliklidir.",
+    "proExtras": "Excel veya CSV veri aktarımını Neryth yapar. Öncelikli destek: talepleriniz sırada önce yanıtlanır; ayrı bir yanıt süresi taahhüdü yoktur.",
     "requestPlan": "Bu paketi iste",
     "requestPlanSubject": "Paket değişikliği isteği: {{plan}}",
     "requestPlanBody": "{{plan}} paketine geçmek istiyoruz. Mevcut kullanım: {{vessels}} gemi ve {{users}} aktif kullanıcı.",

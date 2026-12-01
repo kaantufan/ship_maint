@@ -4344,7 +4344,7 @@
     "byAgreement": "個別契約",
     "priceMonthly": "1隻あたり月額{{price}}",
     "priceAnnual": "年払いの場合、1隻あたり月額{{price}}",
-    "proExtras": "ExcelまたはCSVからのデータ移行をNerythが行い、サポートが優先されます。",
+    "proExtras": "ExcelまたはCSVからのデータ移行をNerythが行います。優先サポート: ご依頼に先に回答します。個別の回答時間の保証はありません。",
     "requestPlan": "このプランを依頼",
     "requestPlanSubject": "プラン変更の依頼: {{plan}}",
     "requestPlanBody": "{{plan}}への変更を希望します。現在の利用状況: 船舶{{vessels}}隻、アクティブユーザー{{users}}人。",

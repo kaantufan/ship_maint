@@ -4344,7 +4344,7 @@
     "byAgreement": "By agreement",
     "priceMonthly": "{{price}} per vessel per month",
     "priceAnnual": "{{price}} per vessel per month, paid annually",
-    "proExtras": "Data migration from Excel or CSV by Neryth and priority support.",
+    "proExtras": "Data migration from Excel or CSV by Neryth. Priority support: your requests are answered first; there is no separate response-time commitment.",
     "requestPlan": "Request this plan",
     "requestPlanSubject": "Plan change request: {{plan}}",
     "requestPlanBody": "We would like to move to {{plan}}. Current use: {{vessels}} vessels and {{users}} active users.",

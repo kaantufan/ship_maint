@@ -4344,7 +4344,7 @@
     "byAgreement": "Nach Vereinbarung",
     "priceMonthly": "{{price}} pro Schiff und Monat",
     "priceAnnual": "{{price}} pro Schiff und Monat bei jährlicher Zahlung",
-    "proExtras": "Datenübernahme aus Excel oder CSV durch Neryth und vorrangiger Support.",
+    "proExtras": "Datenübernahme aus Excel oder CSV durch Neryth. Vorrangiger Support: Ihre Anfragen werden zuerst beantwortet; eine eigene Antwortzeit wird nicht zugesagt.",
     "requestPlan": "Dieses Paket anfragen",
     "requestPlanSubject": "Anfrage zum Paketwechsel: {{plan}}",
     "requestPlanBody": "Wir möchten zu {{plan}} wechseln. Aktuelle Nutzung: {{vessels}} Schiffe und {{users}} aktive Benutzer.",

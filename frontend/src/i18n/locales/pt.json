@@ -4344,7 +4344,7 @@
     "byAgreement": "Mediante acordo",
     "priceMonthly": "{{price}} por embarcação por mês",
     "priceAnnual": "{{price}} por embarcação por mês com pagamento anual",
-    "proExtras": "A Neryth migra seus dados de Excel ou CSV e o suporte é prioritário.",
+    "proExtras": "A Neryth migra seus dados de Excel ou CSV. Suporte prioritário: seus pedidos são respondidos primeiro; não há um compromisso de tempo de resposta separado.",
     "requestPlan": "Solicitar este plano",
     "requestPlanSubject": "Pedido de mudança de plano: {{plan}}",
     "requestPlanBody": "Queremos mudar para {{plan}}. Uso atual: {{vessels}} embarcações e {{users}} usuários ativos.",
