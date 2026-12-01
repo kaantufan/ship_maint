@@ -237,7 +237,7 @@ function decodeText(value) {
 }
 
 function plainText(html) {
-  return decodeText(html.replace(/<span class="ico">[^<]*<\/span>/g, '').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
+  return decodeText(html.replace(/<span class="ico"[^>]*>[^<]*<\/span>/g, '').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
 }
 
 // FAQPage data is read back from the rendered question and answer markup, so the

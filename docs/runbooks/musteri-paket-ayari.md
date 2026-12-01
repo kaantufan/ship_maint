@@ -13,6 +13,9 @@ sitedeki fiyatlandırma sayfası oradan üretilir.
 | Fleet Pro | Fleet Pro (`pro`) | 4–15 | Sınır yok (konsolda 999) | Gemi başına aylık 129 USD; yıllık ödemede gemi başına aylık 105 USD |
 | Enterprise | Kurumsal (`enterprise`) | 16+ | Anlaşmayla | Anlaşmayla |
 
+- Kural: 1–3 gemilik filo her zaman Starter'dır; 4–15 gemi Fleet Pro'dur. Starter müşterisi gemi
+  başına 5'ten fazla kullanıcı isterse Fleet Pro'ya geçirilmez: müşteri Neryth'e yazar, kullanıcı
+  sınırı ve fiyat duruma göre anlaşılır (bkz. bölüm 3).
 - Tüm ücretli paketler aynı ürün modüllerini içerir. Fleet Pro'da ayrıca Excel/CSV veri aktarımını
   Neryth ücretsiz yapar ve destek önceliklidir.
 - Depolama ve AI kotası plan koduna bağlıdır, müşteri başına değiştirilemez: Free ve Starter 250 MiB,
@@ -91,6 +94,10 @@ formu bu süreyi kaldırmaz.
    ya da e-postayla gelir. İstek kaydını sipariş ekine yazın.
 2. Konsolda **Düzenle**:
    - Starter içinde kalıyorsa (1–3 gemi): Maks. Tesis = yeni gemi sayısı, Maks. Kullanıcı = × 5.
+   - Starter müşterisi (1–3 gemi) gemi başına 5'ten fazla kullanıcı istiyorsa: plan Starter kalır.
+     Kullanıcı sınırını ve fiyatı müşteriyle anlaşın, Maks. Kullanıcı'yı anlaşılan sayıya yükseltin
+     ve anlaşılan fiyatı müşterinin destek kaydına (operatör gelen kutusundaki ileti dizisi) yanıt
+     olarak yazın; konsolda kiracı notu alanı yoktur. Aynı bilgiyi siparişe de ekleyin.
    - 4. gemiye çıkıyorsa: Plan `pro`, Maks. Tesis = yeni sayı, Maks. Kullanıcı = 999.
    - 3 veya daha aza iniyorsa: Plan `basic`, Maks. Tesis = yeni sayı, Maks. Kullanıcı = × 5.
      Kullanıcı sayısı yeni sınırın üstündeyse önce müşteriyle hangi kullanıcıların kapatılacağını
