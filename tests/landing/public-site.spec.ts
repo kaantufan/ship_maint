@@ -165,9 +165,10 @@ test('pricing publishes the per-vessel list prices from the catalog while soluti
 
   for (const route of ['/tr/cozumler/', '/en/solutions/']) {
     await page.goto(route);
-    await expect(page.locator('main .sector')).toHaveCount(4);
-    await expect(page.locator('main .sector h2')).toHaveCount(4);
-    await expect(page.locator('main .sector img').first()).toBeVisible();
+    // Four fleet types as text cards: no ship drawing or photo that fits only one of them.
+    await expect(page.locator('main .mod-cell')).toHaveCount(4);
+    await expect(page.locator('main .mod-cell h3')).toHaveCount(4);
+    await expect(page.locator('main .sector, main .bp')).toHaveCount(0);
     // One sector on the site: no sector menu in the header or the drawer.
     await expect(page.locator('.nav .dd, .drawer .acc')).toHaveCount(0);
   }
