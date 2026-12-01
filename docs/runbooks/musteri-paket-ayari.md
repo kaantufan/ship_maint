@@ -55,7 +55,7 @@ silinmez ve kullanılmaya devam eder; sınır düşürülürse yalnızca yeni ek
 ## 1. Pilotu başlatmak (30 gün, tüm filo, ücretsiz)
 
 Önerilen yol, müşterinin kendi kaydıyla açılan çalışma alanıdır. Böylece çalışma alanında abonelik
-kaydı olur ve uygulamadaki **Abonelik** sayfası ile "Paket değişikliği iste" düğmesi çalışır.
+kaydı olur ve uygulamadaki **Abonelik** sayfası ile **Bu paketi iste** düğmesi çalışır.
 
 1. Tanıtım görüşmesini yapın; gemi sayısını, gemi tiplerini ve ekipman listesinin biçimini (Excel
    ya da CSV) not edin.
@@ -79,6 +79,12 @@ sayfası "yüklenemedi" der ve yükseltme isteği düğmesi görünmez. **Deneme
 yazmayın: deneme bitince kullanıcılar giriş yapamaz ve ücretliye geçişte konsoldaki düzenleme
 formu bu süreyi kaldırmaz.
 
+Geçici çözüm (workaround), konsolda deneme süresi verilmiş ve süresi bitmiş bir kiracı için:
+kiracı detayında önce **Askıya Al** (bir neden yazın), sonra **Etkinleştir**. Etkinleştir durumu
+`active` yapar ve deneme bitişi artık girişi engellemez. Deneme bitiş tarihi kayıtta kalır ve
+detay sayfasında görünmeye devam eder; bu bir düzeltme değil, kod değişene kadar kullanılacak bir
+yoldur. Askıya alma sırasında kullanıcıların oturumları kapanır.
+
 ## 2. Pilottan ücretli pakete geçmek
 
 1. Yazılı siparişi alın: paket, gemi sayısı, aylık ya da yıllık ödeme, fatura bilgileri.
@@ -90,8 +96,10 @@ formu bu süreyi kaldırmaz.
 
 ## 3. Gemi sayısını değiştirmek
 
-1. Müşteri isteği uygulamadan "Paket değişikliği iste" ile destek kutusuna (operatör gelen kutusu)
-   ya da e-postayla gelir. İstek kaydını sipariş ekine yazın.
+1. Üst pakete geçiş isteği uygulamadaki **Bu paketi iste** düğmesiyle destek kutusuna (operatör
+   gelen kutusu) gelir. Aynı paket içinde gemi sayısını artırma ya da azaltma ve alt pakete geçiş
+   için uygulamada düğme yoktur: müşteri support.neryth@gmail.com adresine yazar ya da uygulamadaki
+   **Destek** bölümünden bir ileti açar. İstek kaydını sipariş ekine yazın.
 2. Konsolda **Düzenle**:
    - Starter içinde kalıyorsa (1–3 gemi): Maks. Tesis = yeni gemi sayısı, Maks. Kullanıcı = × 5.
    - Starter müşterisi (1–3 gemi) gemi başına 5'ten fazla kullanıcı istiyorsa: plan Starter kalır.
@@ -107,9 +115,22 @@ formu bu süreyi kaldırmaz.
 
 ## 4. Aboneliği sona erdirmek
 
-- Pilot sonunda devam etmeyen ya da aboneliğini bitiren müşteri: **Düzenle** ile Plan `free`,
-  Maks. Tesis 1, Maks. Kullanıcı 3. Veriler silinmez; fazla gemi ve kullanıcı kayıtları kalır ama
-  yenisi eklenemez. Müşteriye hangi geminin Free pakette kalacağını sorun.
+- Pilot sonunda devam etmeyen ya da aboneliğini bitiren müşteri Free pakete döner. Planı Free
+  yapmak tek başına yeterli değildir: sınır yalnızca yeni gemi ve kullanıcı eklemeyi engeller,
+  mevcut bütün gemiler ve kullanıcılar çalışmaya devam eder. Adımlar:
+  1. Müşteriyle hangi **tek geminin** Free pakette kalacağını ve hangi **üç kullanıcının** devam
+     edeceğini yazılı olarak (destek iletisi ya da e-posta) netleştirin.
+  2. Müşteriden diğer gemilerin bakım planını ve ekipman geçmişini CSV olarak dışa aktarmasını,
+     sonra bu gemileri uygulamada silmesini isteyin. Silinmeyen gemiler okunabilir ve kullanılabilir
+     kalır; bu durumu müşteriye ve siparişe not edin.
+  3. Konsolda **Düzenle**: Plan **Ücretsiz plan** (`free`), Maks. Tesis 1, Maks. Kullanıcı 3,
+     **Kaydet**.
+  4. Kiracı detayındaki **Çalışma alanı kullanıcıları** listesinde, devam etmeyecek her kullanıcı
+     için **Kullanıcıyı askıya al**; nedeni yazın (3 ile 500 karakter, denetim kaydına girer). Son
+     aktif yönetici askıya alınamaz, bu yüzden kalan üç kişiden biri yönetici olmalıdır.
+  5. Müşterinin gördüğü: askıya alınan kullanıcıların açık oturumları kapanır ve giriş
+     yapamazlar; kalan kullanıcılar ve gemi aynen çalışır; yeni gemi ya da dördüncü kullanıcı
+     eklemeye çalışınca sınıra ulaşıldı uyarısı çıkar; **Abonelik** sayfasında paket Free görünür.
 - Ödeme yapılmazsa ya da erişim tamamen kapanmalıysa: kiracı detayında **Askıya Al** (neden
   zorunludur). Kullanıcılar giriş yapamaz, veriler durur. Ödeme gelince **Etkinleştir**.
 - Müşteri verilerinin silinmesini isterse: hesap silme politikasındaki süreç uygulanır; bu
