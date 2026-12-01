@@ -127,7 +127,8 @@ test('public copy leads with ships and never promises what the product does not 
   for (const route of ALL_ROUTES) {
     for (const locale of ['tr', 'en']) {
       const text = (await page(root, route, locale)).replace(/<script[\s\S]*?<\/script>/g, ' ').replace(/<[^>]+>/g, ' ');
-      assert.doesNotMatch(text, /reminder|hatırlatıcı|hatırlatma|Zapier|\bIoT\b|offline sync|15 sekt|testimonial|aggregateRating/i, `${route[locale]} over-claims`);
+      // Certificate and survey reminders are real (backend expiryReminderService: 60, 30 and 7 days before), so they may be named.
+      assert.doesNotMatch(text, /Zapier|\bIoT\b|offline sync|15 sekt|testimonial|aggregateRating/i, `${route[locale]} over-claims`);
       assert.doesNotMatch(text, /(?:is|are|olarak)\s+(?:a\s+)?class[- ]approved|klas onaylı(?:dır| bir sistemdir)/i, `${route[locale]} claims class approval`);
     }
   }

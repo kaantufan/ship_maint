@@ -83,8 +83,8 @@ export const V61_PAGES = Object.freeze({
     source: 'pages/home.html', styles: ['css/v6.css', 'css/motion.css'],
     titleTr: 'Neryth | Gemiler için planlı bakım yazılımı',
     titleEn: 'Neryth | Planned maintenance software for ships',
-    descriptionTr: 'Bakımı takvime ve çalışma saatine göre planlayın; klas sörveylerini, sertifikaları ve yedek parçayı gemi bazında yönetin. Ücretsiz başlayın.',
-    descriptionEn: 'Plan maintenance by calendar and running hours, track class surveys and certificates, and manage spares per vessel. Start free.',
+    descriptionTr: 'Bakımı takvime ve çalışma saatine göre planlayın; klas sörveylerini, sertifikaları ve yedek parçayı gemi bazında yönetin. Bir gemiyle ücretsiz başlayın.',
+    descriptionEn: 'Plan maintenance by calendar and running hours, track class surveys and certificates, and manage spares per vessel. Start free with one vessel.',
   }),
   product: page({
     source: 'pages/product.html', styles: ['css/v6.css', 'css/pages.css', 'css/motion.css'],
@@ -94,9 +94,9 @@ export const V61_PAGES = Object.freeze({
   }),
   solutions: page({
     source: 'pages/solutions.html', styles: ['css/v6.css', 'css/motion.css'],
-    titleTr: 'Denizcilik ve diğer sektörler | Neryth', titleEn: 'Maritime and other sectors | Neryth',
-    descriptionTr: 'Neryth önce denizcilik için geliştirildi. Gemilerin ve diğer endüstriyel tesislerin planlı bakımı tek çalışma alanında.',
-    descriptionEn: 'Neryth is built maritime first. See how vessels and other industrial sites run planned maintenance in one workspace.',
+    titleTr: 'Filo tipleri: koster, römorkör, feribot, yat | Neryth', titleEn: 'Fleet types: coasters, tugs, ferries, yachts | Neryth',
+    descriptionTr: 'Koster ve kuru yük gemileri, römorkör ve iş tekneleri, feribot ve yolcu gemileri ve yatlar için gemi bazında planlı bakım, sertifika ve yedek parça.',
+    descriptionEn: 'Per-vessel planned maintenance, certificates and spares for coasters and dry cargo ships, tugs and workboats, ferries and passenger vessels, and yachts.',
   }),
   pricing: page({
     source: 'pages/pricing.html', styles: ['css/v6.css', 'css/pages.css', 'css/motion.css'],
@@ -113,14 +113,14 @@ export const V61_PAGES = Object.freeze({
   about: page({
     source: 'pages/about.html', styles: ['css/v6.css', 'css/pages.css', 'css/motion.css'],
     titleTr: 'Hakkımızda | Neryth bakım yazılımı ekibi', titleEn: 'About Neryth | Maintenance software team',
-    descriptionTr: 'Neryth, Türkiye’de küçük bir ekip tarafından, teknik ekiplere gemide ve karada yapılan bakım işlerinin net bir kaydını sunmak için geliştiriliyor.',
-    descriptionEn: 'Neryth is built by a small team in Türkiye to give technical teams a clearer record of maintenance work on vessels and ashore.',
+    descriptionTr: 'Neryth, Türkiye’de küçük bir ekip tarafından, gemideki ve ofisteki teknik ekibe bakım işlerinin net bir kaydını sunmak için geliştiriliyor.',
+    descriptionEn: 'Neryth is built by a small team in Türkiye to give the technical team on board and in the office a clearer record of maintenance work.',
   }),
   contact: page({
     source: 'pages/contact.html', styles: ['css/v6.css', 'css/pages.css', 'css/motion.css'],
     titleTr: 'İletişim | Tanıtım görüşmesi isteyin | Neryth', titleEn: 'Contact | Request a walkthrough | Neryth',
-    descriptionTr: 'Filonuzu ve mevcut bakım sürecinizi anlatın. Size uygun olana göre bir tanıtım görüşmesi ya da Free paketle başlama önerisiyle dönelim.',
-    descriptionEn: 'Tell us about your fleet and current maintenance process. We reply with a walkthrough or a suggestion to start on the Free plan, whichever fits.',
+    descriptionTr: 'Filonuzu ve mevcut bakım sürecinizi anlatın. Tanıtım görüşmesiyle başlayalım; isterseniz tüm filonuzda 30 günlük ücretsiz pilotla deneyin.',
+    descriptionEn: 'Tell us about your fleet and current maintenance process. We start with a walkthrough, and you can try Neryth free for 30 days on your whole fleet.',
   }),
   mobile: page({
     source: 'pages/mobile.html', styles: ['css/v6.css', 'css/pages.css', 'css/motion.css'],
@@ -135,13 +135,13 @@ export const V61_PAGES = Object.freeze({
 // reproducible; bump the entry when the page copy changes. Legal pages use the
 // effectiveDate of their own document instead.
 export const PAGE_LASTMOD = Object.freeze({
-  home: '2026-11-14',
-  product: '2026-11-14',
-  solutions: '2026-11-14',
+  home: '2026-12-01',
+  product: '2026-12-01',
+  solutions: '2026-12-01',
   pricing: '2026-12-01',
-  resources: '2026-11-14',
-  about: '2026-11-14',
-  contact: '2026-11-14',
+  resources: '2026-12-01',
+  about: '2026-12-01',
+  contact: '2026-12-01',
   mobile: '2026-11-14',
 });
 
@@ -162,19 +162,12 @@ export const MOBILE_APP = Object.freeze({
   }),
 });
 
-// English fragment ids for the Turkish sector anchors (SEO-21). Turkish pages keep the Turkish ids.
+// English fragment ids for the Turkish fleet-type anchors on the solutions page (SEO-21). Turkish pages keep the Turkish ids.
 export const SECTOR_ANCHORS_EN = Object.freeze({
-  denizcilik: 'maritime',
-  havacilik: 'aviation',
-  uretim: 'manufacturing',
-  tesis: 'facility-management',
-  lojistik: 'transportation',
-  enerji: 'energy',
-  telekom: 'telecommunications',
-  tarim: 'agriculture',
-  insaat: 'construction',
-  'su-atik': 'water-wastewater',
-  genel: 'general',
+  'kuru-yuk': 'dry-cargo',
+  romorkor: 'tugs',
+  yolcu: 'passenger',
+  yat: 'yachts',
 });
 
 export const APPROVED_V61_IMAGES = Object.freeze({

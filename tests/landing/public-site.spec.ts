@@ -163,9 +163,11 @@ test('pricing publishes the per-vessel list prices from the catalog while soluti
 
   for (const route of ['/tr/cozumler/', '/en/solutions/']) {
     await page.goto(route);
-    await expect(page.locator('main .sector')).toHaveCount(11);
-    await expect(page.locator('main .sector h2')).toHaveCount(11);
+    await expect(page.locator('main .sector')).toHaveCount(4);
+    await expect(page.locator('main .sector h2')).toHaveCount(4);
     await expect(page.locator('main .sector img').first()).toBeVisible();
+    // One sector on the site: no sector menu in the header or the drawer.
+    await expect(page.locator('.nav .dd, .drawer .acc')).toHaveCount(0);
   }
 });
 
