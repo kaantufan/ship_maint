@@ -1,9 +1,15 @@
 import { WarningCircle } from '@phosphor-icons/react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router-dom';
+import type { CommercialOffer } from '../../../shared/commercial/catalog.ts';
 import { createSupportMailto } from '../config/contact';
-import { planNameKey } from '../config/subscriptionOffers';
+import { availableUpgradeOffers, planNameKey, planNameKeyForOffer } from '../config/subscriptionOffers';
 import { useSubscription } from '../hooks/useSubscription';
-import { formatDateTime, formatFileSize, formatNumber } from '../lib/format';
+import { formatCurrency, formatDateTime, formatFileSize, formatNumber } from '../lib/format';
+import { supportAPI } from '../services/api/support';
+
+type PlanRequestState = 'idle' | 'sending' | 'sent' | 'rateLimited' | 'failed';
 
 type UsageCardProps = {
     label: string;
@@ -29,9 +35,24 @@ function UsageCard({ label, value, percentage, detail }: UsageCardProps) {
     );
 }
 
+function fleetSizeText(offer: CommercialOffer, t: (key: string, options?: Record<string, unknown>) => string): string {
+    const max = offer.entitlements.activeFacilities;
+    return max === 'contract'
+        ? t('subscription.fleetSizeFrom', { min: offer.minActiveFacilities })
+        : t('subscription.fleetSize', { min: offer.minActiveFacilities, max });
+}
+
+function usersText(offer: CommercialOffer, t: (key: string, options?: Record<string, unknown>) => string): string {
+    const users = offer.entitlements.operationalUsersPerActiveFacility;
+    if (users === 'no_limit') return t('subscription.noUserLimit');
+    if (users === 'contract') return t('subscription.byAgreement');
+    return t('subscription.usersPerVessel', { users });
+}
+
 export default function Subscription() {
     const { t } = useTranslation();
     const { summary, usage, isLoading, isError, refetch } = useSubscription();
+    const [planRequest, setPlanRequest] = useState<PlanRequestState>('idle');
 
     if (isLoading) {
         return (
@@ -57,6 +78,20 @@ export default function Subscription() {
     // The Free plan never expires and has no trial clock, so it gets no expiry wording at all.
     const isFree = summary.planCode === 'free';
     const expiryDate = isFree ? null : summary.trialEndsAt || summary.currentPeriodEnd || summary.readOnlyEndsAt || summary.endedAt;
+    const upgradeOffers = availableUpgradeOffers(summary.planCode);
+    // The page is admin-only (SubscriptionRoute); the request lands in Neryth's operator support inbox.
+    const requestPlan = async (planName: string) => {
+        setPlanRequest('sending');
+        try {
+            await supportAPI.create({
+                subject: t('subscription.requestPlanSubject', { plan: planName }),
+                body: t('subscription.requestPlanBody', { plan: planName, vessels: usage.usage.facilities, users: usage.usage.activeUsers }),
+            });
+            setPlanRequest('sent');
+        } catch (error) {
+            setPlanRequest((error as { response?: { status?: number } }).response?.status === 429 ? 'rateLimited' : 'failed');
+        }
+    };
     const storageUsage = Number(usage.usage.protectedStorageBytes);
     const storageLimit = Number(usage.limits.maxStorageBytes);
     const cards: UsageCardProps[] = [
@@ -122,6 +157,44 @@ export default function Subscription() {
                 </p>
                 <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">{cards.map((card) => <UsageCard key={card.label} {...card} />)}</div>
             </div>
+
+            {upgradeOffers.length > 0 && (
+                <div>
+                    <h2 className="text-lg font-semibold text-n-text">{t('subscription.perVesselTitle')}</h2>
+                    <p className="mt-1 text-sm text-n-muted">{t('subscription.perVesselIntro')}</p>
+                    <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
+                        {upgradeOffers.map((offer) => {
+                            const planName = t(planNameKeyForOffer(offer.id));
+                            return (
+                                <article key={offer.id} className="flex flex-col rounded-card border border-n-border bg-n-panel p-4">
+                                    <h3 className="font-semibold text-n-text">{planName}</h3>
+                                    <p className="mt-1 text-sm text-n-muted">{fleetSizeText(offer, t)}</p>
+                                    <p className="text-sm text-n-muted">{usersText(offer, t)}</p>
+                                    {offer.price ? (
+                                        <>
+                                            <p className="mt-3 text-sm font-medium text-n-text">{t('subscription.priceMonthly', { price: formatCurrency(offer.price.perVesselMonthly, offer.price.currency) })}</p>
+                                            <p className="mt-1 text-sm text-n-text-sub">{t('subscription.priceAnnual', { price: formatCurrency(offer.price.perVesselMonthlyAnnual, offer.price.currency) })}</p>
+                                        </>
+                                    ) : (
+                                        <p className="mt-3 text-sm font-medium text-n-text">{t('subscription.byAgreement')}</p>
+                                    )}
+                                    {offer.id === 'pro' && <p className="mt-2 text-xs text-n-muted">{t('subscription.proExtras')}</p>}
+                                    <button type="button" className="btn-secondary mt-4 min-h-11 self-start" disabled={planRequest === 'sending'} onClick={() => { void requestPlan(planName); }}>{t('subscription.requestPlan')}</button>
+                                </article>
+                            );
+                        })}
+                    </div>
+                    {planRequest === 'sent' && (
+                        <p role="status" className="mt-3 text-sm text-n-text-sub">
+                            {t('subscription.requestPlanSent')}{' '}
+                            <Link to="/support" className="font-medium text-n-accent hover:underline">{t('feedback.support.title')}</Link>
+                        </p>
+                    )}
+                    {(planRequest === 'rateLimited' || planRequest === 'failed') && (
+                        <p role="alert" className="mt-3 text-sm text-n-crit">{t(planRequest === 'rateLimited' ? 'subscription.requestPlanRateLimited' : 'subscription.requestPlanFailed')}</p>
+                    )}
+                </div>
+            )}
 
             <div className="card flex flex-col items-start justify-between gap-4 p-5 sm:flex-row sm:items-center sm:p-6">
                 <div>

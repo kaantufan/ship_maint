@@ -6,12 +6,12 @@ sitedeki fiyatlandırma sayfası oradan üretilir.
 
 ## Paketler (1 Aralık 2026)
 
-| Paket | Konsoldaki plan kodu | Gemi | Kullanıcı | Liste fiyatı (vergi hariç) |
+| Paket | Konsoldaki plan (kod) | Gemi | Kullanıcı | Liste fiyatı (vergi hariç) |
 | --- | --- | --- | --- | --- |
-| Free | `free` | 1 | 3 | Ücretsiz, kartsız, süresiz |
-| Starter | `basic` | 1–3 | Gemi başına 5 | Gemi başına aylık 99 USD; yıllık ödemede gemi başına aylık 79 USD |
-| Fleet Pro | `pro` | 4–15 | Sınır yok (konsolda 999) | Gemi başına aylık 129 USD; yıllık ödemede gemi başına aylık 105 USD |
-| Enterprise | `enterprise` | 16+ | Anlaşmayla | Anlaşmayla |
+| Free | Ücretsiz plan (`free`) | 1 | 3 | Ücretsiz, kartsız, süresiz |
+| Starter | Starter (`basic`) | 1–3 | Gemi başına 5 | Gemi başına aylık 99 USD; yıllık ödemede gemi başına aylık 79 USD |
+| Fleet Pro | Fleet Pro (`pro`) | 4–15 | Sınır yok (konsolda 999) | Gemi başına aylık 129 USD; yıllık ödemede gemi başına aylık 105 USD |
+| Enterprise | Kurumsal (`enterprise`) | 16+ | Anlaşmayla | Anlaşmayla |
 
 - Tüm ücretli paketler aynı ürün modüllerini içerir. Fleet Pro'da ayrıca Excel/CSV veri aktarımını
   Neryth ücretsiz yapar ve destek önceliklidir.
@@ -28,7 +28,7 @@ sitedeki fiyatlandırma sayfası oradan üretilir.
 Konsol: `app.neryth.com` üzerindeki operatör paneli, **Kiracılar** sayfası. Bir kiracının
 detayında **Düzenle** ile şu alanlar değişir:
 
-- **Plan**: yukarıdaki plan kodu.
+- **Plan**: yukarıdaki plan. Açılır listede Starter `basic`, Fleet Pro `pro` kodudur.
 - **Maks. Tesis**: gemi sayısı (uygulamada gemi = tesis).
 - **Maks. Kullanıcı**: kullanıcı sınırı.
 

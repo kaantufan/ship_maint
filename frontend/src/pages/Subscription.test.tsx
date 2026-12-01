@@ -2,16 +2,21 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 
-const { mockUseSubscription } = vi.hoisted(() => ({ mockUseSubscription: vi.fn() }));
+const { mockUseSubscription, mockCreateThread } = vi.hoisted(() => ({ mockUseSubscription: vi.fn(), mockCreateThread: vi.fn() }));
 vi.mock('../hooks/useSubscription', () => ({ useSubscription: mockUseSubscription }));
+vi.mock('../services/api/support', () => ({ supportAPI: { create: mockCreateThread } }));
 vi.mock('react-i18next', () => ({
     useTranslation: () => ({
-        t: (key: string, options?: Record<string, unknown>) => (options && 'perUser' in options
-            ? `${key}|${options.perUser}|${options.users}|${options.total}${options.cap === undefined ? '' : `|cap${options.cap}`}`
-            : key),
+        t: (key: string, options?: Record<string, unknown>) => {
+            if (options && 'perUser' in options) {
+                return `${key}|${options.perUser}|${options.users}|${options.total}${options.cap === undefined ? '' : `|cap${options.cap}`}`;
+            }
+            return options && !('date' in options) ? [key, ...Object.values(options)].join('|') : key;
+        },
     }),
 }));
 vi.mock('../lib/format', () => ({
+    formatCurrency: (value: number, currency: string) => `${currency}:${value}`,
     formatDateTime: (value: string) => `date:${value}`,
     formatFileSize: (value: number) => `bytes:${value}`,
     formatNumber: (value: number) => String(value),
@@ -63,6 +68,7 @@ const usage = {
 describe('Subscription page', () => {
     beforeEach(() => {
         mockUseSubscription.mockReturnValue({ summary, usage, isLoading: false, isError: false, refetch: vi.fn() });
+        mockCreateThread.mockReset();
     });
 
     it('shows lifecycle, expiry, exact limits and current usage without payment claims', () => {
@@ -146,6 +152,67 @@ describe('Subscription page', () => {
 
         expect(screen.getByText('subscription.expiry')).toBeInTheDocument();
         expect(screen.queryByText('subscription.freeContact')).not.toBeInTheDocument();
+    });
+
+    it('describes the per-vessel plans from the catalog and offers neither Free nor the legacy Team tier', () => {
+        mockUseSubscription.mockReturnValue({ summary: { ...summary, planCode: 'free', status: 'ACTIVE', trialEndsAt: null }, usage, isLoading: false, isError: false, refetch: vi.fn() });
+        render(<MemoryRouter><Subscription /></MemoryRouter>);
+
+        expect(screen.getByRole('heading', { name: 'subscription.perVesselTitle' })).toBeInTheDocument();
+        for (const plan of ['starter', 'pro', 'enterprise']) {
+            expect(screen.getByRole('heading', { name: `subscription.plan.${plan}` })).toBeInTheDocument();
+        }
+        expect(screen.queryByRole('heading', { name: 'subscription.plan.team' })).not.toBeInTheDocument();
+        expect(screen.getByText('subscription.priceMonthly|USD:99')).toBeInTheDocument();
+        expect(screen.getByText('subscription.priceAnnual|USD:79')).toBeInTheDocument();
+        expect(screen.getByText('subscription.priceMonthly|USD:129')).toBeInTheDocument();
+        expect(screen.getByText('subscription.priceAnnual|USD:105')).toBeInTheDocument();
+        expect(screen.getByText('subscription.fleetSize|1|3')).toBeInTheDocument();
+        expect(screen.getByText('subscription.fleetSize|4|15')).toBeInTheDocument();
+        expect(screen.getByText('subscription.fleetSizeFrom|16')).toBeInTheDocument();
+        expect(screen.getByText('subscription.usersPerVessel|5')).toBeInTheDocument();
+        expect(screen.getByText('subscription.noUserLimit')).toBeInTheDocument();
+        expect(screen.getByText('subscription.proExtras')).toBeInTheDocument();
+        expect(screen.getAllByText('subscription.byAgreement')).toHaveLength(2);
+        expect(screen.getAllByRole('button', { name: 'subscription.requestPlan' })).toHaveLength(3);
+        // No payment fields and no computed totals: only the published per-vessel figures.
+        expect(document.querySelector('input, select, textarea')).toBeNull();
+        expect(document.body.textContent).not.toMatch(/checkout|paddle/i);
+        expect([...(document.body.textContent ?? '').matchAll(/USD:(\d+)/g)].map(([, amount]) => Number(amount))).toEqual([99, 79, 129, 105]);
+    });
+
+    it('opens a support thread with a prefilled subject when the admin requests a plan', async () => {
+        mockCreateThread.mockResolvedValue({ id: 'thread-1' });
+        mockUseSubscription.mockReturnValue({ summary: { ...summary, planCode: 'basic', status: 'ACTIVE', trialEndsAt: null }, usage, isLoading: false, isError: false, refetch: vi.fn() });
+        render(<MemoryRouter><Subscription /></MemoryRouter>);
+
+        const buttons = screen.getAllByRole('button', { name: 'subscription.requestPlan' });
+        expect(buttons).toHaveLength(2);
+        fireEvent.click(buttons[0]);
+
+        expect(await screen.findByText('subscription.requestPlanSent')).toBeInTheDocument();
+        expect(mockCreateThread).toHaveBeenCalledWith({
+            subject: 'subscription.requestPlanSubject|subscription.plan.pro',
+            body: 'subscription.requestPlanBody|subscription.plan.pro|1|1',
+        });
+        expect(screen.getByRole('link', { name: 'feedback.support.title' })).toHaveAttribute('href', '/support');
+    });
+
+    it('says so when the hourly support-thread limit is reached', async () => {
+        mockCreateThread.mockRejectedValue({ response: { status: 429 } });
+        render(<MemoryRouter><Subscription /></MemoryRouter>);
+
+        fireEvent.click(screen.getAllByRole('button', { name: 'subscription.requestPlan' })[0]);
+
+        expect(await screen.findByRole('alert')).toHaveTextContent('subscription.requestPlanRateLimited');
+    });
+
+    it('shows no plan list to an Enterprise tenant', () => {
+        mockUseSubscription.mockReturnValue({ summary: { ...summary, planCode: 'enterprise', status: 'ACTIVE', trialEndsAt: null }, usage, isLoading: false, isError: false, refetch: vi.fn() });
+        render(<MemoryRouter><Subscription /></MemoryRouter>);
+
+        expect(screen.queryByText('subscription.perVesselTitle')).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'subscription.requestPlan' })).not.toBeInTheDocument();
     });
 
     it('renders an accessible retry path when either tenant-scoped query fails', () => {
