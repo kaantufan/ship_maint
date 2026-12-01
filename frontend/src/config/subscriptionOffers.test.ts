@@ -6,6 +6,7 @@ import {
     availableUpgradeOffers,
     freePlanLimits,
     hasNoUserLimit,
+    defaultTenantLimits,
     planNameKey,
     planNameKeyForOffer,
 } from './subscriptionOffers';
@@ -52,6 +53,12 @@ describe('subscription offer presentation contract', () => {
             .toEqual(['admin.plans.free', 'admin.plans.evaluation', 'admin.plans.basic', 'admin.plans.team', 'admin.plans.pro', 'admin.plans.enterprise']);
         expect(adminPlanLabel('professional', t)).toBe('admin.plans.pro');
         expect(adminPlanLabel('custom-x', t)).toBe('custom-x');
+    });
+
+    it('starts a new tenant at the smallest fleet of its plan', () => {
+        expect(defaultTenantLimits('basic')).toEqual({ maxUsers: 5, maxFacilities: 1 });
+        expect(defaultTenantLimits('pro')).toEqual({ maxUsers: 999, maxFacilities: 4 });
+        expect(defaultTenantLimits('free')).toEqual({ maxUsers: 3, maxFacilities: 1 });
     });
 
     it('treats 999 or more users as the catalog no-user-limit tier', () => {

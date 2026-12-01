@@ -78,6 +78,9 @@ oluşturun. Bu yolla açılan çalışma alanında abonelik kaydı oluşmaz: uyg
 sayfası "yüklenemedi" der ve yükseltme isteği düğmesi görünmez. **Deneme Günü** alanına 30
 yazmayın: deneme bitince kullanıcılar giriş yapamaz ve ücretliye geçişte konsoldaki düzenleme
 formu bu süreyi kaldırmaz. Form yeni kiracıda bu alanı 0 ile açar.
+Form ayrıca Starter varsayılanlarıyla (5 kullanıcı, 1 gemi) açılır ve plan seçimi değişince bu
+sayılar değişmez: kaydetmeden önce **Maks. Kullanıcı** ve **Maks. Tesis** alanlarını siparişe göre
+kontrol edin.
 
 Geçici çözüm (workaround), konsolda deneme süresi verilmiş ve süresi bitmiş bir kiracı için:
 kiracı detayında önce **Askıya Al** (bir neden yazın), sonra **Etkinleştir**. Etkinleştir durumu

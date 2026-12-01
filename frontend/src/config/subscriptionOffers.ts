@@ -30,6 +30,16 @@ export function hasNoUserLimit(maxUsers: number): boolean {
     return maxUsers >= NO_USER_LIMIT_MIN_USERS;
 }
 
+/** Starting limits for a new tenant on a plan: the smallest fleet of the tier (backend getDefaultCompanyLimits). */
+export function defaultTenantLimits(planCode: InternalPlanCode): { maxUsers: number; maxFacilities: number } {
+    const offer = COMMERCIAL_OFFERS.find((candidate) => candidate.internalPlanCode === planCode)!;
+    const users = offer.entitlements.operationalUsersPerActiveFacility;
+    return {
+        maxUsers: typeof users === 'number' ? users * offer.minActiveFacilities : NO_USER_LIMIT_MIN_USERS,
+        maxFacilities: offer.minActiveFacilities,
+    };
+}
+
 export function planNameKeyForOffer(offerId: CommercialOfferId): string {
     return `subscription.plan.${offerId}`;
 }
