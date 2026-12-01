@@ -151,6 +151,8 @@ test('pricing publishes the per-vessel list prices from the catalog while soluti
         : `per vessel per month · ${usd(offer.price!.perVesselMonthlyAnnual)} when paid annually`);
     }
     await expect(page.locator('main #examples tbody tr')).toHaveCount(4);
+    // On narrow screens the amounts sit off to the right; the same swipe hint as the plan table says so.
+    await expect(page.locator('main #examples .pricing-table__hint')).toHaveCount(1);
     await expect(page.locator('main')).toContainText(isTurkish ? 'Fiyatlara vergiler dahil değildir.' : 'Prices exclude taxes.');
     await expect(page.locator('main')).toContainText(isTurkish ? 'çevrimiçi kartla ödeme henüz açık değil' : 'online card payment is not open yet');
     await expect(page.locator('main .pricing-table__actions a[href$="/iletisim/"], main .pricing-table__actions a[href$="/contact/"]')).toHaveCount(3);
