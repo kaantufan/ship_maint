@@ -4,6 +4,50 @@ Bu runbook, ücretli bir müşteriyi yeni faturalama kodu olmadan, operatör kon
 araçlarla kurmayı anlatır. Fiyatlar ve paket sınırları `shared/commercial/catalog.mjs` içindedir;
 sitedeki fiyatlandırma sayfası oradan üretilir.
 
+## Gemi başına fiyatlandırmanın ilk deploy'undan önce
+
+Bu üç madde yapılmadan gemi başına fiyatlandırmayı içeren sürüm canlıya alınmamalıdır.
+
+1. **Mevcut kiracılar.** Deploy'dan sonra `basic` planındaki kiracılar "Starter", `pro` planındakiler
+   "Fleet Pro" olarak görünür ama eski kullanıcı ve tesis sınırlarıyla kalır. Kimse yeni paket adını
+   eski sınırlarla görmesin diye deploy'dan **önce** şu salt okunur sorguyla listeyi çıkarın:
+
+   ```sql
+   SELECT id, name, subdomain, plan, status, "isActive", "maxUsers", "maxFacilities",
+          (SELECT count(*) FROM users u WHERE u."companyId" = c.id) AS users,
+          (SELECT count(*) FROM facilities f WHERE f."companyId" = c.id AND f."deletedAt" IS NULL) AS vessels
+   FROM companies c WHERE plan IN ('basic','team','pro') ORDER BY plan, name;
+   ```
+
+   Her kiracı için konsolda **Düzenle**:
+   - `basic` (Starter olarak görünecek): Maks. Tesis = sözleşmedeki gemi sayısı (1–3), Maks. Kullanıcı =
+     gemi × 5 ya da anlaşılan sayı.
+   - `team` (eski paket, Team olarak görünmeye devam eder): gemi sayısına göre Starter ya da Fleet Pro'ya
+     doğru sınırlarla taşıyın ya da yenilemeye kadar olduğu gibi bırakın.
+   - `pro` (Fleet Pro olarak görünecek): 3 veya daha az gemisi varsa Starter'a taşıyın; değilse Maks.
+     Tesis = gemi sayısı (4–15), Maks. Kullanıcı = 999.
+   - Her durumda anlaşılan fiyatı müşterinin destek kaydına yazın.
+
+2. **Depolama.** Sunucudaki `STORAGE_BUDGET_HARD_LIMIT_BYTES` değerini kontrol edin (varsayılanı
+   536870912 bayt, yani 512 MiB; `docker-compose.prod.yml`, `.env.production.example`). Bu sınır tek
+   kiracı için değil, **bütün kiracıların toplamı** içindir ve `storageService.ts` her yüklemeden önce
+   uygular. Verilen sözler daha büyüktür: Kullanım Koşulları §4, Free ve Evaluation kiracılarına 250 MiB
+   der; uygulamadaki kullanım kartı her paketin kendi sınırını gösterir (Starter 250 MiB, Fleet Pro
+   5 GB, Enterprise 100 GB). Varsayılan değerle iki kiracı 250 MiB'a ulaşınca sunucu dolar ve
+   **herkesin** yüklemesi başarısız olur. Ücretli müşteriler fotoğraf yüklemeden önce sınırı ve diski
+   büyütün.
+
+3. **Hukuki sürümler.** Kullanım Koşulları'ndaki değişikliği (fiyatlar, §4 pilot cümlesi, §10) esaslı
+   sayarsanız şu yerler birlikte değişir; bu runbook sürümleri değiştirmez:
+   - `scripts/landing/content/legal/en.mjs:14` ve `tr.mjs:14` içindeki `MOBILE_REVISION` (Kullanım
+     Koşulları'nın, Gizlilik'in ve Hesap silme'nin tarihi ve sürümü);
+   - `backend/src/config/selfRegistration.ts:5` (kayıt onayındaki koşullar sürümü);
+   - `frontend/src/services/api/auth.ts:40` (`SELF_REGISTRATION_LEGAL_VERSION`). Bu ön yüz sabiti
+     Kullanım Koşulları ve Gizlilik onayını **birlikte** taşır; `selfRegistration.ts:6` (gizlilik) ile
+     de uyumlu kalmalıdır.
+   İade Politikası diğer belgelerle ortak onay bloğundan (`en.mjs:6-8`, `tr.mjs:6-8`) tarih alır; onu
+   tek başına güncellemek için ayrı bir sürüm sabiti gerekir.
+
 ## Paketler (1 Aralık 2026)
 
 | Paket | Konsoldaki plan (kod) | Gemi | Kullanıcı | Liste fiyatı (vergi hariç) |
