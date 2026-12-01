@@ -281,10 +281,11 @@ test('register CTAs say Start free, and the Free plan limits come from the comme
     }
   }
   const pricing = await readFile(path.join(outDir, 'en/pricing/index.html'), 'utf8');
-  const { operationalUsersPerActiveFacility: users, activeFacilities, protectedStorageMiB } = free.entitlements;
+  const { operationalUsersPerActiveFacility: users, activeFacilities } = free.entitlements;
   assert.match(pricing, new RegExp(`<strong>Free</strong>[\\s\\S]*?<strong>${activeFacilities}</strong></td>\\s*<td><strong>\\d+–\\d+</strong></td>`));
   assert.match(pricing, new RegExp(`<td><strong>${users}</strong></td>`));
-  assert.match(pricing, new RegExp(`<td>${protectedStorageMiB} MiB</td>`));
+  // The storage budget is shared by every tenant on the host, so no per-plan storage figure is published.
+  assert.doesNotMatch(pricing.slice(pricing.indexOf('<main'), pricing.indexOf('</main>')), /MiB|GiB|depolama|storage/i);
   // AI is not a selling point on the public site.
   assert.doesNotMatch(pricing, /AI-assisted|per user per month/);
 });

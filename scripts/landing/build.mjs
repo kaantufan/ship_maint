@@ -387,21 +387,17 @@ function applyCommercialCatalog(body, locale) {
   // The page states these in words, so the catalog must still say the same.
   if (typeof starter.entitlements.operationalUsersPerActiveFacility !== 'number') throw new Error('Landing Starter needs a numeric per-vessel user limit');
   if (pro.entitlements.operationalUsersPerActiveFacility !== 'no_limit') throw new Error('Landing Fleet Pro must have no user limit');
-  if (!(pro.entitlements.protectedStorageMiB > starter.entitlements.protectedStorageMiB)) throw new Error('Landing Fleet Pro must have more storage than Starter');
   const replacements = Object.freeze({
     '{{FREE_TOTAL_USERS}}': free.entitlements.operationalUsersPerActiveFacility,
     '{{FREE_FACILITIES}}': free.entitlements.activeFacilities,
-    '{{FREE_STORAGE_MIB}}': free.entitlements.protectedStorageMiB,
     '{{STARTER_NAME}}': starter.publicName,
     '{{STARTER_VESSELS}}': vesselRange(starter),
     '{{STARTER_USERS_PER_VESSEL}}': starter.entitlements.operationalUsersPerActiveFacility,
-    '{{STARTER_STORAGE_MIB}}': starter.entitlements.protectedStorageMiB,
     '{{STARTER_MONTHLY}}': formatUsd(starter.price.perVesselMonthly, locale),
     '{{STARTER_ANNUAL}}': formatUsd(starter.price.perVesselMonthlyAnnual, locale),
     '{{PRO_NAME}}': pro.publicName,
     '{{PRO_VESSELS}}': vesselRange(pro),
     '{{PRO_MIN_VESSELS}}': pro.minActiveFacilities,
-    '{{PRO_STORAGE_MIB}}': pro.entitlements.protectedStorageMiB,
     '{{PRO_MONTHLY}}': formatUsd(pro.price.perVesselMonthly, locale),
     '{{PRO_ANNUAL}}': formatUsd(pro.price.perVesselMonthlyAnnual, locale),
     '{{ENTERPRISE_VESSELS}}': vesselRange(enterprise),
