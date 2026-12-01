@@ -501,7 +501,8 @@ describe('Tenant creation and list', () => {
         fireEvent.change(screen.getByLabelText('admin.tenants.create.companyName'), { target: { value: 'Northwind Marine' } });
         fireEvent.change(screen.getByLabelText('admin.tenants.create.subdomain'), { target: { value: ' NorthWind ' } });
         fireEvent.click(screen.getByRole('button', { name: 'admin.tenants.create.submit' }));
-        await waitFor(() => expect(mocks.tenantsAPI.create).toHaveBeenCalledWith(expect.objectContaining({ name: 'Northwind Marine', subdomain: 'northwind' })));
+        expect(screen.getByLabelText('admin.tenants.create.trialDays')).toHaveValue(0);
+        await waitFor(() => expect(mocks.tenantsAPI.create).toHaveBeenCalledWith(expect.objectContaining({ name: 'Northwind Marine', subdomain: 'northwind', trialDays: 0 })));
         await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/admin/tenants/tenant-new'));
     });
 

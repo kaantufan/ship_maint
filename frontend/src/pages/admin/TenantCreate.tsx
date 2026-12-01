@@ -26,7 +26,8 @@ const initialForm: TenantCreateForm = {
     maxUsers: 10,
     maxFacilities: 5,
     billingEmail: '',
-    trialDays: 14,
+    // 0: a console trial locks users out when it ends (docs/runbooks/musteri-paket-ayari.md).
+    trialDays: 0,
     adminEmail: '',
     adminName: '',
     adminPassword: '',

@@ -77,7 +77,7 @@ Yedek yol (müşteri kendi kaydolmak istemezse): **+ Yeni Kiracı** ile çalış
 oluşturun. Bu yolla açılan çalışma alanında abonelik kaydı oluşmaz: uygulamadaki **Abonelik**
 sayfası "yüklenemedi" der ve yükseltme isteği düğmesi görünmez. **Deneme Günü** alanına 30
 yazmayın: deneme bitince kullanıcılar giriş yapamaz ve ücretliye geçişte konsoldaki düzenleme
-formu bu süreyi kaldırmaz.
+formu bu süreyi kaldırmaz. Form yeni kiracıda bu alanı 0 ile açar.
 
 Geçici çözüm (workaround), konsolda deneme süresi verilmiş ve süresi bitmiş bir kiracı için:
 kiracı detayında önce **Askıya Al** (bir neden yazın), sonra **Etkinleştir**. Etkinleştir durumu

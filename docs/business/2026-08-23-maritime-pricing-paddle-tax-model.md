@@ -1,5 +1,7 @@
 # Neryth Maritime Pricing, Paddle, and Türkiye Tax Model
 
+> **SUPERSEDED (2026-12-01).** The owner chose per-vessel list prices in USD (Starter, Fleet Pro, Enterprise). The source of truth is `shared/commercial/catalog.mjs`; the public pricing page is generated from it and the operator procedure is `docs/runbooks/musteri-paket-ayari.md`. The EUR amounts below are a superseded proposal and must not be published.
+
 **Decision date:** 2026-08-23
 **Evidence retrieved:** 2026-08-23
 **Market:** Maritime maintenance software
