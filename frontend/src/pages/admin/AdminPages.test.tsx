@@ -611,6 +611,13 @@ describe('Tenant detail', () => {
         }
     });
 
+    it('shows a Fleet Pro tenant at 999 users as having no user limit', async () => {
+        mocks.tenantsAPI.getById.mockResolvedValueOnce({ success: true, data: { ...tenantDetail, maxUsers: 999 } });
+        renderQuery(<Routes><Route path="/admin/tenants/:id" element={<TenantDetail />} /></Routes>, ['/admin/tenants/tenant-1']);
+        expect(await screen.findByText(/subscription\.noUserLimit/)).toBeInTheDocument();
+        expect(screen.queryByText(/\/ 999/)).not.toBeInTheDocument();
+    });
+
     it('activates a suspended tenant and handles a missing tenant', async () => {
         mocks.tenantsAPI.getById.mockResolvedValueOnce({ success: true, data: { ...tenantDetail, status: 'suspended', isActive: false, suspendedAt: '2026-07-10T12:00:00.000Z', suspendedReason: 'Past due' } });
         renderQuery(<Routes><Route path="/admin/tenants/:id" element={<TenantDetail />} /></Routes>, ['/admin/tenants/tenant-1']);

@@ -1,5 +1,6 @@
 import {
     COMMERCIAL_OFFERS,
+    NO_USER_LIMIT_MIN_USERS,
     type CommercialOffer,
     type CommercialOfferId,
     type InternalPlanCode,
@@ -22,6 +23,11 @@ export function availableUpgradeOffers(planCode: string): readonly CommercialOff
         (offer.pricingAvailability === 'list_price' || offer.pricingAvailability === 'contract_only')
         && index > currentIndex
     ));
+}
+
+/** True when a tenant's user limit is the catalog's "no user limit" (999 or more). */
+export function hasNoUserLimit(maxUsers: number): boolean {
+    return maxUsers >= NO_USER_LIMIT_MIN_USERS;
 }
 
 export function planNameKeyForOffer(offerId: CommercialOfferId): string {

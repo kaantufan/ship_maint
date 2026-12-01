@@ -4,8 +4,9 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import type { CommercialOffer } from '../../../shared/commercial/catalog.ts';
 import { createSupportMailto } from '../config/contact';
-import { availableUpgradeOffers, planNameKey, planNameKeyForOffer } from '../config/subscriptionOffers';
+import { availableUpgradeOffers, hasNoUserLimit, planNameKey, planNameKeyForOffer } from '../config/subscriptionOffers';
 import { useSubscription } from '../hooks/useSubscription';
+import { useTerminology } from '../hooks/useTerminology';
 import { formatCurrency, formatDateTime, formatFileSize, formatNumber } from '../lib/format';
 import { supportAPI } from '../services/api/support';
 
@@ -35,22 +36,33 @@ function UsageCard({ label, value, percentage, detail }: UsageCardProps) {
     );
 }
 
-function fleetSizeText(offer: CommercialOffer, t: (key: string, options?: Record<string, unknown>) => string): string {
+type Translate = (key: string, options?: Record<string, unknown>) => string;
+
+function fleetSizeText(offer: CommercialOffer, t: Translate, unit: string): string {
     const max = offer.entitlements.activeFacilities;
     return max === 'contract'
-        ? t('subscription.fleetSizeFrom', { min: offer.minActiveFacilities })
-        : t('subscription.fleetSize', { min: offer.minActiveFacilities, max });
+        ? t('subscription.fleetSizeFrom', { unit, min: offer.minActiveFacilities })
+        : t('subscription.fleetSize', { unit, min: offer.minActiveFacilities, max });
 }
 
-function usersText(offer: CommercialOffer, t: (key: string, options?: Record<string, unknown>) => string): string {
+function usersText(offer: CommercialOffer, t: Translate, unit: string): string {
     const users = offer.entitlements.operationalUsersPerActiveFacility;
     if (users === 'no_limit') return t('subscription.noUserLimit');
     if (users === 'contract') return t('subscription.byAgreement');
-    return t('subscription.usersPerVessel', { users });
+    return t('subscription.usersPerVessel', { users, unit });
+}
+
+// Neryth's operator reads these tickets, so they are always Turkish, whatever the admin's UI language.
+function planRequestTicket(offer: CommercialOffer, vessels: number, users: number) {
+    return {
+        subject: `Paket değişikliği isteği: ${offer.publicName} (${offer.internalPlanCode})`,
+        body: `${offer.publicName} paketine geçmek istiyoruz. Plan kodu: ${offer.internalPlanCode}. Mevcut kullanım: ${vessels} gemi/tesis, ${users} aktif kullanıcı.`,
+    };
 }
 
 export default function Subscription() {
     const { t } = useTranslation();
+    const term = useTerminology();
     const { summary, usage, isLoading, isError, refetch } = useSubscription();
     const [planRequest, setPlanRequest] = useState<PlanRequestState>('idle');
 
@@ -80,13 +92,10 @@ export default function Subscription() {
     const expiryDate = isFree ? null : summary.trialEndsAt || summary.currentPeriodEnd || summary.readOnlyEndsAt || summary.endedAt;
     const upgradeOffers = availableUpgradeOffers(summary.planCode);
     // The page is admin-only (SubscriptionRoute); the request lands in Neryth's operator support inbox.
-    const requestPlan = async (planName: string) => {
+    const requestPlan = async (offer: CommercialOffer) => {
         setPlanRequest('sending');
         try {
-            await supportAPI.create({
-                subject: t('subscription.requestPlanSubject', { plan: planName }),
-                body: t('subscription.requestPlanBody', { plan: planName, vessels: usage.usage.facilities, users: usage.usage.activeUsers }),
-            });
+            await supportAPI.create(planRequestTicket(offer, usage.usage.facilities, usage.usage.activeUsers));
             setPlanRequest('sent');
         } catch (error) {
             setPlanRequest((error as { response?: { status?: number } }).response?.status === 429 ? 'rateLimited' : 'failed');
@@ -95,8 +104,10 @@ export default function Subscription() {
     const storageUsage = Number(usage.usage.protectedStorageBytes);
     const storageLimit = Number(usage.limits.maxStorageBytes);
     const cards: UsageCardProps[] = [
-        { label: t('subscription.users'), value: `${formatNumber(usage.usage.activeUsers)} / ${formatNumber(usage.limits.maxUsers)}`, percentage: usage.percentages.users },
-        { label: t('subscription.facilities'), value: `${formatNumber(usage.usage.facilities)} / ${formatNumber(usage.limits.maxFacilities)}`, percentage: usage.percentages.facilities },
+        hasNoUserLimit(usage.limits.maxUsers)
+            ? { label: t('subscription.users'), value: `${formatNumber(usage.usage.activeUsers)} / ${t('subscription.noUserLimit')}`, percentage: null }
+            : { label: t('subscription.users'), value: `${formatNumber(usage.usage.activeUsers)} / ${formatNumber(usage.limits.maxUsers)}`, percentage: usage.percentages.users },
+        { label: term.facility, value: `${formatNumber(usage.usage.facilities)} / ${formatNumber(usage.limits.maxFacilities)}`, percentage: usage.percentages.facilities },
         { label: t('subscription.storage'), value: `${formatFileSize(storageUsage)} / ${formatFileSize(storageLimit)}`, percentage: usage.percentages.storage },
         {
             label: t('subscription.aiAssists'),
@@ -160,26 +171,27 @@ export default function Subscription() {
 
             {upgradeOffers.length > 0 && (
                 <div>
-                    <h2 className="text-lg font-semibold text-n-text">{t('subscription.perVesselTitle')}</h2>
+                    <h2 className="text-lg font-semibold text-n-text">{t('subscription.perVesselTitle', { unit: term.facility })}</h2>
                     <p className="mt-1 text-sm text-n-muted">{t('subscription.perVesselIntro')}</p>
                     <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
                         {upgradeOffers.map((offer) => {
                             const planName = t(planNameKeyForOffer(offer.id));
+                            const unit = term.facility;
                             return (
                                 <article key={offer.id} className="flex flex-col rounded-card border border-n-border bg-n-panel p-4">
                                     <h3 className="font-semibold text-n-text">{planName}</h3>
-                                    <p className="mt-1 text-sm text-n-muted">{fleetSizeText(offer, t)}</p>
-                                    <p className="text-sm text-n-muted">{usersText(offer, t)}</p>
+                                    <p className="mt-1 text-sm text-n-muted">{fleetSizeText(offer, t, unit)}</p>
+                                    <p className="text-sm text-n-muted">{usersText(offer, t, unit)}</p>
                                     {offer.price ? (
                                         <>
-                                            <p className="mt-3 text-sm font-medium text-n-text">{t('subscription.priceMonthly', { price: formatCurrency(offer.price.perVesselMonthly, offer.price.currency) })}</p>
-                                            <p className="mt-1 text-sm text-n-text-sub">{t('subscription.priceAnnual', { price: formatCurrency(offer.price.perVesselMonthlyAnnual, offer.price.currency) })}</p>
+                                            <p className="mt-3 text-sm font-medium text-n-text">{t('subscription.priceMonthly', { price: formatCurrency(offer.price.perVesselMonthly, offer.price.currency), unit })}</p>
+                                            <p className="mt-1 text-sm text-n-text-sub">{t('subscription.priceAnnual', { price: formatCurrency(offer.price.perVesselMonthlyAnnual, offer.price.currency), unit })}</p>
                                         </>
                                     ) : (
                                         <p className="mt-3 text-sm font-medium text-n-text">{t('subscription.byAgreement')}</p>
                                     )}
                                     {offer.id === 'pro' && <p className="mt-2 text-xs text-n-muted">{t('subscription.proExtras')}</p>}
-                                    <button type="button" className="btn-secondary mt-4 min-h-11 self-start" disabled={planRequest === 'sending'} onClick={() => { void requestPlan(planName); }}>{t('subscription.requestPlan')}</button>
+                                    <button type="button" className="btn-secondary mt-4 min-h-11 self-start" disabled={planRequest === 'sending' || planRequest === 'sent'} onClick={() => { void requestPlan(offer); }}>{t('subscription.requestPlan')}</button>
                                 </article>
                             );
                         })}

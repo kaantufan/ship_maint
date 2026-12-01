@@ -1,5 +1,8 @@
 export const PAID_CHECKOUT_ENABLED = false;
 
+// A tenant user limit at or above this is the 'no_limit' tier (backend PLAN_DEFINITIONS uses 999).
+export const NO_USER_LIMIT_MIN_USERS = 999;
+
 // Published per-vessel list prices (owner decision 2026-12-01). Amounts exclude taxes. Paid plans
 // start with a short call and are invoiced; checkout stays disabled.
 const pricePerVesselUsd = (perVesselMonthly, perVesselMonthlyAnnual) => Object.freeze({

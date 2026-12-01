@@ -51,8 +51,11 @@ export interface CommercialOffer {
 
 import {
   COMMERCIAL_OFFERS as RUNTIME_COMMERCIAL_OFFERS,
+  NO_USER_LIMIT_MIN_USERS as RUNTIME_NO_USER_LIMIT_MIN_USERS,
   PAID_CHECKOUT_ENABLED as RUNTIME_PAID_CHECKOUT_ENABLED,
 } from './catalog.mjs';
 
 export const PAID_CHECKOUT_ENABLED: false = RUNTIME_PAID_CHECKOUT_ENABLED;
+/** A tenant user limit at or above this means "no user limit" (catalog 'no_limit'). */
+export const NO_USER_LIMIT_MIN_USERS: number = RUNTIME_NO_USER_LIMIT_MIN_USERS;
 export const COMMERCIAL_OFFERS = RUNTIME_COMMERCIAL_OFFERS as readonly CommercialOffer[];

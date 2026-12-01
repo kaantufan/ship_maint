@@ -5,6 +5,7 @@ import {
     adminPlanLabel,
     availableUpgradeOffers,
     freePlanLimits,
+    hasNoUserLimit,
     planNameKey,
     planNameKeyForOffer,
 } from './subscriptionOffers';
@@ -51,6 +52,10 @@ describe('subscription offer presentation contract', () => {
             .toEqual(['admin.plans.free', 'admin.plans.evaluation', 'admin.plans.basic', 'admin.plans.team', 'admin.plans.pro', 'admin.plans.enterprise']);
         expect(adminPlanLabel('professional', t)).toBe('admin.plans.pro');
         expect(adminPlanLabel('custom-x', t)).toBe('custom-x');
+    });
+
+    it('treats 999 or more users as the catalog no-user-limit tier', () => {
+        expect([hasNoUserLimit(15), hasNoUserLimit(998), hasNoUserLimit(999), hasNoUserLimit(1200)]).toEqual([false, false, true, true]);
     });
 
     it('reads the Free plan limits from the catalog', () => {

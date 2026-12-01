@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 const { mockUseSubscription, mockCreateThread } = vi.hoisted(() => ({ mockUseSubscription: vi.fn(), mockCreateThread: vi.fn() }));
 vi.mock('../hooks/useSubscription', () => ({ useSubscription: mockUseSubscription }));
 vi.mock('../services/api/support', () => ({ supportAPI: { create: mockCreateThread } }));
+vi.mock('../hooks/useTerminology', () => ({ useTerminology: () => ({ facility: 'UNIT' }) }));
 vi.mock('react-i18next', () => ({
     useTranslation: () => ({
         t: (key: string, options?: Record<string, unknown>) => {
@@ -158,19 +159,19 @@ describe('Subscription page', () => {
         mockUseSubscription.mockReturnValue({ summary: { ...summary, planCode: 'free', status: 'ACTIVE', trialEndsAt: null }, usage, isLoading: false, isError: false, refetch: vi.fn() });
         render(<MemoryRouter><Subscription /></MemoryRouter>);
 
-        expect(screen.getByRole('heading', { name: 'subscription.perVesselTitle' })).toBeInTheDocument();
+        expect(screen.getByRole('heading', { name: 'subscription.perVesselTitle|UNIT' })).toBeInTheDocument();
         for (const plan of ['starter', 'pro', 'enterprise']) {
             expect(screen.getByRole('heading', { name: `subscription.plan.${plan}` })).toBeInTheDocument();
         }
         expect(screen.queryByRole('heading', { name: 'subscription.plan.team' })).not.toBeInTheDocument();
-        expect(screen.getByText('subscription.priceMonthly|USD:99')).toBeInTheDocument();
-        expect(screen.getByText('subscription.priceAnnual|USD:79')).toBeInTheDocument();
-        expect(screen.getByText('subscription.priceMonthly|USD:129')).toBeInTheDocument();
-        expect(screen.getByText('subscription.priceAnnual|USD:105')).toBeInTheDocument();
-        expect(screen.getByText('subscription.fleetSize|1|3')).toBeInTheDocument();
-        expect(screen.getByText('subscription.fleetSize|4|15')).toBeInTheDocument();
-        expect(screen.getByText('subscription.fleetSizeFrom|16')).toBeInTheDocument();
-        expect(screen.getByText('subscription.usersPerVessel|5')).toBeInTheDocument();
+        expect(screen.getByText('subscription.priceMonthly|USD:99|UNIT')).toBeInTheDocument();
+        expect(screen.getByText('subscription.priceAnnual|USD:79|UNIT')).toBeInTheDocument();
+        expect(screen.getByText('subscription.priceMonthly|USD:129|UNIT')).toBeInTheDocument();
+        expect(screen.getByText('subscription.priceAnnual|USD:105|UNIT')).toBeInTheDocument();
+        expect(screen.getByText('subscription.fleetSize|UNIT|1|3')).toBeInTheDocument();
+        expect(screen.getByText('subscription.fleetSize|UNIT|4|15')).toBeInTheDocument();
+        expect(screen.getByText('subscription.fleetSizeFrom|UNIT|16')).toBeInTheDocument();
+        expect(screen.getByText('subscription.usersPerVessel|5|UNIT')).toBeInTheDocument();
         expect(screen.getByText('subscription.noUserLimit')).toBeInTheDocument();
         expect(screen.getByText('subscription.proExtras')).toBeInTheDocument();
         expect(screen.getAllByText('subscription.byAgreement')).toHaveLength(2);
@@ -181,7 +182,7 @@ describe('Subscription page', () => {
         expect([...(document.body.textContent ?? '').matchAll(/USD:(\d+)/g)].map(([, amount]) => Number(amount))).toEqual([99, 79, 129, 105]);
     });
 
-    it('opens a support thread with a prefilled subject when the admin requests a plan', async () => {
+    it('opens a Turkish support thread with the plan code and counts, then keeps the button disabled', async () => {
         mockCreateThread.mockResolvedValue({ id: 'thread-1' });
         mockUseSubscription.mockReturnValue({ summary: { ...summary, planCode: 'basic', status: 'ACTIVE', trialEndsAt: null }, usage, isLoading: false, isError: false, refetch: vi.fn() });
         render(<MemoryRouter><Subscription /></MemoryRouter>);
@@ -191,10 +192,14 @@ describe('Subscription page', () => {
         fireEvent.click(buttons[0]);
 
         expect(await screen.findByText('subscription.requestPlanSent')).toBeInTheDocument();
+        // Fixed Turkish text for Neryth's operator, whatever the admin's interface language.
         expect(mockCreateThread).toHaveBeenCalledWith({
-            subject: 'subscription.requestPlanSubject|subscription.plan.pro',
-            body: 'subscription.requestPlanBody|subscription.plan.pro|1|1',
+            subject: 'Paket değişikliği isteği: Fleet Pro (pro)',
+            body: 'Fleet Pro paketine geçmek istiyoruz. Plan kodu: pro. Mevcut kullanım: 1 gemi/tesis, 1 aktif kullanıcı.',
         });
+        for (const button of screen.getAllByRole('button', { name: 'subscription.requestPlan' })) expect(button).toBeDisabled();
+        fireEvent.click(buttons[1]);
+        expect(mockCreateThread).toHaveBeenCalledTimes(1);
         expect(screen.getByRole('link', { name: 'feedback.support.title' })).toHaveAttribute('href', '/support');
     });
 
@@ -205,6 +210,23 @@ describe('Subscription page', () => {
         fireEvent.click(screen.getAllByRole('button', { name: 'subscription.requestPlan' })[0]);
 
         expect(await screen.findByRole('alert')).toHaveTextContent('subscription.requestPlanRateLimited');
+    });
+
+    it('shows "no user limit" instead of 999 and uses the tenant word for vessels in the usage card', () => {
+        mockUseSubscription.mockReturnValue({
+            summary: { ...summary, planCode: 'pro', status: 'ACTIVE', trialEndsAt: null },
+            usage: { ...usage, limits: { ...usage.limits, maxUsers: 999, maxFacilities: 7 } },
+            isLoading: false,
+            isError: false,
+            refetch: vi.fn(),
+        });
+        render(<MemoryRouter><Subscription /></MemoryRouter>);
+
+        expect(screen.getByText('1 / subscription.noUserLimit')).toBeInTheDocument();
+        expect(screen.queryByText(/\/ 999/)).not.toBeInTheDocument();
+        expect(screen.getByRole('progressbar', { name: 'subscription.users' })).not.toHaveAttribute('aria-valuenow');
+        expect(screen.getByRole('heading', { name: 'UNIT' })).toBeInTheDocument();
+        expect(screen.getByText('1 / 7')).toBeInTheDocument();
     });
 
     it('shows no plan list to an Enterprise tenant', () => {

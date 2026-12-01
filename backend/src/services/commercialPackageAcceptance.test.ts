@@ -23,6 +23,7 @@ interface Offer {
 
 let COMMERCIAL_OFFERS: readonly Offer[] = [];
 let PAID_CHECKOUT_ENABLED: false | undefined;
+let NO_USER_LIMIT_MIN_USERS = 0;
 
 beforeAll(async () => {
     const moduleUrl = pathToFileURL(path.resolve(
@@ -32,9 +33,11 @@ beforeAll(async () => {
     const catalog = await import(moduleUrl) as {
         COMMERCIAL_OFFERS: readonly Offer[];
         PAID_CHECKOUT_ENABLED: false;
+        NO_USER_LIMIT_MIN_USERS: number;
     };
     COMMERCIAL_OFFERS = catalog.COMMERCIAL_OFFERS;
     PAID_CHECKOUT_ENABLED = catalog.PAID_CHECKOUT_ENABLED;
+    NO_USER_LIMIT_MIN_USERS = catalog.NO_USER_LIMIT_MIN_USERS;
 });
 
 function offerById(id: Offer['id']): Offer {
@@ -68,7 +71,7 @@ describe('commercial package contract', () => {
         // A new tenant on the plan starts at the smallest fleet of the tier; the operator raises it per order.
         expect(plan.maxFacilities).toBe(offer.minActiveFacilities);
         expect(offer.minActiveFacilities).toBeLessThanOrEqual(entitlements.activeFacilities);
-        expect(plan.maxUsers).toBe(usersPerVessel === 'no_limit' ? 999 : usersPerVessel * offer.minActiveFacilities);
+        expect(plan.maxUsers).toBe(usersPerVessel === 'no_limit' ? NO_USER_LIMIT_MIN_USERS : usersPerVessel * offer.minActiveFacilities);
         expect(plan.maxStorageMB).toBe(entitlements.protectedStorageMiB);
         expect(plan.maxAiAssistsPerUser).toBe(entitlements.aiAssistsPerUserPerMonth);
     });
