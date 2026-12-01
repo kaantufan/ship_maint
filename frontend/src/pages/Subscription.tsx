@@ -55,7 +55,7 @@ function usersText(offer: CommercialOffer, t: Translate, unit: string): string {
 // Neryth's operator reads these tickets, so they are always Turkish, whatever the admin's UI language.
 function planRequestTicket(offer: CommercialOffer, vessels: number, users: number) {
     return {
-        subject: `Paket değişikliği isteği: ${offer.publicName} (${offer.internalPlanCode})`,
+        subject: `Paket değişikliği isteği: ${offer.publicName}`,
         body: `${offer.publicName} paketine geçmek istiyoruz. Plan kodu: ${offer.internalPlanCode}. Mevcut kullanım: ${vessels} gemi/tesis, ${users} aktif kullanıcı.`,
     };
 }

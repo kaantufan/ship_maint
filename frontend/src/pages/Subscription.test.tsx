@@ -194,7 +194,7 @@ describe('Subscription page', () => {
         expect(await screen.findByText('subscription.requestPlanSent')).toBeInTheDocument();
         // Fixed Turkish text for Neryth's operator, whatever the admin's interface language.
         expect(mockCreateThread).toHaveBeenCalledWith({
-            subject: 'Paket değişikliği isteği: Fleet Pro (pro)',
+            subject: 'Paket değişikliği isteği: Fleet Pro',
             body: 'Fleet Pro paketine geçmek istiyoruz. Plan kodu: pro. Mevcut kullanım: 1 gemi/tesis, 1 aktif kullanıcı.',
         });
         for (const button of screen.getAllByRole('button', { name: 'subscription.requestPlan' })) expect(button).toBeDisabled();
