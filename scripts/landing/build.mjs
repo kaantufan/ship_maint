@@ -166,7 +166,6 @@ async function writeGeneratedMetaFiles(outDir, fsOps, routes, documents, assetMa
   const manifest = {
     name: 'Neryth',
     short_name: 'Neryth',
-    description: 'Planned maintenance software for ships',
     start_url: '/en/',
     scope: '/',
     display: 'browser',
