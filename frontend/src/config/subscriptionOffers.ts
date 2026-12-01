@@ -17,16 +17,11 @@ export function planNameKey(planCode: string): string {
 export function availableUpgradeOffers(planCode: string): readonly CommercialOffer[] {
     const currentIndex = OFFER_INDEX.get(planCode as InternalPlanCode) ?? -1;
     return COMMERCIAL_OFFERS.filter((offer, index) => (
-        offer.id !== 'evaluation'
-        // `free` is the entry plan, never an upgrade target (an unknown code has currentIndex -1).
-        && offer.id !== 'free'
+        // Only tiers sold today: free/evaluation are entry plans and the legacy Team tier is not offered
+        // (an unknown code has currentIndex -1).
+        (offer.pricingAvailability === 'list_price' || offer.pricingAvailability === 'contract_only')
         && index > currentIndex
     ));
-}
-
-export function totalOperationalUsers(offer: CommercialOffer): number | 'contract' {
-    const users = offer.entitlements.operationalUsersPerActiveFacility;
-    return typeof users === 'number' ? users : 'contract';
 }
 
 export function planNameKeyForOffer(offerId: CommercialOfferId): string {

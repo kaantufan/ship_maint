@@ -1,6 +1,8 @@
 # Deferred Subscription Pricing Feasibility
 
-**Status:** `INTERNAL_PROPOSAL_ONLY — NOT PUBLIC — PAID CHECKOUT DISABLED`
+**Status:** `SUPERSEDED (2026-12-01) — PAID CHECKOUT DISABLED` (originally `INTERNAL_PROPOSAL_ONLY — NOT PUBLIC — PAID CHECKOUT DISABLED`)
+
+**Update 2026-12-01:** The owner chose per-vessel pricing instead of this proposal. Published list prices, excluding taxes: Starter (1–3 vessels, 5 users per vessel) USD 99 per vessel per month or USD 79 per vessel per month paid annually; Fleet Pro (4–15 vessels, no user limit, data migration by Neryth, priority support) USD 129 or USD 105; Enterprise (16+ vessels) by agreement; Free unchanged. Team is no longer sold. The source of truth is `shared/commercial/catalog.mjs`. Paid plans start with a call and are invoiced; `PAID_CHECKOUT_ENABLED` stays `false`. The amounts below are the superseded proposal and must not be published.
 
 **Decision boundary:** This document is an internal commercial proposal, not a customer quote, order form, tax invoice, payment configuration, or authorization to enable checkout. Public catalog, frontend, and generated landing artifacts intentionally contain no proposed currency amounts. `PAID_CHECKOUT_ENABLED` remains `false` and every paid-offer `checkoutUrl` remains `null`.
 

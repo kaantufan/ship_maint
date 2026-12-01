@@ -28,13 +28,18 @@ export const PLAN_DEFINITIONS: Record<string, PlanDefinition> = {
         maxAiAssistsPerUser: 10,
         features: { customDomain: false, apiAccess: false, advancedReports: false, twoFactor: false },
     },
+    // Paid tiers are sold per vessel (shared/commercial/catalog.mjs). maxUsers/maxFacilities here are the
+    // defaults for the smallest fleet of the tier; the operator sets the contracted vessel and user counts
+    // per tenant (Company.maxFacilities / maxUsers), see docs/runbooks/musteri-paket-ayari.md.
+    // Starter: 1-3 vessels, 5 users per vessel.
     basic: {
-        maxUsers: 2,
+        maxUsers: 5,
         maxFacilities: 1,
         maxStorageMB: 250,
         maxAiAssistsPerUser: 50,
         features: { customDomain: true, apiAccess: true, advancedReports: true, twoFactor: true },
     },
+    // Legacy tier, no longer sold; kept for existing tenants.
     team: {
         maxUsers: 6,
         maxFacilities: 2,
@@ -42,9 +47,10 @@ export const PLAN_DEFINITIONS: Record<string, PlanDefinition> = {
         maxAiAssistsPerUser: 80,
         features: { customDomain: true, apiAccess: true, advancedReports: true, twoFactor: true },
     },
+    // Fleet Pro: 4-15 vessels, no user limit (999 is the same practical ceiling as enterprise).
     pro: {
-        maxUsers: 11,
-        maxFacilities: 3,
+        maxUsers: 999,
+        maxFacilities: 4,
         maxStorageMB: 5120,
         maxAiAssistsPerUser: 130,
         features: { customDomain: true, apiAccess: true, advancedReports: true, twoFactor: true },

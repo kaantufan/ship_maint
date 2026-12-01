@@ -1,14 +1,28 @@
 export type CommercialOfferId = 'free' | 'evaluation' | 'starter' | 'team' | 'pro' | 'enterprise';
 export type InternalPlanCode = 'free' | 'evaluation' | 'basic' | 'team' | 'pro' | 'enterprise';
 export type CommercialLimit = number | 'contract';
+/** Users per vessel: a number, set by agreement, or no limit (Fleet Pro). */
+export type CommercialUserLimit = CommercialLimit | 'no_limit';
 
 export interface CommercialEntitlements {
-  readonly operationalUsersPerActiveFacility: CommercialLimit;
+  readonly operationalUsersPerActiveFacility: CommercialUserLimit;
+  /** Largest fleet the tier is sold for (vessels). */
   readonly activeFacilities: CommercialLimit;
   readonly protectedStorageMiB: CommercialLimit;
   /** Monthly AI assists per active user; mirrors backend PLAN_DEFINITIONS.maxAiAssistsPerUser. */
   readonly aiAssistsPerUserPerMonth: number;
 }
+
+/** Published per-vessel list price, excluding taxes. */
+export interface CommercialVesselPrice {
+  readonly currency: 'USD';
+  /** Per vessel per month, billed monthly. */
+  readonly perVesselMonthly: number;
+  /** Per vessel per month, when the year is paid in advance. */
+  readonly perVesselMonthlyAnnual: number;
+}
+
+export type CommercialPricingAvailability = 'free' | 'list_price' | 'contract_only' | 'not_offered';
 
 export interface CommercialExtraUsers {
   readonly maximum: CommercialLimit;
@@ -24,8 +38,10 @@ export interface CommercialOffer {
   readonly cardRequired: boolean;
   readonly autoRenews: boolean;
   readonly salesAssisted: boolean;
-  readonly pricingAvailability: 'announced_later';
-  readonly price: null;
+  readonly pricingAvailability: CommercialPricingAvailability;
+  readonly price: CommercialVesselPrice | null;
+  /** Smallest fleet the tier is sold for (vessels); also the default vessel limit of a new tenant. */
+  readonly minActiveFacilities: number;
   readonly entitlements: CommercialEntitlements;
   readonly extraUsers: CommercialExtraUsers;
   readonly publicClaims: readonly string[];

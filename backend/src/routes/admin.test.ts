@@ -802,8 +802,8 @@ describe('Admin Routes', () => {
             expect(createCompany).toHaveBeenCalledWith({
                 data: expect.objectContaining({
                     plan: 'pro',
-                    maxUsers: 11,
-                    maxFacilities: 3,
+                    maxUsers: 999,
+                    maxFacilities: 4,
                 }),
             });
             expect(mockPrisma.adminAuditLog.create).toHaveBeenCalledWith(
@@ -855,7 +855,7 @@ describe('Admin Routes', () => {
             expect(createCompany).toHaveBeenCalledWith({
                 data: expect.objectContaining({
                     plan: 'basic',
-                    maxUsers: 2,
+                    maxUsers: 5,
                     maxFacilities: 1,
                 }),
             });

@@ -335,35 +335,76 @@ function commercialOffer(id) {
   return offer;
 }
 
-function applyCommercialCatalog(body) {
+// Fleet sizes used in the worked example on the pricing page.
+export const PRICING_EXAMPLE_FLEETS = Object.freeze([2, 3, 5, 10]);
+
+function formatUsd(amount, locale) {
+  const value = new Intl.NumberFormat(locale === 'tr' ? 'tr-TR' : 'en-US').format(amount);
+  return locale === 'tr' ? `${value} USD` : `USD ${value}`;
+}
+
+function vesselRange(offer) {
+  const max = offer.entitlements.activeFacilities;
+  return max === 'contract' ? `${offer.minActiveFacilities}+` : `${offer.minActiveFacilities}–${max}`;
+}
+
+// The tier a fleet of `vessels` buys, read from the catalog's fleet sizes.
+export function listPriceOfferForFleet(vessels) {
+  const offer = COMMERCIAL_OFFERS.find((candidate) => candidate.pricingAvailability === 'list_price'
+    && vessels >= candidate.minActiveFacilities && vessels <= candidate.entitlements.activeFacilities);
+  if (!offer) throw new Error(`No list-price offer covers a fleet of ${vessels} vessels`);
+  return offer;
+}
+
+function renderFleetExampleRows(locale) {
+  const tr = locale === 'tr';
+  return PRICING_EXAMPLE_FLEETS.map((vessels) => {
+    const offer = listPriceOfferForFleet(vessels);
+    const monthly = vessels * offer.price.perVesselMonthly;
+    const annualPerMonth = vessels * offer.price.perVesselMonthlyAnnual;
+    const cells = [
+      tr ? `${vessels} gemi` : `${vessels} vessels`,
+      escapeHtml(offer.publicName),
+      tr ? `Ayda ${formatUsd(monthly, locale)}` : `${formatUsd(monthly, locale)} per month`,
+      tr ? `Ayda ${formatUsd(annualPerMonth, locale)}; yılda ${formatUsd(annualPerMonth * 12, locale)}` : `${formatUsd(annualPerMonth, locale)} per month; ${formatUsd(annualPerMonth * 12, locale)} per year`,
+    ];
+    return `<tr><th scope="row">${cells[0]}</th><td>${cells[1]}</td><td>${cells[2]}</td><td>${cells[3]}</td></tr>`;
+  }).join('\n            ');
+}
+
+function applyCommercialCatalog(body, locale) {
   if (PAID_CHECKOUT_ENABLED) throw new Error('Landing paid checkout must remain disabled in this release');
   const free = commercialOffer('free');
   if (free.durationDays !== null || free.cardRequired !== false) throw new Error('Landing Free plan must be cardless and without a time limit');
   const starter = commercialOffer('starter');
-  const team = commercialOffer('team');
   const pro = commercialOffer('pro');
   const enterprise = commercialOffer('enterprise');
+  for (const offer of [starter, pro]) {
+    if (offer.pricingAvailability !== 'list_price' || !offer.price) throw new Error(`Landing offer needs a published per-vessel price: ${offer.id}`);
+  }
+  if (enterprise.pricingAvailability !== 'contract_only' || enterprise.price !== null) throw new Error('Landing Enterprise must stay priced by agreement');
+  // The page states these in words, so the catalog must still say the same.
+  if (typeof starter.entitlements.operationalUsersPerActiveFacility !== 'number') throw new Error('Landing Starter needs a numeric per-vessel user limit');
+  if (pro.entitlements.operationalUsersPerActiveFacility !== 'no_limit') throw new Error('Landing Fleet Pro must have no user limit');
+  if (!(pro.entitlements.protectedStorageMiB > starter.entitlements.protectedStorageMiB)) throw new Error('Landing Fleet Pro must have more storage than Starter');
   const replacements = Object.freeze({
     '{{FREE_TOTAL_USERS}}': free.entitlements.operationalUsersPerActiveFacility,
     '{{FREE_FACILITIES}}': free.entitlements.activeFacilities,
     '{{FREE_STORAGE_MIB}}': free.entitlements.protectedStorageMiB,
-    '{{FREE_AI_ASSISTS}}': free.entitlements.aiAssistsPerUserPerMonth,
-    '{{STARTER_TOTAL_USERS}}': starter.entitlements.operationalUsersPerActiveFacility,
-    '{{STARTER_FACILITIES}}': starter.entitlements.activeFacilities,
+    '{{STARTER_NAME}}': starter.publicName,
+    '{{STARTER_VESSELS}}': vesselRange(starter),
+    '{{STARTER_USERS_PER_VESSEL}}': starter.entitlements.operationalUsersPerActiveFacility,
     '{{STARTER_STORAGE_MIB}}': starter.entitlements.protectedStorageMiB,
-    '{{STARTER_AI_ASSISTS}}': starter.entitlements.aiAssistsPerUserPerMonth,
-    '{{STARTER_EXTRA_USERS}}': starter.extraUsers.maximum,
-    '{{TEAM_TOTAL_USERS}}': team.entitlements.operationalUsersPerActiveFacility,
-    '{{TEAM_FACILITIES}}': team.entitlements.activeFacilities,
-    '{{TEAM_STORAGE_MIB}}': team.entitlements.protectedStorageMiB,
-    '{{TEAM_AI_ASSISTS}}': team.entitlements.aiAssistsPerUserPerMonth,
-    '{{TEAM_EXTRA_USERS}}': team.extraUsers.maximum,
-    '{{PRO_TOTAL_USERS}}': pro.entitlements.operationalUsersPerActiveFacility,
-    '{{PRO_FACILITIES}}': pro.entitlements.activeFacilities,
+    '{{STARTER_MONTHLY}}': formatUsd(starter.price.perVesselMonthly, locale),
+    '{{STARTER_ANNUAL}}': formatUsd(starter.price.perVesselMonthlyAnnual, locale),
+    '{{PRO_NAME}}': pro.publicName,
+    '{{PRO_VESSELS}}': vesselRange(pro),
+    '{{PRO_MIN_VESSELS}}': pro.minActiveFacilities,
     '{{PRO_STORAGE_MIB}}': pro.entitlements.protectedStorageMiB,
-    '{{PRO_AI_ASSISTS}}': pro.entitlements.aiAssistsPerUserPerMonth,
-    '{{PRO_EXTRA_USERS}}': pro.extraUsers.maximum,
-    '{{ENTERPRISE_AI_ASSISTS}}': enterprise.entitlements.aiAssistsPerUserPerMonth,
+    '{{PRO_MONTHLY}}': formatUsd(pro.price.perVesselMonthly, locale),
+    '{{PRO_ANNUAL}}': formatUsd(pro.price.perVesselMonthlyAnnual, locale),
+    '{{ENTERPRISE_VESSELS}}': vesselRange(enterprise),
+    '{{FLEET_EXAMPLE_ROWS}}': renderFleetExampleRows(locale),
   });
   let rendered = body;
   for (const [token, value] of Object.entries(replacements)) rendered = rendered.replaceAll(token, String(value));
@@ -405,7 +446,7 @@ function adaptV61Body(source, { assetMap, locale, routeId }) {
   if (/(?:alt|aria-label)="[^"]*\|\|/.test(body)) throw new Error('Malformed bilingual attribute in V6.1 page source');
   if (!body.includes('id="main-content"')) throw new Error('V6.1 page source must contain one main element');
   if (/\.\/assets\//.test(body) || /\.\/[a-z-]+\.html/.test(body)) throw new Error('Unresolved V6.1 page reference');
-  if (routeId === 'pricing') body = applyCommercialCatalog(body);
+  if (routeId === 'pricing') body = applyCommercialCatalog(body, locale);
   if (routeId === 'about') body = applyFoundingTeam(body);
   if (routeId === 'mobile') body = applyMobileApp(body, locale);
   return body;

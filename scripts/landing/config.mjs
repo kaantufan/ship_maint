@@ -61,7 +61,7 @@ export const LEGACY_REDIRECTS = Object.freeze([
 
 export const AVAILABILITY_CONTRACT = Object.freeze({
   stage: 'open-free-plan',
-  pricing: 'announced-later',
+  pricing: 'list-prices-published',
   selfServeSignup: true,
 });
 
@@ -101,8 +101,8 @@ export const V61_PAGES = Object.freeze({
   pricing: page({
     source: 'pages/pricing.html', styles: ['css/v6.css', 'css/pages.css', 'css/motion.css'],
     titleTr: 'Fiyatlandırma ve ücretsiz paket | Neryth', titleEn: 'Pricing and Free plan | Neryth',
-    descriptionTr: 'Gemi veya tesis için kartsız ve süre sınırı olmayan Free paketle başlayın. Ücretli paketler henüz açık değil; planlanan paketlerin limitlerini karşılaştırın.',
-    descriptionEn: 'Start on the Free plan for a vessel or site, with no card and no time limit. Paid plans are not open yet; compare the limits of each planned tier.',
+    descriptionTr: 'Gemi başına aylık fiyatlar: Starter 1-3 gemi, Fleet Pro 4-15 gemi. Bir gemi için kartsız Free paketle ya da filonuzda 30 günlük ücretsiz pilotla başlayın.',
+    descriptionEn: 'Per-vessel monthly prices: Starter for 1-3 vessels, Fleet Pro for 4-15. Start on the cardless Free plan for one vessel, or a free 30-day pilot on your fleet.',
   }),
   resources: page({
     source: 'pages/resources.html', styles: ['css/v6.css', 'css/pages.css', 'css/motion.css'],
@@ -138,7 +138,7 @@ export const PAGE_LASTMOD = Object.freeze({
   home: '2026-11-14',
   product: '2026-11-14',
   solutions: '2026-11-14',
-  pricing: '2026-11-14',
+  pricing: '2026-12-01',
   resources: '2026-11-14',
   about: '2026-11-14',
   contact: '2026-11-14',
