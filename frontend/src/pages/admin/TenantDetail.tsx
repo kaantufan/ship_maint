@@ -19,7 +19,7 @@ import {
 import toast from 'react-hot-toast';
 import { adminErrorMessage, adminTenantUsersAPI, tenantsAPI, type AdminTenantUserRecord } from '../../services/adminApi';
 import { useAdminCan } from '../../store/adminStore';
-import { adminPlanLabel, ADMIN_PLAN_CODES } from '../../config/subscriptionOffers';
+import { adminPlanLabel, ADMIN_PLAN_CODES, hasNoUserLimit } from '../../config/subscriptionOffers';
 import { Button } from '../../components/ui/button';
 import AdminDialog from './AdminDialog';
 
@@ -381,7 +381,7 @@ export default function TenantDetailPage() {
 
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
                 <div className="card p-4"><p className="label">{t('admin.tenants.plan')}</p><p className="mt-2 text-xl font-semibold text-n-text">{adminPlanLabel(tenant.plan, t)}</p></div>
-                <div className="card p-4"><p className="label">{t('admin.tenants.detail.users')}</p><p className="mt-2 font-mono text-xl font-semibold tabular-nums text-n-text">{tenant._count.users}<span className="text-sm font-normal text-n-muted"> / {tenant.maxUsers}</span></p></div>
+                <div className="card p-4"><p className="label">{t('admin.tenants.detail.users')}</p><p className="mt-2 font-mono text-xl font-semibold tabular-nums text-n-text">{tenant._count.users}<span className="text-sm font-normal text-n-muted"> / {hasNoUserLimit(tenant.maxUsers) ? t('subscription.noUserLimit') : tenant.maxUsers}</span></p></div>
                 <div className="card p-4"><p className="label">{t('nav.facilities')}</p><p className="mt-2 font-mono text-xl font-semibold tabular-nums text-n-text">{tenant._count.facilities}<span className="text-sm font-normal text-n-muted"> / {tenant.maxFacilities}</span></p></div>
                 <div className="card p-4"><p className="label">{t('common.date')}</p><p className="mt-2 text-sm font-semibold text-n-text">{formatDate(tenant.createdAt)}</p></div>
             </div>

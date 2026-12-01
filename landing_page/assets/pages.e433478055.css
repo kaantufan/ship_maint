@@ -160,7 +160,12 @@
   .pricing-table__hint { display:flex; align-items:center; justify-content:flex-end; gap:10px; padding:11px 16px; border-block-end:1px solid var(--ink-12); font-family:var(--mono); font-size:9px; letter-spacing:.11em; text-transform:uppercase; color:var(--ink-65); background:var(--bg-2); }
   .pricing-table__hint > span:last-child { color:var(--accent-text); font-size:15px; line-height:1; }
   .pricing-table__corner, .pricing-table tbody th { position:sticky; inset-inline-start:0; z-index:2; box-shadow:8px 0 18px rgba(28,25,20,.06); }
-  .pricing-table__plan { height:190px; }
+  /* Narrow frozen column and a narrower example table, so at full scroll the last column clears it (360 px and up). */
+  .pricing-table__corner, .pricing-table tbody th { width:112px; min-width:0; }
+  /* Opaque: the translucent desktop backgrounds let the scrolled columns show through the frozen one. */
+  .pricing-table .pricing-table__corner, .pricing-table tbody th, .pricing-table tbody tr:hover > th { background:rgb(244,239,227); }
+  .pricing-table--examples { min-width:700px; }
+  .pricing-table__plan { height:190px; width:auto; }
 }
 @media (max-width:620px) { .pricing-notes { grid-template-columns:1fr; } }
 @media (prefers-reduced-motion:reduce) {

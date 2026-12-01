@@ -101,19 +101,6 @@ function renderHeader({ locale, routeId }) {
   const contact = href('contact', locale);
   const home = href('home', locale);
   const appLogin = `${APP_ORIGIN}/login`;
-  const sectorLinks = [
-    ['denizcilik', 'Denizcilik', 'Maritime', 'Sektörü inceleyin', 'Explore sector'],
-    ['havacilik', 'Havacılık', 'Aviation', 'Sektörü inceleyin', 'Explore sector'],
-    ['uretim', 'Üretim', 'Manufacturing', 'Sektörü inceleyin', 'Explore sector'],
-    ['tesis', 'Tesis Yönetimi', 'Facility Management', 'Sektörü inceleyin', 'Explore sector'],
-    ['lojistik', 'Ulaşım', 'Transportation', 'Sektörü inceleyin', 'Explore sector'],
-    ['enerji', 'Enerji', 'Energy', 'Sektörü inceleyin', 'Explore sector'],
-    ['telekom', 'Telekomünikasyon', 'Telecommunications', 'Sektörü inceleyin', 'Explore sector'],
-    ['tarim', 'Tarım', 'Agriculture', 'Sektörü inceleyin', 'Explore sector'],
-    ['insaat', 'İnşaat', 'Construction', 'Sektörü inceleyin', 'Explore sector'],
-    ['su-atik', 'Su ve Atık Su', 'Water and Wastewater', 'Sektörü inceleyin', 'Explore sector'],
-  ];
-  const dropdown = sectorLinks.map(([id, tr, en, metaTr, metaEn]) => `            <a href="${solutions}#${id}"><span>${bilingual(tr, en)}</span><span class="meta">${bilingual(metaTr, metaEn)}</span></a>`).join('\n');
   const noJsLinks = [
     [product, 'Ürün', 'Product'], [solutions, 'Çözümler', 'Solutions'], [pricing, 'Fiyatlandırma', 'Pricing'],
     [resources, 'Kaynaklar', 'Resources'], [about, 'Hakkımızda', 'About'], [contact, 'İletişim', 'Contact'],
@@ -125,21 +112,7 @@ function renderHeader({ locale, routeId }) {
     <a href="${home}" class="brand"${currentAttribute(routeId, 'home')}>NERYTH ${bilingual('Planlı Bakım', 'Planned Maintenance').replace('class="L-tr"', 'class="tag L-tr"').replace('class="L-en"', 'class="tag L-en"')}</a>
     <ul class="nav-links">
       <li><a href="${product}"${currentAttribute(routeId, 'product')}>${bilingual('Ürün', 'Product')}</a></li>
-      <li>
-        <button type="button" aria-haspopup="true" aria-expanded="false"${currentAttribute(routeId, 'solutions')}>
-          ${bilingual('Çözümler', 'Solutions')}
-          <svg class="caret" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>
-        </button>
-        <div class="dd" role="menu">
-          <div class="dd-head">
-            ${bilingual('Sektörler', 'Sectors').replace('class="L-tr"', 'class="t L-tr"').replace('class="L-en"', 'class="t L-en"')}
-            <a href="${solutions}" class="lnk">${bilingual('Tümü', 'All')} →</a>
-          </div>
-          <div class="dd-grid">
-${dropdown}
-          </div>
-        </div>
-      </li>
+      <li><a href="${solutions}"${currentAttribute(routeId, 'solutions')}>${bilingual('Çözümler', 'Solutions')}</a></li>
       <li><a href="${pricing}"${currentAttribute(routeId, 'pricing')}>${bilingual('Fiyatlandırma', 'Pricing')}</a></li>
       <li><a href="${resources}"${currentAttribute(routeId, 'resources')}>${bilingual('Kaynaklar', 'Resources')}</a></li>
       <li><a href="${about}"${currentAttribute(routeId, 'about')}>${bilingual('Hakkımızda', 'About')}</a></li>
@@ -158,13 +131,7 @@ ${dropdown}
 </nav>
 <aside class="drawer" id="drawer" aria-hidden="true" aria-label="${locale === 'tr' ? 'Menü' : 'Menu'}">
   <a href="${product}">${bilingual('Ürün', 'Product')}</a>
-  <button type="button" class="acc">${bilingual('Çözümler', 'Solutions')}<span class="ar">+</span></button>
-  <div class="sub">
-    <a href="${solutions}#denizcilik">${bilingual('Denizcilik', 'Maritime')}</a>
-    <a href="${solutions}#havacilik">${bilingual('Havacılık', 'Aviation')}</a>
-    <a href="${solutions}#uretim">${bilingual('Üretim', 'Manufacturing')}</a>
-    <a href="${solutions}">${bilingual('Tüm sektörler', 'All sectors')}</a>
-  </div>
+  <a href="${solutions}">${bilingual('Çözümler', 'Solutions')}</a>
   <a href="${pricing}">${bilingual('Fiyatlandırma', 'Pricing')}</a>
   <a href="${resources}">${bilingual('Kaynaklar', 'Resources')}</a>
   <a href="${about}">${bilingual('Hakkımızda', 'About')}</a>
@@ -256,8 +223,8 @@ const SOFTWARE_COPY = Object.freeze({
 });
 
 const ORGANIZATION_DESCRIPTION = Object.freeze({
-  tr: 'Gemi işletmecileri ve gemi personeli için, önce denizcilik düşünülerek geliştirilen planlı bakım yazılımı.',
-  en: 'Planned maintenance software for ship managers and crews, built maritime first.',
+  tr: 'Küçük filoları işleten gemi işletmecileri ve gemi personeli için planlı bakım yazılımı.',
+  en: 'Planned maintenance software for ship managers and crews running small fleets.',
 });
 
 const FOUNDER_TITLES = Object.freeze({
@@ -270,7 +237,7 @@ function decodeText(value) {
 }
 
 function plainText(html) {
-  return decodeText(html.replace(/<span class="ico">[^<]*<\/span>/g, '').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
+  return decodeText(html.replace(/<span class="ico"[^>]*>[^<]*<\/span>/g, '').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
 }
 
 // FAQPage data is read back from the rendered question and answer markup, so the

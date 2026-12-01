@@ -50,7 +50,7 @@ function outputPath(route, locale) {
 }
 
 test('tracked V6.1 photographs preserve the approved artifact bytes', async () => {
-  assert.equal(Object.keys(APPROVED_V61_IMAGES).length, 16);
+  assert.equal(Object.keys(APPROVED_V61_IMAGES).length, 6);
   for (const [relative, expected] of Object.entries(APPROVED_V61_IMAGES)) {
     assert.equal(await digest(path.join(approvedImageRoot, relative)), expected, relative);
   }

@@ -130,35 +130,57 @@ test('every canonical page identifies both founders while preserving one legal o
   assert.doesNotMatch(terms, /Berk Akçakaya is (?:the )?(?:seller|data controller|contracting party)/is);
 });
 
-test('pricing publishes deferred paid offers and keeps proposed prices out of public output', async () => {
+test('pricing publishes per-vessel list prices and a worked example from the catalog, without checkout', async () => {
   const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-v61-pricing-'));
   const result = await buildLanding({ outDir, publish: false });
   for (const file of ['tr/fiyatlandirma/index.html', 'en/pricing/index.html']) {
+    const turkish = file.startsWith('tr/');
     const html = await readFile(path.join(outDir, file), 'utf8');
-    assert.match(html, /(?:kullanıcı başına ayda|per user per month)/i);
+    const usd = (amount) => {
+      const value = new Intl.NumberFormat(turkish ? 'tr-TR' : 'en-US').format(amount);
+      return turkish ? `${value} USD` : `USD ${value}`;
+    };
     assert.match(html, /<strong>Free<\/strong>/);
     assert.match(html, /class="pricing-table__plan pricing-table__plan--free"/);
     assert.match(html, /(?:süre sınırı yok|no time limit)/i);
     assert.match(html, /(?:Ücretsiz başlayın|Start free)/);
     assert.doesNotMatch(html, /(?:Evaluation|değerlendirme)[^<]{0,40}(?:yönetici onayı|administrator approval)|30[- ]?(?:day|günlük)[^<]{0,12}(?:Evaluation|evaluation|değerlendirme)/i);
-    assert.match(html, /(?:Daha sonra duyurulacaktır|To be announced)/i);
-    assert.match(html, /(?:Ücretli abonelikler henüz aktif değildir|Paid subscriptions are not active yet)/i);
-    assert.doesNotMatch(html, /\$(?:45|100|180|15)\b|USD\s*(?:45|100|180|15)\b|EUR\s*(?:149|179|249|299)\b/i);
+    assert.doesNotMatch(html, /Daha sonra duyurulacaktır|To be announced|announced later|ödeme kapalı|payment unavailable/i);
+    for (const offer of COMMERCIAL_OFFERS.filter(({ pricingAvailability }) => pricingAvailability === 'list_price')) {
+      assert.ok(html.includes(`<strong>${offer.publicName}</strong>`), `${file} ${offer.id} column`);
+      assert.ok(html.includes(`<span class="pricing-table__price">${usd(offer.price.perVesselMonthly)}</span>`), `${file} ${offer.id} monthly`);
+      assert.ok(html.includes(turkish
+        ? `gemi başına aylık · yıllık ödemede ${usd(offer.price.perVesselMonthlyAnnual)}`
+        : `per vessel per month · ${usd(offer.price.perVesselMonthlyAnnual)} when paid annually`), `${file} ${offer.id} annual`);
+    }
+    // Worked example: 3 vessels on Starter, 10 on Fleet Pro, both billing periods.
+    for (const [vessels, monthly, annualPerMonth] of [[3, 297, 237], [10, 1290, 1050]]) {
+      assert.ok(html.includes(turkish ? `${vessels} gemi</th>` : `${vessels} vessels</th>`), `${file} example ${vessels}`);
+      assert.ok(html.includes(turkish ? `Ayda ${usd(monthly)}</td>` : `${usd(monthly)} per month</td>`), `${file} example ${vessels} monthly`);
+      assert.ok(html.includes(turkish ? `Ayda ${usd(annualPerMonth)}; yılda ${usd(annualPerMonth * 12)}` : `${usd(annualPerMonth)} per month; ${usd(annualPerMonth * 12)} per year`), `${file} example ${vessels} annual`);
+    }
+    assert.match(html, turkish ? /Fiyatlara vergiler dahil değildir\./ : /Prices exclude taxes\./);
+    assert.match(html, turkish ? /çevrimiçi kartla ödeme henüz açık değil/ : /online card payment is not open yet/);
+    assert.match(html, turkish ? /30 günlük pilot/ : /30-day pilot/);
+    assert.match(html, turkish ? /Kullanıcı sınırı yok/ : /No user limit/);
+    assert.match(html, turkish ? />Anlaşmayla</ : />By agreement</);
+    assert.equal((html.match(turkish ? />Bu paketi isteyin</g : />Request this plan</g) ?? []).length, 2);
+    assert.doesNotMatch(html, /EUR\s*(?:149|179|249|299)\b|\b(?:149|179|249|299)\s*EUR\b|€|USD\s*(?:45|100|180)\b|\b(?:45|100|180)\s*USD\b/i);
+    assert.doesNotMatch(html, /\b(?:Team|AI)\b/);
+    assert.doesNotMatch(html, /yapay zek|indirim|discount/i);
     assert.match(html, /<table class="pricing-table"/);
     assert.match(html, /class="pricing-table__plan pricing-table__plan--pro"/);
-    assert.ok((html.match(/class="pricing-table__plan(?: |")/g) ?? []).length === 5);
+    assert.ok((html.match(/class="pricing-table__plan(?: |")/g) ?? []).length === 4);
     assert.ok((html.match(/<th scope="row"/g) ?? []).length >= 8);
     assert.match(html, /pricing-table-shell pricing-morph/);
     assert.doesNotMatch(html, /Pazar bağlamı|Market context|23 (?:Ağustos|August) 2026/i);
     assert.doesNotMatch(html, /test hipotezi|test hypotheses|willingness-to-pay/i);
-    assert.doesNotMatch(html, /Denizcilik fiyatlandırması|Maritime pricing|aktif gemi|active vessel|gemi başına|per vessel|Bir gemi|one vessel/i);
-    assert.match(html, /(?:gemi, tesis, fabrika veya saha|vessel, facility, factory, or field site)/i);
+    const main = html.slice(html.indexOf('<main'), html.indexOf('</main>'));
+    assert.doesNotMatch(main, /tesis|fabrika|saha\b|facility|factory|field site|operational site/i);
     assert.match(html, /https:\/\/app\.neryth\.com\/register/);
-    assert.match(html, /(?:Toplam kullanıcı|Total users)/);
     assert.match(html, /(?:yönetici onayı gerekmez|no administrator approval is needed)/);
     assert.doesNotMatch(html, /(?:checkout|buy)\.paddle\.com|data-price-id|paddle\.js/i);
     assert.doesNotMatch(html, /free[ -]?forever|lifetime|sınırsız|unlimited/i);
-    assert.ok((html.match(/https:\/\/app\.neryth\.com\/register/g) ?? []).length >= 1);
   }
   const pagesCssFile = result.files.find((file) => /^assets\/pages\.[a-f0-9]{10}\.css$/.test(file));
   assert.ok(pagesCssFile, 'hashed pricing stylesheet');
@@ -259,9 +281,11 @@ test('register CTAs say Start free, and the Free plan limits come from the comme
     }
   }
   const pricing = await readFile(path.join(outDir, 'en/pricing/index.html'), 'utf8');
-  const { operationalUsersPerActiveFacility: users, activeFacilities, protectedStorageMiB, aiAssistsPerUserPerMonth } = free.entitlements;
-  assert.match(pricing, new RegExp(`<strong>Free</strong>[\\s\\S]*?<strong>${activeFacilities}</strong></td>\\s*<td><strong>\\d+</strong></td>`));
+  const { operationalUsersPerActiveFacility: users, activeFacilities } = free.entitlements;
+  assert.match(pricing, new RegExp(`<strong>Free</strong>[\\s\\S]*?<strong>${activeFacilities}</strong></td>\\s*<td><strong>\\d+–\\d+</strong></td>`));
   assert.match(pricing, new RegExp(`<td><strong>${users}</strong></td>`));
-  assert.match(pricing, new RegExp(`<td>${protectedStorageMiB} MiB</td>`));
-  assert.match(pricing, new RegExp(`${aiAssistsPerUserPerMonth} per user per month`));
+  // The storage budget is shared by every tenant on the host, so no per-plan storage figure is published.
+  assert.doesNotMatch(pricing.slice(pricing.indexOf('<main'), pricing.indexOf('</main>')), /MiB|GiB|depolama|storage/i);
+  // AI is not a selling point on the public site.
+  assert.doesNotMatch(pricing, /AI-assisted|per user per month/);
 });

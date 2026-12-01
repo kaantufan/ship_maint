@@ -29,11 +29,13 @@ test('generated site satisfies the Paddle domain-review public checklist without
   });
 });
 
-test('readiness rejects missing legal identity, legal navigation, deferred-pricing notice, feature, or HTTPS canonical', async () => {
+test('readiness rejects missing legal identity, legal navigation, list prices, tax or payment notice, feature, or HTTPS canonical', async () => {
   const cases = [
     ['en/terms/index.html', (value) => value.replaceAll('Kaan Tufan', 'Unknown Operator'), /operator|legal identity|founder/i],
     ['en/index.html', (value) => value.replaceAll('href="/en/privacy/"', 'href="/en/contact/"'), /privacy|footer/i],
-    ['en/pricing/index.html', (value) => value.replaceAll('To be announced', 'Contact'), /price|pricing/i],
+    ['en/pricing/index.html', (value) => value.replaceAll('USD 129', 'Contact'), /price|pricing/i],
+    ['en/pricing/index.html', (value) => value.replaceAll('Prices exclude taxes', 'Prices vary'), /price|pricing/i],
+    ['en/pricing/index.html', (value) => value.replaceAll('online card payment is not open yet', 'pay online'), /price|pricing/i],
     ['en/product/index.html', (value) => value.replaceAll(/maintenance/gi, 'operations'), /product|feature/i],
     ['en/terms/index.html', (value) => value.replace('https://neryth.com/en/terms/', 'http://neryth.com/en/terms/'), /HTTPS|canonical/i],
   ];
@@ -44,9 +46,14 @@ test('readiness rejects missing legal identity, legal navigation, deferred-prici
   }
 });
 
-test('readiness rejects every monthly, annual, and add-on proposal amount on every canonical public page', async () => {
+test('readiness rejects superseded proposal amounts everywhere and list prices outside the pricing page', async () => {
   for (const [file, amount] of [
     ['en/pricing/index.html', 'USD 45'],
+    ['tr/fiyatlandirma/index.html', '249 EUR'],
+    ['en/pricing/index.html', 'EUR 149'],
+    ['en/product/index.html', 'USD 99'],
+    ['tr/iletisim/index.html', '129 USD'],
+    ['en/resources/index.html', '$79'],
     ['en/product/index.html', '$100'],
     ['en/about/index.html', 'USD 180'],
     ['en/contact/index.html', '$15'],

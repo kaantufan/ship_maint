@@ -1,5 +1,6 @@
 import {
     COMMERCIAL_OFFERS,
+    NO_USER_LIMIT_MIN_USERS,
     type CommercialOffer,
     type CommercialOfferId,
     type InternalPlanCode,
@@ -17,16 +18,29 @@ export function planNameKey(planCode: string): string {
 export function availableUpgradeOffers(planCode: string): readonly CommercialOffer[] {
     const currentIndex = OFFER_INDEX.get(planCode as InternalPlanCode) ?? -1;
     return COMMERCIAL_OFFERS.filter((offer, index) => (
-        offer.id !== 'evaluation'
-        // `free` is the entry plan, never an upgrade target (an unknown code has currentIndex -1).
-        && offer.id !== 'free'
+        // Only tiers sold today: free/evaluation are entry plans and the legacy Team tier is not offered
+        // (an unknown code has currentIndex -1).
+        (offer.pricingAvailability === 'list_price' || offer.pricingAvailability === 'contract_only')
         && index > currentIndex
     ));
 }
 
-export function totalOperationalUsers(offer: CommercialOffer): number | 'contract' {
+/** True when a tenant's user limit is the catalog's "no user limit" (999 or more). */
+export function hasNoUserLimit(maxUsers: number): boolean {
+    return maxUsers >= NO_USER_LIMIT_MIN_USERS;
+}
+
+/**
+ * Starting limits for a new tenant on a plan: the smallest fleet of the tier. Same numbers as the backend's
+ * getDefaultCompanyLimits, except enterprise (backend 999 vessels, here the tier minimum; always set by agreement).
+ */
+export function defaultTenantLimits(planCode: InternalPlanCode): { maxUsers: number; maxFacilities: number } {
+    const offer = COMMERCIAL_OFFERS.find((candidate) => candidate.internalPlanCode === planCode)!;
     const users = offer.entitlements.operationalUsersPerActiveFacility;
-    return typeof users === 'number' ? users : 'contract';
+    return {
+        maxUsers: typeof users === 'number' ? users * offer.minActiveFacilities : NO_USER_LIMIT_MIN_USERS,
+        maxFacilities: offer.minActiveFacilities,
+    };
 }
 
 export function planNameKeyForOffer(offerId: CommercialOfferId): string {

@@ -89,8 +89,8 @@ export function validateLandingContract(contract = LANDING_CONTRACT) {
   }
 
   assertExactKeys(contract.availability, ['stage', 'pricing', 'selfServeSignup'], 'availability');
-  if (contract.availability.stage !== 'open-free-plan' || contract.availability.pricing !== 'announced-later' || contract.availability.selfServeSignup !== true) {
-    fail('availability must be open-free-plan with prices announced later');
+  if (contract.availability.stage !== 'open-free-plan' || contract.availability.pricing !== 'list-prices-published' || contract.availability.selfServeSignup !== true) {
+    fail('availability must be open-free-plan with list prices published');
   }
 
   assertExactKeys(contract.operator, ['name', 'tradingName', 'country', 'status'], 'operator');
@@ -145,7 +145,7 @@ export function validateLandingContract(contract = LANDING_CONTRACT) {
     }
   }
 
-  if (Object.keys(contract.approvedImages).length !== 16) fail('approved image manifest must contain sixteen photographs');
+  if (Object.keys(contract.approvedImages).length !== 6) fail('approved image manifest must contain six photographs');
   for (const [file, hash] of Object.entries(contract.approvedImages)) {
     assertSourcePath(`img/${file}`, /^img\/(?:[a-z-]+|roles\/[a-z-]+|sectors\/[a-z-]+)\.jpg$/, `approved image ${file}`);
     if (!/^[a-f0-9]{64}$/.test(hash)) fail(`approved image ${file} has an invalid SHA-256`);
@@ -153,5 +153,5 @@ export function validateLandingContract(contract = LANDING_CONTRACT) {
 
   validateMobileApp();
 
-  return Object.freeze({ locales: 2, routes: 16, pages: 8, images: 16, founders: 2, availability: contract.availability.stage });
+  return Object.freeze({ locales: 2, routes: 16, pages: 8, images: 6, founders: 2, availability: contract.availability.stage });
 }

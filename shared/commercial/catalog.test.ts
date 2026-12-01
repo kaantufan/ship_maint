@@ -57,38 +57,38 @@ test('evaluation is a bounded 30-day no-card offer rather than a permanent free 
   expect(JSON.stringify(evaluation)).not.toMatch(/free.forever|lifetime|unlimited/i);
 });
 
-test('paid offers disclose fixed limits without public prices or checkout', () => {
-  const [, , starter, team, pro, enterprise] = COMMERCIAL_OFFERS;
+test('paid offers publish per-vessel list prices and fleet sizes without checkout', () => {
+  const [free, evaluation, starter, team, pro, enterprise] = COMMERCIAL_OFFERS;
   expect(COMMERCIAL_OFFERS.every((offer) => (
-    offer.price === null
-    && offer.pricingAvailability === 'announced_later'
-    && offer.paidCheckoutEnabled === false
+    offer.paidCheckoutEnabled === false
     && offer.checkoutUrl === null
   ))).toBe(true);
+  expect([free, evaluation].map((offer) => [offer.pricingAvailability, offer.price])).toStrictEqual([['free', null], ['free', null]]);
+  expect(starter.price).toStrictEqual({ currency: 'USD', perVesselMonthly: 99, perVesselMonthlyAnnual: 79 });
+  expect(pro.price).toStrictEqual({ currency: 'USD', perVesselMonthly: 129, perVesselMonthlyAnnual: 105 });
+  expect([starter, pro].map(({ pricingAvailability, salesAssisted, cardRequired }) => [pricingAvailability, salesAssisted, cardRequired]))
+    .toStrictEqual([['list_price', true, false], ['list_price', true, false]]);
+  expect(pro.publicName).toBe('Fleet Pro');
+  // Fleet sizes: Starter 1-3, Fleet Pro 4-15, Enterprise 16+.
+  expect([starter, pro, enterprise].map((offer) => [offer.minActiveFacilities, offer.entitlements.activeFacilities]))
+    .toStrictEqual([[1, 3], [4, 15], [16, 'contract']]);
   expect(starter.entitlements).toStrictEqual({
-    operationalUsersPerActiveFacility: 2,
-    activeFacilities: 1,
+    operationalUsersPerActiveFacility: 5,
+    activeFacilities: 3,
     protectedStorageMiB: 250,
     aiAssistsPerUserPerMonth: 50,
   });
-  expect(team.entitlements).toStrictEqual({
-    operationalUsersPerActiveFacility: 6,
-    activeFacilities: 2,
-    protectedStorageMiB: 1024,
-    aiAssistsPerUserPerMonth: 80,
-  });
   expect(pro.entitlements).toStrictEqual({
-    operationalUsersPerActiveFacility: 11,
-    activeFacilities: 3,
+    operationalUsersPerActiveFacility: 'no_limit',
+    activeFacilities: 15,
     protectedStorageMiB: 5120,
     aiAssistsPerUserPerMonth: 130,
   });
-  expect(starter.extraUsers.maximum).toBe(2);
-  expect(team.extraUsers.maximum).toBe(4);
-  expect(pro.extraUsers.maximum).toBe(4);
+  // Team is the earlier tier, kept only for existing workspaces.
+  expect([team.pricingAvailability, team.price]).toStrictEqual(['not_offered', null]);
   expect(enterprise.salesAssisted).toBe(true);
   expect(enterprise.publicName).toBe('Enterprise');
-  expect(enterprise.price).toBe(null);
+  expect([enterprise.pricingAvailability, enterprise.price]).toStrictEqual(['contract_only', null]);
 });
 
 test('paid checkout is globally fail-closed and no offer contains a checkout URL', () => {
@@ -106,5 +106,5 @@ test('public limits and claims stay bounded', () => {
   }
   expect(
     JSON.stringify(COMMERCIAL_OFFERS.map(({ publicClaims }) => publicClaims)),
-  ).not.toMatch(/test hypotheses|willingness-to-pay|internal|experiment|USD|EUR/i);
+  ).not.toMatch(/test hypotheses|willingness-to-pay|internal|experiment|USD|EUR|founder|discount/i);
 });

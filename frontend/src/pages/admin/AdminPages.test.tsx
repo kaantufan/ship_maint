@@ -501,7 +501,10 @@ describe('Tenant creation and list', () => {
         fireEvent.change(screen.getByLabelText('admin.tenants.create.companyName'), { target: { value: 'Northwind Marine' } });
         fireEvent.change(screen.getByLabelText('admin.tenants.create.subdomain'), { target: { value: ' NorthWind ' } });
         fireEvent.click(screen.getByRole('button', { name: 'admin.tenants.create.submit' }));
-        await waitFor(() => expect(mocks.tenantsAPI.create).toHaveBeenCalledWith(expect.objectContaining({ name: 'Northwind Marine', subdomain: 'northwind' })));
+        expect(screen.getByLabelText('admin.tenants.create.trialDays')).toHaveValue(0);
+        expect(screen.getByLabelText('admin.tenants.maxUsers')).toHaveValue(5);
+        expect(screen.getByLabelText('admin.tenants.maxFacilities')).toHaveValue(1);
+        await waitFor(() => expect(mocks.tenantsAPI.create).toHaveBeenCalledWith(expect.objectContaining({ name: 'Northwind Marine', subdomain: 'northwind', trialDays: 0, maxUsers: 5, maxFacilities: 1 })));
         await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/admin/tenants/tenant-new'));
     });
 
@@ -609,6 +612,13 @@ describe('Tenant detail', () => {
         } finally {
             vi.unstubAllGlobals();
         }
+    });
+
+    it('shows a Fleet Pro tenant at 999 users as having no user limit', async () => {
+        mocks.tenantsAPI.getById.mockResolvedValueOnce({ success: true, data: { ...tenantDetail, maxUsers: 999 } });
+        renderQuery(<Routes><Route path="/admin/tenants/:id" element={<TenantDetail />} /></Routes>, ['/admin/tenants/tenant-1']);
+        expect(await screen.findByText(/subscription\.noUserLimit/)).toBeInTheDocument();
+        expect(screen.queryByText(/\/ 999/)).not.toBeInTheDocument();
     });
 
     it('activates a suspended tenant and handles a missing tenant', async () => {

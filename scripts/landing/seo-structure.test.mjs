@@ -127,10 +127,33 @@ test('public copy leads with ships and never promises what the product does not 
   for (const route of ALL_ROUTES) {
     for (const locale of ['tr', 'en']) {
       const text = (await page(root, route, locale)).replace(/<script[\s\S]*?<\/script>/g, ' ').replace(/<[^>]+>/g, ' ');
-      assert.doesNotMatch(text, /reminder|hatırlatıcı|hatırlatma|Zapier|\bIoT\b|offline sync|15 sekt|testimonial|aggregateRating/i, `${route[locale]} over-claims`);
+      // Certificate and survey reminders are real (backend expiryReminderService: 60, 30 and 7 days before), so they may be named.
+      assert.doesNotMatch(text, /Zapier|\bIoT\b|offline sync|15 sekt|testimonial|aggregateRating/i, `${route[locale]} over-claims`);
       assert.doesNotMatch(text, /(?:is|are|olarak)\s+(?:a\s+)?class[- ]approved|klas onaylı(?:dır| bir sistemdir)/i, `${route[locale]} claims class approval`);
     }
   }
+});
+
+// Working without a connection is bounded by the mobile offline lease (mobileAuthorizationService: 7 days by default).
+// Longer leases are a company feature with no console field, so the site promises 7 days and never 30.
+// Legal pages keep their own storage wording and are not checked here.
+const OFFLINE_CLAIM = /without (?:a |an )?(?:connection|internet)|no (?:connection|internet)|offline|bağlantı olmadan|bağlantı yok|internet yok|internetsiz|çevrim\s*dışı/i;
+
+test('every commercial page that claims work without a connection states the 7-day limit and the role restriction', async () => {
+  const root = await built();
+  let claims = 0;
+  for (const route of ROUTES) {
+    for (const locale of ['tr', 'en']) {
+      const text = (await page(root, route, locale)).replace(/<script[\s\S]*?<\/script>/g, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+      if (!OFFLINE_CLAIM.test(text)) continue;
+      claims += 1;
+      assert.match(text, locale === 'tr' ? /7 güne kadar/ : /up to 7 days/, `${route[locale]} states no offline limit`);
+      assert.match(text, locale === 'tr' ? /Saha işi yapma yetkisi olan roller/ : /roles allowed to do field work/, `${route[locale]} omits the role restriction`);
+      assert.doesNotMatch(text, /30 (?:days|güne)[^.]{0,30}(?:connection|bağlantı|extend|uzat)|(?:extend|uzat)[^.]{0,60}30/i, `${route[locale]} promises a 30-day offline period`);
+      assert.doesNotMatch(text, /(?:offline|connection|internet|bağlantı|çevrim\s*dışı)[^.]{0,60}30[ -]?(?:days?|gün)|30[ -]?(?:days?|gün)[^.]{0,60}(?:offline|connection|internet|bağlantı|çevrim\s*dışı)/i, `${route[locale]} puts a 30-day figure next to the offline claim`);
+    }
+  }
+  assert.ok(claims >= 6, 'home, product and solutions carry the claim in both languages');
 });
 
 test('release scanner allows xhtml alternates to our own origin only', () => {

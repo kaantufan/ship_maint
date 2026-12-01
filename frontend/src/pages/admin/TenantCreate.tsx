@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { ArrowLeft, Buildings, CheckCircle, ShieldCheck, UserPlus, WarningCircle } from '@phosphor-icons/react';
 import { Button } from '../../components/ui/button';
 import { adminErrorMessage, tenantsAPI } from '../../services/adminApi';
-import { ADMIN_PLAN_CODES } from '../../config/subscriptionOffers';
+import { ADMIN_PLAN_CODES, defaultTenantLimits } from '../../config/subscriptionOffers';
 
 interface TenantCreateForm {
     name: string;
@@ -23,10 +23,11 @@ const initialForm: TenantCreateForm = {
     name: '',
     subdomain: '',
     plan: 'basic',
-    maxUsers: 10,
-    maxFacilities: 5,
+    // Starter's catalog defaults (5 users, 1 vessel); the operator sets the contracted numbers before saving.
+    ...defaultTenantLimits('basic'),
     billingEmail: '',
-    trialDays: 14,
+    // 0: a console trial locks users out when it ends (docs/runbooks/musteri-paket-ayari.md).
+    trialDays: 0,
     adminEmail: '',
     adminName: '',
     adminPassword: '',

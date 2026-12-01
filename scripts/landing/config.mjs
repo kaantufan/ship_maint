@@ -61,7 +61,7 @@ export const LEGACY_REDIRECTS = Object.freeze([
 
 export const AVAILABILITY_CONTRACT = Object.freeze({
   stage: 'open-free-plan',
-  pricing: 'announced-later',
+  pricing: 'list-prices-published',
   selfServeSignup: true,
 });
 
@@ -83,8 +83,8 @@ export const V61_PAGES = Object.freeze({
     source: 'pages/home.html', styles: ['css/v6.css', 'css/motion.css'],
     titleTr: 'Neryth | Gemiler için planlı bakım yazılımı',
     titleEn: 'Neryth | Planned maintenance software for ships',
-    descriptionTr: 'Bakımı takvime ve çalışma saatine göre planlayın; klas sörveylerini, sertifikaları ve yedek parçayı gemi bazında yönetin. Ücretsiz başlayın.',
-    descriptionEn: 'Plan maintenance by calendar and running hours, track class surveys and certificates, and manage spares per vessel. Start free.',
+    descriptionTr: 'Bakımı takvime ve çalışma saatine göre planlayın; klas sörveylerini, sertifikaları ve yedek parçayı gemi bazında yönetin. Bir gemiyle ücretsiz başlayın.',
+    descriptionEn: 'Plan maintenance by calendar and running hours, track class surveys and certificates, and manage spares per vessel. Start free with one vessel.',
   }),
   product: page({
     source: 'pages/product.html', styles: ['css/v6.css', 'css/pages.css', 'css/motion.css'],
@@ -93,16 +93,16 @@ export const V61_PAGES = Object.freeze({
     descriptionEn: 'Jobs, planned maintenance, checklists, spares, certificates and class surveys in one workspace for technical teams on board and ashore.',
   }),
   solutions: page({
-    source: 'pages/solutions.html', styles: ['css/v6.css', 'css/motion.css'],
-    titleTr: 'Denizcilik ve diğer sektörler | Neryth', titleEn: 'Maritime and other sectors | Neryth',
-    descriptionTr: 'Neryth önce denizcilik için geliştirildi. Gemilerin ve diğer endüstriyel tesislerin planlı bakımı tek çalışma alanında.',
-    descriptionEn: 'Neryth is built maritime first. See how vessels and other industrial sites run planned maintenance in one workspace.',
+    source: 'pages/solutions.html', styles: ['css/v6.css', 'css/pages.css', 'css/motion.css'],
+    titleTr: 'Filo tipleri: koster, römorkör, feribot, yat | Neryth', titleEn: 'Fleet types: coasters, tugs, ferries, yachts | Neryth',
+    descriptionTr: 'Koster ve kuru yük gemileri, römorkör ve iş tekneleri, feribot ve yolcu gemileri ve yatlar için gemi bazında planlı bakım, sertifika ve yedek parça.',
+    descriptionEn: 'Per-vessel planned maintenance, certificates and spares for coasters and dry cargo ships, tugs and workboats, ferries and passenger vessels, and yachts.',
   }),
   pricing: page({
     source: 'pages/pricing.html', styles: ['css/v6.css', 'css/pages.css', 'css/motion.css'],
     titleTr: 'Fiyatlandırma ve ücretsiz paket | Neryth', titleEn: 'Pricing and Free plan | Neryth',
-    descriptionTr: 'Gemi veya tesis için kartsız ve süre sınırı olmayan Free paketle başlayın. Ücretli paketler henüz açık değil; planlanan paketlerin limitlerini karşılaştırın.',
-    descriptionEn: 'Start on the Free plan for a vessel or site, with no card and no time limit. Paid plans are not open yet; compare the limits of each planned tier.',
+    descriptionTr: 'Gemi başına aylık fiyatlar: Starter 1-3 gemi, Fleet Pro 4-15 gemi. Bir gemi için kartsız Free paketle ya da filonuzda 30 günlük ücretsiz pilotla başlayın.',
+    descriptionEn: 'Per-vessel monthly prices: Starter for 1-3 vessels, Fleet Pro for 4-15. Start on the cardless Free plan for one vessel, or a free 30-day pilot on your fleet.',
   }),
   resources: page({
     source: 'pages/resources.html', styles: ['css/v6.css', 'css/pages.css', 'css/motion.css'],
@@ -113,14 +113,14 @@ export const V61_PAGES = Object.freeze({
   about: page({
     source: 'pages/about.html', styles: ['css/v6.css', 'css/pages.css', 'css/motion.css'],
     titleTr: 'Hakkımızda | Neryth bakım yazılımı ekibi', titleEn: 'About Neryth | Maintenance software team',
-    descriptionTr: 'Neryth, Türkiye’de küçük bir ekip tarafından, teknik ekiplere gemide ve karada yapılan bakım işlerinin net bir kaydını sunmak için geliştiriliyor.',
-    descriptionEn: 'Neryth is built by a small team in Türkiye to give technical teams a clearer record of maintenance work on vessels and ashore.',
+    descriptionTr: 'Neryth, Türkiye’de küçük bir ekip tarafından, gemideki ve ofisteki teknik ekibe bakım işlerinin net bir kaydını sunmak için geliştiriliyor.',
+    descriptionEn: 'Neryth is built by a small team in Türkiye to give the technical team on board and in the office a clearer record of maintenance work.',
   }),
   contact: page({
     source: 'pages/contact.html', styles: ['css/v6.css', 'css/pages.css', 'css/motion.css'],
     titleTr: 'İletişim | Tanıtım görüşmesi isteyin | Neryth', titleEn: 'Contact | Request a walkthrough | Neryth',
-    descriptionTr: 'Filonuzu ve mevcut bakım sürecinizi anlatın. Size uygun olana göre bir tanıtım görüşmesi ya da Free paketle başlama önerisiyle dönelim.',
-    descriptionEn: 'Tell us about your fleet and current maintenance process. We reply with a walkthrough or a suggestion to start on the Free plan, whichever fits.',
+    descriptionTr: 'Filonuzu ve mevcut bakım sürecinizi anlatın. Tanıtım görüşmesiyle başlayalım; isterseniz tüm filonuzda 30 günlük ücretsiz pilotla deneyin.',
+    descriptionEn: 'Tell us about your fleet and current maintenance process. We start with a walkthrough, and you can try Neryth free for 30 days on your whole fleet.',
   }),
   mobile: page({
     source: 'pages/mobile.html', styles: ['css/v6.css', 'css/pages.css', 'css/motion.css'],
@@ -135,13 +135,13 @@ export const V61_PAGES = Object.freeze({
 // reproducible; bump the entry when the page copy changes. Legal pages use the
 // effectiveDate of their own document instead.
 export const PAGE_LASTMOD = Object.freeze({
-  home: '2026-11-14',
-  product: '2026-11-14',
-  solutions: '2026-11-14',
-  pricing: '2026-11-14',
-  resources: '2026-11-14',
-  about: '2026-11-14',
-  contact: '2026-11-14',
+  home: '2026-12-01',
+  product: '2026-12-01',
+  solutions: '2026-12-01',
+  pricing: '2026-12-01',
+  resources: '2026-12-01',
+  about: '2026-12-01',
+  contact: '2026-12-01',
   mobile: '2026-11-14',
 });
 
@@ -162,19 +162,12 @@ export const MOBILE_APP = Object.freeze({
   }),
 });
 
-// English fragment ids for the Turkish sector anchors (SEO-21). Turkish pages keep the Turkish ids.
+// English fragment ids for the Turkish fleet-type anchors on the solutions page (SEO-21). Turkish pages keep the Turkish ids.
 export const SECTOR_ANCHORS_EN = Object.freeze({
-  denizcilik: 'maritime',
-  havacilik: 'aviation',
-  uretim: 'manufacturing',
-  tesis: 'facility-management',
-  lojistik: 'transportation',
-  enerji: 'energy',
-  telekom: 'telecommunications',
-  tarim: 'agriculture',
-  insaat: 'construction',
-  'su-atik': 'water-wastewater',
-  genel: 'general',
+  'kuru-yuk': 'dry-cargo',
+  romorkor: 'tugs',
+  yolcu: 'passenger',
+  yat: 'yachts',
 });
 
 export const APPROVED_V61_IMAGES = Object.freeze({
@@ -184,16 +177,6 @@ export const APPROVED_V61_IMAGES = Object.freeze({
   'roles/product-engineering.jpg': '46d434c851f940da550fb3f033922f5a3251b6e27a95ed61989935e547ec45aa',
   'roles/product-strategy.jpg': '2b32af7fcb121a443f2cc093aefe2e8dc186ae9dcdeff4789a0cf9f18cebac90',
   'sectors/denizcilik.jpg': 'c3336b4294d2df13421d068344d976b557b97c6629e3aa2edf752184afae2399',
-  'sectors/enerji.jpg': 'b34114e15dea3988bcd57ea0e8e2a1030a4f3b428633b95a5f0bcfea483d5e2b',
-  'sectors/genel.jpg': '2f3649f03f156331dd0bcc60845a823799f162312aab36bcd0b53a169fac18cc',
-  'sectors/havacilik.jpg': 'd287689d92a162544d55d50975cf0461ee072c22ee208ef2bada9ea51e05aa55',
-  'sectors/insaat.jpg': '2e004b3d021241ed480fe9b484e2ea0a66c0fce9a9e3eaa798384f5af8d812f2',
-  'sectors/lojistik.jpg': 'aa5ebb6a0164edc32b49c401d44a9f32d88c6efa1d744d1db4e4a404289a8298',
-  'sectors/su-atik.jpg': 'c433680710904af4c5db20073da641a2a62176c82637c138c0ca6ff28c9370ff',
-  'sectors/tarim.jpg': '585c3255bde09127dd462c498a9f1ec94e56d159738c04ab9c2f9f569d98f4a2',
-  'sectors/telekom.jpg': '5bf9cd0688b67bd9b8ff96d2e0426316d8b65672a3672308720daaf6633301ac',
-  'sectors/tesis.jpg': 'eaeef4e7062419f06d7a32876c2deec9654925f8fb759fe21900a0bdc92ff1cc',
-  'sectors/uretim.jpg': '45cdc0ee1049d11556218ebead4af61615b9b1285e0a57981acefd95d07b7932',
 });
 
 // Pixel size of the approved hero photograph used as the share image (verified in build.test.mjs).

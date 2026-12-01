@@ -70,7 +70,7 @@ function walkKeys(value, visit) {
 
 function visibleFaq(body) {
   return [...body.matchAll(/<details>\s*<summary>([\s\S]*?)<\/summary>\s*<div class="a">([\s\S]*?)<\/div>\s*<\/details>/g)]
-    .map(([, question, answer]) => [question, answer].map((html) => decodeHtml(html.replace(/<span class="ico">[^<]*<\/span>/g, '').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim()));
+    .map(([, question, answer]) => [question, answer].map((html) => decodeHtml(html.replace(/<span class="ico"[^>]*>[^<]*<\/span>/g, '').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim()));
 }
 
 // One JSON-LD block per page, parseable, made only of the types the page supports, and never carrying invented trust data.
