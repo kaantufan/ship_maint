@@ -45,6 +45,8 @@ import {
     approveEvaluationRequest,
     rejectEvaluationRequest,
     setEvaluationRemainingDays,
+    startFleetPilot,
+    FLEET_PILOT_MAX_VESSELS,
     SubscriptionLifecycleError,
 } from '../services/subscriptionLifecycleService';
 import {
@@ -60,6 +62,12 @@ const resolveTxt = typeof dns.resolveTxt === 'function'
 const router = Router();
 // Every plan code with a limits row (free, evaluation, basic, team, pro, enterprise).
 const ADMIN_PLAN_CODES = Object.keys(PLAN_DEFINITIONS);
+// `evaluation` is the Fleet Pilot: only POST /tenants/:id/fleet-pilot (dates, once-only marker) may set it.
+const FLEET_PILOT_PLAN_CODE = 'evaluation';
+const FLEET_PILOT_PLAN_REJECTED = {
+    success: false,
+    error: { code: 'FLEET_PILOT_PLAN_NOT_ALLOWED', message: 'Start the Fleet Pilot with the fleet pilot action instead of setting the plan.' },
+};
 const OPEN_DELETION_REQUESTS: Prisma.MobileDeletionRequestWhereInput = { status: { in: ['PSEUDONYMIZATION_PENDING', 'PROCESSING'] } };
 
 // Note: authenticateAdmin is applied at the mount point in routes/index.ts
@@ -737,6 +745,10 @@ router.post('/tenants', requireAuditedAdminPermission('tenant.manage', 'TENANT_C
             }
 
             const { name, plan, adminEmail, adminName, adminPassword, billingEmail, trialDays, maxUsers, maxFacilities } = req.body;
+            if (plan === FLEET_PILOT_PLAN_CODE) {
+                res.status(400).json(FLEET_PILOT_PLAN_REJECTED);
+                return;
+            }
             if (adminEmail && !isBcryptCompatiblePassword(adminPassword)) {
                 res.status(400).json({ success: false, error: 'Invalid input' });
                 return;
@@ -939,6 +951,9 @@ router.patch('/tenants/:id', requireAuditedAdminPermission('tenant.manage', 'TEN
                         where: { id: req.params.id },
                         select: { plan: true },
                     });
+                    if (existing && existing.plan !== data.plan && data.plan === FLEET_PILOT_PLAN_CODE) {
+                        return null;
+                    }
                     if (existing && existing.plan !== data.plan) {
                         previousPlan = existing.plan;
                         // Plan move: limits follow the plan table unless the request sets them explicitly.
@@ -979,6 +994,10 @@ router.patch('/tenants/:id', requireAuditedAdminPermission('tenant.manage', 'TEN
                 }, tx);
                 return updated;
             });
+            if (tenant === null) {
+                res.status(400).json(FLEET_PILOT_PLAN_REJECTED);
+                return;
+            }
             // Cached auth state carries company status/dates; refresh it on every instance.
             tenantUserIds.forEach(invalidateUserCache);
 
@@ -1006,6 +1025,117 @@ router.patch('/tenants/:id', requireAuditedAdminPermission('tenant.manage', 'TEN
             res.status(500).json({ success: false, error: 'Failed to update tenant' });
         }
     }
+);
+
+function fleetPilotErrorStatus(code: string): number {
+    if (code === 'COMPANY_NOT_FOUND') return 404;
+    if (code.startsWith('INVALID_')) return 400;
+    if (
+        code === 'FLEET_PILOT_ALREADY_USED'
+        || code === 'FLEET_PILOT_NOT_ELIGIBLE'
+        || code === 'FLEET_PILOT_STATE_CONFLICT'
+        || code === 'SUBSCRIPTION_NOT_FOUND'
+    ) return 409;
+    return 500;
+}
+
+const FLEET_PILOT_ERROR_MESSAGES: Record<string, string> = {
+    COMPANY_NOT_FOUND: 'Tenant not found.',
+    INVALID_FLEET_PILOT_INPUT: `Vessel count must be an integer between 1 and ${FLEET_PILOT_MAX_VESSELS}.`,
+    FLEET_PILOT_ALREADY_USED: 'This workspace has already used its Fleet Pilot.',
+    FLEET_PILOT_NOT_ELIGIBLE: 'The Fleet Pilot can start only on an active Free workspace.',
+    FLEET_PILOT_STATE_CONFLICT: 'The workspace changed. Reload and try again.',
+    SUBSCRIPTION_NOT_FOUND: 'This workspace has no subscription record; the Fleet Pilot cannot start.',
+};
+
+// Start the 30-day Fleet Pilot on an active Free workspace (once per workspace).
+router.post('/tenants/:id/fleet-pilot',
+    requireAuditedAdminPermission('tenant.manage', 'FLEET_PILOT_START'),
+    requireAuditedAdminStepUp('FLEET_PILOT_START'),
+    param('id').isUUID(),
+    async (req: Request, res: Response) => {
+        const failureTarget = { action: 'FLEET_PILOT_START', companyId: req.params.id, targetId: req.params.id };
+        if (req.adminUser!.role !== 'SUPER_ADMIN') {
+            if (!await auditCoreAdminFailure(req, failureTarget, 'ADMIN_PERMISSION_DENIED')) {
+                respondAdminAuditUnavailable(res);
+                return;
+            }
+            res.status(403).json({ success: false, error: { code: 'ADMIN_PERMISSION_DENIED', message: 'Only a super admin can start a Fleet Pilot.' } });
+            return;
+        }
+        const vesselCount = req.body?.vesselCount;
+        if (
+            !validationResult(req).isEmpty()
+            || !hasExactBodyKeys(req.body, ['vesselCount'])
+            || !Number.isInteger(vesselCount)
+            || vesselCount < 1
+            || vesselCount > FLEET_PILOT_MAX_VESSELS
+        ) {
+            res.status(400).json({ success: false, error: { code: 'INVALID_FLEET_PILOT_REQUEST', message: FLEET_PILOT_ERROR_MESSAGES.INVALID_FLEET_PILOT_INPUT } });
+            return;
+        }
+        try {
+            let tenantUserIds: string[] = [];
+            const result = await prisma.$transaction(async (tx) => {
+                const started = await startFleetPilot(tx, {
+                    companyId: req.params.id,
+                    adminId: req.adminUser!.id,
+                    vesselCount,
+                    now: new Date(),
+                });
+                await auditCoreAdminMutation(req, {
+                    action: 'FLEET_PILOT_START',
+                    companyId: req.params.id,
+                    targetId: req.params.id,
+                    before: { plan: 'free', status: 'active' },
+                    after: {
+                        plan: started.company.plan,
+                        status: started.company.status,
+                        maxFacilities: started.company.maxFacilities,
+                        maxUsers: started.company.maxUsers,
+                        trialEndsAt: started.subscription.trialEndsAt,
+                    },
+                    metadata: { vesselCount },
+                    result: { outcome: 'success' },
+                }, tx);
+                tenantUserIds = (await tx.user.findMany({
+                    where: { companyId: req.params.id },
+                    select: { id: true },
+                })).map((user) => user.id);
+                return started;
+            });
+            // Cached auth state carries company status/dates; refresh it on every instance.
+            tenantUserIds.forEach(invalidateUserCache);
+            res.json({
+                success: true,
+                data: {
+                    ...result.company,
+                    trialStartedAt: result.subscription.trialStartedAt.toISOString(),
+                    trialEndsAt: result.subscription.trialEndsAt.toISOString(),
+                },
+            });
+        } catch (error) {
+            if (error instanceof AdminAuditPersistenceError) {
+                respondAdminAuditUnavailable(res);
+                return;
+            }
+            const code = error instanceof SubscriptionLifecycleError
+                ? error.code
+                // A concurrent start that slipped past the row lock still hits the unique marker.
+                : (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002'
+                    ? 'FLEET_PILOT_ALREADY_USED'
+                    : 'FLEET_PILOT_START_FAILED');
+            if (fleetPilotErrorStatus(code) === 500) logger.error('Start fleet pilot error', { error });
+            if (!await auditCoreAdminFailure(req, failureTarget, code)) {
+                respondAdminAuditUnavailable(res);
+                return;
+            }
+            res.status(fleetPilotErrorStatus(code)).json({
+                success: false,
+                error: { code, message: FLEET_PILOT_ERROR_MESSAGES[code] ?? 'The Fleet Pilot could not be started.' },
+            });
+        }
+    },
 );
 
 // Suspend tenant

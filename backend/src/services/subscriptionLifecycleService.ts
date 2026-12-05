@@ -1232,10 +1232,13 @@ export interface AdminPlanChangeInput {
  * Platform admin moves a tenant to another plan (no payment flow). Keeps the
  * subscription row and the company mirror coherent for the hourly job,
  * tenantResolver, userAuthorization and mobileAccountAccessService:
- * a TRIALING tenant becomes ACTIVE through transitionSubscription; a tenant
- * that has trial lineage (or moves to `free`) loses every expiry date; trial
- * lineage also flips the source to ADMIN (SELF_SERVICE without a trial window
- * is only coherent for the open-sign-up Free graph, so that source is kept).
+ * a TRIALING tenant becomes ACTIVE through transitionSubscription, and so does
+ * an EXPIRED tenant whose trial window ran out (an ended Fleet Pilot or
+ * evaluation reopens on the chosen plan; an EXPIRED graph without trial dates,
+ * such as an unverified e-mail sign-up, stays closed); a tenant that has trial
+ * lineage (or moves to `free`) loses every expiry date; trial lineage also
+ * flips the source to ADMIN (SELF_SERVICE without a trial window is only
+ * coherent for the open-sign-up Free graph, so that source is kept).
  * Callers apply explicit company fields after this, so explicit values win.
  * Returns null when the tenant has no subscription row (nothing to align).
  */
@@ -1246,8 +1249,11 @@ export async function applyAdminPlanChange(
     const subscription = await tx.subscription.findFirst({ where: { companyId: input.companyId } });
     if (!subscription) return null;
 
-    const leftTrial = subscription.status === SubscriptionStatus.TRIALING;
-    const hadTrial = leftTrial || subscription.trialStartedAt !== null || subscription.trialEndsAt !== null;
+    const hadTrial = subscription.status === SubscriptionStatus.TRIALING
+        || subscription.trialStartedAt !== null
+        || subscription.trialEndsAt !== null;
+    const trialExpired = subscription.status === SubscriptionStatus.EXPIRED && hadTrial;
+    const leftTrial = subscription.status === SubscriptionStatus.TRIALING || trialExpired;
     const clearDates = hadTrial || input.toPlan === FREE_PLAN_CODE;
     let expectedVersion = subscription.version;
     if (leftTrial) {
@@ -1276,6 +1282,7 @@ export async function applyAdminPlanChange(
                 trialEndsAt: null,
             } : {}),
             ...(clearDates ? { currentPeriodStart: null, currentPeriodEnd: null } : {}),
+            ...(trialExpired ? { endedAt: null } : {}),
             version: { increment: 1 },
         },
     });
@@ -1289,6 +1296,147 @@ export async function applyAdminPlanChange(
         if (companyUpdated.count !== 1) throw new SubscriptionLifecycleError('COMPANY_STATE_CHANGED');
     }
     return { subscriptionId: subscription.id, leftTrial };
+}
+
+export const FLEET_PILOT_DAYS = 30;
+export const FLEET_PILOT_MAX_VESSELS = 15;
+export const FLEET_PILOT_USERS_PER_VESSEL = 5;
+// Fixed per company (events are unique on companyId + dedupeKey) and never
+// cleared, unlike trialStartedAt, so a workspace gets the pilot once, ever.
+export const FLEET_PILOT_MARKER_DEDUPE_KEY = 'fleet-pilot-started';
+
+export interface StartFleetPilotInput {
+    companyId: string;
+    adminId: string;
+    vesselCount: number;
+    now: Date;
+}
+
+/**
+ * Operator starts the 30-day Fleet Pilot (plan code `evaluation`) on an active
+ * open-sign-up Free workspace. The hourly reconciliation closes it at
+ * trialEndsAt like any trial; applyAdminPlanChange reopens it on a chosen plan.
+ * Source becomes ADMIN: a SELF_SERVICE trial is only coherent with an
+ * admin-approved 30-day evaluation enrollment, which this graph does not have.
+ */
+export async function startFleetPilot(
+    tx: EvaluationLifecycleTransaction,
+    input: StartFleetPilotInput,
+) {
+    assertValidTimestamp(input.now);
+    if (
+        !input.companyId
+        || !input.adminId
+        || !Number.isInteger(input.vesselCount)
+        || input.vesselCount < 1
+        || input.vesselCount > FLEET_PILOT_MAX_VESSELS
+    ) {
+        throw new SubscriptionLifecycleError('INVALID_FLEET_PILOT_INPUT');
+    }
+    if (typeof tx.$queryRaw !== 'function') {
+        throw new SubscriptionLifecycleError('FLEET_PILOT_LOCK_UNAVAILABLE');
+    }
+    // Serialize concurrent starts on the tenant's company and subscription rows.
+    await tx.$queryRaw(Prisma.sql`
+        SELECT company."id"
+        FROM "companies" AS company
+        JOIN "subscriptions" AS subscription
+          ON subscription."companyId" = company."id"
+        WHERE company."id" = ${input.companyId}
+        FOR UPDATE OF company, subscription
+    `);
+
+    const [company, subscription, marker] = await Promise.all([
+        tx.company.findFirst({
+            where: { id: input.companyId },
+            select: { id: true, plan: true, status: true, isActive: true },
+        }),
+        tx.subscription.findFirst({ where: { companyId: input.companyId } }),
+        tx.subscriptionEvent.findFirst({
+            where: { companyId: input.companyId, dedupeKey: FLEET_PILOT_MARKER_DEDUPE_KEY },
+            select: { id: true },
+        }),
+    ]);
+    if (!company) throw new SubscriptionLifecycleError('COMPANY_NOT_FOUND');
+    if (marker) throw new SubscriptionLifecycleError('FLEET_PILOT_ALREADY_USED');
+    if (!subscription || subscription.companyId !== input.companyId) {
+        throw new SubscriptionLifecycleError('SUBSCRIPTION_NOT_FOUND');
+    }
+    if (
+        company.plan !== FREE_PLAN_CODE
+        || company.status !== 'active'
+        || !company.isActive
+        || subscription.planCode !== FREE_PLAN_CODE
+        || subscription.status !== SubscriptionStatus.ACTIVE
+    ) {
+        throw new SubscriptionLifecycleError('FLEET_PILOT_NOT_ELIGIBLE');
+    }
+
+    const trialEndsAt = new Date(input.now.getTime() + FLEET_PILOT_DAYS * 24 * 60 * 60 * 1000);
+    const subscriptionFields = {
+        planCode: EVALUATION_PLAN_CODE,
+        status: SubscriptionStatus.TRIALING,
+        source: SubscriptionSource.ADMIN,
+        trialStartedAt: input.now,
+        trialEndsAt,
+        currentPeriodStart: input.now,
+        currentPeriodEnd: trialEndsAt,
+    };
+    const transitioned = await tx.subscription.updateMany({
+        where: {
+            id: subscription.id,
+            companyId: input.companyId,
+            planCode: FREE_PLAN_CODE,
+            status: SubscriptionStatus.ACTIVE,
+            version: subscription.version,
+        },
+        data: { ...subscriptionFields, version: { increment: 1 } },
+    });
+    if (transitioned.count !== 1) throw new SubscriptionLifecycleError('FLEET_PILOT_STATE_CONFLICT');
+
+    const maxFacilities = input.vesselCount;
+    const maxUsers = input.vesselCount * FLEET_PILOT_USERS_PER_VESSEL;
+    const companyUpdated = await tx.company.updateMany({
+        where: { id: input.companyId, plan: FREE_PLAN_CODE, status: 'active', isActive: true },
+        data: {
+            plan: EVALUATION_PLAN_CODE,
+            status: 'trial',
+            isActive: true,
+            subscriptionStartDate: input.now,
+            subscriptionEndDate: trialEndsAt,
+            trialEndsAt,
+            suspendedAt: null,
+            suspendedReason: null,
+            maxFacilities,
+            maxUsers,
+        },
+    });
+    if (companyUpdated.count !== 1) throw new SubscriptionLifecycleError('FLEET_PILOT_STATE_CONFLICT');
+
+    await tx.subscriptionEvent.create({
+        data: {
+            companyId: input.companyId,
+            subscriptionId: subscription.id,
+            type: SubscriptionEventType.STATUS_CHANGED,
+            fromStatus: SubscriptionStatus.ACTIVE,
+            toStatus: SubscriptionStatus.TRIALING,
+            actorType: SubscriptionActorType.ADMIN,
+            actorId: input.adminId,
+            reasonCode: 'FLEET_PILOT_STARTED',
+            metadata: { vesselCount: input.vesselCount, maxUsers, trialDays: FLEET_PILOT_DAYS },
+            dedupeKey: FLEET_PILOT_MARKER_DEDUPE_KEY,
+            occurredAt: input.now,
+        },
+    });
+
+    return {
+        subscription: {
+            ...subscription,
+            ...subscriptionFields,
+            version: subscription.version + 1,
+        },
+        company: { id: input.companyId, plan: EVALUATION_PLAN_CODE, status: 'trial', maxFacilities, maxUsers },
+    };
 }
 
 export async function getSubscriptionSummary(companyId: string, db: SubscriptionDb = prisma) {

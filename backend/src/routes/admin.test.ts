@@ -12,6 +12,7 @@ const {
     mockPrisma, mockBcrypt, mockJwt, mockLogger, mockResolveCname, mockResolveTxt, guardBindings,
     approveEvaluationMock, rejectEvaluationMock, setRemainingDaysMock,
     listTenantUsersMock, changeTenantUserAccessMock, applyPlanChangeMock, invalidateUserCacheMock,
+    startFleetPilotMock, SubscriptionLifecycleError,
 } = vi.hoisted(() => {
     const mockPrisma = {
         company: {
@@ -87,6 +88,12 @@ const {
         approveEvaluationMock: vi.fn(), rejectEvaluationMock: vi.fn(), setRemainingDaysMock: vi.fn(),
         listTenantUsersMock: vi.fn(), changeTenantUserAccessMock: vi.fn(),
         applyPlanChangeMock: vi.fn(), invalidateUserCacheMock: vi.fn(),
+        startFleetPilotMock: vi.fn(),
+        SubscriptionLifecycleError: class SubscriptionLifecycleError extends Error {
+            constructor(public readonly code: string) {
+                super(code);
+            }
+        },
     };
 });
 
@@ -158,6 +165,9 @@ vi.mock('../services/subscriptionLifecycleService', () => ({
     approveEvaluationRequest: approveEvaluationMock,
     rejectEvaluationRequest: rejectEvaluationMock,
     setEvaluationRemainingDays: setRemainingDaysMock,
+    startFleetPilot: startFleetPilotMock,
+    FLEET_PILOT_MAX_VESSELS: 15,
+    SubscriptionLifecycleError,
 }));
 
 vi.mock('../services/adminTenantUserService', () => ({
@@ -294,7 +304,7 @@ describe('Admin Routes', () => {
         const expected = [
             'EVALUATION_APPROVE', 'EVALUATION_REJECT', 'EVALUATION_REMAINING_DAYS',
             'TENANT_USER_ACCESS',
-            'TENANT_CREATE', 'TENANT_UPDATE', 'TENANT_SUSPEND', 'TENANT_ACTIVATE', 'IMPERSONATE',
+            'TENANT_CREATE', 'TENANT_UPDATE', 'FLEET_PILOT_START', 'TENANT_SUSPEND', 'TENANT_ACTIVATE', 'IMPERSONATE',
             'DOMAIN_ADD', 'DOMAIN_VERIFY', 'DOMAIN_DELETE',
             'ADMIN_USER_CREATE', 'ADMIN_USER_UPDATE', 'ADMIN_USER_PASSWORD_RESET', 'ADMIN_USER_DELETE',
         ];
@@ -1239,6 +1249,177 @@ describe('Admin Routes', () => {
 
             expect(res.statusCode).toBe(500);
             expect(mockPrisma.company.update).not.toHaveBeenCalled();
+            expect(invalidateUserCacheMock).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('evaluation plan code is reserved for the Fleet Pilot action', () => {
+        it('PATCH refuses to move a tenant onto evaluation and changes nothing', async () => {
+            mockPrisma.company.findUnique.mockResolvedValue({ plan: 'free' });
+            const res = createMockRes();
+
+            await getHandler('patch', '/tenants/:id')(
+                buildAdminReq({ method: 'PATCH', params: { id: 't-1' }, body: { plan: 'evaluation' } }),
+                res,
+            );
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body).toEqual({ success: false, error: expect.objectContaining({ code: 'FLEET_PILOT_PLAN_NOT_ALLOWED' }) });
+            expect(applyPlanChangeMock).not.toHaveBeenCalled();
+            expect(mockPrisma.company.update).not.toHaveBeenCalled();
+            expect(invalidateUserCacheMock).not.toHaveBeenCalled();
+        });
+
+        it('PATCH still edits a tenant that is already on evaluation', async () => {
+            mockPrisma.company.findUnique.mockResolvedValue({ plan: 'evaluation' });
+            mockPrisma.company.update.mockResolvedValue({ id: 't-1', plan: 'evaluation', status: 'trial', isActive: true });
+            const res = createMockRes();
+
+            await getHandler('patch', '/tenants/:id')(
+                buildAdminReq({ method: 'PATCH', params: { id: 't-1' }, body: { plan: 'evaluation', name: 'Renamed' } }),
+                res,
+            );
+
+            expect(res.statusCode).toBe(200);
+            expect(applyPlanChangeMock).not.toHaveBeenCalled();
+        });
+
+        it('POST /tenants refuses to create a tenant on evaluation', async () => {
+            const res = createMockRes();
+
+            await getHandler('post', '/tenants')(
+                buildAdminReq({ method: 'POST', body: { name: 'Pilot Corp', plan: 'evaluation' } }),
+                res,
+            );
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error.code).toBe('FLEET_PILOT_PLAN_NOT_ALLOWED');
+            expect(mockPrisma.company.create).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('POST /tenants/:id/fleet-pilot', () => {
+        const companyId = '11111111-1111-4111-8111-111111111111';
+        const trialStartedAt = new Date('2026-12-05T10:00:00.000Z');
+        const trialEndsAt = new Date('2027-01-04T10:00:00.000Z');
+
+        async function startPilot(body: unknown, adminUser: Record<string, unknown> = MOCK_ADMIN_USER) {
+            const req = buildAdminReq({ method: 'POST', params: { id: companyId }, body, adminUser });
+            const res = createMockRes();
+            await runRoute('post', '/tenants/:id/fleet-pilot', req, res);
+            return res;
+        }
+
+        beforeEach(() => {
+            startFleetPilotMock.mockResolvedValue({
+                subscription: { id: 'subscription-1', status: 'TRIALING', trialStartedAt, trialEndsAt },
+                company: { id: companyId, plan: 'evaluation', status: 'trial', maxFacilities: 4, maxUsers: 20 },
+            });
+        });
+
+        it('starts the pilot in one transaction, audits before/after and refreshes cached sessions', async () => {
+            mockPrisma.user.findMany.mockResolvedValue([{ id: 'u-1' }]);
+
+            const res = await startPilot({ vesselCount: 4 });
+
+            expect(res.statusCode).toBe(200);
+            expect(res.body).toEqual({
+                success: true,
+                data: {
+                    id: companyId, plan: 'evaluation', status: 'trial', maxFacilities: 4, maxUsers: 20,
+                    trialStartedAt: trialStartedAt.toISOString(), trialEndsAt: trialEndsAt.toISOString(),
+                },
+            });
+            expect(startFleetPilotMock).toHaveBeenCalledWith(mockPrisma, {
+                companyId, adminId: 'admin-1', vesselCount: 4, now: expect.any(Date),
+            });
+            expect(mockPrisma.adminAuditLog.create).toHaveBeenCalledWith(expect.objectContaining({
+                data: expect.objectContaining({
+                    action: 'FLEET_PILOT_START',
+                    beforeAfter: expect.objectContaining({
+                        before: { plan: 'free', status: 'active' },
+                        after: expect.objectContaining({ plan: 'evaluation', status: 'trial', maxFacilities: 4, maxUsers: 20 }),
+                    }),
+                }),
+            }));
+            expect(mockPrisma.user.findMany).toHaveBeenCalledWith({ where: { companyId }, select: { id: true } });
+            expect(invalidateUserCacheMock.mock.calls.map(([id]) => id)).toEqual(['u-1']);
+        });
+
+        it.each([
+            [{ vesselCount: 0 }],
+            [{ vesselCount: 16 }],
+            [{ vesselCount: 2.5 }],
+            [{ vesselCount: '4' }],
+            [{ vesselCount: 4, days: 60 }],
+            [{}],
+            [[4]],
+        ])('rejects the body %j before any lifecycle call', async (body) => {
+            const res = await startPilot(body);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body).toEqual({ success: false, error: expect.objectContaining({ code: 'INVALID_FLEET_PILOT_REQUEST' }) });
+            expect(startFleetPilotMock).not.toHaveBeenCalled();
+        });
+
+        it('rejects a non-UUID tenant id', async () => {
+            const req = buildAdminReq({ method: 'POST', params: { id: 'not-a-uuid' }, body: { vesselCount: 3 } });
+            const res = createMockRes();
+            await runRoute('post', '/tenants/:id/fleet-pilot', req, res);
+            expect(res.statusCode).toBe(400);
+            expect(startFleetPilotMock).not.toHaveBeenCalled();
+        });
+
+        it.each([AdminRole.PLATFORM_ADMIN, AdminRole.PLATFORM_SUPPORT])('is super-admin only: %s gets an audited 403', async (role) => {
+            const res = await startPilot({ vesselCount: 3 }, { ...MOCK_ADMIN_USER, role });
+
+            expect(res.statusCode).toBe(403);
+            expect(res.body.error.code).toBe('ADMIN_PERMISSION_DENIED');
+            expect(startFleetPilotMock).not.toHaveBeenCalled();
+            expect(mockPrisma.adminAuditLog.create).toHaveBeenCalledWith(expect.objectContaining({
+                data: expect.objectContaining({ action: 'FLEET_PILOT_START' }),
+            }));
+        });
+
+        it.each([
+            ['FLEET_PILOT_ALREADY_USED', 409],
+            ['FLEET_PILOT_NOT_ELIGIBLE', 409],
+            ['FLEET_PILOT_STATE_CONFLICT', 409],
+            ['SUBSCRIPTION_NOT_FOUND', 409],
+            ['COMPANY_NOT_FOUND', 404],
+            ['INVALID_FLEET_PILOT_INPUT', 400],
+            ['FLEET_PILOT_LOCK_UNAVAILABLE', 500],
+        ])('maps lifecycle error %s to HTTP %i with the error contract and a failure audit', async (code, status) => {
+            startFleetPilotMock.mockRejectedValue(new SubscriptionLifecycleError(code));
+
+            const res = await startPilot({ vesselCount: 3 });
+
+            expect(res.statusCode).toBe(status);
+            expect(res.body).toEqual({ success: false, error: { code, message: expect.any(String) } });
+            expect(invalidateUserCacheMock).not.toHaveBeenCalled();
+            expect(mockPrisma.adminAuditLog.create).toHaveBeenCalled();
+        });
+
+        it('treats a unique-marker race as already used and hides unknown errors', async () => {
+            const { Prisma } = await import('@prisma/client');
+            startFleetPilotMock.mockRejectedValue(new Prisma.PrismaClientKnownRequestError('unique', { code: 'P2002', clientVersion: 'test' }));
+            const raced = await startPilot({ vesselCount: 3 });
+            expect(raced.statusCode).toBe(409);
+            expect(raced.body.error.code).toBe('FLEET_PILOT_ALREADY_USED');
+
+            startFleetPilotMock.mockRejectedValue(new Error('boom'));
+            const failed = await startPilot({ vesselCount: 3 });
+            expect(failed.statusCode).toBe(500);
+            expect(failed.body.error).toEqual({ code: 'FLEET_PILOT_START_FAILED', message: 'The Fleet Pilot could not be started.' });
+        });
+
+        it('fails closed when the audit row cannot be written', async () => {
+            mockPrisma.adminAuditLog.create.mockRejectedValue(new Error('audit down'));
+
+            const res = await startPilot({ vesselCount: 3 });
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body.error.code).toBe('ADMIN_AUDIT_FAILED');
             expect(invalidateUserCacheMock).not.toHaveBeenCalled();
         });
     });

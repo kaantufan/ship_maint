@@ -439,7 +439,12 @@ function isOpenFreeEnrollmentCoherent(
         && subscription.trialStartedAt === null
         && subscription.trialEndsAt === null
         && subscription.currentPeriodEnd === null
-        && enrollment.status === 'APPROVED'
+        && isOpenSignupEnrollment(enrollment, now);
+}
+
+/** Enrollment activated by e-mail verification alone (open sign-up), with no admin reviewer. */
+function isOpenSignupEnrollment(enrollment: CanonicalEnrollment, now: Date): boolean {
+    return enrollment.status === 'APPROVED'
         && enrollment.reviewedByAdminId === null
         && enrollment.approvedTrialDays === null
         && enrollment.verifiedAt !== null
@@ -457,6 +462,9 @@ function approvedEnrollmentIsCoherent(
 ): boolean {
     if (!enrollment) return subscription.source !== 'SELF_SERVICE';
     if (isOpenFreeEnrollmentCoherent(subscription, enrollment, now)) return true;
+    // An operator took over an open sign-up (Fleet Pilot, plan change after it): the
+    // subscription mirrors are checked per status below.
+    if (subscription.source === 'ADMIN' && isOpenSignupEnrollment(enrollment, now)) return true;
     if (enrollment.status !== 'APPROVED'
         || !enrollment.verifiedAt
         || !enrollment.reviewRequestedAt
