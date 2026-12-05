@@ -6,6 +6,10 @@ import { getDefaultCompanyLimits, PLAN_DEFINITIONS } from './planDefinitions';
 interface Offer {
     id: 'free' | 'evaluation' | 'starter' | 'team' | 'pro' | 'enterprise';
     internalPlanCode: 'free' | 'evaluation' | 'basic' | 'team' | 'pro' | 'enterprise';
+    publicName: string;
+    durationDays: number | null;
+    cardRequired: boolean;
+    autoRenews: boolean;
     salesAssisted: boolean;
     price: { currency: 'USD'; perVesselMonthly: number; perVesselMonthlyAnnual: number } | null;
     pricingAvailability: 'free' | 'list_price' | 'contract_only' | 'not_offered';
@@ -120,8 +124,26 @@ describe('commercial package contract', () => {
 
     it('gives the permanent free plan 3 users and 1 facility without paid features', () => {
         expect(getDefaultCompanyLimits('free')).toEqual({ maxUsers: 3, maxFacilities: 1 });
-        expect(PLAN_DEFINITIONS.free.features).toEqual(PLAN_DEFINITIONS.evaluation.features);
-        expect(PLAN_DEFINITIONS.free.features.apiAccess).toBe(false);
+        expect(PLAN_DEFINITIONS.free.features).toEqual({
+            customDomain: false,
+            apiAccess: false,
+            advancedReports: false,
+            twoFactor: false,
+        });
+    });
+
+    it('gives the Fleet Pilot paid features except custom domains, for at most 15 vessels', () => {
+        const pilot = offerById('evaluation');
+        expect(PLAN_DEFINITIONS.evaluation.features).toEqual({
+            customDomain: false,
+            apiAccess: true,
+            advancedReports: true,
+            twoFactor: true,
+        });
+        expect([pilot.publicName, pilot.durationDays, pilot.cardRequired, pilot.autoRenews, pilot.salesAssisted])
+            .toEqual(['Fleet Pilot', 30, false, false, true]);
+        expect(pilot.entitlements.activeFacilities).toBe(15);
+        expect(getDefaultCompanyLimits('evaluation')).toEqual({ maxUsers: 5, maxFacilities: 1 });
     });
 
     it.each([undefined, 'unknown-plan'])(

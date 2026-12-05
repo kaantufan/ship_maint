@@ -43,16 +43,19 @@ test('free is the permanent no-card open-sign-up plan and never has a duration',
   });
 });
 
-test('evaluation is a bounded 30-day no-card offer rather than a permanent free plan', () => {
+test('evaluation is the 30-day no-card Fleet Pilot rather than a permanent free plan', () => {
   const evaluation = COMMERCIAL_OFFERS[1];
+  expect(evaluation.publicName).toBe('Fleet Pilot');
   expect(evaluation.durationDays).toBe(30);
   expect(evaluation.cardRequired).toBe(false);
   expect(evaluation.autoRenews).toBe(false);
+  expect(evaluation.salesAssisted).toBe(true);
+  expect(evaluation.minActiveFacilities).toBe(1);
   expect(evaluation.entitlements).toStrictEqual({
-    operationalUsersPerActiveFacility: 2,
-    activeFacilities: 1,
+    operationalUsersPerActiveFacility: 5,
+    activeFacilities: 15,
     protectedStorageMiB: 250,
-    aiAssistsPerUserPerMonth: 10,
+    aiAssistsPerUserPerMonth: 50,
   });
   expect(JSON.stringify(evaluation)).not.toMatch(/free.forever|lifetime|unlimited/i);
 });

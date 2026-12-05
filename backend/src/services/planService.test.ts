@@ -103,17 +103,17 @@ describe('PlanService', () => {
     // ═══════════════════════════════════════════════════════════════════════
 
     describe('PLAN_DEFINITIONS', () => {
-        it('should define the exact bounded evaluation limits', () => {
+        it('should define the exact Fleet Pilot (evaluation) limits', () => {
             expect(PLAN_DEFINITIONS.evaluation).toEqual({
-                maxUsers: 2,
+                maxUsers: 5,
                 maxFacilities: 1,
                 maxStorageMB: 250,
-                maxAiAssistsPerUser: 10,
+                maxAiAssistsPerUser: 50,
                 features: {
                     customDomain: false,
-                    apiAccess: false,
-                    advancedReports: false,
-                    twoFactor: false,
+                    apiAccess: true,
+                    advancedReports: true,
+                    twoFactor: true,
                 },
             });
         });
@@ -209,18 +209,18 @@ describe('PlanService', () => {
         it('should return exact evaluation limits including per-user monthly AI assists', async () => {
             mockPrisma.company.findUnique.mockResolvedValue(mockCompany({
                 plan: 'evaluation',
-                maxUsers: 2,
-                maxFacilities: 1,
+                maxUsers: 40,
+                maxFacilities: 8,
             }));
 
             const limits = await service.getEffectiveLimits('company-1');
 
             expect(limits).toMatchObject({
                 plan: 'evaluation',
-                maxUsers: 2,
-                maxFacilities: 1,
+                maxUsers: 40,
+                maxFacilities: 8,
                 maxStorageMB: 250,
-                maxAiAssistsPerUser: 10,
+                maxAiAssistsPerUser: 50,
             });
         });
 

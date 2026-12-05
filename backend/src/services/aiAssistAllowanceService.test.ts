@@ -24,7 +24,7 @@ describe('computeAiAssistAllowance', () => {
 
 describe('plan defaults per active user', () => {
     it.each([
-        ['free', 10], ['evaluation', 10], ['basic', 50], ['team', 80], ['pro', 130], ['enterprise', 200],
+        ['free', 10], ['evaluation', 50], ['basic', 50], ['team', 80], ['pro', 130], ['enterprise', 200],
     ])('%s is %i per user per month', (plan, perUser) => {
         expect(PLAN_DEFINITIONS[plan].maxAiAssistsPerUser).toBe(perUser);
     });

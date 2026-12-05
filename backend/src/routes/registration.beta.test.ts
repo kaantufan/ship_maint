@@ -101,7 +101,7 @@ describe('public evaluation self-registration', () => {
     }) });
     expect(tx.company.create).toHaveBeenCalledWith({ data: expect.objectContaining({
       plan: 'evaluation',
-      maxUsers: 2,
+      maxUsers: 5,
       maxFacilities: 1,
       status: 'pending',
       isActive: false,

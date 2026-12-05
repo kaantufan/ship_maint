@@ -158,7 +158,7 @@ describe('createPendingEvaluation', () => {
         });
         expect(tx.company.updateMany).toHaveBeenCalledWith({
             where: { id: COMPANY_ID },
-            data: { plan: 'evaluation', maxUsers: 2, maxFacilities: 1 },
+            data: { plan: 'evaluation', maxUsers: 5, maxFacilities: 1 },
         });
         expect(tx.subscription.create).toHaveBeenCalledWith({
             data: expect.objectContaining({

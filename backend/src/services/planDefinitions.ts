@@ -13,7 +13,7 @@ export interface PlanDefinition {
 }
 
 export const PLAN_DEFINITIONS: Record<string, PlanDefinition> = {
-    // Permanent open-sign-up plan: never expires, no card, same feature flags as evaluation.
+    // Permanent open-sign-up plan: never expires, no card, no paid features.
     free: {
         maxUsers: 3,
         maxFacilities: 1,
@@ -21,12 +21,14 @@ export const PLAN_DEFINITIONS: Record<string, PlanDefinition> = {
         maxAiAssistsPerUser: 10,
         features: { customDomain: false, apiAccess: false, advancedReports: false, twoFactor: false },
     },
+    // Fleet Pilot: 30 days, up to 15 vessels with 5 users per vessel; startFleetPilot sets the tenant's
+    // vessel and user counts. Paid features except custom domains.
     evaluation: {
-        maxUsers: 2,
+        maxUsers: 5,
         maxFacilities: 1,
         maxStorageMB: 250,
-        maxAiAssistsPerUser: 10,
-        features: { customDomain: false, apiAccess: false, advancedReports: false, twoFactor: false },
+        maxAiAssistsPerUser: 50,
+        features: { customDomain: false, apiAccess: true, advancedReports: true, twoFactor: true },
     },
     // Paid tiers are sold per vessel (shared/commercial/catalog.mjs). maxUsers/maxFacilities here are the
     // defaults for the smallest fleet of the tier; the operator sets the contracted vessel and user counts
