@@ -1,6 +1,6 @@
 # Neryth — Canlıya Çıkış Rehberi (Adım Adım)
 
-> ⚠️ **LEGACY İLK-KURULUM BELGESİ:** Bu dosyadaki Hetzner adımları tarihsel/alternatif sağlayıcı akışıdır ve mevcut canlı ortam için kullanılmamalıdır. Güncel production DataHost üzerindedir; deploy kaynağı `AGENTS.md`, `docs/DEPLOYMENT.md` ve `scripts/deploy.sh` dosyalarıdır.
+> ⚠️ **LEGACY İLK-KURULUM BELGESİ:** Bu dosyadaki Hetzner adımları tarihsel/alternatif sağlayıcı akışıdır ve mevcut canlı ortam için kullanılmamalıdır. Güncel production Almanya'daki Hostinger VPS üzerindedir (DataHost emekliye ayrıldı); deploy kaynağı `AGENTS.md`, `docs/DEPLOYMENT.md` ve `scripts/deploy.sh` dosyalarıdır.
 
 > **Bu doküman yapacaklarını tek tek anlatır — her adım kopyala-yapıştır hazır.**
 > **Sırayla git. Atlama.** Her adımın sonunda ✅ işaretle.
