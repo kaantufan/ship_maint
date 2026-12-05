@@ -126,7 +126,7 @@
         "@xmldom/xmldom": "0.8.15",
         "body-parser@1": "1.20.9",
         "body-parser@2": "2.4.0",
-        "dompurify": "3.4.17",
+        "dompurify": "3.5.0",
         "follow-redirects": "1.16.2",
         "ip-address": "10.7.4",
         "js-yaml": "4.3.2",
