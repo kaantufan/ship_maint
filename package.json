@@ -80,6 +80,6 @@
     "node": ">=22.13.0"
   },
   "overrides": {
-    "shell-quote": "1.10.0"
+    "shell-quote": "1.11.0"
   }
 }
