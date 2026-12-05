@@ -985,6 +985,9 @@ export async function setEvaluationRemainingDays(
     const graph = await lockEvaluationGraph(tx, input.enrollmentId);
     if (
         graph.enrollment.status !== SelfServiceEnrollmentStatus.APPROVED
+        // An open sign-up enrollment carries no review; its running trial is a fixed-length Fleet Pilot.
+        || graph.enrollment.reviewedByAdminId === null
+        || graph.enrollment.approvedTrialDays === null
         || graph.subscription.status !== SubscriptionStatus.TRIALING
         || graph.company.plan !== EVALUATION_PLAN_CODE
         || graph.company.status !== 'trial'
@@ -1189,9 +1192,17 @@ export async function transitionSubscription(
     });
     if (updated.count !== 1) throw new SubscriptionLifecycleError('SUBSCRIPTION_CONFLICT');
 
+    // An operator suspension outlives the subscription end: only the end date is recorded,
+    // so the workspace stays closed until the operator activates it.
+    const keepSuspension = terminal && (await tx.company.findFirst({
+        where: { id: input.companyId },
+        select: { status: true },
+    }))?.status === 'suspended';
     const companyUpdated = await tx.company.updateMany({
         where: { id: input.companyId },
-        data: legacyCompanyTransition(input.toStatus, input.occurredAt, input.reasonCode),
+        data: keepSuspension
+            ? { subscriptionEndDate: input.occurredAt }
+            : legacyCompanyTransition(input.toStatus, input.occurredAt, input.reasonCode),
     });
     if (companyUpdated.count !== 1) throw new SubscriptionLifecycleError('COMPANY_STATE_CHANGED');
 
@@ -1235,7 +1246,8 @@ export interface AdminPlanChangeInput {
  * a TRIALING tenant becomes ACTIVE through transitionSubscription, and so does
  * an EXPIRED tenant whose trial window ran out (an ended Fleet Pilot or
  * evaluation reopens on the chosen plan; an EXPIRED graph without trial dates,
- * such as an unverified e-mail sign-up, stays closed); a tenant that has trial
+ * such as an unverified e-mail sign-up, stays closed; a suspended trial tenant
+ * is refused with TENANT_SUSPENDED until the operator activates it); a tenant that has trial
  * lineage (or moves to `free`) loses every expiry date; trial lineage also
  * flips the source to ADMIN (SELF_SERVICE without a trial window is only
  * coherent for the open-sign-up Free graph, so that source is kept).
@@ -1257,6 +1269,9 @@ export async function applyAdminPlanChange(
     const clearDates = hadTrial || input.toPlan === FREE_PLAN_CODE;
     let expectedVersion = subscription.version;
     if (leftTrial) {
+        // Leaving a trial reopens the workspace; that must not lift an operator suspension.
+        const company = await tx.company.findFirst({ where: { id: input.companyId }, select: { status: true } });
+        if (company?.status === 'suspended') throw new SubscriptionLifecycleError('TENANT_SUSPENDED');
         await transitionSubscription(tx, {
             companyId: input.companyId,
             subscriptionId: subscription.id,
@@ -1346,7 +1361,7 @@ export async function startFleetPilot(
         FOR UPDATE OF company, subscription
     `);
 
-    const [company, subscription, marker] = await Promise.all([
+    const [company, subscription, marker, approvedEvaluation] = await Promise.all([
         tx.company.findFirst({
             where: { id: input.companyId },
             select: { id: true, plan: true, status: true, isActive: true },
@@ -1356,9 +1371,14 @@ export async function startFleetPilot(
             where: { companyId: input.companyId, dedupeKey: FLEET_PILOT_MARKER_DEDUPE_KEY },
             select: { id: true },
         }),
+        // A manually approved evaluation was this workspace's free pilot already.
+        tx.subscriptionEvent.findFirst({
+            where: { companyId: input.companyId, reasonCode: 'MANUAL_EVALUATION_APPROVED' },
+            select: { id: true },
+        }),
     ]);
     if (!company) throw new SubscriptionLifecycleError('COMPANY_NOT_FOUND');
-    if (marker) throw new SubscriptionLifecycleError('FLEET_PILOT_ALREADY_USED');
+    if (marker || approvedEvaluation) throw new SubscriptionLifecycleError('FLEET_PILOT_ALREADY_USED');
     if (!subscription || subscription.companyId !== input.companyId) {
         throw new SubscriptionLifecycleError('SUBSCRIPTION_NOT_FOUND');
     }

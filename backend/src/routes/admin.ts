@@ -746,6 +746,10 @@ router.post('/tenants', requireAuditedAdminPermission('tenant.manage', 'TENANT_C
 
             const { name, plan, adminEmail, adminName, adminPassword, billingEmail, trialDays, maxUsers, maxFacilities } = req.body;
             if (plan === FLEET_PILOT_PLAN_CODE) {
+                if (!await auditCoreAdminFailure(req, { action: 'TENANT_CREATE' }, FLEET_PILOT_PLAN_REJECTED.error.code)) {
+                    respondAdminAuditUnavailable(res);
+                    return;
+                }
                 res.status(400).json(FLEET_PILOT_PLAN_REJECTED);
                 return;
             }
@@ -936,8 +940,25 @@ router.patch('/tenants/:id', requireAuditedAdminPermission('tenant.manage', 'TEN
     body('maxFacilities').optional().isInt({ min: 1 }),
     body('status').optional().isIn(['active', 'suspended', 'trial']),
     async (req: Request, res: Response) => {
+        const allowed = ['name', 'plan', 'maxUsers', 'maxFacilities', 'status', 'logoUrl', 'billingEmail', 'subscriptionStartDate', 'subscriptionEndDate', 'trialEndsAt', 'features'];
+        const failureTarget = {
+            action: 'TENANT_UPDATE',
+            companyId: req.params.id,
+            targetId: req.params.id,
+            metadata: { changedFields: allowed.filter((key) => req.body?.[key] !== undefined) },
+        };
+        const refuse = async (status: number, error: { code: string; message: string }) => {
+            if (!await auditCoreAdminFailure(req, failureTarget, error.code)) {
+                respondAdminAuditUnavailable(res);
+                return;
+            }
+            res.status(status).json({ success: false, error });
+        };
+        if (!validationResult(req).isEmpty()) {
+            await refuse(400, { code: 'INVALID_TENANT_UPDATE', message: 'Tenant update is invalid.' });
+            return;
+        }
         try {
-            const allowed = ['name', 'plan', 'maxUsers', 'maxFacilities', 'status', 'logoUrl', 'billingEmail', 'subscriptionStartDate', 'subscriptionEndDate', 'trialEndsAt', 'features'];
             const data: any = {};
             for (const key of allowed) {
                 if (req.body[key] !== undefined) data[key] = req.body[key];
@@ -945,16 +966,27 @@ router.patch('/tenants/:id', requireAuditedAdminPermission('tenant.manage', 'TEN
 
             let previousPlan: string | null = null;
             let tenantUserIds: string[] = [];
+            let refusal: { code: string; message: string } | null = null;
+            // Fleet Pilot dates and status belong to its lifecycle (day-31 close, plan change), not to direct edits.
+            const editsPilotLifecycle = ['status', 'trialEndsAt', 'subscriptionEndDate'].some((key) => data[key] !== undefined);
             const tenant = await prisma.$transaction(async (tx) => {
-                if (data.plan !== undefined) {
+                if (data.plan !== undefined || editsPilotLifecycle) {
                     const existing = await tx.company.findUnique({
                         where: { id: req.params.id },
                         select: { plan: true },
                     });
-                    if (existing && existing.plan !== data.plan && data.plan === FLEET_PILOT_PLAN_CODE) {
+                    if (editsPilotLifecycle && existing?.plan === FLEET_PILOT_PLAN_CODE) {
+                        refusal = {
+                            code: 'FLEET_PILOT_DATES_LOCKED',
+                            message: 'A Fleet Pilot workspace keeps its status and dates; change its plan or use Suspend / Activate.',
+                        };
                         return null;
                     }
-                    if (existing && existing.plan !== data.plan) {
+                    if (data.plan !== undefined && existing && existing.plan !== data.plan && data.plan === FLEET_PILOT_PLAN_CODE) {
+                        refusal = FLEET_PILOT_PLAN_REJECTED.error;
+                        return null;
+                    }
+                    if (data.plan !== undefined && existing && existing.plan !== data.plan) {
                         previousPlan = existing.plan;
                         // Plan move: limits follow the plan table unless the request sets them explicitly.
                         const defaults = getDefaultCompanyLimits(data.plan);
@@ -994,8 +1026,8 @@ router.patch('/tenants/:id', requireAuditedAdminPermission('tenant.manage', 'TEN
                 }, tx);
                 return updated;
             });
-            if (tenant === null) {
-                res.status(400).json(FLEET_PILOT_PLAN_REJECTED);
+            if (refusal !== null) {
+                await refuse(400, refusal);
                 return;
             }
             // Cached auth state carries company status/dates; refresh it on every instance.
@@ -1003,22 +1035,16 @@ router.patch('/tenants/:id', requireAuditedAdminPermission('tenant.manage', 'TEN
 
             res.json({ success: true, data: tenant });
         } catch (error) {
-            logger.error('Update tenant error', { error });
             if (error instanceof AdminAuditPersistenceError) {
                 respondAdminAuditUnavailable(res);
                 return;
             }
-            if (!await auditCoreAdminFailure(req, {
-                action: 'TENANT_UPDATE',
-                companyId: req.params.id,
-                targetId: req.params.id,
-                metadata: {
-                    changedFields: [
-                        'name', 'plan', 'maxUsers', 'maxFacilities', 'status', 'logoUrl', 'billingEmail',
-                        'subscriptionStartDate', 'subscriptionEndDate', 'trialEndsAt', 'features',
-                    ].filter((key) => req.body[key] !== undefined),
-                },
-            }, 'TENANT_UPDATE_FAILED')) {
+            if (error instanceof SubscriptionLifecycleError && error.code === 'TENANT_SUSPENDED') {
+                await refuse(409, { code: 'TENANT_SUSPENDED', message: 'The workspace is suspended. Activate it before changing its plan.' });
+                return;
+            }
+            logger.error('Update tenant error', { error });
+            if (!await auditCoreAdminFailure(req, failureTarget, 'TENANT_UPDATE_FAILED')) {
                 respondAdminAuditUnavailable(res);
                 return;
             }
@@ -1071,6 +1097,10 @@ router.post('/tenants/:id/fleet-pilot',
             || vesselCount < 1
             || vesselCount > FLEET_PILOT_MAX_VESSELS
         ) {
+            if (!await auditCoreAdminFailure(req, failureTarget, 'INVALID_FLEET_PILOT_REQUEST')) {
+                respondAdminAuditUnavailable(res);
+                return;
+            }
             res.status(400).json({ success: false, error: { code: 'INVALID_FLEET_PILOT_REQUEST', message: FLEET_PILOT_ERROR_MESSAGES.INVALID_FLEET_PILOT_INPUT } });
             return;
         }

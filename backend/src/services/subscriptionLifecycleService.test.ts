@@ -695,6 +695,36 @@ describe('manual evaluation approval lifecycle', () => {
         }));
     });
 
+    it('refuses to change the days of a started Fleet Pilot (open sign-up enrollment without a review)', async () => {
+        const tx = pendingApprovalTx();
+        tx.selfServiceEnrollment.findFirst.mockResolvedValue({
+            ...enrollment('APPROVED'),
+            reviewedByAdminId: null,
+            approvedTrialDays: null,
+        });
+        tx.subscription.findFirst.mockResolvedValue({
+            id: SUBSCRIPTION_ID,
+            companyId: COMPANY_ID,
+            status: 'TRIALING',
+            version: 3,
+            trialStartedAt: new Date('2026-08-24T09:00:00.000Z'),
+            trialEndsAt: new Date('2026-09-23T09:00:00.000Z'),
+        });
+        tx.company.findFirst.mockResolvedValue({ id: COMPANY_ID, plan: 'evaluation', status: 'trial', isActive: true });
+        tx.user.findFirst.mockResolvedValue({
+            id: OWNER_USER_ID, companyId: COMPANY_ID, status: 'APPROVED', isActive: true, emailVerified: true,
+        });
+
+        await expect(setEvaluationRemainingDays(tx, {
+            enrollmentId: ENROLLMENT_ID,
+            adminId: 'platform-admin-2',
+            now: new Date('2026-08-30T09:00:00.000Z'),
+            daysRemaining: 300,
+        })).rejects.toThrow('EVALUATION_NOT_ACTIVE');
+        expect(tx.subscription.updateMany).not.toHaveBeenCalled();
+        expect(tx.company.updateMany).not.toHaveBeenCalled();
+    });
+
     it.each([0, 1.5, 366])('rejects invalid remaining-day value %s', async (daysRemaining) => {
         const tx = pendingApprovalTx();
         await expect(setEvaluationRemainingDays(tx, {
@@ -1779,6 +1809,82 @@ describe('admin plan change', () => {
             expect(state.company).toMatchObject({ status: 'active', isActive: true, subscriptionEndDate: null, trialEndsAt: null });
             expect(mobileState(state, 'open-free', later)).toMatchObject({ state: 'ACTIVE' });
             await reconcileMonths(state, 12);
+        });
+
+        describe('operator suspension', () => {
+            const SUSPENDED_AT = new Date(NOW.getTime() + 10 * DAY_MS);
+            // What the Suspend and Activate tenant routes write.
+            const suspend = (state: State) => Object.assign(state.company, {
+                status: 'suspended', isActive: false, suspendedAt: SUSPENDED_AT, suspendedReason: 'Unpaid invoice',
+            });
+            const activate = (state: State) => Object.assign(state.company, {
+                status: 'active', isActive: true, suspendedAt: null, suspendedReason: null,
+            });
+
+            it('refuses a plan change on a suspended running pilot and keeps the workspace closed', async () => {
+                const state = openFreeState();
+                await start(stateTx(state), 5);
+                suspend(state);
+                const tx = stateTx(state);
+
+                await expect(move(tx, 'evaluation', 'pro')).rejects.toThrow('TENANT_SUSPENDED');
+                expect(tx.subscription.updateMany).not.toHaveBeenCalled();
+                expect(tx.company.updateMany).not.toHaveBeenCalled();
+                expect(state.subscription).toMatchObject({ planCode: 'evaluation', status: 'TRIALING' });
+                expect(state.company).toMatchObject({ status: 'suspended', isActive: false, suspendedReason: 'Unpaid invoice' });
+            });
+
+            it('day 31 keeps a pilot suspended on day 10 suspended, and a plan change cannot reopen it', async () => {
+                const state = openFreeState();
+                await start(stateTx(state), 5);
+                suspend(state);
+                const after = new Date(PILOT_END.getTime() + 60 * 60 * 1000);
+
+                await expect(reconcileAt(state, after)).resolves.toEqual({ expiredTrials: 1, expiredEnrollments: 0, conflicts: 0 });
+                expect(state.subscription).toMatchObject({ status: 'EXPIRED', endedAt: after });
+                expect(state.company).toMatchObject({
+                    status: 'suspended', isActive: false, suspendedAt: SUSPENDED_AT, suspendedReason: 'Unpaid invoice',
+                    subscriptionEndDate: after,
+                });
+                expect(authEligible(state, after)).toBe(false);
+
+                await expect(applyAdminPlanChange(stateTx(state), {
+                    companyId: COMPANY_ID, adminId: 'admin-1', fromPlan: 'evaluation', toPlan: 'pro', now: after,
+                })).rejects.toThrow('TENANT_SUSPENDED');
+                expect(state.subscription).toMatchObject({ planCode: 'evaluation', status: 'EXPIRED' });
+                expect(state.company).toMatchObject({ status: 'suspended', isActive: false });
+            });
+
+            it('reopens the ended pilot on a plan change once the operator has activated the workspace', async () => {
+                const state = openFreeState();
+                await start(stateTx(state), 5);
+                suspend(state);
+                const after = new Date(PILOT_END.getTime() + 60 * 60 * 1000);
+                await reconcileAt(state, after);
+                activate(state);
+                // Activate alone does not reopen an ended pilot: the recorded end date still closes it.
+                expect(authEligible(state, new Date(after.getTime() + 60_000))).toBe(false);
+
+                await expect(applyAdminPlanChange(stateTx(state), {
+                    companyId: COMPANY_ID, adminId: 'admin-1', fromPlan: 'evaluation', toPlan: 'pro', now: after,
+                })).resolves.toEqual({ subscriptionId: SUBSCRIPTION_ID, leftTrial: true });
+                expect(state.subscription).toMatchObject({ planCode: 'pro', status: 'ACTIVE', endedAt: null });
+                expect(state.company).toMatchObject({ status: 'active', isActive: true, subscriptionEndDate: null });
+                expect(authEligible(state, after)).toBe(true);
+            });
+        });
+
+        it('refuses a pilot to a workspace whose earlier manual evaluation was approved', async () => {
+            const state = openFreeState();
+            state.events.push({
+                companyId: COMPANY_ID, subscriptionId: SUBSCRIPTION_ID, toStatus: 'TRIALING',
+                reasonCode: 'MANUAL_EVALUATION_APPROVED', dedupeKey: 'evaluation-approved:enrollment-1',
+            });
+            const tx = stateTx(state);
+
+            await expect(start(tx, 3)).rejects.toThrow('FLEET_PILOT_ALREADY_USED');
+            expect(tx.subscription.updateMany).not.toHaveBeenCalled();
+            expect(tx.company.updateMany).not.toHaveBeenCalled();
         });
 
         it('does not reopen an EXPIRED graph that never had a trial (unverified e-mail sign-up)', async () => {

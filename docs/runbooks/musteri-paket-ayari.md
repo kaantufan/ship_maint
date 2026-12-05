@@ -146,8 +146,11 @@ yoldur. Askıya alma sırasında kullanıcıların oturumları kapanır.
 1. Yazılı siparişi alın: paket, gemi sayısı, aylık ya da yıllık ödeme, fatura bilgileri.
 2. Konsolda **Düzenle**: Plan ve sınırları siparişe göre girin, **Kaydet**. Pilot sürerken de,
    süresi bittikten sonra da aynı adımdır: pilotu biten çalışma alanı seçilen planla yeniden açılır
-   ve kullanıcılar verileriyle birlikte girebilir. Pilotun gemi ve kullanıcı sayısı formda kalır;
-   siparişe göre düzeltin. **Askıya Al / Etkinleştir** ile açmayın.
+   ve kullanıcılar verileriyle birlikte girebilir. Plan seçilince form o planın varsayılan gemi ve
+   kullanıcı sayısını yazar; kaydetmeden önce siparişe göre düzeltin. **Askıya Al / Etkinleştir**
+   ile açmayın. Askıya alınmış bir pilotun planı değiştirilemez ("Bu çalışma alanı askıya
+   alınmış" uyarısı çıkar); askı 31. gün de sürer. Önce **Etkinleştir**, sonra planı değiştirin.
+   Pilottaki çalışma alanının durumu ve tarihleri elle değiştirilemez.
 3. Faturayı kesin. Yıllık ödemede gemi başına aylık fiyat × gemi sayısı × 12; aylıkta gemi başına
    aylık fiyat × gemi sayısı.
 4. Kiracının **Fatura E-postası** alanını doldurun.

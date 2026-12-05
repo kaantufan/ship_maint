@@ -242,6 +242,16 @@ const MOCK_ADMIN_USER = {
     name: 'Platform Admin',
     role: AdminRole.SUPER_ADMIN};
 
+/** A failure audit row for this action carries this refusal code. */
+function expectFailureAudit(action: string, code: string) {
+    expect(mockPrisma.adminAuditLog.create).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({ action }),
+    }));
+    const audit = JSON.stringify(mockPrisma.adminAuditLog.create.mock.calls);
+    expect(audit).toContain('"outcome":"failure"');
+    expect(audit).toContain(`"code":"${code}"`);
+}
+
 function buildAdminReq(overrides: Record<string, any> = {}) {
     return createMockReq({
         adminUser: MOCK_ADMIN_USER,
@@ -1268,6 +1278,88 @@ describe('Admin Routes', () => {
             expect(applyPlanChangeMock).not.toHaveBeenCalled();
             expect(mockPrisma.company.update).not.toHaveBeenCalled();
             expect(invalidateUserCacheMock).not.toHaveBeenCalled();
+            expectFailureAudit('TENANT_UPDATE', 'FLEET_PILOT_PLAN_NOT_ALLOWED');
+        });
+
+        it.each([
+            [{ plan: 'Evaluation' }],
+            [{ plan: 'evaluation ' }],
+            [{ maxUsers: 0 }],
+            [{ status: 'expired' }],
+        ])('PATCH validates the body %j and audits the refusal', async (body) => {
+            const res = createMockRes();
+
+            await runRoute('patch', '/tenants/:id', buildAdminReq({ method: 'PATCH', params: { id: 't-1' }, body }), res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body).toEqual({ success: false, error: { code: 'INVALID_TENANT_UPDATE', message: expect.any(String) } });
+            expect(mockPrisma.company.findUnique).not.toHaveBeenCalled();
+            expect(mockPrisma.company.update).not.toHaveBeenCalled();
+            expectFailureAudit('TENANT_UPDATE', 'INVALID_TENANT_UPDATE');
+        });
+
+        it.each([
+            [{ trialEndsAt: '2099-01-01T00:00:00.000Z' }],
+            [{ subscriptionEndDate: '2099-01-01T00:00:00.000Z' }],
+            [{ status: 'active' }],
+            [{ plan: 'pro', status: 'active' }],
+        ])('PATCH refuses %j on a Fleet Pilot workspace and audits it', async (body) => {
+            mockPrisma.company.findUnique.mockResolvedValue({ plan: 'evaluation' });
+            const res = createMockRes();
+
+            await runRoute('patch', '/tenants/:id', buildAdminReq({ method: 'PATCH', params: { id: 't-1' }, body }), res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error.code).toBe('FLEET_PILOT_DATES_LOCKED');
+            expect(applyPlanChangeMock).not.toHaveBeenCalled();
+            expect(mockPrisma.company.update).not.toHaveBeenCalled();
+            expectFailureAudit('TENANT_UPDATE', 'FLEET_PILOT_DATES_LOCKED');
+        });
+
+        it('PATCH still edits status and dates of a tenant that is not on the Fleet Pilot', async () => {
+            mockPrisma.company.findUnique.mockResolvedValue({ plan: 'basic' });
+            mockPrisma.company.update.mockResolvedValue({ id: 't-1', plan: 'basic', status: 'active', isActive: true });
+            const res = createMockRes();
+
+            await runRoute('patch', '/tenants/:id', buildAdminReq({
+                method: 'PATCH', params: { id: 't-1' }, body: { status: 'active', subscriptionEndDate: '2099-01-01T00:00:00.000Z' },
+            }), res);
+
+            expect(res.statusCode).toBe(200);
+            expect(mockPrisma.company.update).toHaveBeenCalledWith(expect.objectContaining({
+                data: { status: 'active', subscriptionEndDate: '2099-01-01T00:00:00.000Z' },
+            }));
+        });
+
+        it('PATCH answers 409 TENANT_SUSPENDED when a plan change would lift a suspension', async () => {
+            mockPrisma.company.findUnique.mockResolvedValue({ plan: 'evaluation' });
+            applyPlanChangeMock.mockRejectedValue(new SubscriptionLifecycleError('TENANT_SUSPENDED'));
+            const res = createMockRes();
+
+            await getHandler('patch', '/tenants/:id')(
+                buildAdminReq({ method: 'PATCH', params: { id: 't-1' }, body: { plan: 'pro' } }),
+                res,
+            );
+
+            expect(res.statusCode).toBe(409);
+            expect(res.body).toEqual({ success: false, error: { code: 'TENANT_SUSPENDED', message: expect.any(String) } });
+            expect(mockPrisma.company.update).not.toHaveBeenCalled();
+            expect(invalidateUserCacheMock).not.toHaveBeenCalled();
+            expectFailureAudit('TENANT_UPDATE', 'TENANT_SUSPENDED');
+        });
+
+        it('PATCH fails closed when the refusal cannot be audited', async () => {
+            mockPrisma.company.findUnique.mockResolvedValue({ plan: 'free' });
+            mockPrisma.adminAuditLog.create.mockRejectedValue(new Error('audit down'));
+            const res = createMockRes();
+
+            await getHandler('patch', '/tenants/:id')(
+                buildAdminReq({ method: 'PATCH', params: { id: 't-1' }, body: { plan: 'evaluation' } }),
+                res,
+            );
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body.error.code).toBe('ADMIN_AUDIT_FAILED');
         });
 
         it('PATCH still edits a tenant that is already on evaluation', async () => {
@@ -1295,6 +1387,7 @@ describe('Admin Routes', () => {
             expect(res.statusCode).toBe(400);
             expect(res.body.error.code).toBe('FLEET_PILOT_PLAN_NOT_ALLOWED');
             expect(mockPrisma.company.create).not.toHaveBeenCalled();
+            expectFailureAudit('TENANT_CREATE', 'FLEET_PILOT_PLAN_NOT_ALLOWED');
         });
     });
 
@@ -1360,6 +1453,7 @@ describe('Admin Routes', () => {
             expect(res.statusCode).toBe(400);
             expect(res.body).toEqual({ success: false, error: expect.objectContaining({ code: 'INVALID_FLEET_PILOT_REQUEST' }) });
             expect(startFleetPilotMock).not.toHaveBeenCalled();
+            expectFailureAudit('FLEET_PILOT_START', 'INVALID_FLEET_PILOT_REQUEST');
         });
 
         it('rejects a non-UUID tenant id', async () => {
