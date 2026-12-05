@@ -3425,6 +3425,9 @@
       "loginRateLimited": "Muitas tentativas de login. Aguarde alguns minutos e tente novamente.",
       "authUnavailable": "O login de administrador está temporariamente indisponível. Tente novamente em breve.",
       "permissionDenied": "Sua função de administrador não permite esta ação.",
+      "fleetPilotAlreadyUsed": "Este espaço de trabalho já usou seu piloto de frota.",
+      "fleetPilotNotEligible": "O piloto de frota só pode começar em um espaço de trabalho Free ativo.",
+      "fleetPilotPlanNotAllowed": "Use “Iniciar piloto de frota” para passar um espaço de trabalho ao piloto de frota.",
       "lastActiveAdminRequired": "Este locatário deve manter pelo menos um administrador ativo.",
       "ownershipChallengeFailed": "O registro TXT de propriedade não foi encontrado. Verifique o registro DNS e tente novamente.",
       "ownershipChallengeExpired": "O desafio de propriedade expirou. Remova o domínio e adicione-o novamente."
@@ -3872,6 +3875,11 @@
         "userActionReasonHelp": "Informe um motivo de 3 a 500 caracteres para o registro de revisão.",
         "createdLabel": "Criado:",
         "trialEnds": "Teste termina:",
+        "fleetPilotStart": "Iniciar piloto de frota",
+        "fleetPilotPrompt": "Iniciar um piloto de frota de 30 dias para {{name}}? Sem cartão, 5 usuários por embarcação. Cada espaço de trabalho pode recebê-lo apenas uma vez. No 31º dia o espaço de trabalho é fechado e os dados são mantidos.",
+        "fleetPilotVessels": "Embarcações (1–15)",
+        "fleetPilotUsers": "Limite de usuários: {{users}}",
+        "fleetPilotStarted": "Piloto de frota iniciado.",
         "subscriptionEnds": "Assinatura termina:",
         "customDomains": "Domínios Personalizados",
         "verified": "Verificado",
@@ -3902,7 +3910,7 @@
       "pro": "Fleet Pro",
       "enterprise": "Empresarial",
       "free": "Gratuito",
-      "evaluation": "Avaliação gratuita",
+      "evaluation": "Piloto de frota",
       "team": "Team"
     },
     "dashboard": {
@@ -4273,7 +4281,7 @@
     "manageAction": "Gerenciar assinatura",
     "loadFailed": "Não foi possível carregar os detalhes. Tente novamente sem presumir uso zero.",
     "plan": {
-      "evaluation": "Avaliação gratuita",
+      "evaluation": "Piloto de frota",
       "starter": "Starter",
       "team": "Team",
       "pro": "Fleet Pro",

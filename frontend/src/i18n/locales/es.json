@@ -3425,6 +3425,9 @@
       "loginRateLimited": "Demasiados intentos de inicio de sesión. Espere unos minutos e inténtelo de nuevo.",
       "authUnavailable": "El inicio de sesión de administrador no está disponible temporalmente. Inténtelo de nuevo en breve.",
       "permissionDenied": "Su rol de administrador no permite esta acción.",
+      "fleetPilotAlreadyUsed": "Este espacio de trabajo ya usó su piloto de flota.",
+      "fleetPilotNotEligible": "El piloto de flota solo puede iniciarse en un espacio de trabajo Free activo.",
+      "fleetPilotPlanNotAllowed": "Use «Iniciar piloto de flota» para pasar un espacio de trabajo al piloto de flota.",
       "lastActiveAdminRequired": "Este inquilino debe conservar al menos un administrador activo.",
       "ownershipChallengeFailed": "No se encontró el registro TXT de propiedad. Revise el registro DNS e inténtelo de nuevo.",
       "ownershipChallengeExpired": "El desafío de propiedad ha caducado. Elimine el dominio y vuelva a añadirlo."
@@ -3872,6 +3875,11 @@
         "userActionReasonHelp": "Introduce un motivo de 3 a 500 caracteres para el registro de revisión.",
         "createdLabel": "Creado:",
         "trialEnds": "Fin de la prueba:",
+        "fleetPilotStart": "Iniciar piloto de flota",
+        "fleetPilotPrompt": "¿Iniciar un piloto de flota de 30 días para {{name}}? Sin tarjeta, 5 usuarios por buque. Cada espacio de trabajo puede recibirlo solo una vez. El día 31 el espacio de trabajo se cierra y sus datos se conservan.",
+        "fleetPilotVessels": "Buques (1–15)",
+        "fleetPilotUsers": "Límite de usuarios: {{users}}",
+        "fleetPilotStarted": "Piloto de flota iniciado.",
         "subscriptionEnds": "Fin de la suscripción:",
         "customDomains": "Dominios Personalizados",
         "verified": "Verificado",
@@ -3902,7 +3910,7 @@
       "pro": "Fleet Pro",
       "enterprise": "Empresarial",
       "free": "Gratuito",
-      "evaluation": "Evaluación gratuita",
+      "evaluation": "Piloto de flota",
       "team": "Team"
     },
     "dashboard": {
@@ -4273,7 +4281,7 @@
     "manageAction": "Gestionar suscripción",
     "loadFailed": "No se pudieron cargar los datos. Inténtelo de nuevo sin asumir un uso cero.",
     "plan": {
-      "evaluation": "Evaluación gratuita",
+      "evaluation": "Piloto de flota",
       "starter": "Starter",
       "team": "Team",
       "pro": "Fleet Pro",

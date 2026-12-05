@@ -12,13 +12,14 @@ import {
     Play,
     Plus,
     ShieldCheck,
+    Sparkle,
     Trash,
     UserSwitch,
     WarningCircle,
 } from '@phosphor-icons/react';
 import toast from 'react-hot-toast';
 import { adminErrorMessage, adminTenantUsersAPI, tenantsAPI, type AdminTenantUserRecord } from '../../services/adminApi';
-import { useAdminCan } from '../../store/adminStore';
+import { useAdminCan, useAdminStore } from '../../store/adminStore';
 import { adminPlanLabel, ADMIN_PLAN_CODES, hasNoUserLimit } from '../../config/subscriptionOffers';
 import { Button } from '../../components/ui/button';
 import AdminDialog from './AdminDialog';
@@ -88,6 +89,7 @@ export default function TenantDetailPage() {
     const navigate = useNavigate();
     const canManage = useAdminCan('tenant.manage');
     const canImpersonate = useAdminCan('tenant.impersonate');
+    const isSuperAdmin = useAdminStore((state) => state.adminUser?.role === 'SUPER_ADMIN');
 
     const [tenant, setTenant] = useState<TenantDetail | null>(null);
     const [loading, setLoading] = useState(true);
@@ -116,6 +118,8 @@ export default function TenantDetailPage() {
     const [tenantUserAction, setTenantUserAction] = useState<{ user: AdminTenantUserRecord; action: TenantUserAction } | null>(null);
     const [tenantUserReason, setTenantUserReason] = useState('');
     const [tenantUserActionLoading, setTenantUserActionLoading] = useState(false);
+    const [pilotOpen, setPilotOpen] = useState(false);
+    const [pilotVessels, setPilotVessels] = useState(1);
 
     const loadTenant = useCallback(async () => {
         if (!id) return;
@@ -171,6 +175,8 @@ export default function TenantDetailPage() {
 
     const isSuspended = Boolean(tenant?.suspendedAt) || tenant?.status === 'suspended' || tenant?.isActive === false;
     const isTrial = Boolean(tenant?.trialEndsAt && new Date(tenant.trialEndsAt) > new Date()) && !isSuspended;
+    // The backend also refuses a second pilot; this only hides the action where it cannot apply.
+    const canStartPilot = isSuperAdmin && tenant?.plan === 'free' && tenant.status === 'active' && tenant.isActive;
 
     const handleSave = async (event: React.FormEvent) => {
         event.preventDefault();
@@ -229,6 +235,28 @@ export default function TenantDetailPage() {
             await loadTenant();
         } catch (activateError) {
             setError(adminErrorMessage(activateError, t, t('common.operationFailed')));
+        } finally {
+            setActionLoading(false);
+        }
+    };
+
+    const handleStartPilot = async (event: React.FormEvent) => {
+        event.preventDefault();
+        if (!id) return;
+        if (!Number.isInteger(pilotVessels) || pilotVessels < 1 || pilotVessels > 15) {
+            setDialogError(t('common.validationErrorSummary'));
+            return;
+        }
+        setActionLoading(true);
+        setDialogError(null);
+        try {
+            const result = await tenantsAPI.startFleetPilot(id, pilotVessels);
+            if (!result?.success) throw new Error(t('common.operationFailed'));
+            setPilotOpen(false);
+            toast.success(t('admin.tenants.detail.fleetPilotStarted'));
+            await loadTenant();
+        } catch (pilotError) {
+            setDialogError(adminErrorMessage(pilotError, t, t('common.operationFailed')));
         } finally {
             setActionLoading(false);
         }
@@ -372,6 +400,7 @@ export default function TenantDetailPage() {
                     <p className="mt-1 flex items-center gap-2 font-mono text-xs text-n-muted"><Globe size={14} aria-hidden="true" />{tenant.subdomain}</p>
                 </div>
                 <div className="flex flex-wrap gap-2">
+                    {canStartPilot && <Button variant="outline" onClick={() => { setDialogError(null); setPilotVessels(tenant.maxFacilities); setPilotOpen(true); }} leftIcon={<Sparkle size={16} aria-hidden="true" />}>{t('admin.tenants.detail.fleetPilotStart')}</Button>}
                     {canImpersonate && <Button variant="outline" onClick={() => { setDialogError(null); setImpersonateOpen(true); }} leftIcon={<UserSwitch size={16} aria-hidden="true" />}>{t('admin.tenants.detail.impersonate')}</Button>}
                     {canManage && (isSuspended ? <Button variant="success" loading={actionLoading} onClick={() => void handleActivate()} leftIcon={<Play size={16} aria-hidden="true" />}>{t('admin.tenants.activate')}</Button> : <Button variant="destructive" loading={actionLoading} onClick={() => { setDialogError(null); setSuspendOpen(true); }} leftIcon={<Pause size={16} aria-hidden="true" />}>{t('admin.tenants.suspend')}</Button>)}
                 </div>
@@ -394,7 +423,7 @@ export default function TenantDetailPage() {
                     </div>
                     <form onSubmit={handleSave} className="grid gap-5 sm:grid-cols-2">
                         <div><label htmlFor="tenant-name" className="label">{t('common.name')}</label><input id="tenant-name" className="input mt-2" value={editing ? editForm.name : tenant.name} disabled={!editing} onChange={(event) => setEditForm((form) => ({ ...form, name: event.target.value }))} /></div>
-                        <div><label htmlFor="tenant-plan" className="label">{t('admin.tenants.plan')}</label>{editing ? <select id="tenant-plan" className="select mt-2 w-full" value={editForm.plan} onChange={(event) => setEditForm((form) => ({ ...form, plan: event.target.value }))}>{ADMIN_PLAN_CODES.map((code) => <option key={code} value={code}>{t(`admin.plans.${code}`)}</option>)}</select> : <p className="mt-2 text-sm font-medium text-n-text">{adminPlanLabel(tenant.plan, t)}</p>}</div>
+                        <div><label htmlFor="tenant-plan" className="label">{t('admin.tenants.plan')}</label>{editing ? <select id="tenant-plan" className="select mt-2 w-full" value={editForm.plan} onChange={(event) => setEditForm((form) => ({ ...form, plan: event.target.value }))}>{ADMIN_PLAN_CODES.filter((code) => code !== 'evaluation' || tenant.plan === 'evaluation').map((code) => <option key={code} value={code}>{t(`admin.plans.${code}`)}</option>)}</select> : <p className="mt-2 text-sm font-medium text-n-text">{adminPlanLabel(tenant.plan, t)}</p>}</div>
                         <div><label htmlFor="tenant-max-users" className="label">{t('admin.tenants.maxUsers')}</label><input id="tenant-max-users" type="number" min={1} className="input mt-2" value={editing ? editForm.maxUsers : tenant.maxUsers} disabled={!editing} onChange={(event) => setEditForm((form) => ({ ...form, maxUsers: Number(event.target.value) }))} /></div>
                         <div><label htmlFor="tenant-max-facilities" className="label">{t('admin.tenants.maxFacilities')}</label><input id="tenant-max-facilities" type="number" min={1} className="input mt-2" value={editing ? editForm.maxFacilities : tenant.maxFacilities} disabled={!editing} onChange={(event) => setEditForm((form) => ({ ...form, maxFacilities: Number(event.target.value) }))} /></div>
                         <div className="sm:col-span-2"><label htmlFor="tenant-billing-email" className="label">{t('admin.tenants.billingEmail')}</label><input id="tenant-billing-email" type="email" className="input mt-2" value={editing ? editForm.billingEmail : tenant.billingEmail || t('common.unknownUser')} disabled={!editing} onChange={(event) => setEditForm((form) => ({ ...form, billingEmail: event.target.value }))} /></div>
@@ -447,6 +476,15 @@ export default function TenantDetailPage() {
 
             <AdminDialog open={suspendOpen} title={t('admin.tenants.suspend')} closeLabel={t('common.closeDialog')} onClose={() => { if (!actionLoading) setSuspendOpen(false); }} size="sm">
                 <form onSubmit={handleSuspend} className="space-y-4"><p className="text-sm text-n-muted">{tenant.name}</p><label htmlFor="suspend-reason" className="label">{t('admin.tenants.detail.suspendPrompt')}</label><textarea id="suspend-reason" className="input min-h-28 w-full resize-y" value={suspendReason} onChange={(event) => setSuspendReason(event.target.value)} autoFocus />{dialogError && <p className="text-sm text-n-crit" role="alert">{dialogError}</p>}<div className="flex justify-end gap-2 border-t border-n-border pt-4"><Button type="button" variant="ghost" disabled={actionLoading} onClick={() => setSuspendOpen(false)}>{t('common.cancel')}</Button><Button type="submit" variant="destructive" loading={actionLoading}>{t('admin.tenants.suspend')}</Button></div></form>
+            </AdminDialog>
+
+            <AdminDialog open={pilotOpen} title={t('admin.tenants.detail.fleetPilotStart')} closeLabel={t('common.closeDialog')} onClose={() => { if (!actionLoading) setPilotOpen(false); }} size="sm">
+                <form onSubmit={handleStartPilot} className="space-y-4">
+                    <p className="text-sm text-n-text-sub">{t('admin.tenants.detail.fleetPilotPrompt', { name: tenant.name })}</p>
+                    <div><label htmlFor="fleet-pilot-vessels" className="label">{t('admin.tenants.detail.fleetPilotVessels')}</label><input id="fleet-pilot-vessels" type="number" min={1} max={15} step={1} className="input mt-2" value={pilotVessels} onChange={(event) => setPilotVessels(Number(event.target.value))} aria-required="true" autoFocus /><p className="mt-1 text-xs text-n-muted">{t('admin.tenants.detail.fleetPilotUsers', { users: Number.isInteger(pilotVessels) && pilotVessels > 0 ? pilotVessels * 5 : 0 })}</p></div>
+                    {dialogError && <p className="text-sm text-n-crit" role="alert">{dialogError}</p>}
+                    <div className="flex justify-end gap-2 border-t border-n-border pt-4"><Button type="button" variant="ghost" disabled={actionLoading} onClick={() => setPilotOpen(false)}>{t('common.cancel')}</Button><Button type="submit" loading={actionLoading}>{t('admin.tenants.detail.fleetPilotStart')}</Button></div>
+                </form>
             </AdminDialog>
 
             <AdminDialog open={impersonateOpen} title={t('admin.tenants.detail.impersonate')} closeLabel={t('common.closeDialog')} onClose={() => { if (!actionLoading) setImpersonateOpen(false); }} size="sm">

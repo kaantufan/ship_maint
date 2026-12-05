@@ -3425,6 +3425,9 @@
       "loginRateLimited": "محاولات تسجيل دخول كثيرة جدًا. انتظر بضع دقائق ثم حاول مرة أخرى.",
       "authUnavailable": "تسجيل دخول المسؤول غير متاح مؤقتًا. حاول مرة أخرى بعد قليل.",
       "permissionDenied": "دور المسؤول الخاص بك لا يسمح بهذا الإجراء.",
+      "fleetPilotAlreadyUsed": "استخدمت مساحة العمل هذه تجربة الأسطول من قبل.",
+      "fleetPilotNotEligible": "لا يمكن بدء تجربة الأسطول إلا في مساحة عمل مجانية نشطة.",
+      "fleetPilotPlanNotAllowed": "استخدم «بدء تجربة الأسطول» لنقل مساحة العمل إلى تجربة الأسطول.",
       "lastActiveAdminRequired": "يجب أن يحتفظ هذا المستأجر بمسؤول نشط واحد على الأقل.",
       "ownershipChallengeFailed": "لم يتم العثور على سجل TXT لإثبات الملكية. تحقق من سجل DNS ثم حاول مرة أخرى.",
       "ownershipChallengeExpired": "انتهت صلاحية تحدي الملكية. أزل النطاق ثم أضفه مرة أخرى."
@@ -3872,6 +3875,11 @@
         "userActionReasonHelp": "أدخل سبباً من 3 إلى 500 حرف لسجل المراجعة.",
         "createdLabel": "تاريخ الإنشاء:",
         "trialEnds": "تنتهي التجربة:",
+        "fleetPilotStart": "بدء تجربة الأسطول",
+        "fleetPilotPrompt": "هل تريد بدء تجربة أسطول لمدة 30 يومًا لـ {{name}}؟ لا حاجة إلى بطاقة، و5 مستخدمين لكل سفينة. يمكن لكل مساحة عمل الحصول عليها مرة واحدة فقط. في اليوم 31 تُغلق مساحة العمل وتُحفظ البيانات.",
+        "fleetPilotVessels": "السفن (1–15)",
+        "fleetPilotUsers": "حد المستخدمين: {{users}}",
+        "fleetPilotStarted": "بدأت تجربة الأسطول.",
         "subscriptionEnds": "ينتهي الاشتراك:",
         "customDomains": "النطاقات المخصصة",
         "verified": "موثّق",
@@ -3902,7 +3910,7 @@
       "pro": "Fleet Pro",
       "enterprise": "مؤسسية",
       "free": "مجانية",
-      "evaluation": "تقييم مجاني",
+      "evaluation": "تجربة الأسطول",
       "team": "Team"
     },
     "dashboard": {
@@ -4273,7 +4281,7 @@
     "manageAction": "إدارة الاشتراك",
     "loadFailed": "تعذر تحميل التفاصيل. أعد المحاولة دون افتراض أن الاستخدام صفر.",
     "plan": {
-      "evaluation": "تقييم مجاني",
+      "evaluation": "تجربة الأسطول",
       "starter": "Starter",
       "team": "Team",
       "pro": "Fleet Pro",

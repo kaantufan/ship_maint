@@ -3425,6 +3425,9 @@
       "loginRateLimited": "Zu viele Anmeldeversuche. Warten Sie einige Minuten und versuchen Sie es erneut.",
       "authUnavailable": "Die Administratoranmeldung ist vorübergehend nicht verfügbar. Versuchen Sie es in Kürze erneut.",
       "permissionDenied": "Ihre Administratorrolle erlaubt diese Aktion nicht.",
+      "fleetPilotAlreadyUsed": "Dieser Arbeitsbereich hat seinen Flottenpilot bereits genutzt.",
+      "fleetPilotNotEligible": "Ein Flottenpilot kann nur in einem aktiven Free-Arbeitsbereich starten.",
+      "fleetPilotPlanNotAllowed": "Verwenden Sie „Flottenpilot starten“, um einen Arbeitsbereich in den Flottenpilot zu übernehmen.",
       "lastActiveAdminRequired": "Dieser Mandant muss mindestens einen aktiven Administrator behalten.",
       "ownershipChallengeFailed": "Der TXT-Eintrag zum Eigentumsnachweis wurde nicht gefunden. Prüfen Sie den DNS-Eintrag und versuchen Sie es erneut.",
       "ownershipChallengeExpired": "Der Eigentumsnachweis ist abgelaufen. Entfernen Sie die Domain und fügen Sie sie erneut hinzu."
@@ -3872,6 +3875,11 @@
         "userActionReasonHelp": "Geben Sie für die Prüfungsakte einen Grund mit 3 bis 500 Zeichen ein.",
         "createdLabel": "Erstellt:",
         "trialEnds": "Testphase endet:",
+        "fleetPilotStart": "Flottenpilot starten",
+        "fleetPilotPrompt": "30-tägigen Flottenpilot für {{name}} starten? Keine Karte, 5 Benutzer pro Schiff. Jeder Arbeitsbereich erhält ihn nur einmal. Am 31. Tag wird der Arbeitsbereich geschlossen; die Daten bleiben erhalten.",
+        "fleetPilotVessels": "Schiffe (1–15)",
+        "fleetPilotUsers": "Benutzerlimit: {{users}}",
+        "fleetPilotStarted": "Flottenpilot gestartet.",
         "subscriptionEnds": "Abonnement endet:",
         "customDomains": "Benutzerdefinierte Domains",
         "verified": "Verifiziert",
@@ -3902,7 +3910,7 @@
       "pro": "Fleet Pro",
       "enterprise": "Enterprise",
       "free": "Kostenlos",
-      "evaluation": "Kostenlose Evaluierung",
+      "evaluation": "Flottenpilot",
       "team": "Team"
     },
     "dashboard": {
@@ -4273,7 +4281,7 @@
     "manageAction": "Abonnement verwalten",
     "loadFailed": "Abonnementdetails konnten nicht geladen werden. Versuchen Sie es erneut, ohne eine Nutzung von null anzunehmen.",
     "plan": {
-      "evaluation": "Kostenlose Evaluierung",
+      "evaluation": "Flottenpilot",
       "starter": "Starter",
       "team": "Team",
       "pro": "Fleet Pro",

@@ -3425,6 +3425,9 @@
       "loginRateLimited": "로그인 시도가 너무 많습니다. 몇 분 후 다시 시도하세요.",
       "authUnavailable": "관리자 로그인을 일시적으로 사용할 수 없습니다. 잠시 후 다시 시도하세요.",
       "permissionDenied": "현재 관리자 역할로는 이 작업을 수행할 수 없습니다.",
+      "fleetPilotAlreadyUsed": "이 작업 공간은 이미 선단 파일럿을 사용했습니다.",
+      "fleetPilotNotEligible": "선단 파일럿은 활성 무료 작업 공간에서만 시작할 수 있습니다.",
+      "fleetPilotPlanNotAllowed": "작업 공간을 선단 파일럿으로 전환하려면 '선단 파일럿 시작'을 사용하세요.",
       "lastActiveAdminRequired": "이 테넌트에는 활성 관리자가 최소 한 명 있어야 합니다.",
       "ownershipChallengeFailed": "소유권 TXT 레코드를 찾을 수 없습니다. DNS 레코드를 확인하고 다시 시도하세요.",
       "ownershipChallengeExpired": "소유권 확인 기한이 만료되었습니다. 도메인을 삭제한 후 다시 추가하세요."
@@ -3872,6 +3875,11 @@
         "userActionReasonHelp": "검토 기록을 위해 3~500자의 사유를 입력하세요.",
         "createdLabel": "생성일:",
         "trialEnds": "체험 종료일:",
+        "fleetPilotStart": "선단 파일럿 시작",
+        "fleetPilotPrompt": "{{name}}에 대해 30일 선단 파일럿을 시작할까요? 카드가 필요 없으며 선박당 사용자 5명입니다. 각 작업 공간은 한 번만 받을 수 있습니다. 31일째에 작업 공간이 닫히며 데이터는 보존됩니다.",
+        "fleetPilotVessels": "선박 수 (1–15)",
+        "fleetPilotUsers": "사용자 한도: {{users}}",
+        "fleetPilotStarted": "선단 파일럿이 시작되었습니다.",
         "subscriptionEnds": "구독 종료일:",
         "customDomains": "사용자 지정 도메인",
         "verified": "확인됨",
@@ -3902,7 +3910,7 @@
       "pro": "Fleet Pro",
       "enterprise": "엔터프라이즈",
       "free": "무료",
-      "evaluation": "무료 평가",
+      "evaluation": "선단 파일럿",
       "team": "Team"
     },
     "dashboard": {
@@ -4273,7 +4281,7 @@
     "manageAction": "구독 관리",
     "loadFailed": "구독 정보를 불러오지 못했습니다. 사용량을 0으로 간주하지 말고 다시 시도하세요.",
     "plan": {
-      "evaluation": "무료 평가",
+      "evaluation": "선단 파일럿",
       "starter": "Starter",
       "team": "Team",
       "pro": "Fleet Pro",

@@ -3425,6 +3425,9 @@
       "loginRateLimited": "Too many sign-in attempts. Wait a few minutes and try again.",
       "authUnavailable": "Administrator sign-in is temporarily unavailable. Try again shortly.",
       "permissionDenied": "Your admin role does not allow this action.",
+      "fleetPilotAlreadyUsed": "This workspace has already used its fleet pilot.",
+      "fleetPilotNotEligible": "A fleet pilot can start only on an active Free workspace.",
+      "fleetPilotPlanNotAllowed": "Use Start fleet pilot to move a workspace to the fleet pilot.",
       "lastActiveAdminRequired": "This tenant must keep at least one active administrator.",
       "ownershipChallengeFailed": "The ownership TXT record was not found. Check the DNS record and try again.",
       "ownershipChallengeExpired": "The ownership challenge has expired. Remove the domain and add it again."
@@ -3872,6 +3875,11 @@
         "userActionReasonHelp": "Enter a reason between 3 and 500 characters for the review record.",
         "createdLabel": "Created:",
         "trialEnds": "Trial ends:",
+        "fleetPilotStart": "Start fleet pilot",
+        "fleetPilotPrompt": "Start a 30-day fleet pilot for {{name}}? No card, 5 users per vessel. A workspace can get it only once. On day 31 the workspace closes and its data is kept.",
+        "fleetPilotVessels": "Vessels (1–15)",
+        "fleetPilotUsers": "User limit: {{users}}",
+        "fleetPilotStarted": "Fleet pilot started.",
         "subscriptionEnds": "Subscription ends:",
         "customDomains": "Custom Domains",
         "verified": "Verified",
@@ -3902,7 +3910,7 @@
       "pro": "Fleet Pro",
       "enterprise": "Enterprise",
       "free": "Free",
-      "evaluation": "Free Evaluation",
+      "evaluation": "Fleet Pilot",
       "team": "Team"
     },
     "dashboard": {
@@ -4273,7 +4281,7 @@
     "manageAction": "Manage subscription",
     "loadFailed": "Subscription details could not be loaded. Try again without assuming zero usage.",
     "plan": {
-      "evaluation": "Free Evaluation",
+      "evaluation": "Fleet Pilot",
       "starter": "Starter",
       "team": "Team",
       "pro": "Fleet Pro",

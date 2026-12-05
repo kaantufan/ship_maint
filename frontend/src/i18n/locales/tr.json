@@ -3425,6 +3425,9 @@
       "loginRateLimited": "Çok fazla giriş denemesi yapıldı. Birkaç dakika bekleyip tekrar deneyin.",
       "authUnavailable": "Yönetici girişi geçici olarak kullanılamıyor. Kısa süre sonra tekrar deneyin.",
       "permissionDenied": "Yönetici rolünüz bu işleme izin vermiyor.",
+      "fleetPilotAlreadyUsed": "Bu çalışma alanı filo pilotunu daha önce kullandı.",
+      "fleetPilotNotEligible": "Filo pilotu yalnızca ücretsiz plandaki aktif bir çalışma alanında başlatılabilir.",
+      "fleetPilotPlanNotAllowed": "Bir çalışma alanını filo pilotuna almak için “Filo pilotunu başlat” düğmesini kullanın.",
       "lastActiveAdminRequired": "Bu tenant en az bir aktif yöneticiye sahip olmalıdır.",
       "ownershipChallengeFailed": "Sahiplik TXT kaydı bulunamadı. DNS kaydını kontrol edip tekrar deneyin.",
       "ownershipChallengeExpired": "Sahiplik doğrulamasının süresi doldu. Alan adını kaldırıp yeniden ekleyin."
@@ -3872,6 +3875,11 @@
         "userActionReasonHelp": "İnceleme kaydı için 3 ile 500 karakter arasında bir neden girin.",
         "createdLabel": "Oluşturuldu:",
         "trialEnds": "Deneme bitişi:",
+        "fleetPilotStart": "Filo pilotunu başlat",
+        "fleetPilotPrompt": "{{name}} için 30 günlük filo pilotu başlatılsın mı? Kart gerekmez, gemi başına 5 kullanıcı tanımlanır. Bir çalışma alanı pilotu yalnızca bir kez alabilir. 31. gün çalışma alanı kapanır, veriler saklanır.",
+        "fleetPilotVessels": "Gemi sayısı (1–15)",
+        "fleetPilotUsers": "Kullanıcı sınırı: {{users}}",
+        "fleetPilotStarted": "Filo pilotu başladı.",
         "subscriptionEnds": "Abonelik bitişi:",
         "customDomains": "Özel Alan Adları",
         "verified": "Doğrulandı",
@@ -3902,7 +3910,7 @@
       "pro": "Fleet Pro",
       "enterprise": "Kurumsal",
       "free": "Ücretsiz plan",
-      "evaluation": "Ücretsiz Değerlendirme",
+      "evaluation": "Filo pilotu",
       "team": "Team"
     },
     "dashboard": {
@@ -4273,7 +4281,7 @@
     "manageAction": "Aboneliği yönet",
     "loadFailed": "Abonelik ayrıntıları yüklenemedi. Kullanımı sıfır varsaymadan yeniden deneyin.",
     "plan": {
-      "evaluation": "Ücretsiz Değerlendirme",
+      "evaluation": "Filo pilotu",
       "starter": "Starter",
       "team": "Team",
       "pro": "Fleet Pro",

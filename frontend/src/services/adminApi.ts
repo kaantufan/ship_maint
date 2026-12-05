@@ -168,6 +168,9 @@ const ADMIN_ERROR_MESSAGE_KEYS: Record<string, string> = {
     ADMIN_LOGIN_RATE_LIMITED: 'admin.errors.loginRateLimited',
     ADMIN_AUTH_UNAVAILABLE: 'admin.errors.authUnavailable',
     ADMIN_PERMISSION_DENIED: 'admin.errors.permissionDenied',
+    FLEET_PILOT_ALREADY_USED: 'admin.errors.fleetPilotAlreadyUsed',
+    FLEET_PILOT_NOT_ELIGIBLE: 'admin.errors.fleetPilotNotEligible',
+    FLEET_PILOT_PLAN_NOT_ALLOWED: 'admin.errors.fleetPilotPlanNotAllowed',
     LAST_ACTIVE_ADMIN_REQUIRED: 'admin.errors.lastActiveAdminRequired',
     OWNERSHIP_CHALLENGE_FAILED: 'admin.errors.ownershipChallengeFailed',
     OWNERSHIP_CHALLENGE_EXPIRED: 'admin.errors.ownershipChallengeExpired',
@@ -726,6 +729,10 @@ export const tenantsAPI = {
     },
     activate: async (id: string) => {
         const { data } = await adminApi.post(`/admin/tenants/${id}/activate`);
+        return data;
+    },
+    startFleetPilot: async (id: string, vesselCount: number) => {
+        const { data } = await adminApi.post(`/admin/tenants/${id}/fleet-pilot`, { vesselCount });
         return data;
     },
     impersonate: async (id: string, payload: { confirmPassword: string; reason: string; targetUserId?: string }) => {

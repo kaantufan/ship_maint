@@ -3425,6 +3425,9 @@
       "loginRateLimited": "サインインの試行回数が多すぎます。数分待ってから再度お試しください。",
       "authUnavailable": "管理者サインインは一時的に利用できません。しばらくしてから再度お試しください。",
       "permissionDenied": "ご利用の管理者ロールではこの操作は許可されていません。",
+      "fleetPilotAlreadyUsed": "このワークスペースはすでにフリートパイロットを利用済みです。",
+      "fleetPilotNotEligible": "フリートパイロットは有効な無料ワークスペースでのみ開始できます。",
+      "fleetPilotPlanNotAllowed": "ワークスペースをフリートパイロットにするには「フリートパイロットを開始」を使用してください。",
       "lastActiveAdminRequired": "このテナントには少なくとも1人の有効な管理者が必要です。",
       "ownershipChallengeFailed": "所有権確認用の TXT レコードが見つかりません。DNS レコードを確認して再度お試しください。",
       "ownershipChallengeExpired": "所有権の確認期限が切れました。ドメインを削除して再度追加してください。"
@@ -3872,6 +3875,11 @@
         "userActionReasonHelp": "審査記録のために3〜500文字の理由を入力してください。",
         "createdLabel": "作成日:",
         "trialEnds": "トライアル終了日:",
+        "fleetPilotStart": "フリートパイロットを開始",
+        "fleetPilotPrompt": "{{name}} の30日間フリートパイロットを開始しますか？カード不要、船舶ごとに5ユーザーです。各ワークスペースで利用できるのは1回のみです。31日目にワークスペースは閉鎖され、データは保持されます。",
+        "fleetPilotVessels": "船舶数（1〜15）",
+        "fleetPilotUsers": "ユーザー上限: {{users}}",
+        "fleetPilotStarted": "フリートパイロットを開始しました。",
         "subscriptionEnds": "契約終了日:",
         "customDomains": "カスタムドメイン",
         "verified": "検証済み",
@@ -3902,7 +3910,7 @@
       "pro": "Fleet Pro",
       "enterprise": "エンタープライズ",
       "free": "無料",
-      "evaluation": "無料評価",
+      "evaluation": "フリートパイロット",
       "team": "Team"
     },
     "dashboard": {
@@ -4273,7 +4281,7 @@
     "manageAction": "サブスクリプションを管理",
     "loadFailed": "詳細を読み込めませんでした。使用量をゼロとみなさず再試行してください。",
     "plan": {
-      "evaluation": "無料評価",
+      "evaluation": "フリートパイロット",
       "starter": "Starter",
       "team": "Team",
       "pro": "Fleet Pro",

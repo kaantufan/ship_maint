@@ -3425,6 +3425,9 @@
       "loginRateLimited": "登录尝试次数过多。请等待几分钟后重试。",
       "authUnavailable": "管理员登录暂时不可用。请稍后重试。",
       "permissionDenied": "您的管理员角色不允许执行此操作。",
+      "fleetPilotAlreadyUsed": "此工作区已使用过船队试点。",
+      "fleetPilotNotEligible": "船队试点只能在有效的免费工作区中启动。",
+      "fleetPilotPlanNotAllowed": "请使用“启动船队试点”将工作区转为船队试点。",
       "lastActiveAdminRequired": "该租户必须保留至少一名活跃管理员。",
       "ownershipChallengeFailed": "未找到所有权 TXT 记录。请检查 DNS 记录后重试。",
       "ownershipChallengeExpired": "所有权验证已过期。请删除该域名后重新添加。"
@@ -3872,6 +3875,11 @@
         "userActionReasonHelp": "请为审核记录输入 3 到 500 个字符的原因。",
         "createdLabel": "创建时间：",
         "trialEnds": "试用结束：",
+        "fleetPilotStart": "启动船队试点",
+        "fleetPilotPrompt": "为 {{name}} 启动 30 天船队试点？无需银行卡，每艘船 5 个用户。每个工作区只能使用一次。第 31 天工作区将关闭，数据会保留。",
+        "fleetPilotVessels": "船舶数量（1–15）",
+        "fleetPilotUsers": "用户上限：{{users}}",
+        "fleetPilotStarted": "船队试点已启动。",
         "subscriptionEnds": "订阅结束：",
         "customDomains": "自定义域名",
         "verified": "已验证",
@@ -3902,7 +3910,7 @@
       "pro": "Fleet Pro",
       "enterprise": "企业版",
       "free": "免费版",
-      "evaluation": "免费评估",
+      "evaluation": "船队试点",
       "team": "Team"
     },
     "dashboard": {
@@ -4273,7 +4281,7 @@
     "manageAction": "管理订阅",
     "loadFailed": "无法加载订阅详情。请重试，不要假定使用量为零。",
     "plan": {
-      "evaluation": "免费评估",
+      "evaluation": "船队试点",
       "starter": "Starter",
       "team": "Team",
       "pro": "Fleet Pro",

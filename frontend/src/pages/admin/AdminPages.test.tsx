@@ -40,6 +40,7 @@ const mocks = vi.hoisted(() => {
             suspend: vi.fn(),
             activate: vi.fn(),
             impersonate: vi.fn(),
+            startFleetPilot: vi.fn(),
             addDomain: vi.fn(),
             verifyDomain: vi.fn(),
             removeDomain: vi.fn(),
@@ -699,10 +700,13 @@ describe('Tenant detail', () => {
 describe('Admin plan selectors and badges', () => {
     const PLAN_LABELS = ['free', 'evaluation', 'basic', 'team', 'pro', 'enterprise'].map((code) => `admin.plans.${code}`);
 
+    // `evaluation` is the Fleet Pilot: only its own action starts it, so the plan pickers leave it out.
+    const PICKABLE_PLAN_LABELS = PLAN_LABELS.filter((label) => label !== 'admin.plans.evaluation');
+
     it('offers every plan code the backend accepts when creating a tenant, free first', async () => {
         renderQuery(<TenantCreate />);
         const select = screen.getByLabelText('admin.tenants.plan');
-        expect(within(select).getAllByRole('option').map((option) => option.textContent)).toEqual(PLAN_LABELS);
+        expect(within(select).getAllByRole('option').map((option) => option.textContent)).toEqual(PICKABLE_PLAN_LABELS);
 
         fireEvent.change(screen.getByLabelText('admin.tenants.create.companyName'), { target: { value: 'Pilot Yard' } });
         fireEvent.change(screen.getByLabelText('admin.tenants.create.subdomain'), { target: { value: 'pilot-yard' } });
@@ -739,7 +743,7 @@ describe('Admin plan selectors and badges', () => {
 
         fireEvent.click(screen.getByRole('button', { name: 'common.edit' }));
         const select = screen.getByLabelText('admin.tenants.plan');
-        expect(within(select).getAllByRole('option').map((option) => option.textContent)).toEqual(PLAN_LABELS);
+        expect(within(select).getAllByRole('option').map((option) => option.textContent)).toEqual(PICKABLE_PLAN_LABELS);
         expect(select).toHaveValue('free');
         fireEvent.change(select, { target: { value: 'team' } });
         fireEvent.change(screen.getByLabelText('admin.tenants.maxUsers'), { target: { value: '12' } });
@@ -747,6 +751,73 @@ describe('Admin plan selectors and badges', () => {
         fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
 
         await waitFor(() => expect(mocks.tenantsAPI.update).toHaveBeenCalledWith('tenant-1', expect.objectContaining({ plan: 'team', maxUsers: 12, maxFacilities: 2 })));
+    });
+
+    it('keeps the Fleet Pilot plan selectable for a tenant already on it and shows its end date', async () => {
+        mocks.tenantsAPI.getById.mockResolvedValue({ success: true, data: { ...tenantDetail, plan: 'evaluation', status: 'trial', trialEndsAt: '2099-01-04T10:00:00.000Z' } });
+        renderQuery(<Routes><Route path="/admin/tenants/:id" element={<TenantDetail />} /></Routes>, ['/admin/tenants/tenant-1']);
+        expect(await screen.findByText('admin.tenants.detail.trialEnds')).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'admin.tenants.detail.fleetPilotStart' })).not.toBeInTheDocument();
+
+        fireEvent.click(screen.getByRole('button', { name: 'common.edit' }));
+        const select = screen.getByLabelText('admin.tenants.plan');
+        expect(within(select).getAllByRole('option').map((option) => option.textContent)).toEqual(PLAN_LABELS);
+    });
+});
+
+describe('Fleet pilot start', () => {
+    const freeTenant = { ...tenantDetail, plan: 'free', status: 'active', isActive: true, maxUsers: 3, maxFacilities: 1 };
+    const renderDetail = () => renderQuery(<Routes><Route path="/admin/tenants/:id" element={<TenantDetail />} /></Routes>, ['/admin/tenants/tenant-1']);
+
+    it('starts a pilot for an active Free tenant after confirmation and reloads the tenant', async () => {
+        mocks.tenantsAPI.getById.mockResolvedValue({ success: true, data: freeTenant });
+        mocks.tenantsAPI.startFleetPilot.mockResolvedValue({ success: true, data: { plan: 'evaluation' } });
+        renderDetail();
+
+        fireEvent.click(await screen.findByRole('button', { name: 'admin.tenants.detail.fleetPilotStart' }));
+        const dialog = screen.getByRole('dialog');
+        expect(within(dialog).getByText(/admin\.tenants\.detail\.fleetPilotPrompt/)).toBeInTheDocument();
+        const vessels = within(dialog).getByLabelText('admin.tenants.detail.fleetPilotVessels');
+        expect(vessels).toHaveValue(1);
+
+        fireEvent.change(vessels, { target: { value: '16' } });
+        fireEvent.submit(vessels.closest('form')!);
+        expect(await within(dialog).findByRole('alert')).toHaveTextContent('common.validationErrorSummary');
+        expect(mocks.tenantsAPI.startFleetPilot).not.toHaveBeenCalled();
+
+        fireEvent.change(vessels, { target: { value: '6' } });
+        expect(within(dialog).getByText('admin.tenants.detail.fleetPilotUsers')).toBeInTheDocument();
+        fireEvent.click(within(dialog).getByRole('button', { name: 'admin.tenants.detail.fleetPilotStart' }));
+
+        await waitFor(() => expect(mocks.tenantsAPI.startFleetPilot).toHaveBeenCalledWith('tenant-1', 6));
+        await waitFor(() => expect(mocks.toast.success).toHaveBeenCalledWith('admin.tenants.detail.fleetPilotStarted'));
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        expect(mocks.tenantsAPI.getById).toHaveBeenCalledTimes(2);
+    });
+
+    it('shows a translated refusal when the workspace already used its pilot', async () => {
+        mocks.tenantsAPI.getById.mockResolvedValue({ success: true, data: freeTenant });
+        mocks.tenantsAPI.startFleetPilot.mockRejectedValue({ response: { status: 409, data: { error: { code: 'FLEET_PILOT_ALREADY_USED', message: 'This workspace has already used its Fleet Pilot.' } } } });
+        renderDetail();
+
+        fireEvent.click(await screen.findByRole('button', { name: 'admin.tenants.detail.fleetPilotStart' }));
+        const dialog = screen.getByRole('dialog');
+        fireEvent.click(within(dialog).getByRole('button', { name: 'admin.tenants.detail.fleetPilotStart' }));
+
+        expect(await within(dialog).findByRole('alert')).toHaveTextContent('admin.errors.fleetPilotAlreadyUsed');
+    });
+
+    it.each([
+        ['a paid tenant', tenantDetail, adminUser],
+        ['a suspended Free tenant', { ...freeTenant, status: 'suspended', isActive: false, suspendedAt: '2026-07-10T12:00:00.000Z' }, adminUser],
+        ['a platform admin', freeTenant, { ...adminUser, role: 'PLATFORM_ADMIN' as const }],
+    ])('hides the action for %s', async (_label, data, user) => {
+        useAdminStore.setState({ adminUser: user as typeof adminUser });
+        mocks.tenantsAPI.getById.mockResolvedValue({ success: true, data });
+        renderDetail();
+
+        expect(await screen.findByRole('heading', { name: 'Northwind Marine', level: 1 })).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'admin.tenants.detail.fleetPilotStart' })).not.toBeInTheDocument();
     });
 });
 
