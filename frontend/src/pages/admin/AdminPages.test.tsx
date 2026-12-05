@@ -777,6 +777,19 @@ describe('Admin plan selectors and badges', () => {
 
         await waitFor(() => expect(mocks.tenantsAPI.update).toHaveBeenCalledWith('tenant-1', expect.objectContaining({ plan: 'free', maxUsers: 3, maxFacilities: 1 })));
     });
+
+    it('restores the tenant limits when the plan is switched away and back', async () => {
+        mocks.tenantsAPI.getById.mockResolvedValue({ success: true, data: { ...tenantDetail, plan: 'evaluation', status: 'trial', maxUsers: 75, maxFacilities: 15 } });
+        renderQuery(<Routes><Route path="/admin/tenants/:id" element={<TenantDetail />} /></Routes>, ['/admin/tenants/tenant-1']);
+        expect(await screen.findByRole('heading', { name: 'Northwind Marine', level: 1 })).toBeInTheDocument();
+
+        fireEvent.click(screen.getByRole('button', { name: 'common.edit' }));
+        fireEvent.change(screen.getByLabelText('admin.tenants.plan'), { target: { value: 'free' } });
+        fireEvent.change(screen.getByLabelText('admin.tenants.plan'), { target: { value: 'evaluation' } });
+
+        expect(screen.getByLabelText('admin.tenants.maxUsers')).toHaveValue(75);
+        expect(screen.getByLabelText('admin.tenants.maxFacilities')).toHaveValue(15);
+    });
 });
 
 describe('Fleet pilot start', () => {

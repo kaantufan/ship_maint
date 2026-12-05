@@ -30,6 +30,8 @@ const {
         selfServiceEnrollment: {
             count: vi.fn().mockResolvedValue(0),
             findMany: vi.fn().mockResolvedValue([])},
+        subscription: {
+            findFirst: vi.fn().mockResolvedValue(null)},
         mobileDeletionRequest: {
             count: vi.fn().mockResolvedValue(0),
             findMany: vi.fn().mockResolvedValue([])},
@@ -1608,6 +1610,22 @@ describe('Admin Routes', () => {
     // ==========================================
     describe('POST /tenants/:id/activate', () => {
         const handler = getHandler('post', '/tenants/:id/activate');
+
+        it('resumes a suspended running Fleet Pilot as a trial, not as active', async () => {
+            mockPrisma.subscription.findFirst.mockResolvedValueOnce({ status: 'TRIALING' });
+            mockPrisma.company.update.mockResolvedValueOnce({ id: 't-1', status: 'trial', isActive: true });
+            const res = createMockRes();
+
+            await handler(buildAdminReq({ method: 'POST', params: { id: 't-1' }, body: {} }), res);
+
+            expect(res.statusCode).toBe(200);
+            expect(mockPrisma.subscription.findFirst).toHaveBeenCalledWith({ where: { companyId: 't-1' }, select: { status: true } });
+            expect(mockPrisma.company.update).toHaveBeenCalledWith({
+                where: { id: 't-1' },
+                data: { status: 'trial', isActive: true, suspendedAt: null, suspendedReason: null },
+            });
+            expect(JSON.stringify(mockPrisma.adminAuditLog.create.mock.calls)).toContain('"after":{"status":"trial","isActive":true}');
+        });
 
         it('should activate a suspended tenant', async () => {
             const activatedTenant = {

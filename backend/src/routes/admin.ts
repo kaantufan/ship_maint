@@ -1216,10 +1216,16 @@ router.post('/tenants/:id/suspend', requireAuditedAdminPermission('tenant.manage
 router.post('/tenants/:id/activate', requireAuditedAdminPermission('tenant.manage', 'TENANT_ACTIVATE'), requireAuditedAdminStepUp('TENANT_ACTIVATE'), async (req: Request, res: Response) => {
     try {
         const tenant = await prisma.$transaction(async (tx) => {
+            const subscription = await tx.subscription.findFirst({
+                where: { companyId: req.params.id },
+                select: { status: true },
+            });
+            // A running trial (Fleet Pilot) resumes as a trial so its mirror stays coherent.
+            const status = subscription?.status === SubscriptionStatus.TRIALING ? 'trial' : 'active';
             const updated = await tx.company.update({
                 where: { id: req.params.id },
                 data: {
-                    status: 'active',
+                    status,
                     isActive: true,
                     suspendedAt: null,
                     suspendedReason: null,
@@ -1229,7 +1235,7 @@ router.post('/tenants/:id/activate', requireAuditedAdminPermission('tenant.manag
                 action: 'TENANT_ACTIVATE',
                 companyId: updated.id,
                 targetId: updated.id,
-                after: { status: 'active', isActive: true },
+                after: { status, isActive: true },
                 result: { outcome: 'success' },
             }, tx);
             return updated;
