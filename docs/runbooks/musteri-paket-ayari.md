@@ -56,6 +56,7 @@ Bu üç madde yapılmadan gemi başına fiyatlandırmayı içeren sürüm canlı
 | Paket | Konsoldaki plan (kod) | Gemi | Kullanıcı | Liste fiyatı (vergi hariç) |
 | --- | --- | --- | --- | --- |
 | Free | Ücretsiz plan (`free`) | 1 | 3 | Ücretsiz, kartsız, süresiz |
+| Filo pilotu | Filo pilotu (`evaluation`) | 1–15 | Gemi başına 5 | Ücretsiz, kartsız, 30 gün, çalışma alanı başına bir kez |
 | Starter | Starter (`basic`) | 1–3 | Gemi başına 5 | Gemi başına aylık 99 USD; yıllık ödemede gemi başına aylık 79 USD |
 | Fleet Pro | Fleet Pro (`pro`) | 4–15 | Sınır yok (konsolda 999) | Gemi başına aylık 129 USD; yıllık ödemede gemi başına aylık 105 USD |
 | Enterprise | Kurumsal (`enterprise`) | 16+ | Anlaşmayla | Anlaşmayla |
@@ -101,26 +102,30 @@ silinmez ve kullanılmaya devam eder; sınır düşürülürse yalnızca yeni ek
 
 ## 1. Pilotu başlatmak (30 gün, tüm filo, ücretsiz)
 
-Önerilen yol, müşterinin kendi kaydıyla açılan çalışma alanıdır. Böylece çalışma alanında abonelik
-kaydı olur ve uygulamadaki **Abonelik** sayfası ile **Bu paketi iste** düğmesi çalışır.
+Pilot yalnızca müşterinin kendi kaydıyla açılmış, aktif bir Free çalışma alanında başlar. Böylece
+çalışma alanında abonelik kaydı olur ve uygulamadaki **Abonelik** sayfası ile **Bu paketi iste**
+düğmesi çalışır.
 
 1. Tanıtım görüşmesini yapın; gemi sayısını, gemi tiplerini ve ekipman listesinin biçimini (Excel
    ya da CSV) not edin.
 2. Müşteriden `app.neryth.com/register` üzerinden Free paketle kaydolmasını isteyin (kart yok,
    koşulları kendisi kabul eder). E-postasını doğrulayınca çalışma alanı açılır.
-3. Konsolda kiracıyı bulun, **Düzenle**:
-   - 1–3 gemi: Plan `basic`, Maks. Tesis = gemi sayısı, Maks. Kullanıcı = gemi sayısı × 5.
-   - 4–15 gemi: Plan `pro`, Maks. Tesis = gemi sayısı, Maks. Kullanıcı = 999.
-   - 16 ve üzeri: Plan `enterprise`, sınırlar görüşmeye göre.
-   **Kaydet**, step-up doğrulamasını tamamlayın.
+3. Konsolda kiracıyı açın, **Filo pilotunu başlat** (yalnızca süper yönetici görür), gemi sayısını
+   girin (1–15) ve onaylayın; step-up doğrulamasını tamamlayın. Sistem planı Filo pilotu yapar,
+   Maks. Tesis = gemi sayısı, Maks. Kullanıcı = gemi sayısı × 5 olur ve bitiş tarihi (başlangıç + 30
+   gün) kiracı detayında **Deneme bitişi** olarak görünür. Denetim kaydına `FLEET_PILOT_START` düşer.
+   - Her çalışma alanı pilotu **yalnızca bir kez** alır; ikinci denemede konsol "daha önce kullandı"
+     der. Planı elle Filo pilotu yapmak mümkün değildir.
+   - 16 ve üzeri gemi: pilot yerine Enterprise görüşmesi.
 4. Ekipman listesini aktarın: Excel dosyasını CSV'ye çevirip uygulamadaki ekipman içe aktarma
    ekranından yükleyin (gerekirse **Taklit Et** ile müşterinin yöneticisi olarak; bu da denetim
    kaydına düşer). Benzer gemilerde ekipmanı gemiden gemiye kopyalama özelliğini kullanın.
-5. Pilot bitiş tarihini (başlangıç + 30 gün) takviminize yazın ve müşteriye e-postayla bildirin.
-   Konsol pilotu kendiliğinden kapatmaz; bitişi siz yönetirsiniz.
+5. Pilot bitiş tarihini takviminize yazın ve müşteriye e-postayla bildirin. 31. gün sistem
+   çalışma alanını kendiliğinden kapatır: kullanıcılar giriş yapamaz, veriler silinmez.
 
-Yedek yol (müşteri kendi kaydolmak istemezse): **+ Yeni Kiracı** ile çalışma alanını siz açın,
-**Deneme Günü** alanına `0` yazın, plan ve sınırları yukarıdaki gibi girin, ilk yöneticiyi
+Yedek yol (müşteri kendi kaydolmak istemezse): **+ Yeni Kiracı** ile çalışma alanını siz açın;
+bu yolla açılan çalışma alanında **Filo pilotunu başlat** çalışmaz. **Deneme Günü** alanına `0`
+yazın, plan ve sınırları **Paketler** tablosuna göre girin (Filo pilotu listede yoktur), ilk yöneticiyi
 oluşturun. Bu yolla açılan çalışma alanında abonelik kaydı oluşmaz: uygulamadaki **Abonelik**
 sayfası "yüklenemedi" der ve yükseltme isteği düğmesi görünmez. **Deneme Günü** alanına 30
 yazmayın: deneme bitince kullanıcılar giriş yapamaz ve ücretliye geçişte konsoldaki düzenleme
@@ -129,7 +134,8 @@ Form ayrıca Starter varsayılanlarıyla (5 kullanıcı, 1 gemi) açılır ve pl
 sayılar değişmez: kaydetmeden önce **Maks. Kullanıcı** ve **Maks. Tesis** alanlarını siparişe göre
 kontrol edin.
 
-Geçici çözüm (workaround), konsolda deneme süresi verilmiş ve süresi bitmiş bir kiracı için:
+Geçici çözüm (workaround), **+ Yeni Kiracı** ile deneme süresi verilmiş ve süresi bitmiş bir kiracı
+için (biten filo pilotu için değil; onun için bölüm 2):
 kiracı detayında önce **Askıya Al** (bir neden yazın), sonra **Etkinleştir**. Etkinleştir durumu
 `active` yapar ve deneme bitişi artık girişi engellemez. Deneme bitiş tarihi kayıtta kalır ve
 detay sayfasında görünmeye devam eder; bu bir düzeltme değil, kod değişene kadar kullanılacak bir
@@ -138,8 +144,10 @@ yoldur. Askıya alma sırasında kullanıcıların oturumları kapanır.
 ## 2. Pilottan ücretli pakete geçmek
 
 1. Yazılı siparişi alın: paket, gemi sayısı, aylık ya da yıllık ödeme, fatura bilgileri.
-2. Konsolda **Düzenle**: Plan ve sınırları siparişe göre girin (pilotta girdiğiniz değerler zaten
-   doğruysa değişiklik gerekmez). **Kaydet**.
+2. Konsolda **Düzenle**: Plan ve sınırları siparişe göre girin, **Kaydet**. Pilot sürerken de,
+   süresi bittikten sonra da aynı adımdır: pilotu biten çalışma alanı seçilen planla yeniden açılır
+   ve kullanıcılar verileriyle birlikte girebilir. Pilotun gemi ve kullanıcı sayısı formda kalır;
+   siparişe göre düzeltin. **Askıya Al / Etkinleştir** ile açmayın.
 3. Faturayı kesin. Yıllık ödemede gemi başına aylık fiyat × gemi sayısı × 12; aylıkta gemi başına
    aylık fiyat × gemi sayısı.
 4. Kiracının **Fatura E-postası** alanını doldurun.
@@ -165,8 +173,9 @@ yoldur. Askıya alma sırasında kullanıcıların oturumları kapanır.
 
 ## 4. Aboneliği sona erdirmek
 
-- Pilot sonunda devam etmeyen ya da aboneliğini bitiren müşteri Free pakete döner. Planı Free
-  yapmak tek başına yeterli değildir: sınır yalnızca yeni gemi ve kullanıcı eklemeyi engeller,
+- Pilot sonunda devam etmeyen ya da aboneliğini bitiren müşteri Free pakete döner. Pilotu bitip
+  kapanmış çalışma alanı, plan Free yapılınca yeniden açılır. Planı Free yapmak tek başına yeterli
+  değildir: sınır yalnızca yeni gemi ve kullanıcı eklemeyi engeller,
   mevcut bütün gemiler ve kullanıcılar çalışmaya devam eder. Adımlar:
   1. Müşteriyle hangi **tek geminin** Free pakette kalacağını ve hangi **üç kullanıcının** devam
      edeceğini yazılı olarak (destek iletisi ya da e-posta) netleştirin.
@@ -189,6 +198,6 @@ yoldur. Askıya alma sırasında kullanıcıların oturumları kapanır.
 ## Kontrol listesi
 
 - [ ] Plan kodu, Maks. Tesis ve Maks. Kullanıcı siparişle aynı.
-- [ ] Denetim kaydında `TENANT_UPDATE` satırı var.
+- [ ] Denetim kaydında `TENANT_UPDATE` (pilotta `FLEET_PILOT_START`) satırı var.
 - [ ] Pilot bitiş tarihi takvimde.
 - [ ] Fatura sipariş, gemi sayısı ve ödeme dönemiyle uyumlu; vergiler eklendi.

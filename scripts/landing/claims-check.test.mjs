@@ -109,6 +109,14 @@ test('public terms and refund policies keep evaluation approval, describe the op
     assert.match(termsText, locale === 'tr' ? /Free paketle açık kayıt/ : /open sign-up on the Free plan/);
     assert.match(termsText, locale === 'tr' ? /Free paket geçerlidir: kart istemez, süre sınırı yoktur/ : /Free plan applies: it requires no card, has no time limit/);
     assert.match(termsText, locale === 'tr' ? /toplam üç kullanıcı, 250 MiB/ : /three total users, 250 MiB/);
+    // Fleet Pilot: started by Neryth on a Free workspace, once, up to 15 vessels; data kept at the end.
+    assert.match(termsText, locale === 'tr' ? /başlattığı günden itibaren 30 gün/ : /30 days from the day Neryth starts it/);
+    assert.match(termsText, locale === 'tr' ? /yalnızca bir kez/ : /only once/);
+    assert.match(termsText, locale === 'tr' ? /en fazla 15 gemi/ : /up to 15 vessels/);
+    assert.match(termsText, locale === 'tr' ? /beş kullanıcı, 250 MiB/ : /five users per site, 250 MiB/);
+    assert.match(termsText, locale === 'tr' ? /50 AI Assist/ : /50 AI Assist/);
+    assert.match(`${termsText} ${refundsText}`, locale === 'tr' ? /veriler silinmez/ : /not deleted/);
+    assert.doesNotMatch(termsText, locale === 'tr' ? /toplam iki kullanıcı/ : /two total users/);
     assert.doesNotMatch(termsText, locale === 'tr' ? /E-posta doğrulaması talebi manuel yönetici onayına iletir;/ : /E-mail verification submits the Evaluation request for manual administrator approval;/);
     assert.match(`${termsText} ${refundsText}`, locale === 'tr' ? /liste fiyatları fiyatlandırma sayfasında yayımlanır/i : /list prices are published on the pricing page/i);
     assert.doesNotMatch(`${termsText} ${refundsText}`, locale === 'tr' ? /daha sonra duyurulacaktır|Team, Pro/i : /announced later|Team, Pro/i);
