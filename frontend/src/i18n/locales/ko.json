@@ -3428,6 +3428,12 @@
       "fleetPilotAlreadyUsed": "이 작업 공간은 이미 선단 파일럿을 사용했습니다.",
       "fleetPilotNotEligible": "선단 파일럿은 활성 무료 작업 공간에서만 시작할 수 있습니다.",
       "fleetPilotPlanNotAllowed": "작업 공간을 선단 파일럿으로 전환하려면 '선단 파일럿 시작'을 사용하세요.",
+      "fleetPilotNoSubscription": "이 작업 공간은 콘솔에서 생성되어 구독 기록이 없습니다. 선단 파일럿은 직접 가입한 무료 작업 공간에서만 시작하세요.",
+      "fleetPilotStateConflict": "그사이 작업 공간이 변경되었습니다. 페이지를 새로 고친 후 다시 시도하세요.",
+      "fleetPilotInvalidRequest": "선박 수는 1에서 15 사이의 정수로 입력하세요.",
+      "fleetPilotDatesLocked": "선단 파일럿 작업 공간의 상태와 날짜는 변경할 수 없습니다. 플랜을 변경하거나 정지 또는 활성화를 사용하세요.",
+      "tenantSuspended": "이 작업 공간은 정지되었습니다. 플랜을 변경하기 전에 활성화하세요.",
+      "invalidTenantUpdate": "일부 테넌트 항목이 올바르지 않습니다. 값을 확인한 후 다시 시도하세요.",
       "lastActiveAdminRequired": "이 테넌트에는 활성 관리자가 최소 한 명 있어야 합니다.",
       "ownershipChallengeFailed": "소유권 TXT 레코드를 찾을 수 없습니다. DNS 레코드를 확인하고 다시 시도하세요.",
       "ownershipChallengeExpired": "소유권 확인 기한이 만료되었습니다. 도메인을 삭제한 후 다시 추가하세요."

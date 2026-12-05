@@ -3428,6 +3428,12 @@
       "fleetPilotAlreadyUsed": "このワークスペースはすでにフリートパイロットを利用済みです。",
       "fleetPilotNotEligible": "フリートパイロットは有効な無料ワークスペースでのみ開始できます。",
       "fleetPilotPlanNotAllowed": "ワークスペースをフリートパイロットにするには「フリートパイロットを開始」を使用してください。",
+      "fleetPilotNoSubscription": "このワークスペースはコンソールから作成されたため、サブスクリプション記録がありません。フリートパイロットは、自己登録した無料ワークスペースでのみ開始してください。",
+      "fleetPilotStateConflict": "ワークスペースがその間に変更されました。ページを再読み込みして、もう一度お試しください。",
+      "fleetPilotInvalidRequest": "船舶数は1〜15の整数で入力してください。",
+      "fleetPilotDatesLocked": "フリートパイロット中のワークスペースの状態と日付は変更できません。プランを変更するか、停止または有効化を使用してください。",
+      "tenantSuspended": "このワークスペースは停止中です。プランを変更する前に有効化してください。",
+      "invalidTenantUpdate": "テナントの一部の項目が無効です。値を確認して、もう一度お試しください。",
       "lastActiveAdminRequired": "このテナントには少なくとも1人の有効な管理者が必要です。",
       "ownershipChallengeFailed": "所有権確認用の TXT レコードが見つかりません。DNS レコードを確認して再度お試しください。",
       "ownershipChallengeExpired": "所有権の確認期限が切れました。ドメインを削除して再度追加してください。"

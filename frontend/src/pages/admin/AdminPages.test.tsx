@@ -763,6 +763,20 @@ describe('Admin plan selectors and badges', () => {
         const select = screen.getByLabelText('admin.tenants.plan');
         expect(within(select).getAllByRole('option').map((option) => option.textContent)).toEqual(PLAN_LABELS);
     });
+
+    it('resets user and vessel limits to the new plan defaults when a pilot moves to Free', async () => {
+        mocks.tenantsAPI.getById.mockResolvedValue({ success: true, data: { ...tenantDetail, plan: 'evaluation', status: 'trial', maxUsers: 75, maxFacilities: 15 } });
+        renderQuery(<Routes><Route path="/admin/tenants/:id" element={<TenantDetail />} /></Routes>, ['/admin/tenants/tenant-1']);
+        expect(await screen.findByRole('heading', { name: 'Northwind Marine', level: 1 })).toBeInTheDocument();
+
+        fireEvent.click(screen.getByRole('button', { name: 'common.edit' }));
+        fireEvent.change(screen.getByLabelText('admin.tenants.plan'), { target: { value: 'free' } });
+        expect(screen.getByLabelText('admin.tenants.maxUsers')).toHaveValue(3);
+        expect(screen.getByLabelText('admin.tenants.maxFacilities')).toHaveValue(1);
+        fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+
+        await waitFor(() => expect(mocks.tenantsAPI.update).toHaveBeenCalledWith('tenant-1', expect.objectContaining({ plan: 'free', maxUsers: 3, maxFacilities: 1 })));
+    });
 });
 
 describe('Fleet pilot start', () => {
@@ -795,16 +809,38 @@ describe('Fleet pilot start', () => {
         expect(mocks.tenantsAPI.getById).toHaveBeenCalledTimes(2);
     });
 
-    it('shows a translated refusal when the workspace already used its pilot', async () => {
+    it.each([
+        ['FLEET_PILOT_ALREADY_USED', 409, 'admin.errors.fleetPilotAlreadyUsed'],
+        ['SUBSCRIPTION_NOT_FOUND', 409, 'admin.errors.fleetPilotNoSubscription'],
+        ['FLEET_PILOT_STATE_CONFLICT', 409, 'admin.errors.fleetPilotStateConflict'],
+        ['INVALID_FLEET_PILOT_REQUEST', 400, 'admin.errors.fleetPilotInvalidRequest'],
+    ])('shows a translated refusal for %s', async (code, status, key) => {
         mocks.tenantsAPI.getById.mockResolvedValue({ success: true, data: freeTenant });
-        mocks.tenantsAPI.startFleetPilot.mockRejectedValue({ response: { status: 409, data: { error: { code: 'FLEET_PILOT_ALREADY_USED', message: 'This workspace has already used its Fleet Pilot.' } } } });
+        mocks.tenantsAPI.startFleetPilot.mockRejectedValue({ response: { status, data: { error: { code, message: 'English server message' } } } });
         renderDetail();
 
         fireEvent.click(await screen.findByRole('button', { name: 'admin.tenants.detail.fleetPilotStart' }));
         const dialog = screen.getByRole('dialog');
         fireEvent.click(within(dialog).getByRole('button', { name: 'admin.tenants.detail.fleetPilotStart' }));
 
-        expect(await within(dialog).findByRole('alert')).toHaveTextContent('admin.errors.fleetPilotAlreadyUsed');
+        expect(await within(dialog).findByRole('alert')).toHaveTextContent(key);
+    });
+
+    it.each([
+        ['TENANT_SUSPENDED', 409, 'admin.errors.tenantSuspended'],
+        ['FLEET_PILOT_DATES_LOCKED', 400, 'admin.errors.fleetPilotDatesLocked'],
+        ['INVALID_TENANT_UPDATE', 400, 'admin.errors.invalidTenantUpdate'],
+    ])('shows a translated refusal for a tenant edit refused with %s', async (code, status, key) => {
+        mocks.tenantsAPI.getById.mockResolvedValue({ success: true, data: { ...tenantDetail, plan: 'evaluation', status: 'suspended', isActive: false } });
+        mocks.tenantsAPI.update.mockRejectedValue({ response: { status, data: { success: false, error: { code, message: 'English server message' } } } });
+        renderDetail();
+        expect(await screen.findByRole('heading', { name: 'Northwind Marine', level: 1 })).toBeInTheDocument();
+
+        fireEvent.click(screen.getByRole('button', { name: 'common.edit' }));
+        fireEvent.change(screen.getByLabelText('admin.tenants.plan'), { target: { value: 'pro' } });
+        fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+
+        expect(await screen.findByText(key)).toBeInTheDocument();
     });
 
     it.each([

@@ -3428,6 +3428,12 @@
       "fleetPilotAlreadyUsed": "Bu çalışma alanı filo pilotunu daha önce kullandı.",
       "fleetPilotNotEligible": "Filo pilotu yalnızca ücretsiz plandaki aktif bir çalışma alanında başlatılabilir.",
       "fleetPilotPlanNotAllowed": "Bir çalışma alanını filo pilotuna almak için “Filo pilotunu başlat” düğmesini kullanın.",
+      "fleetPilotNoSubscription": "Bu çalışma alanı konsoldan oluşturulduğu için abonelik kaydı yok. Filo pilotunu yalnızca kendi kaydolmuş, ücretsiz plandaki bir çalışma alanında başlatın.",
+      "fleetPilotStateConflict": "Çalışma alanı bu arada değişti. Sayfayı yenileyip yeniden deneyin.",
+      "fleetPilotInvalidRequest": "Gemi sayısı 1 ile 15 arasında bir tam sayı olmalı.",
+      "fleetPilotDatesLocked": "Filo pilotundaki bir çalışma alanının durumu ve tarihleri elle değiştirilemez. Planını değiştirin ya da Askıya Al / Etkinleştir'i kullanın.",
+      "tenantSuspended": "Bu çalışma alanı askıya alınmış. Planını değiştirmeden önce etkinleştirin.",
+      "invalidTenantUpdate": "Bazı kiracı bilgileri geçersiz. Değerleri kontrol edip yeniden deneyin.",
       "lastActiveAdminRequired": "Bu tenant en az bir aktif yöneticiye sahip olmalıdır.",
       "ownershipChallengeFailed": "Sahiplik TXT kaydı bulunamadı. DNS kaydını kontrol edip tekrar deneyin.",
       "ownershipChallengeExpired": "Sahiplik doğrulamasının süresi doldu. Alan adını kaldırıp yeniden ekleyin."

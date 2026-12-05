@@ -3428,6 +3428,12 @@
       "fleetPilotAlreadyUsed": "Dieser Arbeitsbereich hat seinen Flottenpilot bereits genutzt.",
       "fleetPilotNotEligible": "Ein Flottenpilot kann nur in einem aktiven Free-Arbeitsbereich starten.",
       "fleetPilotPlanNotAllowed": "Verwenden Sie „Flottenpilot starten“, um einen Arbeitsbereich in den Flottenpilot zu übernehmen.",
+      "fleetPilotNoSubscription": "Dieser Arbeitsbereich wurde in der Konsole angelegt und hat keinen Abonnementdatensatz. Starten Sie einen Flottenpilot nur in einem selbst registrierten Free-Arbeitsbereich.",
+      "fleetPilotStateConflict": "Der Arbeitsbereich hat sich inzwischen geändert. Laden Sie die Seite neu und versuchen Sie es erneut.",
+      "fleetPilotInvalidRequest": "Geben Sie eine ganze Zahl von Schiffen zwischen 1 und 15 ein.",
+      "fleetPilotDatesLocked": "Status und Daten eines Flottenpilot-Arbeitsbereichs sind festgelegt. Ändern Sie seinen Plan oder verwenden Sie Sperren bzw. Aktivieren.",
+      "tenantSuspended": "Dieser Arbeitsbereich ist gesperrt. Aktivieren Sie ihn, bevor Sie seinen Plan ändern.",
+      "invalidTenantUpdate": "Einige Mandantenfelder sind ungültig. Prüfen Sie die Werte und versuchen Sie es erneut.",
       "lastActiveAdminRequired": "Dieser Mandant muss mindestens einen aktiven Administrator behalten.",
       "ownershipChallengeFailed": "Der TXT-Eintrag zum Eigentumsnachweis wurde nicht gefunden. Prüfen Sie den DNS-Eintrag und versuchen Sie es erneut.",
       "ownershipChallengeExpired": "Der Eigentumsnachweis ist abgelaufen. Entfernen Sie die Domain und fügen Sie sie erneut hinzu."

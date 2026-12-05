@@ -3428,6 +3428,12 @@
       "fleetPilotAlreadyUsed": "This workspace has already used its fleet pilot.",
       "fleetPilotNotEligible": "A fleet pilot can start only on an active Free workspace.",
       "fleetPilotPlanNotAllowed": "Use Start fleet pilot to move a workspace to the fleet pilot.",
+      "fleetPilotNoSubscription": "This workspace was created from the console and has no subscription record. Start a fleet pilot only on a self-registered Free workspace.",
+      "fleetPilotStateConflict": "The workspace changed in the meantime. Reload the page and try again.",
+      "fleetPilotInvalidRequest": "Enter a whole number of vessels between 1 and 15.",
+      "fleetPilotDatesLocked": "A fleet pilot workspace keeps its status and dates. Change its plan, or use Suspend or Activate.",
+      "tenantSuspended": "This workspace is suspended. Activate it before changing its plan.",
+      "invalidTenantUpdate": "Some tenant fields are invalid. Check the values and try again.",
       "lastActiveAdminRequired": "This tenant must keep at least one active administrator.",
       "ownershipChallengeFailed": "The ownership TXT record was not found. Check the DNS record and try again.",
       "ownershipChallengeExpired": "The ownership challenge has expired. Remove the domain and add it again."

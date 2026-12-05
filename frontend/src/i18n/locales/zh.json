@@ -3428,6 +3428,12 @@
       "fleetPilotAlreadyUsed": "此工作区已使用过船队试点。",
       "fleetPilotNotEligible": "船队试点只能在有效的免费工作区中启动。",
       "fleetPilotPlanNotAllowed": "请使用“启动船队试点”将工作区转为船队试点。",
+      "fleetPilotNoSubscription": "此工作区是在控制台中创建的，没有订阅记录。请仅在客户自行注册的免费工作区中启动船队试点。",
+      "fleetPilotStateConflict": "工作区在此期间已更改。请刷新页面后重试。",
+      "fleetPilotInvalidRequest": "请输入 1 到 15 之间的整数船舶数量。",
+      "fleetPilotDatesLocked": "处于船队试点的工作区不能修改状态和日期。请更改其套餐，或使用暂停或启用。",
+      "tenantSuspended": "此工作区已暂停。请先启用，再更改其套餐。",
+      "invalidTenantUpdate": "部分租户字段无效。请检查后重试。",
       "lastActiveAdminRequired": "该租户必须保留至少一名活跃管理员。",
       "ownershipChallengeFailed": "未找到所有权 TXT 记录。请检查 DNS 记录后重试。",
       "ownershipChallengeExpired": "所有权验证已过期。请删除该域名后重新添加。"

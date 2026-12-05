@@ -3428,6 +3428,12 @@
       "fleetPilotAlreadyUsed": "Cet espace de travail a déjà utilisé son pilote de flotte.",
       "fleetPilotNotEligible": "Le pilote de flotte ne peut démarrer que sur un espace de travail Free actif.",
       "fleetPilotPlanNotAllowed": "Utilisez « Démarrer le pilote de flotte » pour passer un espace de travail au pilote de flotte.",
+      "fleetPilotNoSubscription": "Cet espace de travail a été créé depuis la console et n’a pas d’abonnement enregistré. Démarrez un pilote de flotte uniquement sur un espace de travail Free inscrit par le client lui-même.",
+      "fleetPilotStateConflict": "L’espace de travail a changé entre-temps. Rechargez la page et réessayez.",
+      "fleetPilotInvalidRequest": "Saisissez un nombre entier de navires entre 1 et 15.",
+      "fleetPilotDatesLocked": "Un espace de travail en pilote de flotte conserve son statut et ses dates. Changez son offre ou utilisez Suspendre ou Activer.",
+      "tenantSuspended": "Cet espace de travail est suspendu. Activez-le avant de changer son offre.",
+      "invalidTenantUpdate": "Certains champs du locataire sont invalides. Vérifiez les valeurs et réessayez.",
       "lastActiveAdminRequired": "Ce locataire doit conserver au moins un administrateur actif.",
       "ownershipChallengeFailed": "L’enregistrement TXT de propriété est introuvable. Vérifiez l’enregistrement DNS et réessayez.",
       "ownershipChallengeExpired": "Le défi de propriété a expiré. Supprimez le domaine puis ajoutez-le à nouveau."

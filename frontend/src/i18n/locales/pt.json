@@ -3428,6 +3428,12 @@
       "fleetPilotAlreadyUsed": "Este espaço de trabalho já usou seu piloto de frota.",
       "fleetPilotNotEligible": "O piloto de frota só pode começar em um espaço de trabalho Free ativo.",
       "fleetPilotPlanNotAllowed": "Use “Iniciar piloto de frota” para passar um espaço de trabalho ao piloto de frota.",
+      "fleetPilotNoSubscription": "Este espaço de trabalho foi criado pelo console e não tem registro de assinatura. Inicie um piloto de frota apenas em um espaço de trabalho Free cadastrado pelo próprio cliente.",
+      "fleetPilotStateConflict": "O espaço de trabalho mudou nesse meio-tempo. Recarregue a página e tente novamente.",
+      "fleetPilotInvalidRequest": "Informe um número inteiro de embarcações entre 1 e 15.",
+      "fleetPilotDatesLocked": "Um espaço de trabalho em piloto de frota mantém seu status e suas datas. Mude o plano ou use Suspender ou Ativar.",
+      "tenantSuspended": "Este espaço de trabalho está suspenso. Ative-o antes de mudar o plano.",
+      "invalidTenantUpdate": "Alguns campos do locatário são inválidos. Verifique os valores e tente novamente.",
       "lastActiveAdminRequired": "Este locatário deve manter pelo menos um administrador ativo.",
       "ownershipChallengeFailed": "O registro TXT de propriedade não foi encontrado. Verifique o registro DNS e tente novamente.",
       "ownershipChallengeExpired": "O desafio de propriedade expirou. Remova o domínio e adicione-o novamente."

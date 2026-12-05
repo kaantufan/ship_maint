@@ -171,6 +171,13 @@ const ADMIN_ERROR_MESSAGE_KEYS: Record<string, string> = {
     FLEET_PILOT_ALREADY_USED: 'admin.errors.fleetPilotAlreadyUsed',
     FLEET_PILOT_NOT_ELIGIBLE: 'admin.errors.fleetPilotNotEligible',
     FLEET_PILOT_PLAN_NOT_ALLOWED: 'admin.errors.fleetPilotPlanNotAllowed',
+    // Only the fleet pilot start surfaces SUBSCRIPTION_NOT_FOUND (console-created workspaces have no row).
+    SUBSCRIPTION_NOT_FOUND: 'admin.errors.fleetPilotNoSubscription',
+    FLEET_PILOT_STATE_CONFLICT: 'admin.errors.fleetPilotStateConflict',
+    INVALID_FLEET_PILOT_REQUEST: 'admin.errors.fleetPilotInvalidRequest',
+    FLEET_PILOT_DATES_LOCKED: 'admin.errors.fleetPilotDatesLocked',
+    TENANT_SUSPENDED: 'admin.errors.tenantSuspended',
+    INVALID_TENANT_UPDATE: 'admin.errors.invalidTenantUpdate',
     LAST_ACTIVE_ADMIN_REQUIRED: 'admin.errors.lastActiveAdminRequired',
     OWNERSHIP_CHALLENGE_FAILED: 'admin.errors.ownershipChallengeFailed',
     OWNERSHIP_CHALLENGE_EXPIRED: 'admin.errors.ownershipChallengeExpired',

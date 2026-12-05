@@ -20,7 +20,7 @@ import {
 import toast from 'react-hot-toast';
 import { adminErrorMessage, adminTenantUsersAPI, tenantsAPI, type AdminTenantUserRecord } from '../../services/adminApi';
 import { useAdminCan, useAdminStore } from '../../store/adminStore';
-import { adminPlanLabel, ADMIN_PLAN_CODES, hasNoUserLimit } from '../../config/subscriptionOffers';
+import { adminPlanLabel, ADMIN_PLAN_CODES, defaultTenantLimits, hasNoUserLimit } from '../../config/subscriptionOffers';
 import { Button } from '../../components/ui/button';
 import AdminDialog from './AdminDialog';
 
@@ -423,7 +423,7 @@ export default function TenantDetailPage() {
                     </div>
                     <form onSubmit={handleSave} className="grid gap-5 sm:grid-cols-2">
                         <div><label htmlFor="tenant-name" className="label">{t('common.name')}</label><input id="tenant-name" className="input mt-2" value={editing ? editForm.name : tenant.name} disabled={!editing} onChange={(event) => setEditForm((form) => ({ ...form, name: event.target.value }))} /></div>
-                        <div><label htmlFor="tenant-plan" className="label">{t('admin.tenants.plan')}</label>{editing ? <select id="tenant-plan" className="select mt-2 w-full" value={editForm.plan} onChange={(event) => setEditForm((form) => ({ ...form, plan: event.target.value }))}>{ADMIN_PLAN_CODES.filter((code) => code !== 'evaluation' || tenant.plan === 'evaluation').map((code) => <option key={code} value={code}>{t(`admin.plans.${code}`)}</option>)}</select> : <p className="mt-2 text-sm font-medium text-n-text">{adminPlanLabel(tenant.plan, t)}</p>}</div>
+                        <div><label htmlFor="tenant-plan" className="label">{t('admin.tenants.plan')}</label>{editing ? <select id="tenant-plan" className="select mt-2 w-full" value={editForm.plan} onChange={(event) => { const plan = event.target.value as (typeof ADMIN_PLAN_CODES)[number]; setEditForm((form) => ({ ...form, plan, ...defaultTenantLimits(plan) })); }}>{ADMIN_PLAN_CODES.filter((code) => code !== 'evaluation' || tenant.plan === 'evaluation').map((code) => <option key={code} value={code}>{t(`admin.plans.${code}`)}</option>)}</select> : <p className="mt-2 text-sm font-medium text-n-text">{adminPlanLabel(tenant.plan, t)}</p>}</div>
                         <div><label htmlFor="tenant-max-users" className="label">{t('admin.tenants.maxUsers')}</label><input id="tenant-max-users" type="number" min={1} className="input mt-2" value={editing ? editForm.maxUsers : tenant.maxUsers} disabled={!editing} onChange={(event) => setEditForm((form) => ({ ...form, maxUsers: Number(event.target.value) }))} /></div>
                         <div><label htmlFor="tenant-max-facilities" className="label">{t('admin.tenants.maxFacilities')}</label><input id="tenant-max-facilities" type="number" min={1} className="input mt-2" value={editing ? editForm.maxFacilities : tenant.maxFacilities} disabled={!editing} onChange={(event) => setEditForm((form) => ({ ...form, maxFacilities: Number(event.target.value) }))} /></div>
                         <div className="sm:col-span-2"><label htmlFor="tenant-billing-email" className="label">{t('admin.tenants.billingEmail')}</label><input id="tenant-billing-email" type="email" className="input mt-2" value={editing ? editForm.billingEmail : tenant.billingEmail || t('common.unknownUser')} disabled={!editing} onChange={(event) => setEditForm((form) => ({ ...form, billingEmail: event.target.value }))} /></div>
