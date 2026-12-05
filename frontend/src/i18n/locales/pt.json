@@ -4159,6 +4159,8 @@
   "trial": {
     "expired": "Seu período de avaliação terminou.",
     "daysLeft": "Restam <strong>{{count}} dias</strong> no seu período de avaliação.",
+    "pilotExpired": "Seu piloto de frota terminou.",
+    "pilotDaysLeft": "Restam <strong>{{count}} dias</strong> no seu piloto de frota.",
     "contactSales": "Contatar Vendas"
   },
   "common_time_minutesAgo": "há {{count}}min",

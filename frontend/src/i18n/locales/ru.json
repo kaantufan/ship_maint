@@ -4159,6 +4159,8 @@
   "trial": {
     "expired": "Ваш ознакомительный период завершён.",
     "daysLeft": "До конца ознакомительного периода осталось <strong>{{count}} дн.</strong>",
+    "pilotExpired": "Ваш пилот для флота завершён.",
+    "pilotDaysLeft": "До конца пилота для флота осталось <strong>{{count}} дн.</strong>",
     "contactSales": "Связаться с отделом продаж"
   },
   "common_time_minutesAgo": "{{count}} мин назад",

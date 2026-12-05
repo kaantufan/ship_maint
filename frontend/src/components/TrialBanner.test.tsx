@@ -55,7 +55,7 @@ describe('TrialBanner copy contract', () => {
         expect(container).toBeEmptyDOMElement();
     });
 
-    it('still counts down for the evaluation plan', () => {
+    it('counts down the Fleet Pilot (evaluation plan) in its own words', () => {
         asRole('ADMIN');
         render(
             <MemoryRouter>
@@ -63,6 +63,20 @@ describe('TrialBanner copy contract', () => {
             </MemoryRouter>,
         );
 
-        expect(screen.getByText('trial.daysLeft')).toBeInTheDocument();
+        expect(screen.getByText('trial.pilotDaysLeft')).toBeInTheDocument();
+        expect(en.trial.pilotDaysLeft).toContain('Fleet Pilot');
+        expect(tr.trial.pilotDaysLeft).toContain('Filo pilotu');
+        expect(tr.trial.pilotDaysLeft).toContain('{{count}}');
+    });
+
+    it('names the Fleet Pilot when it has ended', () => {
+        asRole('ADMIN');
+        render(
+            <MemoryRouter>
+                <TrialBanner trialEndsAt="2000-01-01T00:00:00.000Z" plan="evaluation" status="trial" />
+            </MemoryRouter>,
+        );
+
+        expect(screen.getByText('trial.pilotExpired')).toBeInTheDocument();
     });
 });

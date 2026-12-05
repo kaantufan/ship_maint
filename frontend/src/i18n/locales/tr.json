@@ -4159,6 +4159,8 @@
   "trial": {
     "expired": "Değerlendirme süreniz sona erdi.",
     "daysLeft": "Değerlendirme sürenizde <strong>{{count}} gün</strong> kaldı.",
+    "pilotExpired": "Filo pilotunuz sona erdi.",
+    "pilotDaysLeft": "Filo pilotunuzda <strong>{{count}} gün</strong> kaldı.",
     "contactSales": "Satışla İletişime Geçin"
   },
   "common_time_minutesAgo": "{{count}} dk önce",

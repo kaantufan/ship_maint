@@ -4159,6 +4159,8 @@
   "trial": {
     "expired": "Ihr Evaluierungszeitraum ist abgelaufen.",
     "daysLeft": "Noch <strong>{{count}} Tage</strong> in Ihrem Testzeitraum.",
+    "pilotExpired": "Ihr Flottenpilot ist beendet.",
+    "pilotDaysLeft": "Noch <strong>{{count}} Tage</strong> in Ihrem Flottenpilot.",
     "contactSales": "Vertrieb kontaktieren"
   },
   "common_time_minutesAgo": "vor {{count}} Min.",

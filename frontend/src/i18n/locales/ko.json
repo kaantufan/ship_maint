@@ -4159,6 +4159,8 @@
   "trial": {
     "expired": "평가 기간이 종료되었습니다.",
     "daysLeft": "평가 기간이 <strong>{{count}}일</strong> 남았습니다.",
+    "pilotExpired": "선단 파일럿이 종료되었습니다.",
+    "pilotDaysLeft": "선단 파일럿이 <strong>{{count}}일</strong> 남았습니다.",
     "contactSales": "영업팀에 문의"
   },
   "common_time_minutesAgo": "{{count}}분 전",

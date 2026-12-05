@@ -4159,6 +4159,8 @@
   "trial": {
     "expired": "您的评估期已结束。",
     "daysLeft": "您的评估期还剩 <strong>{{count}} 天</strong>。",
+    "pilotExpired": "您的船队试点已结束。",
+    "pilotDaysLeft": "您的船队试点还剩 <strong>{{count}} 天</strong>。",
     "contactSales": "联系销售"
   },
   "common_time_minutesAgo": "{{count}} 分钟前",

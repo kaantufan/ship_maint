@@ -4159,6 +4159,8 @@
   "trial": {
     "expired": "انتهت فترة التقييم الخاصة بك.",
     "daysLeft": "تبقّى <strong>{{count}} يومًا</strong> في فترة التقييم.",
+    "pilotExpired": "انتهت تجربة الأسطول الخاصة بك.",
+    "pilotDaysLeft": "تبقّى <strong>{{count}} يومًا</strong> في تجربة الأسطول.",
     "contactSales": "تواصل مع المبيعات"
   },
   "common_time_minutesAgo": "منذ {{count}} د",

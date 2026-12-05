@@ -4159,6 +4159,8 @@
   "trial": {
     "expired": "評価期間が終了しました。",
     "daysLeft": "評価期間は残り<strong>{{count}}日</strong>です。",
+    "pilotExpired": "フリートパイロットが終了しました。",
+    "pilotDaysLeft": "フリートパイロットは残り<strong>{{count}}日</strong>です。",
     "contactSales": "営業に問い合わせる"
   },
   "common_time_minutesAgo": "{{count}}分前",
