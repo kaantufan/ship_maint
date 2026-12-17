@@ -2,7 +2,10 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('../config/database', () => ({ prisma: {} }));
 
-import { executeSystemStatusReport, ReportDependencies } from './systemStatusReport';
+const service = vi.hoisted(() => ({ ingestReport: vi.fn() }));
+vi.mock('../services/systemStatusService', () => service);
+
+import { executeSystemStatusReport, ReportDependencies, runSystemStatusReportProcess } from './systemStatusReport';
 
 function deps(patch: Partial<ReportDependencies> = {}) {
     const out: string[] = [];
@@ -50,5 +53,43 @@ describe('systemStatusReport CLI', () => {
         const invalid = deps({ blocked: () => { throw new Error('CUTOVER_WRITE_MODE must be exactly blocked or enabled'); } });
         expect(await executeSystemStatusReport(LINE, invalid.dependencies)).toBe(1);
         expect(invalid.dependencies.ingest).not.toHaveBeenCalled();
+    });
+});
+
+describe('systemStatusReport process wrapper and default wiring', () => {
+    it('writes through stdout and stderr by default and reads the write mode from the environment', async () => {
+        const stdout = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
+        const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+        const previous = { node: process.env.NODE_ENV, mode: process.env.CUTOVER_WRITE_MODE };
+        try {
+            service.ingestReport.mockResolvedValue({ stored: 1, newFailures: [] });
+            process.env.CUTOVER_WRITE_MODE = 'enabled';
+            expect(await executeSystemStatusReport(LINE)).toBe(0);
+            expect(stdout).toHaveBeenCalledWith('{"stored":1,"newFailures":[]}\n');
+
+            process.env.CUTOVER_WRITE_MODE = 'blocked';
+            expect(await executeSystemStatusReport(LINE)).toBe(3);
+            expect(stderr).toHaveBeenCalledWith('SYSTEM_STATUS_REPORT_BLOCKED\n');
+        } finally {
+            stdout.mockRestore();
+            stderr.mockRestore();
+            if (previous.node === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = previous.node;
+            if (previous.mode === undefined) delete process.env.CUTOVER_WRITE_MODE; else process.env.CUTOVER_WRITE_MODE = previous.mode;
+        }
+    });
+
+    it('sets the exit code from the first argument and always disconnects', async () => {
+        const previousExit = process.exitCode;
+        const { dependencies } = deps();
+        const disconnect = vi.fn().mockResolvedValue(undefined);
+        try {
+            await runSystemStatusReportProcess(['node', 'systemStatusReport.js', LINE], dependencies, disconnect);
+            expect(process.exitCode).toBe(0);
+            await runSystemStatusReportProcess(['node', 'systemStatusReport.js'], dependencies, disconnect);
+            expect(process.exitCode).toBe(1);
+            expect(disconnect).toHaveBeenCalledTimes(2);
+        } finally {
+            process.exitCode = previousExit;
+        }
     });
 });

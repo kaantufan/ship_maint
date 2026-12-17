@@ -51,8 +51,18 @@ export async function executeSystemStatusReport(input: string | undefined, depen
     }
 }
 
+export async function runSystemStatusReportProcess(
+    argv: string[] = process.argv,
+    dependencies: ReportDependencies = defaults,
+    disconnect: () => Promise<void> = () => prisma.$disconnect(),
+): Promise<void> {
+    try {
+        process.exitCode = await executeSystemStatusReport(argv[2], dependencies);
+    } finally {
+        await disconnect();
+    }
+}
+
 if (require.main === module) {
-    void executeSystemStatusReport(process.argv[2])
-        .then((code) => { process.exitCode = code; })
-        .finally(() => prisma.$disconnect());
+    void runSystemStatusReportProcess();
 }
