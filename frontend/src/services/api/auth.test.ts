@@ -142,4 +142,15 @@ describe('auth API login routing', () => {
         await expect(authAPI.registerConfig()).resolves.toEqual({ mode: 'open', plan: 'free' });
         expect(mockApi.get).toHaveBeenCalledWith('/register/config');
     });
+
+    it('shares one /auth/me request between callers that ask at the same time', async () => {
+        const [first, second] = await Promise.all([authAPI.me(), authAPI.me()]);
+
+        expect(first).toEqual({ success: true });
+        expect(second).toBe(first);
+        expect(mockApi.get.mock.calls.filter(([url]) => url === '/auth/me')).toHaveLength(1);
+
+        await authAPI.me();
+        expect(mockApi.get.mock.calls.filter(([url]) => url === '/auth/me')).toHaveLength(2);
+    });
 });
