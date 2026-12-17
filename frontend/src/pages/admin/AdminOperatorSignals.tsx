@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Warning } from '@phosphor-icons/react';
-import { adminErrorsAPI, adminReleaseAPI, adminSupportAPI } from '../../services/adminApi';
+import { ADMIN_SYSTEM_STATUS_KEY, adminErrorsAPI, adminReleaseAPI, adminSupportAPI, adminSystemStatusAPI } from '../../services/adminApi';
 import { useAdminCan } from '../../store/adminStore';
 import { frontendReleaseSha } from '../../lib/releaseIdentity';
 
@@ -24,6 +24,7 @@ export default function AdminOperatorSignals() {
     const canReadErrors = useAdminCan('security.read');
     const support = useQuery({ queryKey: ['admin', 'support-summary'], queryFn: () => adminSupportAPI.summary(), enabled: canReadSupport, refetchInterval: 60_000 });
     const errors = useQuery({ queryKey: ['admin', 'errors-summary'], queryFn: () => adminErrorsAPI.summary(), enabled: canReadErrors, refetchInterval: 60_000 });
+    const system = useQuery({ queryKey: ADMIN_SYSTEM_STATUS_KEY, queryFn: () => adminSystemStatusAPI.get(), enabled: canReadErrors, refetchInterval: 60_000 });
     // /health/detailed needs security.read too; without it the backend build reads "unknown".
     const backend = useQuery({ queryKey: ['admin', 'release'], queryFn: () => adminReleaseAPI.backend(), enabled: canReadErrors, refetchInterval: 300_000 });
     const frontendSha = frontendReleaseSha();
@@ -39,6 +40,7 @@ export default function AdminOperatorSignals() {
                 {canReadSupport && <Signal to="/admin/support" label={t('admin.signals.unreadThreads')} value={support.data?.unreadThreads} failed={support.isError} failedLabel={failedLabel} />}
                 {canReadSupport && typeof support.data?.newFeedback === 'number' && <Signal to="/admin/support?tab=feedback&status=NEW" label={t('admin.signals.newFeedback')} value={support.data?.newFeedback} failed={support.isError} failedLabel={failedLabel} />}
                 {canReadErrors && <Signal to="/admin/errors" label={t('admin.signals.newErrorGroups')} value={errors.data ? errors.data.serverGroups24h : undefined} failed={errors.isError} failedLabel={failedLabel} />}
+                {canReadErrors && <Signal to="/admin/system" label={t('admin.systemStatus.openAlerts')} value={system.data ? system.data.checks.filter((check) => check.status === 'WARN' || check.status === 'FAIL').length : undefined} failed={system.isError} failedLabel={failedLabel} />}
             </div>
             <div className={`card flex flex-col gap-2 px-4 py-3 text-xs sm:flex-row sm:items-center sm:justify-between ${mismatch ? 'border-n-warn/40' : ''}`}>
                 <p className="font-medium text-n-text">{t('admin.signals.release')}</p>
