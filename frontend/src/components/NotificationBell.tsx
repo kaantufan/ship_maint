@@ -308,7 +308,7 @@ export default function NotificationBell() {
                 )}
                 {pendingApprovalCount > 0 && (
                     <span
-                        className="absolute -bottom-1 -right-1 min-w-[16px] min-h-[16px] rounded-full bg-n-warn px-1 text-[9px] font-bold text-n-bg-0"
+                        className="absolute -bottom-1 -right-1 min-w-[16px] min-h-[16px] rounded-full bg-n-warn px-1 text-[9px] font-bold text-[rgb(var(--n-on-warn))]"
                         title={`${pendingApprovalCount} ${t('notifications.title')}`}
                     >
                         {pendingApprovalCount > 9 ? '\u0039\u002b' : pendingApprovalCount}

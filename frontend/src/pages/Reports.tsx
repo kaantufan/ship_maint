@@ -652,7 +652,7 @@ export default function Reports() {
                                     <div className="overflow-x-auto">
                                         <table className="w-full text-sm">
                                             <thead>
-                                                <tr className="border-b border-n-border bg-n-bg-0">
+                                                <tr className="border-b border-n-border bg-n-bg">
                                                     {generatedResult.columns.map((col) => (
                                                         <th scope="col"
                                                             key={col}
@@ -716,7 +716,7 @@ export default function Reports() {
                         <div className="overflow-x-auto">
                             <table className="w-full text-sm">
                                 <thead>
-                                    <tr className="border-b border-n-border bg-n-bg-0">
+                                    <tr className="border-b border-n-border bg-n-bg">
                                         <th scope="col" className="text-left px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{t('reports.table.type')}</th>
                                         <th scope="col" className="text-left px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{t('reports.table.title')}</th>
                                         <th scope="col" className="text-left px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{t('reports.table.date')}</th>

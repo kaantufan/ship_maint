@@ -232,7 +232,7 @@ function FacilityTypesTab() {
                 <div className="card overflow-hidden">
                     <table className="w-full">
                         <thead>
-                            <tr className="bg-n-bg-0 border-b border-n-border">
+                            <tr className="bg-n-bg border-b border-n-border">
                                 <th scope="col" className="text-start px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.name')}</th>
                                 <th scope="col" className="text-start px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.description', 'Description')}</th>
                                 <th scope="col" className="text-end px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.actions')}</th>
@@ -397,7 +397,7 @@ function RanksTab() {
                 <div className="card overflow-hidden">
                     <table className="w-full">
                         <thead>
-                            <tr className="bg-n-bg-0 border-b border-n-border">
+                            <tr className="bg-n-bg border-b border-n-border">
                                 <th scope="col" className="text-start px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.name')}</th>
                                 <th scope="col" className="text-center px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.level')}</th>
                                 <th scope="col" className="text-start px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.permissions')}</th>
@@ -586,7 +586,7 @@ function MaintenanceTypesTab() {
                 <div className="card overflow-hidden">
                     <table className="w-full">
                         <thead>
-                            <tr className="bg-n-bg-0 border-b border-n-border">
+                            <tr className="bg-n-bg border-b border-n-border">
                                 <th scope="col" className="text-start px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.name')}</th>
                                 <th scope="col" className="text-start px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.description', 'Description')}</th>
                                 <th scope="col" className="text-center px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.color')}</th>
