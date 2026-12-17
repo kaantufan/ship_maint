@@ -1,11 +1,11 @@
 # Staging frontend image. Same SPA build as Dockerfile.frontend (its `builder` stage, built first as SPA_IMAGE),
-# but the runtime is stock caddy:2.11.4-alpine (already on the host). The candidate Dockerfile's second stage compiles
+# but the runtime is stock caddy:2.11.4-alpine, pinned to the digest Dockerfile.frontend uses. The candidate Dockerfile's second stage compiles
 # Caddy with xcaddy + the Cloudflare DNS plugin; staging uses `tls internal` and has no DNS token, so that compile
 # (CPU, Go module downloads) would be pure waste on the live VPS.
 ARG SPA_IMAGE
 FROM ${SPA_IMAGE} AS spa
 
-FROM caddy:2.11.4-alpine
+FROM caddy:2.11.4-alpine@sha256:5f5c8640aae01df9654968d946d8f1a56c497f1dd5c5cda4cf95ab7c14d58648
 ARG NERYTH_RELEASE_SHA=""
 LABEL org.opencontainers.image.revision=$NERYTH_RELEASE_SHA \
       ops.neryth.staging="1"

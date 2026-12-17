@@ -46,14 +46,15 @@ log "load(1m)=${load1}  MemAvailable=${mem_avail_mb} MB  disk free=${disk_free_g
 awk -v l="$load1" 'BEGIN { exit !(l > 2.5) }' && die "load average ${load1} is high for a 4-core live host; try again when it is quiet"
 [ "$mem_avail_mb" -ge 6500 ] || die "only ${mem_avail_mb} MB available; staging needs ~5 GB plus build headroom"
 [ "$disk_free_gb" -ge 20 ] || die "only ${disk_free_gb} GB free; staging needs ~15 GB (images, build cache, volumes)"
-# Base images must already be local: nothing in this toolkit pulls from a registry.
-for img in node:22.13.0-alpine caddy:2.11.4-alpine; do
-    docker image inspect "$img" >/dev/null 2>&1 || die "base image ${img} is not on this host; this toolkit never pulls images"
+# Base images: this host runs the containerd image store and the live deploy.sh prunes the build cache, so
+# `docker images` lists node/caddy but their content is not local ("No such image" on inspect). Every build here,
+# like every live deploy, lets BuildKit fetch the base layers from the registry. That is only acceptable because
+# each FROM is pinned by digest: refuse to build if any Dockerfile used below has an unpinned registry base.
+for df in Dockerfile.backend Dockerfile.frontend "${OPS_REL}/Dockerfile.frontend.staging"; do
+    unpinned="$(grep -E '^FROM[[:space:]]' "${STG_DIR}/${df}" | grep -v -E '@sha256:[0-9a-f]{64}' | grep -v -E '^FROM[[:space:]]+\$\{' || true)"
+    [ -z "$unpinned" ] || die "${df} has a base image that is not pinned by digest: ${unpinned}"
 done
-# Dockerfile.backend/.frontend pin node by digest. If the local image does not carry that digest, BuildKit would go to the registry.
-NODE_DIGEST="sha256:f2dc6eea95f787e25f173ba9904c9d0647ab2506178c7b5b7c5a3d02bc4af145"
-docker image inspect --format '{{join .RepoDigests " "}}' node:22.13.0-alpine | grep -q "$NODE_DIGEST" \
-    || die "local node:22.13.0-alpine does not carry the digest pinned in the Dockerfiles (${NODE_DIGEST:0:19}...); the build would pull from the registry. Nothing was built."
+log "base images are digest-pinned; BuildKit will fetch missing layers by digest (same as the live deploy build)"
 log_load "preflight"
 LIVE_BEFORE="${LOG_DIR}/live-before-$(date -u +%Y%m%dT%H%M%SZ).txt"
 live_snapshot >"$LIVE_BEFORE"

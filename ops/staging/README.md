@@ -202,8 +202,9 @@ printed; migrate error output is filtered of `DETAIL`/`Key (` lines, which could
   staging too: use a private window. (K10) every `down.sh` + `up.sh` cycle re-downloads ~300 MB of ClamAV signatures from the same IP as the live
   ClamAV: do not cycle repeatedly. (K8) `lib.sh` reads `iptables -L NERYTH-INGRESS` (read-only, takes the xtables lock, may use `sudo -n`);
   nothing is ever added or deleted. Staging containers reach the internet through NAT (ClamAV signatures, the app's Turnstile call is
-  shimmed for the dummy token only). Base images: no registry pull is ever started by these scripts; `up.sh` checks that the local
-  `node:22.13.0-alpine` carries the digest pinned in the Dockerfiles and stops otherwise.
+  shimmed for the dummy token only). Base images: the host's image store lists node/caddy but
+  their content is not local (the live deploy prunes it), so BuildKit fetches the base layers from the registry exactly as every live
+  deploy build does. `up.sh` refuses to build unless every registry `FROM` in the Dockerfiles it uses is pinned by digest.
 
 ## 11. Later, optional: Cloudflare proxied path (when Kaan is in the right account)
 Not used by default. Steps, each with its revert: (1) DNS: proxied `A staging -> <server IP>` (revert: delete the record);

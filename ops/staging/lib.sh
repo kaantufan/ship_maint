@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Shared helpers for the staging scripts. Sourced, never executed. Defines functions and constants only.
 # Rules every script follows: never print a secret, never touch the live compose project (neryth),
-# never change ufw/iptables (only read NERYTH-INGRESS counters), never pull an image, never run `docker builder prune` or `docker system prune`.
+# never change ufw/iptables (only read NERYTH-INGRESS counters), never pull an unpinned image (builds fetch digest-pinned bases only), never run `docker builder prune` or `docker system prune`.
 
 STG_USER="${STG_USER:-nerythdeploy}"
 STG_HOME="${STG_HOME:-/home/${STG_USER}}"
