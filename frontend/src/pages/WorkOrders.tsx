@@ -19,6 +19,7 @@ import { usePageClamp } from '../hooks/usePageClamp';
 import { resolveIdentityLabel } from '../config/routeLabelRegistry';
 import WorkOrderCreateModal from '../components/WorkOrderCreateModal';
 import EmptyState from '../components/EmptyState';
+import ErrorState, { RefreshFailedNotice } from '../components/ui/ErrorState';
 import HintButton from '../components/HintButton';
 import StatusBadge from '../components/StatusBadge';
 import { Button } from '../components/ui';
@@ -171,7 +172,7 @@ export default function WorkOrders() {
     // Only the active view's queries run. Everything shares the ['workOrders'] root, so a
     // mutation elsewhere that invalidates it refreshes the active view now and the other
     // one on its next mount.
-    const { data: workOrdersData, isLoading: loading } = useQuery({
+    const { data: workOrdersData, isLoading: loading, isLoadingError: listFailed, isRefetchError: listRefreshFailed, refetch: refetchList } = useQuery({
         queryKey: queryKeys.workOrders.list(workOrderParams),
         enabled: !isKanban,
         queryFn: async () => {
@@ -207,6 +208,12 @@ export default function WorkOrders() {
     const boardLoading = boardQueries.some((q) => q.isLoading) && boardQueries.every((q) => !q.data && !q.isError);
     // "No work orders" is only true when every column loaded and all are empty.
     const boardIsEmpty = boardQueries.every((q) => !q.isError && !q.isLoading && !q.data?.total);
+    // As in the list: a column whose first load failed shows its own retry; a failed background refresh keeps
+    // the cards and the count, and one notice at the top says they may be out of date.
+    const boardRefreshFailed = boardQueries.some((q) => q.isRefetchError);
+    const retryBoard = () => {
+        for (const q of boardQueries) if (q.isError) void q.refetch();
+    };
     const workOrders: WorkOrder[] = workOrdersData?.workOrders || [];
     const pagination = workOrdersData?.pagination as { limit: number; total: number } | undefined;
     usePageClamp(page, setPage, pagination?.total, pagination?.limit ?? 20);
@@ -410,10 +417,15 @@ export default function WorkOrders() {
             </div>
 
             {/* Content */}
+            {!isKanban && listRefreshFailed && <RefreshFailedNotice onRetry={() => void refetchList()} />}
+            {isKanban && boardRefreshFailed && <RefreshFailedNotice onRetry={retryBoard} />}
             {(isKanban ? boardLoading : loading) ? (
                 <div className="flex justify-center py-16">
                     <div className="w-8 h-8 border-2 border-n-accent border-t-transparent rounded-full animate-spin" />
                 </div>
+            ) : !isKanban && listFailed ? (
+                // A failed first load is not an empty list (the kanban columns report their own failures).
+                <ErrorState message={i18t('workOrders.loadFailed')} onRetry={() => void refetchList()} />
             ) : (isKanban ? boardIsEmpty : workOrders.length === 0) ? (
                 <EmptyState
                     icon={ClipboardList}
@@ -516,7 +528,7 @@ export default function WorkOrders() {
                             <div key={colStatus} className="space-y-3">
                                 <div className="flex items-center justify-between px-3 py-2 rounded-md" style={{ background: 'rgb(var(--n-bg-deep))' }}>
                                     <StatusBadge status={colStatus} size="sm" />
-                                    <span className="text-xs font-medium text-n-muted">{colQuery?.isError ? '–' : colTotal}</span>
+                                    <span className="text-xs font-medium text-n-muted">{colQuery?.isLoadingError ? '–' : colTotal}</span>
                                 </div>
                                 {colTotal > colWOs.length && (
                                     <p className="px-1 text-xs text-n-muted">
@@ -563,7 +575,7 @@ export default function WorkOrders() {
                                             </Link>
                                         );
                                     })}
-                                    {colQuery?.isError ? (
+                                    {colQuery?.isLoadingError ? (
                                         <div role="alert" className="text-center py-6 text-xs text-n-crit space-y-2">
                                             <p>{i18t('workOrders.columnLoadFailed')}</p>
                                             <Button variant="secondary" size="sm" onClick={() => colQuery.refetch()}>

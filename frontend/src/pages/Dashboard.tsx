@@ -44,6 +44,7 @@ import LastActions from '../components/LastActions';
 import QuickActionsBar from "../components/QuickActionsBar";
 import SetupChecklist from "../components/SetupChecklist";
 import DashboardToday from '../components/dashboard/DashboardToday';
+import ErrorState, { RefreshFailedNotice } from '../components/ui/ErrorState';
 import { getWidgetsForSector } from "../config/dashboardWidgetRegistry";
 import { formatDateTime } from '../lib/format';
 
@@ -114,30 +115,44 @@ export default function Dashboard() {
     const authzEpoch = user?.authzEpoch ?? null;
     const { can: canCapability } = useCapabilities(null);
 
-    const { data: statsData, isLoading: statsLoading } = useQuery({
+    const statsQuery = useQuery({
         queryKey: queryKeys.dashboard.stats(facilityId),
         queryFn: () => dashboardAPI.getStats(facilityId),
     });
-    const { data: upcomingData } = useQuery({
+    const upcomingQuery = useQuery({
         queryKey: queryKeys.dashboard.upcoming(facilityId),
         queryFn: () => dashboardAPI.getUpcoming(365, facilityId),
     });
-    const { data: overdueData } = useQuery({
+    const overdueQuery = useQuery({
         queryKey: queryKeys.dashboard.overdue(facilityId),
         queryFn: () => dashboardAPI.getOverdue(facilityId),
     });
-    const { data: overdueWorkOrdersData } = useQuery({
+    const overdueWorkOrdersQuery = useQuery({
         queryKey: queryKeys.dashboard.overdueWorkOrders(facilityId),
         queryFn: () => dashboardAPI.getOverdueWorkOrders(5, facilityId),
     });
-    const { data: activityData } = useQuery({
+    const activityQuery = useQuery({
         queryKey: queryKeys.dashboard.activity(facilityId),
         queryFn: () => dashboardAPI.getActivity(10, facilityId),
     });
-    const { data: recentActionsData } = useQuery({
+    const recentActionsQuery = useQuery({
         queryKey: queryKeys.dashboard.recentActions(facilityId),
         queryFn: () => dashboardAPI.getRecentActions(facilityId),
     });
+    const { data: statsData, isLoading: statsLoading } = statsQuery;
+    const { data: upcomingData } = upcomingQuery;
+    const { data: overdueData } = overdueQuery;
+    const { data: overdueWorkOrdersData } = overdueWorkOrdersQuery;
+    const { data: activityData } = activityQuery;
+    const { data: recentActionsData } = recentActionsQuery;
+    // A first load that failed (no data) replaces its block with a retry; a failed background refresh
+    // keeps the data on screen and says once, at the top, that it may be out of date.
+    const statsFailed = statsQuery.isLoadingError;
+    const upcomingFailed = upcomingQuery.isLoadingError;
+    const overdueFailed = overdueQuery.isLoadingError;
+    const recentActionsFailed = recentActionsQuery.isLoadingError;
+    const dashboardReads = [statsQuery, upcomingQuery, overdueQuery, overdueWorkOrdersQuery, activityQuery, recentActionsQuery];
+    const refreshFailed = dashboardReads.some((query) => query.isRefetchError);
     const { data: procurementCountData } = useQuery({
         queryKey: queryKeys.procurementInbox.count(facilityId, actorId, authzEpoch),
         queryFn: () => procurementInboxAPI.count(facilityId),
@@ -152,10 +167,21 @@ export default function Dashboard() {
     const activities = useMemo(() => activityData?.data || [], [activityData?.data]);
     const stats = statsData?.data || {};
     const procurementApprovalCount = procurementCountData?.data?.count ?? 0;
+    // A failed read must never look like an all-clear: its block says so with a retry, its numbers read "—".
+    const retryFailedReads = () => {
+        for (const query of dashboardReads) if (query.isError) void query.refetch();
+    };
+    const loadFailedText = t('dashboard.loadFailed');
+    // Until a read answers, its block shows a placeholder, never an empty calendar or "no actions yet".
+    const calendarLoading = upcomingQuery.isPending || overdueQuery.isPending;
+    const recentActionsLoading = recentActionsQuery.isPending;
+    const loadingPlaceholder = <div className="h-full min-h-[240px] skeleton rounded-lg" aria-hidden="true" data-testid="block-loading" />;
 
     // V7.4: Sektörel KPI çözümleyiciler
-    const healthKpi = getHealthKpi(t, stats);
-    const criticalKpi = getCriticalKpi(sector, t, stats, overdue.length);
+    const healthKpi = getHealthKpi(t, statsFailed ? {} : stats);
+    const criticalKpi = statsFailed || overdueFailed || overdueQuery.isPending
+        ? { ...getCriticalKpi(sector, t, stats, overdue.length), value: '—' }
+        : getCriticalKpi(sector, t, stats, overdue.length);
     const criticalValue = Number(criticalKpi.value);
     const hasCriticalValue = Number.isFinite(criticalValue);
     const activeWorkKpi = getActiveWorkKpi(sector, t, stats);
@@ -284,6 +310,8 @@ export default function Dashboard() {
         <div className="dashboard-page space-y-8 animate-fade-in">
             {dashboardHeader}
 
+            {refreshFailed && <RefreshFailedNotice onRetry={retryFailedReads} />}
+
             {/* V6: Personal Assistant Greeting (first visit of session) */}
             <PersonalAssistant />
 
@@ -296,16 +324,21 @@ export default function Dashboard() {
                 actionItems={actionableActivities}
                 upcoming={approaching}
                 showActionQueue={showActionQueue}
+                failed={{ critical: overdueFailed || overdueWorkOrdersQuery.isLoadingError, actions: activityQuery.isLoadingError, upcoming: upcomingFailed }}
+                loading={{ critical: overdueQuery.isPending || overdueWorkOrdersQuery.isPending, actions: activityQuery.isPending, upcoming: upcomingQuery.isPending }}
+                onRetry={retryFailedReads}
             />
 
             {/* Real counts only; the guide exposes one next-best action at a time. */}
-            <SetupChecklist
-                facilityCount={stats.facilities ?? 0}
-                personnelCount={stats.personnel ?? 0}
-                partsCount={stats.parts ?? 0}
-                workOrderCount={stats.openWorkOrders ?? 0}
-                slaCount={stats.slas ?? 0}
-            />
+            {!statsFailed && (
+                <SetupChecklist
+                    facilityCount={stats.facilities ?? 0}
+                    personnelCount={stats.personnel ?? 0}
+                    partsCount={stats.parts ?? 0}
+                    workOrderCount={stats.openWorkOrders ?? 0}
+                    slaCount={stats.slas ?? 0}
+                />
+            )}
 
             {/* ==========================================
                KPI STATS ROW — Sector-aware, facility-scoped (v7.4 A6)
@@ -319,14 +352,14 @@ export default function Dashboard() {
                 />
                 <StatCard
                     title={activeWorkKpi.label}
-                    value={activeWorkKpi.value}
+                    value={statsFailed ? '—' : activeWorkKpi.value}
                     trend={stats.activeWorkOrdersTrend ? { value: stats.activeWorkOrdersTrend, label: t('dashboard.vsLastWeek') } : undefined}
                     icon={<Wrench size={18} />}
                     iconColor="warning"
                 />
                 <StatCard
                     title={t('dashboard.upcomingIn30d')}
-                    value={approaching.length}
+                    value={upcomingFailed || upcomingQuery.isPending ? '—' : approaching.length}
                     icon={<Calendar size={18} />}
                     iconColor="default"
                 />
@@ -374,8 +407,12 @@ export default function Dashboard() {
                             </Link>
                         }
                     />
-                    <CardContent className="flex-1 min-h-[280px]">
-                        <DashboardCalendar upcoming={calendarUpcoming} overdue={calendarOverdue} />
+                    <CardContent className="flex-1 min-h-[280px]" aria-busy={calendarLoading}>
+                        {upcomingFailed || overdueFailed
+                            ? <ErrorState message={loadFailedText} onRetry={retryFailedReads} />
+                            : calendarLoading
+                                ? loadingPlaceholder
+                                : <DashboardCalendar upcoming={calendarUpcoming} overdue={calendarOverdue} />}
                     </CardContent>
                 </SpotlightCard>
 
@@ -384,8 +421,12 @@ export default function Dashboard() {
                         title={t('dashboard.recentActivity')}
                         icon={<Clock size={16} className="text-[rgb(var(--n-muted))]" />}
                     />
-                    <CardContent className="flex-1 overflow-y-auto max-h-[400px] p-3">
-                        <LastActions actions={recentActions} />
+                    <CardContent className="flex-1 overflow-y-auto max-h-[400px] p-3" aria-busy={recentActionsLoading}>
+                        {recentActionsFailed
+                            ? <ErrorState message={loadFailedText} onRetry={retryFailedReads} />
+                            : recentActionsLoading
+                                ? loadingPlaceholder
+                                : <LastActions actions={recentActions} />}
                     </CardContent>
                 </Card>
             </div>

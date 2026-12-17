@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import DashboardToday from './DashboardToday';
@@ -139,5 +139,55 @@ describe('DashboardToday due-today wording', () => {
     const link = screen.getByRole('link', { name: /Today task/ });
     expect(within(link).getByText('maintenancePlan.dueToday')).toBeInTheDocument();
     expect(within(link).queryByText(/0d/)).not.toBeInTheDocument();
+  });
+});
+describe('DashboardToday failed reads', () => {
+  it('shows a failed card as a failure with a retry, never as all clear', () => {
+    const onRetry = vi.fn();
+    render(
+      <MemoryRouter>
+        <DashboardToday
+          overdue={[]}
+          actionItems={[]}
+          upcoming={upcoming}
+          showActionQueue
+          failed={{ critical: true, actions: true }}
+          onRetry={onRetry}
+        />
+      </MemoryRouter>,
+    );
+
+    expect(screen.queryByText('dashboard.allClear')).not.toBeInTheDocument();
+    expect(screen.queryByText('dashboard.inboxZero')).not.toBeInTheDocument();
+    const alerts = screen.getAllByRole('alert');
+    expect(alerts).toHaveLength(2);
+    expect(alerts[0]).toHaveTextContent('dashboard.loadFailed');
+    // The card that did load keeps its records.
+    expect(screen.getByRole('link', { name: /Next task/ })).toBeInTheDocument();
+
+    fireEvent.click(within(alerts[0]).getByRole('button', { name: 'common.retry' }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('DashboardToday reads still loading', () => {
+  it('shows no all-clear and no count on a card whose source has not answered yet', () => {
+    render(
+      <MemoryRouter>
+        <DashboardToday
+          overdue={[]}
+          actionItems={[]}
+          upcoming={upcoming}
+          showActionQueue
+          loading={{ critical: true, actions: true }}
+        />
+      </MemoryRouter>,
+    );
+
+    expect(screen.queryByText('dashboard.allClear')).not.toBeInTheDocument();
+    expect(screen.queryByText('dashboard.inboxZero')).not.toBeInTheDocument();
+    expect(document.querySelectorAll('[aria-busy="true"]')).toHaveLength(2);
+    // The card that answered shows its records.
+    expect(screen.getByRole('link', { name: /Next task/ })).toBeInTheDocument();
   });
 });

@@ -577,6 +577,77 @@ describe('tenant access role mutations', () => {
     });
 });
 
+describe('operation seats (only ADMIN, MANAGER, TECHNICIAN use one)', () => {
+    const full = { allowed: false, max: 3, current: 3 };
+
+    it('refuses a viewer or requester becoming an operation role when the seats are full', async () => {
+        for (const from of [UserRole.VIEWER, UserRole.REQUESTER]) {
+            const db = dbWith();
+            lockFor(target({ role: from }));
+            lockTenantQuota.mockResolvedValueOnce(full);
+
+            await expect(changeTenantAccessRole(db, actor, 'user-2', updatedAt.toISOString(), UserRole.TECHNICIAN))
+                .rejects.toMatchObject({ statusCode: 403, code: 'USER_LIMIT_REACHED' });
+            expect(lockTenantQuota).toHaveBeenLastCalledWith(db, actor.companyId, 'user');
+            expect(lockTenantQuota.mock.invocationCallOrder.at(-1)).toBeLessThan(lockContext.mock.invocationCallOrder.at(-1)!);
+            expect(db.user.updateMany).not.toHaveBeenCalled();
+        }
+    });
+
+    it('lets an operation role change, a move to a free role, and an inactive viewer promotion through a full quota', async () => {
+        for (const [row, role] of [
+            [target({ role: UserRole.TECHNICIAN }), UserRole.MANAGER],
+            [target({ role: UserRole.TECHNICIAN }), UserRole.VIEWER],
+            [target({ role: UserRole.VIEWER, isActive: false }), UserRole.TECHNICIAN],
+        ] as const) {
+            const db = dbWith();
+            lockFor(row);
+            lockTenantQuota.mockResolvedValue(full);
+            await expect(changeTenantAccessRole(db, actor, 'user-2', updatedAt.toISOString(), role))
+                .resolves.toMatchObject({ id: 'user-2' });
+            expect(db.user.updateMany).toHaveBeenCalledOnce();
+        }
+    });
+
+    it('activates a viewer without a seat but refuses a technician when the seats are full', async () => {
+        const viewerDb = dbWith();
+        lockFor(target({ role: UserRole.VIEWER, isActive: false }));
+        lockTenantQuota.mockResolvedValueOnce(full);
+        await changeTenantAccessState(viewerDb, actor, 'user-2', updatedAt.toISOString(), { action: 'ACTIVATE' });
+        expect(viewerDb.user.updateMany).toHaveBeenCalledOnce();
+
+        const technicianDb = dbWith();
+        lockFor(target({ role: UserRole.TECHNICIAN, isActive: false }));
+        lockTenantQuota.mockResolvedValueOnce(full);
+        await expect(changeTenantAccessState(technicianDb, actor, 'user-2', updatedAt.toISOString(), { action: 'ACTIVATE' }))
+            .rejects.toMatchObject({ code: 'USER_LIMIT_REACHED' });
+        expect(technicianDb.user.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('creates a viewer or requester at a full seat limit but not a technician', async () => {
+        for (const accessRole of [UserRole.VIEWER, UserRole.REQUESTER]) {
+            const db = dbWith();
+            const newUser = target({ id: 'new-user', role: accessRole, status: UserStatus.PENDING, emailVerified: false });
+            db.user.findFirst.mockReset();
+            db.user.findFirst.mockResolvedValueOnce(null).mockResolvedValue(newUser);
+            db.user.create.mockResolvedValue(newUser);
+            lockForCreate();
+            lockTenantQuota.mockResolvedValueOnce(full);
+            await createTenantAccess(db, actor, { name: 'Free Seat', email: 'free@example.com', accessRole });
+            expect(db.user.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ role: accessRole }) }));
+        }
+
+        const db = dbWith();
+        db.user.findFirst.mockResolvedValueOnce(null);
+        lockForCreate();
+        lockTenantQuota.mockResolvedValueOnce(full);
+        await expect(createTenantAccess(db, actor, {
+            name: 'Paid Seat', email: 'paid@example.com', accessRole: UserRole.TECHNICIAN, operationalRankId: 'rank-1',
+        })).rejects.toMatchObject({ code: 'USER_LIMIT_REACHED' });
+        expect(db.user.create).not.toHaveBeenCalled();
+    });
+});
+
 describe('tenant access state, scope, and rank mutations', () => {
     it('supports only named activate, deactivate, approve, and restore actions', async () => {
         const cases: Array<{ action: 'ACTIVATE' | 'DEACTIVATE' | 'APPROVE' | 'RESTORE'; row: any; queued: boolean }> = [

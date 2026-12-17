@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { COMMERCIAL_OFFERS, PAID_CHECKOUT_ENABLED } from '../../shared/commercial/catalog.mjs';
+import { COMMERCIAL_OFFERS, PAID_CHECKOUT_ENABLED } from './vessel-catalog.mjs';
 import { FOUNDING_TEAM, LEGAL_OPERATOR, ROUTES, SITE_ORIGIN } from './config.mjs';
 import { LEGAL_ROUTE_DEFINITIONS } from './content/claims.mjs';
 

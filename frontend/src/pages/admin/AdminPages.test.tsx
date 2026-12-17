@@ -65,6 +65,7 @@ vi.mock('../../services/adminApi', async (importOriginal) => {
     return {
         adminErrorMessage: actual.adminErrorMessage,
         safeAdminReturnPath: actual.safeAdminReturnPath,
+        registerAdminStepUpPrompt: actual.registerAdminStepUpPrompt,
         adminAuthAPI: mocks.adminAuthAPI,
         analyticsAPI: mocks.analyticsAPI,
         tenantsAPI: mocks.tenantsAPI,
@@ -291,6 +292,15 @@ describe('Admin authentication shell', () => {
         await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/admin/tenants/tenant-1'));
     });
 
+    it('says the session was ended after too many wrong codes, and ignores unknown reasons', () => {
+        const { unmount } = renderQuery(<Routes><Route path="/admin/login" element={<AdminLogin />} /></Routes>, ['/admin/login?reason=mfa-session-ended&next=%2Fadmin%2Ftenants%2Ftenant-1']);
+        expect(screen.getByRole('status')).toHaveTextContent('admin.stepUp.sessionEnded');
+        unmount();
+
+        renderQuery(<Routes><Route path="/admin/login" element={<AdminLogin />} /></Routes>, ['/admin/login?reason=constructor']);
+        expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    });
+
     it('shows translated text for known admin error codes', async () => {
         mocks.adminAuthAPI.login.mockRejectedValue({ response: { data: { error: { code: 'ADMIN_AUTH_UNAVAILABLE', message: 'Administrator sign-in is temporarily unavailable.' } } } });
         renderQuery(<Routes><Route path="/admin/login" element={<AdminLogin />} /></Routes>, ['/admin/login']);
@@ -503,9 +513,32 @@ describe('Tenant creation and list', () => {
         fireEvent.change(screen.getByLabelText('admin.tenants.create.subdomain'), { target: { value: ' NorthWind ' } });
         fireEvent.click(screen.getByRole('button', { name: 'admin.tenants.create.submit' }));
         expect(screen.getByLabelText('admin.tenants.create.trialDays')).toHaveValue(0);
-        expect(screen.getByLabelText('admin.tenants.maxUsers')).toHaveValue(5);
+        expect(screen.getByLabelText('admin.tenants.maxUsers')).toHaveValue(8);
+        expect(screen.queryByLabelText('admin.tenants.maxFacilities')).not.toBeInTheDocument();
+        expect(screen.getByText('subscription.unlimited')).toBeInTheDocument();
+        await waitFor(() => expect(mocks.tenantsAPI.create).toHaveBeenCalledWith(expect.objectContaining({ name: 'Northwind Marine', subdomain: 'northwind', trialDays: 0, maxUsers: 8, maxFacilities: 999 })));
+        const payload = mocks.tenantsAPI.create.mock.calls[0][0];
+        expect([payload.maxEquipment, payload.maxStorageMB, payload.taxId]).toEqual([undefined, undefined, '']);
+        await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/admin/tenants/tenant-new'));
+    });
+
+    it('creates a Free tenant with its limits and optional equipment, storage and tax number', async () => {
+        renderQuery(<><Routes><Route path="/admin/tenants/new" element={<TenantCreate />} /><Route path="/admin/tenants/:id" element={<div />} /></Routes><LocationProbe /></>, ['/admin/tenants/new']);
+        fireEvent.change(screen.getByLabelText('admin.tenants.create.companyName'), { target: { value: 'Northwind Marine' } });
+        fireEvent.change(screen.getByLabelText('admin.tenants.plan'), { target: { value: 'free' } });
+        expect(screen.getByLabelText('admin.tenants.maxUsers')).toHaveValue(3);
         expect(screen.getByLabelText('admin.tenants.maxFacilities')).toHaveValue(1);
-        await waitFor(() => expect(mocks.tenantsAPI.create).toHaveBeenCalledWith(expect.objectContaining({ name: 'Northwind Marine', subdomain: 'northwind', trialDays: 0, maxUsers: 5, maxFacilities: 1 })));
+        fireEvent.change(screen.getByLabelText('admin.tenants.maxEquipment'), { target: { value: '0' } });
+        // Submit directly: the browser's own min check would stop a button click first.
+        fireEvent.submit(screen.getByLabelText('admin.tenants.maxEquipment').closest('form')!);
+        expect(await screen.findByRole('alert')).toHaveTextContent('common.validationErrorSummary');
+        expect(mocks.tenantsAPI.create).not.toHaveBeenCalled();
+
+        fireEvent.change(screen.getByLabelText('admin.tenants.maxEquipment'), { target: { value: '500' } });
+        fireEvent.change(screen.getByLabelText('admin.tenants.maxStorageMB'), { target: { value: '1024' } });
+        fireEvent.change(screen.getByLabelText('admin.tenants.taxId'), { target: { value: ' 123 456 7890 ' } });
+        fireEvent.click(screen.getByRole('button', { name: 'admin.tenants.create.submit' }));
+        await waitFor(() => expect(mocks.tenantsAPI.create).toHaveBeenCalledWith(expect.objectContaining({ plan: 'free', maxUsers: 3, maxFacilities: 1, maxEquipment: 500, maxStorageMB: 1024, taxId: '123 456 7890' })));
         await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/admin/tenants/tenant-new'));
     });
 
@@ -615,11 +648,31 @@ describe('Tenant detail', () => {
         }
     });
 
-    it('shows a Fleet Pro tenant at 999 users as having no user limit', async () => {
-        mocks.tenantsAPI.getById.mockResolvedValueOnce({ success: true, data: { ...tenantDetail, maxUsers: 999 } });
+    it('shows an Enterprise tenant at 999 users as having no user limit and a paid plan with unlimited sites', async () => {
+        mocks.tenantsAPI.getById.mockResolvedValueOnce({ success: true, data: { ...tenantDetail, plan: 'enterprise', maxUsers: 999, maxFacilities: 999 } });
         renderQuery(<Routes><Route path="/admin/tenants/:id" element={<TenantDetail />} /></Routes>, ['/admin/tenants/tenant-1']);
         expect(await screen.findByText(/subscription\.noUserLimit/)).toBeInTheDocument();
+        expect(screen.getAllByText(/subscription\.unlimited/).length).toBeGreaterThan(0);
         expect(screen.queryByText(/\/ 999/)).not.toBeInTheDocument();
+    });
+
+    it('shows equipment usage against the effective limit and edits equipment, storage and tax number', async () => {
+        mocks.tenantsAPI.getById.mockResolvedValue({ success: true, data: { ...tenantDetail, maxEquipment: null, maxStorageMB: 2048, taxId: '1234567890', effectiveLimits: { maxEquipment: 10000 }, _count: { ...tenantDetail._count, parts: 412 } } });
+        mocks.tenantsAPI.update.mockResolvedValue({ success: true });
+        renderQuery(<Routes><Route path="/admin/tenants/:id" element={<TenantDetail />} /></Routes>, ['/admin/tenants/tenant-1']);
+        expect(await screen.findByText('412')).toBeInTheDocument();
+        expect(screen.getByText('/ 10000')).toBeInTheDocument();
+        expect(screen.getByLabelText('admin.tenants.maxEquipment')).toHaveValue(null);
+        expect(screen.getByLabelText('admin.tenants.maxEquipment')).toHaveAttribute('placeholder', 'admin.tenants.planDefault');
+        expect(screen.getByLabelText('admin.tenants.maxStorageMB')).toHaveValue(2048);
+        expect(screen.getByLabelText('admin.tenants.taxId')).toHaveValue('1234567890');
+
+        fireEvent.click(screen.getByRole('button', { name: 'common.edit' }));
+        fireEvent.change(screen.getByLabelText('admin.tenants.maxEquipment'), { target: { value: '12000' } });
+        fireEvent.change(screen.getByLabelText('admin.tenants.maxStorageMB'), { target: { value: '' } });
+        fireEvent.change(screen.getByLabelText('admin.tenants.taxId'), { target: { value: '  ' } });
+        fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+        await waitFor(() => expect(mocks.tenantsAPI.update).toHaveBeenCalledWith('tenant-1', expect.objectContaining({ plan: 'pro', maxEquipment: 12000, maxStorageMB: null, taxId: null })));
     });
 
     it('activates a suspended tenant and handles a missing tenant', async () => {
@@ -745,12 +798,13 @@ describe('Admin plan selectors and badges', () => {
         const select = screen.getByLabelText('admin.tenants.plan');
         expect(within(select).getAllByRole('option').map((option) => option.textContent)).toEqual(PICKABLE_PLAN_LABELS);
         expect(select).toHaveValue('free');
-        fireEvent.change(select, { target: { value: 'team' } });
-        fireEvent.change(screen.getByLabelText('admin.tenants.maxUsers'), { target: { value: '12' } });
-        fireEvent.change(screen.getByLabelText('admin.tenants.maxFacilities'), { target: { value: '2' } });
+        fireEvent.change(select, { target: { value: 'pro' } });
+        expect(screen.getByLabelText('admin.tenants.maxUsers')).toHaveValue(25);
+        expect(screen.queryByLabelText('admin.tenants.maxFacilities')).not.toBeInTheDocument();
+        fireEvent.change(screen.getByLabelText('admin.tenants.maxUsers'), { target: { value: '30' } });
         fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
 
-        await waitFor(() => expect(mocks.tenantsAPI.update).toHaveBeenCalledWith('tenant-1', expect.objectContaining({ plan: 'team', maxUsers: 12, maxFacilities: 2 })));
+        await waitFor(() => expect(mocks.tenantsAPI.update).toHaveBeenCalledWith('tenant-1', expect.objectContaining({ plan: 'pro', maxUsers: 30, maxFacilities: 999, maxEquipment: null, maxStorageMB: null })));
     });
 
     it('keeps the Fleet Pilot plan selectable for a tenant already on it and shows its end date', async () => {
@@ -764,8 +818,8 @@ describe('Admin plan selectors and badges', () => {
         expect(within(select).getAllByRole('option').map((option) => option.textContent)).toEqual(PLAN_LABELS);
     });
 
-    it('resets user and vessel limits to the new plan defaults when a pilot moves to Free', async () => {
-        mocks.tenantsAPI.getById.mockResolvedValue({ success: true, data: { ...tenantDetail, plan: 'evaluation', status: 'trial', maxUsers: 75, maxFacilities: 15 } });
+    it('resets user, site, equipment and storage limits to the new plan defaults when a pilot moves to Free', async () => {
+        mocks.tenantsAPI.getById.mockResolvedValue({ success: true, data: { ...tenantDetail, plan: 'evaluation', status: 'trial', maxUsers: 25, maxFacilities: 999, maxEquipment: 15000, maxStorageMB: 60000 } });
         renderQuery(<Routes><Route path="/admin/tenants/:id" element={<TenantDetail />} /></Routes>, ['/admin/tenants/tenant-1']);
         expect(await screen.findByRole('heading', { name: 'Northwind Marine', level: 1 })).toBeInTheDocument();
 
@@ -775,24 +829,27 @@ describe('Admin plan selectors and badges', () => {
         expect(screen.getByLabelText('admin.tenants.maxFacilities')).toHaveValue(1);
         fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
 
-        await waitFor(() => expect(mocks.tenantsAPI.update).toHaveBeenCalledWith('tenant-1', expect.objectContaining({ plan: 'free', maxUsers: 3, maxFacilities: 1 })));
+        expect(screen.getByLabelText('admin.tenants.maxEquipment')).toHaveValue(null);
+        await waitFor(() => expect(mocks.tenantsAPI.update).toHaveBeenCalledWith('tenant-1', expect.objectContaining({ plan: 'free', maxUsers: 3, maxFacilities: 1, maxEquipment: null, maxStorageMB: null })));
     });
 
     it('restores the tenant limits when the plan is switched away and back', async () => {
-        mocks.tenantsAPI.getById.mockResolvedValue({ success: true, data: { ...tenantDetail, plan: 'evaluation', status: 'trial', maxUsers: 75, maxFacilities: 15 } });
+        mocks.tenantsAPI.getById.mockResolvedValue({ success: true, data: { ...tenantDetail, plan: 'free', maxUsers: 5, maxFacilities: 2, maxEquipment: 300 } });
         renderQuery(<Routes><Route path="/admin/tenants/:id" element={<TenantDetail />} /></Routes>, ['/admin/tenants/tenant-1']);
         expect(await screen.findByRole('heading', { name: 'Northwind Marine', level: 1 })).toBeInTheDocument();
 
         fireEvent.click(screen.getByRole('button', { name: 'common.edit' }));
+        fireEvent.change(screen.getByLabelText('admin.tenants.plan'), { target: { value: 'basic' } });
+        expect(screen.getByLabelText('admin.tenants.maxEquipment')).toHaveValue(null);
         fireEvent.change(screen.getByLabelText('admin.tenants.plan'), { target: { value: 'free' } });
-        fireEvent.change(screen.getByLabelText('admin.tenants.plan'), { target: { value: 'evaluation' } });
 
-        expect(screen.getByLabelText('admin.tenants.maxUsers')).toHaveValue(75);
-        expect(screen.getByLabelText('admin.tenants.maxFacilities')).toHaveValue(15);
+        expect(screen.getByLabelText('admin.tenants.maxUsers')).toHaveValue(5);
+        expect(screen.getByLabelText('admin.tenants.maxFacilities')).toHaveValue(2);
+        expect(screen.getByLabelText('admin.tenants.maxEquipment')).toHaveValue(300);
     });
 });
 
-describe('Fleet pilot start', () => {
+describe('Pilot start', () => {
     const freeTenant = { ...tenantDetail, plan: 'free', status: 'active', isActive: true, maxUsers: 3, maxFacilities: 1 };
     const renderDetail = () => renderQuery(<Routes><Route path="/admin/tenants/:id" element={<TenantDetail />} /></Routes>, ['/admin/tenants/tenant-1']);
 
@@ -804,19 +861,20 @@ describe('Fleet pilot start', () => {
         fireEvent.click(await screen.findByRole('button', { name: 'admin.tenants.detail.fleetPilotStart' }));
         const dialog = screen.getByRole('dialog');
         expect(within(dialog).getByText(/admin\.tenants\.detail\.fleetPilotPrompt/)).toBeInTheDocument();
-        const vessels = within(dialog).getByLabelText('admin.tenants.detail.fleetPilotVessels');
-        expect(vessels).toHaveValue(1);
+        const taxId = within(dialog).getByLabelText('admin.tenants.taxId');
+        expect(taxId).toHaveValue('');
+        expect(taxId).toBeRequired();
+        expect(within(dialog).getByText('admin.tenants.detail.fleetPilotTaxIdHelp')).toBeInTheDocument();
 
-        fireEvent.change(vessels, { target: { value: '16' } });
-        fireEvent.submit(vessels.closest('form')!);
-        expect(await within(dialog).findByRole('alert')).toHaveTextContent('common.validationErrorSummary');
+        fireEvent.change(taxId, { target: { value: '12-34' } });
+        fireEvent.submit(taxId.closest('form')!);
+        expect(await within(dialog).findByRole('alert')).toHaveTextContent('admin.errors.fleetPilotInvalidRequest');
         expect(mocks.tenantsAPI.startFleetPilot).not.toHaveBeenCalled();
 
-        fireEvent.change(vessels, { target: { value: '6' } });
-        expect(within(dialog).getByText('admin.tenants.detail.fleetPilotUsers')).toBeInTheDocument();
+        fireEvent.change(taxId, { target: { value: ' 123.456-78/90 ' } });
         fireEvent.click(within(dialog).getByRole('button', { name: 'admin.tenants.detail.fleetPilotStart' }));
 
-        await waitFor(() => expect(mocks.tenantsAPI.startFleetPilot).toHaveBeenCalledWith('tenant-1', 6));
+        await waitFor(() => expect(mocks.tenantsAPI.startFleetPilot).toHaveBeenCalledWith('tenant-1', '1234567890'));
         await waitFor(() => expect(mocks.toast.success).toHaveBeenCalledWith('admin.tenants.detail.fleetPilotStarted'));
         await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
         expect(mocks.tenantsAPI.getById).toHaveBeenCalledTimes(2);
@@ -827,8 +885,11 @@ describe('Fleet pilot start', () => {
         ['SUBSCRIPTION_NOT_FOUND', 409, 'admin.errors.fleetPilotNoSubscription'],
         ['FLEET_PILOT_STATE_CONFLICT', 409, 'admin.errors.fleetPilotStateConflict'],
         ['INVALID_FLEET_PILOT_REQUEST', 400, 'admin.errors.fleetPilotInvalidRequest'],
+        ['FLEET_PILOT_TAX_ID_USED', 409, 'admin.errors.fleetPilotTaxIdUsed'],
+        ['FLEET_PILOT_TAX_ID_MISMATCH', 409, 'admin.errors.fleetPilotTaxIdMismatch'],
     ])('shows a translated refusal for %s', async (code, status, key) => {
-        mocks.tenantsAPI.getById.mockResolvedValue({ success: true, data: freeTenant });
+        // A stored tax number pre-fills the dialog.
+        mocks.tenantsAPI.getById.mockResolvedValue({ success: true, data: { ...freeTenant, taxId: '1234567890' } });
         mocks.tenantsAPI.startFleetPilot.mockRejectedValue({ response: { status, data: { error: { code, message: 'English server message' } } } });
         renderDetail();
 

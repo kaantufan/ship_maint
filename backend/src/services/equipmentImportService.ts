@@ -11,6 +11,7 @@ import {
     type ParsedEquipmentRow,
     type RowIssue,
 } from './equipmentCsv';
+import { lockAndCheckTenantQuota, lockTenantQuotaBoundary } from './tenantQuotaService';
 
 type TenantTx = Parameters<TenantPrismaClient['$transaction']>[0] extends (client: infer Client) => Promise<unknown> ? Client : never;
 
@@ -277,6 +278,7 @@ export type EquipmentWriteOutcome =
     | { outcome: 'too_large' }
     | { outcome: 'busy' }
     | { outcome: 'operation_reused' }
+    | { outcome: 'equipment_limit'; current: number; max: number; requested: number }
     | { outcome: 'written'; replayed: boolean; result: EquipmentWriteResult };
 
 type WriteInput = {
@@ -296,6 +298,9 @@ type WriteInput = {
 async function lockActiveFacility(tx: TenantTx, companyId: string, facilityId: string): Promise<boolean> {
     // A second import into the same facility fails fast (LOCK_TIMEOUT_CODE) instead of holding a pool connection.
     await tx.$executeRaw`SET LOCAL lock_timeout = '5s'`;
+    // Company row first, the same order as routes/facilities.ts (company, then facility); the
+    // equipment quota check later in this transaction re-locks the row it already holds.
+    await lockTenantQuotaBoundary(tx, companyId);
     const rows = await tx.$queryRaw<Array<{ isActive: boolean }>>(Prisma.sql`
         SELECT "isActive" FROM "facilities"
         WHERE "id" = ${facilityId} AND "companyId" = ${companyId} AND "deletedAt" IS NULL
@@ -353,6 +358,12 @@ function runPlannedWrite(
         if (typeof candidates === 'string') return { outcome: candidates } as const;
         const planned = planEquipmentRows(candidates, await loadFacilityEquipment(tx, input.facilityId));
         const selected = selectRows(planned, input.duplicates);
+        if (selected.length > 0) {
+            const quota = await lockAndCheckTenantQuota(tx as any, input.companyId, 'equipment', selected.length);
+            if (!quota.allowed) {
+                return { outcome: 'equipment_limit', current: quota.current, max: quota.max, requested: selected.length } as const;
+            }
+        }
 
         const systemIds = new Map<string, string>();
         const newSystems: Array<{ id: string; name: string; description: string | null; facilityId: string; companyId: string }> = [];

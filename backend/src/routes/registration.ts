@@ -6,11 +6,11 @@ import { prisma } from '../config/database';
 import { buildErrorResponse } from '../utils/errors';
 import { canonicalizeEmail } from '../utils/emailCanonicalization';
 import { isValidOrganizationCode, normalizeOrganizationCode } from '../utils/organizationCode';
-import { PASSWORD_POLICY_MESSAGE, satisfiesPasswordPolicy } from '../utils/passwordPolicy';
 import { queueInvitationIntent } from '../services/tenantAccessInvitationDelivery';
 import { verifyTurnstile } from '../services/turnstileService';
 import {
     canonicalRegistrationEmailDigest,
+    exactRegistrationEmailDigest,
     canonicalRegistrationWorkspaceDigest,
     isReservedSelfRegistrationWorkspace,
     isSelfRegistrationEnabled,
@@ -78,6 +78,7 @@ const REGISTRATION_KEYS = new Set([
     'email',
     'marketingConsent',
     'name',
+    // Accepted from older clients and ignored: the owner sets the password from the verification link.
     'password',
     'privacyVersion',
     'subdomain',
@@ -154,7 +155,6 @@ router.post('/', async (req: Request, res: Response) => {
         ? req.body.name.trim()
         : typeof req.body?.fullName === 'string' ? req.body.fullName.trim() : '';
     const subdomain = normalizeOrganizationCode(req.body?.subdomain);
-    const password = req.body?.password;
 
     if (companyName.length < 2 || companyName.length > 160 || name.length < 2 || name.length > 160) {
         res.status(400).json(buildErrorResponse('INVALID_REGISTRATION', 'Company and name are required.'));
@@ -162,10 +162,6 @@ router.post('/', async (req: Request, res: Response) => {
     }
     if (!isValidOrganizationCode(subdomain) || isReservedSelfRegistrationWorkspace(subdomain)) {
         res.status(400).json(buildErrorResponse('INVALID_ORGANIZATION_CODE', 'Choose a valid workspace code.'));
-        return;
-    }
-    if (!satisfiesPasswordPolicy(password)) {
-        res.status(400).json(buildErrorResponse('INVALID_PASSWORD_POLICY', PASSWORD_POLICY_MESSAGE));
         return;
     }
     const consent = validateSelfRegistrationConsent(req.body);
@@ -200,10 +196,12 @@ router.post('/', async (req: Request, res: Response) => {
             email,
             process.env.SELF_REGISTRATION_HMAC_SECRET || '',
         );
+        const exactEmailHash = exactRegistrationEmailDigest(email, process.env.SELF_REGISTRATION_HMAC_SECRET || '');
         // Keep the public conflict path computationally indistinguishable from
         // a fresh enrollment and avoid holding a database transaction during
-        // the deliberately expensive password derivation.
-        const passwordHash = await bcrypt.hash(password, 12);
+        // the deliberately expensive hash. Nobody knows this random secret, so
+        // the owner cannot sign in until a password is set after verification.
+        const passwordHash = await bcrypt.hash(crypto.randomBytes(32).toString('base64url'), 12);
         await prisma.$transaction(async (tx: RegistrationTransaction) => {
             const existingCompany = await tx.company.findUnique({ where: { subdomain }, select: { id: true } });
             if (existingCompany) {
@@ -246,6 +244,7 @@ router.post('/', async (req: Request, res: Response) => {
                 companyId: company.id,
                 ownerUserId: user.id,
                 emailHash,
+                exactEmailHash,
                 termsVersion: req.body.termsVersion,
                 privacyVersion: req.body.privacyVersion,
                 marketingConsent: consent.marketingConsent,

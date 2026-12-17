@@ -11,6 +11,11 @@ vi.mock('../../config/tenantPrisma', () => ({
 vi.mock('../../config/logger', () => ({
     default: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() }}));
 
+// POST /parts re-checks the equipment limit under the company lock (tested in routes/parts.test.ts).
+vi.mock('../../services/tenantQuotaService', () => ({
+    lockAndCheckTenantQuota: vi.fn(async () => ({ allowed: true, current: 0, max: 100 })),
+}));
+
 vi.mock('../../middleware', () => ({
     authenticate: vi.fn((_req: any, _res: any, next: any) => next()),
     authorize: vi.fn(() => (_req: any, _res: any, next: any) => next()),

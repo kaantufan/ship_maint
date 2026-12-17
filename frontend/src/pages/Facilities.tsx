@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { facilitiesAPI } from '../services/api';
@@ -17,10 +17,11 @@ import {
 } from '@phosphor-icons/react';
 import { motion, useReducedMotion } from 'framer-motion';
 import toast from 'react-hot-toast';
-import { apiErrorMessage } from '../lib/apiError';
+import { apiErrorMessage, isPlanLimitError } from '../lib/apiError';
 import HintButton from '../components/HintButton';
 import Modal from '../components/Modal';
 import ConfirmDialog from '../components/ConfirmDialog';
+import PlanLimitLink from '../components/PlanLimitLink';
 import CountrySelect from '../components/CountrySelect';
 import { useForm } from 'react-hook-form';
 import SectorBadge from "../components/SectorBadge";
@@ -80,8 +81,13 @@ export default function Facilities() {
     } = useCreateQueryModal({
         enabled: canManage,
         onOpen: resetModalForm,
-        onClose: resetModalForm,
+        // A limit error (and its link) belongs to the attempt that failed, not to the next opening.
+        onClose: () => { resetModalForm(); createMutation.reset(); },
     });
+
+    // Read when a save fails: closing the dialog resets the mutation, so its callbacks keep the old value.
+    const modalOpenRef = useRef(isModalOpen);
+    useEffect(() => { modalOpenRef.current = isModalOpen; }, [isModalOpen]);
 
     // A ?create=true link can open the dialog before the list loads: fill the fleet default once it arrives.
     useEffect(() => {
@@ -98,6 +104,8 @@ export default function Facilities() {
             closeModal();
         },
         onError: (error: any) => {
+            // The open dialog already says it (with the packages link); a toast would say it twice.
+            if (isPlanLimitError(error) && modalOpenRef.current) return;
             toast.error(apiErrorMessage(error, i18t('facilities.addFailed', { facility: t.facility })));
         }
     });
@@ -413,6 +421,7 @@ export default function Facilities() {
                         </div>
                     </div>
 
+                    {!editingFacility && <PlanLimitLink error={createMutation.error} withReason />}
                     <div className="flex justify-end gap-3 pt-4">
                         <button type="button" onClick={closeModal} className="btn-secondary">
                             {i18t('common.cancel', 'Cancel')}

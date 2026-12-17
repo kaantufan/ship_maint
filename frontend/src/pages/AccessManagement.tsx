@@ -30,6 +30,7 @@ import { isTenantAdmin, useAuthStore } from '../store/authStore';
 import { formatDateTime } from '../lib/format';
 import { useCreateQueryModal } from '../hooks/useCreateQueryModal';
 import Modal from '../components/Modal';
+import PlanLimitLink from '../components/PlanLimitLink';
 
 const TENANT_ASSIGNABLE_ROLES: TenantAssignableRole[] = [
     'ADMIN',
@@ -80,6 +81,8 @@ interface InvitationPresentation {
 interface MutationFeedback {
     kind: 'success' | 'error';
     message: string;
+    /** The failed request, when it can carry a next step (a package limit links to the packages). */
+    cause?: unknown;
 }
 
 interface InvitationReconciliationDraft {
@@ -207,6 +210,8 @@ const RECONCILIATION_REASON_PRESENTATIONS: Record<
         fallback: 'Cancelled at the recipient request',
     },
 };
+
+const USER_LIMIT_FALLBACK = "Your package's operation-user limit has been reached. Only admins, managers and technicians count; requesters and viewers are free. Deactivate an unused account, give it a requester or viewer role, or contact Neryth support.";
 
 export function isAccessConflict(error: unknown): boolean {
     const code = errorCode(error);
@@ -500,11 +505,12 @@ function AccessManagementContent() {
     const resetCreateDraft = useCallback(() => {
         setDraft({ name: '', email: '', accessRole: 'TECHNICIAN', operationalRankId: '' });
     }, []);
+    // A limit error (and its link) belongs to the attempt that failed, not to the next opening.
     const {
         isOpen: isCreateOpen,
         open: openCreate,
         close: closeCreate,
-    } = useCreateQueryModal({ onClose: resetCreateDraft });
+    } = useCreateQueryModal({ onClose: () => { resetCreateDraft(); createMutation.reset(); } });
     const [nowMs, setNowMs] = useState(() => Date.now());
     const [mutationFeedback, setMutationFeedback] = useState<MutationFeedback | null>(null);
     const [reconciliationDraft, setReconciliationDraft] = useState<InvitationReconciliationDraft | null>(null);
@@ -550,8 +556,8 @@ function AccessManagementContent() {
         setMutationFeedback({ kind: 'success', message });
         toast.success(message);
     };
-    const reportError = (message: string) => {
-        setMutationFeedback({ kind: 'error', message });
+    const reportError = (message: string, cause?: unknown) => {
+        setMutationFeedback({ kind: 'error', message, cause });
         toast.error(message);
     };
     const closeReconciliation = useCallback(() => {
@@ -646,6 +652,12 @@ function AccessManagementContent() {
                     }));
                     return;
                 }
+            }
+            // A role change to admin/manager/technician or a reactivation can hit the operation-user limit.
+            if (errorCode(error) === 'USER_LIMIT_REACHED') {
+                void refreshUsers();
+                reportError(t('accessManagement.userLimitReached', { defaultValue: USER_LIMIT_FALLBACK }), error);
+                return;
             }
             if (isAccessConflict(error)) {
                 void refreshUsers();
@@ -755,9 +767,7 @@ function AccessManagementContent() {
             }
             if (errorCode(error) === 'USER_LIMIT_REACHED') {
                 void refreshUsers();
-                reportError(t('accessManagement.userLimitReached', {
-                    defaultValue: 'Your plan active-user limit has been reached. Deactivate an unused account or upgrade your plan.',
-                }));
+                reportError(t('accessManagement.userLimitReached', { defaultValue: USER_LIMIT_FALLBACK }), error);
                 return;
             }
             if (isAccessConflict(error)) {
@@ -932,7 +942,8 @@ function AccessManagementContent() {
             )}
             {mutationFeedback?.kind === 'error' && (
                 <div className="rounded-card border border-n-crit/30 bg-n-crit/10 p-3 text-sm text-n-crit" role="alert">
-                    {mutationFeedback.message}
+                    <p>{mutationFeedback.message}</p>
+                    <PlanLimitLink error={mutationFeedback.cause} />
                 </div>
             )}
 
@@ -1271,7 +1282,8 @@ function AccessManagementContent() {
                             )}
                         </div>
                     )}
-                    <div className="flex justify-end gap-3 pt-2">
+                    <div className="flex flex-wrap items-center justify-end gap-3 pt-2">
+                        <PlanLimitLink error={createMutation.error} />
                         <button type="button" className="btn-secondary min-h-11" onClick={closeCreate}>{t('common.cancel', 'Cancel')}</button>
                         <button type="submit" className="btn-primary min-h-11" disabled={createMutation.isPending || rankMissing}>
                             {createMutation.isPending && <Loader2 className="me-2 h-4 w-4 animate-spin" aria-hidden="true" />}

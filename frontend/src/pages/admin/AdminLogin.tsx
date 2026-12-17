@@ -31,12 +31,18 @@ function isSpentChallenge(error: unknown) {
         && (payload as { code?: unknown }).code === 'ADMIN_MFA_CHALLENGE_INVALID';
 }
 
+/** Why the admin API sent the admin back here (see redirectToAdminLogin). */
+const LOGIN_REASON_NOTICE_KEYS = new Map([
+    ['step-up', 'admin.errors.stepUpRequired'],
+    ['mfa-session-ended', 'admin.stepUp.sessionEnded'],
+]);
+
 export default function AdminLogin() {
     const navigate = useNavigate();
     const { t } = useTranslation();
     const { adminLogin } = useAdminStore();
     const [searchParams] = useSearchParams();
-    const stepUpRequested = searchParams.get('reason') === 'step-up';
+    const reasonNoticeKey = LOGIN_REASON_NOTICE_KEYS.get(searchParams.get('reason') ?? '');
     const returnPath = safeAdminReturnPath(searchParams.get('next')) ?? '/admin';
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
@@ -203,10 +209,10 @@ export default function AdminLogin() {
                             </div>
                         )}
 
-                        {stepUpRequested && stage === 'credentials' && !error && (
+                        {reasonNoticeKey && stage === 'credentials' && !error && (
                             <div className="mb-5 flex items-start gap-3 rounded-btn border border-n-accent/30 bg-n-accent/10 p-3 text-sm text-n-text" role="status">
                                 <ShieldCheck size={18} className="mt-0.5 shrink-0 text-n-accent" aria-hidden="true" />
-                                <span>{t('admin.errors.stepUpRequired')}</span>
+                                <span>{t(reasonNoticeKey)}</span>
                             </div>
                         )}
 

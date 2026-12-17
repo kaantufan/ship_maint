@@ -5,6 +5,7 @@
 
 import { FeedbackStatus } from '@prisma/client';
 import { prisma } from '../config/database';
+import { ACTOR_ACTIVITY_WHERE } from '../config/activityEventRegistry';
 import {
     OverviewStats,
     UserAnalyticsData,
@@ -98,7 +99,9 @@ export async function getOverviewStats(): Promise<OverviewStats> {
         prisma.activityLog.groupBy({
             by: ['userId'],
             where: {
-                createdAt: { gte: last24h }
+                createdAt: { gte: last24h },
+                userId: { not: null },
+                AND: [ACTOR_ACTIVITY_WHERE],
             },
             _count: true
         }).then(groups => groups.length),
@@ -133,6 +136,7 @@ export async function getUsersAnalytics(period: PeriodType): Promise<UserAnalyti
         SELECT DATE("createdAt")::text as date, COUNT(DISTINCT "userId") as count
         FROM activity_logs
         WHERE "createdAt" >= ${dauStartDate}
+          AND "outcome" IS DISTINCT FROM 'FAILURE'
         GROUP BY DATE("createdAt")
         ORDER BY date ASC
     `;
@@ -143,6 +147,7 @@ export async function getUsersAnalytics(period: PeriodType): Promise<UserAnalyti
         SELECT TO_CHAR("createdAt", 'YYYY-MM') as month, COUNT(DISTINCT "userId") as count
         FROM activity_logs
         WHERE "createdAt" >= ${mauStartDate}
+          AND "outcome" IS DISTINCT FROM 'FAILURE'
         GROUP BY TO_CHAR("createdAt", 'YYYY-MM')
         ORDER BY month ASC
     `;
@@ -209,7 +214,8 @@ export async function getUserDetails(userId: string): Promise<UserFullDetails | 
     const lastLoginLog = await prisma.activityLog.findFirst({
         where: {
             userId: user.id,
-            action: 'LOGIN'
+            action: 'LOGIN',
+            AND: [ACTOR_ACTIVITY_WHERE],
         },
         orderBy: { createdAt: 'desc' },
         select: { createdAt: true }
@@ -275,7 +281,8 @@ export async function getUserDetails(userId: string): Promise<UserFullDetails | 
     const activityLogs = await prisma.activityLog.findMany({
         where: {
             userId: userId,
-            createdAt: { gte: last30Days }
+            createdAt: { gte: last30Days },
+            AND: [ACTOR_ACTIVITY_WHERE],
         },
         select: {
             id: true,
@@ -294,6 +301,7 @@ export async function getUserDetails(userId: string): Promise<UserFullDetails | 
         FROM activity_logs
         WHERE "userId" = ${userId}
           AND "createdAt" >= ${last30Days}
+          AND "outcome" IS DISTINCT FROM 'FAILURE'
         GROUP BY DATE("createdAt")
         ORDER BY date ASC
     `;
@@ -478,6 +486,7 @@ export async function getActivityLogs(
     endDate?: Date,
     options: { supportSafe?: boolean } = {},
 ): Promise<ActivityLogsData> {
+    // An operator reading the log sees failed sign-ins too, marked by their outcome (review Y-6).
     const where: any = {};
 
     if (userId) where.userId = userId;
@@ -523,6 +532,7 @@ export async function getActivityLogs(
             description: supportSafe ? 'Activity recorded' : log.description,
             metadata: supportSafe ? null : log.metadata,
             ipAddress: supportSafe ? null : log.ipAddress,
+            outcome: log.outcome,
             createdAt: log.createdAt,
             user: log.user
                 ? supportSafe
@@ -580,7 +590,8 @@ export async function getCompanyUsersAnalytics(companyId: string): Promise<Compa
         const lastActivities = await prisma.activityLog.groupBy({
             by: ['userId'],
             where: {
-                userId: { in: userIds }
+                userId: { in: userIds },
+                AND: [ACTOR_ACTIVITY_WHERE],
             },
             _max: {
                 createdAt: true

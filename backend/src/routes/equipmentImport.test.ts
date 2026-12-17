@@ -5,7 +5,17 @@ import { createHash } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMockPrisma, type MockPrismaClient } from '../__tests__/helpers/mockPrisma';
 
-const { mockGetTenantPrisma } = vi.hoisted(() => ({ mockGetTenantPrisma: vi.fn() }));
+const { mockGetTenantPrisma, mockQuota } = vi.hoisted(() => ({
+    mockGetTenantPrisma: vi.fn(),
+    mockQuota: vi.fn(async () => ({ allowed: true, current: 0, max: 100 })),
+}));
+
+// The company-row lock and plan limits are unit-tested in tenantQuotaService.test.ts.
+vi.mock('../services/tenantQuotaService', () => ({ lockTenantQuotaBoundary: vi.fn(), lockAndCheckTenantQuota: mockQuota }));
+vi.mock('../services/planService', async (importOriginal) => ({
+    ACTIVE_EQUIPMENT_WHERE: (await importOriginal<typeof import('../services/planService')>()).ACTIVE_EQUIPMENT_WHERE,
+    planService: { getEffectiveLimits: vi.fn(async () => ({ maxEquipment: 100 })) },
+}));
 
 vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma: mockGetTenantPrisma }));
 vi.mock('../config/logger', () => ({ default: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() } }));
@@ -167,6 +177,8 @@ describe('preview', () => {
             ignoredColumns: [],
             summary: { rows: 2, ok: 1, duplicates: 1, errors: 0, newSystems: 1, ifSkip: { parts: 1, systems: 1 }, ifImport: { parts: 2, systems: 2 } },
         });
+        expect(body.data.equipmentLimit).toEqual({ current: 0, max: 100 });
+        expect(db.part.count).toHaveBeenCalledWith({ where: { deletedAt: null, system: { deletedAt: null, facility: { deletedAt: null } } } });
         expect(body.data.rows[0]).toMatchObject({ rowNumber: 2, status: 'duplicate', duplicateOf: { kind: 'existing' }, newSystem: false });
         expect(body.data.rows[1]).toMatchObject({ rowNumber: 3, status: 'ok', newSystem: true, dueNow: false, nextMaintenanceHours: null });
         expect(db.system.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { facilityId: FACILITY, deletedAt: null } }));
@@ -250,6 +262,19 @@ describe('import', () => {
         const response = await upload(`/facilities/${FACILITY}/equipment-import`, fields());
         expect(response.status).toBe(409);
         expect((await read(response)).error.code).toBe('IMPORT_IN_PROGRESS');
+    });
+
+    it('refuses the whole file with EQUIPMENT_LIMIT_REACHED when the rows do not fit, and writes nothing', async () => {
+        mockQuota.mockResolvedValueOnce({ allowed: false, current: 99, max: 100 });
+        const response = await upload(`/facilities/${FACILITY}/equipment-import`, fields({ locale: 'tr' }));
+        const body = await read(response);
+        expect(response.status).toBe(403);
+        expect(body.error.code).toBe('EQUIPMENT_LIMIT_REACHED');
+        expect(body.details).toEqual({ current: 99, max: 100, requested: 2 });
+        expect(mockQuota).toHaveBeenLastCalledWith(db, 'company-1', 'equipment', 2);
+        expect(db.system.createMany).not.toHaveBeenCalled();
+        expect(db.part.createMany).not.toHaveBeenCalled();
+        expect(db.activityLog.create).not.toHaveBeenCalled();
     });
 
     it('reports a failed transaction as an error, not as a partial success', async () => {

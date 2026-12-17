@@ -226,6 +226,39 @@ describe('Facilities sector (audit item 1)', () => {
         await waitFor(() => expect(toastError).toHaveBeenCalledWith('Name already used'));
         expect(toastError).not.toHaveBeenCalledWith(expect.any(Object));
     });
+
+    it('says a package limit once, inside the dialog, without a second toast', async () => {
+        api.getAll.mockResolvedValue({ data: [{ id: 'f1', name: 'Ship One', sector: 'MARITIME', _count: { systems: 0 } }] });
+        api.create.mockRejectedValueOnce({ response: { data: { error: { code: 'FACILITY_LIMIT_REACHED', message: 'Facility limit reached' } } } });
+        renderPage(makeUser('ADMIN'));
+
+        fireEvent.click(await screen.findByRole('button', { name: 'New Facility' }));
+        fireEvent.change(screen.getByPlaceholderText('E.g.: Ocean Voyager'), { target: { value: 'Ship Two' } });
+        await screen.findByRole('button', { name: /Maritime/ });
+        fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+
+        expect(await screen.findByRole('alert')).toHaveTextContent('Facility limit reached');
+        expect(toastError).not.toHaveBeenCalled();
+    });
+
+    it('still says a package limit in a toast when the dialog was closed while saving', async () => {
+        let rejectCreate!: (reason: unknown) => void;
+        api.getAll.mockResolvedValue({ data: [{ id: 'f1', name: 'Ship One', sector: 'MARITIME', _count: { systems: 0 } }] });
+        api.create.mockReturnValueOnce(new Promise((_resolve, reject) => { rejectCreate = reject; }));
+        renderPage(makeUser('ADMIN'));
+
+        fireEvent.click(await screen.findByRole('button', { name: 'New Facility' }));
+        fireEvent.change(screen.getByPlaceholderText('E.g.: Ocean Voyager'), { target: { value: 'Ship Two' } });
+        await screen.findByRole('button', { name: /Maritime/ });
+        fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+        await waitFor(() => expect(api.create).toHaveBeenCalled());
+        fireEvent.click(screen.getByRole('button', { name: 'Close test modal' }));
+        await waitFor(() => expect(screen.queryByPlaceholderText('E.g.: Ocean Voyager')).not.toBeInTheDocument());
+
+        rejectCreate({ response: { data: { error: { code: 'FACILITY_LIMIT_REACHED', message: 'Facility limit reached' } } } });
+
+        await waitFor(() => expect(toastError).toHaveBeenCalledWith('Facility limit reached'));
+    });
 });
 
 describe('Facilities create link and sector list failure (review point 8)', () => {

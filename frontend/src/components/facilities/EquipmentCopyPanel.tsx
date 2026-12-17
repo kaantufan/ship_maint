@@ -11,6 +11,7 @@ import {
     type EquipmentWriteResult,
 } from '../../services/api/equipmentImport';
 import { apiErrorCode } from '../../lib/apiError';
+import PlanLimitLink from '../PlanLimitLink';
 import { DuplicateChoice, PlanSummary, WriteResult, useEquipmentErrorText } from './EquipmentImportPanel';
 
 interface EquipmentCopyPanelProps {
@@ -34,7 +35,8 @@ export default function EquipmentCopyPanel({ facilityId, onCopied }: EquipmentCo
     const [duplicates, setDuplicates] = useState<EquipmentDuplicateMode>('skip');
     const [operationId, setOperationId] = useState('');
     const [busy, setBusy] = useState(false);
-    const [error, setError] = useState<string | null>(null);
+    // The failure itself, so a package-limit refusal can offer the way to the packages.
+    const [error, setError] = useState<unknown>(null);
     const [result, setResult] = useState<EquipmentWriteResult | null>(null);
 
     const choose = async (id: string) => {
@@ -48,7 +50,7 @@ export default function EquipmentCopyPanel({ facilityId, onCopied }: EquipmentCo
             setDuplicates('skip');
             setOperationId(crypto.randomUUID());
         } catch (failure) {
-            setError(errorText(failure));
+            setError(failure);
         } finally {
             setBusy(false);
         }
@@ -61,7 +63,7 @@ export default function EquipmentCopyPanel({ facilityId, onCopied }: EquipmentCo
             setResult(await equipmentImportAPI.copy(facilityId, { sourceFacilityId: sourceId, duplicates, operationId }));
             onCopied();
         } catch (failure) {
-            setError(errorText(failure));
+            setError(failure);
             // This operation id was used for another choice (that copy may have run): choose the source again.
             if (apiErrorCode(failure) === 'OPERATION_REUSED') {
                 setSourceId('');
@@ -93,7 +95,12 @@ export default function EquipmentCopyPanel({ facilityId, onCopied }: EquipmentCo
                             </select>
                         </div>
                     )}
-                    {error && <p role="alert" className="rounded-[var(--n-radius-card)] border border-n-crit/30 bg-n-crit/5 p-3 text-sm text-n-crit">{error}</p>}
+                    {error !== null && (
+                        <div role="alert" className="rounded-[var(--n-radius-card)] border border-n-crit/30 bg-n-crit/5 p-3 text-sm text-n-crit">
+                            <p>{errorText(error)}</p>
+                            <PlanLimitLink error={error} />
+                        </div>
+                    )}
                     {summary && (
                         <div className="space-y-4">
                             <PlanSummary summary={summary} duplicates={duplicates} />

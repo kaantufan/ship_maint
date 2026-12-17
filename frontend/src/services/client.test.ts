@@ -15,7 +15,8 @@
  * exercising the full refresh loop.
  */
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import type { AxiosAdapter } from 'axios';
+import type { AxiosAdapter, InternalAxiosRequestConfig } from 'axios';
+import { AxiosError } from 'axios';
 import { ONLINE_REQUIRED } from '../db/offlinePolicy';
 
 // ─── getCookie ────────────────────────────────────────────────────────────────
@@ -147,6 +148,118 @@ describe('axios client instance', () => {
         } finally {
             logoutSpy.mockRestore();
         }
+    });
+
+    describe('when the refresh of an expired access token fails (real refresh client)', () => {
+        const realLocation = window.location;
+        const originalCookie = Object.getOwnPropertyDescriptor(document, 'cookie');
+        let restoreRefreshAdapter: () => void = () => undefined;
+        let restoreApiAdapter: () => void = () => undefined;
+
+        const httpError = (config: InternalAxiosRequestConfig, status: number) => new AxiosError(
+            `Request failed with status code ${status}`,
+            AxiosError.ERR_BAD_RESPONSE,
+            config,
+            undefined,
+            { config, data: { success: false, error: { code: 'X', message: 'x' } }, headers: {}, status, statusText: String(status) },
+        );
+        const stubLocation = () => {
+            const location = { pathname: '/work-orders/wo-1', search: '?tab=checklist', hash: '#step-2', href: 'http://localhost/work-orders/wo-1?tab=checklist#step-2', origin: 'http://localhost' };
+            Object.defineProperty(window, 'location', { value: location, configurable: true, writable: true });
+            return location;
+        };
+        /** Every API call answers 401 (expired access token); `refresh` decides how /auth/refresh fails. */
+        const install = async (refresh: (config: InternalAxiosRequestConfig) => never) => {
+            const client = await import('./client');
+            const sessionRefresh = await import('./sessionRefresh');
+            const requests: string[] = [];
+            const adapter: AxiosAdapter = async (config) => {
+                requests.push(config.url ?? '');
+                if (config.url === '/csrf-token') return { config, data: {}, headers: {}, status: 200, statusText: 'OK' };
+                if (config.url === '/auth/refresh') return refresh(config);
+                throw httpError(config, 401);
+            };
+            const previousApiAdapter = client.default.defaults.adapter;
+            client.default.defaults.adapter = adapter;
+            restoreApiAdapter = () => { client.default.defaults.adapter = previousApiAdapter; };
+            restoreRefreshAdapter = sessionRefresh._setSessionRefreshAdapterForTesting(adapter);
+            sessionRefresh._resetSessionRefreshForTesting();
+            // The refresh client sends the double-submit CSRF token it reads from the cookie.
+            Object.defineProperty(document, 'cookie', { configurable: true, get: () => 'csrf-token=t', set: () => undefined });
+            useAuthStore.getState().login('expired-access', 'refresh', { id: 'u1', email: 'u@example.com', name: 'U', role: 'TECHNICIAN', companyId: 'c1', companyName: 'C' });
+            return { api: client.default, requests };
+        };
+
+        afterEach(() => {
+            Object.defineProperty(window, 'location', { value: realLocation, configurable: true, writable: true });
+            Object.defineProperty(navigator, 'onLine', { value: true, configurable: true });
+            restoreApiAdapter();
+            restoreRefreshAdapter();
+            if (originalCookie) Object.defineProperty(document, 'cookie', originalCookie);
+            else Reflect.deleteProperty(document, 'cookie');
+            useAuthStore.getState().logout();
+        });
+
+        it.each([401, 403])('a %s refusal ends the session, says why and returns the user to this page', async (status) => {
+            const location = stubLocation();
+            const { api } = await install((config) => { throw httpError(config, status); });
+
+            await expect(api.get('/work-orders')).rejects.toBeTruthy();
+
+            expect(useAuthStore.getState().isAuthenticated).toBe(false);
+            expect(location.href).toBe('/login?reason=expired&next=%2Fwork-orders%2Fwo-1%3Ftab%3Dchecklist%23step-2');
+        });
+
+        it.each([
+            ['a lost connection', (config: InternalAxiosRequestConfig) => { throw new AxiosError('Network Error', AxiosError.ERR_NETWORK, config); }],
+            ['a timeout', (config: InternalAxiosRequestConfig) => { throw new AxiosError('timeout of 30000ms exceeded', AxiosError.ECONNABORTED, config); }],
+            ['a server error', (config: InternalAxiosRequestConfig) => { throw httpError(config, 503); }],
+        ])('%s keeps the session and the page and fails only the request', async (_label, refresh) => {
+            const location = stubLocation();
+            const { api } = await install(refresh as (config: InternalAxiosRequestConfig) => never);
+
+            await expect(api.get('/work-orders')).rejects.toBeTruthy();
+
+            expect(useAuthStore.getState()).toMatchObject({ isAuthenticated: true, token: 'expired-access' });
+            expect(location.href).toBe('http://localhost/work-orders/wo-1?tab=checklist#step-2');
+        });
+
+        it('a rotation that stays pending (its answer was lost) ends the session with the notice and drops the cookie', async () => {
+            vi.useFakeTimers();
+            try {
+                const location = stubLocation();
+                const { api, requests } = await install((config) => {
+                    throw new AxiosError('Conflict', AxiosError.ERR_BAD_REQUEST, config, undefined, {
+                        config, data: { error: { code: 'REFRESH_ALREADY_ROTATED' } }, headers: {}, status: 409, statusText: 'Conflict',
+                    });
+                });
+
+                const request = api.get('/work-orders').catch((error: unknown) => error);
+                await vi.advanceTimersByTimeAsync(31_000);
+                await request;
+
+                expect(requests[requests.length - 1]).toBe('/auth/logout');
+                expect(useAuthStore.getState().isAuthenticated).toBe(false);
+                expect(location.href).toBe('/login?reason=expired&next=%2Fwork-orders%2Fwo-1%3Ftab%3Dchecklist%23step-2');
+            } finally {
+                vi.useRealTimers();
+            }
+        });
+
+        it('offline, refreshes once for requests failing together, and tries again only on the next request', async () => {
+            Object.defineProperty(navigator, 'onLine', { value: false, configurable: true });
+            const location = stubLocation();
+            const { api, requests } = await install((config) => { throw new AxiosError('Network Error', AxiosError.ERR_NETWORK, config); });
+
+            const together = await Promise.allSettled([api.get('/work-orders'), api.get('/dashboard/stats')]);
+            expect(together.map((result) => result.status)).toEqual(['rejected', 'rejected']);
+            expect(requests.filter((url) => url === '/auth/refresh')).toHaveLength(1);
+
+            await expect(api.get('/work-orders')).rejects.toBeTruthy();
+            expect(requests.filter((url) => url === '/auth/refresh')).toHaveLength(2);
+            expect(useAuthStore.getState().isAuthenticated).toBe(true);
+            expect(location.href).toBe('http://localhost/work-orders/wo-1?tab=checklist#step-2');
+        });
     });
 
     it('leaves workspace selection expiry to its screen instead of attempting a refresh', async () => {

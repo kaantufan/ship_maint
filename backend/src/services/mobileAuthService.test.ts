@@ -169,7 +169,10 @@ type LoginHarnessOptions = {
     minimumPublicLatencyMs?: number;
     monotonicNowMs?: () => number;
     delay?: (milliseconds: number) => Promise<void>;
-    existingDevice?: { id: string; publicKey: string | null } | null;
+    existingDevice?: { id: string; publicKey: string | null; isActive?: boolean; revokedAt?: Date | null; refreshExpiresAt?: Date | null; authzFingerprint?: string | null } | null;
+    /** Live web sessions and other live mobile installations the device limit counts. */
+    liveWebSessions?: number;
+    otherLiveMobileDevices?: number;
 };
 
 function loginHarness(
@@ -185,10 +188,12 @@ function loginHarness(
         findUnique: vi.fn().mockResolvedValue(options.existingDevice ?? null),
         upsert: vi.fn().mockResolvedValue({ id: DEVICE_ID }),
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+        count: vi.fn().mockResolvedValue(options.otherLiveMobileDevices ?? 0),
     };
     const tx = {
         user: { findFirst: vi.fn().mockResolvedValue(transactionPrincipal) },
         mobileDevice,
+        deviceSession: { count: vi.fn().mockResolvedValue(options.liveWebSessions ?? 0) },
         mobileDeletionRequest: { findFirst: vi.fn().mockResolvedValue({ id: '00000000-0000-4000-8000-000000000090' }) },
         activityLog: { create: vi.fn().mockResolvedValue({}) },
         $queryRaw: authorityQuery(authoritativeLockId, () => authoritativeTransactionPrincipal),
@@ -334,7 +339,9 @@ describe('mobile auth service hostile boundaries', () => {
                     upsert: vi.fn().mockResolvedValue({ id: DEVICE_ID }),
                     findUnique: vi.fn().mockResolvedValue(null),
                     updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+                    count: vi.fn().mockResolvedValue(0),
                 },
+                deviceSession: { count: vi.fn().mockResolvedValue(0) },
                 mobilePushToken: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
                 activityLog: { create: vi.fn().mockResolvedValue({}) },
                 $queryRaw: authorityQuery(SUBSCRIPTION_ID, () => user(passwordHash)),
@@ -559,11 +566,136 @@ describe('mobile auth service hostile boundaries', () => {
                     installationId: '00000000-0000-4000-8000-000000000010',
                 },
             },
-            select: { id: true, publicKey: true },
+            select: { id: true, publicKey: true, isActive: true, revokedAt: true, refreshExpiresAt: true, authzFingerprint: true },
         });
         for (const [call] of harness.mobileDevice.upsert.mock.calls) {
             expect(call.update).not.toHaveProperty('publicKey');
         }
+    });
+
+    describe('two-device limit shared with web sessions', () => {
+        /**
+         * `otherDeviceFingerprint` gives one other installation that fingerprint, built from the current one;
+         * `existingDeviceFingerprint` stamps `options.existingDevice` the same way.
+         */
+        const loginWith = async (
+            options: LoginHarnessOptions,
+            otherDeviceFingerprint?: (current: string) => string,
+            existingDeviceFingerprint?: (current: string) => string,
+        ) => {
+            const passwordHash = await bcrypt.hash('correct-horse-battery-staple', 4);
+            const principal = accountGraph(passwordHash, 'ACTIVE');
+            const harness = loginHarness(principal, principal, { locked: false }, options);
+            if (existingDeviceFingerprint && options.existingDevice) {
+                harness.mobileDevice.findUnique.mockResolvedValue({
+                    ...options.existingDevice,
+                    authzFingerprint: existingDeviceFingerprint(buildUserAuthorizationVersion(principal)),
+                });
+            }
+            if (otherDeviceFingerprint) {
+                const stored = otherDeviceFingerprint(buildUserAuthorizationVersion(principal));
+                harness.mobileDevice.count.mockImplementation(async ({ where }: { where: { authzFingerprint: string } }) => (
+                    where.authzFingerprint === stored ? 1 : 0
+                ));
+            }
+            const issueRefreshToken = vi.spyOn(harness.service.tokenService, 'issueRefreshToken');
+            const challenge = await issueLoginChallenge(harness.service, principal);
+            const result = harness.service.login({
+                challengeToken: challenge.challengeToken, identifier: principal.email,
+                password: 'correct-horse-battery-staple',
+                integritySignals: { provider: 'UNAVAILABLE', verdict: 'NOT_CONFIGURED', generatedAt: NOW.toISOString() },
+            }, { ipAddress: '127.0.0.1', userAgent: 'test' }, 2);
+            return { harness, issueRefreshToken, principal, result };
+        };
+
+        it('refuses a new installation when one web session and one other installation are live', async () => {
+            const { harness, issueRefreshToken, principal, result } = await loginWith({ liveWebSessions: 1, otherLiveMobileDevices: 1 });
+
+            await expect(result).rejects.toMatchObject({ statusCode: 409, code: 'MOBILE_DEVICE_LIMIT_REACHED' });
+            expect(harness.tx.deviceSession.count).toHaveBeenCalledWith({
+                where: expect.objectContaining({
+                    userId: USER_ID, companyId: COMPANY_ID, isActive: true,
+                    refreshToken: { is: { revokedAt: null, expiresAt: { gt: NOW } } },
+                }),
+            });
+            expect(harness.mobileDevice.count).toHaveBeenCalledWith({
+                where: expect.objectContaining({
+                    companyId: COMPANY_ID, userId: USER_ID, isActive: true, revokedAt: null,
+                    authzFingerprint: expect.stringMatching(/^v2:[a-f0-9]{64}$/),
+                    installationId: { not: '00000000-0000-4000-8000-000000000010' },
+                }),
+            });
+            // The limit counts against the same fingerprint this login would store on the device.
+            expect(harness.mobileDevice.count.mock.calls[0][0].where.authzFingerprint).toBe(buildUserAuthorizationVersion(principal));
+            expect(harness.mobileDevice.upsert).not.toHaveBeenCalled();
+            expect(issueRefreshToken).not.toHaveBeenCalled();
+            // The password was right: the refusal must not count toward the account lock.
+            expect(harness.recordLoginAttempt).not.toHaveBeenCalledWith(expect.anything(), expect.anything(), false, expect.anything(), expect.anything());
+        });
+
+        it('does not count another installation whose fingerprint is stale', async () => {
+            // Mobile refresh revokes it, so it can never sign in again and must not hold a slot.
+            const { harness, result } = await loginWith({ liveWebSessions: 1 }, () => `v2:${'0'.repeat(64)}`);
+
+            await expect(result).resolves.toMatchObject({ outcome: 'SESSION' });
+            expect(harness.mobileDevice.upsert).toHaveBeenCalledOnce();
+        });
+
+        it('counts another installation whose fingerprint is current', async () => {
+            const { harness, result } = await loginWith({ liveWebSessions: 1 }, (current) => current);
+
+            await expect(result).rejects.toMatchObject({ statusCode: 409, code: 'MOBILE_DEVICE_LIMIT_REACHED' });
+            expect(harness.mobileDevice.upsert).not.toHaveBeenCalled();
+        });
+
+        it('admits a new installation when only one other device is live', async () => {
+            const { harness, result } = await loginWith({ liveWebSessions: 1 });
+
+            await expect(result).resolves.toMatchObject({ outcome: 'SESSION' });
+            expect(harness.mobileDevice.upsert).toHaveBeenCalledOnce();
+        });
+
+        it('lets an installation that is still signed in sign in again at the limit', async () => {
+            const { harness, result } = await loginWith({
+                existingDevice: {
+                    id: DEVICE_ID, publicKey: null, isActive: true, revokedAt: null,
+                    refreshExpiresAt: new Date(NOW.getTime() + 86_400_000),
+                },
+                liveWebSessions: 2,
+                otherLiveMobileDevices: 1,
+            }, undefined, (current) => current);
+
+            await expect(result).resolves.toMatchObject({ outcome: 'SESSION' });
+            expect(harness.mobileDevice.upsert).toHaveBeenCalledOnce();
+        });
+
+        it('counts an installation with a stale fingerprint signing in again as a new device', async () => {
+            // Its row still looks active, but it can never refresh; skipping the check would let
+            // a password change plus re-sign-ins exceed the limit.
+            const { harness, result } = await loginWith({
+                existingDevice: {
+                    id: DEVICE_ID, publicKey: null, isActive: true, revokedAt: null,
+                    refreshExpiresAt: new Date(NOW.getTime() + 86_400_000),
+                },
+                liveWebSessions: 2,
+            }, undefined, () => `v2:${'0'.repeat(64)}`);
+
+            await expect(result).rejects.toMatchObject({ statusCode: 409, code: 'MOBILE_DEVICE_LIMIT_REACHED' });
+            expect(harness.mobileDevice.upsert).not.toHaveBeenCalled();
+        });
+
+        it('counts a signed-out installation signing in again as a new device', async () => {
+            const { harness, result } = await loginWith({
+                existingDevice: {
+                    id: DEVICE_ID, publicKey: null, isActive: false, revokedAt: NOW,
+                    refreshExpiresAt: new Date(NOW.getTime() + 86_400_000),
+                },
+                liveWebSessions: 2,
+            });
+
+            await expect(result).rejects.toMatchObject({ statusCode: 409, code: 'MOBILE_DEVICE_LIMIT_REACHED' });
+            expect(harness.mobileDevice.upsert).not.toHaveBeenCalled();
+        });
     });
 
     it('rejects a different key for an existing installation before session mutation or token issuance', async () => {

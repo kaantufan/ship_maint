@@ -11,6 +11,7 @@ import {
     type EquipmentWriteResult,
 } from '../../services/api/equipmentImport';
 import { apiErrorCode, apiErrorMessage, localizeApiErrorMessage } from '../../lib/apiError';
+import PlanLimitLink from '../PlanLimitLink';
 
 // File-format headers, not UI text: the server accepts exactly these Turkish and English names (equipmentCsv.ts).
 const TEMPLATE_HEADERS = {
@@ -143,7 +144,8 @@ export default function EquipmentImportPanel({ facilityId, onImported }: Equipme
     const [duplicates, setDuplicates] = useState<EquipmentDuplicateMode>('skip');
     // One id per confirmed preview: retrying after a lost response cannot import twice.
     const [operationId, setOperationId] = useState('');
-    const [error, setError] = useState<string | null>(null);
+    // The failure itself, so a package-limit refusal can offer the way to the packages.
+    const [error, setError] = useState<unknown>(null);
     const [result, setResult] = useState<EquipmentWriteResult | null>(null);
     const locale = i18n.language || 'en';
 
@@ -169,7 +171,7 @@ export default function EquipmentImportPanel({ facilityId, onImported }: Equipme
             setOperationId(crypto.randomUUID());
             setPhase('preview');
         } catch (failure) {
-            setError(errorText(failure));
+            setError(failure);
             setPhase('idle');
         }
     };
@@ -183,7 +185,7 @@ export default function EquipmentImportPanel({ facilityId, onImported }: Equipme
             setPhase('done');
             onImported();
         } catch (failure) {
-            setError(errorText(failure));
+            setError(failure);
             // The preview no longer matches what the server has (or already did): check again, with a new operation id.
             if (['FILE_CHANGED', 'OPERATION_REUSED'].includes(apiErrorCode(failure) ?? '')) {
                 setPreview(null);
@@ -230,7 +232,12 @@ export default function EquipmentImportPanel({ facilityId, onImported }: Equipme
                 />
             </div>
 
-            {error && <p role="alert" className="rounded-[var(--n-radius-card)] border border-n-crit/30 bg-n-crit/5 p-3 text-sm text-n-crit">{error}</p>}
+            {error !== null && (
+                <div role="alert" className="rounded-[var(--n-radius-card)] border border-n-crit/30 bg-n-crit/5 p-3 text-sm text-n-crit">
+                    <p>{errorText(error)}</p>
+                    <PlanLimitLink error={error} />
+                </div>
+            )}
 
             {result && <WriteResult result={result} />}
 

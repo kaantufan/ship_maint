@@ -21,7 +21,7 @@ describe('TrialBanner copy contract', () => {
         expect(tr.trial.daysLeft).toContain('{{count}}');
     });
 
-    it('routes plan changes to the dedicated subscription management page', async () => {
+    it('routes plan changes to the subscription page that lists the packages', async () => {
         asRole('ADMIN');
         render(
             <MemoryRouter>
@@ -29,7 +29,7 @@ describe('TrialBanner copy contract', () => {
             </MemoryRouter>,
         );
 
-        expect(await screen.findByRole('link')).toHaveAttribute('href', '/settings/subscription/unavailable');
+        expect(await screen.findByRole('link')).toHaveAttribute('href', '/settings/subscription');
     });
 
     it('hides the ADMIN-only subscription link from other roles', () => {
@@ -64,8 +64,8 @@ describe('TrialBanner copy contract', () => {
         );
 
         expect(screen.getByText('trial.pilotDaysLeft')).toBeInTheDocument();
-        expect(en.trial.pilotDaysLeft).toContain('Fleet Pilot');
-        expect(tr.trial.pilotDaysLeft).toContain('Filo pilotu');
+        expect(en.trial.pilotDaysLeft).toContain('pilot');
+        expect(tr.trial.pilotDaysLeft).toContain('Pilotunuzda');
         expect(tr.trial.pilotDaysLeft).toContain('{{count}}');
     });
 

@@ -44,7 +44,6 @@ export interface RegistrationRequest {
     subdomain: string;
     name: string;
     email: string;
-    password: string;
     turnstileToken: string;
     acceptedTerms: true;
     termsVersion: typeof SELF_REGISTRATION_LEGAL_VERSION;
@@ -98,7 +97,7 @@ export interface VerifyEmailResponse {
     expiresIn?: number;
     active?: boolean;
     status?: 'PENDING_ADMIN_APPROVAL';
-    /** `ACTIVE` or `PENDING_ADMIN_APPROVAL` for self-registered owners; unknown values fall back to the legacy fields. */
+    /** `PENDING_ADMIN_APPROVAL` for a self-registered evaluation owner; that answer still carries `setupToken`. */
     registrationOutcome?: string;
 }
 

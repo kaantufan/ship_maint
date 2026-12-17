@@ -11,7 +11,9 @@ const {
   mockExportToJSON,
   mockExportToPDF,
   mockResolveInventoryReaderScope,
+  mockActivityLogCreate,
 } = vi.hoisted(() => ({
+  mockActivityLogCreate: vi.fn(),
   mockAssertEntityFacilityAccess: vi.fn(),
   mockGetAccessibleFacilityIds: vi.fn(),
   mockGetTenantPrisma: vi.fn(),
@@ -66,6 +68,10 @@ vi.mock('../services/reporting/pdfGenerator', () => ({
 
 vi.mock('../config/logger', () => ({
   default: { error: vi.fn(), info: vi.fn(), warn: vi.fn() },
+}));
+
+vi.mock('../config/database', () => ({
+  prisma: { activityLog: { create: mockActivityLogCreate } },
 }));
 
 import reportsRouter from './reports';
@@ -891,6 +897,40 @@ describe('saved report isolation', () => {
       },
     });
     expect(JSON.stringify(res.body)).not.toContain('internal size detail');
+  });
+
+  it('records who exported which saved report, and nothing when the export fails', async () => {
+    mockActivityLogCreate.mockResolvedValue({});
+    db.report.findFirst.mockResolvedValue(savedReport());
+    const handler = getHandler('get', '/:id/export/:format');
+    const req = createMockReq({
+      user: createMockUser({ role: UserRole.VIEWER }),
+      params: { id: 'report-1', format: 'csv' },
+    });
+    const res = createResponse();
+    res.setHeader = vi.fn();
+
+    await handler(req, res);
+
+    expect(res.statusCode).toBe(200);
+    expect(mockActivityLogCreate).toHaveBeenCalledOnce();
+    expect(mockActivityLogCreate.mock.calls[0][0].data).toMatchObject({
+      action: 'DOWNLOAD',
+      eventCode: 'DATA_EXPORTED',
+      category: 'REPORT',
+      entityType: 'Report',
+      entityId: 'report-1',
+      companyId: 'company-1',
+      outcome: 'SUCCESS',
+      metadata: expect.objectContaining({ format: 'csv', reportType: 'WO_SUMMARY' }),
+    });
+
+    mockActivityLogCreate.mockClear();
+    mockExportToCSV.mockImplementationOnce(() => {
+      throw new ReportExportLimitError('too large');
+    });
+    await handler(req, createResponse());
+    expect(mockActivityLogCreate).not.toHaveBeenCalled();
   });
 
   it('returns 503 with Retry-After when the PDF browser pool is saturated', async () => {

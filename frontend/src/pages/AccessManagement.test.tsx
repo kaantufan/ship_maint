@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 
 const { mockTenantAccessAPI, mockRanksAPI, mockToast } = vi.hoisted(() => ({
@@ -57,7 +57,7 @@ vi.mock('react-i18next', () => ({
             'accessManagement.invitation.alreadyQueuedWithDate': 'An invitation is already queued. The refreshed status is authoritative; check it before retrying after {{date}}.',
             'accessManagement.invitation.queueOutcomeUnknown': 'Neryth could not confirm whether the invitation was queued. Check the refreshed status before retrying.',
             'accessManagement.invitation.requestRejected': 'The invitation request was not accepted. Check the refreshed status before trying again.',
-            'accessManagement.userLimitReached': 'Your plan active-user limit has been reached. Deactivate an unused account or upgrade your plan.',
+            'accessManagement.userLimitReached': 'Operation-user limit reached. Requesters and viewers are free.',
             'accessManagement.invitation.targetIneligible': 'This account is not eligible for an invitation. Check the refreshed account status.',
             'accessManagement.invitation.explanation.deferred': 'The provider temporarily deferred delivery and may retry it.',
             'accessManagement.invitation.explanation.deferredNeryth': 'The delivery attempt was temporarily delayed. Neryth will retry automatically.',
@@ -375,6 +375,21 @@ describe('Access Management', () => {
         expect(screen.getByRole('combobox', { name: /access role ada lovelace/i })).toHaveValue('TECHNICIAN');
     });
 
+    it('shows the operation-user limit when a role change would exceed it', async () => {
+        mockTenantAccessAPI.changeRole.mockRejectedValue({
+            response: { status: 403, data: { error: { code: 'USER_LIMIT_REACHED', message: 'limit' } } },
+        });
+        renderPage('ADMIN');
+
+        const roleSelect = await screen.findByRole('combobox', { name: /access role ada lovelace/i });
+        fireEvent.change(roleSelect, { target: { value: 'MANAGER' } });
+
+        await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith('Operation-user limit reached. Requesters and viewers are free.'));
+        // The page alert, not only the passing toast, leads the admin to the packages.
+        expect(within(screen.getByRole('alert')).getByRole('link', { name: 'subscription.contactUpgrade' }))
+            .toHaveAttribute('href', '/settings/subscription');
+    });
+
     it('creates a user from the dedicated account-lifecycle surface', async () => {
         mockTenantAccessAPI.create.mockResolvedValue({ data: accessUser });
         renderPage('ADMIN');
@@ -513,8 +528,10 @@ describe('Access Management', () => {
         fireEvent.submit(screen.getByRole('dialog').querySelector('form') as HTMLFormElement);
 
         await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith(
-            'Your plan active-user limit has been reached. Deactivate an unused account or upgrade your plan.',
+            'Operation-user limit reached. Requesters and viewers are free.',
         ));
+        expect(within(screen.getByRole('dialog')).getByRole('link', { name: 'subscription.contactUpgrade' }))
+            .toHaveAttribute('href', '/settings/subscription');
     });
 
     it('opens the deep-linked create dialog with initial focus inside its first form control', async () => {

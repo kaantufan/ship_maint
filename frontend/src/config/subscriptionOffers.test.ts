@@ -5,8 +5,11 @@ import {
     adminPlanLabel,
     availableUpgradeOffers,
     freePlanLimits,
+    hasNoSiteLimit,
     hasNoUserLimit,
     defaultTenantLimits,
+    parseOptionalLimit,
+    planHasUnlimitedSites,
     planNameKey,
     planNameKeyForOffer,
 } from './subscriptionOffers';
@@ -55,24 +58,37 @@ describe('subscription offer presentation contract', () => {
         expect(adminPlanLabel('custom-x', t)).toBe('custom-x');
     });
 
-    it('starts a new tenant at the smallest fleet of its plan', () => {
-        expect(defaultTenantLimits('basic')).toEqual({ maxUsers: 5, maxFacilities: 1 });
-        expect(defaultTenantLimits('pro')).toEqual({ maxUsers: 999, maxFacilities: 4 });
+    it('starts a new tenant at its package limits, with 999 for unlimited sites and contract users', () => {
         expect(defaultTenantLimits('free')).toEqual({ maxUsers: 3, maxFacilities: 1 });
+        expect(defaultTenantLimits('basic')).toEqual({ maxUsers: 8, maxFacilities: 999 });
+        expect(defaultTenantLimits('pro')).toEqual({ maxUsers: 25, maxFacilities: 999 });
+        expect(defaultTenantLimits('evaluation')).toEqual({ maxUsers: 25, maxFacilities: 999 });
+        expect(defaultTenantLimits('enterprise')).toEqual({ maxUsers: 999, maxFacilities: 999 });
     });
 
-    it('treats 999 or more users as the catalog no-user-limit tier', () => {
+    it('treats 999 or more users or sites as no limit', () => {
         expect([hasNoUserLimit(15), hasNoUserLimit(998), hasNoUserLimit(999), hasNoUserLimit(1200)]).toEqual([false, false, true, true]);
+        expect([hasNoSiteLimit(1), hasNoSiteLimit(998), hasNoSiteLimit(999)]).toEqual([false, false, true]);
+    });
+
+    it('knows which plans include unlimited sites', () => {
+        expect(['free', 'evaluation', 'basic', 'team', 'pro', 'professional', 'enterprise', 'custom-x'].map(planHasUnlimitedSites))
+            .toEqual([false, true, true, true, true, true, true, false]);
+    });
+
+    it('parses an optional admin limit: empty is the plan default, anything else a whole number in range', () => {
+        expect(['', '  ', '1', '2000', '0', '-1', '1.5', 'abc', '1001'].map((raw) => parseOptionalLimit(raw, 1000)))
+            .toEqual([null, null, 1, undefined, undefined, undefined, undefined, undefined, undefined]);
     });
 
     it('reads the Free plan limits from the catalog', () => {
-        expect(freePlanLimits()).toEqual({ users: 3, facilities: 1, storageMiB: 250, aiAssists: 10 });
+        expect(freePlanLimits()).toEqual({ users: 3, sites: 1, equipment: 100, storageMiB: 250, aiAssists: 20 });
     });
 
-    it('carries the published per-vessel prices, free of checkout, on every upgrade offer', () => {
+    it('carries the published package prices, free of checkout, on every upgrade offer', () => {
         expect(availableUpgradeOffers('free').map((offer) => [offer.id, offer.pricingAvailability, offer.price])).toEqual([
-            ['starter', 'list_price', { currency: 'USD', perVesselMonthly: 99, perVesselMonthlyAnnual: 79 }],
-            ['pro', 'list_price', { currency: 'USD', perVesselMonthly: 129, perVesselMonthlyAnnual: 105 }],
+            ['starter', 'list_price', { currency: 'USD', monthly: 119, monthlyAnnual: 99 }],
+            ['pro', 'list_price', { currency: 'USD', monthly: 299, monthlyAnnual: 249 }],
             ['enterprise', 'contract_only', null],
         ]);
         expect(COMMERCIAL_OFFERS.every((offer) => offer.checkoutUrl === null && offer.paidCheckoutEnabled === false)).toBe(true);

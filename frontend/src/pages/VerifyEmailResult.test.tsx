@@ -39,7 +39,7 @@ describe('VerifyEmailResult', () => {
         expect(screen.getByRole('link', { name: 'auth.verifyEmail.goToLogin' })).toHaveAttribute('href', '/login');
     });
 
-    it('shows a pending administrator approval result without claiming that the evaluation started', async () => {
+    it('falls back to the pending result when an approval answer carries no setup token', async () => {
         mockAuthAPI.verifyEmail.mockResolvedValue({
             success: true,
             active: false,
@@ -54,14 +54,41 @@ describe('VerifyEmailResult', () => {
         expect(screen.queryByLabelText('auth.verifyEmail.newPassword')).not.toBeInTheDocument();
     });
 
-    it('tells an open-sign-up owner the workspace is ready, with a primary sign-in link and no approval wording', async () => {
+    it('lets an evaluation owner set the password first, then shows the pending approval without claiming the evaluation started', async () => {
         mockAuthAPI.verifyEmail.mockResolvedValue({
             success: true,
-            active: true,
-            registrationOutcome: 'ACTIVE',
+            active: false,
+            status: 'PENDING_ADMIN_APPROVAL',
+            registrationOutcome: 'PENDING_ADMIN_APPROVAL',
+            setupToken: 'evaluation-owner-setup-token-long-enough',
+            expiresIn: 1800,
+        });
+
+        renderPage('/verify-email?token=pending-approval-token');
+
+        expect(await screen.findByRole('heading', { name: 'auth.verifyEmail.passwordTitle' })).toBeInTheDocument();
+        fireEvent.change(screen.getByLabelText('auth.verifyEmail.newPassword'), { target: { value: 'StrongPass123' } });
+        fireEvent.change(screen.getByLabelText('auth.verifyEmail.confirmPassword'), { target: { value: 'StrongPass123' } });
+        fireEvent.click(screen.getByRole('button', { name: 'auth.verifyEmail.completeSetup' }));
+
+        await waitFor(() => expect(mockAuthAPI.setPassword).toHaveBeenCalledWith('evaluation-owner-setup-token-long-enough', 'StrongPass123'));
+        expect(await screen.findByRole('heading', { name: 'verifyEmailResult.pendingApprovalTitle' })).toBeInTheDocument();
+        expect(screen.queryByRole('heading', { name: 'verifyEmailResult.readyTitle' })).not.toBeInTheDocument();
+    });
+
+    it('lets an open-sign-up owner set the password, then says the workspace is ready with a primary sign-in link', async () => {
+        mockAuthAPI.verifyEmail.mockResolvedValue({
+            success: true,
+            setupToken: 'open-owner-setup-token-long-enough',
+            expiresIn: 1800,
         });
 
         renderPage('/verify-email?token=open-token');
+
+        expect(await screen.findByRole('heading', { name: 'auth.verifyEmail.passwordTitle' })).toBeInTheDocument();
+        fireEvent.change(screen.getByLabelText('auth.verifyEmail.newPassword'), { target: { value: 'StrongPass123' } });
+        fireEvent.change(screen.getByLabelText('auth.verifyEmail.confirmPassword'), { target: { value: 'StrongPass123' } });
+        fireEvent.click(screen.getByRole('button', { name: 'auth.verifyEmail.completeSetup' }));
 
         expect(await screen.findByRole('heading', { name: 'verifyEmailResult.readyTitle' })).toBeInTheDocument();
         expect(screen.getByText('verifyEmailResult.readyBody')).toBeInTheDocument();
@@ -71,17 +98,7 @@ describe('VerifyEmailResult', () => {
         expect(document.body).not.toHaveTextContent(/pendingApproval/);
     });
 
-    it('lets registrationOutcome win over the legacy flags in both directions', async () => {
-        mockAuthAPI.verifyEmail.mockResolvedValue({
-            success: true,
-            active: false,
-            status: 'PENDING_ADMIN_APPROVAL',
-            registrationOutcome: 'ACTIVE',
-        });
-        const { unmount } = renderPage('/verify-email?token=a');
-        expect(await screen.findByRole('heading', { name: 'verifyEmailResult.readyTitle' })).toBeInTheDocument();
-        unmount();
-
+    it('lets a pending-approval outcome win over a stray active flag', async () => {
         mockAuthAPI.verifyEmail.mockResolvedValue({
             success: true,
             active: true,
@@ -170,7 +187,7 @@ describe('VerifyEmailResult', () => {
             'one-time-setup-token-with-sufficient-length',
             'StrongPass123',
         ));
-        expect(await screen.findByRole('heading', { name: 'verifyEmailResult.successTitle' })).toBeInTheDocument();
+        expect(await screen.findByRole('heading', { name: 'verifyEmailResult.readyTitle' })).toBeInTheDocument();
         expect(document.body.innerHTML).not.toContain('one-time-setup-token-with-sufficient-length');
     });
 
@@ -275,21 +292,29 @@ describe('VerifyEmailResult', () => {
         expect(await screen.findByRole('alert')).toHaveTextContent('auth.verifyEmail.setupFailed');
     });
 
-    it('treats an already-consumed setup token as successful without exposing it', async () => {
-        mockAuthAPI.verifyEmail.mockResolvedValue({
-            success: true,
-            setupToken: 'already-set-token-with-sufficient-length',
-            expiresIn: 900,
-        });
-        mockAuthAPI.setPassword.mockRejectedValue({ response: { data: { error: { code: 'ALREADY_SET' } } } });
-        renderPage();
-        await screen.findByRole('heading', { name: 'auth.verifyEmail.passwordTitle' });
-        fireEvent.change(screen.getByLabelText('auth.verifyEmail.newPassword'), { target: { value: 'StrongPass123' } });
-        fireEvent.change(screen.getByLabelText('auth.verifyEmail.confirmPassword'), { target: { value: 'StrongPass123' } });
-        fireEvent.click(screen.getByRole('button', { name: 'auth.verifyEmail.completeSetup' }));
-        expect(await screen.findByRole('heading', { name: 'verifyEmailResult.successTitle' })).toBeInTheDocument();
-        expect(document.body).not.toHaveTextContent('already-set-token-with-sufficient-length');
-    });
+    it.each(['ALREADY_SET', 'SETUP_CHALLENGE_STALE', 'SETUP_NOT_AVAILABLE'])(
+        'answers %s with the forgot-password way forward, never as success', async (code) => {
+            mockAuthAPI.verifyEmail.mockResolvedValue({
+                success: true,
+                setupToken: 'closed-setup-token-with-sufficient-length',
+                expiresIn: 900,
+            });
+            mockAuthAPI.setPassword.mockRejectedValue({ response: { data: { error: { code } } } });
+            renderPage();
+            await screen.findByRole('heading', { name: 'auth.verifyEmail.passwordTitle' });
+            fireEvent.change(screen.getByLabelText('auth.verifyEmail.newPassword'), { target: { value: 'StrongPass123' } });
+            fireEvent.change(screen.getByLabelText('auth.verifyEmail.confirmPassword'), { target: { value: 'StrongPass123' } });
+            fireEvent.click(screen.getByRole('button', { name: 'auth.verifyEmail.completeSetup' }));
+            expect(await screen.findByRole('heading', { name: 'verifyEmailResult.setupClosedTitle' })).toBeInTheDocument();
+            expect(screen.queryByRole('heading', { name: 'verifyEmailResult.successTitle' })).not.toBeInTheDocument();
+            expect(screen.getByRole('link', { name: 'auth.forgotPassword' })).toHaveAttribute('href', '/forgot-password');
+            expect(screen.getByRole('link', { name: 'auth.verifyEmail.goToLogin' })).toHaveAttribute('href', '/login');
+            // The account is verified already: a new verification link would be another dead end.
+            expect(screen.queryByRole('heading', { name: 'verifyEmailResult.resendTitle' })).not.toBeInTheDocument();
+            expect(screen.queryByLabelText('auth.verifyEmail.newPassword')).not.toBeInTheDocument();
+            expect(document.body).not.toHaveTextContent('closed-setup-token-with-sufficient-length');
+        },
+    );
 
     it('expires a short-lived setup token and clears the password form', async () => {
         mockAuthAPI.verifyEmail.mockResolvedValue({
@@ -299,7 +324,7 @@ describe('VerifyEmailResult', () => {
         });
         renderPage();
         expect(await screen.findByRole('heading', { name: 'auth.verifyEmail.passwordTitle' })).toBeInTheDocument();
-        expect(await screen.findByRole('heading', { name: 'verifyEmailResult.expiredTitle' }, { timeout: 1_000 })).toBeInTheDocument();
+        expect(await screen.findByRole('heading', { name: 'verifyEmailResult.setupClosedTitle' }, { timeout: 1_000 })).toBeInTheDocument();
         expect(screen.queryByLabelText('auth.verifyEmail.newPassword')).not.toBeInTheDocument();
     });
 
@@ -325,7 +350,7 @@ describe('VerifyEmailResult', () => {
         fireEvent.change(screen.getByLabelText('auth.verifyEmail.confirmPassword'), { target: { value: 'StrongPass123' } });
         fireEvent.click(screen.getByRole('button', { name: 'auth.verifyEmail.completeSetup' }));
 
-        expect(await screen.findByRole('heading', { name: 'verifyEmailResult.expiredTitle' })).toBeInTheDocument();
+        expect(await screen.findByRole('heading', { name: 'verifyEmailResult.setupClosedTitle' })).toBeInTheDocument();
         expect(screen.queryByLabelText('auth.verifyEmail.newPassword')).not.toBeInTheDocument();
         expect(document.body).not.toHaveTextContent('Sensitive token detail');
     });

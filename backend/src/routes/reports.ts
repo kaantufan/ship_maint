@@ -19,6 +19,7 @@ import {
 } from '../services/reporting/reportExporter';
 import { PdfCapacityError } from '../services/reporting/pdfGenerator';
 import logger from '../config/logger';
+import { setActivityContext, writeActivityEvent } from '../services/activityEventService';
 import { parsePositiveInteger } from '../utils/queryParams';
 
 const router = Router();
@@ -535,11 +536,20 @@ router.get('/:id/export/:format', authenticate, requireRole('VIEWER'), async (re
       resolved.inventoryScope,
     );
     const filenameBase = `${resolved.reportType}_${new Date().toISOString().slice(0, 10)}`;
+    // GET is outside the audit middleware, so the export row is written here, once the file exists.
+    const recordExport = () => {
+      setActivityContext(req, {
+        eventCode: 'DATA_EXPORTED', category: 'REPORT', entityType: 'Report', entityId: req.params.id,
+        safeMetadata: { format, reportType: resolved.reportType },
+      });
+      void writeActivityEvent(req, 'SUCCESS');
+    };
 
     if (format === 'csv') {
       const csv = exportToCSV(result);
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
       res.setHeader('Content-Disposition', `attachment; filename="${filenameBase}.csv"`);
+      recordExport();
       return res.send(csv);
     }
 
@@ -550,12 +560,14 @@ router.get('/:id/export/:format', authenticate, requireRole('VIEWER'), async (re
       });
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader('Content-Disposition', `attachment; filename="${filenameBase}.pdf"`);
+      recordExport();
       return res.send(pdfBuffer);
     }
 
     const json = exportToJSON(result);
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="${filenameBase}.json"`);
+    recordExport();
     return res.send(json);
   } catch (error) {
     if (error instanceof PdfCapacityError) {

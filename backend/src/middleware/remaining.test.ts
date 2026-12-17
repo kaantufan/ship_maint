@@ -1147,4 +1147,84 @@ describe('auditMiddleware', () => {
         // logActivity should NOT be called for error status
         expect(mockPrisma.activityLog.create).not.toHaveBeenCalled();
     });
+
+    // U1: rows say which record of which resource was touched, without per-route code.
+    type AuditRequest = Parameters<typeof auditMiddleware>[0];
+    // An earlier test's deferred write can land after clearAllMocks; read the newest row.
+    const lastActivityRow = () => mockPrisma.activityLog.create.mock.calls.at(-1)![0].data;
+
+    function respondTo(req: AuditRequest, statusCode: number, body: unknown) {
+        const res = { json: vi.fn().mockReturnThis(), statusCode } as unknown as Parameters<typeof auditMiddleware>[1];
+        auditMiddleware(req, res, vi.fn());
+        res.json(body);
+        return new Promise((resolve) => setImmediate(resolve));
+    }
+
+    it('derives resource and record id from the matched route and its params', async () => {
+        mockPrisma.activityLog.create.mockResolvedValueOnce({});
+        const req = createMockReq({
+            method: 'POST',
+            user: createMockUser(),
+            params: { id: 'wo-42' },
+        });
+        req.baseUrl = '/api/v1/work-orders';
+        req.route = { path: '/:id/complete' };
+
+        await respondTo(req, 200, { success: true, data: { id: 'wo-42', facilityId: '3c2d1e0f-5a6b-4c7d-8e9f-0a1b2c3d4e07' } });
+
+        const data = lastActivityRow();
+        expect(data).toMatchObject({
+            eventCode: 'GENERIC_MUTATION',
+            entityType: 'work-orders',
+            entityId: 'wo-42',
+            facilityId: '3c2d1e0f-5a6b-4c7d-8e9f-0a1b2c3d4e07',
+            outcome: 'SUCCESS',
+        });
+        expect(data.metadata.routePattern).toBe('/api/v1/work-orders/:id/complete');
+    });
+
+    it('takes the created record id from the response when the route has no params', async () => {
+        mockPrisma.activityLog.create.mockResolvedValueOnce({});
+        const req = createMockReq({ method: 'POST', user: createMockUser() });
+        req.baseUrl = '/api/parts';
+        req.route = { path: '/' };
+
+        await respondTo(req, 201, { data: { id: 'part-9', name: 'Filter' } });
+
+        const data = lastActivityRow();
+        expect(data).toMatchObject({ entityType: 'parts', entityId: 'part-9', facilityId: null });
+        expect(data.metadata.routePattern).toBe('/api/parts');
+    });
+
+    it('keeps a route-set context and only fills its missing record id', async () => {
+        mockPrisma.activityLog.create.mockResolvedValueOnce({});
+        const req = createMockReq({
+            method: 'DELETE',
+            user: createMockUser(),
+            params: { sessionId: 'session-3' },
+        });
+        req.baseUrl = '/api/auth';
+        req.route = { path: '/sessions/:sessionId' };
+        req.activityContext = { eventCode: 'SESSION_REVOKED', category: 'USER_SESSION', entityType: 'Session' };
+
+        await respondTo(req, 200, { success: true });
+
+        expect(lastActivityRow()).toMatchObject({
+            eventCode: 'SESSION_REVOKED',
+            entityType: 'Session',
+            entityId: 'session-3',
+        });
+    });
+
+    it('falls back to a generic row when no route matched', async () => {
+        mockPrisma.activityLog.create.mockResolvedValueOnce({});
+        const req = createMockReq({ method: 'POST', user: createMockUser() });
+
+        await respondTo(req, 200, ['not', 'a', 'record']);
+
+        expect(lastActivityRow()).toMatchObject({
+            entityType: 'Mutation',
+            entityId: null,
+        });
+    });
 });

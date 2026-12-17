@@ -1,16 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { CheckCircle, CircleNotch as Loader2 } from '@phosphor-icons/react';
 import { useTranslation } from 'react-i18next';
 import toast from 'react-hot-toast';
 import NerythLogo from '../components/NerythLogo';
 import { authAPI } from '../services/api';
 import { apiErrorCode } from '../lib/apiError';
+import { safeNavigationPath } from '../lib/safeNavigation';
 import { useAuthStore } from '../store/authStore';
 
 export default function WorkspaceSelect() {
     const { t } = useTranslation();
     const navigate = useNavigate();
+    // Where Login was asked to return (protected deep link or expired-session page), checked again here.
+    const returnTo = safeNavigationPath((useLocation().state as { returnTo?: unknown } | null)?.returnTo) ?? '/';
     const headingRef = useRef<HTMLHeadingElement>(null);
     const submittingRef = useRef(false);
     const pending = useAuthStore((state) => state.pendingWorkspaceSelection);
@@ -51,7 +54,7 @@ export default function WorkspaceSelect() {
             }
             login(response.data.accessToken, response.data.user);
             toast.success(t('auth.welcomeMessage'));
-            navigate('/', { replace: true });
+            navigate(returnTo, { replace: true });
         } catch (error: unknown) {
             clearWorkspaceSelection();
             toast.error(t(apiErrorCode(error) === 'DEVICE_LIMIT_REACHED'

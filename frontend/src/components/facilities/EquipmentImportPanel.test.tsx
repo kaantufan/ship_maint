@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { TFunction } from 'i18next';
+import { MemoryRouter } from 'react-router-dom';
+import { useAuthStore } from '../../store/authStore';
 
 const { mockApi, i18nState } = vi.hoisted(() => ({
     mockApi: { preview: vi.fn(), import: vi.fn(), copyPreview: vi.fn(), copy: vi.fn() },
@@ -150,6 +152,18 @@ describe('EquipmentImportPanel', () => {
         expect(await screen.findByRole('alert')).toHaveTextContent(`equipmentImport.errors.${code}`);
         expect(screen.queryByRole('table')).not.toBeInTheDocument();
         expect(screen.getByLabelText('equipmentImport.chooseFile')).toBeInTheDocument();
+    });
+
+    it('offers an admin the way to the packages when the equipment limit refuses the import', async () => {
+        useAuthStore.setState({ user: { id: 'u', email: 'u@example.com', name: 'U', role: 'ADMIN', companyId: 'c', companyName: 'C' } });
+        mockApi.import.mockRejectedValue(apiError('EQUIPMENT_LIMIT_REACHED'));
+        render(<MemoryRouter><EquipmentImportPanel facilityId="facility-1" onImported={vi.fn()} /></MemoryRouter>);
+        await choose();
+        fireEvent.click(await screen.findByRole('button', { name: 'equipmentImport.confirmImport {"parts":1}' }));
+
+        const alert = await screen.findByRole('alert');
+        expect(within(alert).getByRole('link', { name: 'subscription.contactUpgrade' })).toHaveAttribute('href', '/settings/subscription');
+        useAuthStore.setState({ user: null });
     });
 
     it('offers no import when every row has an error', async () => {

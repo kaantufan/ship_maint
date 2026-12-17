@@ -18,6 +18,7 @@ import {
 import { useAdminCan, useAdminStore } from '../../store/adminStore';
 import { adminAuthAPI } from '../../services/adminApi';
 import NerythLogo from '../../components/NerythLogo';
+import AdminStepUpDialog from '../../components/admin/AdminStepUpDialog';
 import { Button } from '../../components/ui/button';
 import { foldForSearch } from '../../lib/format';
 
@@ -411,6 +412,7 @@ export default function AdminLayout() {
                     </div>
                 </main>
             </div>
+            <AdminStepUpDialog />
         </div>
     );
 }

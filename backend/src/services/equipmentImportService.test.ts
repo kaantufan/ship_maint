@@ -2,9 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMockPrisma, type MockPrismaClient } from '../__tests__/helpers/mockPrisma';
 import { createMockReq, createMockRes, createMockUser } from '../__tests__/helpers';
 
-const { mockGetTenantPrisma } = vi.hoisted(() => ({ mockGetTenantPrisma: vi.fn() }));
+const { mockGetTenantPrisma, mockLock, mockQuota } = vi.hoisted(() => ({
+    mockGetTenantPrisma: vi.fn(),
+    mockLock: vi.fn(async () => undefined),
+    mockQuota: vi.fn(async () => ({ allowed: true, current: 0, max: 100 })),
+}));
 
 vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma: mockGetTenantPrisma }));
+vi.mock('./tenantQuotaService', () => ({ lockTenantQuotaBoundary: mockLock, lockAndCheckTenantQuota: mockQuota }));
 vi.mock('../config/logger', () => ({ default: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() } }));
 // routes/parts.ts (source of buildNewPartSchedule) only needs these from the middleware barrel here.
 vi.mock('../middleware', () => ({
@@ -336,6 +341,26 @@ describe('import transaction', () => {
         expect(lock.sql).toMatch(/FOR NO KEY UPDATE\s*$/);
         expect(lock.values).toEqual(['facility-1', 'company-1']);
         expect(tx.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(tx.$queryRaw.mock.invocationCallOrder[0]);
+    });
+
+    it('takes the company lock before the facility lock (the order routes/facilities.ts uses)', async () => {
+        const candidates = await candidatesFor('Main engine;Pump;;;30;;;;;;');
+        await importEquipmentRows(tenantDb(tx), { ...WRITE, duplicates: 'skip', candidates, fileSha256: 'abc', encoding: 'utf-8' });
+        expect(mockLock).toHaveBeenCalledWith(tx, 'company-1');
+        const companyLock = mockLock.mock.invocationCallOrder.at(-1)!;
+        expect(tx.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(companyLock);
+        expect(companyLock).toBeLessThan(tx.$queryRaw.mock.invocationCallOrder[0]);
+    });
+
+    it('refuses the whole import when current equipment plus the selected rows exceed the limit', async () => {
+        mockQuota.mockResolvedValueOnce({ allowed: false, current: 99, max: 100 });
+        const candidates = await candidatesFor('Main engine;Pump;;;30;;;;;;', 'Generator;Filter;;;90;;;;;;');
+        expect(await importEquipmentRows(tenantDb(tx), { ...WRITE, duplicates: 'skip', candidates, fileSha256: 'abc', encoding: 'utf-8' }))
+            .toEqual({ outcome: 'equipment_limit', current: 99, max: 100, requested: 2 });
+        expect(mockQuota).toHaveBeenLastCalledWith(tx, 'company-1', 'equipment', 2);
+        expect(tx.system.createMany).not.toHaveBeenCalled();
+        expect(tx.part.createMany).not.toHaveBeenCalled();
+        expect(tx.activityLog.create).not.toHaveBeenCalled();
     });
 
     it('reports a facility already locked by another import as busy', async () => {

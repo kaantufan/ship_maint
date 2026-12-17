@@ -221,6 +221,32 @@ export class RefreshAlreadyRotatedError extends Error {
     }
 }
 
+/** Devices a user may be signed in on at once, web and mobile together, whatever the role (anti account-sharing). */
+export const MAX_ACTIVE_DEVICES_PER_USER = 2;
+
+/** Web sessions whose refresh token can still refresh. Call inside a transaction holding the user row lock. */
+export function countLiveWebSessions(tx: any, companyId: string, userId: string, now: Date): Promise<number> {
+    return tx.deviceSession.count({
+        where: { userId, companyId, isActive: true, refreshToken: { is: { revokedAt: null, expiresAt: { gt: now } } } },
+    });
+}
+
+/**
+ * Mobile installations holding a live refresh token, optionally leaving one installation out.
+ * Mobile refresh revokes a device whose fingerprint is not the user's current authorization
+ * version, so only devices carrying `authzFingerprint` can ever refresh again and count.
+ */
+export function countLiveMobileDevices(
+    tx: any, companyId: string, userId: string, now: Date, authzFingerprint: string, exceptInstallationId?: string,
+): Promise<number> {
+    return tx.mobileDevice.count({
+        where: {
+            companyId, userId, isActive: true, revokedAt: null, refreshExpiresAt: { gt: now }, authzFingerprint,
+            ...(exceptInstallationId ? { installationId: { not: exceptInstallationId } } : {}),
+        },
+    });
+}
+
 export class DeviceLimitReachedError extends Error {
     readonly code = 'DEVICE_LIMIT_REACHED';
 
@@ -517,7 +543,7 @@ export class AuthService {
             const existingSession = sessions.find((session) => (
                 isSameDevice(session.userAgent, userAgent)
             ));
-            const maxDevices = authorizationState.role === UserRole.ADMIN ? 5 : 3;
+            const maxDevices = MAX_ACTIVE_DEVICES_PER_USER;
 
             // A session whose refresh token is revoked, expired or already purged can never refresh
             // again (refreshTokens refuses it): its token is revoked and the session switched off.
@@ -562,7 +588,10 @@ export class AuthService {
                 authorizationState.updatedAt = updatedAt;
             }
 
-            if (!existingSession && sessions.length - staleSessions.length >= maxDevices) {
+            // Mobile installations share the limit; mobile login holds this same user row lock.
+            if (!existingSession
+                && sessions.length - staleSessions.length
+                    + await countLiveMobileDevices(tx, companyId, userId, now, buildUserAuthorizationVersion(authorizationState)) >= maxDevices) {
                 // Never silently evict a device here: its already-issued access
                 // JWT and socket would otherwise remain usable until expiry.
                 // Explicit removal performs the full authz-version bump and

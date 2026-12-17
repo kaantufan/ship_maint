@@ -490,6 +490,7 @@
       "hidePassword": "Hide password",
       "connectionFailed": "Cannot connect. Check your internet connection and try again.",
       "rateLimited": "Too many attempts. Wait a few minutes and try again.",
+      "deviceLimit": "You are already signed in on 2 devices. Sign out on one of them, or remove a browser session under Active Sessions in the web app. If you cannot reach any of them, reset your password: this signs you out on every device. Then try again.",
       "tagline": "Maintenance work in your hand, even offline.",
       "forgotPassword": "Forgot password?",
       "organisationAccount": "Your organisation provides your account.",

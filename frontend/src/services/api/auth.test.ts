@@ -79,7 +79,7 @@ describe('auth API login routing', () => {
     it('covers the remaining authentication account endpoints with exact payloads', async () => {
         const registration = {
             companyName: 'Fleet Co', subdomain: 'fleet', name: 'Captain',
-            email: 'captain@example.com', password: 'strong-password',
+            email: 'captain@example.com',
             turnstileToken: 'turnstile-token',
             acceptedTerms: true as const,
             termsVersion: '2026-11-14' as const,

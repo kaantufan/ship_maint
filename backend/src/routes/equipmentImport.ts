@@ -8,6 +8,7 @@ import { createRateLimitStore } from '../middleware/redisRateLimitStore';
 import logger from '../config/logger';
 import { FacilityScopeError, assertEntityFacilityAccess } from '../services/facilityScopeService';
 import { buildErrorResponse } from '../utils/errors';
+import { ACTIVE_EQUIPMENT_WHERE, planService } from '../services/planService';
 import { EQUIPMENT_CSV_MAX_BYTES, EQUIPMENT_CSV_MAX_ROWS, EquipmentCsvError, parseEquipmentCsv } from '../services/equipmentCsv';
 import {
     copyFacilityEquipment,
@@ -97,7 +98,14 @@ function sendWriteOutcome(res: Response, outcome: EquipmentWriteOutcome): void {
     } else if (outcome.outcome === 'operation_reused') {
         res.status(409).json(buildErrorResponse('OPERATION_REUSED', 'This confirmation was already used with a different file or choice, and that attempt may already have imported rows; check again: those rows will show as already existing'));
     } else if (outcome.outcome === 'busy') {
-        res.status(409).json(buildErrorResponse('IMPORT_IN_PROGRESS', 'Another import or copy into this facility is running; try again in a moment'));
+        res.status(409).json(buildErrorResponse('IMPORT_IN_PROGRESS', 'Another import or copy is running in this workspace; try again in a moment'));
+    } else if (outcome.outcome === 'equipment_limit') {
+        const { current, max, requested } = outcome;
+        res.status(403).json(buildErrorResponse(
+            'EQUIPMENT_LIMIT_REACHED',
+            `Equipment limit reached (${max}). Please upgrade your plan.`,
+            { current, max, requested },
+        ));
     } else if (outcome.outcome === 'too_large') {
         res.status(400).json(buildErrorResponse('COPY_TOO_LARGE', `The source facility has more than ${EQUIPMENT_CSV_MAX_ROWS} parts`, { max: EQUIPMENT_CSV_MAX_ROWS }));
     } else {
@@ -130,6 +138,15 @@ function previewRows(rows: PlannedRow[]) {
     }));
 }
 
+/** Equipment already entered and the plan limit, so the preview can warn before the write refuses. */
+async function equipmentCapacity(companyId: string) {
+    const [limits, current] = await Promise.all([
+        planService.getEffectiveLimits(companyId),
+        getTenantPrisma(companyId).part.count({ where: ACTIVE_EQUIPMENT_WHERE }),
+    ]);
+    return { current, max: limits.maxEquipment };
+}
+
 async function readUpload(req: Request) {
     const parsed = parseEquipmentCsv(req.file!.buffer, {
         slashMayBeMonthFirst: typeof req.body.locale === 'string' && /^en\b/i.test(req.body.locale),
@@ -160,6 +177,7 @@ router.post('/:facilityId/equipment-import/preview', ...uploadChain, async (req:
                 separator: parsed.separator,
                 ignoredColumns: parsed.ignoredColumns,
                 summary: summarizePlan(planned),
+                equipmentLimit: await equipmentCapacity(req.user!.companyId),
                 rows: previewRows(planned),
             },
         });
@@ -223,7 +241,7 @@ router.get('/:facilityId/equipment-copy/preview', ...copyChain, async (req: Requ
             return;
         }
         const planned = planEquipmentRows(candidates, await loadFacilityEquipment(db, req.params.facilityId));
-        res.json({ success: true, data: { summary: summarizePlan(planned) } });
+        res.json({ success: true, data: { summary: summarizePlan(planned), equipmentLimit: await equipmentCapacity(req.user!.companyId) } });
     } catch (error) {
         sendFailure(res, error, 'EQUIPMENT_COPY_PREVIEW_FAILED');
     }

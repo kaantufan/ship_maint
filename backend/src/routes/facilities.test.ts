@@ -209,8 +209,9 @@ beforeEach(() => {
         },
     });
     mockPrisma.user.updateMany.mockResolvedValue({ count: 1 });
+    // Free is the plan with a site limit, so the stored maxFacilities override applies.
     mockPrisma.company.findUnique.mockResolvedValue({
-        plan: 'basic',
+        plan: 'free',
         maxUsers: 30,
         maxFacilities: 10,
     } as any);
@@ -746,6 +747,21 @@ describe('Facilities Routes', () => {
             expect(mockPrisma.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
                 mockPrisma.facility.count.mock.invocationCallOrder[0],
             );
+        });
+
+        it('does not cap sites on a paid plan, whatever maxFacilities is stored', async () => {
+            mockPrisma.company.findUnique.mockResolvedValue({ plan: 'basic', maxUsers: 8, maxFacilities: 10 } as any);
+            mockPrisma.facility.count.mockResolvedValue(10);
+            const req = createMockReq({
+                user: createMockUser(),
+                body: { name: 'Eleventh Site' },
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(201);
+            expect(mockPrisma.facility.create).toHaveBeenCalled();
         });
 
         it('fails closed when the locked creator is concurrently demoted', async () => {

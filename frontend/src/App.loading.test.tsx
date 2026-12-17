@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 
 const { bootstrapSession, refreshSession } = vi.hoisted(() => ({
     bootstrapSession: vi.fn(),
@@ -13,7 +13,8 @@ vi.mock('react-i18next', async (importOriginal) => ({
     ...(await importOriginal<typeof import('react-i18next')>()),
     useTranslation: () => ({ t: (key: string) => key }),
 }));
-vi.mock('./services/sessionRefresh', () => ({
+vi.mock('./services/sessionRefresh', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('./services/sessionRefresh')>()),
     bootstrapSessionFromCookies: bootstrapSession,
     refreshAndHydrateSession: refreshSession,
 }));
@@ -198,5 +199,38 @@ describe('PageLoader', () => {
 
         await waitFor(() => expect(useAuthStore.getState().isAuthenticated).toBe(false));
         expect(screen.queryByText('Protected content')).not.toBeInTheDocument();
+    });
+
+    describe('tells Login why a remembered sign-in ended on reload', () => {
+        function LoginProbe() {
+            const state = useLocation().state as { reason?: string; from?: { pathname: string } } | null;
+            return <div>Login page {state?.reason ?? 'no-reason'} {state?.from?.pathname}</div>;
+        }
+        const renderReload = () => render(
+            <MemoryRouter initialEntries={['/work-orders/wo-1']}>
+                <Routes>
+                    <Route path="/login" element={<LoginProbe />} />
+                    <Route path="/work-orders/:id" element={<ProtectedRoute><div>Protected content</div></ProtectedRoute>} />
+                </Routes>
+            </MemoryRouter>,
+        );
+
+        beforeEach(() => {
+            useAuthStore.setState({ token: null, refreshToken: null, user: fixtureUser('Remembered'), isAuthenticated: true, sessionEpoch: 3 });
+        });
+
+        it('marks the session as expired when the server refused it', async () => {
+            refreshSession.mockRejectedValue(Object.assign(new Error('refused'), { response: { status: 401 } }));
+            renderReload();
+
+            expect(await screen.findByText('Login page expired /work-orders/wo-1')).toBeInTheDocument();
+        });
+
+        it('does not claim an expiry when the refresh only failed to connect', async () => {
+            refreshSession.mockRejectedValue(Object.assign(new Error('Network Error'), { code: 'ERR_NETWORK' }));
+            renderReload();
+
+            expect(await screen.findByText('Login page no-reason /work-orders/wo-1')).toBeInTheDocument();
+        });
     });
 });

@@ -59,7 +59,7 @@ const {
         'refreshToken', 'adminUser', 'rank', 'supplier',
         'facilityAssignment', 'partAssignment', 'tenantDomain',
         'auditLog', 'document', 'facilityType', 'maintenanceType',
-        'loginAttempt', 'deviceSession', 'notificationOutbox',
+        'loginAttempt', 'deviceSession', 'notificationOutbox', 'mobileDevice',
     ];
 
     for (const m of models) {
@@ -123,6 +123,7 @@ import {
     REFRESH_ROTATION_RETRY_GRACE_MS,
 } from './authService';
 import jwt from 'jsonwebtoken';
+import { buildUserAuthorizationVersion } from '../utils/userAuthorizationVersion';
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -195,6 +196,7 @@ describe('AuthService', () => {
         mockPrisma.deviceSession.findFirst.mockResolvedValue(null);
         mockPrisma.deviceSession.findMany.mockResolvedValue([]);
         mockPrisma.deviceSession.create.mockResolvedValue({});
+        mockPrisma.mobileDevice.count.mockResolvedValue(0);
         mockPrisma.notificationOutbox.create.mockResolvedValue({ id: 'security-outbox-1' });
         mockPrisma.notificationOutbox.findMany.mockResolvedValue([]);
         mockPrisma.user.findFirst.mockResolvedValue(buildAuthorizationState());
@@ -310,13 +312,86 @@ describe('AuthService', () => {
             mockPrisma.deviceSession.findMany.mockResolvedValue([
                 { id: 'device-1', userAgent: 'Firefox/120 (Linux)', refreshTokenId: 'rt-1', refreshToken: liveToken },
                 { id: 'device-2', userAgent: 'Safari/17 (Macintosh)', refreshTokenId: 'rt-2', refreshToken: liveToken },
-                { id: 'device-3', userAgent: 'Edg/120 (Linux)', refreshTokenId: 'rt-3', refreshToken: liveToken },
                 { id: 'device-dead', userAgent: 'Opera/100 (Linux)', refreshTokenId: null, lastActiveAt: longAgo, refreshToken: null },
             ]);
 
             await expect(service.generateLoginSession('user-1', 'company-1', 'password123', request))
-                .rejects.toMatchObject({ code: 'DEVICE_LIMIT_REACHED', maxDevices: 3 });
+                .rejects.toMatchObject({ code: 'DEVICE_LIMIT_REACHED', maxDevices: 2 });
             expect(mockPrisma.refreshToken.create).not.toHaveBeenCalled();
+        });
+
+        it('counts live mobile installations against the same two-device limit', async () => {
+            const state = buildAuthorizationState();
+            mockPrisma.user.findFirst.mockResolvedValue(state);
+            mockPrisma.deviceSession.findMany.mockResolvedValue([
+                { id: 'device-1', userAgent: 'Firefox/120 (Linux)', refreshTokenId: 'rt-1', lastActiveAt: new Date(), refreshToken: liveToken },
+            ]);
+            mockPrisma.mobileDevice.count.mockResolvedValue(1);
+
+            await expect(service.generateLoginSession('user-1', 'company-1', 'password123', request))
+                .rejects.toMatchObject({ code: 'DEVICE_LIMIT_REACHED', maxDevices: 2 });
+            expect(mockPrisma.mobileDevice.count).toHaveBeenCalledWith({
+                where: expect.objectContaining({
+                    companyId: 'company-1', userId: 'user-1', isActive: true, revokedAt: null,
+                    refreshExpiresAt: { gt: expect.any(Date) },
+                    authzFingerprint: buildUserAuthorizationVersion(state as never),
+                }),
+            });
+            expect(mockPrisma.refreshToken.create).not.toHaveBeenCalled();
+            expect(mockPrisma.deviceSession.create).not.toHaveBeenCalled();
+        });
+
+        describe('mobile installations by authorization fingerprint', () => {
+            // Mobile refresh revokes a device whose fingerprint is not current, so only a current one is live.
+            const loginWithMobileFingerprint = (fingerprint: (current: string) => string) => {
+                const state = buildAuthorizationState();
+                mockPrisma.user.findFirst.mockResolvedValue(state);
+                mockPrisma.refreshToken.create.mockResolvedValue({ id: 'refresh-new' });
+                mockPrisma.deviceSession.findMany.mockResolvedValue([
+                    { id: 'device-1', userAgent: 'Firefox/120 (Linux)', refreshTokenId: 'rt-1', lastActiveAt: new Date(), refreshToken: liveToken },
+                ]);
+                const device = { authzFingerprint: fingerprint(buildUserAuthorizationVersion(state as never)) };
+                mockPrisma.mobileDevice.count.mockImplementation(async ({ where }: { where: { authzFingerprint: string } }) => (
+                    device.authzFingerprint === where.authzFingerprint ? 1 : 0
+                ));
+                return service.generateLoginSession('user-1', 'company-1', 'password123', request);
+            };
+
+            it('does not count an installation whose fingerprint is stale', async () => {
+                await expect(loginWithMobileFingerprint(() => `v2:${'0'.repeat(64)}`)).resolves.toBeTruthy();
+                expect(mockPrisma.deviceSession.create).toHaveBeenCalledOnce();
+            });
+
+            it('counts an installation whose fingerprint is current', async () => {
+                await expect(loginWithMobileFingerprint((current) => current))
+                    .rejects.toMatchObject({ code: 'DEVICE_LIMIT_REACHED', maxDevices: 2 });
+                expect(mockPrisma.deviceSession.create).not.toHaveBeenCalled();
+            });
+        });
+
+        it('admits a new browser when one web session and no mobile device are live', async () => {
+            mockPrisma.refreshToken.create.mockResolvedValue({ id: 'refresh-new' });
+            mockPrisma.deviceSession.findMany.mockResolvedValue([
+                { id: 'device-1', userAgent: 'Firefox/120 (Linux)', refreshTokenId: 'rt-1', lastActiveAt: new Date(), refreshToken: liveToken },
+            ]);
+
+            await expect(service.generateLoginSession('user-1', 'company-1', 'password123', request)).resolves.toBeTruthy();
+            expect(mockPrisma.deviceSession.create).toHaveBeenCalledOnce();
+        });
+
+        it('lets the same browser sign in again while two devices are live', async () => {
+            mockPrisma.refreshToken.create.mockResolvedValue({ id: 'refresh-new' });
+            mockPrisma.deviceSession.updateMany.mockResolvedValue({ count: 1 });
+            mockPrisma.deviceSession.findMany.mockResolvedValue([
+                { id: 'device-1', userAgent: request.headers['user-agent'], refreshTokenId: 'rt-1', lastActiveAt: new Date(), refreshToken: liveToken },
+                { id: 'device-2', userAgent: 'Safari/17 (Macintosh)', refreshTokenId: 'rt-2', lastActiveAt: new Date(), refreshToken: liveToken },
+            ]);
+            mockPrisma.mobileDevice.count.mockResolvedValue(1);
+
+            const result = await service.generateLoginSession('user-1', 'company-1', 'password123', request);
+
+            expect(result).toEqual(expect.objectContaining({ isNewDevice: false }));
+            expect(mockPrisma.deviceSession.create).not.toHaveBeenCalled();
         });
 
         it('relinks the same browser even when its own token expired, without retiring it', async () => {
@@ -500,16 +575,15 @@ describe('AuthService', () => {
             });
         });
 
-        it('rejects a new device at the limit without silently evicting an active session', async () => {
+        it('rejects a third device at the limit, also for an admin, without silently evicting an active session', async () => {
             mockPrisma.user.findFirst.mockResolvedValue(buildAuthorizationState({
-                role: 'TECHNICIAN',
+                role: 'ADMIN',
             }));
             mockPrisma.refreshToken.create.mockResolvedValue({ id: 'refresh-new' });
             mockPrisma.deviceSession.updateMany.mockResolvedValue({ count: 1 });
             mockPrisma.deviceSession.findMany.mockResolvedValue([
                 { id: 'device-1', userAgent: 'Firefox/120 (Linux)', refreshTokenId: 'rt-1', lastActiveAt: new Date('2026-07-03'), refreshToken: liveToken },
                 { id: 'device-2', userAgent: 'Safari/17 (Macintosh)', refreshTokenId: 'rt-2', lastActiveAt: new Date('2026-07-02'), refreshToken: liveToken },
-                { id: 'device-old', userAgent: 'Edg/120 (Linux)', refreshTokenId: 'rt-old', lastActiveAt: new Date('2026-07-01'), refreshToken: liveToken },
             ]);
 
             await expect(service.generateLoginSession(
@@ -517,7 +591,7 @@ describe('AuthService', () => {
             )).rejects.toEqual(expect.objectContaining({
                 name: 'DeviceLimitReachedError',
                 code: 'DEVICE_LIMIT_REACHED',
-                maxDevices: 3,
+                maxDevices: 2,
             } satisfies Partial<DeviceLimitReachedError>));
 
             expect(mockPrisma.refreshToken.updateMany).not.toHaveBeenCalled();

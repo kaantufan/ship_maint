@@ -2,9 +2,9 @@ import { WarningCircle } from '@phosphor-icons/react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
-import type { CommercialOffer } from '../../../shared/commercial/catalog.ts';
+import { COMMERCIAL_ADD_ONS, type CommercialLimit, type CommercialOffer } from '../../../shared/commercial/catalog.ts';
 import { createSupportMailto } from '../config/contact';
-import { availableUpgradeOffers, hasNoUserLimit, planNameKey, planNameKeyForOffer } from '../config/subscriptionOffers';
+import { availableUpgradeOffers, hasNoSiteLimit, hasNoUserLimit, planNameKey, planNameKeyForOffer } from '../config/subscriptionOffers';
 import { useSubscription } from '../hooks/useSubscription';
 import { useTerminology } from '../hooks/useTerminology';
 import { formatCurrency, formatDateTime, formatFileSize, formatNumber } from '../lib/format';
@@ -28,9 +28,11 @@ function UsageCard({ label, value, percentage, detail }: UsageCardProps) {
                 <h2 className="text-sm font-medium text-n-text-sub">{label}</h2>
                 <span className="text-sm font-semibold text-n-text">{value}</span>
             </div>
-            <div className="mt-3 h-2 overflow-hidden rounded-full bg-n-panel-alt" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={hasPercentage ? Math.round(boundedPercentage) : undefined}>
-                <div className={`h-full rounded-full ${boundedPercentage >= 100 ? 'bg-n-crit' : boundedPercentage >= 80 ? 'bg-n-warn' : 'bg-n-accent'}`} style={{ width: `${boundedPercentage}%` }} />
-            </div>
+            {hasPercentage && (
+                <div className="mt-3 h-2 overflow-hidden rounded-full bg-n-panel-alt" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(boundedPercentage)}>
+                    <div className={`h-full rounded-full ${boundedPercentage >= 100 ? 'bg-n-crit' : boundedPercentage >= 80 ? 'bg-n-warn' : 'bg-n-accent'}`} style={{ width: `${boundedPercentage}%` }} />
+                </div>
+            )}
             {detail && <p className="mt-2 text-xs text-n-muted">{detail}</p>}
         </article>
     );
@@ -38,25 +40,15 @@ function UsageCard({ label, value, percentage, detail }: UsageCardProps) {
 
 type Translate = (key: string, options?: Record<string, unknown>) => string;
 
-function fleetSizeText(offer: CommercialOffer, t: Translate, unit: string): string {
-    const max = offer.entitlements.activeFacilities;
-    return max === 'contract'
-        ? t('subscription.fleetSizeFrom', { unit, min: offer.minActiveFacilities })
-        : t('subscription.fleetSize', { unit, min: offer.minActiveFacilities, max });
-}
-
-function usersText(offer: CommercialOffer, t: Translate, unit: string): string {
-    const users = offer.entitlements.operationalUsersPerActiveFacility;
-    if (users === 'no_limit') return t('subscription.noUserLimit');
-    if (users === 'contract') return t('subscription.byAgreement');
-    return t('subscription.usersPerVessel', { users, unit });
+function limitValue(value: CommercialLimit, t: Translate, format: (value: number) => string = formatNumber): string {
+    return value === 'contract' ? t('subscription.byAgreement') : format(value);
 }
 
 // Neryth's operator reads these tickets, so they are always Turkish, whatever the admin's UI language.
-function planRequestTicket(offer: CommercialOffer, vessels: number, users: number) {
+function planRequestTicket(offer: CommercialOffer, usage: { activeUsers: number; facilities: number; equipment: number }) {
     return {
         subject: `Paket değişikliği isteği: ${offer.publicName}`,
-        body: `${offer.publicName} paketine geçmek istiyoruz. Plan kodu: ${offer.internalPlanCode}. Mevcut kullanım: ${vessels} gemi/tesis, ${users} aktif kullanıcı.`,
+        body: `${offer.publicName} paketine geçmek istiyoruz. Plan kodu: ${offer.internalPlanCode}. Mevcut kullanım: ${usage.activeUsers} operasyon kullanıcısı, ${usage.facilities} saha, ${usage.equipment} ekipman.`,
     };
 }
 
@@ -95,7 +87,7 @@ export default function Subscription() {
     const requestPlan = async (offer: CommercialOffer) => {
         setPlanRequest('sending');
         try {
-            await supportAPI.create(planRequestTicket(offer, usage.usage.facilities, usage.usage.activeUsers));
+            await supportAPI.create(planRequestTicket(offer, usage.usage));
             setPlanRequest('sent');
         } catch (error) {
             setPlanRequest((error as { response?: { status?: number } }).response?.status === 429 ? 'rateLimited' : 'failed');
@@ -103,11 +95,20 @@ export default function Subscription() {
     };
     const storageUsage = Number(usage.usage.protectedStorageBytes);
     const storageLimit = Number(usage.limits.maxStorageBytes);
+    const [extraUser, extraEquipment] = COMMERCIAL_ADD_ONS;
     const cards: UsageCardProps[] = [
-        hasNoUserLimit(usage.limits.maxUsers)
-            ? { label: t('subscription.users'), value: `${formatNumber(usage.usage.activeUsers)} / ${t('subscription.noUserLimit')}`, percentage: null }
-            : { label: t('subscription.users'), value: `${formatNumber(usage.usage.activeUsers)} / ${formatNumber(usage.limits.maxUsers)}`, percentage: usage.percentages.users },
-        { label: term.facility, value: `${formatNumber(usage.usage.facilities)} / ${formatNumber(usage.limits.maxFacilities)}`, percentage: usage.percentages.facilities },
+        {
+            label: t('subscription.users'),
+            value: `${formatNumber(usage.usage.activeUsers)} / ${hasNoUserLimit(usage.limits.maxUsers) ? t('subscription.noUserLimit') : formatNumber(usage.limits.maxUsers)}`,
+            percentage: hasNoUserLimit(usage.limits.maxUsers) ? null : usage.percentages.users,
+            detail: t('subscription.usersDetail'),
+        },
+        {
+            label: term.facility,
+            value: `${formatNumber(usage.usage.facilities)} / ${hasNoSiteLimit(usage.limits.maxFacilities) ? t('subscription.unlimited') : formatNumber(usage.limits.maxFacilities)}`,
+            percentage: hasNoSiteLimit(usage.limits.maxFacilities) ? null : usage.percentages.facilities,
+        },
+        { label: t('subscription.equipment'), value: `${formatNumber(usage.usage.equipment)} / ${formatNumber(usage.limits.maxEquipment)}`, percentage: usage.percentages.equipment },
         { label: t('subscription.storage'), value: `${formatFileSize(storageUsage)} / ${formatFileSize(storageLimit)}`, percentage: usage.percentages.storage },
         {
             label: t('subscription.aiAssists'),
@@ -115,17 +116,7 @@ export default function Subscription() {
                 ? formatNumber(usage.usage.aiAssistsRollingMonth)
                 : `${formatNumber(usage.usage.aiAssistsRollingMonth)} / ${formatNumber(usage.limits.maxAiAssists)}`,
             percentage: usage.percentages.ai,
-            detail: usage.limits.maxAiAssists === null ? undefined : t(
-                usage.limits.aiAssistsCompanyCap === null ? 'subscription.aiAllowance' : 'subscription.aiAllowanceCapped',
-                {
-                    // `count` selects the singular/plural form of "user(s)".
-                    count: usage.limits.aiAssistsActiveUsers,
-                    perUser: formatNumber(usage.limits.aiAssistsPerUser),
-                    users: formatNumber(usage.limits.aiAssistsActiveUsers),
-                    cap: usage.limits.aiAssistsCompanyCap === null ? undefined : formatNumber(usage.limits.aiAssistsCompanyCap),
-                    total: formatNumber(usage.limits.maxAiAssists),
-                },
-            ),
+            detail: usage.limits.maxAiAssists === null ? undefined : t('subscription.aiPool'),
         },
     ];
 
@@ -171,24 +162,32 @@ export default function Subscription() {
 
             {upgradeOffers.length > 0 && (
                 <div>
-                    <h2 className="text-lg font-semibold text-n-text">{t('subscription.perVesselTitle', { unit: term.facility })}</h2>
-                    <p className="mt-1 text-sm text-n-muted">{t('subscription.perVesselIntro')}</p>
+                    <h2 className="text-lg font-semibold text-n-text">{t('subscription.packagesTitle')}</h2>
+                    <p className="mt-1 text-sm text-n-muted">{t('subscription.packagesIntro')}</p>
                     <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
                         {upgradeOffers.map((offer) => {
-                            const planName = t(planNameKeyForOffer(offer.id));
-                            const unit = term.facility;
+                            const limits = offer.entitlements;
                             return (
                                 <article key={offer.id} className="flex flex-col rounded-card border border-n-border bg-n-panel p-4">
-                                    <h3 className="font-semibold text-n-text">{planName}</h3>
-                                    <p className="mt-1 text-sm text-n-muted">{fleetSizeText(offer, t, unit)}</p>
-                                    <p className="text-sm text-n-muted">{usersText(offer, t, unit)}</p>
+                                    <h3 className="font-semibold text-n-text">{t(planNameKeyForOffer(offer.id))}</h3>
                                     {offer.price ? (
                                         <>
-                                            <p className="mt-3 text-sm font-medium text-n-text">{t('subscription.priceMonthly', { price: formatCurrency(offer.price.perVesselMonthly, offer.price.currency), unit })}</p>
-                                            <p className="mt-1 text-sm text-n-text-sub">{t('subscription.priceAnnual', { price: formatCurrency(offer.price.perVesselMonthlyAnnual, offer.price.currency), unit })}</p>
+                                            <p className="mt-3 text-sm font-medium text-n-text">{t('subscription.priceMonthly', { price: formatCurrency(offer.price.monthly, offer.price.currency) })}</p>
+                                            <p className="mt-1 text-sm text-n-text-sub">{t('subscription.priceAnnual', { price: formatCurrency(offer.price.monthlyAnnual, offer.price.currency) })}</p>
                                         </>
                                     ) : (
                                         <p className="mt-3 text-sm font-medium text-n-text">{t('subscription.byAgreement')}</p>
+                                    )}
+                                    {limits.operationalUsers === 'contract' ? (
+                                        <p className="mt-3 text-sm text-n-muted">{t('subscription.enterpriseScope')}</p>
+                                    ) : (
+                                        <ul className="mt-3 space-y-1 text-sm text-n-muted">
+                                            <li>{t('subscription.limitUsers', { value: limitValue(limits.operationalUsers, t) })}</li>
+                                            <li>{t('subscription.limitSites', { unit: term.facility })}</li>
+                                            <li>{t('subscription.limitEquipment', { value: limitValue(limits.equipment, t) })}</li>
+                                            <li>{t('subscription.limitStorage', { value: limitValue(limits.protectedStorageMiB, t, (mib) => formatFileSize(mib * 1024 * 1024)) })}</li>
+                                            <li>{t('subscription.limitAi', { value: limitValue(limits.aiAssistsPerMonth, t) })}</li>
+                                        </ul>
                                     )}
                                     {offer.id === 'pro' && <p className="mt-2 text-xs text-n-muted">{t('subscription.proExtras')}</p>}
                                     <button type="button" className="btn-secondary mt-4 min-h-11 self-start" disabled={planRequest === 'sending' || planRequest === 'sent'} onClick={() => { void requestPlan(offer); }}>{t('subscription.requestPlan')}</button>
@@ -196,6 +195,14 @@ export default function Subscription() {
                             );
                         })}
                     </div>
+                    <p className="mt-3 text-sm text-n-text-sub">{t('subscription.addOns', {
+                        userMonthly: formatCurrency(extraUser.price.monthly, extraUser.price.currency),
+                        userAnnual: formatCurrency(extraUser.price.monthlyAnnual, extraUser.price.currency),
+                        equipmentUnit: formatNumber(extraEquipment.unitSize),
+                        equipmentMonthly: formatCurrency(extraEquipment.price.monthly, extraEquipment.price.currency),
+                        equipmentAnnual: formatCurrency(extraEquipment.price.monthlyAnnual, extraEquipment.price.currency),
+                    })}</p>
+                    <p className="mt-1 text-xs text-n-muted">{t('subscription.priceNote')}</p>
                     {planRequest === 'sent' && (
                         <p role="status" className="mt-3 text-sm text-n-text-sub">
                             {t('subscription.requestPlanSent')}{' '}

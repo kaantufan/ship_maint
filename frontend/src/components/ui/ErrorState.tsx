@@ -25,3 +25,17 @@ export default function ErrorState({ message = 'Failed to load data', onRetry }:
         </div>
     );
 }
+
+/** A background refresh failed: the data on screen stays, and the user is told it may be out of date. */
+export function RefreshFailedNotice({ onRetry }: { onRetry: () => void }) {
+    const { t } = useTranslation();
+    return (
+        <div className="flex flex-wrap items-center gap-3 rounded-lg border border-n-warn/40 bg-n-warn/10 px-3 py-2 text-sm text-n-text" role="alert">
+            <AlertTriangle className="w-4 h-4 shrink-0 text-n-warn" aria-hidden="true" />
+            <span className="flex-1">{t('common.refreshFailed')}</span>
+            <Button variant="outline" size="sm" onClick={onRetry} leftIcon={<RefreshCw className="w-3.5 h-3.5" />}>
+                {t('common.retry')}
+            </Button>
+        </div>
+    );
+}

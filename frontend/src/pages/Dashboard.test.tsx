@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import Dashboard from './Dashboard';
 import { useAuthStore, type User, type UserRole } from '../store/authStore';
@@ -13,8 +14,13 @@ const queryState = vi.hoisted(() => ({
     'overdue-work-orders': undefined as any,
     recentActions: undefined as any,
     procurement: undefined as any,
-    procurementKeys: [] as unknown[][],
     statsLoading: false,
+    /** Reads whose request fails. Seeded reads keep their data (a failed refresh); unseeded ones fail their first load. */
+    failed: [] as string[],
+    /** Reads that are not in the cache when the page opens: they load (or fail) through the API. */
+    unseeded: [] as string[],
+    /** Reads whose request never answers. */
+    hanging: [] as string[],
 }));
 
 const featureSnapshot = vi.hoisted(() => ({
@@ -27,22 +33,27 @@ const capabilitySnapshot = vi.hoisted(() => ({
     canApprove: false,
 }));
 
-vi.mock('@tanstack/react-query', async (importOriginal) => {
-    const actual = await importOriginal<typeof import('@tanstack/react-query')>();
-    return {
-        ...actual,
-        useQuery: ({ queryKey }: { queryKey: readonly unknown[] }) => ({
-            data: queryKey[0] === 'procurement-inbox' && queryKey[1] === 'count'
-                ? (queryState.procurementKeys.push([...queryKey]), queryState.procurement)
-                : queryState[String(queryKey[1]) === 'recent-actions' ? 'recentActions' : String(queryKey[1]) as keyof typeof queryState],
-            isLoading: String(queryKey[1]) === 'stats' && queryState.statsLoading,
-        }),
-    };
-});
+/** The page's reads by queryKey[1], and the queryState field that holds each one's data. */
+const READS = { stats: 'stats', upcoming: 'upcoming', overdue: 'overdue', 'overdue-work-orders': 'overdue-work-orders', activity: 'activity', 'recent-actions': 'recentActions' } as const;
+type ReadName = keyof typeof READS;
+const { answer } = vi.hoisted(() => ({
+    answer: (read: string) => {
+        if ((read === 'stats' && queryState.statsLoading) || queryState.hanging.includes(read)) return new Promise(() => undefined);
+        if (queryState.failed.includes(read)) return Promise.reject(Object.assign(new Error('Network Error'), { code: 'ERR_NETWORK' }));
+        const field = read === 'recent-actions' ? 'recentActions' : read;
+        return Promise.resolve(queryState[field as keyof typeof queryState]);
+    },
+}));
 vi.mock('../services/api', () => ({
     dashboardAPI: {
-        getStats: vi.fn(), getUpcoming: vi.fn(), getOverdue: vi.fn(), getOverdueWorkOrders: vi.fn(), getActivity: vi.fn(), getRecentActions: vi.fn(),
+        getStats: vi.fn(() => answer('stats')),
+        getUpcoming: vi.fn(() => answer('upcoming')),
+        getOverdue: vi.fn(() => answer('overdue')),
+        getOverdueWorkOrders: vi.fn(() => answer('overdue-work-orders')),
+        getActivity: vi.fn(() => answer('activity')),
+        getRecentActions: vi.fn(() => answer('recent-actions')),
     },
+    procurementInboxAPI: { count: vi.fn(() => Promise.resolve(queryState.procurement)) },
 }));
 vi.mock('react-i18next', () => ({
     useTranslation: () => ({
@@ -78,15 +89,19 @@ vi.mock('../components/DashboardCalendar', () => ({
 vi.mock('../components/LastActions', () => ({ default: () => <div data-testid="last-actions" /> }));
 vi.mock('../components/dashboard/PredictiveWidgets', () => ({ default: () => <div data-testid="predictive-widgets" /> }));
 vi.mock('../components/dashboard/DashboardToday', () => ({
-    default: ({ overdue, overdueWorkOrders, overdueWorkOrderTotal, actionItems, upcoming, showActionQueue }: {
+    default: ({ overdue, overdueWorkOrders, overdueWorkOrderTotal, actionItems, upcoming, showActionQueue, failed, loading, onRetry }: {
         overdue: Array<{ id: string }>;
         overdueWorkOrders: Array<{ id: string }>;
         overdueWorkOrderTotal?: number;
         actionItems: Array<{ id: string; description: string }>;
         upcoming: Array<{ id: string }>;
         showActionQueue: boolean;
+        failed?: Record<string, boolean>;
+        loading?: Record<string, boolean>;
+        onRetry?: () => void;
     }) => (
-        <section data-testid="dashboard-today" data-action-queue={String(showActionQueue)}>
+        <section data-testid="dashboard-today" data-action-queue={String(showActionQueue)} data-failed={JSON.stringify(failed ?? {})} data-loading={JSON.stringify(loading ?? {})}>
+            <button type="button" onClick={onRetry}>today-retry</button>
             <output data-testid="today-overdue">{overdue.map((item) => item.id).join(',')}</output>
             <output data-testid="today-overdue-wos">{overdueWorkOrders.map((item) => item.id).join(',')}|{String(overdueWorkOrderTotal)}</output>
             <output data-testid="today-actions">{actionItems.map((item) => item.id).join(',')}</output>
@@ -125,20 +140,38 @@ function LocationProbe() {
     return <output data-testid="location">{location.pathname}{location.search}</output>;
 }
 
+let client: QueryClient;
+
 function renderPage(user: User, sector: Sector = 'MANUFACTURING', slaEnabled = false) {
     useAuthStore.setState({ user, isAuthenticated: true });
     useFacilityStore.setState({
         currentFacilityId: 'facility-1',
         currentFacility: { id: 'facility-1', name: 'North Plant', sector, slaEnabled },
     });
+    // A real query client: what the page shows on a failed first load, a failed refresh or a slow read
+    // comes from TanStack Query itself. Data already in the cache is what the page had before.
+    client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity, gcTime: Infinity } } });
+    for (const [read, field] of Object.entries(READS) as Array<[ReadName, string]>) {
+        if (queryState.unseeded.includes(read) || (read === 'stats' && queryState.statsLoading)) continue;
+        client.setQueryData(['dashboard', read, 'facility-1'], queryState[field as keyof typeof queryState]);
+    }
     return render(
+        <QueryClientProvider client={client}>
         <MemoryRouter initialEntries={['/']}>
             <Routes>
                 <Route path="/" element={<><Dashboard /><LocationProbe /></>} />
                 <Route path="/work-orders" element={<LocationProbe />} />
             </Routes>
-        </MemoryRouter>,
+        </MemoryRouter>
+        </QueryClientProvider>,
     );
+}
+
+/** Refresh every dashboard read in the background, as a window refocus would. */
+async function refreshInBackground() {
+    await act(async () => {
+        await client.refetchQueries({ queryKey: ['dashboard'] });
+    });
 }
 
 describe('Dashboard exception-first IA and role gates', () => {
@@ -158,9 +191,12 @@ describe('Dashboard exception-first IA and role gates', () => {
             { id: 'approved', status: 'APPROVED' },
         ] };
         queryState.recentActions = { data: [] };
+        queryState['overdue-work-orders'] = { data: [] };
         queryState.procurement = { data: { count: 0 } };
-        queryState.procurementKeys = [];
         queryState.statsLoading = false;
+        queryState.failed = [];
+        queryState.unseeded = [];
+        queryState.hanging = [];
         featureSnapshot.features = { SLA: false };
         featureSnapshot.capabilities = { 'sla.configure': false };
         featureSnapshot.slaEnabled = false;
@@ -304,20 +340,17 @@ describe('Dashboard exception-first IA and role gates', () => {
         expect(screen.getByTestId('stat-dashboard.criticalAlerts')).toBeInTheDocument();
     });
 
-    it('shows the facility-scoped procurement approval queue only to approvers', () => {
+    it('shows the facility-scoped procurement approval queue only to approvers', async () => {
         queryState.procurement = { data: { count: 3 } };
         capabilitySnapshot.canApprove = true;
         renderPage({ ...makeUser('MANAGER'), authzEpoch: 'epoch-a' });
 
-        expect(screen.getByRole('link', { name: /3 · procurement\.openRequest/ })).toHaveAttribute('href', '/material-requests?view=pending-approvals');
+        expect(await screen.findByRole('link', { name: /3 · procurement\.openRequest/ })).toHaveAttribute('href', '/material-requests?view=pending-approvals');
         expect(screen.getByText('dashboard.procurementApprovalHint')).toBeInTheDocument();
-        expect(queryState.procurementKeys).toContainEqual([
-            'procurement-inbox',
-            'count',
-            'facility-1',
-            'user-MANAGER',
-            'epoch-a',
-        ]);
+        expect(client.getQueryCache().find({
+            queryKey: ['procurement-inbox', 'count', 'facility-1', 'user-MANAGER', 'epoch-a'],
+            exact: true,
+        })).toBeDefined();
     });
 
     it('passes overdue work orders and their total to Critical Attention', () => {
@@ -351,6 +384,76 @@ describe('Dashboard exception-first IA and role gates', () => {
         queryState.stats = { data: { facilities: 0, parts: 0 } };
         renderPage(makeUser('ADMIN'));
         expect(screen.getByTestId('quick-actions')).toBeInTheDocument();
+    });
+
+    it('never shows an all-clear or zero counts for reads whose first load failed, and retries only those', async () => {
+        queryState.unseeded = ['stats', 'upcoming', 'recent-actions'];
+        queryState.failed = ['stats', 'upcoming', 'recent-actions'];
+        renderPage(makeUser('MANAGER'));
+
+        await waitFor(() => expect(screen.getAllByRole('alert')).toHaveLength(2));
+        expect(screen.getByTestId('dashboard-today')).toHaveAttribute('data-failed', '{"critical":false,"actions":false,"upcoming":true}');
+        expect(screen.queryByTestId('setup-counts')).not.toBeInTheDocument();
+        expect(screen.queryByTestId('calendar')).not.toBeInTheDocument();
+        expect(screen.queryByTestId('last-actions')).not.toBeInTheDocument();
+        expect(screen.getAllByRole('alert')[0]).toHaveTextContent('dashboard.loadFailed');
+        for (const card of screen.getAllByRole('article')) expect(card).toHaveTextContent('—');
+
+        const { dashboardAPI } = await import('../services/api');
+        vi.mocked(dashboardAPI.getOverdue).mockClear();
+        queryState.failed = [];
+        fireEvent.click(screen.getByRole('button', { name: 'today-retry' }));
+        await waitFor(() => expect(screen.getByTestId('calendar')).toBeInTheDocument());
+        expect(screen.queryAllByRole('alert')).toHaveLength(0);
+        expect(dashboardAPI.getOverdue).not.toHaveBeenCalled();
+    });
+
+    it('marks Critical Attention as failed when the overdue reads fail on first load', async () => {
+        queryState.unseeded = ['overdue-work-orders'];
+        queryState.failed = ['overdue-work-orders'];
+        renderPage(makeUser('MANAGER'));
+
+        await waitFor(() => expect(screen.getByTestId('dashboard-today')).toHaveAttribute('data-failed', '{"critical":true,"actions":false,"upcoming":false}'));
+        expect(screen.getByTestId('calendar')).toBeInTheDocument();
+    });
+
+    it('keeps the data on screen when a background refresh fails, and says once that it may be out of date', async () => {
+        renderPage(makeUser('MANAGER'));
+        queryState.failed = ['overdue', 'upcoming', 'recent-actions'];
+        await refreshInBackground();
+
+        const notice = await screen.findByRole('alert');
+        expect(notice).toHaveTextContent('common.refreshFailed');
+        expect(screen.getByTestId('today-overdue')).toHaveTextContent('overdue-1');
+        expect(screen.getByTestId('today-upcoming')).toHaveTextContent('today,month-edge');
+        expect(screen.getByTestId('dashboard-today')).toHaveAttribute('data-failed', '{"critical":false,"actions":false,"upcoming":false}');
+        expect(screen.getByTestId('calendar')).toBeInTheDocument();
+        expect(screen.getByTestId('last-actions')).toBeInTheDocument();
+        expect(within(screen.getByTestId('stat-dashboard.upcomingIn30d')).getByText('2')).toBeInTheDocument();
+
+        queryState.failed = [];
+        fireEvent.click(within(notice).getByRole('button', { name: 'common.retry' }));
+        await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+    });
+
+    it('shows no all-clear and no counts for Today cards whose reads have not answered yet', () => {
+        queryState.unseeded = ['overdue', 'activity', 'upcoming'];
+        queryState.hanging = ['overdue', 'activity', 'upcoming'];
+        renderPage(makeUser('MANAGER'));
+
+        expect(screen.getByTestId('dashboard-today')).toHaveAttribute('data-loading', '{"critical":true,"actions":true,"upcoming":true}');
+        expect(within(screen.getByTestId('stat-dashboard.upcomingIn30d')).getByText('—')).toBeInTheDocument();
+        expect(within(screen.getByTestId('stat-dashboard.criticalAlerts')).getByText('—')).toBeInTheDocument();
+    });
+
+    it('shows placeholders, not an empty calendar or "no actions yet", while those reads load', () => {
+        queryState.unseeded = ['overdue', 'recent-actions'];
+        queryState.hanging = ['overdue', 'recent-actions'];
+        renderPage(makeUser('MANAGER'));
+
+        expect(screen.queryByTestId('calendar')).not.toBeInTheDocument();
+        expect(screen.queryByTestId('last-actions')).not.toBeInTheDocument();
+        expect(screen.getAllByTestId('block-loading')).toHaveLength(2);
     });
 
     it('does not render the pending-approvals card when nothing is waiting', () => {

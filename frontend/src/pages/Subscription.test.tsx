@@ -8,12 +8,7 @@ vi.mock('../services/api/support', () => ({ supportAPI: { create: mockCreateThre
 vi.mock('../hooks/useTerminology', () => ({ useTerminology: () => ({ facility: 'UNIT' }) }));
 vi.mock('react-i18next', () => ({
     useTranslation: () => ({
-        t: (key: string, options?: Record<string, unknown>) => {
-            if (options && 'perUser' in options) {
-                return `${key}|${options.perUser}|${options.users}|${options.total}${options.cap === undefined ? '' : `|cap${options.cap}`}`;
-            }
-            return options && !('date' in options) ? [key, ...Object.values(options)].join('|') : key;
-        },
+        t: (key: string, options?: Record<string, unknown>) => (options && !('date' in options) ? [key, ...Object.values(options)].join('|') : key),
     }),
 }));
 vi.mock('../lib/format', () => ({
@@ -56,14 +51,15 @@ const usage = {
         activeUsers: 1,
         facilities: 1,
         systems: 3,
+        equipment: 40,
         protectedStorageBytes: '1048576',
         aiAssistsRollingMonth: 5,
         apiRequestsRollingMonth: 42,
         distinctActiveUsersRollingMonth: 1,
         lastActivityAt: '2026-08-23T09:00:00.000Z',
     },
-    limits: { maxUsers: 2, maxFacilities: 1, maxStorageBytes: '262144000', maxAiAssists: 10, aiAssistsPerUser: 10, aiAssistsActiveUsers: 1, aiAssistsCompanyCap: null },
-    percentages: { users: 50, facilities: 100, storage: 0.4, ai: 20 },
+    limits: { maxUsers: 2, maxFacilities: 1, maxEquipment: 100, maxStorageBytes: '262144000', maxAiAssists: 10 },
+    percentages: { users: 50, facilities: 100, equipment: 40, storage: 0.4, ai: 20 },
 };
 
 describe('Subscription page', () => {
@@ -81,8 +77,11 @@ describe('Subscription page', () => {
         expect(screen.getByText('1 / 2')).toBeInTheDocument();
         expect(screen.getByText('1 / 1')).toBeInTheDocument();
         expect(screen.getByText('bytes:1048576 / bytes:262144000')).toBeInTheDocument();
+        expect(screen.getByText('40 / 100')).toBeInTheDocument();
+        expect(screen.getByRole('progressbar', { name: 'subscription.equipment' })).toHaveAttribute('aria-valuenow', '40');
         expect(screen.getByText('5 / 10')).toBeInTheDocument();
-        expect(screen.getByText('subscription.aiAllowance|10|1|10')).toBeInTheDocument();
+        expect(screen.getByText('subscription.aiPool')).toBeInTheDocument();
+        expect(screen.getByText('subscription.usersDetail')).toBeInTheDocument();
         expect(screen.getByText('subscription.lastActivity')).toBeInTheDocument();
         expect(screen.getByRole('link', { name: 'subscription.contactSupport' }).getAttribute('href'))
             .toMatch(/^mailto:.+\?subject=subscription\.moreCapacitySubject$/);
@@ -97,8 +96,8 @@ describe('Subscription page', () => {
                 planCode: 'free',
                 status: 'ACTIVE',
                 usage: { ...usage.usage, activeUsers: 2, aiAssistsRollingMonth: 7 },
-                limits: { maxUsers: 3, maxFacilities: 1, maxStorageBytes: '262144000', maxAiAssists: 20, aiAssistsPerUser: 10, aiAssistsActiveUsers: 2, aiAssistsCompanyCap: null },
-                percentages: { users: 67, facilities: 100, storage: 0.4, ai: 28 },
+                limits: { maxUsers: 3, maxFacilities: 1, maxEquipment: 100, maxStorageBytes: '262144000', maxAiAssists: 20 },
+                percentages: { users: 67, facilities: 100, equipment: 40, storage: 0.4, ai: 28 },
             },
             isLoading: false,
             isError: false,
@@ -111,25 +110,11 @@ describe('Subscription page', () => {
         expect(screen.getByText('2 / 3')).toBeInTheDocument();
         expect(screen.getByText('1 / 1')).toBeInTheDocument();
         expect(screen.getByText('7 / 20')).toBeInTheDocument();
-        expect(screen.getByText('subscription.aiAllowance|10|2|20')).toBeInTheDocument();
         expect(screen.getByText('subscription.accessPeriod')).toBeInTheDocument();
         expect(screen.getByText('subscription.noTimeLimit')).toBeInTheDocument();
         expect(screen.queryByText('subscription.expiry')).not.toBeInTheDocument();
         expect(screen.queryByText('subscription.notScheduled')).not.toBeInTheDocument();
         expect(document.body.textContent).not.toMatch(/EXPIRED|TRIALING|trial|checkout|date:/i);
-    });
-
-    it('shows the per-user x users breakdown with the company cap when one is set', () => {
-        mockUseSubscription.mockReturnValue({
-            summary,
-            usage: { ...usage, limits: { ...usage.limits, maxAiAssists: 60, aiAssistsPerUser: 50, aiAssistsActiveUsers: 4, aiAssistsCompanyCap: 60 } },
-            isLoading: false,
-            isError: false,
-            refetch: vi.fn(),
-        });
-        render(<MemoryRouter><Subscription /></MemoryRouter>);
-
-        expect(screen.getByText('subscription.aiAllowanceCapped|50|4|60|cap60')).toBeInTheDocument();
     });
 
     it('tells a Free tenant to contact support for more seats, with a pre-addressed mail', () => {
@@ -155,31 +140,37 @@ describe('Subscription page', () => {
         expect(screen.queryByText('subscription.freeContact')).not.toBeInTheDocument();
     });
 
-    it('describes the per-vessel plans from the catalog and offers neither Free nor the legacy Team tier', () => {
+    it('describes the packages from the catalog and offers neither Free nor the legacy Team tier', () => {
         mockUseSubscription.mockReturnValue({ summary: { ...summary, planCode: 'free', status: 'ACTIVE', trialEndsAt: null }, usage, isLoading: false, isError: false, refetch: vi.fn() });
         render(<MemoryRouter><Subscription /></MemoryRouter>);
 
-        expect(screen.getByRole('heading', { name: 'subscription.perVesselTitle|UNIT' })).toBeInTheDocument();
+        expect(screen.getByRole('heading', { name: 'subscription.packagesTitle' })).toBeInTheDocument();
         for (const plan of ['starter', 'pro', 'enterprise']) {
             expect(screen.getByRole('heading', { name: `subscription.plan.${plan}` })).toBeInTheDocument();
         }
         expect(screen.queryByRole('heading', { name: 'subscription.plan.team' })).not.toBeInTheDocument();
-        expect(screen.getByText('subscription.priceMonthly|USD:99|UNIT')).toBeInTheDocument();
-        expect(screen.getByText('subscription.priceAnnual|USD:79|UNIT')).toBeInTheDocument();
-        expect(screen.getByText('subscription.priceMonthly|USD:129|UNIT')).toBeInTheDocument();
-        expect(screen.getByText('subscription.priceAnnual|USD:105|UNIT')).toBeInTheDocument();
-        expect(screen.getByText('subscription.fleetSize|UNIT|1|3')).toBeInTheDocument();
-        expect(screen.getByText('subscription.fleetSize|UNIT|4|15')).toBeInTheDocument();
-        expect(screen.getByText('subscription.fleetSizeFrom|UNIT|16')).toBeInTheDocument();
-        expect(screen.getByText('subscription.usersPerVessel|5|UNIT')).toBeInTheDocument();
-        expect(screen.getByText('subscription.noUserLimit')).toBeInTheDocument();
+        expect(screen.getByText('subscription.priceMonthly|USD:119')).toBeInTheDocument();
+        expect(screen.getByText('subscription.priceAnnual|USD:99')).toBeInTheDocument();
+        expect(screen.getByText('subscription.priceMonthly|USD:299')).toBeInTheDocument();
+        expect(screen.getByText('subscription.priceAnnual|USD:249')).toBeInTheDocument();
+        expect(screen.getByText('subscription.limitUsers|8')).toBeInTheDocument();
+        expect(screen.getByText('subscription.limitUsers|25')).toBeInTheDocument();
+        expect(screen.getAllByText('subscription.limitSites|UNIT')).toHaveLength(2);
+        expect(screen.getByText('subscription.limitEquipment|2000')).toBeInTheDocument();
+        expect(screen.getByText('subscription.limitEquipment|10000')).toBeInTheDocument();
+        expect(screen.getByText(`subscription.limitStorage|bytes:${10240 * 1024 * 1024}`)).toBeInTheDocument();
+        expect(screen.getByText('subscription.limitAi|400')).toBeInTheDocument();
+        expect(screen.getByText('subscription.limitAi|1500')).toBeInTheDocument();
+        expect(screen.getByText('subscription.enterpriseScope')).toBeInTheDocument();
         expect(screen.getByText('subscription.proExtras')).toBeInTheDocument();
-        expect(screen.getAllByText('subscription.byAgreement')).toHaveLength(2);
+        expect(screen.getByText('subscription.byAgreement')).toBeInTheDocument();
+        expect(screen.getByText('subscription.addOns|USD:15|USD:12|2000|USD:25|USD:20')).toBeInTheDocument();
+        expect(screen.getByText('subscription.priceNote')).toBeInTheDocument();
         expect(screen.getAllByRole('button', { name: 'subscription.requestPlan' })).toHaveLength(3);
-        // No payment fields and no computed totals: only the published per-vessel figures.
+        // No payment fields and no computed totals: only the published package and add-on figures.
         expect(document.querySelector('input, select, textarea')).toBeNull();
-        expect(document.body.textContent).not.toMatch(/checkout|paddle/i);
-        expect([...(document.body.textContent ?? '').matchAll(/USD:(\d+)/g)].map(([, amount]) => Number(amount))).toEqual([99, 79, 129, 105]);
+        expect(document.body.textContent).not.toMatch(/checkout|paddle|perVessel|fleetSize/i);
+        expect([...(document.body.textContent ?? '').matchAll(/USD:(\d+)/g)].map(([, amount]) => Number(amount))).toEqual([119, 99, 299, 249, 15, 12, 25, 20]);
     });
 
     it('opens a Turkish support thread with the plan code and counts, then keeps the button disabled', async () => {
@@ -194,8 +185,8 @@ describe('Subscription page', () => {
         expect(await screen.findByText('subscription.requestPlanSent')).toBeInTheDocument();
         // Fixed Turkish text for Neryth's operator, whatever the admin's interface language.
         expect(mockCreateThread).toHaveBeenCalledWith({
-            subject: 'Paket değişikliği isteği: Fleet Pro',
-            body: 'Fleet Pro paketine geçmek istiyoruz. Plan kodu: pro. Mevcut kullanım: 1 gemi/tesis, 1 aktif kullanıcı.',
+            subject: 'Paket değişikliği isteği: Professional',
+            body: 'Professional paketine geçmek istiyoruz. Plan kodu: pro. Mevcut kullanım: 1 operasyon kullanıcısı, 1 saha, 40 ekipman.',
         });
         for (const button of screen.getAllByRole('button', { name: 'subscription.requestPlan' })) expect(button).toBeDisabled();
         fireEvent.click(buttons[1]);
@@ -212,10 +203,10 @@ describe('Subscription page', () => {
         expect(await screen.findByRole('alert')).toHaveTextContent('subscription.requestPlanRateLimited');
     });
 
-    it('shows "no user limit" instead of 999 and uses the tenant word for vessels in the usage card', () => {
+    it('shows "no user limit" and unlimited sites instead of 999, without a bar, and uses the tenant word for sites', () => {
         mockUseSubscription.mockReturnValue({
-            summary: { ...summary, planCode: 'pro', status: 'ACTIVE', trialEndsAt: null },
-            usage: { ...usage, limits: { ...usage.limits, maxUsers: 999, maxFacilities: 7 } },
+            summary: { ...summary, planCode: 'enterprise', status: 'ACTIVE', trialEndsAt: null },
+            usage: { ...usage, usage: { ...usage.usage, facilities: 7 }, limits: { ...usage.limits, maxUsers: 999, maxFacilities: 999 } },
             isLoading: false,
             isError: false,
             refetch: vi.fn(),
@@ -223,17 +214,18 @@ describe('Subscription page', () => {
         render(<MemoryRouter><Subscription /></MemoryRouter>);
 
         expect(screen.getByText('1 / subscription.noUserLimit')).toBeInTheDocument();
+        expect(screen.getByText('7 / subscription.unlimited')).toBeInTheDocument();
         expect(screen.queryByText(/\/ 999/)).not.toBeInTheDocument();
-        expect(screen.getByRole('progressbar', { name: 'subscription.users' })).not.toHaveAttribute('aria-valuenow');
+        expect(screen.queryByRole('progressbar', { name: 'subscription.users' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('progressbar', { name: 'UNIT' })).not.toBeInTheDocument();
         expect(screen.getByRole('heading', { name: 'UNIT' })).toBeInTheDocument();
-        expect(screen.getByText('1 / 7')).toBeInTheDocument();
     });
 
     it('shows no plan list to an Enterprise tenant', () => {
         mockUseSubscription.mockReturnValue({ summary: { ...summary, planCode: 'enterprise', status: 'ACTIVE', trialEndsAt: null }, usage, isLoading: false, isError: false, refetch: vi.fn() });
         render(<MemoryRouter><Subscription /></MemoryRouter>);
 
-        expect(screen.queryByText('subscription.perVesselTitle')).not.toBeInTheDocument();
+        expect(screen.queryByText('subscription.packagesTitle')).not.toBeInTheDocument();
         expect(screen.queryByRole('button', { name: 'subscription.requestPlan' })).not.toBeInTheDocument();
     });
 

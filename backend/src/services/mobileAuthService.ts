@@ -15,7 +15,12 @@ import {
 import { prisma } from '../config/database';
 import { config } from '../config';
 import { getTenantPrisma, type TenantPrismaClient } from '../config/tenantPrisma';
-import { authService } from './authService';
+import {
+    authService,
+    countLiveMobileDevices,
+    countLiveWebSessions,
+    MAX_ACTIVE_DEVICES_PER_USER,
+} from './authService';
 import {
     buildUserAuthorizationVersion,
     COMPANY_AUTHENTICATION_STATE_SELECT,
@@ -549,8 +554,28 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
                         installationId: challenge!.installationId,
                     },
                 },
-                select: { id: true, publicKey: true },
+                select: { id: true, publicKey: true, isActive: true, revokedAt: true, refreshExpiresAt: true, authzFingerprint: true },
             });
+            // Signing in again on an installation that is still signed in is not a new device.
+            // A stale fingerprint can never refresh, so that row is not live and must pass the limit check.
+            const alreadyLive = existingDevice?.isActive === true
+                && existingDevice.revokedAt === null
+                && existingDevice.refreshExpiresAt !== null
+                && existingDevice.refreshExpiresAt > transactionNow
+                && existingDevice.authzFingerprint === authzFingerprint;
+            if (!alreadyLive) {
+                const liveDevices = await countLiveWebSessions(tx, transactionUser.companyId, transactionUser.id, transactionNow)
+                    + await countLiveMobileDevices(
+                        tx, transactionUser.companyId, transactionUser.id, transactionNow, authzFingerprint, challenge!.installationId,
+                    );
+                if (liveDevices >= MAX_ACTIVE_DEVICES_PER_USER) {
+                    throw new MobileApiError(
+                        409,
+                        'MOBILE_DEVICE_LIMIT_REACHED',
+                        `Active device limit reached (${MAX_ACTIVE_DEVICES_PER_USER}). Sign out on another device and try again.`,
+                    );
+                }
+            }
             const existingPublicKey = existingDevice?.publicKey ?? null;
             const submittedPublicKey = challenge!.publicKey;
             if (existingDevice
@@ -612,7 +637,10 @@ export function createMobileAuthService(dependencies: MobileAuthDependencies) {
                 accountAccessRevision: transactionAccountAccessRevision,
             };
         }).catch(async (error: unknown) => {
-            await recordLoginAttemptSafely(lockKey, context, false, user.companyId);
+            // The password was right: like web login, a device-limit refusal is not a failed attempt.
+            if (!(error instanceof MobileApiError && error.code === 'MOBILE_DEVICE_LIMIT_REACHED')) {
+                await recordLoginAttemptSafely(lockKey, context, false, user.companyId);
+            }
             await padPublicResponse(startedAt);
             throw error;
         });

@@ -260,7 +260,7 @@ export default function Personnel() {
 
     const activeUserCount = subscription.usage?.usage.activeUsers;
     const activeUserLimit = subscription.usage?.limits.maxUsers;
-    // Fleet Pro and Enterprise store 999 users: show "no user limit", never "996 places available".
+    // Enterprise stores 999 operation users: show "no user limit", never "996 places available".
     const noUserLimit = typeof activeUserLimit === 'number' && hasNoUserLimit(activeUserLimit);
     const availableUserCount = typeof activeUserCount === 'number' && typeof activeUserLimit === 'number'
         ? Math.max(0, activeUserLimit - activeUserCount)

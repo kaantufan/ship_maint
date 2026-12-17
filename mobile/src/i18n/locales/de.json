@@ -490,6 +490,7 @@
       "hidePassword": "Passwort verbergen",
       "connectionFailed": "Keine Verbindung. Prüfe deine Internetverbindung und versuche es erneut.",
       "rateLimited": "Zu viele Versuche. Warte ein paar Minuten und versuche es erneut.",
+      "deviceLimit": "Du bist bereits auf 2 Geräten angemeldet. Melde dich auf einem davon ab oder entferne in der Web-App unter „Aktive Sitzungen“ eine Browsersitzung. Wenn du keines davon erreichst, setze dein Passwort zurück: Dadurch wirst du auf allen Geräten abgemeldet. Versuche es dann erneut.",
       "tagline": "Wartungsaufträge in Ihrer Hand – auch offline.",
       "forgotPassword": "Passwort vergessen?",
       "organisationAccount": "Ihr Konto wird von Ihrer Organisation bereitgestellt.",

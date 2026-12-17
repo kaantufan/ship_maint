@@ -261,6 +261,71 @@ describe('Login workspace routing', () => {
         await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/work-orders/wo-1'));
     });
 
+    describe('after the session expired', () => {
+        function FullLocationProbe() {
+            const location = useLocation();
+            return <output data-testid="full-location">{`${location.pathname}${location.search}${location.hash}`}</output>;
+        }
+        const signInFrom = async (entry: string) => {
+            mockAuthAPI.login.mockResolvedValue({ success: true, data: { accessToken: 'access-token', user: { id: 'user-id' } } });
+            render(<MemoryRouter initialEntries={[entry]}><Login /><FullLocationProbe /></MemoryRouter>);
+            fireEvent.change(screen.getByLabelText(/^Email/), { target: { value: 'user@example.com' } });
+            fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'password123' } });
+            fireEvent.click(screen.getByRole('button', { name: 'Sign In' }));
+            await waitFor(() => expect(mockLogin).toHaveBeenCalled());
+            return screen.getByTestId('full-location');
+        };
+
+        it('says why the user is at the login page, in a live region filled after the first paint', async () => {
+            render(<MemoryRouter initialEntries={['/login?reason=expired&next=%2Fwork-orders']}><Login /></MemoryRouter>);
+            const notice = await screen.findByText('auth.sessionExpired');
+            expect(notice.closest('[role="status"]')).toBeInTheDocument();
+        });
+
+        it('says so too when a remembered sign-in was refused on reload', async () => {
+            render(<MemoryRouter initialEntries={[{ pathname: '/login', state: { reason: 'expired', from: { pathname: '/work-orders' } } }]}><Login /></MemoryRouter>);
+            expect(await screen.findByText('auth.sessionExpired')).toBeInTheDocument();
+        });
+
+        it('carries the return address through workspace selection', async () => {
+            mockAuthAPI.login.mockResolvedValue({ success: true, data: {
+                status: 'workspace_selection_required', workspaceSelectionToken: 'selection-token',
+                workspaces: [{ opaqueId: 'opaque-one', displayName: 'Fleet One', logoUrl: null }], expiresInSeconds: 300,
+            } });
+            function StateProbe() {
+                const location = useLocation();
+                return <output data-testid="state">{`${location.pathname} ${JSON.stringify(location.state)}`}</output>;
+            }
+            render(<MemoryRouter initialEntries={['/login?reason=expired&next=%2Fwork-orders%2Fwo-1']}><Login /><StateProbe /></MemoryRouter>);
+            fireEvent.change(screen.getByLabelText(/^Email/), { target: { value: 'user@example.com' } });
+            fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'password123' } });
+            fireEvent.click(screen.getByRole('button', { name: 'Sign In' }));
+
+            await waitFor(() => expect(screen.getByTestId('state')).toHaveTextContent('/select-workspace {"returnTo":"/work-orders/wo-1"}'));
+        });
+
+        it('shows no session notice on an ordinary visit', () => {
+            renderPage();
+            expect(screen.queryByText('auth.sessionExpired')).not.toBeInTheDocument();
+        });
+
+        it('returns to the page the user was on after signing in again', async () => {
+            const location = await signInFrom('/login?reason=expired&next=%2Fwork-orders%2Fwo-1%3Ftab%3Dchecklist%23step-2');
+            await waitFor(() => expect(location).toHaveTextContent('/work-orders/wo-1?tab=checklist#step-2'));
+        });
+
+        it.each([
+            ['another site', 'https%3A%2F%2Fevil.example%2Fphish'],
+            ['a protocol-relative address', '%2F%2Fevil.example'],
+            ['a script URL', 'javascript%3Aalert(1)'],
+            ['a backslash host', '%2F%5Cevil.example'],
+            ['an encoded double slash', '%2F%252F%252Fevil.example'],
+        ])('ignores a return address to %s and goes to the dashboard', async (_label, next) => {
+            const location = await signInFrom(`/login?reason=expired&next=${next}`);
+            await waitFor(() => expect(location).toHaveTextContent(/^\/$/));
+        });
+    });
+
     it('keeps a failed login accessible and recovers on a successful retry', async () => {
         useHostname('app.neryth.com');
         const retry = deferred<{ success: boolean; data: { accessToken: string; user: { id: string } } }>();

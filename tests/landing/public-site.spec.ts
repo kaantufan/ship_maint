@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { COMMERCIAL_OFFERS } from '../../shared/commercial/catalog.ts';
+import { COMMERCIAL_OFFERS } from '../../scripts/landing/vessel-catalog.mjs';
 
 const PUBLIC_ROUTES = [
   '/tr/', '/tr/urun/', '/tr/cozumler/', '/tr/fiyatlandirma/', '/tr/kaynaklar/', '/tr/hakkimizda/', '/tr/iletisim/', '/tr/mobil/',

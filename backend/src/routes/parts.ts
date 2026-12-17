@@ -10,6 +10,7 @@ import {
     getAccessibleFacilityIds,
 } from '../services/facilityScopeService';
 import { buildErrorResponse } from '../utils/errors';
+import { lockAndCheckTenantQuota } from '../services/tenantQuotaService';
 import { calculateNextMaintenanceDate } from '../services/maintenanceService';
 import { maintenanceDueState } from '../utils/maintenanceDue';
 
@@ -689,21 +690,35 @@ router.post('/',
                 return;
             }
 
-            const part = await db.part.create({
-                data: {
-                    name, partNumber, description,
-                    criticality: criticality || 'MEDIUM',
-                    warningDaysBefore: typeof warningDaysBefore === 'number' ? warningDaysBefore : 7,
-                    systemId,
-                    ...schedule.data,
-                    substitutePartNumber,
-                    substitutePartNote,
-                    companyId: req.user!.companyId
-                },
-                include: { system: true }
+            const created = await db.$transaction(async (tx: any) => {
+                const quota = await lockAndCheckTenantQuota(tx, req.user!.companyId, 'equipment');
+                if (!quota.allowed) return { quota, part: null };
+                const part = await tx.part.create({
+                    data: {
+                        name, partNumber, description,
+                        criticality: criticality || 'MEDIUM',
+                        warningDaysBefore: typeof warningDaysBefore === 'number' ? warningDaysBefore : 7,
+                        systemId,
+                        ...schedule.data,
+                        substitutePartNumber,
+                        substitutePartNote,
+                        companyId: req.user!.companyId
+                    },
+                    include: { system: true }
+                });
+                return { quota, part };
             });
+            if (!created.part) {
+                const { current, max } = created.quota;
+                res.status(403).json(buildErrorResponse(
+                    'EQUIPMENT_LIMIT_REACHED',
+                    `Equipment limit reached (${max}). Please upgrade your plan.`,
+                    { current, max, requested: 1 },
+                ));
+                return;
+            }
 
-            res.status(201).json({ success: true, data: part });
+            res.status(201).json({ success: true, data: created.part });
         } catch (error: any) {
             logger.error('Error creating part', {
                 error: error?.message || error,

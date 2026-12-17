@@ -24,6 +24,7 @@ vi.mock('../services/turnstileService', () => ({ verifyTurnstile: verifyTurnstil
 vi.mock('../services/subscriptionLifecycleService', () => ({ createPendingEvaluation: createPendingEvaluationMock }));
 
 import router from './registration';
+import { canonicalRegistrationEmailDigest, exactRegistrationEmailDigest } from '../config/selfRegistration';
 
 type RouteLayer = {
   route?: {
@@ -101,8 +102,8 @@ describe('public evaluation self-registration', () => {
     }) });
     expect(tx.company.create).toHaveBeenCalledWith({ data: expect.objectContaining({
       plan: 'evaluation',
-      maxUsers: 5,
-      maxFacilities: 1,
+      maxUsers: 25,
+      maxFacilities: 999,
       status: 'pending',
       isActive: false,
     }) });
@@ -114,10 +115,33 @@ describe('public evaluation self-registration', () => {
     }));
   });
 
+  it('claims the mailbox digest and passes the exact-address digest for rows stored before folding', async () => {
+    const tx = {
+      company: {
+        findUnique: vi.fn().mockResolvedValue(null),
+        create: vi.fn().mockResolvedValue({ id: 'company-1', subdomain: 'pilot-shipping' }),
+      },
+      user: { create: vi.fn().mockResolvedValue({ id: 'user-1', email: 'pi.lot+promo@gmail.com' }) },
+    };
+    transactionMock.mockImplementation(async (callback: (client: typeof tx) => unknown) => callback(tx));
+    const res = createMockRes();
+
+    await handler()(createMockReq({ body: { ...validBody, email: 'Pi.Lot+Promo@googlemail.com' } }), res);
+
+    expect(res.statusCode).toBe(202);
+    const secret = 'h'.repeat(32);
+    expect(createPendingEvaluationMock).toHaveBeenCalledWith(tx, expect.objectContaining({
+      emailHash: canonicalRegistrationEmailDigest('pilot@gmail.com', secret),
+      exactEmailHash: exactRegistrationEmailDigest('pi.lot+promo@googlemail.com', secret),
+    }));
+    expect(canonicalRegistrationEmailDigest('pilot@gmail.com', secret))
+      .not.toBe(exactRegistrationEmailDigest('pi.lot+promo@googlemail.com', secret));
+  });
+
   it.each([
     [{ ...validBody, companyName: 'x' }, 'INVALID_REGISTRATION'],
     [{ ...validBody, subdomain: 'Invalid Code!' }, 'INVALID_ORGANIZATION_CODE'],
-    [{ ...validBody, password: 'weak' }, 'INVALID_PASSWORD_POLICY'],
+    [{ ...validBody, unexpected: 'field' }, 'INVALID_REGISTRATION'],
   ])('rejects invalid registration input before a transaction', async (body, code) => {
     const req = createMockReq({ body });
     const res = createMockRes();
@@ -140,7 +164,33 @@ describe('public evaluation self-registration', () => {
 
     expect(res.statusCode).toBe(202);
     expect(res.body.data.status).toBe('PENDING_EMAIL_VERIFICATION');
-    expect(hashMock).toHaveBeenCalledWith(validBody.password, 12);
+    // Same bcrypt cost on the conflict path, over a random secret rather than the client's field.
+    expect(hashMock).toHaveBeenCalledWith(expect.any(String), 12);
+    expect(hashMock).not.toHaveBeenCalledWith(validBody.password, 12);
+  });
+
+  it.each([
+    ['without a password', (({ password: _ignored, ...rest }) => rest)(validBody)],
+    ['with a weak password from an older client', { ...validBody, password: 'weak' }],
+    ['with a non-string password from an older client', { ...validBody, password: 12345 }],
+  ])('accepts a sign-up %s and never derives the stored hash from it', async (_label, body) => {
+    const tx = {
+      company: { findUnique: vi.fn().mockResolvedValue(null), create: vi.fn().mockResolvedValue({ id: 'company-1' }) },
+      user: { create: vi.fn().mockResolvedValue({ id: 'user-1', companyId: 'company-1', email: 'pilot@example.com' }) },
+    };
+    transactionMock.mockImplementation(async (callback: (client: never) => unknown) => callback(tx as never));
+    const req = createMockReq({ body });
+    const res = createMockRes();
+
+    await handler()(req, res);
+
+    expect(res.statusCode).toBe(202);
+    expect(hashMock).toHaveBeenCalledTimes(1);
+    const [hashed] = hashMock.mock.calls[0];
+    expect(typeof hashed).toBe('string');
+    expect(hashed).not.toBe('weak');
+    expect(hashed).not.toBe(validBody.password);
+    expect(tx.user.create).toHaveBeenCalledWith({ data: expect.objectContaining({ passwordHash: 'password-hash' }) });
   });
 
   it('does not leak an unexpected persistence failure', async () => {

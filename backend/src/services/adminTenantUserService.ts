@@ -1,8 +1,10 @@
 import { Prisma, UserRole, UserStatus } from '@prisma/client';
 import { lockAndCheckTenantQuota } from './tenantQuotaService';
+import { isOperationRole } from './planDefinitions';
 import { invalidateUserCache } from '../middleware/auth';
 import { disconnectPersonnelSockets } from '../socket/socketServer';
 import type { prisma } from '../config/database';
+import { ACTOR_ACTIVITY_WHERE } from '../config/activityEventRegistry';
 
 export type AdminTenantUserAccessAction = 'SUSPEND' | 'REACTIVATE';
 
@@ -114,6 +116,7 @@ export async function listAdminTenantUsers(
         isActive: true,
         emailVerified: true,
         activityLogs: {
+          where: ACTOR_ACTIVITY_WHERE,
           select: { createdAt: true },
           orderBy: { createdAt: 'desc' },
           take: 1,
@@ -255,8 +258,10 @@ export async function changeAdminTenantUserAccess<T = void>(
       if (!target.emailVerified || target.status !== UserStatus.APPROVED) {
         throw new AdminTenantUserError('TENANT_USER_EMAIL_UNVERIFIED');
       }
-      const quota = await lockAndCheckTenantQuota(tx, input.companyId, 'user');
-      if (!quota.allowed) throw new AdminTenantUserError('USER_LIMIT_REACHED');
+      if (isOperationRole(target.role)) {
+        const quota = await lockAndCheckTenantQuota(tx, input.companyId, 'user');
+        if (!quota.allowed) throw new AdminTenantUserError('USER_LIMIT_REACHED');
+      }
       const updated = await tx.user.updateMany({
         where: {
           id: target.id,

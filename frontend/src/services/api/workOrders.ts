@@ -48,6 +48,11 @@ export const workOrdersAPI = {
         const { data } = await api.delete(`/work-orders/${workOrderId}/checklist/${checklistId}`);
         return data;
     },
+    /** Time entries of one work order; an entry without `endTime` is a running timer. */
+    getTimeEntries: async (id: string) => {
+        const { data } = await api.get(`/time-entries/work-orders/${id}/time-entries`);
+        return data;
+    },
     getStats: async (facilityId?: string) => {
         const { data } = await api.get('/work-orders/stats/summary', {
             params: facilityId ? { facilityId } : undefined,

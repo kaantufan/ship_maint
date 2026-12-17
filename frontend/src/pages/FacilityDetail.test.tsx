@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 
@@ -544,6 +544,34 @@ describe('FacilityDetail responsive hierarchy actions', () => {
         fireEvent.submit(screen.getByPlaceholderText('facilities.partNamePlaceholder').closest('form')!);
         await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith('Part number already used'));
         expect(mockToast.error).not.toHaveBeenCalledWith(expect.any(Object));
+    });
+
+    it.each([
+        ['while the dialog is open, only the dialog says it', false],
+        ['when the dialog was closed during the save, a toast says it', true],
+    ])('a package limit on adding a part: %s', async (_label, closeFirst) => {
+        let rejectCreate!: (reason: unknown) => void;
+        mockPartsAPI.create.mockReturnValue(new Promise((_resolve, reject) => { rejectCreate = reject; }));
+        renderPage();
+
+        fireEvent.click(await screen.findByRole('button', { name: `Add Part: ${facility.systems[0].name}` }));
+        fireEvent.change(screen.getByPlaceholderText('facilities.partNamePlaceholder'), { target: { value: 'Fuel pump' } });
+        fireEvent.submit(screen.getByPlaceholderText('facilities.partNamePlaceholder').closest('form')!);
+        await waitFor(() => expect(mockPartsAPI.create).toHaveBeenCalled());
+        if (closeFirst) {
+            fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }));
+            await waitFor(() => expect(screen.queryByPlaceholderText('facilities.partNamePlaceholder')).not.toBeInTheDocument());
+        }
+        await act(async () => {
+            rejectCreate({ response: { data: { error: { code: 'EQUIPMENT_LIMIT_REACHED', message: 'Equipment limit reached' } } } });
+        });
+
+        if (closeFirst) {
+            await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith('Equipment limit reached'));
+        } else {
+            expect(await screen.findByText('Equipment limit reached')).toBeInTheDocument();
+            expect(mockToast.error).not.toHaveBeenCalled();
+        }
     });
 
     it('shows the message when updating a system or deleting a part fails', async () => {

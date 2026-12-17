@@ -1,4 +1,7 @@
+import bcrypt from 'bcryptjs';
+import crypto from 'node:crypto';
 import {
+    NotificationDeliveryStatus,
     Prisma,
     SelfServiceEnrollmentStatus,
     SubscriptionActorType,
@@ -9,6 +12,7 @@ import {
 } from '@prisma/client';
 import { prisma } from '../config/database';
 import { PLAN_DEFINITIONS } from './planDefinitions';
+import { normalizeTaxId, taxIdDigest } from '../utils/taxId';
 
 const EVALUATION_PLAN_CODE = 'evaluation';
 const FREE_PLAN_CODE = 'free';
@@ -27,9 +31,69 @@ export interface SubscriptionTransaction {
     >;
 }
 
-export interface EvaluationLifecycleTransaction extends SubscriptionTransaction {
+export interface PasswordChoiceEvidenceReader {
+    activityLog: Pick<Prisma.TransactionClient['activityLog'], 'findFirst'>;
+    notificationOutbox: Pick<Prisma.TransactionClient['notificationOutbox'], 'findFirst'>;
+}
+
+export interface EvaluationLifecycleTransaction extends SubscriptionTransaction, PasswordChoiceEvidenceReader {
     $queryRaw: Prisma.TransactionClient['$queryRaw'];
     user: Pick<Prisma.TransactionClient['user'], 'findFirst' | 'updateMany'>;
+}
+
+// Type-checked against the outbox constant without loading the mail stack here.
+const PASSWORD_RESET_NOTICE: typeof import('./securityEventOutboxService').SECURITY_PASSWORD_RESET = 'SECURITY_PASSWORD_RESET';
+
+/** Which mailbox-backed step replaced a self-registered owner's sign-up password. */
+export type PasswordChoiceProof = 'initial-setup' | 'reset' | 'reset-notice' | 'retired';
+
+/**
+ * AUTHN-16 (review Y-1): proof that a self-registered owner's password was chosen
+ * by whoever controls the verified mailbox, not merely by someone who knows the
+ * sign-up password. Only three things count:
+ *   - PASSWORD_CHANGED with flow 'initial-setup': set-password, whose token comes
+ *     from the emailed verification link;
+ *   - PASSWORD_RESET: the emailed reset link (or this release's one-off rotation);
+ *   - a confirmed reset notice, confirmed only by redeeming the emailed reset token.
+ * A change made while signed in (change-password, also during impersonation) is
+ * not proof: the sign-up password is enough to make it.
+ */
+export async function ownerPasswordChoiceProof(
+    tx: PasswordChoiceEvidenceReader,
+    owner: { companyId: string; userId: string },
+): Promise<PasswordChoiceProof | null> {
+    const ownerRows = { companyId: owner.companyId, entityType: 'User', entityId: owner.userId, outcome: 'SUCCESS' };
+    const setup = await tx.activityLog.findFirst({
+        where: { ...ownerRows, eventCode: 'PASSWORD_CHANGED', metadata: { path: ['flow'], equals: 'initial-setup' } },
+        select: { id: true },
+    });
+    if (setup) return 'initial-setup';
+    const reset = await tx.activityLog.findFirst({
+        where: { ...ownerRows, eventCode: 'PASSWORD_RESET' },
+        select: { metadata: true },
+        orderBy: { createdAt: 'asc' },
+    });
+    if (reset) {
+        const flow = reset.metadata && typeof reset.metadata === 'object' && !Array.isArray(reset.metadata)
+            ? (reset.metadata as Record<string, unknown>).flow
+            : undefined;
+        return flow === 'sign-up-password-retired' ? 'retired' : 'reset';
+    }
+    const confirmedReset = await tx.notificationOutbox.findFirst({
+        where: {
+            companyId: owner.companyId,
+            recipientId: owner.userId,
+            eventType: PASSWORD_RESET_NOTICE,
+            deliveryStatus: NotificationDeliveryStatus.CONFIRMED,
+        },
+        select: { id: true },
+    });
+    return confirmedReset ? 'reset-notice' : null;
+}
+
+/** A bcrypt hash of 32 random bytes: no one can sign in with it, and checking it costs what a real one does. */
+export function unusablePasswordHash(): Promise<string> {
+    return bcrypt.hash(crypto.randomBytes(32).toString('base64url'), 12);
 }
 
 export class SubscriptionLifecycleError extends Error {
@@ -42,7 +106,10 @@ export class SubscriptionLifecycleError extends Error {
 export interface CreatePendingEvaluationInput {
     companyId: string;
     ownerUserId: string;
+    /** Mailbox digest (+tag and Gmail dots folded); stored on the enrollment. */
     emailHash: string;
+    /** Digest of the exact address; also blocks rows stored before mailbox folding. */
+    exactEmailHash?: string;
     termsVersion: string;
     privacyVersion: string;
     marketingConsent: boolean;
@@ -72,6 +139,7 @@ function assertPendingInput(input: CreatePendingEvaluationInput): void {
         !input.companyId
         || !input.ownerUserId
         || !SHA256_HEX_PATTERN.test(input.emailHash)
+        || (input.exactEmailHash !== undefined && !SHA256_HEX_PATTERN.test(input.exactEmailHash))
         || !optionalHashesValid
         || !input.termsVersion.trim()
         || !input.privacyVersion.trim()
@@ -101,7 +169,7 @@ export async function createPendingEvaluation(
     const existingEnrollment = await tx.selfServiceEnrollment.findFirst({
         where: {
             OR: [
-                { emailHash: input.emailHash },
+                { emailHash: { in: [...new Set([input.emailHash, input.exactEmailHash ?? input.emailHash])] } },
                 ...(input.requestKeyHash ? [{ requestKeyHash: input.requestKeyHash }] : []),
             ],
         },
@@ -776,6 +844,12 @@ export async function approveEvaluationRequest(
     if (enrollmentUpdated.count !== 1) {
         throw new SubscriptionLifecycleError('EVALUATION_STATE_CONFLICT');
     }
+    // AUTHN-16: an owner who verified before the sign-up password stopped counting still
+    // holds it. Approval must not make it usable; the owner then signs in via forgot-password.
+    const retireSignUpPassword = null === await ownerPasswordChoiceProof(tx, {
+        companyId: graph.enrollment.companyId,
+        userId: graph.enrollment.ownerUserId,
+    });
     const ownerUpdated = await tx.user.updateMany({
         where: {
             id: graph.enrollment.ownerUserId,
@@ -784,7 +858,11 @@ export async function approveEvaluationRequest(
             isActive: false,
             emailVerified: true,
         },
-        data: { status: 'APPROVED', isActive: true },
+        data: {
+            status: 'APPROVED',
+            isActive: true,
+            ...(retireSignUpPassword ? { passwordHash: await unusablePasswordHash() } : {}),
+        },
     });
     if (ownerUpdated.count !== 1) {
         throw new SubscriptionLifecycleError('EVALUATION_STATE_CONFLICT');
@@ -1314,8 +1392,6 @@ export async function applyAdminPlanChange(
 }
 
 export const FLEET_PILOT_DAYS = 30;
-export const FLEET_PILOT_MAX_VESSELS = 15;
-export const FLEET_PILOT_USERS_PER_VESSEL = 5;
 // Fixed per company (events are unique on companyId + dedupeKey) and never
 // cleared, unlike trialStartedAt, so a workspace gets the pilot once, ever.
 export const FLEET_PILOT_MARKER_DEDUPE_KEY = 'fleet-pilot-started';
@@ -1323,13 +1399,15 @@ export const FLEET_PILOT_MARKER_DEDUPE_KEY = 'fleet-pilot-started';
 export interface StartFleetPilotInput {
     companyId: string;
     adminId: string;
-    vesselCount: number;
+    /** Company tax number; normalized here, one pilot per tax number. */
+    taxId: string;
     now: Date;
 }
 
 /**
- * Operator starts the 30-day Fleet Pilot (plan code `evaluation`) on an active
- * open-sign-up Free workspace. The hourly reconciliation closes it at
+ * Operator starts the 30-day Fleet Pilot (plan code `evaluation`, Professional
+ * limits) on an active open-sign-up Free workspace, once per workspace and once
+ * per company tax number. The hourly reconciliation closes it at
  * trialEndsAt like any trial; applyAdminPlanChange reopens it on a chosen plan.
  * Source becomes ADMIN: a SELF_SERVICE trial is only coherent with an
  * admin-approved 30-day evaluation enrollment, which this graph does not have.
@@ -1339,18 +1417,15 @@ export async function startFleetPilot(
     input: StartFleetPilotInput,
 ) {
     assertValidTimestamp(input.now);
-    if (
-        !input.companyId
-        || !input.adminId
-        || !Number.isInteger(input.vesselCount)
-        || input.vesselCount < 1
-        || input.vesselCount > FLEET_PILOT_MAX_VESSELS
-    ) {
+    const taxId = normalizeTaxId(input.taxId);
+    if (!input.companyId || !input.adminId || !taxId) {
         throw new SubscriptionLifecycleError('INVALID_FLEET_PILOT_INPUT');
     }
     if (typeof tx.$queryRaw !== 'function') {
         throw new SubscriptionLifecycleError('FLEET_PILOT_LOCK_UNAVAILABLE');
     }
+    // The event log cannot be erased, so it keeps a keyed digest, never the number itself.
+    const taxIdHash = taxIdDigest(taxId);
     // Serialize concurrent starts on the tenant's company and subscription rows.
     await tx.$queryRaw(Prisma.sql`
         SELECT company."id"
@@ -1360,11 +1435,15 @@ export async function startFleetPilot(
         WHERE company."id" = ${input.companyId}
         FOR UPDATE OF company, subscription
     `);
+    // Serialize starts for the same tax number across workspaces.
+    await tx.$queryRaw(Prisma.sql`
+        SELECT pg_advisory_xact_lock(hashtext(${`fleet-pilot-tax:${taxIdHash}`}))::text AS "locked"
+    `);
 
-    const [company, subscription, marker, approvedEvaluation] = await Promise.all([
+    const [company, subscription, marker, approvedEvaluation, taxIdMarker] = await Promise.all([
         tx.company.findFirst({
             where: { id: input.companyId },
-            select: { id: true, plan: true, status: true, isActive: true },
+            select: { id: true, plan: true, status: true, isActive: true, taxId: true },
         }),
         tx.subscription.findFirst({ where: { companyId: input.companyId } }),
         tx.subscriptionEvent.findFirst({
@@ -1376,9 +1455,18 @@ export async function startFleetPilot(
             where: { companyId: input.companyId, reasonCode: 'MANUAL_EVALUATION_APPROVED' },
             select: { id: true },
         }),
+        // Cross-tenant on purpose: the tax number gets one pilot across all workspaces.
+        tx.subscriptionEvent.findFirst({
+            where: { dedupeKey: FLEET_PILOT_MARKER_DEDUPE_KEY, metadata: { path: ['taxIdDigest'], equals: taxIdHash } },
+            select: { id: true },
+        }),
     ]);
     if (!company) throw new SubscriptionLifecycleError('COMPANY_NOT_FOUND');
     if (marker || approvedEvaluation) throw new SubscriptionLifecycleError('FLEET_PILOT_ALREADY_USED');
+    if (taxIdMarker) throw new SubscriptionLifecycleError('FLEET_PILOT_TAX_ID_USED');
+    if (company.taxId && normalizeTaxId(company.taxId) !== taxId) {
+        throw new SubscriptionLifecycleError('FLEET_PILOT_TAX_ID_MISMATCH');
+    }
     if (!subscription || subscription.companyId !== input.companyId) {
         throw new SubscriptionLifecycleError('SUBSCRIPTION_NOT_FOUND');
     }
@@ -1414,8 +1502,7 @@ export async function startFleetPilot(
     });
     if (transitioned.count !== 1) throw new SubscriptionLifecycleError('FLEET_PILOT_STATE_CONFLICT');
 
-    const maxFacilities = input.vesselCount;
-    const maxUsers = input.vesselCount * FLEET_PILOT_USERS_PER_VESSEL;
+    const { maxFacilities, maxUsers } = PLAN_DEFINITIONS[EVALUATION_PLAN_CODE];
     const companyUpdated = await tx.company.updateMany({
         where: { id: input.companyId, plan: FREE_PLAN_CODE, status: 'active', isActive: true },
         data: {
@@ -1429,6 +1516,9 @@ export async function startFleetPilot(
             suspendedReason: null,
             maxFacilities,
             maxUsers,
+            maxEquipment: null,
+            maxStorageMB: null,
+            taxId,
         },
     });
     if (companyUpdated.count !== 1) throw new SubscriptionLifecycleError('FLEET_PILOT_STATE_CONFLICT');
@@ -1443,7 +1533,7 @@ export async function startFleetPilot(
             actorType: SubscriptionActorType.ADMIN,
             actorId: input.adminId,
             reasonCode: 'FLEET_PILOT_STARTED',
-            metadata: { vesselCount: input.vesselCount, maxUsers, trialDays: FLEET_PILOT_DAYS },
+            metadata: { taxIdDigest: taxIdHash, maxUsers, maxFacilities, trialDays: FLEET_PILOT_DAYS },
             dedupeKey: FLEET_PILOT_MARKER_DEDUPE_KEY,
             occurredAt: input.now,
         },
@@ -1455,7 +1545,16 @@ export async function startFleetPilot(
             ...subscriptionFields,
             version: subscription.version + 1,
         },
-        company: { id: input.companyId, plan: EVALUATION_PLAN_CODE, status: 'trial', maxFacilities, maxUsers },
+        company: {
+            id: input.companyId,
+            plan: EVALUATION_PLAN_CODE,
+            status: 'trial',
+            maxFacilities,
+            maxUsers,
+            maxEquipment: null,
+            maxStorageMB: null,
+            taxId,
+        },
     };
 }
 

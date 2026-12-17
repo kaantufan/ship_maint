@@ -30,16 +30,30 @@ export function hasNoUserLimit(maxUsers: number): boolean {
     return maxUsers >= NO_USER_LIMIT_MIN_USERS;
 }
 
+/** True when a tenant's site limit means "unlimited sites" (999 or more, as on every paid package). */
+export function hasNoSiteLimit(maxFacilities: number): boolean {
+    return maxFacilities >= NO_USER_LIMIT_MIN_USERS;
+}
+
+function offerForPlan(planCode: string): CommercialOffer | undefined {
+    const code = planCode === 'professional' ? 'pro' : planCode;
+    return COMMERCIAL_OFFERS.find((candidate) => candidate.internalPlanCode === code);
+}
+
+/** True when the plan's package includes unlimited sites (every paid package and the pilot). */
+export function planHasUnlimitedSites(planCode: string): boolean {
+    return offerForPlan(planCode)?.entitlements.sites === 'no_limit';
+}
+
 /**
- * Starting limits for a new tenant on a plan: the smallest fleet of the tier. Same numbers as the backend's
- * getDefaultCompanyLimits, except enterprise (backend 999 vessels, here the tier minimum; always set by agreement).
+ * Starting user and site limits for a tenant on a plan, as the backend's plan defaults:
+ * 999 stands for "by agreement" users and "no limit" sites.
  */
 export function defaultTenantLimits(planCode: InternalPlanCode): { maxUsers: number; maxFacilities: number } {
-    const offer = COMMERCIAL_OFFERS.find((candidate) => candidate.internalPlanCode === planCode)!;
-    const users = offer.entitlements.operationalUsersPerActiveFacility;
+    const { operationalUsers, sites } = offerForPlan(planCode)!.entitlements;
     return {
-        maxUsers: typeof users === 'number' ? users * offer.minActiveFacilities : NO_USER_LIMIT_MIN_USERS,
-        maxFacilities: offer.minActiveFacilities,
+        maxUsers: typeof operationalUsers === 'number' ? operationalUsers : NO_USER_LIMIT_MIN_USERS,
+        maxFacilities: typeof sites === 'number' ? sites : NO_USER_LIMIT_MIN_USERS,
     };
 }
 
@@ -58,11 +72,17 @@ export function adminPlanLabel(plan: string, t: (key: string) => string): string
 
 /** Limits of the permanent Free plan, read from the commercial catalog. */
 export function freePlanLimits() {
-    const entitlements = COMMERCIAL_OFFERS.find((offer) => offer.id === 'free')?.entitlements;
-    return {
-        users: entitlements?.operationalUsersPerActiveFacility ?? 3,
-        facilities: entitlements?.activeFacilities ?? 1,
-        storageMiB: entitlements?.protectedStorageMiB ?? 250,
-        aiAssists: entitlements?.aiAssistsPerUserPerMonth ?? 10,
-    };
+    const { operationalUsers, sites, equipment, protectedStorageMiB, aiAssistsPerMonth } = offerForPlan('free')!.entitlements;
+    return { users: operationalUsers, sites, equipment, storageMiB: protectedStorageMiB, aiAssists: aiAssistsPerMonth };
+}
+
+/** Upper bounds the admin API accepts for the equipment and storage overrides. */
+export const MAX_EQUIPMENT_OVERRIDE = 1_000_000;
+export const MAX_STORAGE_MB_OVERRIDE = 10_485_760;
+
+/** Admin form value for an optional limit: '' is the plan default (null); otherwise an integer in [1, max]. `undefined` = invalid. */
+export function parseOptionalLimit(raw: string, max: number): number | null | undefined {
+    if (raw.trim() === '') return null;
+    const value = Number(raw);
+    return Number.isInteger(value) && value >= 1 && value <= max ? value : undefined;
 }

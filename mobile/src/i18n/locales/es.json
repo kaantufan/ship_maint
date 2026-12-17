@@ -490,6 +490,7 @@
       "hidePassword": "Ocultar contraseña",
       "connectionFailed": "No se puede conectar. Comprueba tu conexión a internet e inténtalo de nuevo.",
       "rateLimited": "Demasiados intentos. Espera unos minutos e inténtalo de nuevo.",
+      "deviceLimit": "Ya has iniciado sesión en 2 dispositivos. Cierra sesión en uno de ellos o elimina una sesión del navegador en Sesiones activas de la aplicación web. Si no puedes acceder a ninguno, restablece tu contraseña: así se cerrará la sesión en todos los dispositivos. Después, vuelve a intentarlo.",
       "tagline": "El trabajo de mantenimiento en tu mano, incluso sin conexión.",
       "forgotPassword": "¿Olvidaste tu contraseña?",
       "organisationAccount": "Tu organización proporciona tu cuenta.",

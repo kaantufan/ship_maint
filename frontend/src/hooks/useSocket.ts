@@ -9,6 +9,12 @@ import {
 
 const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || window.location.origin;
 const SOCKET_PATH = '/ws';
+const TOKEN_RETRY_MIN_MS = 5_000;
+const TOKEN_RETRY_MAX_MS = 60_000;
+/**
+ * A new token, or null when none came. The shared refresh code alone ends a session (only when the server refuses
+ * it); on a timeout or a lost link the session and the page stay and the socket tries again later.
+ */
 async function refreshSocketToken(): Promise<string | null> {
     try {
         return await refreshAndHydrateSession();
@@ -33,10 +39,12 @@ export function useSocket(): UseSocketReturn {
     const [error, setError] = useState<string | null>(null);
     const socketRef = useRef<Socket | null>(null);
     const recoveringTokenRef = useRef(false);
+    const tokenRetryRef = useRef<{ timer?: number; delayMs: number }>({ delayMs: TOKEN_RETRY_MIN_MS });
     const { token, isAuthenticated } = useAuthStore();
     const isImpersonating = useAdminStore((state) => state.impersonation.isImpersonating);
 
     const disconnect = useCallback(() => {
+        window.clearTimeout(tokenRetryRef.current.timer);
         if (socketRef.current) {
             socketRef.current.disconnect();
             socketRef.current = null;
@@ -75,8 +83,26 @@ export function useSocket(): UseSocketReturn {
             randomizationFactor: 0.5,
         });
 
+        // The server's auth refusal closes the socket for good, so it is reopened here, backing off.
+        const recoverToken = () => {
+            if (recoveringTokenRef.current) return;
+            recoveringTokenRef.current = true;
+            void refreshSocketToken().then((freshToken) => {
+                if (freshToken) return; // The new token reconnects through the effect below.
+                recoveringTokenRef.current = false;
+                if (!useAuthStore.getState().isAuthenticated) return;
+                const retry = tokenRetryRef.current;
+                window.clearTimeout(retry.timer);
+                retry.timer = window.setTimeout(() => {
+                    if (socketRef.current === socket && useAuthStore.getState().isAuthenticated) socket.connect();
+                }, retry.delayMs);
+                retry.delayMs = Math.min(retry.delayMs * 2, TOKEN_RETRY_MAX_MS);
+            });
+        };
+
         socket.on('connect', () => {
             recoveringTokenRef.current = false;
+            tokenRetryRef.current.delayMs = TOKEN_RETRY_MIN_MS;
             setIsConnected(true);
             setError(null);
         });
@@ -98,40 +124,26 @@ export function useSocket(): UseSocketReturn {
                 // authority is unavailable.
                 return;
             }
-            if (
-                /authentication error:\s*invalid token/i.test(err.message || '')
-                && !recoveringTokenRef.current
-            ) {
-                recoveringTokenRef.current = true;
-                void refreshSocketToken().then((freshToken) => {
-                    if (!freshToken) {
-                        useAuthStore.getState().logout();
-                        recoveringTokenRef.current = false;
-                    }
-                });
-            }
+            if (/authentication error:\s*invalid token/i.test(err.message || '')) recoverToken();
         });
 
         socket.on('auth:revoked', (event?: { reason?: string }) => {
             setIsConnected(false);
             if (event?.reason === 'realtime-unavailable') {
                 setError('Realtime temporarily unavailable');
-                window.setTimeout(() => {
+                // The same tracked timer as the token retry: cleared on disconnect, and only for this socket.
+                const retry = tokenRetryRef.current;
+                window.clearTimeout(retry.timer);
+                retry.timer = window.setTimeout(() => {
                     if (
-                        useAuthStore.getState().isAuthenticated
+                        socketRef.current === socket
+                        && useAuthStore.getState().isAuthenticated
                         && !useAdminStore.getState().impersonation.isImpersonating
                     ) socket.connect();
                 }, 10_000);
                 return;
             }
-            if (recoveringTokenRef.current) return;
-            recoveringTokenRef.current = true;
-            void refreshSocketToken().then((freshToken) => {
-                if (!freshToken) {
-                    useAuthStore.getState().logout();
-                    recoveringTokenRef.current = false;
-                }
-            });
+            recoverToken();
         });
 
         socket.on('error', (err) => {

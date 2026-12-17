@@ -6,7 +6,7 @@ import {
     SubscriptionStatus,
 } from '@prisma/client';
 import { prisma } from '../config/database';
-import { planService } from './planService';
+import { ACTIVE_EQUIPMENT_WHERE, OPERATION_USER_WHERE, planService } from './planService';
 import { AI_ASSIST_ROLLING_MONTH_MS as ROLLING_MONTH_MS, resolveAiAssistAllowance } from './aiAssistAllowanceService';
 import {
     LEGACY_MAINTENANCE_PHOTO_RESERVATION_BYTES,
@@ -24,9 +24,12 @@ export interface SubscriptionUsage {
     day: Date;
     planCode: string;
     subscriptionStatus: SubscriptionStatus;
+    /** Active operation users (ADMIN, MANAGER, TECHNICIAN): the seats a package counts. */
     activeUsers: number;
     facilities: number;
     systems: number;
+    /** Equipment (Part) records. */
+    equipment: number;
     protectedStorageBytes: bigint;
     aiAssistsRollingMonth: number;
     apiRequestsRollingMonth: number;
@@ -110,6 +113,7 @@ async function collectSubscriptionUsage(
         activeUsers,
         facilities,
         systems,
+        equipment,
         documentStorage,
         mobileStorage,
         maintenancePhotoStorage,
@@ -121,9 +125,10 @@ async function collectSubscriptionUsage(
         requestActivity,
         activeUserGroups,
     ] = await Promise.all([
-        db.user.count({ where: { companyId, isActive: true, deletedAt: null } }),
+        db.user.count({ where: { companyId, ...OPERATION_USER_WHERE, deletedAt: null } }),
         db.facility.count({ where: { companyId, isActive: true, deletedAt: null } }),
         db.system.count({ where: { companyId, deletedAt: null } }),
+        db.part.count({ where: { companyId, ...ACTIVE_EQUIPMENT_WHERE } }),
         db.document.aggregate({
             where: { companyId },
             _sum: { fileSize: true },
@@ -193,6 +198,7 @@ async function collectSubscriptionUsage(
         activeUsers,
         facilities,
         systems,
+        equipment,
         protectedStorageBytes: nonNegativeBigInt(documentStorage._sum.fileSize)
             + nonNegativeBigInt(mobileStorage._sum.byteSize)
             + nonNegativeBigInt(maintenancePhotoStorage._sum.fileSize)
@@ -221,7 +227,7 @@ export async function measureSubscriptionUsage(
         collectSubscriptionUsage(companyId, measuredAt, db),
         planService.getEffectiveLimits(companyId, db),
     ]);
-    const aiAllowance = await resolveAiAssistAllowance(companyId, limits.maxAiAssistsPerUser, db);
+    const aiAllowance = await resolveAiAssistAllowance(companyId, limits.aiAssistsPerMonth, db);
     const maxAiAssists = aiAllowance.allowance;
     const data = {
         companyId: usage.companyId,
@@ -259,6 +265,7 @@ export async function measureSubscriptionUsage(
             activeUsers: usage.activeUsers,
             facilities: usage.facilities,
             systems: usage.systems,
+            equipment: usage.equipment,
             protectedStorageBytes: usage.protectedStorageBytes.toString(),
             aiAssistsRollingMonth: usage.aiAssistsRollingMonth,
             apiRequestsRollingMonth: usage.apiRequestsRollingMonth,
@@ -268,16 +275,14 @@ export async function measureSubscriptionUsage(
         limits: {
             maxUsers: limits.maxUsers,
             maxFacilities: limits.maxFacilities,
+            maxEquipment: limits.maxEquipment,
             maxStorageBytes: String(maxStorageBytes),
             maxAiAssists,
-            // Effective per-user figure (override or plan default) behind the pooled total; no admin-only detail.
-            aiAssistsPerUser: aiAllowance.perUserOverride ?? aiAllowance.perUserDefault,
-            aiAssistsActiveUsers: aiAllowance.activeUsers,
-            aiAssistsCompanyCap: aiAllowance.companyCap,
         },
         percentages: {
             users: percentage(usage.activeUsers, limits.maxUsers),
             facilities: percentage(usage.facilities, limits.maxFacilities),
+            equipment: percentage(usage.equipment, limits.maxEquipment),
             storage: percentage(protectedStorageBytes, maxStorageBytes),
             ai: percentage(usage.aiAssistsRollingMonth, maxAiAssists),
         },
@@ -317,7 +322,7 @@ export async function assertEntitlement(
         max = limits.maxStorageMB * BYTES_PER_MIB;
     } else {
         current = usage.aiAssistsRollingMonth;
-        max = (await resolveAiAssistAllowance(companyId, limits.maxAiAssistsPerUser, db)).allowance;
+        max = (await resolveAiAssistAllowance(companyId, limits.aiAssistsPerMonth, db)).allowance;
     }
 
     if (max !== null && current + requested > max) {
@@ -378,7 +383,7 @@ export async function consumeAiAssistEntitlement(
                 occurredAt: { gte: rollingStart, lte: occurredAt },
             },
         });
-        const { allowance } = await resolveAiAssistAllowance(companyId, limits.maxAiAssistsPerUser, tx);
+        const { allowance } = await resolveAiAssistAllowance(companyId, limits.aiAssistsPerMonth, tx);
         if (current >= allowance) {
             throw new SubscriptionEntitlementError('ai', current, allowance, 1);
         }

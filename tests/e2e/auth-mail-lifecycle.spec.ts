@@ -183,7 +183,6 @@ test.describe('Auth/mail lifecycle staging acceptance', () => {
             subdomain: `blocked-${authFixture.runNonce.slice(0, 12)}`,
             name: 'Blocked Owner',
             email: `blocked.${authFixture.runNonce.slice(0, 12)}@neryth.test`,
-            password: invitationPassword,
         });
         expect(registration.status).toBe(403);
 

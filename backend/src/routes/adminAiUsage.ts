@@ -118,7 +118,7 @@ router.delete('/quotas/:id', requireAuditedAdminPermission('aiQuota.manage', 'AI
             await deleteAiQuota(req.params.id, before.companyId, tx);
             await auditAiQuota(req, {
                 action: 'AI_QUOTA_DELETE', companyId: before.companyId, userId: before.userId || undefined, quotaId: before.id,
-                before: { monthlyTokenLimit: before.monthlyTokenLimit, monthlyCostLimitUsd: before.monthlyCostLimitUsd, hardStop: before.hardStop, enabled: before.enabled, aiAssistsPerUserOverride: before.aiAssistsPerUserOverride, aiAssistsCompanyCap: before.aiAssistsCompanyCap },
+                before: { monthlyTokenLimit: before.monthlyTokenLimit, monthlyCostLimitUsd: before.monthlyCostLimitUsd, hardStop: before.hardStop, enabled: before.enabled, aiAssistsMonthlyPool: before.aiAssistsMonthlyPool, aiAssistsCompanyCap: before.aiAssistsCompanyCap },
                 result: { outcome: 'success' },
             }, tx);
         });
@@ -130,7 +130,7 @@ router.delete('/quotas/:id', requireAuditedAdminPermission('aiQuota.manage', 'AI
     }
 });
 
-// Per-seat AI-assist allowance. The company always comes from the admin's selection
+// Workspace AI-assist pool (fixed per plan, optional override and cap). The company always comes from the admin's selection
 // (query/body), never from a tenant session. Read-only viewers keep aiUsage.read.
 router.get('/allowance', requireAdminPermission('aiUsage.read'), query('companyId').isUUID(), async (req, res) => {
     if (invalid(req, res)) return;
@@ -143,22 +143,22 @@ router.get('/allowance', requireAdminPermission('aiUsage.read'), query('companyI
 
 const nullableAllowance = (field: string) => body(field).custom((value) => value === null || (Number.isInteger(value) && value >= 0 && value <= AI_ASSIST_SETTING_MAX));
 
-router.post('/allowance', requireAuditedAdminPermission('aiQuota.manage', 'AI_ALLOWANCE_SAVE'), requireAuditedAdminStepUp('AI_ALLOWANCE_SAVE'), body('companyId').isUUID(), nullableAllowance('aiAssistsPerUserOverride'), nullableAllowance('aiAssistsCompanyCap'), async (req, res) => {
+router.post('/allowance', requireAuditedAdminPermission('aiQuota.manage', 'AI_ALLOWANCE_SAVE'), requireAuditedAdminStepUp('AI_ALLOWANCE_SAVE'), body('companyId').isUUID(), nullableAllowance('aiAssistsMonthlyPool'), nullableAllowance('aiAssistsCompanyCap'), async (req, res) => {
     if (invalid(req, res)) return;
     try {
-        const input = { companyId: req.body.companyId as string, aiAssistsPerUserOverride: req.body.aiAssistsPerUserOverride as number | null, aiAssistsCompanyCap: req.body.aiAssistsCompanyCap as number | null, createdByAdminId: req.adminUser?.id };
+        const input = { companyId: req.body.companyId as string, aiAssistsMonthlyPool: req.body.aiAssistsMonthlyPool as number | null, aiAssistsCompanyCap: req.body.aiAssistsCompanyCap as number | null, createdByAdminId: req.adminUser?.id };
         const saved = await prisma.$transaction(async (tx) => {
             const before = await tx.aiUsageQuota.findFirst({ where: { companyId: input.companyId, userId: null } });
             const quota = await saveAiAssistAllowance(input, tx);
             await auditAiQuota(req, {
                 action: 'AI_ALLOWANCE_UPDATE', companyId: input.companyId, quotaId: quota.id,
-                before: { aiAssistsPerUserOverride: before?.aiAssistsPerUserOverride ?? null, aiAssistsCompanyCap: before?.aiAssistsCompanyCap ?? null },
-                after: { aiAssistsPerUserOverride: quota.aiAssistsPerUserOverride, aiAssistsCompanyCap: quota.aiAssistsCompanyCap },
+                before: { aiAssistsMonthlyPool: before?.aiAssistsMonthlyPool ?? null, aiAssistsCompanyCap: before?.aiAssistsCompanyCap ?? null },
+                after: { aiAssistsMonthlyPool: quota.aiAssistsMonthlyPool, aiAssistsCompanyCap: quota.aiAssistsCompanyCap },
                 result: { outcome: 'success' },
             }, tx);
             return quota;
         });
-        res.json({ data: { aiAssistsPerUserOverride: saved.aiAssistsPerUserOverride, aiAssistsCompanyCap: saved.aiAssistsCompanyCap } });
+        res.json({ data: { aiAssistsMonthlyPool: saved.aiAssistsMonthlyPool, aiAssistsCompanyCap: saved.aiAssistsCompanyCap } });
     } catch (error) {
         if (error instanceof AdminAuditPersistenceError) { auditUnavailable(res); return; }
         const code = error instanceof Error && /^(INVALID_AI_ALLOWANCE|COMPANY_NOT_FOUND)$/.test(error.message) ? error.message : 'AI_ALLOWANCE_SAVE_FAILED';

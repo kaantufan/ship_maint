@@ -96,7 +96,15 @@ vi.mock('../services/workOrderService', () => {
     const _WorkOrderClaimError = class extends _BusinessRuleError {
         constructor(readonly code: string) { super('claim'); this.name = 'WorkOrderClaimError'; }
     };
+    const _WorkOrderCompletionRequiredError = class extends _BusinessRuleError {
+        readonly code = 'WORK_ORDER_COMPLETION_REQUIRED';
+        constructor(m = 'Use the completion workflow to complete a work order') {
+            super(m);
+            this.name = 'WorkOrderCompletionRequiredError';
+        }
+    };
     return {
+        WorkOrderCompletionRequiredError: _WorkOrderCompletionRequiredError,
         WorkOrderClaimError: _WorkOrderClaimError,
         WorkOrderPlannedEquipmentLockedError: _WorkOrderPlannedEquipmentLockedError,
         assertNoUnreturnedMaterials: vi.fn(),
@@ -141,6 +149,7 @@ import {
     WorkOrderPlannedEquipmentLockedError,
     WorkOrderClaimError,
     WorkOrderAuthorizationError,
+    WorkOrderCompletionRequiredError,
     assertNoUnreturnedMaterials} from '../services/workOrderService';
 import { createMockReq, createMockRes, createMockUser, createMockPersonnel } from '../__tests__/helpers';
 import { createMockPrisma } from '../__tests__/helpers/mockPrisma';
@@ -1401,6 +1410,20 @@ describe('POST /:id/complete - complete work order', () => {
         await handler(req, res);
 
         expect(res.statusCode).toBe(400);
+    });
+
+    it.each([
+        'Complete every checklist item before completing the work order',
+        'Stop every active timer before completing the work order',
+    ])('keeps the completion error code for "%s" so the web can translate it', async (message) => {
+        vi.mocked(completeWorkOrder).mockRejectedValue(new WorkOrderCompletionRequiredError(message));
+        const req = createMockReq({ user: createMockUser(), params: { id: 'wo-1' }, body: { version: 1 } });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(422);
+        expect(res.body.error).toEqual({ code: 'WORK_ORDER_COMPLETION_REQUIRED', message });
     });
 });
 

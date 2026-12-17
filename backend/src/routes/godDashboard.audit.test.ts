@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => {
         user: { findMany: vi.fn(), findUnique: vi.fn(), update: vi.fn(), count: vi.fn() },
         adminAuditLog: { create: vi.fn() },
         godAuditLog: { create: vi.fn() },
+        activityLog: { findMany: vi.fn(), count: vi.fn() },
         $transaction: vi.fn(),
     };
     return {
@@ -51,6 +52,23 @@ describe('god dashboard audit trail', () => {
     afterEach(async () => {
         if (server) await new Promise<void>((resolve) => server!.close(() => resolve()));
         server = undefined;
+    });
+
+    it('Y-6: the operator activity log lists failed sign-ins, marked by their outcome', async () => {
+        mocks.db.activityLog.findMany.mockResolvedValue([
+            { id: 'log-1', action: 'LOGIN', entityType: 'User', entityId: USER_ID, description: 'USER_LOGIN', metadata: {}, outcome: 'FAILURE', createdAt: new Date(), user: null, company: null },
+        ]);
+        mocks.db.activityLog.count.mockResolvedValue(1);
+        const base = await start();
+
+        const res = await fetch(`${base}/activity-logs?action=LOGIN`);
+        const body = await res.json() as { data: Array<{ outcome: string }> };
+
+        expect(res.status).toBe(200);
+        expect(body.data[0].outcome).toBe('FAILURE');
+        const where = mocks.db.activityLog.findMany.mock.calls[0][0].where;
+        expect(where).toEqual({ action: 'LOGIN' });
+        expect(JSON.stringify(where)).not.toContain('FAILURE');
     });
 
     it('writes the view audit row before the response is sent', async () => {

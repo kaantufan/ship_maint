@@ -28,6 +28,39 @@ export type SessionCoordinationEvent =
       };
 
 const CHANNEL_NAME = 'neryth-session';
+
+// A cookie refresh whose answer never came (see sessionRefresh.ts). In localStorage, because tabs and reloads share
+// the cookie. A sign-in sets a new cookie, so authStore.login clears it.
+const REFRESH_OUTCOME_UNKNOWN_KEY = 'neryth-auth-refresh-outcome-unknown';
+
+/** When the oldest unanswered refresh was sent, or null when every refresh got an answer. */
+export function refreshOutcomeUnknownSince(): number | null {
+    try {
+        const raw = localStorage.getItem(REFRESH_OUTCOME_UNKNOWN_KEY);
+        if (raw === null) return null;
+        const since = Number(raw);
+        return Number.isFinite(since) ? since : 0;
+    } catch {
+        return null;
+    }
+}
+
+export function markRefreshOutcomeUnknown(sentAt: number): void {
+    const since = refreshOutcomeUnknownSince();
+    try {
+        localStorage.setItem(REFRESH_OUTCOME_UNKNOWN_KEY, String(since === null ? sentAt : Math.min(since, sentAt)));
+    } catch {
+        // Without storage the client keeps the older behaviour (it cannot remember the unknown outcome).
+    }
+}
+
+export function clearRefreshOutcomeUnknown(): void {
+    try {
+        localStorage.removeItem(REFRESH_OUTCOME_UNKNOWN_KEY);
+    } catch {
+        // Storage unavailable.
+    }
+}
 const STORAGE_EVENT_KEY = 'neryth-session-event';
 const sourceId = createEventId();
 const seenEventIds = new Set<string>();

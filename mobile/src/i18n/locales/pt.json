@@ -490,6 +490,7 @@
       "hidePassword": "Ocultar senha",
       "connectionFailed": "Não foi possível conectar. Verifique sua conexão com a internet e tente novamente.",
       "rateLimited": "Muitas tentativas. Aguarde alguns minutos e tente novamente.",
+      "deviceLimit": "Você já está conectado em 2 dispositivos. Saia de um deles ou remova uma sessão do navegador em Sessões ativas no aplicativo web. Se não conseguir acessar nenhum deles, redefina sua senha: isso encerra a sessão em todos os dispositivos. Depois, tente novamente.",
       "tagline": "O trabalho de manutenção na sua mão, mesmo offline.",
       "forgotPassword": "Esqueceu a senha?",
       "organisationAccount": "A sua organização fornece a sua conta.",

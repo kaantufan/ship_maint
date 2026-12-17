@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { ArrowLeft, Buildings, CheckCircle, ShieldCheck, UserPlus, WarningCircle } from '@phosphor-icons/react';
 import { Button } from '../../components/ui/button';
 import { adminErrorMessage, tenantsAPI } from '../../services/adminApi';
-import { ADMIN_PLAN_CODES, defaultTenantLimits } from '../../config/subscriptionOffers';
+import { ADMIN_PLAN_CODES, defaultTenantLimits, MAX_EQUIPMENT_OVERRIDE, MAX_STORAGE_MB_OVERRIDE, parseOptionalLimit, planHasUnlimitedSites } from '../../config/subscriptionOffers';
 
 interface TenantCreateForm {
     name: string;
@@ -12,6 +12,10 @@ interface TenantCreateForm {
     plan: (typeof ADMIN_PLAN_CODES)[number];
     maxUsers: number;
     maxFacilities: number;
+    /** '' = plan default. */
+    maxEquipment: string;
+    maxStorageMB: string;
+    taxId: string;
     billingEmail: string;
     trialDays: number;
     adminEmail: string;
@@ -23,8 +27,11 @@ const initialForm: TenantCreateForm = {
     name: '',
     subdomain: '',
     plan: 'basic',
-    // Starter's catalog defaults (5 users, 1 vessel); the operator sets the contracted numbers before saving.
+    // Starter's package limits (8 operation users, unlimited sites); the operator sets the contracted numbers before saving.
     ...defaultTenantLimits('basic'),
+    maxEquipment: '',
+    maxStorageMB: '',
+    taxId: '',
     billingEmail: '',
     // 0: a console trial locks users out when it ends (docs/runbooks/musteri-paket-ayari.md).
     trialDays: 0,
@@ -49,6 +56,7 @@ export default function TenantCreate() {
         setForm((previous) => ({
             ...previous,
             [name]: ['maxUsers', 'maxFacilities', 'trialDays'].includes(name) ? Number(value) : value,
+            ...(name === 'plan' ? defaultTenantLimits(value as TenantCreateForm['plan']) : {}),
         } as TenantCreateForm));
     };
 
@@ -59,7 +67,9 @@ export default function TenantCreate() {
         const normalizedSubdomain = form.subdomain.trim().toLowerCase();
         const hasInitialAdmin = Boolean(form.adminEmail.trim() || form.adminName.trim() || form.adminPassword);
         const validSubdomain = !normalizedSubdomain || /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(normalizedSubdomain);
-        const validLimits = Number.isInteger(form.maxUsers) && form.maxUsers > 0 && Number.isInteger(form.maxFacilities) && form.maxFacilities > 0 && Number.isInteger(form.trialDays) && form.trialDays >= 0;
+        const maxEquipment = parseOptionalLimit(form.maxEquipment, MAX_EQUIPMENT_OVERRIDE);
+        const maxStorageMB = parseOptionalLimit(form.maxStorageMB, MAX_STORAGE_MB_OVERRIDE);
+        const validLimits = maxEquipment !== undefined && maxStorageMB !== undefined && Number.isInteger(form.maxUsers) && form.maxUsers > 0 && Number.isInteger(form.maxFacilities) && form.maxFacilities > 0 && Number.isInteger(form.trialDays) && form.trialDays >= 0;
         const validInitialAdmin = !hasInitialAdmin || (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.adminEmail.trim()) && form.adminName.trim().length >= 2 && strongPassword(form.adminPassword));
 
         if (!form.name.trim() || !validSubdomain || !validLimits || !validInitialAdmin) {
@@ -69,7 +79,7 @@ export default function TenantCreate() {
 
         setLoading(true);
         try {
-            const result = await tenantsAPI.create({ ...form, name: form.name.trim(), subdomain: normalizedSubdomain });
+            const result = await tenantsAPI.create({ ...form, name: form.name.trim(), subdomain: normalizedSubdomain, maxEquipment: maxEquipment ?? undefined, maxStorageMB: maxStorageMB ?? undefined, taxId: form.taxId.trim() });
             if (!result?.success) throw new Error(t('admin.tenants.create.error'));
             const companyId = result.data?.company?.id || result.data?.id;
             if (!companyId) throw new Error(t('admin.tenants.create.error'));
@@ -96,7 +106,8 @@ export default function TenantCreate() {
                     <div className="grid gap-5 sm:grid-cols-2">
                         <div><label htmlFor="tenant-create-name" className="label">{t('admin.tenants.create.companyName')}</label><input id="tenant-create-name" name="name" value={form.name} onChange={handleChange} required className="input mt-2" autoComplete="organization" /></div>
                         <div><label htmlFor="tenant-create-subdomain" className="label">{t('admin.tenants.create.subdomain')}</label><input id="tenant-create-subdomain" name="subdomain" value={form.subdomain} onChange={handleChange} className="input mt-2 font-mono" autoComplete="off" aria-describedby="tenant-create-subdomain-hint" /><p id="tenant-create-subdomain-hint" className="mt-2 text-xs text-n-muted">{form.subdomain ? `${form.subdomain}.neryth.com` : t('admin.tenants.create.subdomainPlaceholder')}</p></div>
-                        <div className="sm:col-span-2"><label htmlFor="tenant-create-billing" className="label">{t('admin.tenants.billingEmail')}</label><input id="tenant-create-billing" name="billingEmail" type="email" value={form.billingEmail} onChange={handleChange} className="input mt-2" autoComplete="email" /></div>
+                        <div><label htmlFor="tenant-create-billing" className="label">{t('admin.tenants.billingEmail')}</label><input id="tenant-create-billing" name="billingEmail" type="email" value={form.billingEmail} onChange={handleChange} className="input mt-2" autoComplete="email" /></div>
+                        <div><label htmlFor="tenant-create-tax-id" className="label">{t('admin.tenants.taxId')}</label><input id="tenant-create-tax-id" name="taxId" value={form.taxId} onChange={handleChange} className="input mt-2 font-mono" maxLength={40} autoComplete="off" /></div>
                     </div>
                 </section>
 
@@ -105,7 +116,11 @@ export default function TenantCreate() {
                     <div className="grid gap-5 sm:grid-cols-3">
                         <div><label htmlFor="tenant-create-plan" className="label">{t('admin.tenants.plan')}</label><select id="tenant-create-plan" name="plan" value={form.plan} onChange={handleChange} className="select mt-2 w-full">{ADMIN_PLAN_CODES.filter((code) => code !== 'evaluation').map((code) => <option key={code} value={code}>{t(`admin.plans.${code}`)}</option>)}</select></div>
                         <div><label htmlFor="tenant-create-max-users" className="label">{t('admin.tenants.maxUsers')}</label><input id="tenant-create-max-users" name="maxUsers" type="number" min={1} value={form.maxUsers} onChange={handleChange} className="input mt-2" /></div>
-                        <div><label htmlFor="tenant-create-max-facilities" className="label">{t('admin.tenants.maxFacilities')}</label><input id="tenant-create-max-facilities" name="maxFacilities" type="number" min={1} value={form.maxFacilities} onChange={handleChange} className="input mt-2" /></div>
+                        {planHasUnlimitedSites(form.plan)
+                            ? <div><p className="label">{t('admin.tenants.maxFacilities')}</p><p className="mt-2 text-sm font-medium text-n-text">{t('subscription.unlimited')}</p></div>
+                            : <div><label htmlFor="tenant-create-max-facilities" className="label">{t('admin.tenants.maxFacilities')}</label><input id="tenant-create-max-facilities" name="maxFacilities" type="number" min={1} value={form.maxFacilities} onChange={handleChange} className="input mt-2" /></div>}
+                        <div><label htmlFor="tenant-create-max-equipment" className="label">{t('admin.tenants.maxEquipment')}</label><input id="tenant-create-max-equipment" name="maxEquipment" type="number" min={1} max={MAX_EQUIPMENT_OVERRIDE} value={form.maxEquipment} onChange={handleChange} placeholder={t('admin.tenants.planDefault')} className="input mt-2" /></div>
+                        <div><label htmlFor="tenant-create-max-storage" className="label">{t('admin.tenants.maxStorageMB')}</label><input id="tenant-create-max-storage" name="maxStorageMB" type="number" min={1} max={MAX_STORAGE_MB_OVERRIDE} value={form.maxStorageMB} onChange={handleChange} placeholder={t('admin.tenants.planDefault')} className="input mt-2" /></div>
                     </div>
                     <div className="mt-5 max-w-xs"><label htmlFor="tenant-create-trial" className="label">{t('admin.tenants.create.trialDays')}</label><input id="tenant-create-trial" name="trialDays" type="number" min={0} value={form.trialDays} onChange={handleChange} className="input mt-2" /></div>
                 </section>

@@ -20,11 +20,11 @@ function fakeDb(overrides: Record<string, unknown> = {}) {
 }
 
 describe('getAiAssistAllowanceOverview', () => {
-    it('returns plan, active users, default, overrides, allowance and rolling-month usage', async () => {
-        const db = fakeDb({ aiUsageQuota: { findFirst: vi.fn().mockResolvedValue({ aiAssistsPerUserOverride: null, aiAssistsCompanyCap: 200 }) } });
+    it('returns plan, plan pool, overrides, allowance and rolling-month usage', async () => {
+        const db = fakeDb({ aiUsageQuota: { findFirst: vi.fn().mockResolvedValue({ aiAssistsMonthlyPool: null, aiAssistsCompanyCap: 200 }) } });
         const now = new Date('2026-11-18T12:00:00.000Z');
         await expect(getAiAssistAllowanceOverview('company-1', db, now)).resolves.toEqual({
-            plan: 'team', activeUsers: 4, perUserDefault: 80, perUserOverride: null, companyCap: 200, allowance: 200, usedThisMonth: 7,
+            plan: 'team', planPool: 400, poolOverride: null, companyCap: 200, allowance: 200, usedThisMonth: 7,
         });
         expect(db.subscriptionEvent.count).toHaveBeenCalledWith({
             where: {
@@ -43,32 +43,33 @@ describe('getAiAssistAllowanceOverview', () => {
 describe('saveAiAssistAllowance', () => {
     it('creates the company-level row with only the allowance fields when none exists', async () => {
         const db = fakeDb();
-        await saveAiAssistAllowance({ companyId: 'company-1', aiAssistsPerUserOverride: 25, aiAssistsCompanyCap: null, createdByAdminId: 'admin-1' }, db);
+        await saveAiAssistAllowance({ companyId: 'company-1', aiAssistsMonthlyPool: 900, aiAssistsCompanyCap: null, createdByAdminId: 'admin-1' }, db);
         expect(db.aiUsageQuota.findFirst).toHaveBeenCalledWith({ where: { companyId: 'company-1', userId: null } });
         expect(db.aiUsageQuota.create).toHaveBeenCalledWith({
-            data: { companyId: 'company-1', createdByAdminId: 'admin-1', aiAssistsPerUserOverride: 25, aiAssistsCompanyCap: null },
+            data: { companyId: 'company-1', createdByAdminId: 'admin-1', aiAssistsMonthlyPool: 900, aiAssistsCompanyCap: null },
         });
     });
 
     it('updates the existing row without touching token or USD ceilings', async () => {
         const db = fakeDb({ aiUsageQuota: { findFirst: vi.fn().mockResolvedValue({ id: 'q-1' }), update: vi.fn(async ({ data }: any) => ({ id: 'q-1', ...data })) } });
-        await saveAiAssistAllowance({ companyId: 'company-1', aiAssistsPerUserOverride: null, aiAssistsCompanyCap: null }, db);
+        await saveAiAssistAllowance({ companyId: 'company-1', aiAssistsMonthlyPool: null, aiAssistsCompanyCap: null }, db);
         expect(db.aiUsageQuota.update).toHaveBeenCalledWith({
             where: { id: 'q-1', companyId: 'company-1' },
-            data: { aiAssistsPerUserOverride: null, aiAssistsCompanyCap: null },
+            data: { aiAssistsMonthlyPool: null, aiAssistsCompanyCap: null },
         });
     });
 
     it.each([-1, 1.5, 1_000_001, Number.NaN])('rejects %s and unknown companies', async (bad) => {
-        await expect(saveAiAssistAllowance({ companyId: 'company-1', aiAssistsPerUserOverride: bad, aiAssistsCompanyCap: null }, fakeDb())).rejects.toThrow('INVALID_AI_ALLOWANCE');
-        await expect(saveAiAssistAllowance({ companyId: 'x', aiAssistsPerUserOverride: 1, aiAssistsCompanyCap: null }, fakeDb({ company: { findUnique: vi.fn().mockResolvedValue(null) } }))).rejects.toThrow('COMPANY_NOT_FOUND');
+        await expect(saveAiAssistAllowance({ companyId: 'company-1', aiAssistsMonthlyPool: bad, aiAssistsCompanyCap: null }, fakeDb())).rejects.toThrow('INVALID_AI_ALLOWANCE');
+        await expect(saveAiAssistAllowance({ companyId: 'company-1', aiAssistsMonthlyPool: null, aiAssistsCompanyCap: bad }, fakeDb())).rejects.toThrow('INVALID_AI_ALLOWANCE');
+        await expect(saveAiAssistAllowance({ companyId: 'x', aiAssistsMonthlyPool: 1, aiAssistsCompanyCap: null }, fakeDb({ company: { findUnique: vi.fn().mockResolvedValue(null) } }))).rejects.toThrow('COMPANY_NOT_FOUND');
     });
 });
 
-describe('deleteAiQuota keeps per-seat allowance overrides', () => {
+describe('deleteAiQuota keeps AI-assist pool overrides', () => {
     it('clears only the token/USD ceiling when the company row also holds allowance overrides', async () => {
         const db = fakeDb({ aiUsageQuota: {
-            findFirst: vi.fn().mockResolvedValue({ id: 'q-1', companyId: 'company-1', userId: null, aiAssistsPerUserOverride: 25, aiAssistsCompanyCap: null }),
+            findFirst: vi.fn().mockResolvedValue({ id: 'q-1', companyId: 'company-1', userId: null, aiAssistsMonthlyPool: 900, aiAssistsCompanyCap: null }),
             update: vi.fn().mockResolvedValue({}), delete: vi.fn(),
         } });
         await deleteAiQuota('q-1', 'company-1', db);
@@ -81,7 +82,7 @@ describe('deleteAiQuota keeps per-seat allowance overrides', () => {
 
     it('deletes the row when no allowance override is set', async () => {
         const db = fakeDb({ aiUsageQuota: {
-            findFirst: vi.fn().mockResolvedValue({ id: 'q-2', companyId: 'company-1', userId: null, aiAssistsPerUserOverride: null, aiAssistsCompanyCap: null }),
+            findFirst: vi.fn().mockResolvedValue({ id: 'q-2', companyId: 'company-1', userId: null, aiAssistsMonthlyPool: null, aiAssistsCompanyCap: null }),
             update: vi.fn(), delete: vi.fn().mockResolvedValue({}),
         } });
         await deleteAiQuota('q-2', 'company-1', db);

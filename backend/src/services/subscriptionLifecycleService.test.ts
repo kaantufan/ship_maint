@@ -3,10 +3,12 @@ import { describe, expect, it, vi } from 'vitest';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { classifyMobileAccountAccess, type MobileAccountAccessInput } from './mobileAccountAccessService';
 import { isCompanyAuthenticationEligible } from '../utils/userAuthorizationVersion';
+import { taxIdDigest } from '../utils/taxId';
 import {
     activateFreeSelfRegistration,
     applyAdminPlanChange,
     approveEvaluationRequest,
+    ownerPasswordChoiceProof,
     createPendingEvaluation,
     getSubscriptionSummary,
     markEvaluationEmailVerified,
@@ -69,6 +71,8 @@ function createTx() {
             }),
             updateMany: vi.fn().mockResolvedValue({ count: 1 }),
         },
+        activityLog: { findFirst: vi.fn().mockResolvedValue(null) },
+        notificationOutbox: { findFirst: vi.fn().mockResolvedValue(null) },
         $queryRaw: vi.fn().mockResolvedValue([{ id: ENROLLMENT_ID }]),
     });
 }
@@ -160,7 +164,7 @@ describe('createPendingEvaluation', () => {
         });
         expect(tx.company.updateMany).toHaveBeenCalledWith({
             where: { id: COMPANY_ID },
-            data: { plan: 'evaluation', maxUsers: 5, maxFacilities: 1 },
+            data: { plan: 'evaluation', maxUsers: 25, maxFacilities: 999 },
         });
         expect(tx.subscription.create).toHaveBeenCalledWith({
             data: expect.objectContaining({
@@ -195,6 +199,25 @@ describe('createPendingEvaluation', () => {
             }),
         });
         expect(result).toMatchObject({ created: true, subscription: { id: SUBSCRIPTION_ID } });
+    });
+
+    it('treats an enrollment stored under the mailbox or the exact-address digest as already claimed', async () => {
+        const exactEmailHash = 'e'.repeat(64);
+        const tx = createTx();
+        tx.selfServiceEnrollment.findFirst.mockResolvedValue({
+            id: ENROLLMENT_ID, companyId: 'company-legacy', subscriptionId: 'subscription-legacy',
+            ownerUserId: 'user-legacy', emailHash: exactEmailHash, status: 'VERIFIED',
+        });
+
+        await expect(createPendingEvaluation(tx, pendingInput({ exactEmailHash })))
+            .rejects.toThrow('EVALUATION_ALREADY_CLAIMED');
+        expect(tx.selfServiceEnrollment.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+            where: { OR: [{ emailHash: { in: [EMAIL_HASH, exactEmailHash] } }, { requestKeyHash: REQUEST_KEY_HASH }] },
+        }));
+        expect(tx.company.updateMany).not.toHaveBeenCalled();
+
+        await expect(createPendingEvaluation(createTx(), pendingInput({ exactEmailHash: 'raw-email' })))
+            .rejects.toThrow('INVALID_ENROLLMENT_INPUT');
     });
 
     it('is idempotent only for the same tenant, request key, and fingerprint', async () => {
@@ -490,7 +513,8 @@ describe('manual evaluation approval lifecycle', () => {
                 isActive: false,
                 emailVerified: true,
             }),
-            data: { status: 'APPROVED', isActive: true },
+            // No evidence the owner chose a password since verifying: the sign-up one is retired.
+            data: { status: 'APPROVED', isActive: true, passwordHash: expect.stringMatching(/^\$2[aby]\$12\$/) },
         }));
         expect(tx.company.updateMany).toHaveBeenCalledWith(expect.objectContaining({
             where: expect.objectContaining({
@@ -514,6 +538,23 @@ describe('manual evaluation approval lifecycle', () => {
                 occurredAt: now,
             }),
         });
+    });
+
+    it.each([
+        ['a set-password (initial-setup) or reset activity row', 'activityLog'],
+        ['a confirmed password-reset notice', 'notificationOutbox'],
+    ] as const)('keeps the password the owner chose when there is %s', async (_label, delegate) => {
+        const tx = pendingApprovalTx();
+        tx[delegate].findFirst.mockResolvedValue({ id: 'evidence-1' });
+
+        await approveEvaluationRequest(tx, {
+            enrollmentId: ENROLLMENT_ID, adminId: 'platform-admin-1', now: new Date('2026-08-24T09:00:00.000Z'), trialDays: 30,
+        });
+
+        expect(tx.user.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { status: 'APPROVED', isActive: true } }));
+        expect(tx.activityLog.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({ companyId: COMPANY_ID, entityId: OWNER_USER_ID, outcome: 'SUCCESS' }),
+        }));
     });
 
     it('returns an already-approved evaluation unchanged after a lost-response retry', async () => {
@@ -1386,7 +1427,13 @@ describe('admin plan change', () => {
 
     /** Stateful in-memory stand-in for the three tables the helper touches. */
     function stateTx(state: State, overrides: { subscriptionUpdateCount?: number; companyUpdateCount?: number } = {}) {
-        const matches = (row: Row, where: Row) => Object.entries(where).every(([key, value]) => row[key] === value);
+        const matches = (row: Row, where: Row) => Object.entries(where).every(([key, value]) => {
+            // Prisma JSON path filter: { path: [field], equals }.
+            const json = value as { path?: string[]; equals?: unknown } | null;
+            return Array.isArray(json?.path)
+                ? (row[key] as Row | null | undefined)?.[json.path[0]] === json.equals
+                : row[key] === value;
+        });
         return {
             subscription: {
                 findFirst: vi.fn(async ({ where }: { where: Row }) =>
@@ -1593,8 +1640,10 @@ describe('admin plan change', () => {
 
     describe('fleet pilot', () => {
         const PILOT_END = new Date(NOW.getTime() + 30 * DAY_MS);
-        const start = (tx: EvaluationLifecycleTransaction, vesselCount = 4, now = NOW) =>
-            startFleetPilot(tx, { companyId: COMPANY_ID, adminId: 'admin-1', vesselCount, now });
+        const TAX_ID = '1234567890';
+        const TAX_DIGEST = taxIdDigest(TAX_ID);
+        const start = (tx: EvaluationLifecycleTransaction, taxId = TAX_ID, now = NOW) =>
+            startFleetPilot(tx, { companyId: COMPANY_ID, adminId: 'admin-1', taxId, now });
 
         function authEligible(state: State, now: Date) {
             return isCompanyAuthenticationEligible({
@@ -1625,11 +1674,12 @@ describe('admin plan change', () => {
             const state = openFreeState();
             const tx = stateTx(state);
 
-            const result = await start(tx, 4);
+            const result = await start(tx, ' 123.456-78/90 ');
 
-            expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
+            expect(tx.$queryRaw).toHaveBeenCalledTimes(2);
             expect(result.company).toEqual({
-                id: COMPANY_ID, plan: 'evaluation', status: 'trial', maxFacilities: 4, maxUsers: 20,
+                id: COMPANY_ID, plan: 'evaluation', status: 'trial', maxFacilities: 999, maxUsers: 25,
+                maxEquipment: null, maxStorageMB: null, taxId: TAX_ID,
             });
             expect(state.subscription).toMatchObject({
                 planCode: 'evaluation', status: 'TRIALING', source: 'ADMIN',
@@ -1639,19 +1689,30 @@ describe('admin plan change', () => {
             expect(state.company).toMatchObject({
                 plan: 'evaluation', status: 'trial', isActive: true, suspendedAt: null,
                 subscriptionStartDate: NOW, subscriptionEndDate: PILOT_END, trialEndsAt: PILOT_END,
-                maxFacilities: 4, maxUsers: 20,
+                maxFacilities: 999, maxUsers: 25, maxEquipment: null, maxStorageMB: null, taxId: TAX_ID,
             });
             expect(state.events).toEqual([expect.objectContaining({
                 companyId: COMPANY_ID, subscriptionId: SUBSCRIPTION_ID, type: 'STATUS_CHANGED',
                 fromStatus: 'ACTIVE', toStatus: 'TRIALING', actorType: 'ADMIN', actorId: 'admin-1',
                 reasonCode: 'FLEET_PILOT_STARTED', dedupeKey: 'fleet-pilot-started',
-                metadata: { vesselCount: 4, maxUsers: 20, trialDays: 30 },
+                metadata: { taxIdDigest: TAX_DIGEST, maxUsers: 25, maxFacilities: 999, trialDays: 30 },
             })]);
-            // Every read and write is bound to the tenant.
+            // O-4: the event log cannot be erased, so the number itself never reaches it or the lock key.
+            expect(JSON.stringify(state.events)).not.toContain(TAX_ID);
+            // The tax-number lookup is cross-tenant by design; every other read and write is bound to the tenant.
+            const eventReads = vi.mocked(tx.subscriptionEvent.findFirst).mock.calls;
+            const taxReads = eventReads.filter((call) => 'metadata' in (call[0] as { where: Row }).where);
+            expect(taxReads).toEqual([[{
+                where: { dedupeKey: 'fleet-pilot-started', metadata: { path: ['taxIdDigest'], equals: TAX_DIGEST } },
+                select: { id: true },
+            }]]);
+            const lock = vi.mocked(tx.$queryRaw).mock.calls[1][0] as unknown as Prisma.Sql;
+            expect(lock.sql).toContain('pg_advisory_xact_lock(hashtext(');
+            expect(lock.values).toEqual([`fleet-pilot-tax:${TAX_DIGEST}`]);
             for (const call of [
                 ...vi.mocked(tx.subscription.findFirst).mock.calls,
                 ...vi.mocked(tx.subscription.updateMany).mock.calls,
-                ...vi.mocked(tx.subscriptionEvent.findFirst).mock.calls,
+                ...eventReads.filter((call) => !taxReads.includes(call)),
             ]) {
                 expect((call[0] as { where: Row }).where).toMatchObject({ companyId: COMPANY_ID });
             }
@@ -1662,24 +1723,45 @@ describe('admin plan change', () => {
             expect(mobileState(state, 'open-free', NOW)).toMatchObject({ state: 'TRIAL', mode: 'FULL' });
         });
 
-        it('accepts 1 and 15 vessels and refuses 0, 16, 2.5 and a missing admin before touching the database', async () => {
-            await expect(start(stateTx(openFreeState()), 1)).resolves.toMatchObject({ company: { maxFacilities: 1, maxUsers: 5 } });
-            await expect(start(stateTx(openFreeState()), 15)).resolves.toMatchObject({ company: { maxFacilities: 15, maxUsers: 75 } });
-            for (const vesselCount of [0, 16, 2.5, Number.NaN]) {
+        it('refuses an invalid tax number and a missing admin before touching the database', async () => {
+            for (const taxId of ['', '   ', '1234', 'A'.repeat(21), '12345_678', 'İ12345', 42 as unknown as string]) {
                 const tx = stateTx(openFreeState());
-                await expect(start(tx, vesselCount)).rejects.toThrow('INVALID_FLEET_PILOT_INPUT');
+                await expect(start(tx, taxId)).rejects.toThrow('INVALID_FLEET_PILOT_INPUT');
                 expect(tx.$queryRaw).not.toHaveBeenCalled();
             }
             const tx = stateTx(openFreeState());
-            await expect(startFleetPilot(tx, { companyId: COMPANY_ID, adminId: '', vesselCount: 3, now: NOW }))
+            await expect(startFleetPilot(tx, { companyId: COMPANY_ID, adminId: '', taxId: TAX_ID, now: NOW }))
                 .rejects.toThrow('INVALID_FLEET_PILOT_INPUT');
-            await expect(start(tx, 3, new Date('invalid'))).rejects.toThrow('INVALID_EVALUATION_INPUT');
+            await expect(start(tx, TAX_ID, new Date('invalid'))).rejects.toThrow('INVALID_EVALUATION_INPUT');
+        });
+
+        it('gives a tax number the pilot only once across workspaces', async () => {
+            const state = openFreeState();
+            state.events.push({
+                companyId: 'other-company', dedupeKey: 'fleet-pilot-started', metadata: { taxIdDigest: TAX_DIGEST },
+            });
+            const tx = stateTx(state);
+
+            await expect(start(tx, '123 456 7890')).rejects.toThrow('FLEET_PILOT_TAX_ID_USED');
+            expect(tx.subscription.updateMany).not.toHaveBeenCalled();
+            expect(tx.company.updateMany).not.toHaveBeenCalled();
+            await expect(start(stateTx(state), '9876543210')).resolves.toMatchObject({ company: { taxId: '9876543210' } });
+        });
+
+        it('refuses a tax number that differs from the one stored on the workspace', async () => {
+            const state = openFreeState();
+            state.company.taxId = '9876543210';
+            const tx = stateTx(state);
+
+            await expect(start(tx)).rejects.toThrow('FLEET_PILOT_TAX_ID_MISMATCH');
+            expect(tx.company.updateMany).not.toHaveBeenCalled();
+            await expect(start(stateTx(state), '98765-43210')).resolves.toMatchObject({ company: { taxId: '9876543210' } });
         });
 
         it('gives each workspace the pilot only once, even after a plan change cleared the trial dates', async () => {
             const state = openFreeState();
-            await start(stateTx(state), 3);
-            await expect(start(stateTx(state), 3)).rejects.toThrow('FLEET_PILOT_ALREADY_USED');
+            await start(stateTx(state));
+            await expect(start(stateTx(state))).rejects.toThrow('FLEET_PILOT_ALREADY_USED');
 
             await move(stateTx(state), 'evaluation', 'free');
             expect(state.subscription).toMatchObject({ planCode: 'free', status: 'ACTIVE', trialStartedAt: null, trialEndsAt: null });
@@ -1687,7 +1769,7 @@ describe('admin plan change', () => {
             state.company.plan = 'free'; // the PATCH route writes the plan after applyAdminPlanChange
 
             const tx = stateTx(state);
-            await expect(start(tx, 3)).rejects.toThrow('FLEET_PILOT_ALREADY_USED');
+            await expect(start(tx)).rejects.toThrow('FLEET_PILOT_ALREADY_USED');
             expect(tx.subscription.updateMany).not.toHaveBeenCalled();
             expect(state.events.filter((event) => event.dedupeKey === 'fleet-pilot-started')).toHaveLength(1);
         });
@@ -1731,7 +1813,7 @@ describe('admin plan change', () => {
 
         it('day 31: the hourly job expires the pilot and closes the workspace without deleting anything', async () => {
             const state = openFreeState();
-            await start(stateTx(state), 6);
+            await start(stateTx(state));
 
             await expect(reconcileAt(state, new Date(PILOT_END.getTime() - 60_000)))
                 .resolves.toEqual({ expiredTrials: 0, expiredEnrollments: 0, conflicts: 0 });
@@ -1746,7 +1828,7 @@ describe('admin plan change', () => {
             });
             expect(state.company).toMatchObject({
                 plan: 'evaluation', status: 'expired', isActive: false, suspendedAt: after,
-                suspendedReason: 'TRIAL_ENDED', subscriptionEndDate: after, maxFacilities: 6, maxUsers: 30,
+                suspendedReason: 'TRIAL_ENDED', subscriptionEndDate: after, maxFacilities: 999, maxUsers: 25,
             });
             expect(state.events.at(-1)).toMatchObject({ fromStatus: 'TRIALING', toStatus: 'EXPIRED', reasonCode: 'TRIAL_ENDED' });
             expect(authEligible(state, after)).toBe(false);
@@ -1755,7 +1837,7 @@ describe('admin plan change', () => {
 
         it('reopens an expired pilot on the plan the operator chooses', async () => {
             const state = openFreeState();
-            await start(stateTx(state), 6);
+            await start(stateTx(state));
             const after = new Date(PILOT_END.getTime() + 60 * 60 * 1000);
             await reconcileAt(state, after);
 
@@ -1782,7 +1864,7 @@ describe('admin plan change', () => {
 
         it.each(['free', 'basic', 'enterprise'])('reopens an expired pilot on %s as well', async (toPlan) => {
             const state = openFreeState();
-            await start(stateTx(state), 2);
+            await start(stateTx(state));
             const after = new Date(PILOT_END.getTime() + DAY_MS);
             await reconcileAt(state, after);
 
@@ -1796,7 +1878,7 @@ describe('admin plan change', () => {
 
         it('changes the plan during an active pilot through the TRIALING branch', async () => {
             const state = openFreeState();
-            await start(stateTx(state), 5);
+            await start(stateTx(state));
             const later = new Date(NOW.getTime() + 10 * DAY_MS);
 
             await applyAdminPlanChange(stateTx(state), {
@@ -1823,7 +1905,7 @@ describe('admin plan change', () => {
 
             it('refuses a plan change on a suspended running pilot and keeps the workspace closed', async () => {
                 const state = openFreeState();
-                await start(stateTx(state), 5);
+                await start(stateTx(state));
                 suspend(state);
                 const tx = stateTx(state);
 
@@ -1836,7 +1918,7 @@ describe('admin plan change', () => {
 
             it('day 31 keeps a pilot suspended on day 10 suspended, and a plan change cannot reopen it', async () => {
                 const state = openFreeState();
-                await start(stateTx(state), 5);
+                await start(stateTx(state));
                 suspend(state);
                 const after = new Date(PILOT_END.getTime() + 60 * 60 * 1000);
 
@@ -1857,7 +1939,7 @@ describe('admin plan change', () => {
 
             it('reopens the ended pilot on a plan change once the operator has activated the workspace', async () => {
                 const state = openFreeState();
-                await start(stateTx(state), 5);
+                await start(stateTx(state));
                 suspend(state);
                 const after = new Date(PILOT_END.getTime() + 60 * 60 * 1000);
                 await reconcileAt(state, after);
@@ -1882,7 +1964,7 @@ describe('admin plan change', () => {
             });
             const tx = stateTx(state);
 
-            await expect(start(tx, 3)).rejects.toThrow('FLEET_PILOT_ALREADY_USED');
+            await expect(start(tx)).rejects.toThrow('FLEET_PILOT_ALREADY_USED');
             expect(tx.subscription.updateMany).not.toHaveBeenCalled();
             expect(tx.company.updateMany).not.toHaveBeenCalled();
         });
@@ -1904,5 +1986,62 @@ describe('admin plan change', () => {
             expect(state.events).toEqual([]);
             expect(authEligible(state, NOW)).toBe(false);
         });
+    });
+});
+
+describe('ownerPasswordChoiceProof (review Y-1)', () => {
+    type Row = { companyId: string; entityType: string; entityId: string; outcome: string; eventCode: string; metadata: Record<string, unknown> | null };
+    // Evaluates the where clauses this helper uses, so a too-loose filter shows up here.
+    function evidence(rows: Row[], notices: Array<{ companyId: string; recipientId: string; eventType: string; deliveryStatus: string }> = []) {
+        type Condition = unknown | { in: unknown[] } | { path: string[]; equals: unknown };
+        const matches = (row: Row, where: Record<string, Condition>) => Object.entries(where).every(([key, expected]) => {
+            if (key === 'metadata') {
+                const { path, equals } = expected as { path: string[]; equals: unknown };
+                return row.metadata?.[path[0]] === equals;
+            }
+            const actual = (row as Record<string, unknown>)[key];
+            return expected && typeof expected === 'object' && 'in' in expected ? (expected as { in: unknown[] }).in.includes(actual) : actual === expected;
+        });
+        return {
+            activityLog: { findFirst: vi.fn(async ({ where }: { where: Record<string, unknown> }) => rows.find((row) => matches(row, where)) ?? null) },
+            notificationOutbox: {
+                findFirst: vi.fn(async ({ where }: { where: Record<string, unknown> }) => notices.find((notice) => (
+                    Object.entries(where).every(([key, value]) => (notice as Record<string, unknown>)[key] === value)
+                )) ?? null),
+            },
+        };
+    }
+    const owner = { companyId: COMPANY_ID, userId: OWNER_USER_ID };
+    const row = (eventCode: string, metadata: Record<string, unknown> | null, overrides: Partial<Row> = {}): Row => ({
+        companyId: COMPANY_ID, entityType: 'User', entityId: OWNER_USER_ID, outcome: 'SUCCESS', eventCode, metadata, ...overrides,
+    });
+
+    it('does not accept a change made while signed in with the sign-up password', async () => {
+        // The attacker's path: sign in with the known sign-up password, then /auth/change-password (also impersonation).
+        const tx = evidence([row('PASSWORD_CHANGED', { isGodSession: false }), row('PASSWORD_CHANGED', null)]);
+        await expect(ownerPasswordChoiceProof(tx as never, owner)).resolves.toBeNull();
+    });
+
+    it.each([
+        ['initial-setup', [row('PASSWORD_CHANGED', { flow: 'initial-setup' })]],
+        ['reset', [row('PASSWORD_RESET', {})]],
+        ['retired', [row('PASSWORD_RESET', { flow: 'sign-up-password-retired' })]],
+    ] as const)('accepts mailbox-backed proof: %s', async (proof, rows) => {
+        await expect(ownerPasswordChoiceProof(evidence([...rows]) as never, owner)).resolves.toBe(proof);
+    });
+
+    it('accepts a confirmed reset notice, but not one that was only sent', async () => {
+        const notice = { companyId: COMPANY_ID, recipientId: OWNER_USER_ID, eventType: 'SECURITY_PASSWORD_RESET' };
+        await expect(ownerPasswordChoiceProof(evidence([], [{ ...notice, deliveryStatus: 'CONFIRMED' }]) as never, owner)).resolves.toBe('reset-notice');
+        await expect(ownerPasswordChoiceProof(evidence([], [{ ...notice, deliveryStatus: 'SENT' }]) as never, owner)).resolves.toBeNull();
+    });
+
+    it('ignores failures and other users or tenants', async () => {
+        const tx = evidence([
+            row('PASSWORD_RESET', {}, { outcome: 'FAILURE' }),
+            row('PASSWORD_RESET', {}, { entityId: 'someone-else' }),
+            row('PASSWORD_CHANGED', { flow: 'initial-setup' }, { companyId: 'company-2' }),
+        ]);
+        await expect(ownerPasswordChoiceProof(tx as never, owner)).resolves.toBeNull();
     });
 });

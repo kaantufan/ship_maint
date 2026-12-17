@@ -323,6 +323,13 @@ test.each(['MOBILE_AUTH_RATE_LIMITED', 'MOBILE_RATE_LIMITED'])('sign-in shows a 
   expect(i18n.t('runtime.signIn.rateLimited')).not.toBe(i18n.t('errors.signInFailed'));
 });
 
+test('sign-in explains the device limit instead of the generic failure', () => {
+  mockSnapshot = { ...signedOut(), errorCode: 'MOBILE_DEVICE_LIMIT_REACHED' };
+  const view = render(<MobileSignIn />);
+  expect(view.getByTestId('sign-in-error').props.children).toBe(i18n.t('runtime.signIn.deviceLimit'));
+  expect(i18n.t('runtime.signIn.deviceLimit')).toMatch(/2 devices/);
+});
+
 test('sign-in catches rejected runtime calls without leaking the exception or retrying automatically', async () => {
   mockRuntime.signIn.mockRejectedValueOnce(new Error('private-credential-detail') as never);
   const view = render(<MobileSignIn />);

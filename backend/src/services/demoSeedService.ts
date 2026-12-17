@@ -4,7 +4,7 @@ import logger from '../config/logger';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { nextAuthorizationUpdatedAt } from '../utils/userAuthorizationVersion';
 import { seedInventoryItemWithOpeningBalance } from './seedInventoryLedger';
-import { lockTenantQuotaBoundary } from './tenantQuotaService';
+import { lockAndCheckTenantQuota, lockTenantQuotaBoundary } from './tenantQuotaService';
 
 export type DemoSector = 'MARITIME' | 'MANUFACTURING';
 
@@ -391,12 +391,17 @@ export async function seedDemoData(companyId: string, userId: string, sector: De
     // pass it. Re-check under the tenant row lock so a burst cannot multiply
     // facilities past the plan limit that facilities.ts enforces on every other path.
     const facilities = await prisma.$transaction(async (tx) => {
-        await lockTenantQuotaBoundary(tx, companyId);
+        const siteQuota = await lockAndCheckTenantQuota(tx, companyId, 'facility');
         if (await tx.facility.count({ where: { companyId, deletedAt: null } }) > 0) {
             throw Object.assign(new Error('Demo data already loaded'), { code: 'DEMO_ALREADY_SEEDED' });
         }
+        if (!siteQuota.allowed) {
+            throw Object.assign(new Error('Facility limit reached'), { code: 'FACILITY_LIMIT_REACHED' });
+        }
+        // A one-site plan (Free) gets the first demo site only; demoSite() puts the rest of the data there.
+        const siteCount = Math.min(template.facilities.length, siteQuota.max - siteQuota.current);
         const created = [];
-        for (const f of template.facilities) {
+        for (const f of template.facilities.slice(0, siteCount)) {
             created.push(await tx.facility.create({
                 data: {
                     name: f.name,
@@ -410,6 +415,7 @@ export async function seedDemoData(companyId: string, userId: string, sector: De
         }
         return created;
     });
+    const demoSite = (index: number) => facilities[Math.min(index, facilities.length - 1)];
 
     // ============================================
     // SYSTEMS
@@ -420,7 +426,7 @@ export async function seedDemoData(companyId: string, userId: string, sector: De
                 data: {
                     name: s.name,
                     description: s.description,
-                    facilityId: facilities[s.facilityIndex].id,
+                    facilityId: demoSite(s.facilityIndex).id,
                     companyId,
                 },
             })
@@ -430,9 +436,14 @@ export async function seedDemoData(companyId: string, userId: string, sector: De
     // ============================================
     // PARTS
     // ============================================
-    const parts = await Promise.all(
-        template.parts.map(p =>
-            prisma.part.create({
+    const parts = await prisma.$transaction(async (tx) => {
+        const quota = await lockAndCheckTenantQuota(tx, companyId, 'equipment', template.parts.length);
+        if (!quota.allowed) {
+            throw Object.assign(new Error('Equipment limit reached'), { code: 'EQUIPMENT_LIMIT_REACHED' });
+        }
+        const created = [];
+        for (const p of template.parts) {
+            created.push(await tx.part.create({
                 data: {
                     name: p.name,
                     partNumber: p.partNumber,
@@ -445,9 +456,10 @@ export async function seedDemoData(companyId: string, userId: string, sector: De
                     lastMaintenanceDate: daysFromNow(p.lastMaintenanceDateOffset),
                     nextMaintenanceDate: daysFromNow(p.nextMaintenanceDateOffset),
                 },
-            })
-        )
-    );
+            }));
+        }
+        return created;
+    });
 
     // ============================================
     // SUPPLIER & INVENTORY
@@ -480,7 +492,7 @@ export async function seedDemoData(companyId: string, userId: string, sector: De
 
     const inventoryItems = [];
     for (const item of template.inventoryItems) {
-        const facility = facilities[item.facilityIndex];
+        const facility = demoSite(item.facilityIndex);
         if (!facility) throw new Error(`Demo inventory facilityIndex is invalid: ${item.facilityIndex}`);
         inventoryItems.push(await seedInventoryItemWithOpeningBalance(prisma, {
             companyId,
@@ -536,7 +548,7 @@ export async function seedDemoData(companyId: string, userId: string, sector: De
                     scheduledDate: daysFromNow(wo.scheduledDateOffset),
                     dueDate: daysFromNow(wo.dueDateOffset),
                     estimatedHours: wo.estimatedHours,
-                    facilityId: facilities[wo.facilityIndex].id,
+                    facilityId: demoSite(wo.facilityIndex).id,
                     systemId: systems[wo.systemIndex].id,
                     partId: parts[wo.partIndex].id,
                     ...(wo.assignToUser ? { assignedToId: userId } : {}),
@@ -587,7 +599,7 @@ export async function seedDemoData(companyId: string, userId: string, sector: De
                         issuedBy: c.issuedBy,
                         issuedDate: daysFromNow(c.issuedDateOffset),
                         expiryDate: daysFromNow(c.expiryDateOffset),
-                        facilityId: facilities[c.facilityIndex].id,
+                        facilityId: demoSite(c.facilityIndex).id,
                         companyId,
                     },
                 })

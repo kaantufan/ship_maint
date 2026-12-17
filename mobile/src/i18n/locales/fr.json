@@ -490,6 +490,7 @@
       "hidePassword": "Masquer le mot de passe",
       "connectionFailed": "Connexion impossible. Vérifiez votre connexion internet et réessayez.",
       "rateLimited": "Trop de tentatives. Patientez quelques minutes, puis réessayez.",
+      "deviceLimit": "Vous êtes déjà connecté sur 2 appareils. Déconnectez-vous de l’un d’eux ou supprimez une session de navigateur dans Sessions actives de l’application web. Si vous n’avez accès à aucun d’eux, réinitialisez votre mot de passe : cela vous déconnecte de tous les appareils. Puis réessayez.",
       "tagline": "Vos travaux de maintenance à portée de main, même hors ligne.",
       "forgotPassword": "Mot de passe oublié ?",
       "organisationAccount": "Votre organisation fournit votre compte.",

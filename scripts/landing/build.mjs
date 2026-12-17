@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
-import { COMMERCIAL_OFFERS, PAID_CHECKOUT_ENABLED } from '../../shared/commercial/catalog.mjs';
+import { COMMERCIAL_OFFERS, PAID_CHECKOUT_ENABLED } from './vessel-catalog.mjs';
 import { assertPublicSourceAssetPath } from './artifact-policy.mjs';
 import { approvedLegalRoutes, legalReleaseGate } from './claims-check.mjs';
 import { LEGAL_DOCUMENTS, PUBLIC_CLAIMS } from './content/claims.mjs';

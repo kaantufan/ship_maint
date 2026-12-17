@@ -8,9 +8,20 @@ import { body, param, query, validationResult } from 'express-validator';
 import dns from 'dns';
 import { promisify } from 'util';
 import { getDefaultCompanyLimits, PLAN_DEFINITIONS } from '../services/planDefinitions';
+import { ACTIVE_EQUIPMENT_WHERE, OPERATION_USER_WHERE, resolveCompanyLimits } from '../services/planService';
+import { normalizeTaxId, taxIdDigest } from '../utils/taxId';
+
+// D-11: the audit redacts taxId; the keyed digest still shows set / cleared / changed / unchanged.
+const taxNumberDigest = (taxId: string | null | undefined) => (taxId ? taxIdDigest(taxId) : null);
+// D-10: a Prisma error message can echo the rejected row (tax number included); log its name and code only.
+const errorIds = (error: unknown) => ({
+    errorName: error instanceof Error ? error.name : 'unknown',
+    errorCode: typeof (error as { code?: unknown } | null)?.code === 'string' ? (error as { code: string }).code : undefined,
+});
 import { prisma } from '../config/database';
 import { config } from '../config';
 import logger from '../config/logger';
+import { ACTOR_ACTIVITY_WHERE } from '../config/activityEventRegistry';
 import {
     requireAdminPermission,
     requireAuditedAdminPermission,
@@ -46,7 +57,6 @@ import {
     rejectEvaluationRequest,
     setEvaluationRemainingDays,
     startFleetPilot,
-    FLEET_PILOT_MAX_VESSELS,
     SubscriptionLifecycleError,
 } from '../services/subscriptionLifecycleService';
 import {
@@ -68,6 +78,33 @@ const FLEET_PILOT_PLAN_REJECTED = {
     success: false,
     error: { code: 'FLEET_PILOT_PLAN_NOT_ALLOWED', message: 'Start the Fleet Pilot with the fleet pilot action instead of setting the plan.' },
 };
+const TENANT_OVERRIDE_FIELDS = ['maxEquipment', 'maxStorageMB', 'taxId'] as const;
+type TenantOverrides = { maxEquipment?: number | null; maxStorageMB?: number | null; taxId?: string | null };
+
+/** Parses the optional equipment/storage overrides and tax number; null when any is invalid. */
+function parseTenantOverrides(body: Record<string, unknown>): TenantOverrides | null {
+    const overrides: TenantOverrides = {};
+    for (const [key, max] of [['maxEquipment', 1_000_000], ['maxStorageMB', 10_485_760]] as const) {
+        const value = body[key];
+        if (value === undefined) continue;
+        if (value !== null && !(typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= max)) return null;
+        overrides[key] = value;
+    }
+    if (body.taxId !== undefined) {
+        const taxId = body.taxId === null || body.taxId === '' ? null : normalizeTaxId(body.taxId);
+        if (taxId === null && body.taxId !== null && body.taxId !== '') return null;
+        overrides.taxId = taxId;
+    }
+    return overrides;
+}
+
+/** Adds the plan limits with the tenant's overrides applied (the equipment count is `_count.parts`). */
+function withTenantLimits<T extends {
+    plan: string; maxUsers: number; maxFacilities: number; maxEquipment: number | null; maxStorageMB: number | null;
+}>(tenant: T) {
+    return { ...tenant, effectiveLimits: resolveCompanyLimits(PLAN_DEFINITIONS[tenant.plan] ?? PLAN_DEFINITIONS.basic, tenant) };
+}
+
 const OPEN_DELETION_REQUESTS: Prisma.MobileDeletionRequestWhereInput = { status: { in: ['PSEUDONYMIZATION_PENDING', 'PROCESSING'] } };
 
 // Note: authenticateAdmin is applied at the mount point in routes/index.ts
@@ -186,9 +223,11 @@ router.get('/tenants', requireAdminPermission('tenant.read'), async (req: Reques
                 include: {
                     _count: {
                         select: {
-                            users: true,
+                            // Seats: active operation users, compared with maxUsers.
+                            users: { where: { ...OPERATION_USER_WHERE, deletedAt: null } },
                             facilities: true,
-                            workOrders: true
+                            workOrders: true,
+                            parts: { where: ACTIVE_EQUIPMENT_WHERE },
                         }
                     },
                     tenantDomains: {
@@ -201,7 +240,7 @@ router.get('/tenants', requireAdminPermission('tenant.read'), async (req: Reques
 
         res.json({
             success: true,
-            data: tenants,
+            data: tenants.map(withTenantLimits),
             total,
             page,
             pageSize,
@@ -309,6 +348,7 @@ router.get('/registrations',
                                 createdAt: true,
                                 updatedAt: true,
                                 activityLogs: {
+                                    where: ACTOR_ACTIVITY_WHERE,
                                     select: { createdAt: true },
                                     orderBy: { createdAt: 'desc' },
                                     take: 1,
@@ -686,11 +726,13 @@ router.get('/tenants/:id', requireAdminPermission('tenant.read'), async (req: Re
             include: {
                 _count: {
                     select: {
-                        users: true,
+                        // Seats: active operation users, compared with maxUsers.
+                        users: { where: { ...OPERATION_USER_WHERE, deletedAt: null } },
                         facilities: true,
                         workOrders: true,
                         inventoryItems: true,
-                        documents: true
+                        documents: true,
+                        parts: { where: ACTIVE_EQUIPMENT_WHERE },
                     }
                 },
                 tenantDomains: true,
@@ -707,7 +749,7 @@ router.get('/tenants/:id', requireAdminPermission('tenant.read'), async (req: Re
             return;
         }
 
-        res.json({ success: true, data: tenant });
+        res.json({ success: true, data: withTenantLimits(tenant) });
     } catch (error) {
         logger.error('Get tenant error', { error });
         res.status(500).json({ success: false, error: 'Failed to get tenant' });
@@ -745,6 +787,11 @@ router.post('/tenants', requireAuditedAdminPermission('tenant.manage', 'TENANT_C
             }
 
             const { name, plan, adminEmail, adminName, adminPassword, billingEmail, trialDays, maxUsers, maxFacilities } = req.body;
+            const overrides = parseTenantOverrides(req.body);
+            if (!overrides) {
+                res.status(400).json({ success: false, error: 'Invalid input' });
+                return;
+            }
             if (plan === FLEET_PILOT_PLAN_CODE) {
                 if (!await auditCoreAdminFailure(req, { action: 'TENANT_CREATE' }, FLEET_PILOT_PLAN_REJECTED.error.code)) {
                     respondAdminAuditUnavailable(res);
@@ -837,6 +884,9 @@ router.post('/tenants', requireAuditedAdminPermission('tenant.manage', 'TENANT_C
                         trialEndsAt,
                         maxUsers: maxUsers ?? defaultCompanyLimits.maxUsers,
                         maxFacilities: maxFacilities ?? defaultCompanyLimits.maxFacilities,
+                        maxEquipment: overrides.maxEquipment ?? null,
+                        maxStorageMB: overrides.maxStorageMB ?? null,
+                        taxId: overrides.taxId ?? null,
                     }
                 });
 
@@ -899,6 +949,10 @@ router.post('/tenants', requireAuditedAdminPermission('tenant.manage', 'TENANT_C
                         plan: company.plan,
                         status: company.status,
                         isActive: company.isActive,
+                        maxEquipment: company.maxEquipment,
+                        maxStorageMB: company.maxStorageMB,
+                        taxId: company.taxId,
+                        taxNumberDigest: taxNumberDigest(company.taxId),
                     },
                     result: { outcome: 'success' },
                 }, tx);
@@ -918,7 +972,7 @@ router.post('/tenants', requireAuditedAdminPermission('tenant.manage', 'TENANT_C
                 }
             });
         } catch (error) {
-            logger.error('Create tenant error', { error });
+            logger.error('Create tenant error', errorIds(error));
             if (error instanceof AdminAuditPersistenceError) {
                 respondAdminAuditUnavailable(res);
                 return;
@@ -940,7 +994,7 @@ router.patch('/tenants/:id', requireAuditedAdminPermission('tenant.manage', 'TEN
     body('maxFacilities').optional().isInt({ min: 1 }),
     body('status').optional().isIn(['active', 'suspended', 'trial']),
     async (req: Request, res: Response) => {
-        const allowed = ['name', 'plan', 'maxUsers', 'maxFacilities', 'status', 'logoUrl', 'billingEmail', 'subscriptionStartDate', 'subscriptionEndDate', 'trialEndsAt', 'features'];
+        const allowed = ['name', 'plan', 'maxUsers', 'maxFacilities', 'status', 'logoUrl', 'billingEmail', 'subscriptionStartDate', 'subscriptionEndDate', 'trialEndsAt', 'features', ...TENANT_OVERRIDE_FIELDS];
         const failureTarget = {
             action: 'TENANT_UPDATE',
             companyId: req.params.id,
@@ -954,7 +1008,8 @@ router.patch('/tenants/:id', requireAuditedAdminPermission('tenant.manage', 'TEN
             }
             res.status(status).json({ success: false, error });
         };
-        if (!validationResult(req).isEmpty()) {
+        const overrides = parseTenantOverrides(req.body ?? {});
+        if (!validationResult(req).isEmpty() || !overrides) {
             await refuse(400, { code: 'INVALID_TENANT_UPDATE', message: 'Tenant update is invalid.' });
             return;
         }
@@ -963,18 +1018,21 @@ router.patch('/tenants/:id', requireAuditedAdminPermission('tenant.manage', 'TEN
             for (const key of allowed) {
                 if (req.body[key] !== undefined) data[key] = req.body[key];
             }
+            Object.assign(data, overrides);
+            const editsOverrides = Object.keys(overrides).length > 0;
 
-            let previousPlan: string | null = null;
+            let before: Record<string, unknown> | null = null;
             let tenantUserIds: string[] = [];
             let refusal: { code: string; message: string } | null = null;
             // Fleet Pilot dates and status belong to its lifecycle (day-31 close, plan change), not to direct edits.
             const editsPilotLifecycle = ['status', 'trialEndsAt', 'subscriptionEndDate'].some((key) => data[key] !== undefined);
             const tenant = await prisma.$transaction(async (tx) => {
-                if (data.plan !== undefined || editsPilotLifecycle) {
+                if (data.plan !== undefined || editsPilotLifecycle || editsOverrides) {
                     const existing = await tx.company.findUnique({
                         where: { id: req.params.id },
-                        select: { plan: true },
+                        select: { plan: true, maxEquipment: true, maxStorageMB: true, taxId: true },
                     });
+                    before = existing && { ...existing, taxNumberDigest: taxNumberDigest(existing.taxId) };
                     if (editsPilotLifecycle && existing?.plan === FLEET_PILOT_PLAN_CODE) {
                         refusal = {
                             code: 'FLEET_PILOT_DATES_LOCKED',
@@ -987,11 +1045,13 @@ router.patch('/tenants/:id', requireAuditedAdminPermission('tenant.manage', 'TEN
                         return null;
                     }
                     if (data.plan !== undefined && existing && existing.plan !== data.plan) {
-                        previousPlan = existing.plan;
                         // Plan move: limits follow the plan table unless the request sets them explicitly.
                         const defaults = getDefaultCompanyLimits(data.plan);
                         data.maxUsers ??= defaults.maxUsers;
                         data.maxFacilities ??= defaults.maxFacilities;
+                        // Equipment and storage overrides fall back to the new plan's defaults.
+                        data.maxEquipment ??= null;
+                        data.maxStorageMB ??= null;
                         await applyAdminPlanChange(tx, {
                             companyId: req.params.id,
                             adminId: req.adminUser!.id,
@@ -1014,13 +1074,17 @@ router.patch('/tenants/:id', requireAuditedAdminPermission('tenant.manage', 'TEN
                     companyId: updated.id,
                     targetId: updated.id,
                     metadata: { changedFields: Object.keys(data).sort() },
-                    ...(previousPlan !== null ? { before: { plan: previousPlan } } : {}),
+                    ...(before !== null ? { before } : {}),
                     after: {
                         plan: updated.plan,
                         status: updated.status,
                         isActive: updated.isActive,
                         maxUsers: updated.maxUsers,
                         maxFacilities: updated.maxFacilities,
+                        maxEquipment: updated.maxEquipment,
+                        maxStorageMB: updated.maxStorageMB,
+                        taxId: updated.taxId,
+                        taxNumberDigest: taxNumberDigest(updated.taxId),
                     },
                     result: { outcome: 'success' },
                 }, tx);
@@ -1043,7 +1107,7 @@ router.patch('/tenants/:id', requireAuditedAdminPermission('tenant.manage', 'TEN
                 await refuse(409, { code: 'TENANT_SUSPENDED', message: 'The workspace is suspended. Activate it before changing its plan.' });
                 return;
             }
-            logger.error('Update tenant error', { error });
+            logger.error('Update tenant error', errorIds(error));
             if (!await auditCoreAdminFailure(req, failureTarget, 'TENANT_UPDATE_FAILED')) {
                 respondAdminAuditUnavailable(res);
                 return;
@@ -1058,6 +1122,8 @@ function fleetPilotErrorStatus(code: string): number {
     if (code.startsWith('INVALID_')) return 400;
     if (
         code === 'FLEET_PILOT_ALREADY_USED'
+        || code === 'FLEET_PILOT_TAX_ID_USED'
+        || code === 'FLEET_PILOT_TAX_ID_MISMATCH'
         || code === 'FLEET_PILOT_NOT_ELIGIBLE'
         || code === 'FLEET_PILOT_STATE_CONFLICT'
         || code === 'SUBSCRIPTION_NOT_FOUND'
@@ -1067,14 +1133,16 @@ function fleetPilotErrorStatus(code: string): number {
 
 const FLEET_PILOT_ERROR_MESSAGES: Record<string, string> = {
     COMPANY_NOT_FOUND: 'Tenant not found.',
-    INVALID_FLEET_PILOT_INPUT: `Vessel count must be an integer between 1 and ${FLEET_PILOT_MAX_VESSELS}.`,
+    INVALID_FLEET_PILOT_INPUT: 'Tax number must be 5 to 20 letters or digits.',
     FLEET_PILOT_ALREADY_USED: 'This workspace has already used its Fleet Pilot.',
+    FLEET_PILOT_TAX_ID_USED: 'A Fleet Pilot was already started for this tax number.',
+    FLEET_PILOT_TAX_ID_MISMATCH: 'This workspace is registered with a different tax number.',
     FLEET_PILOT_NOT_ELIGIBLE: 'The Fleet Pilot can start only on an active Free workspace.',
     FLEET_PILOT_STATE_CONFLICT: 'The workspace changed. Reload and try again.',
     SUBSCRIPTION_NOT_FOUND: 'This workspace has no subscription record; the Fleet Pilot cannot start.',
 };
 
-// Start the 30-day Fleet Pilot on an active Free workspace (once per workspace).
+// Start the 30-day Fleet Pilot on an active Free workspace (once per workspace and per tax number).
 router.post('/tenants/:id/fleet-pilot',
     requireAuditedAdminPermission('tenant.manage', 'FLEET_PILOT_START'),
     requireAuditedAdminStepUp('FLEET_PILOT_START'),
@@ -1089,14 +1157,8 @@ router.post('/tenants/:id/fleet-pilot',
             res.status(403).json({ success: false, error: { code: 'ADMIN_PERMISSION_DENIED', message: 'Only a super admin can start a Fleet Pilot.' } });
             return;
         }
-        const vesselCount = req.body?.vesselCount;
-        if (
-            !validationResult(req).isEmpty()
-            || !hasExactBodyKeys(req.body, ['vesselCount'])
-            || !Number.isInteger(vesselCount)
-            || vesselCount < 1
-            || vesselCount > FLEET_PILOT_MAX_VESSELS
-        ) {
+        const taxId = normalizeTaxId(req.body?.taxId);
+        if (!validationResult(req).isEmpty() || !hasExactBodyKeys(req.body, ['taxId']) || !taxId) {
             if (!await auditCoreAdminFailure(req, failureTarget, 'INVALID_FLEET_PILOT_REQUEST')) {
                 respondAdminAuditUnavailable(res);
                 return;
@@ -1110,7 +1172,7 @@ router.post('/tenants/:id/fleet-pilot',
                 const started = await startFleetPilot(tx, {
                     companyId: req.params.id,
                     adminId: req.adminUser!.id,
-                    vesselCount,
+                    taxId,
                     now: new Date(),
                 });
                 await auditCoreAdminMutation(req, {
@@ -1123,9 +1185,13 @@ router.post('/tenants/:id/fleet-pilot',
                         status: started.company.status,
                         maxFacilities: started.company.maxFacilities,
                         maxUsers: started.company.maxUsers,
+                        maxEquipment: started.company.maxEquipment,
+                        maxStorageMB: started.company.maxStorageMB,
+                        taxId: started.company.taxId,
+                        taxNumberDigest: taxNumberDigest(started.company.taxId),
                         trialEndsAt: started.subscription.trialEndsAt,
                     },
-                    metadata: { vesselCount },
+                    metadata: { taxNumberDigest: taxNumberDigest(taxId) },
                     result: { outcome: 'success' },
                 }, tx);
                 tenantUserIds = (await tx.user.findMany({
@@ -1155,7 +1221,7 @@ router.post('/tenants/:id/fleet-pilot',
                 : (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002'
                     ? 'FLEET_PILOT_ALREADY_USED'
                     : 'FLEET_PILOT_START_FAILED');
-            if (fleetPilotErrorStatus(code) === 500) logger.error('Start fleet pilot error', { error });
+            if (fleetPilotErrorStatus(code) === 500) logger.error('Start fleet pilot error', errorIds(error));
             if (!await auditCoreAdminFailure(req, failureTarget, code)) {
                 respondAdminAuditUnavailable(res);
                 return;
@@ -1409,6 +1475,7 @@ router.post('/tenants/:id/impersonate', requireAuditedAdminPermission('tenant.im
                 }
             }
         });
+        // The tenant's activity row is written when the code is exchanged (routes/impersonationHandoff.ts), not here.
 
         res.json({
             success: true,

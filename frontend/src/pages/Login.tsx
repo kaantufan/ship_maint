@@ -15,6 +15,7 @@ import toast from 'react-hot-toast';
 import { Link } from 'react-router-dom';
 import { createTurnstileOptions, USER_TURNSTILE_ACTION } from '../lib/turnstile';
 import { getTenantBrandingSubdomain, isSharedApplicationHost } from '../lib/authHost';
+import { safeNavigationPath } from '../lib/safeNavigation';
 
 // Cloudflare Turnstile global type
 declare global {
@@ -70,6 +71,16 @@ export default function Login() {
     const submissionInFlightRef = useRef(false);
     const { branding } = usePublicBranding(getTenantBrandingSubdomain());
     const isSharedHost = isSharedApplicationHost();
+    // reason/next come from the session refresh code (endExpiredSession); state.from/reason from ProtectedRoute.
+    const loginParams = new URLSearchParams(location.search);
+    const routeState = location.state as { from?: { pathname: string; search?: string; hash?: string }; reason?: string } | null;
+    const sessionExpired = loginParams.get('reason') === 'expired' || routeState?.reason === 'expired';
+    const returnTo = routeState?.from
+        ? `${routeState.from.pathname}${routeState.from.search ?? ''}${routeState.from.hash ?? ''}`
+        : safeNavigationPath(loginParams.get('next'));
+    // Filled after the first paint: a live region that is already full when the page loads is not announced.
+    const [showExpiredNotice, setShowExpiredNotice] = useState(false);
+    useEffect(() => setShowExpiredNotice(sessionExpired), [sessionExpired]);
 
     const appTitle = branding.appTitle || 'Neryth';
     const logoUrl = branding.logoUrl;
@@ -156,13 +167,12 @@ export default function Login() {
                         response.data.workspaces,
                         response.data.expiresInSeconds,
                     );
-                    navigate('/select-workspace', { replace: true });
+                    navigate('/select-workspace', { replace: true, state: { returnTo } });
                 } else {
                     login(response.data.accessToken, response.data.user);
                     toast.success(t('auth.welcomeMessage'));
-                    // Return to the protected deep link (QR scan, notification) that sent us here.
-                    const from = (location.state as { from?: { pathname: string; search?: string; hash?: string } } | null)?.from;
-                    navigate(from ? `${from.pathname}${from.search ?? ''}${from.hash ?? ''}` : '/');
+                    // Return to the protected deep link (QR scan, notification) or the page the session ended on.
+                    navigate(returnTo ?? '/');
                 }
             } else {
                 const message = t('auth.loginFailed');
@@ -251,6 +261,15 @@ export default function Login() {
 
                     {/* Form Card */}
                     <div className="card p-5 sm:p-7">
+                        {sessionExpired && (
+                            <div role="status">
+                                {showExpiredNotice && (
+                                    <p className="mb-5 rounded-lg border border-n-warn/40 bg-n-warn/10 p-3 text-sm text-n-text">
+                                        {t('auth.sessionExpired')}
+                                    </p>
+                                )}
+                            </div>
+                        )}
                         <form onSubmit={handleSubmit(onSubmit)} className="space-y-5" autoComplete="on">
                             <div>
                                 <label className="label" htmlFor="login-identifier">

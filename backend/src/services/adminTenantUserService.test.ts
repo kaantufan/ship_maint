@@ -141,6 +141,16 @@ describe('platform-admin tenant user management', () => {
     expect(full.user.updateMany).not.toHaveBeenCalled();
   });
 
+  it.each(['VIEWER', 'REQUESTER'])('reactivates a %s without using a seat when the seat limit is full', async (role) => {
+    const tenant = db();
+    tenant.user.findFirst.mockResolvedValue(user({ isActive: false, role }));
+    quotaMock.mockResolvedValue({ allowed: false, current: 2, max: 2 });
+    await expect(changeAdminTenantUserAccess(tenant, {
+      companyId: 'company-1', userId: 'user-1', action: 'REACTIVATE', reason: 'Access restored', now: NOW,
+    })).resolves.toMatchObject({ after: { isActive: true } });
+    expect(tenant.user.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ isActive: true }) }));
+  });
+
   it.each([
     [{ userId: '' }, 'INVALID_TENANT_USER_ACCESS_INPUT'],
     [{ action: 'DELETE' }, 'INVALID_TENANT_USER_ACCESS_INPUT'],

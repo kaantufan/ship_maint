@@ -490,6 +490,7 @@
       "hidePassword": "Parolayı gizle",
       "connectionFailed": "Bağlantı kurulamadı. İnternet bağlantını kontrol edip yeniden dene.",
       "rateLimited": "Çok fazla deneme yapıldı. Birkaç dakika bekleyip tekrar dene.",
+      "deviceLimit": "Zaten 2 cihazda oturumun açık. Birinden çıkış yap ya da web uygulamasında Aktif Oturumlar sayfasından bir tarayıcı oturumunu kaldır. Hiçbirine ulaşamıyorsan şifreni sıfırla: bu, tüm cihazlarda oturumu kapatır. Sonra tekrar dene.",
       "tagline": "Bakım işlerin elinin altında, çevrimdışıyken bile.",
       "forgotPassword": "Parolanı unuttun mu?",
       "organisationAccount": "Hesabını kurumun sağlar.",

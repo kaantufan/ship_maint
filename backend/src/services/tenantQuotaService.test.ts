@@ -7,8 +7,10 @@ import {
 function quotaHarness(input: {
     maxUsers?: number;
     maxFacilities?: number;
+    maxEquipment?: number;
     users?: number;
     facilities?: number;
+    parts?: number;
     documentBytes?: bigint;
     mobileBytes?: bigint;
     photoBytes?: bigint;
@@ -29,6 +31,7 @@ function quotaHarness(input: {
 }) {
     let users = input.users ?? 0;
     let facilities = input.facilities ?? 0;
+    const parts = input.parts ?? 0;
     let lockTail: Promise<void> = Promise.resolve();
 
     async function transaction<T>(callback: (tx: any) => Promise<T>): Promise<T> {
@@ -38,10 +41,13 @@ function quotaHarness(input: {
         const tx = {
             $queryRaw: vi.fn(async () => predecessor),
             company: {
+                // Free is the plan with a site limit, so the facility override applies.
                 findUnique: vi.fn().mockResolvedValue({
-                    plan: input.maxStorageMB === 250 ? 'evaluation' : 'basic',
+                    plan: 'free',
                     maxUsers: input.maxUsers ?? 30,
                     maxFacilities: input.maxFacilities ?? 10,
+                    maxEquipment: input.maxEquipment ?? null,
+                    maxStorageMB: input.maxStorageMB ?? null,
                     features: {},
                     status: 'trial',
                 }),
@@ -58,6 +64,7 @@ function quotaHarness(input: {
             },
             user: { count: vi.fn(async () => users) },
             facility: { count: vi.fn(async () => facilities) },
+            part: { count: vi.fn(async () => parts) },
             document: {
                 aggregate: vi.fn().mockResolvedValue({
                     _sum: { fileSize: input.documentBytes ?? 0n },
@@ -125,18 +132,65 @@ describe('lockAndCheckTenantQuota', () => {
         expect(harness.usage().users).toBe(30);
     });
 
-    it('counts only active non-deleted tenant rows inside the locked transaction', async () => {
+    it('counts only active non-deleted operation users inside the locked transaction', async () => {
         const harness = quotaHarness({ users: 0, facilities: 0 });
 
         await harness.transaction(async (tx) => {
             await lockAndCheckTenantQuota(tx, 'company-1', 'user');
+            expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
             expect(tx.user.count).toHaveBeenCalledWith({
                 where: {
                     companyId: 'company-1',
                     isActive: true,
+                    role: { in: ['ADMIN', 'MANAGER', 'TECHNICIAN'] },
                     deletedAt: null,
                 },
             });
+        });
+    });
+
+    it('counts only active non-deleted facilities', async () => {
+        const harness = quotaHarness({ facilities: 0 });
+
+        await harness.transaction(async (tx) => {
+            await lockAndCheckTenantQuota(tx, 'company-1', 'facility');
+            expect(tx.facility.count).toHaveBeenCalledWith({
+                where: { companyId: 'company-1', isActive: true, deletedAt: null },
+            });
+        });
+    });
+
+    it('counts non-deleted parts against the equipment limit, including the requested batch', async () => {
+        const harness = quotaHarness({ parts: 95, maxEquipment: 100 });
+
+        await harness.transaction(async (tx) => {
+            await expect(lockAndCheckTenantQuota(tx, 'company-1', 'equipment', 6))
+                .resolves.toEqual({ allowed: false, current: 95, max: 100 });
+            await expect(lockAndCheckTenantQuota(tx, 'company-1', 'equipment', 5))
+                .resolves.toEqual({ allowed: true, current: 95, max: 100 });
+            expect(tx.part.count).toHaveBeenCalledWith({
+                where: { companyId: 'company-1', deletedAt: null, system: { deletedAt: null, facility: { deletedAt: null } } },
+            });
+        });
+    });
+
+    it('uses the plan equipment default when the company has no override', async () => {
+        const harness = quotaHarness({ parts: 100 });
+
+        await harness.transaction(async (tx) => {
+            // Free plan: 100 equipment records.
+            await expect(lockAndCheckTenantQuota(tx, 'company-1', 'equipment'))
+                .resolves.toEqual({ allowed: false, current: 100, max: 100 });
+        });
+    });
+
+    it.each([0, -1, 1.5])('rejects an invalid requested amount (%s) before locking', async (requested) => {
+        const harness = quotaHarness({});
+
+        await harness.transaction(async (tx) => {
+            await expect(lockAndCheckTenantQuota(tx, 'company-1', 'equipment', requested))
+                .rejects.toThrow('INVALID_QUOTA_REQUEST');
+            expect(tx.$queryRaw).not.toHaveBeenCalled();
         });
     });
 
@@ -159,7 +213,7 @@ describe('lockAndCheckTenantQuota', () => {
         });
     });
 
-    it('serializes and rejects storage that would exceed the evaluation allowance', async () => {
+    it('serializes and rejects storage that would exceed the plan allowance', async () => {
         const mib = 1024n * 1024n;
         const harness = quotaHarness({
             documentBytes: 240n * mib,

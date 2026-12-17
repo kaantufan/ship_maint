@@ -17,6 +17,7 @@ const { mockWorkOrdersAPI, mockDocumentsAPI, mockToast, mockNavigate, mockAuthSt
         assign: vi.fn(),
         getAssignablePersonnel: vi.fn(),
         addComment: vi.fn(),
+        getTimeEntries: vi.fn(),
     },
     mockDocumentsAPI: {
         openDownload: vi.fn(),
@@ -142,6 +143,7 @@ describe('WorkOrderDetail', () => {
         mockWorkOrdersAPI.deleteChecklistItem.mockResolvedValue({ data: { success: true } });
         mockWorkOrdersAPI.setWaitingReason.mockResolvedValue({ data: { waitReasonCode: 'WAITING_PART' } });
         mockWorkOrdersAPI.delete.mockResolvedValue({ data: { success: true } });
+        mockWorkOrdersAPI.getTimeEntries.mockResolvedValue({ data: { timeEntries: [] } });
     });
 
     it('routes the document action through the authenticated popup service', async () => {
@@ -532,6 +534,101 @@ describe('WorkOrderDetail', () => {
             expect(within(dialog).getByLabelText('workOrders.workDescription')).toBeInTheDocument();
             expect(within(dialog).getByLabelText('workOrders.actualDuration')).toHaveAttribute('type', 'number');
             expect(within(dialog).getByLabelText('common.notes')).toBeInTheDocument();
+        });
+
+        it('says before completing which checklist items are still open', async () => {
+            renderWorkOrder();
+            fireEvent.click(await screen.findByRole('button', { name: 'workOrders.complete' }));
+            const dialog = await screen.findByRole('dialog', { name: 'workOrders.completeModalTitle' });
+
+            expect(within(dialog).getByText('workOrders.completeBlockerChecklist')).toBeInTheDocument();
+            expect(within(dialog).getByRole('listitem')).toHaveTextContent('Inspect seal');
+            expect(within(dialog).queryByText('workOrders.completeBlockerTimer')).not.toBeInTheDocument();
+            // Screen readers hear the blockers as the dialog's description.
+            const description = document.getElementById(dialog.getAttribute('aria-describedby') ?? '');
+            expect(description).toHaveTextContent('workOrders.completeBlockers');
+        });
+
+        it('says before completing that a timer is still running on the work order', async () => {
+            mockWorkOrdersAPI.getById.mockResolvedValue({ data: buildWorkOrder({
+                status: 'IN_PROGRESS',
+                assignedToId: 'technician-1',
+                checklist: [{ id: 'check-1', description: 'Inspect seal', isCompleted: true }],
+            }) });
+            mockWorkOrdersAPI.getTimeEntries.mockResolvedValue({ data: { timeEntries: [
+                { id: 'te-1', startTime: '2026-12-14T08:00:00.000Z', endTime: '2026-12-14T09:00:00.000Z' },
+                { id: 'te-2', startTime: '2026-12-14T10:00:00.000Z', endTime: null },
+            ] } });
+            renderWorkOrder();
+            fireEvent.click(await screen.findByRole('button', { name: 'workOrders.complete' }));
+            const dialog = await screen.findByRole('dialog', { name: 'workOrders.completeModalTitle' });
+
+            expect(await within(dialog).findByText('workOrders.completeBlockerTimer')).toBeInTheDocument();
+            expect(within(dialog).queryByText('workOrders.completeBlockerChecklist')).not.toBeInTheDocument();
+            expect(mockWorkOrdersAPI.getTimeEntries).toHaveBeenCalledWith('wo-1');
+        });
+
+        it('shows no blockers when every checklist item is done and no timer runs', async () => {
+            mockWorkOrdersAPI.getById.mockResolvedValue({ data: buildWorkOrder({
+                status: 'IN_PROGRESS',
+                assignedToId: 'technician-1',
+                checklist: [{ id: 'check-1', description: 'Inspect seal', isCompleted: true }],
+            }) });
+            renderWorkOrder();
+            fireEvent.click(await screen.findByRole('button', { name: 'workOrders.complete' }));
+            const dialog = await screen.findByRole('dialog', { name: 'workOrders.completeModalTitle' });
+
+            await waitFor(() => expect(mockWorkOrdersAPI.getTimeEntries).toHaveBeenCalled());
+            expect(within(dialog).queryByText('workOrders.completeBlockers')).not.toBeInTheDocument();
+            expect(dialog).not.toHaveAttribute('aria-describedby');
+        });
+
+        it('reloads the work order and its timers after the server refuses completion, so the dialog names the reason', async () => {
+            const allTicked = buildWorkOrder({
+                status: 'IN_PROGRESS',
+                assignedToId: 'technician-1',
+                checklist: [{ id: 'check-1', description: 'Inspect seal', isCompleted: true }],
+            });
+            mockWorkOrdersAPI.getById.mockResolvedValue({ data: allTicked });
+            mockWorkOrdersAPI.complete.mockRejectedValue({ response: { status: 422, data: { error: {
+                code: 'WORK_ORDER_COMPLETION_REQUIRED',
+                message: 'Complete every checklist item before completing the work order',
+            } } } });
+            renderWorkOrder();
+            fireEvent.click(await screen.findByRole('button', { name: 'workOrders.complete' }));
+            const dialog = await screen.findByRole('dialog', { name: 'workOrders.completeModalTitle' });
+            await waitFor(() => expect(mockWorkOrdersAPI.getTimeEntries).toHaveBeenCalledTimes(1));
+            expect(within(dialog).queryByText('workOrders.completeBlockers')).not.toBeInTheDocument();
+
+            // Meanwhile someone unticked the step on the phone and started a timer.
+            mockWorkOrdersAPI.getById.mockResolvedValue({ data: { ...allTicked, checklist: [{ id: 'check-1', description: 'Inspect seal', isCompleted: false }] } });
+            mockWorkOrdersAPI.getTimeEntries.mockResolvedValue({ data: { timeEntries: [{ id: 'te-1', startTime: '2026-12-15T08:00:00.000Z', endTime: null }] } });
+            fireEvent.click(within(dialog).getByRole('button', { name: 'workOrders.complete' }));
+
+            expect(await within(dialog).findByRole('listitem')).toHaveTextContent('Inspect seal');
+            expect(await within(dialog).findByText('workOrders.completeBlockerTimer')).toBeInTheDocument();
+            expect(mockToast.error).toHaveBeenCalledWith('Complete every checklist item before completing the work order');
+            expect(screen.getByRole('dialog', { name: 'workOrders.completeModalTitle' })).toBeInTheDocument();
+        });
+
+        it('shows the refusal reason at once, without waiting for the reload on a slow link', async () => {
+            mockWorkOrdersAPI.getById.mockResolvedValue({ data: buildWorkOrder({ status: 'IN_PROGRESS', assignedToId: 'technician-1' }) });
+            mockWorkOrdersAPI.complete.mockRejectedValue({ response: { status: 422, data: { error: {
+                code: 'WORK_ORDER_COMPLETION_REQUIRED',
+                message: 'Stop the running timer before completing the work order',
+            } } } });
+            renderWorkOrder();
+            fireEvent.click(await screen.findByRole('button', { name: 'workOrders.complete' }));
+            const dialog = await screen.findByRole('dialog', { name: 'workOrders.completeModalTitle' });
+            await waitFor(() => expect(mockWorkOrdersAPI.getTimeEntries).toHaveBeenCalledTimes(1));
+
+            // The reloads never finish.
+            mockWorkOrdersAPI.getById.mockReturnValue(new Promise(() => undefined));
+            mockWorkOrdersAPI.getTimeEntries.mockReturnValue(new Promise(() => undefined));
+            fireEvent.click(within(dialog).getByRole('button', { name: 'workOrders.complete' }));
+
+            await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith('Stop the running timer before completing the work order'));
+            await waitFor(() => expect(mockWorkOrdersAPI.getTimeEntries).toHaveBeenCalledTimes(2));
         });
 
         it('closes the completion dialog with Escape and returns focus to its trigger', async () => {

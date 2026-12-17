@@ -54,6 +54,11 @@ router.post('/seed', async (req: Request, res: Response) => {
                 error: { code: 'DEMO_ALREADY_SEEDED', message: 'Demo data already loaded. Clear existing data first.' } });
             return;
         }
+        const limitCode = (error as { code?: string })?.code;
+        if (limitCode === 'EQUIPMENT_LIMIT_REACHED' || limitCode === 'FACILITY_LIMIT_REACHED') {
+            res.status(403).json(buildErrorResponse(limitCode, 'Demo data does not fit in your package limits.'));
+            return;
+        }
         logger.error('Demo seed error', { error, companyId: req.user?.companyId });
         res.status(500).json({ success: false, error: 'Failed to load demo data.' });
     }

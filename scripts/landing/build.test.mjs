@@ -8,7 +8,7 @@ import { buildLanding, outputPathForUrl } from './build.mjs';
 import { LEGAL_ROUTE_DEFINITIONS } from './content/claims.mjs';
 import { APP_LEGAL_ROUTES, ROUTES } from './config.mjs';
 import { androidHref } from './mobile-app.mjs';
-import { COMMERCIAL_OFFERS } from '../../shared/commercial/catalog.mjs';
+import { COMMERCIAL_OFFERS } from './vessel-catalog.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 

@@ -169,6 +169,8 @@ const ADMIN_ERROR_MESSAGE_KEYS: Record<string, string> = {
     ADMIN_AUTH_UNAVAILABLE: 'admin.errors.authUnavailable',
     ADMIN_PERMISSION_DENIED: 'admin.errors.permissionDenied',
     FLEET_PILOT_ALREADY_USED: 'admin.errors.fleetPilotAlreadyUsed',
+    FLEET_PILOT_TAX_ID_USED: 'admin.errors.fleetPilotTaxIdUsed',
+    FLEET_PILOT_TAX_ID_MISMATCH: 'admin.errors.fleetPilotTaxIdMismatch',
     FLEET_PILOT_NOT_ELIGIBLE: 'admin.errors.fleetPilotNotEligible',
     FLEET_PILOT_PLAN_NOT_ALLOWED: 'admin.errors.fleetPilotPlanNotAllowed',
     // Only the fleet pilot start surfaces SUBSCRIPTION_NOT_FOUND (console-created workspaces have no row).
@@ -205,7 +207,7 @@ export function safeAdminReturnPath(path: string | null): string | null {
     return path && /^\/admin(\/|$)/.test(path) && !path.startsWith('/admin/login') ? path : null;
 }
 
-function redirectToAdminLogin(reason?: 'step-up') {
+function redirectToAdminLogin(reason?: 'step-up' | 'mfa-session-ended') {
     if (typeof window === 'undefined') return;
     const { pathname } = window.location;
     if (!pathname.startsWith('/admin')) return;
@@ -227,6 +229,31 @@ export function isAdminBootstrapRoute(url?: string) {
         '/auth/admin/session/step-up/verify',
         '/auth/admin/me',
     ].some((route) => url.includes(route)));
+}
+
+/**
+ * Resolves true once the server accepted a fresh authenticator code (and the
+ * store holds the token it returned), false when the admin cancels. The
+ * server stays the authority: the blocked request is simply sent again.
+ */
+type AdminStepUpPrompt = () => Promise<boolean>;
+let stepUpPrompt: AdminStepUpPrompt | null = null;
+let stepUpPromise: Promise<boolean> | null = null;
+
+/** Registers the in-place step-up dialog; returns the unregister function. */
+export function registerAdminStepUpPrompt(prompt: AdminStepUpPrompt): () => void {
+    stepUpPrompt = prompt;
+    return () => {
+        if (stepUpPrompt === prompt) stepUpPrompt = null;
+    };
+}
+
+function requestStepUp(prompt: AdminStepUpPrompt): Promise<boolean> {
+    // Concurrent blocked requests share one prompt.
+    if (!stepUpPromise) {
+        stepUpPromise = prompt().catch(() => false).finally(() => { stepUpPromise = null; });
+    }
+    return stepUpPromise;
 }
 
 let refreshPromise: Promise<string | null> | null = null;
@@ -289,9 +316,25 @@ adminApi.interceptors.response.use(
     (response) => response,
     async (error) => {
         const status = error.response?.status;
-        const originalRequest = error.config as (typeof error.config & { _retry?: boolean }) | undefined;
+        const originalRequest = error.config as (typeof error.config & { _retry?: boolean; _stepUpRetry?: boolean }) | undefined;
+        // A wrong step-up code (401 with a coded error) belongs to the prompt; an expired token
+        // on that call (plain-string error) still refreshes like any other request.
+        const stepUpCodeRejected = status === 401
+            && Boolean(originalRequest?.url?.includes('/auth/admin/totp/step-up'))
+            && typeof error.response?.data?.error === 'object';
+        const errorCode = typeof error.response?.data?.error === 'object'
+            ? error.response.data.error.code
+            : undefined;
 
-        if (status === 401 && originalRequest && !originalRequest._retry && !isAdminBootstrapRoute(originalRequest.url)) {
+        // The server revoked this session after too many wrong in-session codes: a refresh
+        // or a retry cannot succeed, so sign out and say why on the login page.
+        if (status === 401 && errorCode === 'ADMIN_MFA_SESSION_ENDED') {
+            useAdminStore.getState().adminLogout();
+            redirectToAdminLogin('mfa-session-ended');
+            return Promise.reject(error);
+        }
+
+        if (status === 401 && originalRequest && !originalRequest._retry && !stepUpCodeRejected && !isAdminBootstrapRoute(originalRequest.url)) {
             originalRequest._retry = true;
             const hasAdminSession = useAdminStore.getState().isAdminAuthenticated || Boolean(originalRequest.headers?.Authorization);
             if (hasAdminSession) {
@@ -304,10 +347,24 @@ adminApi.interceptors.response.use(
             }
         }
 
-        const errorCode = typeof error.response?.data?.error === 'object'
-            ? error.response.data.error.code
-            : undefined;
         if (status === 403 && errorCode === 'ADMIN_STEP_UP_REQUIRED') {
+            // An authenticator session can confirm in place; signing in again could reuse a
+            // trusted device and come back without a fresh code, so it would loop.
+            const prompt = stepUpPrompt;
+            if (prompt
+                && originalRequest
+                && !originalRequest._stepUpRetry
+                && !originalRequest.url?.includes('/auth/admin/totp/step-up')
+                && useAdminStore.getState().adminAuthLevel === 'PASSWORD_TOTP') {
+                originalRequest._stepUpRetry = true;
+                if (await requestStepUp(prompt)) {
+                    const token = useAdminStore.getState().adminToken;
+                    originalRequest.headers = originalRequest.headers ?? {};
+                    if (token) originalRequest.headers.Authorization = `Bearer ${token}`;
+                    return adminApi(originalRequest);
+                }
+                return Promise.reject(error);
+            }
             useAdminStore.getState().adminLogout();
             redirectToAdminLogin('step-up');
         }
@@ -320,7 +377,7 @@ adminApi.interceptors.response.use(
         // Bootstrap probes must be handled by their owning state machine. A
         // generic interceptor redirect here turns an expired `/auth/admin/me`
         // probe into a refresh/login loop and hides the actual failure.
-        if (status === 401 && !isAdminBootstrapRoute(originalRequest?.url)) {
+        if (status === 401 && !stepUpCodeRejected && !isAdminBootstrapRoute(originalRequest?.url)) {
             useAdminStore.getState().adminLogout();
             redirectToAdminLogin();
         }
@@ -598,14 +655,17 @@ export interface AdminAiUsageOverview {
 
 export interface AdminAiUsageQuota { id: string; companyId: string; userId?: string | null; monthlyTokenLimit?: number | null; monthlyCostLimitUsd?: number | null; hardStop: boolean; enabled: boolean; }
 
-export interface AdminAiAllowance { plan: string; activeUsers: number; perUserDefault: number; perUserOverride: number | null; companyCap: number | null; allowance: number; usedThisMonth: number; }
+/** Workspace AI-assist pool: the plan's monthly pool, an optional pool override and an optional cap. */
+export interface AdminAiAllowance { plan: string; planPool: number; poolOverride: number | null; companyCap: number | null; allowance: number; usedThisMonth: number; }
+
+export interface AdminAiAllowanceSettings { aiAssistsMonthlyPool: number | null; aiAssistsCompanyCap: number | null }
 
 export const adminAiUsageAPI = {
     overview: async (params: { companyId?: string; userId?: string; startDate?: string; endDate?: string } = {}) => extractAdminData<AdminAiUsageOverview>((await adminApi.get('/admin/ai-usage/overview', { params })).data),
     quotas: async (companyId?: string) => extractAdminData<AdminAiUsageQuota[]>((await adminApi.get('/admin/ai-usage/quotas', { params: companyId ? { companyId } : undefined })).data),
     saveQuota: async (data: Record<string, unknown>) => extractAdminData<AdminAiUsageQuota>((await adminApi.post('/admin/ai-usage/quotas', data)).data),
     allowance: async (companyId: string) => extractAdminData<AdminAiAllowance>((await adminApi.get('/admin/ai-usage/allowance', { params: { companyId } })).data),
-    saveAllowance: async (data: { companyId: string; aiAssistsPerUserOverride: number | null; aiAssistsCompanyCap: number | null }) => extractAdminData<{ aiAssistsPerUserOverride: number | null; aiAssistsCompanyCap: number | null }>((await adminApi.post('/admin/ai-usage/allowance', data)).data),
+    saveAllowance: async (data: AdminAiAllowanceSettings & { companyId: string }) => extractAdminData<AdminAiAllowanceSettings>((await adminApi.post('/admin/ai-usage/allowance', data)).data),
 };
 
 export const adminSupportAPI = {
@@ -710,6 +770,10 @@ export const tenantsAPI = {
         plan?: string;
         maxUsers?: number;
         maxFacilities?: number;
+        /** Omitted = plan default. */
+        maxEquipment?: number;
+        maxStorageMB?: number;
+        taxId?: string;
         billingEmail?: string;
         trialDays?: number;
         adminEmail?: string;
@@ -738,8 +802,8 @@ export const tenantsAPI = {
         const { data } = await adminApi.post(`/admin/tenants/${id}/activate`);
         return data;
     },
-    startFleetPilot: async (id: string, vesselCount: number) => {
-        const { data } = await adminApi.post(`/admin/tenants/${id}/fleet-pilot`, { vesselCount });
+    startFleetPilot: async (id: string, taxId: string) => {
+        const { data } = await adminApi.post(`/admin/tenants/${id}/fleet-pilot`, { taxId });
         return data;
     },
     impersonate: async (id: string, payload: { confirmPassword: string; reason: string; targetUserId?: string }) => {

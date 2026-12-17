@@ -7,11 +7,18 @@ const { mockPrisma } = vi.hoisted(() => {
     const createDeleteMany = () => vi.fn().mockResolvedValue({ count: 0 });
     return {
         mockPrisma: {
+            // Read by the real tenant quota helper; Starter (basic) has unlimited sites and 2,000 equipment.
+            company: {
+                findUnique: vi.fn().mockResolvedValue({
+                    plan: 'basic', maxUsers: 8, maxFacilities: 999, maxEquipment: null, maxStorageMB: null,
+                    features: null, subscriptionEndDate: null, trialEndsAt: null, status: 'active',
+                }),
+            },
             facilityType: { findMany: vi.fn() },
             maintenanceType: { findMany: vi.fn() },
             facility: { create: vi.fn(), count: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(), deleteMany: createDeleteMany() },
             system: { create: vi.fn(), deleteMany: createDeleteMany() },
-            part: { create: vi.fn(), deleteMany: createDeleteMany() },
+            part: { create: vi.fn(), count: vi.fn().mockResolvedValue(0), deleteMany: createDeleteMany() },
             supplier: { create: vi.fn(), deleteMany: createDeleteMany() },
             inventoryItem: {
                 create: vi.fn(),
@@ -305,6 +312,40 @@ describe('seedDemoData', () => {
         await expect(seedDemoData(companyId, userId)).rejects.toMatchObject({ code: 'DEMO_ALREADY_SEEDED' });
         expect(mockPrisma.facility.create).not.toHaveBeenCalled();
         expect(mockPrisma.system.create).not.toHaveBeenCalled();
+    });
+
+    it('creates only the first demo site on a one-site plan and puts all demo data there', async () => {
+        mockPrisma.company.findUnique.mockResolvedValueOnce({
+            plan: 'free', maxUsers: 3, maxFacilities: 1, maxEquipment: null, maxStorageMB: null,
+            features: null, subscriptionEndDate: null, trialEndsAt: null, status: 'active',
+        });
+
+        const result = await seedDemoData(companyId, userId);
+
+        expect(mockPrisma.facility.create).toHaveBeenCalledTimes(1);
+        expect(result).toMatchObject({ facilities: 1, systems: 4, parts: 6 });
+        const facilityIds = new Set([
+            ...mockPrisma.system.create.mock.calls.map(([args]: any[]) => args.data.facilityId),
+            ...mockPrisma.inventoryItem.create.mock.calls.map(([args]: any[]) => args.data.facilityId),
+        ]);
+        expect([...facilityIds]).toEqual(['fac-mv-demo-star']);
+    });
+
+    it('checks the equipment limit for all demo parts under the tenant lock and creates none when they do not fit', async () => {
+        mockPrisma.part.count.mockResolvedValueOnce(97);
+        mockPrisma.company.findUnique
+            .mockResolvedValueOnce({
+                plan: 'free', maxUsers: 3, maxFacilities: 1, maxEquipment: null, maxStorageMB: null,
+                features: null, subscriptionEndDate: null, trialEndsAt: null, status: 'active',
+            })
+            .mockResolvedValueOnce({
+                plan: 'free', maxUsers: 3, maxFacilities: 1, maxEquipment: null, maxStorageMB: null,
+                features: null, subscriptionEndDate: null, trialEndsAt: null, status: 'active',
+            });
+
+        await expect(seedDemoData(companyId, userId)).rejects.toMatchObject({ code: 'EQUIPMENT_LIMIT_REACHED' });
+        expect(mockPrisma.part.count).toHaveBeenCalledWith({ where: { companyId, deletedAt: null, system: { deletedAt: null, facility: { deletedAt: null } } } });
+        expect(mockPrisma.part.create).not.toHaveBeenCalled();
     });
 
     it('creates facilities with correct companyId', async () => {

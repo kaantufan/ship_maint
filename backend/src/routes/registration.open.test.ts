@@ -141,7 +141,7 @@ describe('open-mode registration', () => {
 
         expect(res.statusCode).toBe(202);
         expect(tx.company.create).toHaveBeenCalledWith({ data: expect.objectContaining({
-            plan: 'evaluation', maxUsers: 5, maxFacilities: 1,
+            plan: 'evaluation', maxUsers: 25, maxFacilities: 999,
         }) });
         expect(createPendingEvaluationMock).toHaveBeenCalledWith(tx, expect.objectContaining({ planCode: 'evaluation' }));
     });

@@ -8,6 +8,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import { Badge, Card, CardContent, CardHeader } from '../ui';
 import StatusBadge, { DaysBadge } from '../StatusBadge';
+import ErrorState from '../ui/ErrorState';
 
 export interface TodayMaintenanceItem {
   id: string;
@@ -48,6 +49,11 @@ interface DashboardTodayProps {
   actionItems: TodayActionItem[];
   upcoming: TodayMaintenanceItem[];
   showActionQueue: boolean;
+  /** Cards whose source failed to load: they show the failure and a retry, never an all-clear. */
+  failed?: { critical?: boolean; actions?: boolean; upcoming?: boolean };
+  /** Cards whose source has not answered yet: no badge and no all-clear until it does. */
+  loading?: { critical?: boolean; actions?: boolean; upcoming?: boolean };
+  onRetry?: () => void;
 }
 
 const criticalityRank: Record<string, number> = {
@@ -80,8 +86,14 @@ export default function DashboardToday({
   actionItems,
   upcoming,
   showActionQueue,
+  failed = {},
+  loading = {},
+  onRetry,
 }: DashboardTodayProps) {
   const { t } = useTranslation();
+  const loadFailed = <ErrorState message={t('dashboard.loadFailed')} onRetry={onRetry} />;
+  const loadingPlaceholder = <div className="h-28 skeleton rounded-lg" aria-hidden="true" />;
+  const settled = (kind: 'critical' | 'actions' | 'upcoming') => !failed[kind] && !loading[kind];
   // Overdue parts and overdue work orders share one "needs attention" list.
   const criticalItems = [
     ...overdue.map((item) => ({
@@ -124,14 +136,14 @@ export default function DashboardToday({
         <span className="text-xs text-n-muted">{t('dashboard.scopeThisFacility')}</span>
       </div>
       <div className={`grid grid-cols-1 gap-4 ${showActionQueue ? 'lg:grid-cols-3' : 'lg:grid-cols-2'}`}>
-        <Card variant="alert" accent={prioritizedOverdue.length > 0 ? 'danger' : 'success'}>
+        <Card variant="alert" accent={!settled('critical') ? 'default' : prioritizedOverdue.length > 0 ? 'danger' : 'success'}>
           <CardHeader
             title={t('dashboard.criticalAttention')}
             icon={<AlertTriangle size={17} className="text-n-crit" />}
-            action={prioritizedOverdue.length > 0 ? <Badge variant="danger">{criticalTotal}</Badge> : undefined}
+            action={settled('critical') && prioritizedOverdue.length > 0 ? <Badge variant="danger">{criticalTotal}</Badge> : undefined}
           />
-          <CardContent>
-            {prioritizedOverdue.length === 0 ? <EmptyState kind="critical" /> : (
+          <CardContent aria-busy={loading.critical || undefined}>
+            {failed.critical ? loadFailed : loading.critical ? loadingPlaceholder : prioritizedOverdue.length === 0 ? <EmptyState kind="critical" /> : (
               <ul className="space-y-2">
                 {prioritizedOverdue.map((item) => (
                   <li key={item.key}>
@@ -160,10 +172,10 @@ export default function DashboardToday({
             <CardHeader
               title={t('dashboard.actionCenter')}
               icon={<Inbox size={17} className="text-n-accent" />}
-              action={prioritizedActions.length > 0 ? <Badge variant="default">{actionItems.length}</Badge> : undefined}
+              action={settled('actions') && prioritizedActions.length > 0 ? <Badge variant="default">{actionItems.length}</Badge> : undefined}
             />
-            <CardContent>
-              {prioritizedActions.length === 0 ? <EmptyState kind="actions" /> : (
+            <CardContent aria-busy={loading.actions || undefined}>
+              {failed.actions ? loadFailed : loading.actions ? loadingPlaceholder : prioritizedActions.length === 0 ? <EmptyState kind="actions" /> : (
                 <ul className="space-y-2">
                   {prioritizedActions.map((item) => (
                     <li key={item.id}>
@@ -189,10 +201,10 @@ export default function DashboardToday({
           <CardHeader
             title={t('dashboard.upcomingTasks')}
             icon={<Clock size={17} className="text-n-accent" />}
-            action={prioritizedUpcoming.length > 0 ? <Badge variant="default">{upcoming.length}</Badge> : undefined}
+            action={settled('upcoming') && prioritizedUpcoming.length > 0 ? <Badge variant="default">{upcoming.length}</Badge> : undefined}
           />
-          <CardContent>
-            {prioritizedUpcoming.length === 0 ? <EmptyState kind="upcoming" /> : (
+          <CardContent aria-busy={loading.upcoming || undefined}>
+            {failed.upcoming ? loadFailed : loading.upcoming ? loadingPlaceholder : prioritizedUpcoming.length === 0 ? <EmptyState kind="upcoming" /> : (
               <ul className="space-y-2">
                 {prioritizedUpcoming.map((item) => (
                   <li key={item.id}>

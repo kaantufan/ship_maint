@@ -1,3 +1,15 @@
+import type { Prisma } from '@prisma/client';
+
+/**
+ * Rows in which the named user actually acted. A failed sign-in names the
+ * account that was tried, not someone who got in, so "last login", "last
+ * activity" and active-user figures must not read it. Rows written before the
+ * outcome column existed (NULL) are kept.
+ */
+export const ACTOR_ACTIVITY_WHERE = Object.freeze({
+    OR: [{ outcome: null }, { outcome: { not: 'FAILURE' } }],
+}) satisfies Prisma.ActivityLogWhereInput;
+
 export const ACTIVITY_EVENT_CODES = Object.freeze([
     'USER_LOGIN',
     'USER_LOGOUT',
@@ -6,6 +18,10 @@ export const ACTIVITY_EVENT_CODES = Object.freeze([
     'USER_DELETED',
     'SESSION_CREATED',
     'SESSION_REVOKED',
+    'PASSWORD_CHANGED',
+    'PASSWORD_RESET',
+    'SUPPORT_ACCESS_STARTED',
+    'DATA_EXPORTED',
     'FACILITY_CREATED',
     'FACILITY_UPDATED',
     'FACILITY_DELETED',
@@ -41,7 +57,8 @@ export type ActivityEventCategory =
     | 'INVENTORY'
     | 'DOCUMENT'
     | 'FEEDBACK'
-    | 'AI';
+    | 'AI'
+    | 'REPORT';
 
 export interface ActivityEventDefinition {
     category: ActivityEventCategory;
@@ -56,6 +73,10 @@ export const ACTIVITY_EVENT_REGISTRY: Readonly<Record<ActivityEventCode, Activit
     USER_DELETED: { category: 'USER_SESSION', entityType: 'User' },
     SESSION_CREATED: { category: 'USER_SESSION', entityType: 'Session' },
     SESSION_REVOKED: { category: 'USER_SESSION', entityType: 'Session' },
+    PASSWORD_CHANGED: { category: 'USER_SESSION', entityType: 'User' },
+    PASSWORD_RESET: { category: 'USER_SESSION', entityType: 'User' },
+    SUPPORT_ACCESS_STARTED: { category: 'USER_SESSION', entityType: 'User' },
+    DATA_EXPORTED: { category: 'REPORT', entityType: 'Report' },
     FACILITY_CREATED: { category: 'FACILITY', entityType: 'Facility' },
     FACILITY_UPDATED: { category: 'FACILITY', entityType: 'Facility' },
     FACILITY_DELETED: { category: 'FACILITY', entityType: 'Facility' },

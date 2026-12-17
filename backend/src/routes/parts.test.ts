@@ -3,8 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMockPrisma, type MockPrismaClient } from '../__tests__/helpers/mockPrisma';
 import { createMockPersonnel, createMockReq, createMockRes } from '../__tests__/helpers';
 
-const { mockGetTenantPrisma } = vi.hoisted(() => ({
+const { mockGetTenantPrisma, mockQuota } = vi.hoisted(() => ({
     mockGetTenantPrisma: vi.fn(),
+    mockQuota: vi.fn(async () => ({ allowed: true, current: 0, max: 100 })),
+}));
+
+vi.mock('../services/tenantQuotaService', () => ({
+    lockAndCheckTenantQuota: mockQuota,
 }));
 
 vi.mock('../config/tenantPrisma', () => ({
@@ -187,6 +192,39 @@ describe('POST /parts failure response', () => {
 
         expect(res.statusCode).toBe(500);
         expect(res.body).toEqual({ error: { code: 'PART_CREATE_FAILED', message: 'Failed to create part' } });
+    });
+});
+
+describe('POST /parts equipment limit', () => {
+    it('re-checks the equipment quota under the company lock and creates the part when it fits', async () => {
+        const admin = createMockPersonnel({ role: UserRole.ADMIN });
+        db.system.findFirst.mockResolvedValue({ id: 'system-1' });
+        db.part.create.mockResolvedValue({ id: 'part-1' });
+        const res = createMockRes();
+
+        await getRouteHandler('post', '/')(createMockReq({ user: admin, body: { name: 'Pump', systemId: 'system-1' } }), res);
+
+        expect(res.statusCode).toBe(201);
+        expect(mockQuota).toHaveBeenCalledWith(db, admin.companyId, 'equipment');
+        expect(mockQuota.mock.invocationCallOrder[0]).toBeLessThan(db.part.create.mock.invocationCallOrder[0]);
+    });
+
+    it('refuses with EQUIPMENT_LIMIT_REACHED and creates nothing at the limit', async () => {
+        db.system.findFirst.mockResolvedValue({ id: 'system-1' });
+        mockQuota.mockResolvedValueOnce({ allowed: false, current: 100, max: 100 });
+        const res = createMockRes();
+
+        await getRouteHandler('post', '/')(
+            createMockReq({ user: createMockPersonnel({ role: UserRole.ADMIN }), body: { name: 'Pump', systemId: 'system-1' } }),
+            res,
+        );
+
+        expect(res.statusCode).toBe(403);
+        expect(res.body).toMatchObject({
+            error: { code: 'EQUIPMENT_LIMIT_REACHED' },
+            details: { current: 100, max: 100, requested: 1 },
+        });
+        expect(db.part.create).not.toHaveBeenCalled();
     });
 });
 

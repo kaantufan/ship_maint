@@ -122,6 +122,16 @@ describe('POST /demo/seed', () => {
         expect(mocks.seedDemoData).not.toHaveBeenCalled();
     });
 
+    it.each(['EQUIPMENT_LIMIT_REACHED', 'FACILITY_LIMIT_REACHED'])('answers 403 %s when the demo data does not fit the package', async (code) => {
+        mocks.seedDemoData.mockRejectedValue(Object.assign(new Error('limit'), { code }));
+        const res = createMockRes();
+
+        await handler(createMockReq({ method: 'POST', body: {}, user: ADMIN }), res);
+
+        expect(res.statusCode).toBe(403);
+        expect(res.body.error.code).toBe(code);
+    });
+
     it('keeps unexpected seed failures as 500', async () => {
         mocks.seedDemoData.mockRejectedValue(new Error('boom'));
         const res = createMockRes();

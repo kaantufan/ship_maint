@@ -114,7 +114,7 @@ describe('Personnel subscription capacity', () => {
         expect(mockUseSubscription).toHaveBeenCalledWith({ enabled: true });
     });
 
-    it('shows "no user limit" for a Fleet Pro tenant instead of 999 and the places left', async () => {
+    it('shows "no user limit" for an Enterprise tenant instead of 999 and the places left', async () => {
         mockUseSubscription.mockReturnValue({
             summary: { planCode: 'pro' },
             usage: { usage: { activeUsers: 3 }, limits: { maxUsers: 999 }, percentages: { users: 0.3 } },

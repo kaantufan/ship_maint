@@ -1,14 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { mockDisconnect, mockLock } = vi.hoisted(() => ({
+const { mockDisconnect, mockQuota } = vi.hoisted(() => ({
     mockDisconnect: vi.fn().mockResolvedValue(undefined),
-    mockLock: vi.fn().mockResolvedValue(undefined),
+    // Free plan: one site, 100 equipment; the real helper locks the company row and counts.
+    mockQuota: vi.fn(async (_tx: unknown, _companyId: string, resource: string) => (
+        { allowed: true, current: 0, max: resource === 'facility' ? 1 : 100 }
+    )),
 }));
 
 vi.mock('../config/database', () => ({ prisma: { $disconnect: mockDisconnect, company: { findUnique: vi.fn() } } }));
 vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma: vi.fn() }));
 vi.mock('../services/qrCodeService', () => ({ buildScanUrl: vi.fn() }));
-vi.mock('../services/tenantQuotaService', () => ({ lockTenantQuotaBoundary: mockLock }));
+vi.mock('../services/tenantQuotaService', () => ({ lockAndCheckTenantQuota: mockQuota }));
 
 import {
     REVIEW_DEMO_MAX_AGE_MS,
@@ -196,7 +199,8 @@ describe('seedReviewDemo', () => {
         const summary = await seedReviewDemo({ company: 'review-co', dryRun: false }, dependencies);
 
         expect(client.$transaction).toHaveBeenCalledTimes(1);
-        expect(mockLock).toHaveBeenCalledWith(expect.anything(), 'company-1');
+        expect(mockQuota).toHaveBeenCalledWith(expect.anything(), 'company-1', 'facility');
+        expect(mockQuota).toHaveBeenCalledWith(expect.anything(), 'company-1', 'equipment', 9);
         expect(created.facility).toHaveLength(1);
         expect(created.system).toHaveLength(3);
         expect(created.part).toHaveLength(9);
@@ -276,9 +280,20 @@ describe('seedReviewDemo', () => {
         await expect(seedReviewDemo({ company: 'review-co', dryRun: false }, gone.dependencies)).rejects.toMatchObject({ code: 'TENANT_HAS_NO_OWNER' });
 
         const full = fake();
-        full.client.facility.count.mockResolvedValueOnce(1);
+        mockQuota.mockResolvedValueOnce({ allowed: false, current: 1, max: 1 });
         await expect(seedReviewDemo({ company: 'review-co', dryRun: false }, full.dependencies)).rejects.toMatchObject({ code: 'FACILITY_LIMIT_REACHED' });
         expect(full.client.facility.create).not.toHaveBeenCalled();
+    });
+
+    it('refuses before any system or asset when the nine assets do not fit the equipment limit', async () => {
+        const { client, dependencies } = fake({ facilities: [{ id: 'facility-1', name: 'Own Plant' }] });
+        mockQuota
+            .mockResolvedValueOnce({ allowed: true, current: 1, max: 1 })
+            .mockResolvedValueOnce({ allowed: false, current: 95, max: 100 });
+        await expect(seedReviewDemo({ company: 'review-co', dryRun: false }, dependencies)).rejects.toMatchObject({ code: 'EQUIPMENT_LIMIT_REACHED' });
+        expect(mockQuota).toHaveBeenLastCalledWith(expect.anything(), 'company-1', 'equipment', 9);
+        expect(client.system.create).not.toHaveBeenCalled();
+        expect(client.part.create).not.toHaveBeenCalled();
     });
 });
 

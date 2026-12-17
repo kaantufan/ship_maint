@@ -11,7 +11,7 @@ import {
 } from '@phosphor-icons/react';
 import { workOrdersAPI, documentsAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
-import { apiErrorMessage } from '../lib/apiError';
+import { apiErrorCode, apiErrorMessage } from '../lib/apiError';
 import { formatDate, formatDateTime, lowerCase } from '../lib/format';
 import { useAuthStore, isAdmin, hasPermission, isRoleAtLeast } from '../store/authStore';
 import { useTerminology } from '../hooks/useTerminology';
@@ -195,6 +195,16 @@ export default function WorkOrderDetail() {
     });
     const personnel: Array<{ id: string; name: string; rank?: { name: string } | null }> = personnelData?.data || [];
 
+    // Read each time the complete dialog opens: the server refuses completion while any timer on the order runs.
+    const { data: timeEntriesData } = useQuery({
+        queryKey: queryKeys.timeEntries.byWorkOrder(id!),
+        queryFn: () => workOrdersAPI.getTimeEntries(id!),
+        enabled: showCompleteModal && !!id,
+        staleTime: 0,
+    });
+    const timerRunning = ((timeEntriesData?.data?.timeEntries ?? []) as Array<{ endTime?: string | null }>)
+        .some((entry) => !entry.endTime);
+
     const handleAssign = async () => {
         if (!assigneeDraft) return;
         try {
@@ -305,6 +315,12 @@ export default function WorkOrderDetail() {
                 }
             }
             toast.error(apiErrorMessage(error, i18t('workOrders.completeFailed')));
+            if (apiErrorCode(error) === 'WORK_ORDER_COMPLETION_REQUIRED') {
+                // Someone ticked off a step or started a timer meanwhile: reload both in the background so
+                // the open dialog's blocker box names the real reason. The reason above shows at once.
+                void invalidate();
+                void queryClient.invalidateQueries({ queryKey: queryKeys.timeEntries.byWorkOrder(id!) });
+            }
         } finally {
             setSubmitting(false);
         }
@@ -421,6 +437,9 @@ export default function WorkOrderDetail() {
     const checklistTotal = visibleChecklist.length;
     const checklistCompleted = visibleChecklist.filter((c: any) => c.isCompleted).length;
     const checklistPercent = checklistTotal > 0 ? Math.round((checklistCompleted / checklistTotal) * 100) : 0;
+    // What the server's completion check (completeWorkOrder) would refuse, said before the technician tries.
+    const openChecklistItems = (visibleChecklist as Array<{ id: string; description: string; isCompleted?: boolean }>).filter((c) => !c.isCompleted);
+    const hasCompletionBlockers = openChecklistItems.length > 0 || timerRunning;
 
     return (
         <div className="space-y-6">
@@ -920,7 +939,25 @@ export default function WorkOrderDetail() {
                 onClose={() => { if (!submitting) setShowCompleteModal(false); }}
                 title={i18t('workOrders.completeModalTitle')}
                 size="lg"
+                descriptionId={hasCompletionBlockers ? `${completeFieldId}-blockers` : undefined}
             >
+                {/* Always mounted so a timer found after the dialog opened is still announced. */}
+                <div id={`${completeFieldId}-blockers`} aria-live="polite">
+                    {hasCompletionBlockers && (
+                        <div className="mb-4 rounded-lg border border-n-warn/40 bg-n-warn/10 p-3 text-sm text-n-text">
+                            <p className="font-medium">{i18t('workOrders.completeBlockers')}</p>
+                            {openChecklistItems.length > 0 && (
+                                <>
+                                    <p className="mt-2">{i18t('workOrders.completeBlockerChecklist')}</p>
+                                    <ul className="mt-1 list-disc space-y-0.5 ps-5">
+                                        {openChecklistItems.map((item) => <li key={item.id}>{item.description}</li>)}
+                                    </ul>
+                                </>
+                            )}
+                            {timerRunning && <p className="mt-2">{i18t('workOrders.completeBlockerTimer')}</p>}
+                        </div>
+                    )}
+                </div>
                 <div className="space-y-4">
                     <div>
                         <label htmlFor={`${completeFieldId}-desc`} className="label">{i18t('workOrders.workDescription')}</label>

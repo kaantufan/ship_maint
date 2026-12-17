@@ -36,7 +36,7 @@ export default function TrialBanner({ trialEndsAt, plan, status }: TrialBannerPr
     if (daysLeft === null || status !== 'trial' || dismissed) return null;
 
     const isUrgent = daysLeft <= 3;
-    // The Fleet Pilot runs on the `evaluation` plan; other trial plans keep the generic copy.
+    // The pilot runs on the `evaluation` plan; other trial plans keep the generic copy.
     const k = plan === 'evaluation' ? { expired: 'trial.pilotExpired', left: 'trial.pilotDaysLeft' } : { expired: 'trial.expired', left: 'trial.daysLeft' };
     const isExpired = daysLeft <= 0;
 
@@ -65,7 +65,7 @@ export default function TrialBanner({ trialEndsAt, plan, status }: TrialBannerPr
                     </>
                 )}
                 {canManageSubscription && <Link
-                    to="/settings/subscription/unavailable"
+                    to="/settings/subscription"
                     className={`
                         ml-2 px-3 py-0.5 rounded-full text-xs font-semibold transition-colors duration-200
                         ${isExpired

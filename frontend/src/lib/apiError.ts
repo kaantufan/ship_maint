@@ -18,6 +18,14 @@ export function apiErrorCode(error: unknown): string | undefined {
     return undefined;
 }
 
+/** Package limits a bigger package lifts. The device limit is per user at sign-in, not a package limit. */
+const PLAN_LIMIT_CODES = new Set(['FACILITY_LIMIT_REACHED', 'USER_LIMIT_REACHED', 'EQUIPMENT_LIMIT_REACHED', 'SUBSCRIPTION_LIMIT_REACHED']);
+
+/** The package's limit was reached (shown with a link to the packages by PlanLimitLink). */
+export function isPlanLimitError(error: unknown): boolean {
+    return PLAN_LIMIT_CODES.has(apiErrorCode(error) ?? '');
+}
+
 /** `details.reason` of a failed response (e.g. EMAIL_UNDELIVERABLE), when the API sent one. */
 export function apiErrorReason(error: unknown): string | undefined {
     if (!error || typeof error !== 'object') return undefined;

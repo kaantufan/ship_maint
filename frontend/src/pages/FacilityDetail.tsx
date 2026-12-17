@@ -33,6 +33,7 @@ import toast from 'react-hot-toast';
 import Modal from '../components/Modal';
 import ConfirmDialog from '../components/ConfirmDialog';
 import HintButton from '../components/HintButton';
+import PlanLimitLink from '../components/PlanLimitLink';
 import QRCodeButton from '../components/QRCodeButton';
 import QRPrintSheet from '../components/QRPrintSheet';
 import EquipmentImportPanel from '../components/facilities/EquipmentImportPanel';
@@ -42,6 +43,7 @@ import { useForm } from 'react-hook-form';
 import { format } from 'date-fns';
 import Decimal from 'decimal.js';
 import type { BillOfMaterial, InventoryItem } from '@shared/types';
+import { isPlanLimitError } from '../lib/apiError';
 import { parseQuantityDecimalString } from '../lib/decimalString';
 import { lowerCase } from '../lib/format';
 import { isImplausibleRise } from '../lib/runningHoursPlausibility';
@@ -121,6 +123,9 @@ export default function FacilityDetail() {
     // Modal states
     const [systemModal, setSystemModal] = useState<{ isOpen: boolean; editing?: any }>({ isOpen: false });
     const [partModal, setPartModal] = useState<{ isOpen: boolean; editing?: any; systemId?: string }>({ isOpen: false });
+    // Read when a save fails: the dialog may have been closed while the request was running.
+    const partModalOpenRef = useRef(false);
+    useEffect(() => { partModalOpenRef.current = partModal.isOpen; }, [partModal.isOpen]);
     const [deleteDialog, setDeleteDialog] = useState<{ isOpen: boolean; type: string; id: string } | null>(null);
     const [qrSheetOpen, setQrSheetOpen] = useState(false);
     const [bulkEntry, setBulkEntry] = useState<'import' | 'copy' | null>(null);
@@ -267,7 +272,10 @@ export default function FacilityDetail() {
         create: useMutation({
             mutationFn: (data: any) => partsAPI.create(data),
             onSuccess: async () => { await reconcileHierarchyWrite(); toast.success(i18t('facilities.partAdded', { part: t.part })); setPartModal({ isOpen: false }); },
-            onError: (error: unknown) => toast.error(mutationErrorMessage(error, i18t('facilities.partAddFailed', { part: t.part })))
+            onError: (error: unknown) => {
+                // The open dialog already says it (with the packages link); a toast would say it twice.
+                if (!isPlanLimitError(error) || !partModalOpenRef.current) toast.error(mutationErrorMessage(error, i18t('facilities.partAddFailed', { part: t.part })));
+            },
         }),
         update: useMutation({
             mutationFn: ({ partId, data }: { partId: string; data: any }) => partsAPI.update(partId, data),
@@ -362,6 +370,7 @@ export default function FacilityDetail() {
             partForm.reset(partFormValues(part));
             setPartModal({ isOpen: true, editing: part, systemId });
         } else {
+            partMutations.create.reset();
             partForm.reset({ name: '', partNumber: '', description: '', criticality: 'MEDIUM', maintenanceIntervalDays: 90, warningDaysBefore: 7, runningHoursEnabled: false, currentRunningHours: 0, maintenanceIntervalHours: undefined, warningHoursBefore: 50, substitutePartNumber: '', substitutePartNote: '', lastMaintenanceDate: '', lastMaintenanceHours: undefined });
             setPartModal({ isOpen: true, systemId });
         }
@@ -965,6 +974,7 @@ export default function FacilityDetail() {
                         <label className="label" htmlFor={fid('part-desc')}>{i18t('common.description')}</label>
                         <textarea id={fid('part-desc')} {...partForm.register('description')} className="input" rows={2} />
                     </div>
+                    {!partModal.editing && <PlanLimitLink error={partMutations.create.error} withReason />}
                     <div className="flex justify-end gap-3 pt-4">
                         <button type="button" onClick={() => setPartModal({ isOpen: false })} className="btn-secondary">{i18t('common.cancel')}</button>
                         <button

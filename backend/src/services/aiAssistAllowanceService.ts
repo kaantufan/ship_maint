@@ -1,39 +1,35 @@
-import { Prisma, UserStatus } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { prisma } from '../config/database';
 
 type AllowanceDb = Prisma.TransactionClient | typeof prisma;
 
 export const AI_ASSIST_ROLLING_MONTH_MS = 30 * 24 * 60 * 60 * 1000;
 
-/** Upper bound for admin-set per-user and company-cap values. */
+/** Upper bound for admin-set pool and company-cap values. */
 export const AI_ASSIST_SETTING_MAX = 1_000_000;
 
-/** Company pool = per-user allowance x active users (minimum 1), then optionally capped. */
-export function computeAiAssistAllowance(perUser: number, activeUsers: number, companyCap: number | null): number {
-    const total = perUser * Math.max(1, activeUsers);
-    return companyCap === null ? total : Math.min(total, companyCap);
+/** Workspace pool = the plan's fixed monthly pool or the admin's pool override, then optionally capped. */
+export function computeAiAssistAllowance(pool: number, companyCap: number | null): number {
+    return companyCap === null ? pool : Math.min(pool, companyCap);
 }
 
 /**
- * Resolve the company's monthly AI-assist allowance at check time. Overrides live on
- * the company-level (userId null) AiUsageQuota row and apply regardless of its
- * token/USD `enabled` flag, which only governs those ceilings.
+ * Resolve the company's monthly AI-assist allowance at check time. The pool is fixed per
+ * plan: adding users (free or paid) does not grow it. Overrides live on the company-level
+ * (userId null) AiUsageQuota row and apply regardless of its token/USD `enabled` flag,
+ * which only governs those ceilings.
  */
-export async function resolveAiAssistAllowance(companyId: string, perUserDefault: number, db: AllowanceDb = prisma) {
-    const [activeUsers, quota] = await Promise.all([
-        db.user.count({ where: { companyId, status: UserStatus.APPROVED, isActive: true, deletedAt: null } }),
-        db.aiUsageQuota.findFirst({
-            where: { companyId, userId: null },
-            select: { aiAssistsPerUserOverride: true, aiAssistsCompanyCap: true },
-        }),
-    ]);
-    const perUserOverride = quota?.aiAssistsPerUserOverride ?? null;
+export async function resolveAiAssistAllowance(companyId: string, planPool: number, db: AllowanceDb = prisma) {
+    const quota = await db.aiUsageQuota.findFirst({
+        where: { companyId, userId: null },
+        select: { aiAssistsMonthlyPool: true, aiAssistsCompanyCap: true },
+    });
+    const poolOverride = quota?.aiAssistsMonthlyPool ?? null;
     const companyCap = quota?.aiAssistsCompanyCap ?? null;
     return {
-        activeUsers,
-        perUserDefault,
-        perUserOverride,
+        planPool,
+        poolOverride,
         companyCap,
-        allowance: computeAiAssistAllowance(perUserOverride ?? perUserDefault, activeUsers, companyCap),
+        allowance: computeAiAssistAllowance(poolOverride ?? planPool, companyCap),
     };
 }

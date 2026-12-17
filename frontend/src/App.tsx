@@ -12,6 +12,7 @@ import AccessDenied from './components/AccessDenied';
 import { CAPABILITY_KEYS, isModuleHidden } from './config/capabilityRegistry';
 import {
     bootstrapSessionFromCookies,
+    isSessionRefusal,
     refreshAndHydrateSession,
 } from './services/sessionRefresh';
 
@@ -158,11 +159,14 @@ export function ProtectedRoute({ children }: { children: React.ReactNode }) {
     const token = useAuthStore((state) => state.token);
     const anonymousBootstrapStarted = useRef(false);
     const [anonymousBootstrapFailed, setAnonymousBootstrapFailed] = useState(false);
+    // A remembered sign-in that the server refused on reload or in a new tab: Login says the session ended.
+    const persistedSessionRefused = useRef(false);
     const location = useLocation();
 
     useEffect(() => {
         if (!persistenceHydrated || !isAuthenticated || !user || token) return;
-        void refreshAndHydrateSession().catch(() => {
+        void refreshAndHydrateSession().catch((error: unknown) => {
+            if (isSessionRefusal(error)) persistedSessionRefused.current = true;
             const current = useAuthStore.getState();
             if (
                 current.isAuthenticated
@@ -202,7 +206,7 @@ export function ProtectedRoute({ children }: { children: React.ReactNode }) {
 
     if (!isAuthenticated || !user) {
         return anonymousBootstrapFailed
-            ? <Navigate to="/login" replace state={{ from: location }} />
+            ? <Navigate to="/login" replace state={{ from: location, reason: persistedSessionRefused.current ? 'expired' : undefined }} />
             : <PageLoader />;
     }
 

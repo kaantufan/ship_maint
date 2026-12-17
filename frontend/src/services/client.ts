@@ -1,7 +1,7 @@
 import axios, { type AxiosAdapter } from 'axios';
 import { useAuthStore } from '../store/authStore';
 import { useFacilityStore } from '../store/facilityStore';
-import { refreshAndHydrateSession, SessionSupersededError } from './sessionRefresh';
+import { endExpiredSession, isSessionRefusal, refreshAndHydrateSession, SessionSupersededError } from './sessionRefresh';
 import { assertOnlineForMutation } from '../db/offlinePolicy';
 import { localizeApiErrorMessage } from '../lib/apiError';
 
@@ -234,9 +234,7 @@ api.interceptors.response.use(
 
             // A rejected refresh means the existing session is no longer recoverable.
             if (originalRequest.url?.includes('/auth/refresh')) {
-                useAuthStore.getState().logout();
-                try { localStorage.removeItem('auth-storage'); } catch { /* Storage unavailable. */ }
-                window.location.href = '/login';
+                endExpiredSession();
                 return Promise.reject(error);
             }
 
@@ -254,6 +252,7 @@ api.interceptors.response.use(
 
             originalRequest._retry = true;
             isRefreshing = true;
+            const signedInBeforeRefresh = useAuthStore.getState().isAuthenticated;
 
             try {
                 const accessToken = await refreshAndHydrateSession();
@@ -268,9 +267,10 @@ api.interceptors.response.use(
                     // the epoch compare-and-swap.
                     return Promise.reject(refreshError);
                 }
-                useAuthStore.getState().logout();
-                try { localStorage.removeItem('auth-storage'); } catch { /* Storage unavailable. */ }
-                window.location.href = '/login';
+                // A timeout, lost connection or server error keeps the session and the page;
+                // only this request fails, and the next 401 tries the refresh again. A signed-in
+                // session that cannot go on was already ended, with the notice, by the refresh code.
+                if (isSessionRefusal(refreshError) && !signedInBeforeRefresh) endExpiredSession(false);
                 return Promise.reject(refreshError);
             } finally {
                 isRefreshing = false;

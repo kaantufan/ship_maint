@@ -26,6 +26,7 @@ import {
     WorkOrderMaterialsNotReturnedError,
     WorkOrderPlannedEquipmentLockedError,
     WorkOrderClaimError,
+    WorkOrderCompletionRequiredError,
     assertNoUnreturnedMaterials,
     addWorkOrderChecklistItem,
     toggleWorkOrderChecklistItem,
@@ -119,6 +120,9 @@ function handleServiceError(res: Response, error: unknown, fallbackMessage: stri
         res.status(409).json({ success: false, error: { code: error.code, message: error.message } });
     } else if (error instanceof WorkOrderPlannedEquipmentLockedError) {
         res.status(400).json({ success: false, error: { code: error.code, message: error.message } });
+    } else if (error instanceof WorkOrderCompletionRequiredError) {
+        // Its own code, not one read from the message: the web shows the translated reason (open checklist item, running timer).
+        res.status(422).json({ success: false, error: { code: error.code, message: error.message } });
     } else if (error instanceof OptimisticLockError) {
         res.status(409).json({ success: false, error: { code: 'OPTIMISTIC_LOCK', message: error.message } });
     } else if (error instanceof InvalidStatusTransitionError) {

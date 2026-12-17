@@ -32,7 +32,6 @@ Request body (exact keys only; any other key → 400 `INVALID_REGISTRATION`):
   "name": "Owner Name",
   "subdomain": "north-star-shipping",
   "email": "owner@example.com",
-  "password": "…policy-compliant…",
   "turnstileToken": "…",
   "acceptedTerms": true,  "termsVersion": "2026-08-24",
   "acceptedPrivacy": true, "privacyVersion": "2026-08-24",
@@ -42,6 +41,10 @@ Request body (exact keys only; any other key → 400 `INVALID_REGISTRATION`):
 
 No `plan` field is accepted: the server picks the plan from its mode.
 
+No password is collected at sign-up (2026-12-15). A `password` key from an older client is
+still accepted and ignored (no policy check, never stored); the owner sets the password
+from the verification link (section 4).
+
 ### Outcomes
 
 | HTTP | `error.code` | When | Client action |
@@ -50,7 +53,6 @@ No `plan` field is accepted: the server picks the plan from its mode.
 | 400 | `EMAIL_UNDELIVERABLE` | The address cannot receive mail. Nothing was created. | Inline error on the e-mail field; user can correct and resubmit. |
 | 400 | `INVALID_REGISTRATION` | Bad shape, unknown key, name/company length. | Generic form error. |
 | 400 | `INVALID_ORGANIZATION_CODE` | Workspace code invalid or reserved. | Field error. |
-| 400 | `INVALID_PASSWORD_POLICY` | Password rejected (`message` carries the policy text). | Field error. |
 | 400 | `LEGAL_CONSENT_REQUIRED` | Missing/stale terms or privacy acceptance. | Re-show consent. |
 | 400 | `TURNSTILE_FAILED` | Bot check failed. | Re-run the widget. |
 | 403 | `REGISTRATION_DISABLED` | Mode is `disabled`. | Hide the form. |
@@ -109,22 +111,27 @@ HTTP 202. Errors: 400 `INVALID_REGISTRATION` / `TURNSTILE_FAILED`, 403 `REGISTRA
 
 ## 4. `POST /auth/verify-email` (the page the e-mail link opens)
 
-Request `{ "token": "<token from the link>" }`. The new field is **`registrationOutcome`**,
-present only for self-registered owners (absent for invited users). Existing fields
-(`active`, `status`, `message`, `setupToken`) are unchanged.
+Request `{ "token": "<token from the link>" }`. Since 2026-12-15 every self-registered owner
+gets a one-time `setupToken` and sets the password with `POST /auth/set-password`
+(`{ "setupToken", "password" }`), exactly like an invited user. `registrationOutcome: "ACTIVE"`
+is no longer sent.
 
-**Open mode — workspace is live; tell the user to sign in:**
+**Open mode — workspace is live; show the set-password form, then sign in:**
 ```json
-{ "success": true, "message": "Email verified. Your account is now active; please sign in.",
-  "active": true, "registrationOutcome": "ACTIVE" }
+{ "success": true, "message": "Email verified. Please set your password to complete registration.",
+  "setupToken": "…", "expiresIn": 1800 }
 ```
 
-**Evaluation mode — waiting for platform-admin approval:**
+**Evaluation mode — set the password now; approval is still pending:**
 ```json
 { "success": true, "active": false, "status": "PENDING_ADMIN_APPROVAL",
   "registrationOutcome": "PENDING_ADMIN_APPROVAL",
-  "message": "Email verified. Your 30-day evaluation request is awaiting administrator approval." }
+  "message": "Email verified. Your 30-day evaluation request is awaiting administrator approval.",
+  "setupToken": "…", "expiresIn": 1800 }
 ```
+
+**An invited user who already had a password** still gets
+`{ "success": true, "active": true, "message": "…" }` and signs in.
 
 **Invalid / expired / already used link** (HTTP 400, same body for all three, deliberately):
 ```json
@@ -133,11 +140,11 @@ present only for self-registered owners (absent for invited users). Existing fie
 ```
 A second click on a link that already worked is harmless (no state change) and lands here;
 the SPA should word this as "This link was already used or has expired — try signing in,
-or request a new link", not as a hard failure. Decide on `registrationOutcome` first, then
-`active`, never on message text.
+or request a new link", not as a hard failure. Decide on `registrationOutcome`/`status`
+first, then `active`, then `setupToken`, never on message text.
 
-After `ACTIVE`, the owner signs in through the normal login (web and mobile). There is no
-trial end and no expiry for the Free plan.
+After setting the password, an open-mode owner signs in through the normal login (web and
+mobile). There is no trial end and no expiry for the Free plan.
 
 ## 5. Plan codes and where the display data lives
 

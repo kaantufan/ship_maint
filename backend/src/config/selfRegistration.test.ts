@@ -1,9 +1,11 @@
+import { createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
     SELF_REGISTRATION_LEGAL_VERSIONS,
     canonicalRegistrationEmailDigest,
+    exactRegistrationEmailDigest,
     canonicalRegistrationWorkspaceDigest,
     isReservedSelfRegistrationWorkspace,
     isSelfRegistrationEnabled,
@@ -130,6 +132,21 @@ describe('self-registration configuration', () => {
         expect(first).toBe(second);
         expect(first).not.toContain('pilot');
         expect(canonicalRegistrationEmailDigest('other@example.com', secret)).not.toBe(first);
+    });
+
+    it('digests the mailbox so aliases collide, and keeps the v1 digest of plain addresses', () => {
+        const secret = 's'.repeat(32);
+        const digest = (email: string) => canonicalRegistrationEmailDigest(email, secret);
+        for (const alias of ['ad+x@gmail.com', 'a.d@googlemail.com', 'AD@gmail.com', 'A.D+promo@GoogleMail.com']) {
+            expect(digest(alias)).toBe(digest('ad@gmail.com'));
+        }
+        expect(digest('ad+x@company.com')).toBe(digest('ad@company.com'));
+        expect(digest('a.d@company.com')).not.toBe(digest('ad@company.com'));
+        // Rows stored before mailbox folding used the exact canonical address under the same label.
+        const legacy = createHmac('sha256', secret).update('neryth:self-registration-email:v1\0ad@company.com', 'utf8').digest('hex');
+        expect(digest('ad@company.com')).toBe(legacy);
+        expect(exactRegistrationEmailDigest('ad@company.com', secret)).toBe(legacy);
+        expect(exactRegistrationEmailDigest('ad+x@company.com', secret)).not.toBe(legacy);
     });
 
     it('derives a distinct stable workspace digest without retaining the workspace value', () => {
