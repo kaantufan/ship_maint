@@ -196,7 +196,7 @@ export default function Register() {
         <main className="auth-light min-h-screen bg-n-bg px-4 py-8 sm:py-12">
             <div className="fixed top-4 end-4 z-10 sm:top-6 sm:end-6"><LanguageSelector /></div>
             <div className="mx-auto w-full max-w-xl">
-                <div className="mb-6 flex justify-center"><NerythLogo size={56} /></div>
+                <div className="mb-6 flex justify-center"><NerythLogo size={56} className="text-n-accent" /></div>
                 <section className="rounded-card border border-n-border bg-n-panel p-5 shadow-subtle sm:p-8">
                     {submitted ? (
                         <div className="py-6 text-center" role="status" aria-live="polite">

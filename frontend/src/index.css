@@ -1436,6 +1436,66 @@ select option {
 }
 
 /* ============================================
+   LOGO MOTION (Splice mark) — transform/opacity only
+   intro: halves slide along the cut and seat in 640 ms, the name follows over 400 ms (1040 ms total, plays once).
+   loading: halves open and close, the only repeating state. Static under prefers-reduced-motion.
+   Distances are SVG user units on the 64 u master (travel -5,5; separation -5.5,2.5 x 0.84).
+   ============================================ */
+.splice-logo {
+    display: block;
+    flex-shrink: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .splice-logo[data-state='intro'] .splice-a {
+        animation: splice-in-a 640ms cubic-bezier(0.333333, 0, 0.666667, 1) both;
+    }
+
+    .splice-logo[data-state='intro'] .splice-b {
+        animation: splice-in-b 640ms cubic-bezier(0.333333, 0, 0.666667, 1) both;
+    }
+
+    .splice-logo[data-state='intro'] .splice-word {
+        animation: splice-name 400ms cubic-bezier(0.333333, 0, 0.666667, 1) 640ms both;
+    }
+
+    .splice-logo[data-state='loading'] .splice-a {
+        animation: splice-load-a 1440ms cubic-bezier(0.37, 0, 0.63, 1) infinite;
+    }
+
+    .splice-logo[data-state='loading'] .splice-b {
+        animation: splice-load-b 1440ms cubic-bezier(0.37, 0, 0.63, 1) infinite;
+    }
+}
+
+@keyframes splice-in-a {
+    0% { transform: translate(-5px, 5px); }
+    80% { transform: translate(-0.3px, 0.3px); }
+    100% { transform: translate(0, 0); }
+}
+
+@keyframes splice-in-b {
+    0% { transform: translate(5px, -5px); }
+    80% { transform: translate(0.3px, -0.3px); }
+    100% { transform: translate(0, 0); }
+}
+
+@keyframes splice-name {
+    from { opacity: 0; transform: translate(-14px, 0); }
+    to { opacity: 1; transform: translate(0, 0); }
+}
+
+@keyframes splice-load-a {
+    0%, 100% { transform: translate(0, 0); }
+    50% { transform: translate(-4.62px, 2.1px); }
+}
+
+@keyframes splice-load-b {
+    0%, 100% { transform: translate(0, 0); }
+    50% { transform: translate(4.62px, -2.1px); }
+}
+
+/* ============================================
    PREFERS REDUCED MOTION — Accessibility
    ============================================ */
 @media (prefers-reduced-motion: reduce) {

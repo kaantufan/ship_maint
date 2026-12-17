@@ -48,7 +48,7 @@ export default function ImpersonationHandoff() {
     return (
         <main className="flex min-h-screen items-center justify-center bg-n-bg px-6 text-n-text">
             <div className="card w-full max-w-md p-6 text-center">
-                <NerythLogo size={32} className="mx-auto mb-4" aria-hidden="true" />
+                <NerythLogo size={32} className="mx-auto mb-4 text-n-accent" aria-hidden="true" />
                 {failed ? (
                     <div role="alert">
                         <WarningCircle size={22} className="mx-auto text-n-crit" aria-hidden="true" />

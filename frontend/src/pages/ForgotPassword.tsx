@@ -58,7 +58,7 @@ export default function ForgotPassword() {
                 className="w-full max-w-md relative z-10"
             >
                 <div className="flex items-center justify-center gap-2 mb-8">
-                    <div className="w-11 h-11 rounded-card flex items-center justify-center bg-n-accent"
+                    <div className="w-11 h-11 rounded-card flex items-center justify-center bg-n-accent text-[rgb(var(--n-on-accent))]"
                         style={{ boxShadow: 'none' }}>
                         <NerythLogo size={26} />
                     </div>

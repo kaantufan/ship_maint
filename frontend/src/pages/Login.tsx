@@ -196,10 +196,13 @@ export default function Login() {
         }
     };
 
-    const Brand = ({ size = 40, text = true }: { size?: number; text?: boolean }) => (
+    // Called as a function (not <Brand/>) so the intro lockup keeps its identity across re-renders and plays once.
+    const Brand = ({ size = 40, text = true }: { size?: number; text?: boolean }) => (!logoUrl && appTitle === 'Neryth') ? (
+        <NerythLogo state="intro" size={size} className="text-n-accent" />
+    ) : (
         <div className="flex items-center gap-3">
             <div
-                className="rounded-card flex items-center justify-center bg-n-accent flex-shrink-0"
+                className="rounded-card flex items-center justify-center bg-n-accent flex-shrink-0 text-[rgb(var(--n-on-accent))]"
                 style={{ width: size, height: size }}
             >
                 {logoUrl ? (
@@ -226,7 +229,7 @@ export default function Login() {
                 {loginBgImage && <div className="absolute inset-0 bg-n-bg-deep/70" />}
 
                 <div className="relative z-10">
-                    <Brand size={40} />
+                    {Brand({ size: 40 })}
                 </div>
 
                 <div className="relative z-10 flex-1 flex items-center">
@@ -249,7 +252,7 @@ export default function Login() {
                     {/* Header */}
                     <div className="mb-8 grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-6">
                         <div className="col-start-1 row-start-1 lg:hidden">
-                            <Brand size={32} text={false} />
+                            {Brand({ size: 32, text: false })}
                         </div>
                         <div className="col-span-2 row-start-2 min-w-0 lg:col-span-1 lg:row-start-1">
                             <h1 className="text-2xl font-bold text-n-text tracking-tight">{t('auth.welcome')}</h1>

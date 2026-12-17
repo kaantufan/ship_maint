@@ -115,7 +115,7 @@ export default function Onboarding() {
             <div className="border-b border-n-border bg-n-panel">
                 <div className="max-w-4xl mx-auto px-6 py-4 flex items-center justify-between">
                     <div className="flex items-center gap-3">
-                        <div className="w-8 h-8 rounded-card flex items-center justify-center bg-n-accent"
+                        <div className="w-8 h-8 rounded-card flex items-center justify-center bg-n-accent text-[rgb(var(--n-on-accent))]"
                              style={{ boxShadow: 'none' }}>
                             <NerythLogo size={18} />
                         </div>

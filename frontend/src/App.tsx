@@ -2,6 +2,7 @@ import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-route
 // motion import removed — page transition disabled
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import NerythLogo from './components/NerythLogo';
 import { isRoleAtLeast, useAuthStore } from './store/authStore';
 import { useNetworkStore } from './store/networkStore';
 import ErrorBoundary from './components/ErrorBoundary';
@@ -114,15 +115,8 @@ export function PageLoader() {
         >
             <h1 id="app-loading-title" className="sr-only">{loadingLabel}</h1>
             <div role="status" aria-label={loadingLabel} aria-live="polite">
-                <div aria-hidden="true" style={{
-                    width: 36, height: 36,
-                    border: '3px solid rgb(var(--n-accent) / 0.2)',
-                    borderTopColor: 'rgb(var(--n-accent))',
-                    borderRadius: '50%',
-                    animation: 'spin 0.8s linear infinite',
-                }} />
+                <NerythLogo state="loading" size={40} className="text-n-accent" />
             </div>
-            <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
         </main>
     );
 }

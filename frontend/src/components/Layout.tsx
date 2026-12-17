@@ -352,7 +352,7 @@ export default function Layout() {
                 >
                     {!collapsed ? (
                         <div className="flex items-center gap-3 flex-1 min-w-0">
-                            <div className="w-8 h-8 rounded-control flex items-center justify-center flex-shrink-0"
+                            <div className="w-8 h-8 rounded-control flex items-center justify-center flex-shrink-0 text-[rgb(var(--n-on-accent))]"
                                 style={{ background: 'rgb(var(--n-accent))' }}>
                                 {branding.logoUrl ? (
                                     <img src={branding.logoUrl} alt={branding.appTitle} className="w-5 h-5 object-contain" />
@@ -366,7 +366,7 @@ export default function Layout() {
                             </div>
                         </div>
                     ) : (
-                        <div className="w-9 h-9 rounded-control flex items-center justify-center"
+                        <div className="w-9 h-9 rounded-control flex items-center justify-center text-[rgb(var(--n-on-accent))]"
                             style={{ background: 'rgb(var(--n-accent))' }}>
                             {branding.logoUrl ? (
                                 <img src={branding.logoUrl} alt={branding.appTitle} className="w-5 h-5 object-contain" />
