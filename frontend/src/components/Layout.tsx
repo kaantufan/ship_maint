@@ -487,7 +487,7 @@ export default function Layout() {
 
                 {/* ── Top header bar — Glass (theme-aware) ── */}
                 <header className="sticky top-0 z-30 h-16 header-glass">
-                    <div className="h-full flex items-center px-4 md:px-3 lg:px-6 gap-4 md:gap-1 lg:gap-4">
+                    <div className="h-full flex items-center px-4 md:px-3 lg:px-6 gap-2 md:gap-1 lg:gap-4">
                         {/* Mobile menu */}
                         <button
                             ref={sidebarTriggerRef}
@@ -545,7 +545,7 @@ export default function Layout() {
                         <div className="flex-1" />
 
                         {/* Right section */}
-                        <div className="flex flex-shrink-0 items-center gap-2 md:gap-1 lg:gap-2">
+                        <div className="flex flex-shrink-0 items-center gap-1 lg:gap-2">
                             {/* Tablet widths (md to lg) are too narrow for the tour button next to bell and account menu */}
                             <div className="md:hidden lg:block">
                                 <HelpButton variant="header" />
