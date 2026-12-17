@@ -147,13 +147,13 @@ Aksansız yazim: is emri olusturma, is emri nasil olusturulur, yeni is emri, is 
 Teknisyen veya üzeri bir rolde ve oluşturma iznine sahip olmanız gerekir.
 1. İş Emirleri sayfasını açın ve "Yeni İş Emri" düğmesine tıklayın.
 2. Zorunlu Başlık ve Tesis alanlarını doldurun. İsteğe bağlı: tür (Planlı, Düzeltici, Acil), öncelik (Düşük, Orta, Yüksek, Kritik), sistem veya parça, açıklama, tarihler, tahmini saat, kontrol listesi adımları ve notlar.
-3. Kaydedin.
-Aynı parçada 90 gün içinde benzer bir sorun olduysa "Tekrarlayan Sorun Tespit Edildi" uyarısı çıkar. Yeni iş emri Taslak olarak başlar.
+3. İş emrini hemen açmak için "Oluştur", şimdilik taslak olarak tutmak için "Taslak olarak kaydet" düğmesine tıklayın.
+Aynı parçada 90 gün içinde benzer bir sorun olduysa "Tekrarlayan Sorun Tespit Edildi" uyarısı çıkar. "Oluştur" ile kaydedilen iş emri Açık olarak başlar; yalnızca "Taslak olarak kaydet" onu Taslak yapar.
 
 ## İş emri durumları ne anlama gelir (Taslak, Açık, Devam Ediyor, Tamamlandı, İptal Edildi)?
 Benzer sorular: iş emri durumları, taslak ne demek, açık ne demek, devam ediyor, tamamlanmış iş emri, iptal edildi, iş emri akışı, iş emrim neden taslakta, tamamlanan iş emrini düzenleyebilir miyim
 Aksansız yazim: is emri durumlari, taslak ne demek, is emrim neden taslakta, tamamlandi
-Akış: Taslak, sonra Açık, sonra Devam Ediyor, sonra Tamamlandı.
+Akış: Taslak (yalnızca "Taslak olarak kaydet" seçtiyseniz), sonra Açık, sonra Devam Ediyor, sonra Tamamlandı. "Oluştur" ile açılan iş emri Açık olarak başlar.
 - Taslak: oluşturuldu ama yayına alınmadı. Mobil uygulamada gösterilmez.
 - Açık: yayına alındı, çalışmaya hazır.
 - Devam Ediyor: çalışma sürüyor.
@@ -174,7 +174,7 @@ Uygulama çevrimiçi olunca gönderir; emir Tamamlandı olur ve bir parçaya ba�
 ## İş emrini neden mobil uygulamada göremiyorum?
 Benzer sorular: iş emri telefonda görünmüyor, mobilde iş emri yok, iş uygulamada neden yok, atanan iş emrim görünmüyor, neden iş emri mobilde görünmüyor, teknisyen işi göremiyor, verdiğim işi telefonda göremiyor
 Aksansız yazim: is emri mobilde gorunmuyor, neden is emri mobilde gorunmuyor, telefonda is emri yok, is emrini goremiyorum
-En sık neden: iş emri hâlâ Taslak'tadır. Taslaklar mobil uygulamada gösterilmez. Yayına alındığında görünür: web'de "Başlat" düğmesine basın (Açık olur) veya emre bir kişi atayın.
+En sık neden: iş emri hâlâ Taslak'tadır. Taslaklar mobil uygulamada gösterilmez. Yayına alındığında görünür: web'de "Yayınla" düğmesine basın (Açık olur) veya emre bir kişi atayın.
 Ayrıca kontrol edin:
 - Mobildeki İşlerim listesi yalnızca Açık, Devam Ediyor ve Beklemede emirleri gösterir.
 - Teknisyenler "Atanan" altında kendilerine atananları görür; Müdür ve üzeri ayrıca "Tesis" bölümünü görür.
@@ -185,8 +185,8 @@ Ayrıca kontrol edin:
 Benzer sorular: iş emrini başlat, iş emrine devam et, iş emrini tamamla, iş emrini kapat, web'de işi bitirme, iş emri düğmeleri, iş emri nasıl tamamlanır, iş emrini nasıl kapatırım
 Aksansız yazim: is emrini tamamla, is emrini baslat, is emri nasil tamamlanir, is emrini kapat
 İş emri ayrıntı sayfasında ana düğme duruma göre değişir:
-1. Taslak: "Başlat" düğmesine tıklayın; Açık olur.
-2. Açık: "Devam Et" düğmesine tıklayın; Devam Ediyor olur.
+1. Taslak: "Yayınla" düğmesine tıklayın; Açık olur.
+2. Açık: "İşe başla" düğmesine tıklayın; Devam Ediyor olur.
 3. Devam Ediyor: "Tamamla" düğmesine tıklayın.
 Tamamlama penceresinde iş açıklaması, gerçek süre (saat) ve notları girin. Önce tüm kontrol listesi adımları işaretlenmeli ve tüm zamanlayıcılar durdurulmalıdır. Web'deki "Tamamla" kanıt dosyası istemez. Emir bir parçaya bağlıysa tamamlamak Bakım sayfasına gözden geçirilmek üzere bir giriş ekler. Bu arada başkası emri değiştirdiyse sayfa yenilenir ve başka bir kullanıcı tarafından değiştirildiği bildirilir.
 
