@@ -32,12 +32,12 @@ export default function EmptyState({
     action,
     secondaryLink,
 }: EmptyStateProps) {
-    const headingClassName = "text-base font-semibold text-n-text mb-1";
+    const headingClassName = "text-base font-semibold text-n-text";
 
     return (
-        <div className="flex flex-col items-center justify-center py-16 px-4">
-            <div className="p-4 rounded-lg bg-n-panel-alt mb-4">
-                <Icon size={40} className="text-n-muted/40" weight="light" />
+        <div className="flex flex-col items-center justify-center gap-2 py-16 px-4">
+            <div className="tile mb-2 !h-14 !w-14 !rounded-container">
+                <Icon size={26} weight="regular" aria-hidden="true" />
             </div>
             {headingLevel === 2
                 ? <h2 className={headingClassName}>{title}</h2>
@@ -48,7 +48,7 @@ export default function EmptyState({
             {action && (
                 <button
                     onClick={action.onClick}
-                    className="mt-4 btn-primary text-sm"
+                    className="btn-primary mt-3"
                 >
                     {action.label}
                 </button>

@@ -149,8 +149,7 @@ export default function Modal({ isOpen, onClose, title, children, size = 'md', d
                     animate={{ opacity: 1 }}
                     exit={{ opacity: 0 }}
                     transition={{ duration: 0.15 }}
-                    className="fixed inset-0 z-50 flex items-center justify-center p-4"
-                    style={{ background: 'rgba(4, 3, 10, 0.75)' }}
+                    className="fixed inset-0 z-50 flex items-center justify-center bg-[rgb(var(--n-scrim)/0.46)] p-4"
                     onClick={handleBackdropClick}
                     role="dialog"
                     aria-modal="true"
@@ -164,24 +163,24 @@ export default function Modal({ isOpen, onClose, title, children, size = 'md', d
                         animate={{ opacity: 1, y: 0 }}
                         exit={{ opacity: 0, y: 8 }}
                         transition={{ duration: 0.15, ease: [0.4, 0, 0.2, 1] }}
-                        className={`${sizeClasses[size]} w-full glass-modal`}
+                        className={`${sizeClasses[size]} dialog w-full`}
                         onClick={(e) => e.stopPropagation()}
                     >
                         {/* Header */}
-                        <div className="flex items-center justify-between px-6 py-4 divider">
+                        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-n-hairline px-5 py-3">
                             <h2 id={titleId} className="text-base font-semibold text-n-text">{title}</h2>
                             <button
                                 type="button"
                                 onClick={onClose}
                                 aria-label={t('common.close')}
-                                className="flex min-h-[45px] min-w-[45px] items-center justify-center rounded-lg text-n-muted transition-all duration-180 hover:bg-n-panel-alt hover:text-n-text"
+                                className="icon-button"
                             >
-                                <X className="w-4 h-4" />
+                                <X className="w-4 h-4" aria-hidden="true" />
                             </button>
                         </div>
 
                         {/* Content */}
-                        <div className="px-6 py-5 max-h-[calc(100vh-10rem)] overflow-y-auto">
+                        <div className="min-h-0 overflow-y-auto px-5 py-5 max-h-[calc(100dvh-10rem)]">
                             {children}
                         </div>
                     </motion.div>

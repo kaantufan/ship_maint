@@ -22,14 +22,19 @@ function renderApplication() {
                     position="top-right"
                     toastOptions={{
                         duration: 4000,
+                        // Panel surface + hairline + dropdown shadow; theme tokens follow light/dark.
                         style: {
-                            background: '#363636',
-                            color: '#fff',
+                            background: 'rgb(var(--n-panel))',
+                            color: 'rgb(var(--n-text-0))',
+                            border: '1px solid rgb(var(--n-hairline))',
+                            borderRadius: 'var(--n-radius-control)',
+                            boxShadow: 'var(--n-shadow-dropdown)',
+                            fontSize: '14px',
                         },
                         success: {
                             iconTheme: {
-                                primary: '#22c55e',
-                                secondary: '#fff',
+                                primary: 'rgb(var(--n-ok-strong))',
+                                secondary: 'rgb(var(--n-panel))',
                             },
                         },
                         // A11Y-10: errors stay long enough to read and are announced assertively.
@@ -37,8 +42,8 @@ function renderApplication() {
                             duration: 8000,
                             ariaProps: { role: 'alert', 'aria-live': 'assertive' },
                             iconTheme: {
-                                primary: '#ef4444',
-                                secondary: '#fff',
+                                primary: 'rgb(var(--n-crit-text))',
+                                secondary: 'rgb(var(--n-panel))',
                             },
                         },
                     }}
