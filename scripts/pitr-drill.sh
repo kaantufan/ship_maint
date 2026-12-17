@@ -250,7 +250,8 @@ wal_listing=$(rclone --config "$RCLONE_CONTRACT" lsf \
 boundary_reached=false
 wal_count=0
 last_wal=""
-while IFS= read -r manifest_name; do
+# Names come in on fd 9 so rclone/gpg in the body can never swallow the list from stdin.
+while IFS= read -r manifest_name <&9; do
     [[ "$manifest_name" =~ ^((([A-F0-9]{24})|([A-F0-9]{8}\.history)|([A-F0-9]{24}\.[A-F0-9]{8}\.backup)))\.manifest\.json$ ]] || continue
     archive_name="${BASH_REMATCH[1]}"
     is_segment=false
@@ -289,7 +290,7 @@ while IFS= read -r manifest_name; do
     if [ "$is_segment" = true ] && [ "$wal_epoch" -ge "$target_epoch" ]; then
         boundary_reached=true
     fi
-done <<< "$wal_listing"
+done 9<<< "$wal_listing"
 [ "$boundary_reached" = true ] && [ "$wal_count" -gt 0 ] || {
     echo "Signed WAL chain does not reach TARGET_UTC." >&2
     exit 1
