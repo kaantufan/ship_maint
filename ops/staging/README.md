@@ -176,7 +176,10 @@ does the reading at normal priority, so expect CPU and I/O load on the live data
 Builds the `builder` stage of `Dockerfile.backend` (cached after `up.sh`; the build itself is not throttled, see section 5),
 Postgres without network, Redis and the runner in its namespace (loopback only; Postgres and the runner each `--cpus 1 --cpu-shares 128`,
 `--oom-score-adj 500`, runner with `--init` and `timeout -k 30 3000`; leftover containers are removed by label), migrates, grants, then runs the 21-file isolation suite (or all 27 `*.postgres.test.ts` with
-`--all-postgres`) serially. Tests that need extra sentinel variables may skip or fail; the summary lists files only.
+`--all-postgres`) serially. Nine files check their own disposable-database contract (sentinels, database-name prefix, role, run nonce, manifest, marked tenants):
+they run one by one, each in its own database cut from a migrated template inside the same no-network Postgres, with exactly the
+environment its guard asks for (`dbtests/sync-prep.cjs` builds the manifest/tenants for the three mobile-sync suites; the attachment-trigger
+suite needs `psql`, so it runs in the test image plus `postgresql16-client`, one small apk download). Output: PASS/FAIL per package.
 `rehearse-release.sh` was not wrapped: it needs host Node/npm/prisma and a clean worktree.
 
 ## 9. Teardown

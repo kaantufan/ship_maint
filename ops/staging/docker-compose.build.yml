@@ -16,6 +16,13 @@ services:
       context: ../..
       dockerfile: Dockerfile.backend
       target: builder
+  dbtest-psql: # dbtests.sh: the test image plus the psql client that mobile-attachment-trigger.postgres.test.ts spawns
+    image: ${TEST_IMAGE_NAME:?}-psql
+    build:
+      context: .
+      dockerfile_inline: |
+        FROM ${TEST_IMAGE_NAME:?}
+        RUN apk add --no-cache postgresql16-client
   gates: # linuxgates.sh: the test image plus the shell tools the root check:* scripts need
     image: ${TEST_IMAGE_NAME:?}-gates2
     build:

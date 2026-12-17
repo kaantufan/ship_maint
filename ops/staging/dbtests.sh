@@ -14,7 +14,12 @@
 # and --memory limits; the runner has --init and a hard timeout (timeout -k 30 3000). The test-image build (first run only)
 # is NOT throttled: nice/ionice only lower the priority of the `docker build` CLI, BuildKit inside dockerd ignores them.
 # The goal is not to turn the live monitor red: it waits for live deploy/backup/PITR jobs first (max 10 min) and prints load.
-# Output: counts and failing file names only. Env: IGNORE_LIVE_BUSY=1
+# Nine test files check their own "disposable database" contract (exact sentinel values, database-name prefix, role, run
+# nonce, manifest, marked tenants, fingerprint, own on/off variables). They are NOT run in the shared vitest call: each
+# one gets its own database cut from a migrated template inside the same Postgres container (still --network none) and
+# its own vitest call, with exactly the environment its guard asks for. The guards and the tests are untouched.
+# Contracts and their CI/harness counterparts: kanit/2026-12-17/staging/DBTESTS-SOZLESME.md.
+# Output: counts and failing file names only, then one PASS/FAIL block per package. Env: IGNORE_LIVE_BUSY=1
 set -Eeuo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib.sh
@@ -66,7 +71,7 @@ fi
 live_guard "$BEFORE"
 
 step "throwaway Postgres (no network) + Redis in the same namespace"
-PGPW="$(openssl rand -hex 20)"; APPPW="$(openssl rand -hex 20)"; RDPW="$(openssl rand -hex 20)"
+PGPW="$(openssl rand -hex 20)"; APPPW="$(openssl rand -hex 20)"; RDPW="$(openssl rand -hex 20)"; E2EPW="$(openssl rand -hex 32)"
 POSTGRES_PASSWORD="$PGPW" docker run -d --name "$PGC" --network none --label "$LABEL" --memory 768m --cpus 1 --cpu-shares 128 --oom-score-adj 500 \
     -e POSTGRES_PASSWORD -e POSTGRES_DB=neryth_test "$DB_IMAGE_ID" postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=200 >/dev/null
 for _ in $(seq 1 60); do docker exec "$PGC" pg_isready -U postgres -d neryth_test >/dev/null 2>&1 && break; sleep 2; done
@@ -90,6 +95,10 @@ provision
 DATABASE_URL="$OWNER_URL_DB" DIRECT_URL="$OWNER_URL_DB" run_runner -e DATABASE_URL -e DIRECT_URL -e CHECKPOINT_DISABLE=1 \
     -e PRISMA_HIDE_UPDATE_MESSAGE=1 "$TEST_IMAGE_NAME" npx prisma migrate deploy 2>&1 | grep -Ev 'postgresql://|DETAIL|Key \(' | tail -n 5
 provision
+# Migrated, empty template for the per-package databases (nothing has connected to neryth_test beyond the steps above)
+# and the superuser role the mobile e2e-style suites expect (same as the POSTGRES_USER of their own harness container).
+docker exec "$PGC" psql --no-psqlrc -v ON_ERROR_STOP=1 -qAt -U postgres -d postgres -c "CREATE DATABASE neryth_tpl TEMPLATE neryth_test" >/dev/null
+printf "CREATE ROLE neryth_e2e LOGIN SUPERUSER PASSWORD '%s'\n" "$E2EPW" | docker exec -i "$PGC" psql --no-psqlrc -v ON_ERROR_STOP=1 -qAt -U postgres -d postgres >/dev/null
 SCHEMA="task4_complaint_$(openssl rand -hex 12)"
 docker exec "$PGC" psql --no-psqlrc -qAt -U postgres -d neryth_test -c "CREATE SCHEMA ${SCHEMA}" -c "GRANT USAGE, CREATE ON SCHEMA ${SCHEMA} TO neryth_app" >/dev/null
 
@@ -127,14 +136,31 @@ LIST
         <"${TMP}/names.txt" >"${TMP}/files.txt" 2>"${TMP}/missing.txt" || true
     [ ! -s "${TMP}/missing.txt" ] || warn "listed but not found in this candidate: $(wc -l <"${TMP}/missing.txt") file(s): $(tr '\n' ' ' <"${TMP}/missing.txt" | cut -c1-300)"
 fi
-log "$(wc -l <"${TMP}/files.txt") test file(s); $(wc -l <"${TMP}/urlvars.txt") per-test database URL variable(s) all pointing at the throwaway database"
+# Files that own a disposable-database contract: run one by one in run_package, never in the shared call below.
+cat >"${TMP}/special.txt" <<'LIST'
+src/__tests__/integration/mobile-account-authority.postgres.test.ts
+src/__tests__/integration/mobile-push-revocation.postgres.test.ts
+src/__tests__/integration/mobile-attachment-trigger.postgres.test.ts
+src/__tests__/integration/compliance-evidence-lifecycle.postgres.test.ts
+src/__tests__/integration/hostile-isolation-release-gate.postgres.test.ts
+src/__tests__/integration/mobile-sync-conflicts.postgres.test.ts
+src/__tests__/integration/mobile-sync-hostile.postgres.test.ts
+src/__tests__/integration/mobile-work-order-review.postgres.test.ts
+src/__tests__/integration/document-malware-reconciliation-lease.postgres.test.ts
+LIST
+grep -vxFf "${TMP}/special.txt" "${TMP}/files.txt" >"${TMP}/generic.txt" || true
+grep -xFf "${TMP}/special.txt" "${TMP}/files.txt" >"${TMP}/pkgs.txt" || true
+log "$(wc -l <"${TMP}/generic.txt") file(s) in the shared run + $(wc -l <"${TMP}/pkgs.txt") contract package(s) run one by one; $(wc -l <"${TMP}/urlvars.txt") per-test database URL variable(s) point the shared run at the throwaway database"
 
 step "vitest (serial; output reduced to counts and failing files)"
 {
     echo "NODE_ENV=test"; echo "RUN_POSTGRES_INTEGRATION=1"
-    echo "DATABASE_URL=${APP_URL_DB}"; echo "DIRECT_URL=${OWNER_URL_DB}"
     echo "REDIS_HOST=127.0.0.1"; echo "REDIS_PORT=6379"; echo "REDIS_PASSWORD=${RDPW}"; echo "REDIS_URL=redis://:${RDPW}@127.0.0.1:6379"
     echo "JWT_SECRET=$(openssl rand -hex 32)"; echo "ADMIN_JWT_SECRET=$(openssl rand -hex 32)"
+} >"${TMP}/common.env"
+{
+    cat "${TMP}/common.env"
+    echo "DATABASE_URL=${APP_URL_DB}"; echo "DIRECT_URL=${OWNER_URL_DB}"
     echo "NERYTH_TASK4_COMPLAINT_SCHEMA=${SCHEMA}"
     while read -r v; do [ -n "$v" ] && echo "${v}=${APP_URL_DB}"; done <"${TMP}/urlvars.txt"
 } >"${TMP}/test.env"
@@ -143,7 +169,7 @@ T0=$(date +%s)
 set +e
 # shellcheck disable=SC2046
 timeout -k 30 3000 docker run --rm --init --network "container:${PGC}" --memory 1536m --cpus 1 --cpu-shares 128 --oom-score-adj 500 --label "$LABEL" -w /app/backend --env-file "${TMP}/test.env" \
-    "$TEST_IMAGE_NAME" npx vitest run $(tr '\n' ' ' <"${TMP}/files.txt") --no-file-parallelism --maxWorkers=1 >"${TMP}/vitest.out" 2>&1
+    "$TEST_IMAGE_NAME" npx vitest run $(tr '\n' ' ' <"${TMP}/generic.txt") --no-file-parallelism --maxWorkers=1 >"${TMP}/vitest.out" 2>&1
 VRC=$?
 set -e
 log "vitest exit=${VRC} after $(( $(date +%s) - T0 )) s"
@@ -152,7 +178,70 @@ echo "    failing files:"
 sed 's/\x1b\[[0-9;]*m//g' "${TMP}/vitest.out" | grep -E '^ *(FAIL|❯) .*\.test\.ts' | sed -E 's/ >.*//' | sort -u | head -n 40 | sed 's/^/      /'
 [ "$VRC" = "0" ] || warn "some tests failed or could not run; compare the failing file list above with a run on a quiet host before judging the candidate"
 
+step "contract packages (own database + exact environment per test file; one vitest call each)"
+PSQL_IMAGE_NAME="${TEST_IMAGE_NAME}-psql" # test image + the psql client mobile-attachment-trigger spawns (one small apk download, like linuxgates.sh)
+RUNNER_FLAGS=(--rm --init --network "container:${PGC}" --memory 1536m --cpus 1 --cpu-shares 128 --oom-score-adj 500 --label "$LABEL" -w /app/backend)
+PKG_PASS=0; PKG_FAIL=0; PKG_SKIP=0
+run_package() { # $1 = test file (relative to /app/backend)
+    local f="$1" base n db prefix user pw url image="$TEST_IMAGE_NAME" cmd out rc counts passed
+    local mounts=()
+    base="$(basename "$f" .postgres.test.ts)"; out="${TMP}/pkg-${base}.out"
+    n="$(openssl rand -hex 16)"; user=neryth_app; pw="$APPPW"; cmd=(npx vitest run "$f" --no-file-parallelism --maxWorkers=1)
+    case "$base" in
+        mobile-account-authority) prefix=neryth_mobile_account_authority ;;
+        mobile-push-revocation | mobile-sync-* | mobile-work-order-review) prefix=neryth_mobile_push_race; user=neryth_e2e; pw="$E2EPW" ;;
+        *) prefix=neryth_mobile_attachment_trigger ;; # attachment-trigger, compliance-evidence, hostile-isolation, reconciliation-lease
+    esac
+    case "$base" in
+        mobile-sync-* | mobile-work-order-review) mounts=(-v "${SCRIPT_DIR}/dbtests:/opt/staging/dbtests:ro"); cmd=(node /opt/staging/dbtests/sync-prep.cjs "$f") ;;
+        mobile-attachment-trigger) image="$PSQL_IMAGE_NAME" ;;
+    esac
+    if [ "$image" = "$PSQL_IMAGE_NAME" ] && ! { docker image inspect "$image" >/dev/null 2>&1 || stg_build dbtest-psql; }; then
+        PKG_SKIP=$((PKG_SKIP + 1)); echo "  NOT RUN  ${base}: the psql client image could not be built (apk download failed?); the test spawns psql"; return 0
+    fi
+    db="${prefix}_${n:0:12}"; url="postgresql://${user}:${pw}@127.0.0.1:5432/${db}?schema=public"
+    docker exec "$PGC" psql --no-psqlrc -v ON_ERROR_STOP=1 -qAt -U postgres -d postgres -c "CREATE DATABASE \"${db}\" TEMPLATE neryth_tpl OWNER postgres" >/dev/null \
+        || { PKG_SKIP=$((PKG_SKIP + 1)); echo "  NOT RUN  ${base}: could not create database ${db} from the template"; return 0; }
+    {
+        cat "${TMP}/common.env"
+        echo "DATABASE_URL=${url}"; echo "DIRECT_URL=${url}"
+        case "$base" in
+            mobile-account-authority) echo "NERYTH_MOBILE_ACCOUNT_AUTHORITY_TEST_DATABASE_URL=${url}"; echo "NERYTH_MOBILE_ACCOUNT_AUTHORITY_TEST_SENTINEL=DISPOSABLE_MOBILE_ACCOUNT_AUTHORITY_V1" ;;
+            mobile-push-revocation) echo "NERYTH_MOBILE_PUSH_RACE_TEST_DATABASE_URL=${url}" ;;
+            mobile-attachment-trigger) echo "NERYTH_MOBILE_ATTACHMENT_TRIGGER_TEST_DATABASE_URL=${url}" ;;
+            compliance-evidence-lifecycle) echo "NERYTH_COMPLIANCE_EVIDENCE_TEST_DATABASE_URL=${url}" ;;
+            hostile-isolation-release-gate) echo "NERYTH_HOSTILE_ISOLATION_RELEASE_GATE_DATABASE_URL=${url}" ;;
+            document-malware-reconciliation-lease) echo "RUN_DOCUMENT_MALWARE_RECONCILIATION_POSTGRES=1"; echo "NERYTH_DOCUMENT_MALWARE_RECONCILIATION_TEST_DATABASE_URL=${url}" ;;
+            mobile-sync-conflicts) echo "NERYTH_MOBILE_SYNC_CONFLICT_TEST_DATABASE_URL=${url}"; echo "NERYTH_MOBILE_SYNC_CONFLICT_TEST_SENTINEL=NERYTH_DISPOSABLE_MOBILE_SYNC_CONFLICTS" ;;
+            mobile-sync-hostile | mobile-work-order-review) echo "NERYTH_MOBILE_SYNC_HOSTILE_TEST_DATABASE_URL=${url}"; echo "NERYTH_MOBILE_SYNC_HOSTILE_TEST_SENTINEL=NERYTH_DISPOSABLE_MOBILE_SYNC_HOSTILE" ;;
+        esac
+        case "$base" in
+            mobile-sync-* | mobile-work-order-review)
+                echo "NERYTH_MOBILE_SYNC_TEST_MODE=NERYTH_DISPOSABLE_MOBILE_E2E"; echo "NERYTH_MOBILE_SYNC_TEST_RUN_NONCE=${n}"
+                echo "NERYTH_MOBILE_SYNC_TEST_MANIFEST=/tmp/neryth-mobile-e2e.${n}/manifest.json" ;;
+        esac
+    } >"${TMP}/pkg.env"
+    chmod 600 "${TMP}/pkg.env"
+    set +e
+    timeout -k 30 600 docker run "${RUNNER_FLAGS[@]}" --env-file "${TMP}/pkg.env" "${mounts[@]}" "$image" "${cmd[@]}" >"$out" 2>&1
+    rc=$?
+    set -e
+    sed -i 's/\x1b\[[0-9;]*m//g' "$out"
+    counts="$(grep -E '^ *Tests ' "$out" | head -n1 | sed -E 's/^ *Tests +//' || true)"
+    passed="$(printf '%s' "$counts" | grep -oE '[0-9]+ passed' | head -n1 | cut -d' ' -f1 || true)"
+    if [ "$rc" = "0" ] && [ "${passed:-0}" -gt 0 ]; then
+        PKG_PASS=$((PKG_PASS + 1)); echo "  PASS  ${base}  (db ${db}; tests: ${counts})"
+    else
+        PKG_FAIL=$((PKG_FAIL + 1)); echo "  FAIL  ${base}  (db ${db}; exit ${rc}; tests: ${counts:-none reported})"
+        # first error lines; connection strings, passwords and row values (DETAIL / Key (...)) are dropped
+        grep -E 'Error|error:|Command failed|sync-prep failed|FAIL ' "$out" | grep -Ev 'postgresql://|redis://|PASSWORD|password=|DETAIL|Key \(' | head -n 4 | cut -c1-240 | sed 's/^/      /' || true
+    fi
+}
+mapfile -t PKGS <"${TMP}/pkgs.txt"
+for pkg_file in "${PKGS[@]}"; do run_package "$pkg_file"; done
+log "PACKAGES: ${#PKGS[@]} listed -> ${PKG_PASS} PASS, ${PKG_FAIL} FAIL, ${PKG_SKIP} NOT RUN"
+
 step "live stack comparison"
 log_load "end"
 live_guard "$BEFORE"
-[ "$VRC" = "0" ] && log "DB TESTS PASSED" || die "DB TESTS NOT CLEAN (exit ${VRC})"
+[ "$VRC" = "0" ] && [ "$PKG_FAIL" = "0" ] && [ "$PKG_SKIP" = "0" ] && log "DB TESTS PASSED" || die "DB TESTS NOT CLEAN (shared run exit ${VRC}; packages ${PKG_FAIL} failed, ${PKG_SKIP} not run)"
