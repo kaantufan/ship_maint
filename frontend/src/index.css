@@ -295,45 +295,16 @@
 }
 
 /* ============================================
-   BODY — Deep Navy Background Architecture
+   BODY — one flat canvas (no gradients)
    ============================================ */
 body {
     margin: 0;
     min-height: 100dvh;
     background-color: rgb(var(--n-bg-0));
-    background-image:
-        radial-gradient(1200px 640px at 84% -4%, rgb(var(--n-accent) / 0.10), transparent 65%),
-        radial-gradient(900px 520px at 8% 0%, rgb(var(--n-accent-light) / 0.06), transparent 60%),
-        linear-gradient(180deg, rgb(var(--n-bg-0)), rgb(var(--n-bg-1)) 60%, rgb(var(--n-bg-0)));
-    /* background-attachment: fixed — removed, causes repaint on every scroll */
     color: rgb(var(--n-text-0));
     padding-top: env(safe-area-inset-top, 0px);
     padding-left: env(safe-area-inset-left, 0px);
     padding-right: env(safe-area-inset-right, 0px);
-}
-
-/* Noise overlay disabled — mix-blend-mode + fixed overlay causes constant repaints
-body::after {
-    content: '';
-    position: fixed;
-    inset: 0;
-    z-index: 9999;
-    pointer-events: none;
-    opacity: 0.028;
-    mix-blend-mode: overlay;
-    background-image: url("data:image/svg+xml,...");
-    background-repeat: repeat;
-    background-size: 256px 256px;
-} */
-
-@keyframes waveSlow {
-    0% {
-        transform: scale(1.05) translate(0, 0);
-    }
-
-    100% {
-        transform: scale(1.2) translate(15px, 20px);
-    }
 }
 
 .ocean-bg {
@@ -343,7 +314,6 @@ body::after {
     position: fixed;
     inset: -20px;
     z-index: -3;
-    /* animation removed — 40s transform animation causes constant GPU compositing */
     opacity: 0.15;
 }
 
@@ -351,27 +321,7 @@ body::after {
     opacity: 0.05;
 }
 
-/* Dark mode fallback backgrounds if .ocean-bg isn't present */
-.dark body {
-    background-color: rgb(var(--n-bg-0));
-}
-
-/* ── Dark mode overrides for glass elements ── */
-.dark .header-glass {
-    background-color: rgb(var(--n-bg-0));
-    border-bottom: 1px solid rgb(var(--n-border) / 0.24);
-}
-
-.dark .sidebar-border-r {
-    border-right: 1px solid rgb(var(--n-border) / 0.24);
-}
-
-.dark .dropdown-glass {
-    background: rgb(var(--n-panel) / 0.96);
-    border: 1px solid rgb(var(--n-border) / 0.24);
-}
-
-/* ── Select option elements — navy surface in dark mode ── */
+/* ── Select option elements — opaque surface (the option list is a floating layer) ── */
 .dark select option {
     background-color: rgb(var(--n-panel-alt));
     color: rgb(var(--n-text-0));
@@ -423,25 +373,32 @@ select option {
 }
 
 .sidebar-scroll::-webkit-scrollbar-thumb {
-    background: rgb(var(--n-accent) / 0.4);
+    background: rgb(var(--n-control-line));
     border-radius: 999px;
 }
 
 .sidebar-scroll::-webkit-scrollbar-thumb:hover {
-    background: rgb(var(--n-accent) / 0.6);
+    background: rgb(var(--n-muted) / 0.5);
 }
 
 /* ============================================
    BASE LAYER
    ============================================ */
 @layer base {
-    /* A11Y-06: one visible keyboard-focus indicator (accent, 2px, offset) for every focusable element.
+    /* A11Y-06: one visible keyboard-focus indicator (accent, 2px, 2px clearance) for every focusable element.
        Components that deliberately suppress it via focus-visible:outline-none must draw their own full-strength ring. */
     :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
         outline: 2px solid rgb(var(--n-accent));
         outline-offset: 2px;
     }
 
+    :is(:disabled, [aria-disabled='true']) {
+        cursor: not-allowed;
+    }
+
+    button[aria-busy='true'] {
+        cursor: progress;
+    }
 
     h1,
     h2,
@@ -457,235 +414,255 @@ select option {
         @apply text-2xl lg:text-3xl;
     }
 
+    /* Section headings: 18/24 and 16/22 (titles use .page-title). */
     h2 {
-        @apply text-xl lg:text-2xl;
+        font-size: 18px;
+        line-height: 24px;
     }
 
     h3 {
-        @apply text-lg;
+        font-size: 16px;
+        line-height: 22px;
     }
 }
 
 /* ============================================
-   COMPONENT UTILITIES — Premium Glass Surfaces
+   COMPONENT UTILITIES — flat canvas, 1px lines
+   Component classes are emitted after the Tailwind utilities.
    ============================================ */
 @layer utilities {
 
-    /* ── Focus Ring — Steel-blue ── */
+    /* ── Focus Ring (token-based offset, no fixed colour) ── */
     .focus-ring {
-        @apply focus:outline-none focus:ring-2 focus:ring-n-accent focus:ring-offset-1;
+        @apply focus:outline-none focus:ring-2 focus:ring-n-accent focus:ring-offset-2;
+        --tw-ring-offset-color: rgb(var(--n-bg-0));
     }
 
-    :is(.dark .focus-ring) {
-        --tw-ring-offset-color: #07131F;
-    }
-
-    /* ── Surface Panel (Primary) — v7.5 A dili: 8px + 1px kontur ── */
-    .card {
-        background-color: rgb(var(--n-panel));
-        border: 1px solid rgb(var(--n-border));
-        border-radius: var(--n-radius-card);
-        box-shadow: var(--n-shadow-panel);
-        padding: 1.25rem;
-        transition: background-color 120ms ease, border-color 120ms ease;
-    }
-
-    .dark .card {
-        /* Opaque surfaces keep text contrast deterministic over body gradients. */
-        background-color: rgb(var(--n-panel));
+    /* ── Containers: one structural line, 16px radius, no fill, no shadow ── */
+    .card,
+    .card-interactive,
+    .card-elevated,
+    .card-accent,
+    .empty,
+    .stat {
+        border: 1px solid rgb(var(--n-hairline));
+        border-radius: var(--n-radius-container);
+        padding: 20px;
+        min-width: 0;
+        color: inherit;
     }
 
     .card-interactive {
-        @apply card cursor-pointer;
+        cursor: pointer;
+        transition: background-color 140ms, border-color 140ms;
     }
 
-    .card-interactive:hover {
-        box-shadow: var(--n-shadow-panel-hover);
+    .card-interactive:is(:hover, .is-hover) {
+        background-color: rgb(var(--n-control));
+        border-color: rgb(var(--n-control-line));
+        text-decoration: none;
     }
 
-    /* ── Elevated Panel (modals, dropdowns) ── */
-    .card-elevated {
-        background-color: rgb(var(--n-panel));
-        border: 1px solid var(--n-stroke-soft);
-        border-radius: 16px;
-        box-shadow: var(--n-shadow-elevated);
+    .stat {
+        display: grid;
+        gap: 10px;
+        align-content: start;
     }
 
-    /* ── Glass Surface (header, sidebar) ── */
-    .glass {
-        background-color: rgb(var(--n-bg-0) / 0.95);
-        border-bottom: 1px solid var(--n-stroke-soft);
-        /* backdrop-filter removed — higher opacity compensates */
+    .metric-number {
+        font: 500 30px/36px Inter, system-ui, sans-serif;
+        letter-spacing: -0.025em;
+        font-variant-numeric: tabular-nums;
+        color: rgb(var(--n-text-0));
     }
 
-    /* ── Header Glass (theme-aware) ── */
+    /* ── Header, rail and bars: canvas fill + structural line ── */
     .header-glass {
-        /* Breadcrumb text needs one measurable theme surface. Keeping the
-           sticky header opaque prevents the decorative body gradient from
-           making its real contrast indeterminate. */
         background-color: rgb(var(--n-bg-0));
-        border-bottom: 1px solid rgb(var(--n-border) / 0.26);
-        /* backdrop-filter removed — the surface is fully opaque */
+        border-bottom: 1px solid rgb(var(--n-hairline));
     }
 
-    /* ── Sidebar border (theme-aware) ── */
     .sidebar-border-r {
-        border-right: 1px solid rgb(var(--n-border) / 0.26);
+        border-right: 1px solid rgb(var(--n-hairline));
     }
 
-    /* ── Glass Panel (modals, dropdowns) ── */
-    .glass-panel {
-        background-color: rgb(var(--n-panel) / 0.98);
-        border: 1px solid var(--n-stroke-soft);
-        /* backdrop-filter removed for performance */
-    }
-
-    /* ── Glass Modal ── */
-    .glass-modal {
-        background-color: rgb(var(--n-panel));
-        border: 1px solid var(--n-stroke-soft);
-        border-radius: 16px;
-        /* backdrop-filter removed — fully opaque panel */
-        box-shadow: var(--n-shadow-elevated);
-    }
-
-    /* ── Dropdown Glass — fully opaque ── */
-    .dropdown-glass {
-        background: rgb(var(--n-panel));
-        border: 1px solid var(--n-stroke-soft);
-        /* backdrop-filter removed */
-    }
-
-    /* ── Hint Glass (tooltip popovers) — opaque ── */
-    .hint-glass {
-        background: rgb(var(--n-panel));
-        border: 1px solid var(--n-stroke-soft);
-        border-radius: 12px;
-        overflow: hidden;
-        /* backdrop-filter removed */
-        box-shadow: var(--n-shadow-dropdown);
-    }
-
-    /* ── Bottom Navigation Glass ── */
     .bottom-nav-glass {
-        /* Keep the fixed nav opaque. A translucent backdrop makes the
-           underlying page participate in contrast calculations and leaves
-           mobile labels in an indeterminate axe `incomplete` state. */
         background-color: rgb(var(--n-bg-0));
-        border-top: 1px solid var(--n-stroke-soft);
-        /* backdrop-filter removed */
-        box-shadow: 0 -4px 24px rgba(0, 0, 0, 0.12);
+        border-top: 1px solid rgb(var(--n-hairline));
     }
 
-    .dark .bottom-nav-glass {
-        box-shadow: 0 -4px 24px rgba(0, 0, 0, 0.4);
-    }
-
-    /* Keep dashboard text on a deterministic surface above the decorative
-       body gradient so contrast tooling and users see the same background. */
+    /* Keep dashboard text on a deterministic surface. */
     .dashboard-page {
         background-color: rgb(var(--n-bg-0));
     }
 
-    /* ── Buttons — v7.5 A dili: keskin, parlamasız, fiziksel ── */
-    .btn {
-        @apply inline-flex items-center justify-center gap-2 px-4 py-2.5 font-medium text-sm select-none disabled:opacity-50 disabled:cursor-not-allowed;
-        min-height: 2.75rem;
-        border-radius: var(--n-radius-btn);
-        border: 1px solid transparent;
-        transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, transform 80ms ease;
+    .divider {
+        border: 0;
+        border-top: 1px solid rgb(var(--n-hairline));
+        margin: 0;
     }
 
-    .btn:active:not(:disabled) {
-        transform: translateY(1px);
+    /* ── Floating layers: opaque panel, 1px line, shadow ── */
+    .dropdown-glass,
+    .hint-glass,
+    .glass-panel {
+        background-color: rgb(var(--n-panel));
+        border: 1px solid rgb(var(--n-hairline));
+        box-shadow: var(--n-shadow-dropdown);
     }
 
-    .btn-primary {
-        @apply btn;
-        background: rgb(var(--n-accent));
-        color: #ffffff;
-        border-color: transparent;
+    .dropdown-glass {
+        border-radius: var(--n-radius-container);
     }
 
-    .btn-primary:hover:not(:disabled) {
-        background: rgb(var(--n-accent-strong, var(--n-accent)));
+    .hint-glass {
+        border-radius: var(--n-radius-control);
+        overflow: hidden;
     }
 
-    .dark .btn-primary {
-        color: #04222B;
-        /* dark'ta cyan dolgu üstüne koyu mürekkep (AA) */
+    .dialog {
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+        background-color: rgb(var(--n-panel));
+        border: 1px solid rgb(var(--n-hairline));
+        border-radius: var(--n-radius-container);
+        box-shadow: var(--n-shadow-elevated);
     }
 
-    .btn-accent {
-        @apply btn-primary;
+    .dialog > header,
+    .dialog-footer {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 16px 20px;
+        flex-shrink: 0;
     }
 
-    .btn-secondary {
-        @apply btn;
-        background-color: transparent;
-        color: rgb(var(--n-text-1));
-        border-color: var(--n-stroke-soft);
+    .dialog > header {
+        justify-content: space-between;
+        border-bottom: 1px solid rgb(var(--n-hairline));
     }
 
-    .btn-secondary:hover:not(:disabled) {
-        background-color: rgb(var(--n-panel-alt));
-        border-color: rgb(var(--n-accent) / 0.2);
+    .dialog-body {
+        padding: 20px;
+        overflow-y: auto;
+        display: grid;
+        gap: 16px;
+        min-height: 0;
     }
 
-    .btn-danger {
-        @apply btn;
-        background-color: rgb(var(--n-crit));
-        color: rgb(var(--n-on-crit));
+    .dialog-footer {
+        justify-content: flex-end;
+        flex-wrap: wrap;
+        border-top: 1px solid rgb(var(--n-hairline));
     }
 
-    .btn-danger:hover:not(:disabled) {
-        filter: brightness(0.92);
+    .tooltip {
+        display: inline-block;
+        font-size: 12px;
+        background: rgb(var(--n-text-0));
+        color: rgb(var(--n-bg-0));
+        padding: 4px 10px;
+        border-radius: var(--n-radius-control);
     }
 
-    .btn-ghost {
-        @apply btn;
-        background-color: transparent;
-        color: rgb(var(--n-text-1));
-    }
-
-    .btn-ghost:hover:not(:disabled) {
-        background-color: rgb(var(--n-panel-alt));
-    }
-
+    /* ── Controls: 32px (44px coarse), 12px radius, 1px line ──
+       Variant classes stand alone in JSX (className="btn-primary"); `.btn` is the neutral base. */
+    .btn,
+    .btn-primary,
+    .btn-accent,
+    .btn-secondary,
+    .btn-outline,
+    .btn-ghost,
+    .btn-danger,
     .btn-success {
-        @apply btn;
-        /* ok-strong: same green family; reaches AA with white text in light (5.48), equals --n-ok in dark */
-        background-color: rgb(var(--n-ok-strong));
-        color: rgb(var(--n-on-ok));
-    }
-
-    .btn-success:hover:not(:disabled) {
-        filter: brightness(0.92);
-    }
-
-    /* UX-12: used across admin + onboarding/reports but previously undefined. */
-    .btn-outline {
-        @apply btn;
-        background-color: transparent;
-        color: rgb(var(--n-text-1));
-        border-color: rgb(var(--n-border));
-    }
-
-    .btn-outline:hover:not(:disabled) {
-        background-color: rgb(var(--n-panel-alt));
-        border-color: rgb(var(--n-accent) / 0.4);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        min-height: var(--n-control-h);
+        padding: 5px 12px;
+        font-size: 14px;
+        line-height: 20px;
+        font-weight: 500;
+        text-align: center;
+        border-radius: var(--n-radius-control);
+        border: 1px solid transparent;
+        user-select: none;
+        transition: color 140ms, background-color 140ms, border-color 140ms, transform 140ms;
     }
 
     .btn-sm {
-        min-height: 2.5rem;
-        padding: 0.375rem 0.75rem;
-        font-size: 0.8125rem;
+        padding-inline: 8px;
     }
 
-    @media (pointer: coarse) {
-        .btn-sm {
-            min-height: 2.75rem;
-        }
+    .btn,
+    .btn-secondary {
+        color: rgb(var(--n-text-0));
+        background-color: rgb(var(--n-control));
+        border-color: rgb(var(--n-control-line));
+    }
+
+    .btn-outline {
+        color: rgb(var(--n-text-0));
+        background-color: transparent;
+        border-color: rgb(var(--n-control-line));
+    }
+
+    .btn-ghost {
+        color: rgb(var(--n-muted));
+        background-color: transparent;
+        border-color: transparent;
+    }
+
+    .btn-primary,
+    .btn-accent {
+        --fill: var(--n-primary);
+        --ink: var(--n-on-primary);
+        --hover-ink: var(--n-primary-hover-ink);
+    }
+
+    .btn-danger {
+        --fill: var(--n-crit);
+        --ink: var(--n-on-crit);
+    }
+
+    .btn-success {
+        --fill: var(--n-ok-strong);
+        --ink: var(--n-on-ok);
+    }
+
+    :is(.btn-primary, .btn-accent, .btn-danger, .btn-success):not(:disabled, [aria-disabled='true']) {
+        font-weight: 600;
+        color: rgb(var(--ink));
+        background-color: rgb(var(--fill));
+        border-color: transparent;
+    }
+
+    :is(.btn, .btn-secondary, .btn-outline, .btn-ghost, .icon-button, .nav-item):is(:hover, .is-hover):not(:disabled, [aria-disabled='true']) {
+        color: rgb(var(--n-text-0));
+        background-color: rgb(var(--n-hover));
+        text-decoration: none;
+    }
+
+    :is(.btn-primary, .btn-accent, .btn-danger, .btn-success):is(:hover, .is-hover):not(:disabled, [aria-disabled='true']) {
+        background-color: rgb(var(--fill));
+        background-color: color-mix(in srgb, rgb(var(--fill)), rgb(var(--hover-ink, var(--n-text-0))) 14%);
+        text-decoration: none;
+    }
+
+    :is(.btn, .btn-primary, .btn-accent, .btn-secondary, .btn-outline, .btn-ghost, .btn-danger, .btn-success, .icon-button):active:not(:disabled, [aria-disabled='true']) {
+        transform: translateY(1px);
+    }
+
+    /* Disabled: legible muted text on a recessed surface (never a dimmed copy of the enabled look). */
+    :is(.btn, .btn-primary, .btn-accent, .btn-secondary, .btn-outline, .btn-ghost, .btn-danger, .btn-success, .input, .select, .nav-item, .icon-button):is(:disabled, [aria-disabled='true']) {
+        background-color: rgb(var(--n-bg-1));
+        border-color: rgb(var(--n-hairline));
+        color: rgb(var(--n-muted));
+        -webkit-text-fill-color: currentColor;
+        opacity: 1;
     }
 
     /* Layout and touch-target size are real rules; colour, background, border and radius sit
@@ -695,227 +672,516 @@ select option {
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        min-width: 2.75rem;
-        min-height: 2.75rem;
+        flex: none;
+        min-width: var(--n-control-h);
+        min-height: var(--n-control-h);
         cursor: pointer;
-        transition: background-color 120ms ease, color 120ms ease;
+        transition: background-color 140ms, color 140ms, transform 140ms;
     }
 
     :where(.icon-button) {
-        border-radius: var(--n-radius-btn);
+        border-radius: var(--n-radius-control);
         border: 1px solid transparent;
         background-color: transparent;
         color: rgb(var(--n-muted));
     }
 
     :where(.icon-button:hover:not(:disabled)) {
-        background-color: rgb(var(--n-panel-alt));
+        background-color: rgb(var(--n-hover));
         color: rgb(var(--n-text-0));
     }
 
     .icon-button:disabled {
-        opacity: 0.5;
         cursor: not-allowed;
     }
 
-    /* ── Form Elements — v7.5 C dili: içe gömük dokunsal alanlar ── */
-    .input {
+    /* ── Form fields ── */
+    .input,
+    .select {
+        display: block;
         width: 100%;
-        padding: 0.75rem 1rem;
-        border-radius: var(--n-radius-input);
-        font-size: 1rem; /* 16px prevents iOS zoom on focus */
-        min-height: 44px; /* WCAG touch target */
-        transition: border-color 120ms ease-out, box-shadow 120ms ease-out;
-        background-color: rgb(var(--n-panel-alt));
-        /* Visible field edge (non-text contrast); a transparent border made search boxes look disabled. */
-        border: 1px solid rgb(var(--n-muted) / 0.5);
-        box-shadow: var(--n-inset);
+        min-width: 0;
+        min-height: var(--n-control-h);
+        padding: 0 12px;
+        font-size: 14px;
+        line-height: 20px;
         color: rgb(var(--n-text-0));
+        background-color: rgb(var(--n-control));
+        border: 1px solid rgb(var(--n-control-line));
+        border-radius: var(--n-radius-control);
+        transition: color 140ms, background-color 140ms, border-color 140ms;
+    }
+
+    textarea.input {
+        height: auto;
+        min-height: 88px;
+        padding-block: 10px;
+        resize: vertical;
+        white-space: pre-wrap;
     }
 
     .input::placeholder {
+        opacity: 1;
         color: rgb(var(--n-muted));
     }
 
-    .input:hover {
-        border-color: rgb(var(--n-accent) / 0.2);
+    :is(.input, .select):is(:hover, .is-hover):enabled {
+        border-color: rgb(var(--n-muted));
     }
 
-    .input:focus {
-        outline: none;
-        /* A11Y-06: solid accent border (>= 3:1 vs the field fill) instead of a 50% alpha border */
-        border-color: rgb(var(--n-accent));
-        box-shadow: var(--n-inset), 0 0 0 3px rgb(var(--n-accent) / 0.25);
+    :is(.input, .select):is(:focus, .is-focus) {
+        outline: 2px solid rgb(var(--n-accent));
+        outline-offset: 2px;
     }
 
-    .select {
-        @apply input;
-        appearance: auto;
-        background-image: none;
+    .input[aria-invalid='true'],
+    .error {
+        border-color: rgb(var(--n-crit-text));
+        color: rgb(var(--n-crit-text));
+    }
+
+    /* Browser autofill keeps the field fill and ink. */
+    .input:-webkit-autofill {
+        -webkit-text-fill-color: rgb(var(--n-text-0));
+        caret-color: rgb(var(--n-text-0));
+        box-shadow: 0 0 0 1000px rgb(var(--n-control)) inset;
     }
 
     .label {
         display: block;
-        font-size: 0.875rem;
-        font-weight: 500;
-        color: rgb(var(--n-text-1));
-        margin-bottom: 0.375rem;
+        margin-bottom: 6px;
+        color: rgb(var(--n-muted));
+        font-size: 12px;
+        line-height: 16px;
+        font-weight: 600;
     }
 
-    /* ── Text Utilities ── */
+    /* Icon field: wrap the control and an svg sibling. */
+    .field {
+        position: relative;
+        display: block;
+        min-width: 0;
+    }
+
+    .field > svg {
+        position: absolute;
+        top: 50%;
+        left: 10px;
+        transform: translateY(-50%);
+        pointer-events: none;
+        color: rgb(var(--n-muted));
+    }
+
+    .field > .input {
+        padding-left: 34px;
+    }
+
+    .choice {
+        display: inline-flex;
+        align-items: center;
+        gap: 9px;
+        min-height: var(--n-control-h);
+        cursor: pointer;
+    }
+
+    .choice input {
+        margin: 0;
+        width: 18px;
+        height: 18px;
+        flex: none;
+        appearance: none;
+        border: 1px solid rgb(var(--n-muted));
+        background: rgb(var(--n-bg-0));
+        border-radius: 4px;
+        display: grid;
+        place-items: center;
+    }
+
+    .choice input:is([type='radio'], [role='switch']) {
+        border-radius: var(--n-radius-pill);
+    }
+
+    .choice input:checked {
+        background: rgb(var(--n-accent));
+        border-color: rgb(var(--n-accent));
+    }
+
+    .choice input:checked::before {
+        content: '';
+        width: 5px;
+        height: 10px;
+        border: solid rgb(var(--n-on-accent));
+        border-width: 0 2px 2px 0;
+        transform: translateY(-1px) rotate(45deg);
+    }
+
+    .choice input[type='radio']:checked::before {
+        width: 8px;
+        height: 8px;
+        background: rgb(var(--n-on-accent));
+        border-radius: 50%;
+        transform: none;
+    }
+
+    .choice input[role='switch'] {
+        width: 32px;
+        justify-items: start;
+        padding: 2px;
+    }
+
+    .choice input[role='switch']::before {
+        content: '';
+        background: rgb(var(--n-muted));
+        width: 12px;
+        height: 12px;
+        border-radius: 50%;
+        border: 0;
+    }
+
+    .choice input[role='switch']:checked::before {
+        transform: translateX(14px);
+        background: rgb(var(--n-on-accent));
+    }
+
+    .choice:is(:hover, .is-hover) input:enabled {
+        outline: 2px solid rgb(var(--n-accent) / 0.35);
+        outline-offset: 2px;
+    }
+
+    .choice:has(:disabled) {
+        color: rgb(var(--n-muted));
+        cursor: not-allowed;
+    }
+
+    .choice input:disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
+    }
+
+    .segment {
+        display: inline-flex;
+        border-radius: var(--n-radius-control);
+        background: rgb(var(--n-control));
+    }
+
+    .segment [aria-pressed='true'] {
+        color: rgb(var(--n-text-0));
+        background: rgb(var(--n-panel));
+        border-color: rgb(var(--n-control-line));
+    }
+
+    /* ── Text utilities ── */
     .text-gradient {
         @apply bg-clip-text text-transparent;
         background-image: linear-gradient(135deg, rgb(var(--n-accent-light)), rgb(var(--n-accent)));
     }
 
-    .page-header {
-        @apply mb-8;
+    .page-header,
+    .toolbar,
+    .tabs,
+    .pagination,
+    .actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+    }
+
+    .page-header,
+    .pagination {
+        justify-content: space-between;
+        gap: 16px;
     }
 
     .page-title {
-        font-size: 1.5rem;
-        font-weight: 700;
-        color: rgb(var(--n-text-0));
+        font-size: 28px;
+        line-height: 34px;
+        font-weight: 500;
         letter-spacing: -0.02em;
+        color: rgb(var(--n-text-0));
     }
 
     .page-subtitle {
-        font-size: 0.875rem;
+        font-size: 14px;
+        line-height: 20px;
         color: rgb(var(--n-muted));
-        margin-top: 0.25rem;
+        margin-top: 6px;
     }
 
-    /* ── Metric Number ── */
-    .metric-number {
-        @apply text-3xl lg:text-4xl font-bold tracking-tight;
-        font-variant-numeric: tabular-nums;
+    .muted {
+        color: rgb(var(--n-muted));
+    }
+
+    /* ── Tabs: text tabs; the selected one takes the control fill ── */
+    .tabs {
+        gap: 4px;
+    }
+
+    .tabs > * {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        min-height: var(--n-control-h);
+        padding: 0 12px;
+        font-size: 14px;
+        line-height: 20px;
+        font-weight: 500;
+        white-space: nowrap;
+        color: rgb(var(--n-muted));
+        background-color: transparent;
+        border: 1px solid transparent;
+        border-radius: var(--n-radius-control);
+        transition: color 140ms, background-color 140ms, border-color 140ms;
+    }
+
+    .tabs > :is(:hover, .is-hover):not(:disabled, [aria-disabled='true']) {
         color: rgb(var(--n-text-0));
+        background-color: rgb(var(--n-hover));
     }
 
-    /* ── Divider (use sparingly) ── */
-    .divider {
-        border-top: 1px solid var(--n-stroke-soft);
+    .tabs > [aria-selected='true'] {
+        font-weight: 600;
+        color: rgb(var(--n-text-0));
+        background-color: rgb(var(--n-control));
+        border-color: rgb(var(--n-control-line));
     }
 
-    /* ── Sidebar Nav Pill (active state) ── */
-    .nav-pill-active {
-        background-color: rgb(var(--n-accent) / 0.14);
-    }
-
-    /* ── v7.5 Nordic sidebar nav (A-language: flat, 2px left-border accent) ── */
+    /* ── Sidebar navigation: neutral rows, accent only on the active icon ── */
     .nav-item {
         display: flex;
         align-items: center;
-        gap: 10px;
-        padding: 8px 12px;
-        border-radius: 0 var(--n-radius-btn) var(--n-radius-btn) 0;
-        font-size: 13px;
-        font-weight: 500;
-        color: rgb(var(--n-text-1));
-        border-left: 2px solid transparent;
-        transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
-    }
-
-    .nav-item:hover {
-        background-color: rgb(var(--n-bg-1));
-        color: rgb(var(--n-text-0));
+        gap: 8px;
+        width: 100%;
+        min-height: var(--n-control-h);
+        padding: 0 12px;
+        font-size: 14px;
+        line-height: 20px;
+        font-weight: 400;
+        text-align: left;
+        white-space: nowrap;
+        color: rgb(var(--n-muted));
+        background-color: transparent;
+        border: 1px solid transparent;
+        border-radius: var(--n-radius-control);
+        transition: color 140ms, background-color 140ms, border-color 140ms;
     }
 
     .nav-item.is-active {
-        background-color: rgb(var(--n-accent) / 0.09);
         color: rgb(var(--n-text-0));
-        border-left-color: rgb(var(--n-accent));
-        font-weight: 600;
+        background-color: rgb(var(--n-control));
     }
 
-    .dark .nav-item.is-active {
-        background-color: rgb(var(--n-accent) / 0.12);
+    .nav-item.is-active > svg {
+        color: rgb(var(--n-accent));
     }
 
-    /* ── Nordic sidebar section label (mono signature) ── */
+    .nav-item .badge {
+        margin-left: auto;
+    }
+
+    /* Quiet group label: muted 12px sentence case. */
     .nav-section {
-        font-family: var(--mono);
-        font-size: 0.5625rem;
-        font-weight: 600;
-        text-transform: uppercase;
-        letter-spacing: 0.14em;
         color: rgb(var(--n-muted));
+        font-size: 12px;
+        line-height: 16px;
+        font-weight: 600;
+    }
+
+    .kbd,
+    .tile {
+        display: inline-grid;
+        place-items: center;
+        flex: none;
+        background: rgb(var(--n-control));
+        border-radius: var(--n-radius-control);
+        color: rgb(var(--n-muted));
+    }
+
+    .kbd {
+        font-size: 12px;
+        padding: 0 7px;
+        border: 1px solid rgb(var(--n-control-line));
+    }
+
+    .tile {
+        width: 28px;
+        height: 28px;
+        color: rgb(var(--n-accent));
+        background: rgb(var(--n-accent) / 0.08);
+    }
+
+    .record,
+    .row-end {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+    }
+
+    .record {
+        font-weight: 500;
+        color: inherit;
+    }
+
+    .record small {
+        display: block;
+        font-weight: 400;
+        color: rgb(var(--n-muted));
+    }
+
+    .row-end {
+        justify-content: flex-end;
+        color: rgb(var(--n-muted));
+        font-variant-numeric: tabular-nums;
+    }
+
+    .pagination {
+        color: rgb(var(--n-muted));
+    }
+
+    .pagination [aria-current='page'] {
+        background: rgb(var(--n-control));
+        color: rgb(var(--n-text-0));
+    }
+
+    .empty {
+        padding: 72px 24px;
+        text-align: center;
+        display: grid;
+        justify-items: center;
+        gap: 12px;
+    }
+
+    .empty .tile {
+        height: 56px;
+        width: 56px;
+        border-radius: var(--n-radius-container);
+        margin-bottom: 8px;
+    }
+
+    .empty h2,
+    .empty h3 {
+        font-size: 20px;
+        line-height: 28px;
+    }
+
+    .empty p {
+        max-width: 43ch;
+        color: rgb(var(--n-muted));
+    }
+
+    .empty .btn,
+    .empty .btn-primary {
+        margin-top: 8px;
+    }
+
+    /* Coarse pointers and phones: 44px targets (the field text goes to 16px: iOS zoom guard). */
+    @media (pointer: coarse), (max-width: 600px) {
+        .input,
+        .select {
+            font-size: 16px;
+        }
+
+        .choice,
+        .record,
+        .btn,
+        .btn-primary,
+        .btn-accent,
+        .btn-secondary,
+        .btn-outline,
+        .btn-ghost,
+        .btn-danger,
+        .btn-success,
+        .tabs > *,
+        .nav-item,
+        .pagination a {
+            min-width: 44px;
+            min-height: 44px;
+        }
     }
 }
 
 /* ============================================
-   STATUS BADGES — Soft, Semantic
+   STATUS BADGES — pill, one dot, 6% tone over the opaque canvas
    ============================================ */
-/* v7.5 Nordic: mono signature, 5px radius, 1px semantic border + soft fill.
-   Token-driven so light = Nordic, dark = ocean automatically. */
-.badge {
-    @apply inline-flex items-center gap-1.5;
-    /* Sans 11px: 9.5px mono chips were too small to read; mono stays for IDs only. */
-    font-size: 0.6875rem;
-    font-weight: 600;
-    line-height: 1;
-    letter-spacing: 0.02em;
-    padding: 4px 8px;
-    border-radius: 5px;
-    border: 1px solid transparent;
+/* Variant classes stand alone (className="badge-danger"); `.badge` is the neutral base. */
+.badge,
+.badge-success,
+.badge-warning,
+.badge-danger,
+.badge-info,
+.badge-neutral {
+    --tone: var(--n-muted);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 8px;
+    font: 500 12px/16px Inter, system-ui, sans-serif;
+    border-radius: var(--n-radius-pill);
     white-space: nowrap;
+    color: rgb(var(--tone));
+    /* Keep a row hover from darkening the tint under small text. */
+    background: rgb(var(--n-bg-0));
+    background: color-mix(in srgb, rgb(var(--n-bg-0)), rgb(var(--tone)) 6%);
+    border: 1px solid rgb(var(--tone) / 0.16);
+}
+
+.badge::before,
+.badge-success::before,
+.badge-warning::before,
+.badge-danger::before,
+.badge-info::before,
+.badge-neutral::before {
+    content: '';
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: currentColor;
+}
+
+/* An icon inside the badge replaces the dot. */
+:is(.badge, .badge-success, .badge-warning, .badge-danger, .badge-info, .badge-neutral):has(> svg)::before {
+    display: none;
 }
 
 .badge-success {
-    @apply badge;
-    color: rgb(var(--n-ok-strong));
-    background: rgb(var(--n-ok) / 0.1);
-    border-color: rgb(var(--n-ok) / 0.35);
+    --tone: var(--n-ok-strong);
 }
 
 .badge-warning {
-    @apply badge;
-    color: rgb(var(--n-warn));
-    background: rgb(var(--n-warn) / 0.1);
-    border-color: rgb(var(--n-warn) / 0.35);
+    --tone: var(--n-warn);
 }
 
 .badge-danger {
-    @apply badge;
-    color: rgb(var(--n-crit));
-    background: rgb(var(--n-crit) / 0.1);
-    border-color: rgb(var(--n-crit) / 0.4);
+    --tone: var(--n-crit-text);
 }
 
 .badge-info {
-    @apply badge;
-    color: rgb(var(--n-accent));
-    background: rgb(var(--n-accent) / 0.1);
-    border-color: rgb(var(--n-accent) / 0.4);
+    --tone: var(--n-accent);
 }
 
 .badge-neutral {
-    @apply badge;
-    color: rgb(var(--n-muted));
-    background: rgb(var(--n-muted) / 0.1);
-    border-color: rgb(var(--n-muted) / 0.3);
+    --tone: var(--n-muted);
 }
 
 /* ============================================
-   SKELETON — Soft Shimmer
+   SKELETON — still placeholder (no shimmer)
    ============================================ */
 .skeleton {
-    background: linear-gradient(90deg,
-            rgb(var(--n-border) / 0.3) 0%,
-            rgb(var(--n-border) / 0.5) 50%,
-            rgb(var(--n-border) / 0.3) 100%);
-    background-size: 200% 100%;
-    animation: shimmer 2.2s linear infinite;
-    border-radius: 10px;
+    background: rgb(var(--n-border) / 0.6);
+}
+
+:where(.skeleton) {
+    border-radius: var(--n-radius-control);
 }
 
 /* ============================================
-   RECHARTS — Premium Chart Styling
+   RECHARTS — Chart Styling
    ============================================ */
 .recharts-default-tooltip {
     background-color: rgb(var(--n-panel)) !important;
-    border: 1px solid var(--n-stroke-soft) !important;
-    border-radius: 10px !important;
+    border: 1px solid rgb(var(--n-hairline)) !important;
+    border-radius: var(--n-radius-control) !important;
     box-shadow: var(--n-shadow-dropdown) !important;
 }
 
@@ -940,126 +1206,84 @@ select option {
 }
 
 /* ============================================
-   DATA TABLE — Premium, Borderless
+   DATA TABLE — outlined header band, quiet row lines
    ============================================ */
-/* v7.5 Nordic A-language: 8px card, 1px kontur, mono uppercase heads,
-   accent-soft row hover (pilot .tablecard).
-   .table-card is the same surface for the admin tables (UX-12: the class was used but never defined). */
-.table-glass,
-.table-card {
-    background-color: rgb(var(--n-panel));
-    border: 1px solid rgb(var(--n-border));
-    border-radius: var(--n-radius-card);
-    overflow: hidden;
-    box-shadow: var(--n-shadow-panel);
-    padding: 0;
+/* The wrapper scrolls wide grids locally and keeps room (4px) for focus outlines.
+   Descendant rules sit in :where() (zero specificity) so utilities on cells
+   (px-5 py-10 on empty rows, text-right, text-xs) are not overridden. */
+.table-card,
+.table-glass {
+    overflow-x: auto;
+    padding: 4px;
+    margin: -4px;
 }
 
-.table-glass thead {
-    background-color: rgb(var(--n-bg-0));
-}
-
-.table-glass thead th {
-    padding: 0.7rem 0.9rem;
-    font-family: var(--mono);
-    font-size: 0.6rem;
-    font-weight: 600;
-    color: rgb(var(--n-muted));
-    text-transform: uppercase;
-    letter-spacing: 0.1em;
-    border-bottom: 1px solid rgb(var(--n-border));
-}
-
-.table-glass tbody tr {
-    border-top: 1px solid rgb(var(--n-border));
-    transition: background-color 120ms ease-out;
-}
-
-.table-glass tbody tr:hover {
-    background-color: rgb(var(--n-accent) / 0.09);
-}
-
-.table-glass tbody td {
-    padding: 0.75rem 0.9rem;
-    font-size: 0.8125rem;
-}
-
-/* .table-card: same look, but descendant rules have zero specificity (:where) so utilities on
-   cells (px-5 py-10 on empty rows, text-right, text-xs) are not overridden. */
-:where(.table-card) thead {
-    background-color: rgb(var(--n-bg-0));
+:where(.table-card, .table-glass) table {
+    border-collapse: separate;
+    border-spacing: 0;
+    width: 100%;
+    text-align: start;
 }
 
 :where(.table-card) thead th {
-    padding: 0.7rem 0.9rem;
+    height: var(--n-control-h);
+    padding: 0 12px;
     text-align: start;
-    font-family: var(--mono);
-    font-size: 0.6rem;
+    font-size: 12px;
+    line-height: 16px;
     font-weight: 600;
     color: rgb(var(--n-muted));
-    text-transform: uppercase;
-    letter-spacing: 0.1em;
-    border-bottom: 1px solid rgb(var(--n-border));
+    background-color: rgb(var(--n-control));
+    border-block: 1px solid rgb(var(--n-control-line));
 }
 
-:where(.table-card) tbody tr {
-    border-top: 1px solid rgb(var(--n-border));
-    transition: background-color 120ms ease-out;
+:where(.table-card) thead th:first-child {
+    border-inline-start: 1px solid rgb(var(--n-control-line));
+    border-start-start-radius: var(--n-radius-control);
+    border-end-start-radius: var(--n-radius-control);
 }
 
-:where(.table-card) tbody tr:hover {
-    background-color: rgb(var(--n-accent) / 0.09);
+:where(.table-card) thead th:last-child {
+    border-inline-end: 1px solid rgb(var(--n-control-line));
+    border-start-end-radius: var(--n-radius-control);
+    border-end-end-radius: var(--n-radius-control);
 }
 
 :where(.table-card) tbody td {
-    padding: 0.75rem 0.9rem;
-    font-size: 0.8125rem;
+    height: 56px;
+    padding: 4px 12px;
+    border-bottom: 1px solid rgb(var(--n-hairline-row));
 }
 
-/* ============================================
-   SUBTLE ACCENT BAR (left-edge)
-   ============================================ */
-.card-accent {
-    position: relative;
+:where(.table-card) tbody tr:hover {
+    background-color: rgb(var(--n-hover));
 }
 
-.card-accent::before {
-    content: '';
-    position: absolute;
-    left: 0;
-    top: 0.75rem;
-    bottom: 0.75rem;
-    width: 3px;
-    border-radius: 0 3px 3px 0;
-    background: rgb(var(--n-accent));
+:where(.table-card) :is(td, th):last-child {
+    text-align: end;
 }
 
-/* ============================================
-   OVERDUE ACCENT BAR (amber left accent)
-   ============================================ */
-.card-accent-warn::before {
-    background: rgb(var(--n-warn));
-}
-
-/* ============================================
-   LINK ARROW — View All links
-   ============================================ */
-.link-arrow {
-    display: flex;
-    align-items: center;
-    gap: 0.25rem;
-    font-size: 0.75rem;
-    font-weight: 500;
+/* Same look for the glass-named wrapper (kept for compat). */
+:where(.table-glass) thead th {
+    height: var(--n-control-h);
+    padding: 0 12px;
+    text-align: start;
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 600;
     color: rgb(var(--n-muted));
-    transition: color 180ms ease-out;
+    background-color: rgb(var(--n-control));
+    border-block: 1px solid rgb(var(--n-control-line));
 }
 
-.link-arrow:hover {
-    color: rgb(var(--n-accent));
+:where(.table-glass) tbody td {
+    height: 56px;
+    padding: 4px 12px;
+    border-bottom: 1px solid rgb(var(--n-hairline-row));
 }
 
-.link-arrow:hover svg {
-    transform: translateX(2px);
+:where(.table-glass) tbody tr:hover {
+    background-color: rgb(var(--n-hover));
 }
 
 /* ============================================
@@ -1067,8 +1291,8 @@ select option {
    ============================================ */
 .icon-container {
     @apply p-1.5;
-    border-radius: 8px;
-    transition: background-color 180ms ease-out;
+    border-radius: var(--n-radius-control);
+    transition: background-color 140ms;
 }
 
 .icon-container-red {
@@ -1088,6 +1312,27 @@ select option {
 }
 
 /* ============================================
+   LINK ARROW — View All links
+   ============================================ */
+.link-arrow {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    font-size: 0.75rem;
+    font-weight: 500;
+    color: rgb(var(--n-muted));
+    transition: color 140ms;
+}
+
+.link-arrow:hover {
+    color: rgb(var(--n-accent));
+}
+
+.link-arrow:hover svg {
+    transform: translateX(2px);
+}
+
+/* ============================================
    GLOW DOT (status indicator)
    ============================================ */
 .glow-dot {
@@ -1095,122 +1340,38 @@ select option {
     background-color: rgb(var(--n-ok));
 }
 
-/* ============================================
-   STEEL-BLUE GLOW UTILITIES (replaces purple)
-   ============================================ */
-.glow-accent-sm {
-    box-shadow: var(--n-shadow-panel);
-}
-
-.glow-accent {
-    box-shadow: var(--n-shadow-panel);
-}
-
-/* Legacy aliases — kept for compat */
-.glow-cyan-sm {
-    box-shadow: var(--n-shadow-panel);
-}
-
+/* Legacy aliases — kept for compat (no glow in this language) */
+.glow-accent-sm,
+.glow-accent,
+.glow-cyan-sm,
 .glow-purple {
     box-shadow: var(--n-shadow-panel);
 }
 
 /* ============================================
-   HERO STRIP — Navy Radial Background
-   ============================================ */
-.hero-strip {
-    position: relative;
-    overflow: hidden;
-}
-
-.hero-strip::before {
-    content: '';
-    position: absolute;
-    top: 0;
-    left: 50%;
-    transform: translateX(-50%);
-    width: 80%;
-    height: 100%;
-    background: radial-gradient(ellipse at 50% 0%, rgb(var(--n-accent) / 0.08) 0%, transparent 70%);
-    pointer-events: none;
-}
-
-/* ============================================
-   SIDEBAR WAVE — Continuous Maritime Animation
-   ============================================ */
-@keyframes sidebar-wave {
-    0% {
-        transform: translateX(-8%) translateY(-4%) scale(1.05);
-    }
-
-    33% {
-        transform: translateX(4%) translateY(8%) scale(1.08);
-    }
-
-    66% {
-        transform: translateX(-4%) translateY(-8%) scale(1.04);
-    }
-
-    100% {
-        transform: translateX(8%) translateY(4%) scale(1.06);
-    }
-}
-
-.sidebar-wave-layer {
-    position: absolute;
-    inset: -30%;
-    pointer-events: none;
-    z-index: 0;
-    opacity: 0;
-    transition: opacity 0.5s ease;
-    background:
-        radial-gradient(ellipse 55% 35% at 25% 25%, rgb(var(--n-accent)) 0%, transparent 65%),
-        radial-gradient(ellipse 40% 55% at 75% 60%, rgb(var(--n-accent-light) / 0.8) 0%, transparent 60%),
-        radial-gradient(ellipse 50% 30% at 50% 85%, rgb(var(--n-accent)) 0%, transparent 60%);
-    /* animation removed — 28s infinite animation causes constant GPU compositing */
-}
-
-.sidebar-expanded .sidebar-wave-layer {
-    opacity: 0.055;
-}
-
-.sidebar-collapsed .sidebar-wave-layer {
-    opacity: 0;
-    animation-play-state: paused;
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .sidebar-wave-layer {
-        animation: none !important;
-        opacity: 0 !important;
-    }
-}
-
-/* ============================================
-   CALENDAR SELECT — Navy surface dropdown
+   CALENDAR SELECT — control-styled select
    ============================================ */
 .calendar-select {
     font-size: 0.875rem;
     font-weight: 500;
-    color: rgb(var(--n-text-1));
-    background-color: rgb(var(--n-panel-alt));
-    border: none;
-    border-radius: 8px;
+    color: rgb(var(--n-text-0));
+    background-color: rgb(var(--n-control));
+    border: 1px solid rgb(var(--n-control-line));
+    border-radius: var(--n-radius-control);
     padding: 0.25rem 0.625rem;
     cursor: pointer;
-    transition: background-color 180ms ease-out;
-    box-shadow: inset 0 1px 0 rgba(230, 238, 245, 0.04), 0 1px 3px rgba(0, 0, 0, 0.2);
+    transition: background-color 140ms, border-color 140ms;
     appearance: auto;
     background-image: none;
 }
 
 .calendar-select:hover {
-    background-color: rgb(var(--n-border));
+    background-color: rgb(var(--n-hover));
 }
 
 .calendar-select:focus {
-    outline: none;
-    box-shadow: 0 0 0 2px rgb(var(--n-accent) / 0.34);
+    outline: 2px solid rgb(var(--n-accent));
+    outline-offset: 2px;
 }
 
 /* ============================================
@@ -1270,7 +1431,3 @@ select option {
         transition-duration: 0.01ms !important;
     }
 }
-
-/* ============================================
-   LEGACY COMPAT
-   ============================================ */

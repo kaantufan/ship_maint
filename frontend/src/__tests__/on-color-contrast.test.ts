@@ -40,8 +40,14 @@ describe.each([['light', light], ['dark', dark]] as const)('on-colour text token
 
 describe('component rules use the tokens, not hard-coded text colours', () => {
     it('.btn-success and .btn-danger take their text from --n-on-*', () => {
-        expect(css).toMatch(/\.btn-success \{[^}]*color: rgb\(var\(--n-on-ok\)\)/s);
-        expect(css).toMatch(/\.btn-danger \{[^}]*color: rgb\(var\(--n-on-crit\)\)/s);
+        // The variant sets --ink; the shared enabled rule paints it as the text colour.
+        expect(css).toMatch(/\.btn-success \{[^}]*--ink: var\(--n-on-ok\)/s);
+        expect(css).toMatch(/\.btn-danger \{[^}]*--ink: var\(--n-on-crit\)/s);
+        expect(css).toMatch(/:not\(:disabled, \[aria-disabled='true'\]\) \{[^}]*color: rgb\(var\(--ink\)\)/s);
+    });
+
+    it('the primary button ink follows the theme-local --n-on-primary alias', () => {
+        expect(css).toMatch(/\.btn-primary,\s*\.btn-accent \{[^}]*--ink: var\(--n-on-primary\)/s);
     });
 });
 
