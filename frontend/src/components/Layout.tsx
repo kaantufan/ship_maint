@@ -46,6 +46,7 @@ import HelpButton from './onboarding/HelpButton';
 import QRScanButton from "./QRScanButton";
 import { getSidebarItemsForSector, type SidebarItemDef } from "../config/sidebarRegistry";
 import { useCapabilities } from '../hooks/useCapabilities';
+import { seat, instant, useReducedMotion } from '../lib/motion';
 
 const DESKTOP_MEDIA_QUERY = '(min-width: 768px)';
 const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform);
@@ -60,6 +61,7 @@ export default function Layout() {
     const navigate = useNavigate();
     const currentFacility = useFacilityStore((s) => s.currentFacility);
     const capabilitySnapshot = useCapabilities();
+    const reduceMotion = useReducedMotion();
 
     // V7.1 — Sidebar registry-driven (config/sidebarRegistry.ts)
     // Sektör görünürlüğü ve sıralaması registry'den gelir.
@@ -257,25 +259,34 @@ export default function Layout() {
 
     /* ── Sidebar nav item renderer — neutral row, accent icon when active ── */
     interface NavItemType { name: string; href: string; icon: any; dataTour?: string }
-    const NavItem = ({ item }: { item: NavItemType }) => (
+    // Called as a function (not mounted as a component) so the shared active fill survives re-renders.
+    // The icon lane is the same width folded or open (!ps-[17px] centres the icon in the 72px rail);
+    // the label fades instead of unmounting, so the destination keeps its name.
+    const renderNavItem = (item: NavItemType) => (
         <NavLink
-            key={item.name}
+            key={item.href}
             to={item.href}
             end={item.href === '/'}
             data-tour={item.dataTour}
-            className={({ isActive }) =>
-                `nav-item ${isActive ? 'is-active' : ''} ${collapsed ? 'justify-center !px-2' : ''}`
-            }
+            className={({ isActive }) => `nav-item !ps-[17px] ${isActive ? 'is-active' : ''}`}
             onClick={() => setSidebarOpen(false)}
             title={collapsed ? item.name : undefined}
         >
-            {() => (
+            {({ isActive }) => (
                 <>
+                    {isActive && (
+                        <motion.span
+                            layoutId="nav-fill"
+                            transition={reduceMotion ? instant : seat}
+                            className="nav-fill"
+                            aria-hidden="true"
+                        />
+                    )}
                     <item.icon
                         className="w-[18px] h-[18px] flex-shrink-0"
                         weight="regular"
                     />
-                    {!collapsed && <span className="truncate">{item.name}</span>}
+                    <span className="nav-label truncate" data-folded={collapsed || undefined}>{item.name}</span>
                 </>
             )}
         </NavLink>
@@ -391,25 +402,25 @@ export default function Layout() {
                     {!collapsed && (
                         <p className="nav-section px-3 pt-1 pb-1.5">{t.mainMenu}</p>
                     )}
-                    {operationsNav.map(item => <NavItem key={item.href} item={item} />)}
+                    {operationsNav.map(renderNavItem)}
 
                     {/* Assets */}
                     <SectionLabel label={i18t('nav.assets')} />
-                    {assetsNav.map(item => <NavItem key={item.href} item={item} />)}
+                    {assetsNav.map(renderNavItem)}
 
                     {/* Reference */}
                     <SectionLabel label={i18t('nav.reference')} />
-                    {referenceNav.map(item => <NavItem key={item.href} item={item} />)}
+                    {referenceNav.map(renderNavItem)}
 
                     <SectionLabel label={i18t('nav.insights')} />
-                    {insightsNav.map(item => <NavItem key={item.href} item={item} />)}
+                    {insightsNav.map(renderNavItem)}
 
                     {/* Management — projected from the same capability registry as every other surface. */}
                     {(managementNav.length > 0 || canViewSubscription) && (
                         <>
                             <SectionLabel label={t.management} />
-                            {managementNav.map(item => <NavItem key={item.href} item={item} />)}
-                            {canViewSubscription && <NavItem item={subscriptionNav} />}
+                            {managementNav.map(renderNavItem)}
+                            {canViewSubscription && renderNavItem(subscriptionNav)}
                         </>
                     )}
                 </nav>

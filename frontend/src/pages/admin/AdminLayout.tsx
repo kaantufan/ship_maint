@@ -23,6 +23,8 @@ import NerythLogo from '../../components/NerythLogo';
 import AdminStepUpDialog from '../../components/admin/AdminStepUpDialog';
 import { Button } from '../../components/ui/button';
 import { foldForSearch } from '../../lib/format';
+import { motion } from 'framer-motion';
+import { seat, instant, useReducedMotion } from '../../lib/motion';
 
 type AdminRole = 'SUPER_ADMIN' | 'PLATFORM_ADMIN' | 'PLATFORM_SUPPORT';
 
@@ -49,6 +51,7 @@ function isRouteActive(pathname: string, item: NavItem) {
 
 export default function AdminLayout() {
     const { t } = useTranslation();
+    const reduceMotion = useReducedMotion();
     const {
         isAdminAuthenticated,
         adminToken,
@@ -286,6 +289,14 @@ export default function AdminLayout() {
                                         aria-current={active ? 'page' : undefined}
                                         className={`nav-item w-full ${active ? 'is-active' : ''}`}
                                     >
+                                        {active && (
+                                            <motion.span
+                                                layoutId={`admin-nav-fill-${mobile ? 'drawer' : 'rail'}`}
+                                                transition={reduceMotion ? instant : seat}
+                                                className="nav-fill"
+                                                aria-hidden="true"
+                                            />
+                                        )}
                                         <Icon size={17} weight={active ? 'fill' : 'regular'} aria-hidden="true" />
                                         <span>{item.label}</span>
                                         {item.badge ? <span className="badge badge-danger ml-auto tabular-nums" aria-label={item.badge === '!' ? t('admin.systemStatus.monitorSilent') : `${t('admin.systemStatus.openAlerts')}: ${item.badge}`}>{item.badge}</span> : null}

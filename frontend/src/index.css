@@ -1014,6 +1014,8 @@ select option {
         display: flex;
         align-items: center;
         gap: 8px;
+        position: relative;
+        isolation: isolate;
         width: 100%;
         min-height: var(--n-control-h);
         padding: 0 12px;
@@ -1031,7 +1033,24 @@ select option {
 
     .nav-item.is-active {
         color: rgb(var(--n-text-0));
+    }
+
+    /* The active fill is one element that slides to the new item (layoutId, Seat). */
+    .nav-fill {
+        position: absolute;
+        inset: 0;
+        z-index: -1;
+        border-radius: inherit;
         background-color: rgb(var(--n-control));
+        pointer-events: none;
+    }
+
+    .nav-label {
+        transition: opacity var(--small-move) var(--seat);
+    }
+
+    .nav-label[data-folded] {
+        opacity: 0;
     }
 
     .nav-item.is-active > svg {

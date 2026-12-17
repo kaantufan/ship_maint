@@ -1,6 +1,6 @@
 import * as React from 'react';
-import { motion, useReducedMotion } from 'framer-motion';
-import { seat, instant } from '../../lib/motion';
+import { motion } from 'framer-motion';
+import { seat, instant, useReducedMotion } from '../../lib/motion';
 import { cn } from '../../lib/utils';
 
 /**

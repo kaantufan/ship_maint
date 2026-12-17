@@ -1,3 +1,5 @@
+import { useEffect, useState } from 'react';
+
 /**
  * Framer Motion twins of the CSS motion tokens in index.css (--press, --quick, --small-move,
  * --enter, --leave, --seat, --ease). One place for durations and curves; components pass
@@ -21,3 +23,22 @@ export const surfaceOut = { type: 'tween', duration: 0.18, ease: STANDARD_EASE }
 /** Menus, selects, popovers: Seat in 160 ms, out 110 ms. */
 export const menuIn = { type: 'tween', duration: 0.16, ease: SEAT_EASE } as const;
 export const menuOut = { type: 'tween', duration: 0.11, ease: STANDARD_EASE } as const;
+
+const REDUCED_QUERY = '(prefers-reduced-motion: reduce)';
+
+/** True while the user asks for less motion. Components then use `instant` (or `reducedFade`) and skip transforms. */
+export function useReducedMotion(): boolean {
+    const [reduce, setReduce] = useState(
+        () => typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(REDUCED_QUERY).matches === true,
+    );
+    useEffect(() => {
+        if (typeof window.matchMedia !== 'function') return undefined;
+        const query = window.matchMedia(REDUCED_QUERY);
+        if (!query || typeof query.addEventListener !== 'function') return undefined;
+        const onChange = () => setReduce(query.matches === true);
+        onChange();
+        query.addEventListener('change', onChange);
+        return () => query.removeEventListener('change', onChange);
+    }, []);
+    return reduce;
+}
