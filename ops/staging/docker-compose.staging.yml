@@ -193,7 +193,11 @@ services:
     oom_score_adj: 500
     labels: *labels
     logging: *logging
-    user: node
+    # root inside the container: the named volume's root directory is root-owned, so `node` got EACCES on the first
+    # captured message and the server died. No capabilities, isolated network, script mounted read-only.
+    user: "0:0"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     working_dir: /opt/staging/mailcatch
     command: ["node", "server.js"]
     environment:
