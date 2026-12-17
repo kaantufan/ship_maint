@@ -82,6 +82,8 @@ describe('SyncIndicator', () => {
     it('is hidden on phones only while up to date', () => {
         const { container, rerender } = render(<SyncIndicator />);
         expect(container.firstElementChild).toHaveClass('max-sm:hidden');
+        // 768-1279 px: no room in the top bar (a 768 px tablet bar overflowed with it).
+        expect(container.firstElementChild).toHaveClass('md:max-xl:hidden');
         pending = 1;
         rerender(<SyncIndicator />);
         expect(container.firstElementChild).not.toHaveClass('max-sm:hidden');
