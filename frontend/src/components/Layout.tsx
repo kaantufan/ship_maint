@@ -14,7 +14,7 @@ import {
     CaretDoubleRight as ChevronsRight,
     CaretDown as ChevronDown,
     Shield,
-    Command,
+    MagnifyingGlass,
     CreditCard,
 } from '@phosphor-icons/react';
 import { useState, useEffect, useRef } from 'react';
@@ -255,13 +255,13 @@ export default function Layout() {
         return getRankDisplayName(user.rank) || t.personnel;
     };
 
-    const sidebarWidth = collapsed ? 'w-[72px]' : 'w-[256px]';
-    const contentMargin = collapsed ? 'md:ml-[72px]' : 'md:ml-[256px]';
+    const sidebarWidth = collapsed ? 'w-[76px]' : 'w-[248px]';
+    const contentMargin = collapsed ? 'md:ml-[76px]' : 'md:ml-[248px]';
 
     /* ── Sidebar nav item renderer — neutral row, accent icon when active ── */
     interface NavItemType { name: string; href: string; icon: any; dataTour?: string }
     // Called as a function (not mounted as a component) so the shared active fill survives re-renders.
-    // The icon lane is the same width folded or open (!ps-[17px] centres the icon in the 72px rail);
+    // The icon lane is the same width folded or open (!ps-[20px] centres the icon in the 76px rail);
     // the label fades instead of unmounting, so the destination keeps its name.
     const renderNavItem = (item: NavItemType) => (
         <NavLink
@@ -269,7 +269,7 @@ export default function Layout() {
             to={item.href}
             end={item.href === '/'}
             data-tour={item.dataTour}
-            className={({ isActive }) => `nav-item !ps-[17px] ${isActive ? 'is-active' : ''}`}
+            className={({ isActive }) => `nav-item !ps-[20px] ${isActive ? 'is-active' : ''}`}
             onClick={() => setSidebarOpen(false)}
             title={collapsed ? item.name : undefined}
         >
@@ -347,8 +347,7 @@ export default function Layout() {
                 id="primary-navigation-drawer"
                 aria-hidden={isDesktop ? undefined : !sidebarOpen}
                 className={`
-                    fixed top-0 left-0 z-50 h-full flex flex-col
-                    bg-n-bg
+                    rail fixed top-0 left-0 z-50 h-full flex flex-col
                     transition-[width,transform] duration-280 ease-cinematic
                     sidebar-border-r overflow-hidden
                     ${collapsed ? 'sidebar-collapsed' : 'sidebar-expanded'}
@@ -360,7 +359,7 @@ export default function Layout() {
                 {/* Wave layer removed for video background */}
                 {/* Logo */}
                 <div
-                    className={`relative z-10 flex items-center h-14 flex-shrink-0 border-b border-n-hairline ${collapsed ? 'justify-center px-2' : 'px-4'}`}
+                    className={`relative z-10 flex items-center h-16 flex-shrink-0 border-b border-n-hairline ${collapsed ? 'justify-center px-2' : 'px-5'}`}
                 >
                     {!collapsed ? (
                         <div className="flex items-center gap-3 flex-1 min-w-0">
@@ -373,7 +372,7 @@ export default function Layout() {
                                 )}
                             </div>
                             <div className="min-w-0">
-                                <span className="text-sm font-semibold text-n-text tracking-tight block">{branding.appTitle}</span>
+                                <span className="font-display text-[17px] leading-none font-semibold text-n-text uppercase tracking-[0.16em] block truncate">{branding.appTitle}</span>
                                 <span className="text-xs block truncate text-n-muted">{t.maintenanceSystem}</span>
                             </div>
                         </div>
@@ -485,7 +484,7 @@ export default function Layout() {
                 />
 
                 {/* ── Top header bar — Glass (theme-aware) ── */}
-                <header className="sticky top-0 z-30 h-14 header-glass">
+                <header className="sticky top-0 z-30 h-16 header-glass">
                     <div className="h-full flex items-center px-4 lg:px-6 gap-4 md:gap-2 lg:gap-4">
                         {/* Mobile menu */}
                         <button
@@ -519,6 +518,25 @@ export default function Layout() {
                             </Link>
                         )}
 
+                        {/* Search: the command palette, as a wide field (Ctrl/Cmd K) */}
+                        <button
+                            type="button"
+                            onClick={() => {
+                                // Dispatch custom event to open command palette
+                                const event = new KeyboardEvent('keydown', {
+                                    ctrlKey: true,
+                                    key: 'k',
+                                });
+                                window.dispatchEvent(event);
+                            }}
+                            className="searchbar hidden md:flex"
+                            title={i18t('layout.commandPaletteTitle')}
+                        >
+                            <MagnifyingGlass className="h-[18px] w-[18px] flex-shrink-0" aria-hidden="true" />
+                            <span className="min-w-0 flex-1 truncate text-start text-sm">{i18t('commandPalette.placeholder')}</span>
+                            <kbd className="kbd hidden lg:inline-flex">{IS_MAC ? '\u2318K' : 'Ctrl K'}</kbd>
+                        </button>
+
                         <div className="flex-1" />
 
                         {/* Right section */}
@@ -531,23 +549,6 @@ export default function Layout() {
                             <SyncIndicator />
 
                             <ThemeToggle collapsed />
-
-                            {/* Command Palette Trigger */}
-                            <button
-                                onClick={() => {
-                                    // Dispatch custom event to open command palette
-                                    const event = new KeyboardEvent('keydown', {
-                                        ctrlKey: true,
-                                        key: 'k',
-                                    });
-                                    window.dispatchEvent(event);
-                                }}
-                                className="hidden md:flex min-h-11 min-w-11 items-center justify-center gap-1.5 px-2 py-1.5 rounded-control text-n-muted hover:text-n-text hover:bg-n-hover transition-all duration-200"
-                                title={i18t('layout.commandPaletteTitle')}
-                            >
-                                <Command className="w-4 h-4" />
-                                <span className="hidden text-xs font-medium lg:inline">{IS_MAC ? '⌘K' : 'Ctrl K'}</span>
-                            </button>
 
                             <QRScanButton onScan={handleQrScan} />
                             <NotificationBell />

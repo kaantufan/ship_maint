@@ -15,6 +15,9 @@ const TONE_CLASS: Record<Tone, string> = {
     muted: 'badge-neutral',
 };
 
+/* Priority statuses show four bars filled up to their level, next to the words. */
+const PRIORITY_LEVEL: Record<string, number> = { CRITICAL: 4, HIGH: 3, MEDIUM: 2, LOW: 1 };
+
 /* ── Status type registry ─────────────────────────────────── */
 interface BadgeSpec {
     label: string;
@@ -75,8 +78,15 @@ export default function StatusBadge({
     // v7.4 A4: badge labels go through i18n (status.OPEN, status.PENDING, ...)
     const displayLabel = label ?? t(`status.${status}`, spec.label);
 
+    const level = PRIORITY_LEVEL[status];
+
     return (
         <span className={`${TONE_CLASS[spec.tone]} select-none ${className}`.trim()}>
+            {level && (
+                <span className="prio-bars" aria-hidden="true">
+                    {[1, 2, 3, 4].map((step) => <i key={step} className={step <= level ? 'on' : undefined} />)}
+                </span>
+            )}
             {displayLabel}
         </span>
     );

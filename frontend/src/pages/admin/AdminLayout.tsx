@@ -312,7 +312,7 @@ export default function AdminLayout() {
 
     return (
         <div className="min-h-screen bg-n-bg text-n-text">
-            <aside className="fixed inset-y-0 left-0 z-40 hidden w-[248px] border-r border-n-hairline bg-n-bg lg:flex lg:flex-col">
+            <aside className="rail fixed inset-y-0 left-0 z-40 hidden w-[248px] border-r border-n-hairline lg:flex lg:flex-col">
                 <div className="flex h-[var(--header-height)] items-center border-b border-n-hairline px-5">
                     <Link to="/admin" className="flex items-center gap-3" aria-label={t('nav.admin')}>
                         <span className="flex h-8 w-8 items-center justify-center rounded-btn bg-n-accent text-[rgb(var(--n-on-accent))]">
@@ -346,7 +346,7 @@ export default function AdminLayout() {
             {mobileOpen && (
                 <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-labelledby="admin-mobile-menu-title">
                     <button type="button" className="absolute inset-0 bg-[rgb(var(--n-scrim)/0.46)]" onClick={() => setMobileOpen(false)} aria-label={t('common.close')} />
-                    <aside ref={mobileMenuRef} id="admin-mobile-menu" className="relative flex h-full w-[min(86vw,320px)] flex-col border-r border-n-hairline bg-n-panel shadow-elevated">
+                    <aside ref={mobileMenuRef} id="admin-mobile-menu" className="rail relative flex h-full w-[min(86vw,320px)] flex-col border-r border-n-hairline shadow-elevated">
                         <div className="flex h-[var(--header-height)] items-center justify-between border-b border-n-hairline px-5">
                             <Link to="/admin" className="flex items-center gap-3" onClick={() => setMobileOpen(false)}>
                                 <span className="flex h-8 w-8 items-center justify-center rounded-btn bg-n-accent text-[rgb(var(--n-on-accent))]"><NerythLogo size={21} aria-hidden="true" /></span>
