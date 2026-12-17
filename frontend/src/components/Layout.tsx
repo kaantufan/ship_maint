@@ -374,7 +374,8 @@ export default function Layout() {
                             </div>
                             <div className="min-w-0">
                                 <span className="font-display text-[17px] leading-none font-semibold text-n-text uppercase tracking-[0.16em] block truncate">{branding.appTitle}</span>
-                                <span className="text-xs block truncate text-n-muted">{t.maintenanceSystem}</span>
+                                {/* Wraps onto a second line (never a half sentence); the folded rail shows only the mark. */}
+                                <span className="mt-1 block text-xs leading-4 text-n-muted line-clamp-2 break-words">{t.maintenanceSystem}</span>
                             </div>
                         </div>
                     ) : (
