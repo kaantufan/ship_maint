@@ -38,8 +38,13 @@ integrationDescribe.sequential('mobile supervisor review receipts on real dispos
         expect(fingerprintDatabaseIdentity(identity!)).toBe(environment.databaseFingerprint);
 
         const userId = id('manager');
+        const rankId = id('rank');
         const deviceId = id('device');
         const sessionId = id('session');
+        // Mobile review needs a rank with canApprove for a non-admin (rule since 96b1060a).
+        await prisma.rank.create({
+            data: { id: rankId, companyId: environment.companyId, name: 'Disposable approver', level: 50, canApprove: true },
+        });
         await prisma.user.create({
             data: {
                 id: userId,
@@ -49,6 +54,7 @@ integrationDescribe.sequential('mobile supervisor review receipts on real dispos
                 passwordHash: 'disposable-mobile-review-password-hash',
                 name: 'Disposable Mobile Review Manager',
                 role: UserRole.MANAGER,
+                rankId,
                 status: UserStatus.APPROVED,
                 isActive: true,
                 emailVerified: true,
