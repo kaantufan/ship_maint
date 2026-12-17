@@ -1,0 +1,41 @@
+# Build-only definitions for the staging images. The host has no buildx CLI plugin, so plain `docker build` cannot use
+# BuildKit; `docker compose build` (the path the live deploy.sh uses) brings its own builder client.
+# Nothing in this file is ever started: no ports, volumes or networks. Called only through stg_build in lib.sh.
+services:
+  app:
+    image: ${APP_IMAGE_NAME:?}
+    build:
+      context: ../..
+      dockerfile: Dockerfile.backend
+      target: production
+      args:
+        NERYTH_RELEASE_SHA: ${CANDIDATE_SHA:?}
+  dbtest:
+    image: ${TEST_IMAGE_NAME:?}
+    build:
+      context: ../..
+      dockerfile: Dockerfile.backend
+      target: builder
+  spa:
+    image: ${SPA_IMAGE_NAME:?}
+    build:
+      context: ../..
+      dockerfile: Dockerfile.frontend
+      target: builder
+      args:
+        NERYTH_RELEASE_SHA: ${CANDIDATE_SHA:?}
+        VITE_API_URL: ""
+        VITE_SOCKET_URL: ""
+        VITE_SENTRY_DSN: ""
+        VITE_TURNSTILE_SITE_KEY: 1x00000000000000000000AA
+        VITE_ENABLE_BRANDING: "false"
+        VITE_ENABLE_CUSTOM_DOMAINS: "false"
+        VITE_AI_ENABLED: "false"
+  frontend:
+    image: ${FRONTEND_IMAGE_NAME:?}
+    build:
+      context: ../..
+      dockerfile: ops/staging/Dockerfile.frontend.staging
+      args:
+        SPA_IMAGE: ${SPA_IMAGE_NAME:?}
+        NERYTH_RELEASE_SHA: ${CANDIDATE_SHA:?}

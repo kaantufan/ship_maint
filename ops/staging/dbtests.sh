@@ -60,7 +60,7 @@ if docker image inspect "$TEST_IMAGE_NAME" >/dev/null 2>&1; then
     log "image ${TEST_IMAGE_NAME} exists"
 else
     log_load "before test-image build (BuildKit in dockerd is not throttled by nice/ionice)"
-    DOCKER_BUILDKIT=1 ionice -c3 nice -n 19 docker build --pull=false --target builder -f Dockerfile.backend -t "$TEST_IMAGE_NAME" "$STG_DIR"
+    stg_build dbtest
 fi
 live_guard "$BEFORE"
 

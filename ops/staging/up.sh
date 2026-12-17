@@ -137,24 +137,21 @@ if docker network inspect "${STG_PROJECT}_net" >/dev/null 2>&1; then log "networ
 
 # ------------------------------------------------------------------------------------------------
 step "build images (sequential; BuildKit cache is shared with live but only ever added to)"
-# HONEST NOTE: nice/ionice below only lower the priority of the `docker build` CLI process. The build itself runs inside
+# HONEST NOTE: nice/ionice below only lower the priority of the `docker compose build` CLI process. The build itself runs inside
 # dockerd/BuildKit, which is NOT throttled by them, and the builds share CPU and disk with the live stack. What limits the
 # impact is: builds run one after the other (no parallel stages from us), load is printed before and after, and the live
 # monitor is checked first. Goal: do not turn the live monitor red. Watch `uptime` / the live monitor while this step runs.
-export DOCKER_BUILDKIT=1
 log_load "before builds"
-build() { # name, tag, args...
-    local name="$1" tag="$2"; shift 2
+build() { # service in docker-compose.build.yml, tag
+    local name="$1" tag="$2"
     if [ "$REBUILD" != "1" ] && docker image inspect "$tag" >/dev/null 2>&1; then log "image ${tag} exists, skipping ${name} (REBUILD=1 to force)"; return 0; fi
     log "building ${name} -> ${tag}"
-    ionice -c3 nice -n 19 docker build --pull=false -t "$tag" "$@" "$STG_DIR"
+    stg_build "$name"
+    docker image inspect "$tag" >/dev/null 2>&1 || die "build of ${name} finished but image ${tag} is not there"
 }
-build app "$APP_IMAGE_NAME" -f Dockerfile.backend --target production --build-arg "NERYTH_RELEASE_SHA=${CANDIDATE_SHA}"
-build spa "$SPA_IMAGE_NAME" -f Dockerfile.frontend --target builder \
-    --build-arg "NERYTH_RELEASE_SHA=${CANDIDATE_SHA}" --build-arg VITE_API_URL= --build-arg VITE_SOCKET_URL= --build-arg VITE_SENTRY_DSN= \
-    --build-arg VITE_TURNSTILE_SITE_KEY=1x00000000000000000000AA --build-arg VITE_ENABLE_BRANDING=false \
-    --build-arg VITE_ENABLE_CUSTOM_DOMAINS=false --build-arg VITE_AI_ENABLED=false
-build frontend "$FRONTEND_IMAGE_NAME" -f "${OPS_REL}/Dockerfile.frontend.staging" --build-arg "SPA_IMAGE=${SPA_IMAGE_NAME}" --build-arg "NERYTH_RELEASE_SHA=${CANDIDATE_SHA}"
+build app "$APP_IMAGE_NAME"
+build spa "$SPA_IMAGE_NAME"
+build frontend "$FRONTEND_IMAGE_NAME"
 log_load "after builds"
 live_guard "$LIVE_BEFORE"
 

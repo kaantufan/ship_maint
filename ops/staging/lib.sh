@@ -214,6 +214,14 @@ live_monitor_note() {
         warn "cannot read ${last}; live monitor state unknown"
     fi
 }
+# Plain `docker build` needs the buildx CLI plugin for BuildKit and this host has none. `docker compose build` (what the
+# live deploy.sh uses) brings its own builder client; docker-compose.build.yml holds the build-only definitions.
+stg_build() { # $1 = service in docker-compose.build.yml (app | spa | frontend | dbtest)
+    APP_IMAGE_NAME="$APP_IMAGE_NAME" SPA_IMAGE_NAME="$SPA_IMAGE_NAME" FRONTEND_IMAGE_NAME="$FRONTEND_IMAGE_NAME" \
+    TEST_IMAGE_NAME="$TEST_IMAGE_NAME" CANDIDATE_SHA="$CANDIDATE_SHA" DOCKER_BUILDKIT=1 \
+        ionice -c3 nice -n 19 docker compose -p "$STG_PROJECT" --env-file /dev/null \
+        -f "${STG_DIR}/${OPS_REL}/docker-compose.build.yml" build "$1"
+}
 log_load() { log "load: $(cut -d' ' -f1-3 /proc/loadavg)   $(free -m | awk '/^Mem:/ {printf "mem used %s MB, available %s MB", $3, $7}')  [$1]"; }
 
 # What the operator must add by hand. Printed only; this toolkit never changes iptables/ufw.
