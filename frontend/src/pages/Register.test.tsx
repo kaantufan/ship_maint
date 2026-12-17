@@ -120,9 +120,9 @@ describe('Register public evaluation surface', () => {
             email: 'pilot@example.com',
             turnstileToken: 'turnstile-token',
             acceptedTerms: true,
-            termsVersion: '2026-11-14',
+            termsVersion: '2026-12-17',
             acceptedPrivacy: true,
-            privacyVersion: '2026-11-14',
+            privacyVersion: '2026-12-17',
             marketingConsent: true,
         }));
         expect(screen.getByRole('heading', { name: 'register.pendingTitle' })).toBeInTheDocument();
