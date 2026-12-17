@@ -1624,7 +1624,8 @@
     "WORK_ORDER_EDIT_FORBIDDEN": "Nur die Person, die den Arbeitsauftrag erstellt hat, die zugewiesene Person oder ein Arbeitsauftragsverwalter kann ihn bearbeiten.",
     "COMPANY_INACTIVE": "Das Neryth-Konto dieses Unternehmens ist nicht aktiv: Der Testzeitraum oder das Abonnement ist abgelaufen oder das Konto ist gesperrt. Wenden Sie sich an den Neryth-Support: support.neryth@gmail.com.",
     "CUTOVER_WRITES_BLOCKED": "Speichern ist kurzzeitig angehalten, während Neryth aktualisiert wird. Versuchen Sie es in ein paar Minuten erneut.",
-    "ACCOUNT_LOCKED": "Zu viele fehlgeschlagene Versuche. Dieses Konto ist vorübergehend gesperrt. Versuchen Sie es in einigen Minuten erneut."
+    "ACCOUNT_LOCKED": "Zu viele fehlgeschlagene Versuche. Versuchen Sie es später erneut.",
+    "ACCOUNT_LOCKED_RETRY": "Zu viele fehlgeschlagene Versuche. Versuchen Sie es in {{duration}} erneut."
   },
   "chat": {
     "helpAssistant": "Hilfe-Assistent",

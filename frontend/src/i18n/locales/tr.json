@@ -1975,7 +1975,8 @@
     "WORK_ORDER_EDIT_FORBIDDEN": "Bu iş emrini yalnızca oluşturan kişi, atanan kişi ya da iş emirlerini yönetme izni olan biri düzenleyebilir.",
     "COMPANY_INACTIVE": "Bu şirketin Neryth hesabı aktif değil: deneme süresi ya da abonelik sona ermiş veya hesap askıya alınmış. Neryth destekle support.neryth@gmail.com adresinden iletişime geçin.",
     "CUTOVER_WRITES_BLOCKED": "Neryth güncellenirken kaydetme kısa bir süre için durduruldu. Birkaç dakika sonra tekrar deneyin.",
-    "ACCOUNT_LOCKED": "Çok fazla başarısız deneme yapıldı. Hesap geçici olarak kilitlendi. Birkaç dakika sonra tekrar deneyin."
+    "ACCOUNT_LOCKED": "Çok fazla başarısız deneme yapıldı. Daha sonra tekrar deneyin.",
+    "ACCOUNT_LOCKED_RETRY": "Çok fazla başarısız deneme yapıldı. {{duration}} sonra tekrar deneyin."
   },
   "photos": {
     "title": "Fotoğraflar",

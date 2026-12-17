@@ -82,11 +82,24 @@ describe('localizeApiErrorMessage', () => {
         expect(localizeApiErrorMessage('TURNSTILE_FAILED', 'raw')).toBe(en.errors.TURNSTILE_FAILED);
     });
 
-    it('translates the sign-in lockout (429 ACCOUNT_LOCKED) instead of showing the generic error', async () => {
+    it('shows the sign-in lockout wait from the server message, in minutes, then in hours rounded up', async () => {
         await i18next.changeLanguage('tr');
-        const turkish = localizeApiErrorMessage('ACCOUNT_LOCKED', 'Account temporarily locked. Try again in 5 minutes.');
-        expect(turkish).toBe(tr.errors.ACCOUNT_LOCKED);
-        expect(turkish).not.toBe(tr.errors.generic);
+        const wait = (message: string) => localizeApiErrorMessage('ACCOUNT_LOCKED', message, 429);
+        expect(wait('Account temporarily locked. Try again in 15 minutes.')).toBe('Çok fazla başarısız deneme yapıldı. 15 dakika sonra tekrar deneyin.');
+        expect(wait('Account temporarily locked. Try again in 1 minutes.')).toContain('1 dakika');
+        expect(wait('Account temporarily locked. Try again in 90 minutes.')).toContain('2 saat');
+        expect(wait('Account temporarily locked. Try again in 1440 minutes.')).toContain('24 saat');
+
+        await i18next.changeLanguage('en');
+        expect(wait('Account temporarily locked. Try again in 15 minutes.')).toBe('Too many failed attempts. Try again in 15 minutes.');
+        expect(wait('Account temporarily locked. Try again in 60 minutes.')).toBe('Too many failed attempts. Try again in 1 hour.');
+    });
+
+    it('claims no wait time when the lockout message has no number (re-authentication lockouts)', async () => {
+        await i18next.changeLanguage('tr');
+        const plain = localizeApiErrorMessage('ACCOUNT_LOCKED', 'Too many failed password attempts. Try again later.', 429);
+        expect(plain).toBe(tr.errors.ACCOUNT_LOCKED);
+        expect(plain).not.toMatch(/dakika|saat/);
         await i18next.changeLanguage('en');
     });
 

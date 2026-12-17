@@ -1975,7 +1975,8 @@
     "WORK_ORDER_EDIT_FORBIDDEN": "Only the work order's creator, its assignee or someone with the permission to manage work orders can edit it.",
     "COMPANY_INACTIVE": "This company's Neryth account is not active: the trial or subscription has ended, or the account is suspended. Contact Neryth support at support.neryth@gmail.com.",
     "CUTOVER_WRITES_BLOCKED": "Saving is paused for a short time while Neryth is being updated. Try again in a few minutes.",
-    "ACCOUNT_LOCKED": "Too many failed attempts. This account is temporarily locked. Try again in a few minutes."
+    "ACCOUNT_LOCKED": "Too many failed attempts. Try again later.",
+    "ACCOUNT_LOCKED_RETRY": "Too many failed attempts. Try again in {{duration}}."
   },
   "photos": {
     "title": "Photos",
