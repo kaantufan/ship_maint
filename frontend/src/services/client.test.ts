@@ -210,6 +210,22 @@ describe('axios client instance', () => {
             expect(location.href).toBe('/login?reason=expired&next=%2Fwork-orders%2Fwo-1%3Ftab%3Dchecklist%23step-2');
         });
 
+        it('a 401 answering /auth/refresh itself ends the session without a second refresh attempt', async () => {
+            const location = stubLocation();
+            const { api, requests } = await install((config) => { throw httpError(config, 401); });
+            const handlers = (api.interceptors.response as unknown as {
+                handlers: Array<{ rejected?: (error: unknown) => Promise<never> } | null>;
+            }).handlers;
+            const rejected = handlers.find(Boolean)?.rejected as (error: unknown) => Promise<never>;
+            const error = { config: { url: '/auth/refresh' }, response: { status: 401 } };
+
+            await expect(rejected(error)).rejects.toBe(error);
+
+            expect(requests).not.toContain('/auth/refresh');
+            expect(useAuthStore.getState().isAuthenticated).toBe(false);
+            expect(location.href).toBe('/login?reason=expired&next=%2Fwork-orders%2Fwo-1%3Ftab%3Dchecklist%23step-2');
+        });
+
         it.each([
             ['a lost connection', (config: InternalAxiosRequestConfig) => { throw new AxiosError('Network Error', AxiosError.ERR_NETWORK, config); }],
             ['a timeout', (config: InternalAxiosRequestConfig) => { throw new AxiosError('timeout of 30000ms exceeded', AxiosError.ECONNABORTED, config); }],
