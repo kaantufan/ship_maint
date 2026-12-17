@@ -168,6 +168,7 @@ write_allow_file() { # $1 = comma list of allowed client peers
         printf '\tabort @staging_denied\n'
         echo '}'
     } >"$tmp"
+    chmod 644 "$tmp" # Caddy (uid 1000) must read it even when the caller's umask is 077
     mv "$tmp" "$f"
 }
 
