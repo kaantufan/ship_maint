@@ -742,6 +742,40 @@ export const adminErrorsAPI = {
     get: async (id: string) => extractAdminData<AdminErrorDetail>((await adminApi.get(`/admin/errors/${id}`)).data),
 };
 
+export type AdminSystemStatusLevel = 'OK' | 'WARN' | 'FAIL';
+export interface AdminSystemStatusCheck {
+    key: string;
+    group: string;
+    status: AdminSystemStatusLevel | 'UNCHECKED';
+    stale: boolean;
+    parts: Record<string, AdminSystemStatusLevel>;
+    values: Record<string, number>;
+    openedAt: string | null;
+    lastSeenAt: string | null;
+    lastOkAt: string | null;
+    lastCheckedAt: string | null;
+    occurrences: number;
+    reopenCount: number;
+    seenAt: string | null;
+    resolvedAt: string | null;
+}
+export interface AdminSystemStatus {
+    overall: AdminSystemStatusLevel;
+    monitorStale: boolean;
+    lastCheckedAt: string | null;
+    unseen: number;
+    checks: AdminSystemStatusCheck[];
+}
+
+// Shared by the page, the menu badge and the dashboard card, so one request serves all three.
+export const ADMIN_SYSTEM_STATUS_KEY = ['admin', 'system-status'] as const;
+
+export const adminSystemStatusAPI = {
+    get: async () => extractAdminData<AdminSystemStatus>((await adminApi.get('/admin/system-status')).data),
+    // No keys marks every unseen entry.
+    markSeen: async (keys?: string[]) => { await adminApi.post('/admin/system-status/seen', keys ? { keys } : {}); },
+};
+
 export interface AdminReleaseIdentity { sha: string | null; builtAt: string | null }
 
 export const adminReleaseAPI = {

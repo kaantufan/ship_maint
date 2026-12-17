@@ -56,6 +56,7 @@ const mocks = vi.hoisted(() => {
             resetPassword: vi.fn(),
         },
         adminReleaseAPI: { backend: vi.fn() },
+        adminSystemStatusAPI: { get: vi.fn(), markSeen: vi.fn() },
         toast: { success: vi.fn(), error: vi.fn() },
     };
 });
@@ -72,6 +73,8 @@ vi.mock('../../services/adminApi', async (importOriginal) => {
         adminTenantUsersAPI: mocks.adminTenantUsersAPI,
         adminUsersAPI: mocks.adminUsersAPI,
         adminReleaseAPI: mocks.adminReleaseAPI,
+        ADMIN_SYSTEM_STATUS_KEY: actual.ADMIN_SYSTEM_STATUS_KEY,
+        adminSystemStatusAPI: mocks.adminSystemStatusAPI,
     };
 });
 
@@ -424,11 +427,27 @@ describe('Admin authentication shell', () => {
         renderQuery(<Routes><Route path="/admin/*" element={<AdminLayout />}><Route index element={<p>dashboard outlet</p>} /></Route></Routes>, ['/admin']);
         await screen.findByText('dashboard outlet');
         expect(screen.queryByRole('link', { name: 'admin.errorReports.title' })).toBeNull();
+        expect(screen.queryByRole('link', { name: /admin\.systemStatus\.title/ })).toBeNull();
+        expect(mocks.adminSystemStatusAPI.get).not.toHaveBeenCalled();
         expect(screen.getAllByRole('link', { name: 'feedback.support.inbox' }).length).toBeGreaterThan(0);
 
         const withErrors = { ...adminUser, permissions: [...adminUser.permissions, 'security.read'] as const };
+        mocks.adminSystemStatusAPI.get.mockResolvedValue({ overall: 'FAIL', monitorStale: false, lastCheckedAt: null, unseen: 2, checks: [] });
         useAdminStore.setState({ adminUser: withErrors });
         expect((await screen.findAllByRole('link', { name: 'admin.errorReports.title' })).length).toBeGreaterThan(0);
+        // The menu entry carries the number of unseen alerts as text, not only as colour.
+        expect((await screen.findAllByRole('link', { name: /admin\.systemStatus\.title/ })).length).toBeGreaterThan(0);
+        expect((await screen.findAllByLabelText('admin.systemStatus.openAlerts: 2')).length).toBeGreaterThan(0);
+    });
+
+    it('shows ! instead of an empty badge in the menu while the monitor is not reporting', async () => {
+        mocks.adminSystemStatusAPI.get.mockResolvedValue({ overall: 'FAIL', monitorStale: true, lastCheckedAt: null, unseen: 0, checks: [] });
+        renderQuery(<Routes><Route path="/admin/*" element={<AdminLayout />}><Route index element={<p>dashboard outlet</p>} /></Route></Routes>, ['/admin']);
+        await screen.findByText('dashboard outlet');
+        useAdminStore.setState({ adminUser: { ...adminUser, permissions: [...adminUser.permissions, 'security.read'] as const } });
+
+        const badges = await screen.findAllByLabelText('admin.systemStatus.monitorSilent');
+        expect(badges[0]).toHaveTextContent('!');
     });
 
     it('validates an in-memory bootstrap session before attempting refresh', async () => {

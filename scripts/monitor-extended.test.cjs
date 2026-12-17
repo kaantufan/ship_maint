@@ -230,6 +230,7 @@ test('alert throttle setting is validated, documented and never touches the exit
   assert.match(source, /FAILED_CHECKS_FILE=\$\(mktemp [^\n]*\) \|\| FAILED_CHECKS_FILE=""/);
   // Suppression happens inside send_failure_alert, which every caller already ignores
   // (`|| true`) before `exit 1`: the status deploy.sh's health gate reads is unchanged.
-  assert.match(source, /send_failure_alert "\$readiness_errors" \|\| true\n    exit 1/);
+  // The readiness branch may skip the mail only when the System status panel holds this run's result (see monitor-report.test.cjs).
+  assert.match(source, /send_failure_alert "\$readiness_errors" \|\| true\n    elif [\s\S]*?\n    fi\n    exit 1/);
   assert.match(source, /send_failure_alert 1 \|\| true\n            exit 1/);
 });
