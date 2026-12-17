@@ -1180,11 +1180,12 @@ select option {
     /* Top-bar search: a wide, clearly bordered field (display comes from the utilities on the element). */
     .searchbar {
         align-items: center;
+        justify-content: center;
         gap: 10px;
-        flex: 0 1 520px;
-        min-width: 0;
+        flex: none;
+        min-width: var(--n-control-h);
         min-height: var(--n-control-h);
-        padding: 0 8px 0 14px;
+        padding: 0;
         border-radius: var(--n-radius-container);
         border: 1px solid rgb(var(--n-border-strong));
         background-color: rgb(var(--n-bg-0));
@@ -1196,6 +1197,16 @@ select option {
     .searchbar:hover {
         border-color: rgb(var(--n-accent));
         background-color: rgb(var(--n-panel));
+    }
+
+    /* From 1280 px the full field: it takes the leftover space and gives way first (never below 8rem). */
+    @media (min-width: 1280px) {
+        .searchbar {
+            flex: 0 1 520px;
+            justify-content: flex-start;
+            min-width: 8rem;
+            padding: 0 8px 0 14px;
+        }
     }
 
     .kbd,
