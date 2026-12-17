@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
     adminErrorsAPI: { summary: vi.fn(), groups: vi.fn(), get: vi.fn() },
     tenantsAPI: { getAll: vi.fn() },
     adminReleaseAPI: { backend: vi.fn() },
+    adminSystemStatusAPI: { get: vi.fn(), markSeen: vi.fn() },
     frontendSha: vi.fn(),
 }));
 
@@ -25,6 +26,8 @@ vi.mock('../../services/adminApi', async (importOriginal) => {
         adminErrorsAPI: mocks.adminErrorsAPI,
         tenantsAPI: mocks.tenantsAPI,
         adminReleaseAPI: mocks.adminReleaseAPI,
+        ADMIN_SYSTEM_STATUS_KEY: actual.ADMIN_SYSTEM_STATUS_KEY,
+        adminSystemStatusAPI: mocks.adminSystemStatusAPI,
     };
 });
 
@@ -78,6 +81,7 @@ beforeEach(() => {
     mocks.tenantsAPI.getAll.mockResolvedValue({ data: [{ id: 'company-1', name: 'Acme Marine' }] });
     mocks.adminReleaseAPI.backend.mockResolvedValue({ sha: null, builtAt: null });
     mocks.frontendSha.mockReturnValue(null);
+    mocks.adminSystemStatusAPI.get.mockResolvedValue({ overall: 'OK', monitorStale: false, lastCheckedAt: null, unseen: 0, checks: [] });
 });
 
 describe('operator support inbox', () => {
@@ -265,6 +269,40 @@ describe('operator landing signals', () => {
         expect(open).toHaveAttribute('href', '/admin/support?status=OPEN');
         expect(screen.getByText('admin.signals.newFeedback').closest('a')).toHaveAttribute('href', '/admin/support?tab=feedback&status=NEW');
         expect(screen.getByText('admin.signals.newErrorGroups').closest('a')).toHaveTextContent('2');
+    });
+
+    it('links the open system alerts card to the system status page and counts open checks only', async () => {
+        mocks.adminSupportAPI.summary.mockResolvedValue({ openThreads: 0, unreadThreads: 0, newFeedback: 0 });
+        mocks.adminErrorsAPI.summary.mockResolvedValue({ serverGroups24h: 0, capped: false });
+        const check = (key: string, status: string) => ({ key, status });
+        mocks.adminSystemStatusAPI.get.mockResolvedValue({ overall: 'FAIL', monitorStale: false, lastCheckedAt: null, unseen: 1, checks: [check('host-tls', 'FAIL'), check('host-queues', 'WARN'), check('host-backup', 'OK'), check('host-email', 'UNCHECKED')] });
+        renderPage(<AdminOperatorSignals />, '/admin');
+
+        const card = (await screen.findByText('admin.systemStatus.openAlerts')).closest('a')!;
+        expect(card).toHaveAttribute('href', '/admin/system');
+        await waitFor(() => expect(card).toHaveTextContent('2'));
+    });
+
+    it('does not show zero open alerts while the monitor is not reporting', async () => {
+        mocks.adminSupportAPI.summary.mockResolvedValue({ openThreads: 0, unreadThreads: 0, newFeedback: 0 });
+        mocks.adminErrorsAPI.summary.mockResolvedValue({ serverGroups24h: 0, capped: false });
+        mocks.adminSystemStatusAPI.get.mockResolvedValue({ overall: 'FAIL', monitorStale: true, lastCheckedAt: null, unseen: 0, checks: [] });
+        renderPage(<AdminOperatorSignals />, '/admin');
+
+        const card = (await screen.findByText('admin.systemStatus.openAlerts')).closest('a')!;
+        await waitFor(() => expect(card).toHaveTextContent('admin.systemStatus.monitorSilent'));
+        expect(card).toHaveTextContent('—');
+        expect(card).not.toHaveTextContent(/(^|\D)0(\D|$)/);
+    });
+
+    it('marks a failed system status count instead of showing zero', async () => {
+        mocks.adminSupportAPI.summary.mockResolvedValue({ openThreads: 0, unreadThreads: 0, newFeedback: 0 });
+        mocks.adminErrorsAPI.summary.mockResolvedValue({ serverGroups24h: 0, capped: false });
+        mocks.adminSystemStatusAPI.get.mockRejectedValue(new Error('offline'));
+        renderPage(<AdminOperatorSignals />, '/admin');
+
+        const card = (await screen.findByText('admin.systemStatus.openAlerts')).closest('a')!;
+        await waitFor(() => expect(card).toHaveTextContent('admin.inbox.loadFailed'));
     });
 
     it('marks failed counts instead of showing zero, and hides what the role cannot read', async () => {

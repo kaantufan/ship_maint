@@ -21,6 +21,7 @@ import logger from '../config/logger';
 import { requireAdminPermission } from '../middleware/adminAuthorization';
 import { writeAdminAudit } from '../services/adminAuditService';
 import { ERROR_TRACKING_RETENTION_DAYS } from '../services/errorTrackingRetentionService';
+import { SERVER_ERROR_WHERE } from '../services/errorTrackingScope';
 import { sanitizeErrorText } from '../utils/errorTextRedaction';
 
 const router = Router();
@@ -31,8 +32,7 @@ const SUMMARY_GROUP_CAP = 1000;
 const SUMMARY_CACHE_MS = 60 * 1000;
 
 const BROWSER_WHERE: Prisma.ErrorTrackingLogWhereInput = { method: null };
-// The method keeps anonymous reports that claim type SERVER_ERROR out of the server bucket.
-const SERVER_WHERE: Prisma.ErrorTrackingLogWhereInput = { type: 'SERVER_ERROR', method: { not: null } };
+const SERVER_WHERE = SERVER_ERROR_WHERE;
 type Source = 'server' | 'browser';
 const SOURCE_WHERE: Record<Source, Prisma.ErrorTrackingLogWhereInput> = {
     server: SERVER_WHERE,

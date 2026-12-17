@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { Link, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
@@ -8,6 +9,7 @@ import {
     CircleNotch as Loader2,
     List,
     MagnifyingGlass,
+    Pulse,
     SignOut,
     SquaresFour,
     ShieldCheck,
@@ -16,7 +18,7 @@ import {
     X,
 } from '@phosphor-icons/react';
 import { useAdminCan, useAdminStore } from '../../store/adminStore';
-import { adminAuthAPI } from '../../services/adminApi';
+import { ADMIN_SYSTEM_STATUS_KEY, adminAuthAPI, adminSystemStatusAPI } from '../../services/adminApi';
 import NerythLogo from '../../components/NerythLogo';
 import AdminStepUpDialog from '../../components/admin/AdminStepUpDialog';
 import { Button } from '../../components/ui/button';
@@ -29,6 +31,7 @@ interface NavItem {
     label: string;
     icon: typeof SquaresFour;
     exact?: boolean;
+    badge?: number | string;
 }
 
 const ROLE_LABEL_KEYS: Record<AdminRole, string> = {
@@ -157,6 +160,11 @@ export default function AdminLayout() {
     }, [mobileOpen]);
 
     const canReadErrors = useAdminCan('security.read');
+    // Same query key as the page and the dashboard card; hidden tabs do not poll.
+    const systemStatus = useQuery({ queryKey: ADMIN_SYSTEM_STATUS_KEY, queryFn: () => adminSystemStatusAPI.get(), enabled: canReadErrors && !isRecoveryRestricted, refetchInterval: 60_000 });
+    // A monitor that is not reporting must not look like zero alerts.
+    const monitorSilent = Boolean(systemStatus.data?.monitorStale);
+    const unseenAlerts = monitorSilent ? '!' : (systemStatus.data?.unseen ?? 0);
     const navGroups = useMemo(() => {
         const overview: NavItem[] = [
             { to: '/admin', label: t('nav.dashboard'), icon: SquaresFour, exact: true },
@@ -166,7 +174,10 @@ export default function AdminLayout() {
             { to: '/admin/ai-usage', label: t('admin.dashboard.aiUsage'), icon: ChartLineUp },
             { to: '/admin/support', label: t('feedback.support.inbox'), icon: ChatCircleText },
             // The error view needs security.read; the support role would only see a load failure.
-            ...(canReadErrors ? [{ to: '/admin/errors', label: t('admin.errorReports.title'), icon: Bug }] : []),
+            ...(canReadErrors ? [
+                { to: '/admin/system', label: t('admin.systemStatus.title'), icon: Pulse, badge: unseenAlerts },
+                { to: '/admin/errors', label: t('admin.errorReports.title'), icon: Bug },
+            ] : []),
         ];
         const access: NavItem[] = [
             { to: '/admin/security', label: t('admin.security.title'), icon: ShieldCheck },
@@ -184,7 +195,7 @@ export default function AdminLayout() {
                 { label: t('nav.management'), items: tenants },
             ];
         return groups.filter((group) => group.items.length > 0);
-    }, [canReadErrors, isRecoveryRestricted, t]);
+    }, [canReadErrors, isRecoveryRestricted, t, unseenAlerts]);
 
     const filteredItems = navGroups.flatMap((group) => group.items)
         .filter((item) => !search || foldForSearch(item.label).includes(foldForSearch(search)));
@@ -277,6 +288,7 @@ export default function AdminLayout() {
                                     >
                                         <Icon size={17} weight={active ? 'fill' : 'regular'} aria-hidden="true" />
                                         <span>{item.label}</span>
+                                        {item.badge ? <span className="badge badge-danger ml-auto tabular-nums" aria-label={item.badge === '!' ? t('admin.systemStatus.monitorSilent') : `${t('admin.systemStatus.openAlerts')}: ${item.badge}`}>{item.badge}</span> : null}
                                     </Link>
                                 );
                             })}
