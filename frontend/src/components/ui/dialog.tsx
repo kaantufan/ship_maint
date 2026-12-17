@@ -1,8 +1,12 @@
 import * as React from 'react';
 import { createPortal } from 'react-dom';
+import { AnimatePresence, motion, type HTMLMotionProps } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 import { cn } from '../../lib/utils';
 import { X } from '@phosphor-icons/react';
+import {
+    SURFACE_SCALE, getTriggerPoint, originFor, reducedFade, scrimIn, surfaceIn, surfaceOut, useReducedMotion,
+} from '../../lib/motion';
 
 /**
  * Neryth 4.0 Dialog/Modal Component
@@ -86,6 +90,14 @@ export const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps
         const contentRef = React.useRef<HTMLDivElement>(null);
         const [portalTarget, setPortalTarget] = React.useState<HTMLElement | null>(null);
         React.useImperativeHandle(ref, () => contentRef.current!);
+        const reduceMotion = useReducedMotion();
+        const [origin, setOrigin] = React.useState('center');
+
+        // Grow from the control that opened the dialog: runs before paint, before focus moves in.
+        React.useLayoutEffect(() => {
+            if (!open || !contentRef.current) return;
+            setOrigin(originFor(contentRef.current.getBoundingClientRect(), getTriggerPoint()));
+        }, [open, portalTarget]);
 
         // Get portal target on mount
         React.useEffect(() => {
@@ -144,30 +156,39 @@ export const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps
             };
         }, [open]);
 
-        if (!open || !portalTarget) return null;
+        if (!portalTarget) return null;
 
         return createPortal(
-            <>
-                {/* Backdrop */}
-                <div
-                    className="fixed inset-0 z-50 bg-[rgb(var(--n-scrim)/0.46)] animate-fade-in"
-                    onClick={() => onOpenChange(false)}
-                    aria-hidden="true"
-                />
-
-                {/* Dialog */}
-                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 pointer-events-none">
-                    <div
+            <AnimatePresence>
+                {open && (
+                    <motion.div
+                        key="dialog-scrim"
+                        className="fixed inset-0 z-50 bg-[rgb(var(--n-scrim)/0.46)]"
+                        initial={{ opacity: 0 }}
+                        animate={{ opacity: 1, transition: reduceMotion ? reducedFade : scrimIn }}
+                        exit={{ opacity: 0, pointerEvents: 'none', transition: reduceMotion ? reducedFade : surfaceOut }}
+                        onClick={() => onOpenChange(false)}
+                        aria-hidden="true"
+                    />
+                )}
+                {open && (
+                <div key="dialog-layer" className="fixed inset-0 z-50 flex items-center justify-center p-4 pointer-events-none">
+                    <motion.div
                         ref={contentRef}
                         role="dialog"
                         aria-modal="true"
+                        style={{ transformOrigin: origin }}
+                        initial={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: SURFACE_SCALE }}
+                        animate={{ opacity: 1, scale: 1, transition: reduceMotion ? reducedFade : surfaceIn }}
+                        exit={reduceMotion
+                            ? { opacity: 0, transition: reducedFade }
+                            : { opacity: 0, scale: SURFACE_SCALE, transition: surfaceOut }}
                         className={cn(
                             'dialog relative w-full max-w-lg pointer-events-auto',
                             'max-h-[calc(100dvh-2rem)] overflow-y-auto',
-                            'animate-scale-in',
                             className
                         )}
-                        {...props}
+                        {...(props as unknown as HTMLMotionProps<'div'>)}
                     >
                         {children}
 
@@ -179,9 +200,10 @@ export const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps
                         >
                             <X size={18} aria-hidden="true" />
                         </button>
-                    </div>
+                    </motion.div>
                 </div>
-            </>,
+                )}
+            </AnimatePresence>,
             portalTarget
         );
     }

@@ -17,6 +17,13 @@ export const instant = { duration: 0 } as const;
 /** Reduced motion: the longest a cross-fade may take. */
 export const reducedFade = { type: 'tween', duration: 0.1, ease: STANDARD_EASE } as const;
 
+/** Scrim behind a surface: 200 ms standard in, leaves with the surface. */
+export const scrimIn = { type: 'tween', duration: 0.2, ease: STANDARD_EASE } as const;
+/** Scale a surface grows from (and returns to) while it travels to or from its trigger. */
+export const SURFACE_SCALE = 0.94;
+/** Menus, selects, popovers, tooltips start a little closer to full size. */
+export const MENU_SCALE = 0.96;
+
 /** Surface that opens from its trigger: Seat in, standard out about 30% faster. */
 export const surfaceIn = { type: 'tween', duration: 0.26, ease: SEAT_EASE } as const;
 export const surfaceOut = { type: 'tween', duration: 0.18, ease: STANDARD_EASE } as const;
@@ -41,4 +48,29 @@ export function useReducedMotion(): boolean {
         return () => query.removeEventListener('change', onChange);
     }, []);
     return reduce;
+}
+
+/** Last element the user pressed; Safari does not focus a button on click. */
+let lastPressed: Element | null = null;
+if (typeof document !== 'undefined') {
+    document.addEventListener('pointerdown', (event) => { lastPressed = event.target instanceof Element ? event.target : null; }, true);
+}
+
+/**
+ * Centre of the element that opened a surface (the focused element, else the last one pressed),
+ * in viewport px, or null when there is none. Call it before focus moves into the surface.
+ */
+export function getTriggerPoint(): { x: number; y: number } | null {
+    const active = document.activeElement;
+    const source = active && active !== document.body && active.isConnected ? active : lastPressed;
+    if (!source || !source.isConnected) return null;
+    const rect = source.getBoundingClientRect();
+    if (rect.width === 0 && rect.height === 0) return null;
+    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+}
+
+/** CSS transform-origin that points a surface's box at a viewport point (centre when there is none). */
+export function originFor(box: DOMRect, point: { x: number; y: number } | null): string {
+    if (!point) return 'center';
+    return `${Math.round(point.x - box.left)}px ${Math.round(point.y - box.top)}px`;
 }
