@@ -16,7 +16,7 @@ wait_live_quiet
 live_monitor_note
 log_load "before"
 need_cmd docker
-GATES_IMAGE_NAME="${TEST_IMAGE_NAME}-gates3" # bump the suffix when the gates build in docker-compose.build.yml changes
+GATES_IMAGE_NAME="${TEST_IMAGE_NAME}-gates4" # bump the suffix when the gates build in docker-compose.build.yml changes
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
@@ -33,7 +33,7 @@ live_guard "$BEFORE"
 step "gates (serial, 1 CPU, no network; output reduced to PASS/FAIL and failing test names)"
 set +e
 timeout -k 30 5400 docker run --rm --init --network none --memory 3g --cpus 1 --cpu-shares 128 --oom-score-adj 500 \
-    --label ops.neryth.linuxgates=1 -v "${STG_DIR}:/repo:ro" -e CANDIDATE_SHA="$CANDIDATE_SHA" \
+    --label ops.neryth.linuxgates=1 -v "${STG_DIR}:/repo:ro" -e CANDIDATE_SHA="$CANDIDATE_SHA" -e ONLY="${ONLY:-}" \
     "$GATES_IMAGE_NAME" bash "/repo/${OPS_REL}/linuxgates-inner.sh"
 RC=$?
 set -e

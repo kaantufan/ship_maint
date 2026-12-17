@@ -18,6 +18,7 @@ FAILED=0
 plain() { sed 's/\x1b\[[0-9;]*m//g' "/work/out/$1.log"; }
 gate() { # name, timeout in seconds, command...
     local name="$1" limit="$2" t0=$SECONDS rc counts; shift 2
+    [ -z "${ONLY:-}" ] || [ "$ONLY" = "$name" ] || return 0 # ONLY=<gate> reruns one gate
     timeout -k 15 "$limit" "$@" >"/work/out/${name}.log" 2>&1; rc=$?
     counts="$(plain "$name" | grep -E '^(#|ℹ) (tests|pass|fail|skipped) [0-9]|^ *(Test Files|Tests) ' | tr -s ' ' | tr '\n' ';' | cut -c1-400)"
     if [ "$rc" = 0 ]; then echo "PASS ${name} ($((SECONDS - t0)) s) ${counts}"; return 0; fi
