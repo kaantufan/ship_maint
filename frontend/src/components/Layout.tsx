@@ -500,7 +500,8 @@ export default function Layout() {
                         </button>
 
                         {/* Breadcrumbs */}
-                        <div className="hidden min-w-0 overflow-hidden whitespace-nowrap xl:block">
+                        {/* Never squeezed: it is whole or absent (from 1440 px up, where the search field can give way). */}
+                        <div className="hidden flex-shrink-0 whitespace-nowrap min-[1440px]:block">
                             <Breadcrumbs />
                         </div>
 

@@ -49,7 +49,7 @@ export default function SyncIndicator() {
     return (
         <div className="flex items-center gap-1.5 px-1" title={label || undefined}>
             <NerythLogo state={state} size={18} className={state === 'offline' ? 'text-n-warn' : 'text-n-accent'} />
-            <span className="sr-only text-[13px] leading-[18px] text-n-muted lg:not-sr-only">{label}</span>
+            <span className="sr-only text-[13px] leading-[18px] text-n-muted 2xl:not-sr-only">{label}</span>
             <span role="status" className="sr-only">{announced && t(LABEL_KEY[announced])}</span>
         </div>
     );
