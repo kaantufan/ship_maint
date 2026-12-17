@@ -1221,7 +1221,7 @@
       "available": "{{count}} kişilik boş yer var",
       "available_other": "{{count}} kişilik boş yer var",
       "full": "Boş yer kalmadı",
-      "description": "Sınıra yöneticiler, müdürler ve teknisyenler sayılır. Talep edenler ve görüntüleyiciler ücretsiz ve sınırsızdır. Bekleyen ve pasif hesaplar sayılmaz.",
+      "description": "Sınıra yöneticiler, müdürler ve teknisyenler sayılır; henüz daveti kabul etmemiş bekleyen kullanıcılar da dahildir. Talep edenler ve görüntüleyiciler ücretsiz ve sınırsızdır. Pasif hesaplar sayılmaz.",
       "loadFailed": "Personel kontenjanı yüklenemedi."
     },
     "allFacilities": "Tüm tesisler",

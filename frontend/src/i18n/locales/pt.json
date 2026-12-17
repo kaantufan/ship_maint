@@ -1181,7 +1181,7 @@
       "available": "{{count}} vaga disponível",
       "available_other": "{{count}} vagas disponíveis",
       "full": "Não há vagas disponíveis",
-      "description": "Contam no limite administradores, gerentes e técnicos. Solicitantes e visualizadores são gratuitos e ilimitados. Contas pendentes e inativas não contam.",
+      "description": "Contam no limite administradores, gerentes e técnicos, inclusive os convidados que ainda não aceitaram. Solicitantes e visualizadores são gratuitos e ilimitados. Contas inativas não contam.",
       "loadFailed": "Não foi possível carregar a capacidade de pessoal."
     },
     "allFacilities": "Todas as instalações",

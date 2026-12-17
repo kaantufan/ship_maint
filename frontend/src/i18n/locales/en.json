@@ -1221,7 +1221,7 @@
       "available": "{{count}} place available",
       "available_other": "{{count}} places available",
       "full": "No places available",
-      "description": "Admins, managers and technicians count toward the limit. Requesters and viewers are free and unlimited. Pending and inactive accounts do not count.",
+      "description": "Admins, managers and technicians count toward the limit, including invited people who have not accepted yet. Requesters and viewers are free and unlimited. Inactive accounts do not count.",
       "loadFailed": "Personnel capacity could not be loaded."
     },
     "allFacilities": "All facilities",

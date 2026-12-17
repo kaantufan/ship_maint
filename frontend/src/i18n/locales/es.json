@@ -1181,7 +1181,7 @@
       "available": "{{count}} plaza disponible",
       "available_other": "{{count}} plazas disponibles",
       "full": "No quedan plazas disponibles",
-      "description": "Cuentan para el límite los administradores, gerentes y técnicos. Los solicitantes y observadores son gratuitos e ilimitados. Las cuentas pendientes e inactivas no cuentan.",
+      "description": "Cuentan para el límite los administradores, gerentes y técnicos, también los invitados que aún no han aceptado. Los solicitantes y observadores son gratuitos e ilimitados. Las cuentas inactivas no cuentan.",
       "loadFailed": "No se pudo cargar la capacidad de personal."
     },
     "allFacilities": "Todas las instalaciones",

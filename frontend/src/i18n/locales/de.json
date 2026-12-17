@@ -1181,7 +1181,7 @@
       "available": "{{count}} Platz verfügbar",
       "available_other": "{{count}} Plätze verfügbar",
       "full": "Keine Plätze verfügbar",
-      "description": "Auf das Limit zählen Admins, Manager und Techniker. Antragsteller und Betrachter sind kostenlos und unbegrenzt. Ausstehende und inaktive Konten zählen nicht.",
+      "description": "Auf das Limit zählen Admins, Manager und Techniker, auch eingeladene Personen, die die Einladung noch nicht angenommen haben. Antragsteller und Betrachter sind kostenlos und unbegrenzt. Inaktive Konten zählen nicht.",
       "loadFailed": "Die Personalkapazität konnte nicht geladen werden."
     },
     "allFacilities": "Alle Standorte",

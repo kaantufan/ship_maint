@@ -1181,7 +1181,7 @@
       "available": "{{count}} place disponible",
       "available_other": "{{count}} places disponibles",
       "full": "Aucune place disponible",
-      "description": "Les administrateurs, responsables et techniciens comptent dans la limite. Les demandeurs et observateurs sont gratuits et illimités. Les comptes en attente et inactifs ne comptent pas.",
+      "description": "Les administrateurs, responsables et techniciens comptent dans la limite, y compris les personnes invitées qui n'ont pas encore accepté. Les demandeurs et observateurs sont gratuits et illimités. Les comptes inactifs ne comptent pas.",
       "loadFailed": "La capacité du personnel n’a pas pu être chargée."
     },
     "allFacilities": "Toutes les installations",
