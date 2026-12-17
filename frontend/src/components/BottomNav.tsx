@@ -211,7 +211,7 @@ export default function BottomNav({ capabilities }: { capabilities?: CapabilityM
                                             <Icon className={`w-5 h-5 transition-transform ${isActive ? 'scale-110' : ''}`} />
                                             {isActive && (
                                                 <motion.div
-                                                    className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-full bg-n-accent"
+                                                    className="absolute -top-2.5 inset-x-0 mx-auto w-1.5 h-1.5 rounded-full bg-n-accent"
                                                     layoutId="bottomNavIndicator"
                                                     transition={{ duration: 0.2, ease: [0.4, 0, 0.2, 1] }}
                                                 />

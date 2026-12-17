@@ -11,7 +11,7 @@
  */
 import React from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, fireEvent, act } from '@testing-library/react';
+import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
 import {
     Dialog, DialogTrigger, DialogContent, DialogHeader,
     DialogTitle, DialogDescription, DialogFooter,
@@ -107,6 +107,19 @@ describe('Dialog — onOpenChange', () => {
         fireEvent.click(closeBtn);
 
         expect(onOpenChange).toHaveBeenCalledWith(false);
+    });
+
+    it('stops taking clicks while it plays its exit animation', async () => {
+        const tree = (open: boolean) => (
+            <Dialog open={open}>
+                <DialogContent><p>Content</p></DialogContent>
+            </Dialog>
+        );
+        const { rerender } = render(tree(true));
+        const panel = await screen.findByRole('dialog');
+        rerender(tree(false));
+        // Framer keeps the node mounted for the exit and writes the exit target as inline style.
+        await waitFor(() => expect(panel.style.pointerEvents).toBe('none'));
     });
 
     it('Escape key handling: keyDown event fires without error when dialog open', async () => {

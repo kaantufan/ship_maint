@@ -6,18 +6,19 @@ import SyncIndicator, { resolveSyncState } from './SyncIndicator';
 
 const network = { isOnline: true };
 let pending = 0;
+let statuses: string[] = [];
 
 vi.mock('../store/networkStore', () => ({
     useNetworkStore: (selector: (state: { isOnline: boolean }) => unknown) => selector({ isOnline: network.isOnline }),
 }));
-vi.mock('@tanstack/react-query', () => ({ useIsMutating: () => pending }));
+vi.mock('@tanstack/react-query', () => ({ useIsMutating: () => pending, useMutationState: () => statuses }));
 vi.mock('react-i18next', () => ({
     useTranslation: () => ({
         t: (key: string) => ({ 'offline.offline': 'Offline', 'offline.syncing': 'Syncing', 'offline.upToDate': 'Up to date' }[key] ?? key),
     }),
 }));
 
-beforeEach(() => { network.isOnline = true; pending = 0; });
+beforeEach(() => { network.isOnline = true; pending = 0; statuses = []; });
 
 describe('resolveSyncState', () => {
     it('offline wins, pending writes mean syncing, nothing pending is up to date', () => {
@@ -31,19 +32,59 @@ describe('resolveSyncState', () => {
 describe('SyncIndicator', () => {
     it('shows the mark state next to its words', () => {
         const { container, rerender } = render(<SyncIndicator />);
-        expect(screen.getByRole('status')).toHaveTextContent('Up to date');
+        expect(container).toHaveTextContent('Up to date');
         expect(container.querySelector('svg')).toHaveAttribute('data-state', 'online');
 
         pending = 1;
         rerender(<SyncIndicator />);
-        expect(screen.getByRole('status')).toHaveTextContent('Syncing');
+        expect(container).toHaveTextContent('Syncing');
         expect(container.querySelector('svg')).toHaveAttribute('data-state', 'syncing');
 
         pending = 0;
         network.isOnline = false;
         rerender(<SyncIndicator />);
-        expect(screen.getByRole('status')).toHaveTextContent('Offline');
+        expect(container).toHaveTextContent('Offline');
         expect(container.querySelector('svg')).toHaveAttribute('data-state', 'offline');
+    });
+
+    it('does not claim "up to date" when the latest write failed', () => {
+        statuses = ['success', 'error'];
+        const { container } = render(<SyncIndicator />);
+        expect(container).not.toHaveTextContent('Up to date');
+        expect(container.querySelector('svg')).toHaveAttribute('data-state', 'online');
+    });
+
+    it('announces only connection changes, never a plain save', () => {
+        const { rerender } = render(<SyncIndicator />);
+        expect(screen.getByRole('status')).toBeEmptyDOMElement();
+
+        pending = 1;
+        rerender(<SyncIndicator />);
+        pending = 0;
+        rerender(<SyncIndicator />);
+        expect(screen.getByRole('status')).toBeEmptyDOMElement();
+
+        network.isOnline = false;
+        rerender(<SyncIndicator />);
+        expect(screen.getByRole('status')).toHaveTextContent('Offline');
+
+        network.isOnline = true;
+        rerender(<SyncIndicator />);
+        expect(screen.getByRole('status')).toHaveTextContent('Up to date');
+
+        pending = 1;
+        rerender(<SyncIndicator />);
+        pending = 0;
+        rerender(<SyncIndicator />);
+        expect(screen.getByRole('status')).toBeEmptyDOMElement();
+    });
+
+    it('is hidden on phones only while up to date', () => {
+        const { container, rerender } = render(<SyncIndicator />);
+        expect(container.firstElementChild).toHaveClass('max-sm:hidden');
+        pending = 1;
+        rerender(<SyncIndicator />);
+        expect(container.firstElementChild).not.toHaveClass('max-sm:hidden');
     });
 
     it('keeps the same mark mounted across states so the halves glide from where they are', () => {

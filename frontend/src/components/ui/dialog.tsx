@@ -181,8 +181,8 @@ export const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps
                         initial={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: SURFACE_SCALE }}
                         animate={{ opacity: 1, scale: 1, transition: reduceMotion ? reducedFade : surfaceIn }}
                         exit={reduceMotion
-                            ? { opacity: 0, transition: reducedFade }
-                            : { opacity: 0, scale: SURFACE_SCALE, transition: surfaceOut }}
+                            ? { opacity: 0, pointerEvents: 'none', transition: reducedFade }
+                            : { opacity: 0, scale: SURFACE_SCALE, pointerEvents: 'none', transition: surfaceOut }}
                         className={cn(
                             'dialog relative w-full max-w-lg pointer-events-auto',
                             'max-h-[calc(100dvh-2rem)] overflow-y-auto',

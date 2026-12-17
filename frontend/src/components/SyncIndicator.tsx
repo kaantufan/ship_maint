@@ -1,4 +1,5 @@
-import { useIsMutating } from '@tanstack/react-query';
+import { useEffect, useRef, useState } from 'react';
+import { useIsMutating, useMutationState } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { useNetworkStore } from '../store/networkStore';
 import NerythLogo from './NerythLogo';
@@ -27,12 +28,30 @@ export default function SyncIndicator() {
     const isOnline = useNetworkStore((s) => s.isOnline);
     const pendingWrites = useIsMutating();
     const state = resolveSyncState(isOnline, pendingWrites);
-    const label = t(LABEL_KEY[state]);
+    // A failed latest write means "up to date" would be a false promise: show the mark without that claim.
+    const statuses = useMutationState({ select: (m) => m.state.status });
+    const failed = statuses[statuses.length - 1] === 'error';
+    const label = state === 'online' && failed ? '' : t(LABEL_KEY[state]);
 
+    // Screen readers hear only real connection changes (gone offline, back online), not every save.
+    const wasOffline = useRef(false);
+    const [announced, setAnnounced] = useState<SyncState | null>(null);
+    useEffect(() => {
+        if (state === 'offline') {
+            wasOffline.current = true;
+            setAnnounced('offline');
+        } else if (state === 'online') {
+            setAnnounced(wasOffline.current ? 'online' : null);
+            wasOffline.current = false;
+        }
+    }, [state]);
+
+    // Phones (below 640 px): hidden while up to date, so the 390 px top bar keeps room for the facility name.
     return (
-        <div role="status" className="flex items-center gap-1.5 px-1" title={label}>
+        <div className={`flex items-center gap-1.5 px-1${state === 'online' ? ' max-sm:hidden' : ''}`} title={label || undefined}>
             <NerythLogo state={state} size={18} className={state === 'offline' ? 'text-n-warn' : 'text-n-accent'} />
-            <span className="sr-only text-[13px] leading-[18px] text-n-muted lg:not-sr-only">{label}</span>
+            <span className="sr-only text-[13px] leading-[18px] text-n-muted 2xl:not-sr-only">{label}</span>
+            <span role="status" className="sr-only">{announced && t(LABEL_KEY[announced])}</span>
         </div>
     );
 }

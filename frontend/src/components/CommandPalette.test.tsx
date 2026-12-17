@@ -38,4 +38,16 @@ describe('CommandPalette record search', () => {
         await waitFor(() => expect(globalSearch).toHaveBeenCalledTimes(1), { timeout: RECORD_SEARCH_DEBOUNCE_MS * 4 });
         expect(globalSearch).toHaveBeenCalledWith('pump', expect.anything());
     });
+
+    it('is centred by a flex wrapper, not by a translate class that motion transforms would overwrite', async () => {
+        render(
+            <QueryClientProvider client={new QueryClient()}>
+                <MemoryRouter><CommandPalette /></MemoryRouter>
+            </QueryClientProvider>,
+        );
+        act(() => { fireEvent.keyDown(window, { key: 'k', ctrlKey: true }); });
+        const panel = (await screen.findByRole('textbox')).closest('.max-w-lg') as HTMLElement;
+        expect(panel.className).not.toMatch(/translate/);
+        expect(panel.parentElement?.className).toMatch(/inset-x-0.*flex justify-center px-4/);
+    });
 });

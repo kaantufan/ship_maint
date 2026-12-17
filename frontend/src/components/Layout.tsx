@@ -267,7 +267,8 @@ export default function Layout() {
         <NavLink
             key={item.href}
             to={item.href}
-            end={item.href === '/'}
+            // '/settings' must not stay active on '/settings/subscription' (its own row): two shared fills would fight.
+            end={item.href === '/' || item.href === '/settings'}
             data-tour={item.dataTour}
             className={({ isActive }) => `nav-item !ps-[20px] ${isActive ? 'is-active' : ''}`}
             onClick={() => setSidebarOpen(false)}
@@ -499,7 +500,8 @@ export default function Layout() {
                         </button>
 
                         {/* Breadcrumbs */}
-                        <div className="hidden min-w-0 overflow-hidden whitespace-nowrap xl:block">
+                        {/* Never squeezed: it is whole or absent (from 1440 px up, where the search field can give way). */}
+                        <div className="hidden flex-shrink-0 whitespace-nowrap min-[1440px]:block">
                             <Breadcrumbs />
                         </div>
 
@@ -531,10 +533,12 @@ export default function Layout() {
                             }}
                             className="searchbar hidden md:flex"
                             title={i18t('layout.commandPaletteTitle')}
+                            aria-label={i18t('commandPalette.placeholder')}
                         >
                             <MagnifyingGlass className="h-[18px] w-[18px] flex-shrink-0" aria-hidden="true" />
-                            <span className="min-w-0 flex-1 truncate text-start text-sm">{i18t('commandPalette.placeholder')}</span>
-                            <kbd className="kbd hidden lg:inline-flex">{IS_MAC ? '\u2318K' : 'Ctrl K'}</kbd>
+                            {/* Below 1280 px only the icon button shows (44 px target); field text and key hint need the room. */}
+                            <span className="hidden min-w-0 flex-1 truncate text-start text-sm xl:block">{i18t('commandPalette.placeholder')}</span>
+                            <kbd className="kbd hidden flex-none 2xl:inline-flex">{IS_MAC ? '\u2318K' : 'Ctrl K'}</kbd>
                         </button>
 
                         <div className="flex-1" />
