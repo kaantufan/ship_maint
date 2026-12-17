@@ -267,7 +267,8 @@ export default function Layout() {
         <NavLink
             key={item.href}
             to={item.href}
-            end={item.href === '/'}
+            // '/settings' must not stay active on '/settings/subscription' (its own row): two shared fills would fight.
+            end={item.href === '/' || item.href === '/settings'}
             data-tour={item.dataTour}
             className={({ isActive }) => `nav-item !ps-[20px] ${isActive ? 'is-active' : ''}`}
             onClick={() => setSidebarOpen(false)}
