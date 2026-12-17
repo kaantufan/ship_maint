@@ -593,8 +593,17 @@ select option {
         transition: color 140ms, background-color 140ms, border-color 140ms, transform 140ms;
     }
 
+    /* Sizes change the horizontal padding only; every control stays one height. */
     .btn-sm {
         padding-inline: 8px;
+    }
+
+    .btn-lg {
+        padding-inline: 16px;
+    }
+
+    .btn-xl {
+        padding-inline: 20px;
     }
 
     .btn,

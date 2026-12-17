@@ -2,8 +2,9 @@ import * as React from 'react';
 import { cn } from '../../lib/utils';
 
 /**
- * Neryth 4.0 Input System
- * Ultra-premium form controls with focus effects
+ * Neryth Input System
+ * Thin wrappers over the shared .input / .select / .label classes in index.css
+ * (control fill, 1px line, 2px accent focus ring, 16px text on phones).
  */
 
 // ============================================
@@ -21,48 +22,15 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
             <div className="w-full">
                 <input
                     type={type}
-                    className={cn(
-                        // Base
-                        'flex h-11 w-full rounded-lg',
-                        'bg-[rgb(var(--n-panel-alt))]',
-                        'px-3 py-2 text-sm',
-                        
-                        // Border
-                        'border border-[rgb(var(--n-border))]/50',
-                        'focus:border-[rgb(var(--n-accent))]/50',
-                        
-                        // Ring
-                        'ring-offset-0',
-                        'focus:outline-none focus:ring-2 focus:ring-[rgb(var(--n-accent))]/20',
-                        
-                        // Placeholder
-                        'placeholder:text-[rgb(var(--n-muted))]',
-                        
-                        // Text
-                        'text-[rgb(var(--n-text-0))]',
-                        
-                        // Transitions
-                        'transition-all duration-200 ease-cinematic',
-                        
-                        // Error state
-                        error && [
-                            'border-[rgb(var(--n-crit))]/50',
-                            'focus:border-[rgb(var(--n-crit))]/50',
-                            'focus:ring-[rgb(var(--n-crit))]/20',
-                        ],
-                        
-                        // Disabled
-                        'disabled:cursor-not-allowed disabled:opacity-50',
-                        
-                        className
-                    )}
+                    aria-invalid={error || undefined}
+                    className={cn('input', className)}
                     ref={ref}
                     {...props}
                 />
                 {helperText && (
                     <p className={cn(
                         'mt-1.5 text-xs',
-                        error ? 'text-[rgb(var(--n-crit))]' : 'text-[rgb(var(--n-muted))]'
+                        error ? 'text-[rgb(var(--n-crit-text))]' : 'text-[rgb(var(--n-muted))]'
                     )}>
                         {helperText}
                     </p>
@@ -86,16 +54,11 @@ const Label = React.forwardRef<HTMLLabelElement, LabelProps>(
     ({ className, children, required, ...props }, ref) => (
         <label
             ref={ref}
-            className={cn(
-                'text-xs font-medium tracking-wide',
-                'text-[rgb(var(--n-text-1))]',
-                'mb-1.5 block',
-                className
-            )}
+            className={cn('label', className)}
             {...props}
         >
             {children}
-            {required && <span className="text-[rgb(var(--n-crit))] ml-0.5">*</span>}
+            {required && <span className="text-[rgb(var(--n-crit-text))] ml-0.5">*</span>}
         </label>
     )
 );
@@ -116,51 +79,15 @@ const Textarea = React.forwardRef<HTMLTextAreaElement, TextareaProps>(
         return (
             <div className="w-full">
                 <textarea
-                    className={cn(
-                        // Base
-                        'flex min-h-[80px] w-full rounded-lg',
-                        'bg-[rgb(var(--n-panel-alt))]',
-                        'px-3 py-2 text-sm',
-                        
-                        // Border
-                        'border border-[rgb(var(--n-border))]/50',
-                        'focus:border-[rgb(var(--n-accent))]/50',
-                        
-                        // Ring
-                        'ring-offset-0',
-                        'focus:outline-none focus:ring-2 focus:ring-[rgb(var(--n-accent))]/20',
-                        
-                        // Placeholder
-                        'placeholder:text-[rgb(var(--n-muted))]',
-                        
-                        // Text
-                        'text-[rgb(var(--n-text-0))]',
-                        
-                        // Resize
-                        'resize-y',
-                        
-                        // Transitions
-                        'transition-all duration-200 ease-cinematic',
-                        
-                        // Error state
-                        error && [
-                            'border-[rgb(var(--n-crit))]/50',
-                            'focus:border-[rgb(var(--n-crit))]/50',
-                            'focus:ring-[rgb(var(--n-crit))]/20',
-                        ],
-                        
-                        // Disabled
-                        'disabled:cursor-not-allowed disabled:opacity-50',
-                        
-                        className
-                    )}
+                    aria-invalid={error || undefined}
+                    className={cn('input', className)}
                     ref={ref}
                     {...props}
                 />
                 {helperText && (
                     <p className={cn(
                         'mt-1.5 text-xs',
-                        error ? 'text-[rgb(var(--n-crit))]' : 'text-[rgb(var(--n-muted))]'
+                        error ? 'text-[rgb(var(--n-crit-text))]' : 'text-[rgb(var(--n-muted))]'
                     )}>
                         {helperText}
                     </p>
@@ -187,38 +114,8 @@ const Select = React.forwardRef<HTMLSelectElement, SelectProps>(
             <div className="w-full">
                 <div className="relative">
                     <select
-                        className={cn(
-                            // Base
-                            'flex h-10 w-full appearance-none rounded-lg',
-                            'bg-[rgb(var(--n-panel-alt))]',
-                            'pl-3 pr-10 py-2 text-sm',
-                            
-                            // Border
-                            'border border-[rgb(var(--n-border))]/50',
-                            'focus:border-[rgb(var(--n-accent))]/50',
-                            
-                            // Ring
-                            'ring-offset-0',
-                            'focus:outline-none focus:ring-2 focus:ring-[rgb(var(--n-accent))]/20',
-                            
-                            // Text
-                            'text-[rgb(var(--n-text-0))]',
-                            
-                            // Transitions
-                            'transition-all duration-200 ease-cinematic',
-                            
-                            // Error state
-                            error && [
-                                'border-[rgb(var(--n-crit))]/50',
-                                'focus:border-[rgb(var(--n-crit))]/50',
-                                'focus:ring-[rgb(var(--n-crit))]/20',
-                            ],
-                            
-                            // Disabled
-                            'disabled:cursor-not-allowed disabled:opacity-50',
-                            
-                            className
-                        )}
+                        aria-invalid={error || undefined}
+                        className={cn('select appearance-none !pr-9', className)}
                         ref={ref}
                         {...props}
                     >
@@ -237,7 +134,7 @@ const Select = React.forwardRef<HTMLSelectElement, SelectProps>(
                 {helperText && (
                     <p className={cn(
                         'mt-1.5 text-xs',
-                        error ? 'text-[rgb(var(--n-crit))]' : 'text-[rgb(var(--n-muted))]'
+                        error ? 'text-[rgb(var(--n-crit-text))]' : 'text-[rgb(var(--n-muted))]'
                     )}>
                         {helperText}
                     </p>

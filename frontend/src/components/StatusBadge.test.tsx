@@ -26,13 +26,14 @@ describe('StatusBadge work-order status labels', () => {
 });
 
 describe('StatusBadge text contrast (A11Y-05)', () => {
+    // The tone class sets --tone to the AA-safe -strong / -text token (checked in on-color-contrast.test.ts).
     it.each([
-        ['COMPLETED', '--n-ok-strong'],
-        ['CRITICAL', '--n-crit-text'],
-    ])('%s draws its text with %s', (status, textVar) => {
+        ['COMPLETED', 'badge-success'],
+        ['CRITICAL', 'badge-danger'],
+    ])('%s uses the %s tone', (status, toneClass) => {
         render(<StatusBadge status={status} />);
-        const badge = screen.getByText(/./, { selector: 'span' }).closest('span[style]') as HTMLElement;
-        expect(badge.getAttribute('style')).toContain(`color: rgb(var(${textVar}))`);
+        const badge = screen.getByText(/./, { selector: 'span' });
+        expect(badge).toHaveClass(toneClass);
     });
 });
 

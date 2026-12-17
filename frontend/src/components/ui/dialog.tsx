@@ -150,7 +150,7 @@ export const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps
             <>
                 {/* Backdrop */}
                 <div
-                    className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm animate-fade-in"
+                    className="fixed inset-0 z-50 bg-[rgb(var(--n-scrim)/0.46)] animate-fade-in"
                     onClick={() => onOpenChange(false)}
                     aria-hidden="true"
                 />
@@ -162,11 +162,8 @@ export const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps
                         role="dialog"
                         aria-modal="true"
                         className={cn(
-                            'relative w-full max-w-lg pointer-events-auto',
-                            'rounded-2xl',
-                            'bg-[rgb(var(--n-panel))]',
-                            'border border-[rgb(var(--n-border))]/50',
-                            'shadow-elevated',
+                            'dialog relative w-full max-w-lg pointer-events-auto',
+                            'max-h-[calc(100dvh-2rem)] overflow-y-auto',
                             'animate-scale-in',
                             className
                         )}
@@ -177,16 +174,10 @@ export const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps
                         {/* Close button */}
                         <button
                             onClick={() => onOpenChange(false)}
-                            className={cn(
-                                'absolute top-4 right-4',
-                                'p-2 rounded-lg',
-                                'text-[rgb(var(--n-muted))]',
-                                'hover:text-[rgb(var(--n-text-0))] hover:bg-[rgb(var(--n-panel-alt))]',
-                                'transition-colors'
-                            )}
+                            className="icon-button absolute top-3 right-3"
                             aria-label={t('common.closeDialog')}
                         >
-                            <X size={18} />
+                            <X size={18} aria-hidden="true" />
                         </button>
                     </div>
                 </div>
@@ -203,7 +194,7 @@ export interface DialogHeaderProps extends React.HTMLAttributes<HTMLDivElement> 
 
 export function DialogHeader({ children, className, ...props }: DialogHeaderProps) {
     return (
-        <div className={cn('px-6 pt-6 pb-2', className)} {...props}>
+        <div className={cn('px-5 pt-5 pb-2 pr-14', className)} {...props}>
             {children}
         </div>
     );
@@ -217,7 +208,7 @@ export function DialogTitle({ children, className, ...props }: DialogTitleProps)
     return (
         <h2
             className={cn(
-                'text-lg font-semibold text-[rgb(var(--n-text-0))]',
+                'text-[18px] leading-6 font-semibold text-[rgb(var(--n-text-0))]',
                 className
             )}
             {...props}
@@ -254,7 +245,7 @@ export function DialogFooter({ children, className, ...props }: DialogFooterProp
         <div
             className={cn(
                 'flex items-center justify-end gap-3',
-                'px-6 pb-6 pt-4',
+                'px-5 pb-5 pt-4',
                 className
             )}
             {...props}

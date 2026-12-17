@@ -2,8 +2,7 @@ import * as React from 'react';
 import { cn } from '../../lib/utils';
 
 /**
- * Neryth 4.0 Tabs Component
- * Accessible tab navigation with keyboard support
+ * Neryth Tabs: text tabs styled by the shared .tabs class (selected = control fill via aria-selected).
  */
 
 export interface TabsProps {
@@ -51,18 +50,7 @@ export interface TabsListProps extends React.HTMLAttributes<HTMLDivElement> {
 
 export const TabsList = React.forwardRef<HTMLDivElement, TabsListProps>(
     ({ children, className, ...props }, ref) => (
-        <div
-            ref={ref}
-            className={cn(
-                'inline-flex items-center gap-1',
-                'p-1 rounded-[var(--n-radius-card)]',
-                'bg-[rgb(var(--n-panel-alt))]',
-                'border border-[rgb(var(--n-border))]/30',
-                className
-            )}
-            role="tablist"
-            {...props}
-        >
+        <div ref={ref} className={cn('tabs', className)} role="tablist" {...props}>
             {children}
         </div>
     )
@@ -87,24 +75,10 @@ export const TabsTrigger = React.forwardRef<HTMLButtonElement, TabsTriggerProps>
                 role="tab"
                 aria-selected={isActive}
                 onClick={() => context.onValueChange(value)}
-                className={cn(
-                    'relative px-4 py-2 text-sm font-medium',
-                    'rounded-lg transition-all duration-200',
-                    'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--n-accent))]/30',
-                    isActive
-                        ? 'text-[rgb(var(--n-accent))]'
-                        : 'text-[rgb(var(--n-muted))] hover:text-[rgb(var(--n-text-1))]',
-                    className
-                )}
+                className={className}
                 {...props}
             >
-                {isActive && (
-                    <span
-                        className="absolute inset-0 rounded-lg bg-[rgb(var(--n-panel))] shadow-sm"
-                        aria-hidden="true"
-                    />
-                )}
-                <span className="relative z-10">{children}</span>
+                {children}
             </button>
         );
     }
@@ -129,7 +103,7 @@ export const TabsContent = React.forwardRef<HTMLDivElement, TabsContentProps>(
                 ref={ref}
                 role="tabpanel"
                 className={cn(
-                    'mt-4 animate-fade-in',
+                    'mt-4',
                     className
                 )}
                 {...props}

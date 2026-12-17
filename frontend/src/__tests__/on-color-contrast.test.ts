@@ -46,6 +46,11 @@ describe('component rules use the tokens, not hard-coded text colours', () => {
         expect(css).toMatch(/:not\(:disabled, \[aria-disabled='true'\]\) \{[^}]*color: rgb\(var\(--ink\)\)/s);
     });
 
+    it('badge tones use the AA-safe text tokens', () => {
+        expect(css).toMatch(/\.badge-success \{[^}]*--tone: var\(--n-ok-strong\)/s);
+        expect(css).toMatch(/\.badge-danger \{[^}]*--tone: var\(--n-crit-text\)/s);
+    });
+
     it('the primary button ink follows the theme-local --n-on-primary alias', () => {
         expect(css).toMatch(/\.btn-primary,\s*\.btn-accent \{[^}]*--ink: var\(--n-on-primary\)/s);
     });
