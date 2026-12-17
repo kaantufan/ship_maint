@@ -165,7 +165,9 @@ else
         echo "AI_ENABLED=false"; echo "LOG_TO_FILE=false"; echo "CUTOVER_WRITE_MODE=blocked"; echo "SELF_REGISTRATION_MODE=disabled"
     } >"${TMP}/old.env"
     chmod 600 "${TMP}/old.env"
-    docker run -d --name "$ROLD" --network "$NET" --label "$LABEL" --memory 512m --cpu-shares 128 --oom-score-adj 500 --env-file "${TMP}/old.env" "$OLD_IMAGE_ID" >/dev/null
+    # The live image was built by `docker compose build`, so it carries com.docker.compose.project=<live project>; a plain
+    # `docker run` inherits that label and the container would look like a member of the live compose project.
+    docker run -d --name "$ROLD" --network "$NET" --label "$LABEL" --label "com.docker.compose.project=${PFX}" --label "com.docker.compose.service=rehearse-old" --memory 512m --cpu-shares 128 --oom-score-adj 500 --env-file "${TMP}/old.env" "$OLD_IMAGE_ID" >/dev/null
     ok_live=0
     for _ in $(seq 1 45); do
         if docker exec "$ROLD" wget -q -O - --timeout=3 http://127.0.0.1:3001/api/health/live >"${TMP}/live.out" 2>/dev/null; then ok_live=1; break; fi
