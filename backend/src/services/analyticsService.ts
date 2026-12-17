@@ -384,16 +384,14 @@ export async function getWorksAnalytics(period: PeriodType): Promise<WorksAnalyt
         }
     });
 
+    // A completion dated before creation is bad data: leave it out of the average instead of pulling it below zero.
+    const validWorks = completedWorks.filter(work => work.completedDate && work.completedDate >= work.createdAt);
     let avgCompletionTime: number | null = null;
-    if (completedWorks.length > 0) {
-        const totalHours = completedWorks.reduce((sum, work) => {
-            if (work.completedDate) {
-                const hours = (work.completedDate.getTime() - work.createdAt.getTime()) / (1000 * 60 * 60);
-                return sum + hours;
-            }
-            return sum;
+    if (validWorks.length > 0) {
+        const totalHours = validWorks.reduce((sum, work) => {
+            return sum + (work.completedDate!.getTime() - work.createdAt.getTime()) / (1000 * 60 * 60);
         }, 0);
-        avgCompletionTime = Math.round(totalHours / completedWorks.length * 10) / 10; // Round to 1 decimal
+        avgCompletionTime = Math.round(totalHours / validWorks.length * 10) / 10; // Round to 1 decimal
     }
 
     return {
