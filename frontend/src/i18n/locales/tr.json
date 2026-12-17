@@ -359,7 +359,9 @@
       "setupUnavailable": "E-posta doğrulandı ancak şifre kurulumu başlatılamadı. Lütfen yeni bir doğrulama bağlantısı isteyin.",
       "setupExpired": "Bu şifre kurulum bağlantısı geçersiz veya süresi dolmuş. Lütfen yeni bir doğrulama bağlantısı isteyin.",
       "setupFailed": "Şifreniz ayarlanamadı. Lütfen tekrar deneyin."
-    }
+    },
+    "requestPackage": "Neryth'ten paket iste",
+    "requestPackageSubject": "Paket isteği"
   },
   "dashboard": {
     "title": "Kontrol Paneli",
@@ -4334,7 +4336,7 @@
     "storage": "Korumalı depolama",
     "aiAssists": "AI yardımları (son 30 gün)",
     "needMore": "Farklı sınırlara mı ihtiyacınız var?",
-    "contactOnly": "Ücretli paketler kısa bir görüşmeyle başlar ve faturayla ödenir. Çevrimiçi kartla ödeme henüz açık değil.",
+    "contactOnly": "Ücretli paketler kısa bir görüşmeyle başlar; ödeme şimdilik fatura ve banka havalesi/EFT ile yapılır. Çevrimiçi kartla ödeme yakında açılacak.",
     "contactUpgrade": "Paket seçeneklerini incele",
     "manageAction": "Aboneliği yönet",
     "loadFailed": "Abonelik ayrıntıları yüklenemedi. Kullanımı sıfır varsaymadan yeniden deneyin.",

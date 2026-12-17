@@ -315,7 +315,9 @@
       "setupUnavailable": "电子邮箱验证成功，但无法开始设置密码。请申请新的验证链接。",
       "setupExpired": "此密码设置链接无效或已过期。请申请新的验证链接。",
       "setupFailed": "无法设置您的密码。请重试。"
-    }
+    },
+    "requestPackage": "向 Neryth 申请套餐",
+    "requestPackageSubject": "套餐申请"
   },
   "dashboard": {
     "title": "仪表盘",
@@ -4334,7 +4336,7 @@
     "storage": "受保护存储",
     "aiAssists": "AI 辅助次数（最近 30 天）",
     "needMore": "需要其他限制？",
-    "contactOnly": "付费套餐从一次简短通话开始，并通过发票付款。在线刷卡付款尚未开放。",
+    "contactOnly": "付费套餐从一次简短通话开始。目前通过发票和银行转账付款，在线刷卡付款即将开放。",
     "contactUpgrade": "查看方案",
     "manageAction": "管理订阅",
     "loadFailed": "无法加载订阅详情。请重试，不要假定使用量为零。",

@@ -315,7 +315,9 @@
       "setupUnavailable": "Ihre E-Mail-Adresse wurde erfolgreich bestätigt, aber die Passworteinrichtung konnte nicht gestartet werden. Fordern Sie bitte einen neuen Bestätigungslink an.",
       "setupExpired": "Dieser Link zur Passworteinrichtung ist ungültig oder abgelaufen. Fordern Sie bitte einen neuen Bestätigungslink an.",
       "setupFailed": "Ihr Passwort konnte nicht festgelegt werden. Bitte versuchen Sie es erneut."
-    }
+    },
+    "requestPackage": "Paket bei Neryth anfragen",
+    "requestPackageSubject": "Paketanfrage"
   },
   "dashboard": {
     "title": "Dashboard",
@@ -4334,7 +4336,7 @@
     "storage": "Geschützter Speicher",
     "aiAssists": "KI-Unterstützungen (letzte 30 Tage)",
     "needMore": "Benötigen Sie andere Limits?",
-    "contactOnly": "Kostenpflichtige Pakete beginnen mit einem kurzen Gespräch und werden per Rechnung bezahlt. Online-Kartenzahlung ist noch nicht verfügbar.",
+    "contactOnly": "Kostenpflichtige Pakete beginnen mit einem kurzen Gespräch. Vorerst erfolgt die Zahlung per Rechnung und Banküberweisung. Die Online-Kartenzahlung folgt in Kürze.",
     "contactUpgrade": "Tarifoptionen ansehen",
     "manageAction": "Abonnement verwalten",
     "loadFailed": "Abonnementdetails konnten nicht geladen werden. Versuchen Sie es erneut, ohne eine Nutzung von null anzunehmen.",

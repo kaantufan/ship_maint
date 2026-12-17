@@ -315,7 +315,9 @@
       "setupUnavailable": "Votre adresse e-mail a été vérifiée, mais la configuration du mot de passe n’a pas pu démarrer. Veuillez demander un nouveau lien de vérification.",
       "setupExpired": "Ce lien de configuration du mot de passe est invalide ou a expiré. Veuillez demander un nouveau lien de vérification.",
       "setupFailed": "Nous n’avons pas pu définir votre mot de passe. Veuillez réessayer."
-    }
+    },
+    "requestPackage": "Demander une offre à Neryth",
+    "requestPackageSubject": "Demande d'offre"
   },
   "dashboard": {
     "title": "Tableau de bord",
@@ -4334,7 +4336,7 @@
     "storage": "Stockage protégé",
     "aiAssists": "Assistances IA (30 derniers jours)",
     "needMore": "Besoin d’autres limites ?",
-    "contactOnly": "Les offres payantes commencent par un court appel et sont réglées sur facture. Le paiement en ligne par carte n'est pas encore ouvert.",
+    "contactOnly": "Les offres payantes commencent par un court appel. Pour l'instant, le paiement se fait sur facture, par virement bancaire. Le paiement en ligne par carte sera bientôt disponible.",
     "contactUpgrade": "Voir les offres",
     "manageAction": "Gérer l’abonnement",
     "loadFailed": "Les détails n’ont pas pu être chargés. Réessayez sans supposer une utilisation nulle.",

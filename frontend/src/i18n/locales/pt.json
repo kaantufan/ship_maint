@@ -315,7 +315,9 @@
       "setupUnavailable": "A verificação do e-mail foi concluída, mas não foi possível iniciar a configuração da senha. Solicite um novo link de verificação.",
       "setupExpired": "Este link de configuração de senha é inválido ou expirou. Solicite um novo link de verificação.",
       "setupFailed": "Não foi possível definir sua senha. Tente novamente."
-    }
+    },
+    "requestPackage": "Solicitar um pacote à Neryth",
+    "requestPackageSubject": "Solicitação de pacote"
   },
   "dashboard": {
     "title": "Painel",
@@ -4334,7 +4336,7 @@
     "storage": "Armazenamento protegido",
     "aiAssists": "Assistências de IA (últimos 30 dias)",
     "needMore": "Precisa de outros limites?",
-    "contactOnly": "Os planos pagos começam com uma breve conversa e são pagos por fatura. O pagamento online com cartão ainda não está disponível.",
+    "contactOnly": "Os planos pagos começam com uma breve conversa. Por enquanto, o pagamento é feito por fatura e transferência bancária. O pagamento online com cartão estará disponível em breve.",
     "contactUpgrade": "Ver opções de plano",
     "manageAction": "Gerenciar assinatura",
     "loadFailed": "Não foi possível carregar os detalhes. Tente novamente sem presumir uso zero.",

@@ -457,6 +457,7 @@ describe('Login workspace routing', () => {
         const alert = await screen.findByRole('alert');
         expect(alert).toHaveTextContent(expected());
         expect(alert).toHaveTextContent('support.neryth@gmail.com');
+        expect(within(alert).getByRole('link')).toHaveAttribute('href', expect.stringMatching(/^mailto:support\.neryth@gmail\.com\?subject=/));
         await i18next.changeLanguage('en');
     });
 });

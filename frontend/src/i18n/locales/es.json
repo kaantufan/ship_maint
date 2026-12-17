@@ -315,7 +315,9 @@
       "setupUnavailable": "La verificación del correo electrónico se completó correctamente, pero no se pudo iniciar la configuración de la contraseña. Solicita un nuevo enlace de verificación.",
       "setupExpired": "Este enlace para configurar la contraseña no es válido o ha caducado. Solicita un nuevo enlace de verificación.",
       "setupFailed": "No pudimos configurar tu contraseña. Inténtalo de nuevo."
-    }
+    },
+    "requestPackage": "Solicitar un paquete a Neryth",
+    "requestPackageSubject": "Solicitud de paquete"
   },
   "dashboard": {
     "title": "Panel",
@@ -4334,7 +4336,7 @@
     "storage": "Almacenamiento protegido",
     "aiAssists": "Asistencias de IA (últimos 30 días)",
     "needMore": "¿Necesita otros límites?",
-    "contactOnly": "Los planes de pago empiezan con una breve llamada y se pagan con factura. El pago con tarjeta en línea aún no está disponible.",
+    "contactOnly": "Los planes de pago empiezan con una breve llamada. Por ahora, el pago se hace con factura y transferencia bancaria. El pago con tarjeta en línea estará disponible pronto.",
     "contactUpgrade": "Ver opciones de plan",
     "manageAction": "Gestionar suscripción",
     "loadFailed": "No se pudieron cargar los datos. Inténtelo de nuevo sin asumir un uso cero.",

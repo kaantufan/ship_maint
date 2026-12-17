@@ -359,7 +359,9 @@
       "setupUnavailable": "Email verification succeeded, but password setup could not start. Please request a new verification link.",
       "setupExpired": "This password setup link is invalid or has expired. Please request a new verification link.",
       "setupFailed": "We could not set your password. Please try again."
-    }
+    },
+    "requestPackage": "Request a package from Neryth",
+    "requestPackageSubject": "Package request"
   },
   "dashboard": {
     "title": "Dashboard",
@@ -4334,7 +4336,7 @@
     "storage": "Protected storage",
     "aiAssists": "AI assists (last 30 days)",
     "needMore": "Need different limits?",
-    "contactOnly": "Paid plans start with a short call and are invoiced. Online card payment is not open yet.",
+    "contactOnly": "Paid plans start with a short call. For now, payment is by invoice and bank transfer. Online card payment is coming soon.",
     "contactUpgrade": "Review plan options",
     "manageAction": "Manage subscription",
     "loadFailed": "Subscription details could not be loaded. Try again without assuming zero usage.",
