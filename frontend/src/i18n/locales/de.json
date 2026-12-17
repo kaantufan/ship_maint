@@ -667,7 +667,9 @@
     "missingRequiredFields": "Bitte füllen Sie alle Pflichtfelder aus",
     "createFailed": "Datensatz konnte nicht erstellt werden",
     "updateFailed": "Datensatz konnte nicht aktualisiert werden",
-    "hint": "Der Plan zeigt, was wann fällig ist, Überfälliges zuerst, für diese oder alle Ihre Anlagen, mit dem Arbeitsauftrag jeder Position. Einträge ist das Wartungsprotokoll, in dem berechtigte Benutzer Einträge freigeben oder ablehnen. Der Verlauf zeigt alles, was für eine Position, ein System oder eine Anlage erfasst wurde, zum Drucken oder Exportieren für eine Inspektion."
+    "hint": "Der Plan zeigt, was wann fällig ist, Überfälliges zuerst, für diese oder alle Ihre Anlagen, mit dem Arbeitsauftrag jeder Position. Einträge ist das Wartungsprotokoll, in dem berechtigte Benutzer Einträge freigeben oder ablehnen. Der Verlauf zeigt alles, was für eine Position, ein System oder eine Anlage erfasst wurde, zum Drucken oder Exportieren für eine Inspektion.",
+    "recordApproved": "Eintrag genehmigt",
+    "recordRejected": "Eintrag abgelehnt"
   },
   "maintenancePlan": {
     "tab": {
@@ -1685,7 +1687,30 @@
     "deleted": "Bericht gelöscht",
     "deleteTitle": "Bericht löschen",
     "deleteConfirm": "Sind Sie sicher, dass Sie diesen Bericht löschen möchten? Diese Aktion kann nicht rückgängig gemacht werden.",
-    "exportPDF": "PDF exportieren"
+    "exportPDF": "PDF exportieren",
+    "metric": {
+      "totalWOs": "Arbeitsaufträge gesamt",
+      "completedCount": "Abgeschlossen",
+      "completedPercent": "Abschlussquote (%)",
+      "avgResolutionHours": "Ø Lösungszeit (Std.)",
+      "totalCost": "Gesamtkosten",
+      "laborCost": "Lohnkosten",
+      "partsCost": "Teilekosten",
+      "otherCost": "Sonstige Kosten",
+      "totalItems": "Positionen gesamt",
+      "lowStockCount": "Positionen mit niedrigem Bestand",
+      "outOfStockCount": "Positionen ohne Bestand",
+      "totalTracked": "Verfolgte Arbeitsaufträge",
+      "metSLA": "SLA eingehalten",
+      "breachedSLA": "SLA verletzt",
+      "compliancePercent": "SLA-Einhaltung (%)",
+      "avgResponseTime": "Ø Reaktionszeit (Std.)",
+      "avgResolutionTime": "Ø Lösungszeit (Std.)",
+      "totalEquipment": "Anlagen gesamt",
+      "withActiveWOs": "Mit offenen Arbeitsaufträgen",
+      "criticalCount": "Kritische Anlagen",
+      "avgMTBF": "Ø MTBF (Tage)"
+    }
   },
   "sector": {
     "DEFAULT": "Standard",

@@ -667,7 +667,9 @@
     "missingRequiredFields": "Preencha todos os campos obrigatórios",
     "createFailed": "Falha ao criar registro",
     "updateFailed": "Falha ao atualizar registro",
-    "hint": "Plano mostra o que vence e quando, atrasados primeiro, para esta instalação ou todas as suas, com a ordem de serviço de cada item. Registros é o diário de manutenção, onde usuários autorizados aprovam ou rejeitam entradas. Histórico mostra tudo o que foi registrado para um item, sistema ou instalação, pronto para imprimir ou exportar para uma inspeção."
+    "hint": "Plano mostra o que vence e quando, atrasados primeiro, para esta instalação ou todas as suas, com a ordem de serviço de cada item. Registros é o diário de manutenção, onde usuários autorizados aprovam ou rejeitam entradas. Histórico mostra tudo o que foi registrado para um item, sistema ou instalação, pronto para imprimir ou exportar para uma inspeção.",
+    "recordApproved": "Registro aprovado",
+    "recordRejected": "Registro rejeitado"
   },
   "maintenancePlan": {
     "tab": {
@@ -1685,7 +1687,30 @@
     "deleted": "Relatório excluído",
     "deleteTitle": "Excluir Relatório",
     "deleteConfirm": "Tem certeza de que deseja excluir este relatório? Esta ação não pode ser desfeita.",
-    "exportPDF": "Exportar PDF"
+    "exportPDF": "Exportar PDF",
+    "metric": {
+      "totalWOs": "Total de ordens de serviço",
+      "completedCount": "Concluídas",
+      "completedPercent": "Taxa de conclusão (%)",
+      "avgResolutionHours": "Tempo médio de resolução (h)",
+      "totalCost": "Custo total",
+      "laborCost": "Custo de mão de obra",
+      "partsCost": "Custo de peças",
+      "otherCost": "Outros custos",
+      "totalItems": "Total de itens",
+      "lowStockCount": "Itens com estoque baixo",
+      "outOfStockCount": "Itens sem estoque",
+      "totalTracked": "Ordens de serviço acompanhadas",
+      "metSLA": "SLA cumprido",
+      "breachedSLA": "SLA descumprido",
+      "compliancePercent": "Conformidade com o SLA (%)",
+      "avgResponseTime": "Tempo médio de resposta (h)",
+      "avgResolutionTime": "Tempo médio de resolução (h)",
+      "totalEquipment": "Total de equipamentos",
+      "withActiveWOs": "Com ordens de serviço abertas",
+      "criticalCount": "Equipamentos críticos",
+      "avgMTBF": "MTBF médio (dias)"
+    }
   },
   "sector": {
     "DEFAULT": "Padrão",

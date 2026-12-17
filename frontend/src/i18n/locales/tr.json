@@ -711,7 +711,9 @@
     "missingRequiredFields": "Lütfen tüm zorunlu alanları doldurun",
     "createFailed": "Kayıt oluşturulamadı",
     "updateFailed": "Kayıt güncellenemedi",
-    "hint": "Plan, bu tesis ya da bütün tesisleriniz için neyin bakımının ne zaman geldiğini gecikenler en üstte olacak şekilde ve her ekipmanın iş emriyle gösterir. Kayıtlar, yetkili kullanıcıların kayıtları onayladığı ya da reddettiği bakım günlüğüdür. Geçmiş, bir ekipman, sistem ya da tesis için kaydedilen her şeyi denetim için yazdırılabilir ve dışa aktarılabilir biçimde gösterir."
+    "hint": "Plan, bu tesis ya da bütün tesisleriniz için neyin bakımının ne zaman geldiğini gecikenler en üstte olacak şekilde ve her ekipmanın iş emriyle gösterir. Kayıtlar, yetkili kullanıcıların kayıtları onayladığı ya da reddettiği bakım günlüğüdür. Geçmiş, bir ekipman, sistem ya da tesis için kaydedilen her şeyi denetim için yazdırılabilir ve dışa aktarılabilir biçimde gösterir.",
+    "recordApproved": "Kayıt onaylandı",
+    "recordRejected": "Kayıt reddedildi"
   },
   "maintenancePlan": {
     "tab": {
@@ -2089,7 +2091,30 @@
     "deleted": "Rapor silindi",
     "deleteTitle": "Raporu Sil",
     "deleteConfirm": "Bu raporu silmek istediğinize emin misiniz? Bu işlem geri alınamaz.",
-    "exportPDF": "PDF Dışa Aktar"
+    "exportPDF": "PDF Dışa Aktar",
+    "metric": {
+      "totalWOs": "Toplam iş emri",
+      "completedCount": "Tamamlanan",
+      "completedPercent": "Tamamlanma oranı (%)",
+      "avgResolutionHours": "Ort. çözüm süresi (sa)",
+      "totalCost": "Toplam maliyet",
+      "laborCost": "İşçilik maliyeti",
+      "partsCost": "Parça maliyeti",
+      "otherCost": "Diğer maliyetler",
+      "totalItems": "Toplam kalem",
+      "lowStockCount": "Düşük stoklu kalemler",
+      "outOfStockCount": "Stoku biten kalemler",
+      "totalTracked": "Takip edilen iş emri",
+      "metSLA": "SLA'ya uyulan",
+      "breachedSLA": "SLA aşılan",
+      "compliancePercent": "SLA uyum oranı (%)",
+      "avgResponseTime": "Ort. yanıt süresi (sa)",
+      "avgResolutionTime": "Ort. çözüm süresi (sa)",
+      "totalEquipment": "Toplam ekipman",
+      "withActiveWOs": "Açık iş emri olan",
+      "criticalCount": "Kritik ekipman",
+      "avgMTBF": "Ort. MTBF (gün)"
+    }
   },
   "notifications": {
     "title": "Bildirimler",

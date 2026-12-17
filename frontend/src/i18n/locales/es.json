@@ -667,7 +667,9 @@
     "missingRequiredFields": "Complete todos los campos obligatorios",
     "createFailed": "Error al crear el registro",
     "updateFailed": "Error al actualizar el registro",
-    "hint": "Plan muestra qué vence y cuándo, primero lo vencido, para esta instalación o todas las suyas, con la orden de trabajo de cada elemento. Registros es el libro de mantenimiento, donde los usuarios autorizados aprueban o rechazan entradas. Historial muestra todo lo registrado para un elemento, un sistema o una instalación, listo para imprimir o exportar para una inspección."
+    "hint": "Plan muestra qué vence y cuándo, primero lo vencido, para esta instalación o todas las suyas, con la orden de trabajo de cada elemento. Registros es el libro de mantenimiento, donde los usuarios autorizados aprueban o rechazan entradas. Historial muestra todo lo registrado para un elemento, un sistema o una instalación, listo para imprimir o exportar para una inspección.",
+    "recordApproved": "Registro aprobado",
+    "recordRejected": "Registro rechazado"
   },
   "maintenancePlan": {
     "tab": {
@@ -1685,7 +1687,30 @@
     "deleted": "Informe eliminado",
     "deleteTitle": "Eliminar Informe",
     "deleteConfirm": "¿Estás seguro de que quieres eliminar este informe? Esta acción no se puede deshacer.",
-    "exportPDF": "Exportar PDF"
+    "exportPDF": "Exportar PDF",
+    "metric": {
+      "totalWOs": "Total de órdenes de trabajo",
+      "completedCount": "Completadas",
+      "completedPercent": "Tasa de finalización (%)",
+      "avgResolutionHours": "Tiempo medio de resolución (h)",
+      "totalCost": "Costo total",
+      "laborCost": "Costo de mano de obra",
+      "partsCost": "Costo de repuestos",
+      "otherCost": "Otros costos",
+      "totalItems": "Total de artículos",
+      "lowStockCount": "Artículos con stock bajo",
+      "outOfStockCount": "Artículos agotados",
+      "totalTracked": "Órdenes de trabajo con seguimiento",
+      "metSLA": "SLA cumplido",
+      "breachedSLA": "SLA incumplido",
+      "compliancePercent": "Cumplimiento de SLA (%)",
+      "avgResponseTime": "Tiempo medio de respuesta (h)",
+      "avgResolutionTime": "Tiempo medio de resolución (h)",
+      "totalEquipment": "Total de equipos",
+      "withActiveWOs": "Con órdenes de trabajo abiertas",
+      "criticalCount": "Equipos críticos",
+      "avgMTBF": "MTBF medio (días)"
+    }
   },
   "sector": {
     "DEFAULT": "Predeterminado",
