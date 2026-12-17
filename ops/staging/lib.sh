@@ -15,7 +15,7 @@ STG_PORT="8443"
 STG_URL="https://${STG_HOST}:${STG_PORT}"
 # The combined release candidate (release/aday-1217: old candidate 7ee7435e + 17 fixes + landing site).
 # up.sh/dbtests.sh refuse to build anything that does not contain it. Override only with EXPECTED_CANDIDATE=<full 40-hex sha>.
-EXPECTED_CANDIDATE="${EXPECTED_CANDIDATE:-100467db18b7fde5154e3b57db49eeb1d1ec8e99}"
+EXPECTED_CANDIDATE="${EXPECTED_CANDIDATE:-ba17257783420f8af491a70c2412cf17a79b9de8}"
 [[ "$EXPECTED_CANDIDATE" =~ ^[0-9a-f]{40}$ ]] || { echo "EXPECTED_CANDIDATE must be a full 40-hex sha" >&2; exit 1; }
 CANDIDATE_SHA="$EXPECTED_CANDIDATE"
 OPS_BRANCH="ops/staging-20261217"
