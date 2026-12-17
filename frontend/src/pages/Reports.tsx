@@ -30,8 +30,8 @@ const REPORT_TYPES = [
 
 type ReportType = typeof REPORT_TYPES[number];
 
-// Numeric columns that arrive as strings (SQL numeric) and the date column; everything else is shown as is.
-const NUMERIC_STRING_COLUMNS = new Set(['consumed', 'remaining', 'totalValue']);
+// Stock quantities (SQL numeric, Decimal(18,3) in the database) keep up to 3 decimals; other numbers (money, hours, %) 2.
+const QUANTITY_COLUMNS = new Set(['consumed', 'remaining', 'totalValue']);
 
 // A column key can mean different things per report: with no technician rows the work-order summary falls back to
 // status counts as { category, value } (backend routes/reports.ts), while in the inventory report category is the unit.
@@ -46,9 +46,10 @@ export function reportColumnLabelKey(apiReportType: string | null, column: strin
 
 /** Table cell text: localized numbers (no float noise) and dates; other values unchanged. */
 export function formatReportCell(column: string, value: unknown): string {
-    if (typeof value === 'number' && Number.isFinite(value)) return formatNumber(value, { maximumFractionDigits: 2 });
-    if (typeof value === 'string' && NUMERIC_STRING_COLUMNS.has(column) && value.trim() !== '' && Number.isFinite(Number(value))) {
-        return formatNumber(Number(value), { maximumFractionDigits: 2 });
+    const maximumFractionDigits = QUANTITY_COLUMNS.has(column) ? 3 : 2;
+    if (typeof value === 'number' && Number.isFinite(value)) return formatNumber(value, { maximumFractionDigits });
+    if (typeof value === 'string' && QUANTITY_COLUMNS.has(column) && value.trim() !== '' && Number.isFinite(Number(value))) {
+        return formatNumber(Number(value), { maximumFractionDigits });
     }
     if (typeof value === 'string' && column === 'lastFailure') return formatDate(value);
     return formatReportValue(value);

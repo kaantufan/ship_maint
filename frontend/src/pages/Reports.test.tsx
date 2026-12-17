@@ -435,6 +435,11 @@ describe('formatReportCell', () => {
         expect(formatReportCell('woCount', 3)).toBe('3');
         expect(formatReportCell('totalValue', '1250.5000')).toBe('1,250.5');
         expect(formatReportCell('consumed', '2.0000')).toBe('2');
+        // Stock keeps the database's 3 decimals; money and hours stay at 2; no padding zeros.
+        expect(formatReportCell('remaining', '0.004')).toBe('0.004');
+        expect(formatReportCell('consumed', '12.3450')).toBe('12.345');
+        expect(formatReportCell('remaining', 12.3456)).toBe('12.346');
+        expect(formatReportCell('totalCost', 12.345)).toBe('12.35');
         expect(formatReportCell('name', '007')).toBe('007');
         expect(formatReportCell('name', null)).toBe('—');
     });
