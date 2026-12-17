@@ -1,5 +1,8 @@
 import { expect, test } from '@playwright/test';
-import { COMMERCIAL_OFFERS } from '../../scripts/landing/vessel-catalog.mjs';
+import { COMMERCIAL_OFFERS as CATALOG_OFFERS } from '../../shared/commercial/catalog.mjs';
+
+type Offer = { publicName: string; pricingAvailability: string; price: { monthly: number; monthlyAnnual: number } | null };
+const COMMERCIAL_OFFERS = CATALOG_OFFERS as readonly unknown[] as readonly Offer[];
 
 const PUBLIC_ROUTES = [
   '/tr/', '/tr/urun/', '/tr/cozumler/', '/tr/fiyatlandirma/', '/tr/kaynaklar/', '/tr/hakkimizda/', '/tr/iletisim/', '/tr/mobil/',
@@ -128,7 +131,7 @@ test('every canonical page identifies both founders while legal pages keep one c
   await expect(page.locator('main')).toContainText('does not make him a seller, contracting party, or data controller');
 });
 
-test('pricing publishes the per-vessel list prices from the catalog while solutions remain navigable', async ({ page }) => {
+test('pricing publishes the package list prices from the catalog while solutions remain navigable', async ({ page }) => {
   for (const route of ['/tr/fiyatlandirma/', '/en/pricing/']) {
     const isTurkish = route.startsWith('/tr/');
     const usd = (amount: number) => (isTurkish ? `${new Intl.NumberFormat('tr-TR').format(amount)} USD` : `USD ${new Intl.NumberFormat('en-US').format(amount)}`);
@@ -145,10 +148,10 @@ test('pricing publishes the per-vessel list prices from the catalog while soluti
     for (const offer of COMMERCIAL_OFFERS.filter(({ pricingAvailability }) => pricingAvailability === 'list_price')) {
       const column = page.locator('main .pricing-table th.pricing-table__plan')
         .filter({ has: page.locator('strong', { hasText: new RegExp(`^${offer.publicName}$`) }) });
-      await expect(column.locator('.pricing-table__price')).toHaveText(usd(offer.price!.perVesselMonthly));
+      await expect(column.locator('.pricing-table__price')).toHaveText(usd(offer.price!.monthly));
       await expect(column.locator('.pricing-table__term')).toHaveText(isTurkish
-        ? `gemi başına aylık · yıllık ödemede ${usd(offer.price!.perVesselMonthlyAnnual)}`
-        : `per vessel per month · ${usd(offer.price!.perVesselMonthlyAnnual)} when paid annually`);
+        ? `aylık · yıllık ödemede ayda ${usd(offer.price!.monthlyAnnual)}`
+        : `per month · ${usd(offer.price!.monthlyAnnual)} per month when paid annually`);
     }
     await expect(page.locator('main #examples tbody tr')).toHaveCount(4);
     // On narrow screens the amounts sit off to the right; the same swipe hint as the plan table says so.

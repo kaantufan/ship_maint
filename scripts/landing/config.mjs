@@ -101,8 +101,8 @@ export const V61_PAGES = Object.freeze({
   pricing: page({
     source: 'pages/pricing.html', styles: ['css/v6.css', 'css/pages.css', 'css/motion.css'],
     titleTr: 'Fiyatlandırma ve ücretsiz paket | Neryth', titleEn: 'Pricing and Free plan | Neryth',
-    descriptionTr: 'Gemi başına aylık fiyatlar: Starter 1-3 gemi, Fleet Pro 4-15 gemi. Bir gemi için kartsız Free paketle ya da filonuzda 30 günlük ücretsiz pilotla başlayın.',
-    descriptionEn: 'Per-vessel monthly prices: Starter for 1-3 vessels, Fleet Pro for 4-15. Start on the cardless Free plan for one vessel, or a free 30-day pilot on your fleet.',
+    descriptionTr: 'Ekibinize göre aylık paketler: Starter ve Professional; gemi sayısı fiyatı değiştirmez. Bir gemi için kartsız Free paketle ya da filonuzda 30 günlük ücretsiz pilotla başlayın.',
+    descriptionEn: 'Monthly plans by team size: Starter and Professional, at the same price for any number of vessels. Start on the cardless Free plan for one vessel, or a free 30-day pilot on your fleet.',
   }),
   resources: page({
     source: 'pages/resources.html', styles: ['css/v6.css', 'css/pages.css', 'css/motion.css'],
@@ -135,11 +135,11 @@ export const V61_PAGES = Object.freeze({
 // reproducible; bump the entry when the page copy changes. Legal pages use the
 // effectiveDate of their own document instead.
 export const PAGE_LASTMOD = Object.freeze({
-  home: '2026-12-01',
+  home: '2026-12-17',
   product: '2026-12-01',
   solutions: '2026-12-01',
-  pricing: '2026-12-01',
-  resources: '2026-12-01',
+  pricing: '2026-12-17',
+  resources: '2026-12-17',
   about: '2026-12-01',
   contact: '2026-12-01',
   mobile: '2026-11-14',
