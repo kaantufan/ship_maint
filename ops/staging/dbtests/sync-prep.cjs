@@ -45,6 +45,10 @@ async function main() {
     for (const t of tenants) await tx.subscription.create({ data: t.account.subscription });
   });
   await prisma.facility.create({ data: { id: facilityId, companyId, name: 'MV Disposable Evidence', sector: 'MARITIME', isActive: true } });
+  // The review suite probes a foreign facility and expects the decoy tenant to have one (run-local.sh gets it from the e2e fixture).
+  if (testFile.includes('mobile-work-order-review')) {
+    await prisma.facility.create({ data: { id: uuid('decoy-facility'), companyId: decoyCompanyId, name: 'MV Tenant Decoy', sector: 'MARITIME', isActive: true } });
+  }
 
   const [identity] = await prisma.$queryRaw`SELECT current_database() AS database, current_user AS username,
       inet_server_addr()::text AS "serverAddress", inet_server_port() AS "serverPort"`;
