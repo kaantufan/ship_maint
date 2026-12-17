@@ -156,6 +156,22 @@ describe('security email templates', () => {
     expect(rendered.text).toContain('Accept Invitation:');
   });
 
+  it('keeps the plain verification wording when no company is given and never lets user text break the subject', () => {
+    const plain = renderEmailTemplate('EMAIL_VERIFICATION', {
+      userName: 'Ada', roleLabel: 'Admin', verificationUrl: 'https://example.test/verify-email?token=a.b.c', expiresIn: '1 day',
+    });
+    expect(plain.subject).toBe('Verify your email address');
+    expect(plain.html + plain.text).not.toMatch(/invited|Accept Invitation/);
+
+    const hostile = renderEmailTemplate('EMAIL_VERIFICATION', {
+      userName: '<b>Ada</b>', companyName: 'Acme\r\nBcc: victim@example.test', inviterName: '<script>x</script>',
+      verificationUrl: 'https://example.test/verify-email?token=a.b.c', expiresIn: '1 day',
+    });
+    expect(hostile.subject).not.toMatch(/[\r\n]/);
+    expect(hostile.html).not.toContain('<script>');
+    expect(hostile.html).not.toContain('<b>Ada</b>');
+  });
+
   it('renders a secret-free evaluation review request with an absolute admin link', () => {
     const rendered = renderEmailTemplate('EVALUATION_REVIEW_REQUEST', {
       companyName: '<Acme & Sons>',
