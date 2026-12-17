@@ -64,7 +64,11 @@ for (const role of Object.keys(users)) {
     await page.screenshot({ path: `${dir}/${role}.png` });
     const me = await page.evaluate(async () => { const r = await fetch('/api/auth/me'); return { s: r.status, j: await r.json().catch(() => null) }; });
     expect(me.s === 200, `/api/auth/me ${me.s}`);
-    const out = await page.evaluate(async () => (await fetch('/api/auth/logout', { method: 'POST' })).status);
+    // logout is CSRF-protected (double-submit): send the readable csrf-token cookie back as the header, like the SPA does
+    const out = await page.evaluate(async () => {
+      const t = (document.cookie.match(/(?:^|; )csrf-token=([^;]+)/) || [])[1];
+      return (await fetch('/api/auth/logout', { method: 'POST', headers: t ? { 'X-CSRF-Token': decodeURIComponent(t) } : {} })).status;
+    });
     const after = await page.evaluate(async () => (await fetch('/api/auth/me')).status);
     expect(after === 401, `after logout /api/auth/me is ${after} (logout API ${out})`);
     return `${how}; path=${info.url}; console errors=${issues.console.length}; 4xx/5xx api=${issues.http.length}`
