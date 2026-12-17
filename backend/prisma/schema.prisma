@@ -4100,3 +4100,26 @@ model UsageAlert {
   @@index([thresholdId, createdAt])
   @@map("usage_alerts")
 }
+
+// Platform-level monitoring state, one row per check key (the registry in
+// services/systemStatusRegistry.ts). NOT tenant data: no companyId by design,
+// no FK to any tenant row. `detail` holds registry part names and numbers only.
+model SystemStatusEntry {
+  key           String    @id
+  status        String    @default("OK") // OK | WARN | FAIL
+  detail        Json?
+  openedAt      DateTime? // first failing run of the current episode
+  lastSeenAt    DateTime? // last failing run
+  lastOkAt      DateTime?
+  lastCheckedAt DateTime
+  occurrences   Int       @default(0) // failing runs in the current episode
+  reopenCount   Int       @default(0)
+  seenAt        DateTime? // an operator pressed "seen"; cleared on escalation or a new episode
+  seenById      String? // AdminUser id, no FK: the audit log keeps the actor
+  resolvedAt    DateTime?
+  emailedAt     DateTime? // the one monitor mail of the current episode
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@map("system_status_entries")
+}
