@@ -15,7 +15,7 @@ STG_PORT="8443"
 STG_URL="https://${STG_HOST}:${STG_PORT}"
 # The combined release candidate (release/aday-1217: old candidate 7ee7435e + 17 fixes + landing site).
 # up.sh/dbtests.sh refuse to build anything that does not contain it. Override only with EXPECTED_CANDIDATE=<full 40-hex sha>.
-EXPECTED_CANDIDATE="${EXPECTED_CANDIDATE:-3f432d26a13b1efccd7a8808f6542a9774f053d9}"
+EXPECTED_CANDIDATE="${EXPECTED_CANDIDATE:-f5727a2024301c79f0208b06e0b08eda0531b6e6}"
 [[ "$EXPECTED_CANDIDATE" =~ ^[0-9a-f]{40}$ ]] || { echo "EXPECTED_CANDIDATE must be a full 40-hex sha" >&2; exit 1; }
 CANDIDATE_SHA="$EXPECTED_CANDIDATE"
 OPS_BRANCH="ops/staging-20261217"
@@ -221,6 +221,14 @@ stg_build() { # $1 = service in docker-compose.build.yml (app | spa | frontend |
     TEST_IMAGE_NAME="$TEST_IMAGE_NAME" CANDIDATE_SHA="$CANDIDATE_SHA" DOCKER_BUILDKIT=1 \
         ionice -c3 nice -n 19 docker compose -p "$STG_PROJECT" --env-file /dev/null \
         -f "${STG_DIR}/${OPS_REL}/docker-compose.build.yml" build "$1"
+}
+# Age of the staging clamd's signature database (clamdscan --version prints "ClamAV <engine>/<db>/<build date>"); one line, never fails.
+clamav_sig_age() {
+    local line d t
+    line="$(dc exec -T clamav clamdscan --version 2>/dev/null | head -n1 || true)"
+    d="${line#*/}"; d="${d#*/}"
+    t="$(date -u -d "$d" +%s 2>/dev/null)" || { echo "unreadable (${line:-no answer})"; return 0; }
+    echo "$(( ($(date +%s) - t) / 3600 )) h old (built ${d}; the product refuses scans above 72 h)"
 }
 log_load() { log "load: $(cut -d' ' -f1-3 /proc/loadavg)   $(free -m | awk '/^Mem:/ {printf "mem used %s MB, available %s MB", $3, $7}')  [$1]"; }
 

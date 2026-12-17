@@ -157,7 +157,27 @@ live_guard "$LIVE_BEFORE"
 
 # ------------------------------------------------------------------------------------------------
 step "database + redis + clamav + mailcatch"
-dc up -d db redis mailcatch clamav
+dc up -d db redis mailcatch
+# Staging has no internet, so freshclam cannot refresh the signatures and the product then refuses every scan as
+# SCANNER_SIGNATURE_STALE (downloads answer 423). Take the live clamav's database with a read-only `docker cp`.
+seed_clamav_signatures() {
+    local live_cid tmp
+    live_cid="$(docker ps -q --filter "label=com.docker.compose.project=${LIVE_PROJECT}" --filter 'label=com.docker.compose.service=clamav' | head -n1)"
+    [ -n "$live_cid" ] || { warn "live clamav container not found; staging scans will fail as SCANNER_SIGNATURE_STALE"; return 0; }
+    tmp="$(mktemp -d "${STG_HOME}/clamav-sig.XXXXXX")"
+    if ! docker cp "${live_cid}:/var/lib/clamav/." "$tmp"; then
+        rm -rf "$tmp"; warn "docker cp from the live clamav failed; staging scans will fail as SCANNER_SIGNATURE_STALE"; return 0
+    fi
+    rm -rf "$tmp"/tmp.* "$tmp"/*.tmp # a freshclam update in flight on the live side leaves temporary files
+    dc stop clamav >/dev/null 2>&1 || true
+    dc create clamav >/dev/null # creates the named volume with the compose labels
+    docker run --rm --network none --user 0 --entrypoint sh -v "${STG_PROJECT}_clamav_db:/dst" -v "${tmp}:/src:ro" "$(env_get CLAMAV_IMAGE)" \
+        -c 'cp -a /src/. /dst/ && chown -R 1000:1000 /dst' || warn "could not fill the staging clamav volume"
+    rm -rf "$tmp"
+    log "clamav signatures copied from the live container (read-only docker cp) into ${STG_PROJECT}_clamav_db"
+}
+seed_clamav_signatures
+dc up -d clamav
 wait_healthy() { # service timeout_s
     local svc="$1" limit="$2" end cid st
     end=$(( $(date +%s) + limit ))
@@ -195,6 +215,8 @@ dc up -d backend frontend
 wait_healthy backend 240 || die "backend not healthy; inspect: docker compose -p ${STG_PROJECT} logs --tail 80 backend (secrets are not logged)"
 wait_healthy frontend 120 || die "frontend (Caddy) not healthy; check ops/staging/Caddyfile.staging and generated/allow.caddy"
 if wait_healthy clamav 420; then
+    age="$(clamav_sig_age)"; log "clamav signatures: ${age}"
+    case "${age%% *}" in ''|*[!0-9]*) ;; *) [ "${age%% *}" -le 72 ] || warn "the copied signatures are older than the product's 72 h limit: the LIVE clamav database is stale too (real finding for live); scans stay SCANNER_SIGNATURE_STALE" ;; esac
     dc up -d worker || warn "worker did not start; retry later: docker compose -p ${STG_PROJECT} -f ${COMPOSE_REL} --env-file .env up -d worker"
     wait_healthy worker 180 || warn "worker not healthy yet; login does not depend on it, uploads and queued e-mail do"
 else

@@ -17,6 +17,8 @@ if [ -f "$ENV_FILE" ]; then
     echo "  allowed peers: $(env_get ALLOW_IP)   candidate: ${CANDIDATE_SHA:0:12}   captured mails: $(dc exec -T mailcatch sh -c 'ls /mail/*.eml 2>/dev/null | wc -l' 2>/dev/null || echo '?')"
 fi
 
+if [ -f "$ENV_FILE" ]; then echo "  clamav signatures: $(clamav_sig_age)"; fi
+
 echo "== live (${LIVE_PROJECT}) =="
 docker ps -a --filter "label=com.docker.compose.project=${LIVE_PROJECT}" \
     --format '  {{.Names}}\t{{.State}}\t{{.Status}}' | column -t -s $'\t'

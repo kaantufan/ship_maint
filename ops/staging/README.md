@@ -1,7 +1,7 @@
-# Neryth staging stack (combined release candidate 3f432d26)
+# Neryth staging stack (combined release candidate f5727a20)
 
 Isolated copy of the application next to the live stack on the Hostinger VPS, for testing the candidate
-(`release/aday-1217`, `3f432d26a13b1efccd7a8808f6542a9774f053d9` = the old candidate `7ee7435e` + 17 live-test fixes + landing site;
+(`release/aday-1217`, `f5727a2024301c79f0208b06e0b08eda0531b6e6` = the old candidate `7ee7435e` + 17 live-test fixes + landing site;
 Terms/Privacy version `2026-12-17`) with empty data + test users. Nothing here was run
 by its author: every assumption that could not be checked offline is a run-time check in `up.sh` (they stop loudly).
 
@@ -140,7 +140,7 @@ and `allow-ip.sh` restores the previous list if Caddy rejects the new one.
 
 * **TLS**: `tls internal` (Caddy local CA). No ACME, no `DNS_API_TOKEN`, nothing from Let's Encrypt/Cloudflare. Cost: clients must
   accept the certificate. Rejected: DNS-01 (needs a Cloudflare zone token + a public record), origin CA (needs the zone).
-* **ClamAV**: kept, bounded copy (2400M, 1 CPU, own volume, own signature download ~300 MB on first start). Uploads are
+* **ClamAV**: kept, bounded copy (2400M, 1 CPU, own volume; `up.sh` fills it with a read-only `docker cp` of the live clamav's signature database, because the image's own signatures are older than the product's 72 h limit). Uploads are
   malware-scanned and downloads stay blocked until a clean verdict; the worker waits for ClamAV healthy. Disabling it would
   break the upload/manual flow. Risk: clamd can spike (~2x) while reloading signatures and get OOM-killed (it restarts).
 * **Storage**: `STORAGE_PROVIDER=local` + `LOCAL_STORAGE_PRODUCTION_ENABLED=true` + `UPLOAD_DIR=/app/uploads`; no S3_*/B2_*
@@ -197,15 +197,14 @@ printed; migrate error output is filtered of `DETAIL`/`Key (` lines, which could
   `caddy validate` of `Caddyfile.staging`, `docker compose config` and the whole `up.sh` flow are first exercised on the server.
   The `client`-less `remote_ip` gate relies on Docker preserving the source IP for published ports (it does with iptables DNAT; with
   the userland proxy, local sources appear as the bridge gateway, which is not allowed either).
-* First start downloads ClamAV signatures; `up.sh` waits up to 7 min for it and starts the `worker` afterwards (if ClamAV is still
+* `up.sh` copies the live ClamAV signatures into the staging volume (`status.sh` prints their age; above 72 h the product refuses scans, which would mean the live database is stale too); it waits up to 7 min for it and starts the `worker` afterwards (if ClamAV is still
   not healthy it warns and leaves the worker stopped: login and dashboards work, uploads/queued mail wait).
 * Known limits, deliberately not fixed (cost more than the risk): (K11) the clone contains the live deploy tooling
   (`scripts/deploy.sh`, `docker-compose.prod.yml` with `neryth_*` volume defaults): **never run a deploy or `docker compose -f docker-compose.prod.yml`
   command inside this clone**. (K12) the scripts follow the tip of branch `ops/staging-20261217`, only the application tree is pinned to the
   expected candidate SHA; compare `git rev-parse HEAD` with the SHA you were given. (K7) live cookies (`Domain=.neryth.com`) are sent to
-  staging too: use a private window. (K10) every `down.sh` + `up.sh` cycle re-downloads ~300 MB of ClamAV signatures from the same IP as the live
-  ClamAV: do not cycle repeatedly. (K8) `lib.sh` reads `iptables -L NERYTH-INGRESS` (read-only, takes the xtables lock, may use `sudo -n`);
-  nothing is ever added or deleted. Staging containers reach the internet through NAT (ClamAV signatures, the app's Turnstile call is
+  staging too: use a private window. (K10) every `down.sh` + `up.sh` cycle copies ~300 MB of ClamAV signatures on the host (no download). (K8) `lib.sh` reads `iptables -L NERYTH-INGRESS` (read-only, takes the xtables lock, may use `sudo -n`);
+  nothing is ever added or deleted. Staging containers reach the internet through NAT (the app's Turnstile call is
   shimmed for the dummy token only). Base images: the host's image store lists node/caddy but
   their content is not local (the live deploy prunes it), so BuildKit fetches the base layers from the registry exactly as every live
   deploy build does. `up.sh` refuses to build unless every registry `FROM` in the Dockerfiles it uses is pinned by digest.
