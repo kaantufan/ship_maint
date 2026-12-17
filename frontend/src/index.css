@@ -30,21 +30,25 @@
 }
 
 /* ============================================
-    NERYTH 4.0 — Pano S11 Hybrid Design System
-    Glass + Linear Command Bar + Stripe Data-Rich
-    LIGHT default + DARK toggle · Cyan Brand (#06B6D4)
+    NERYTH — interface language (Dec 2026)
+    Flat canvas, 1px structural lines, 12px controls / 16px containers,
+    shadows only on floating layers. LIGHT default + DARK toggle.
+    Theme values live in three scopes: :root (light), .dark, .auth-light.
+    Derived aliases (--n-primary, radii) are redeclared per scope so a dark
+    parent cannot leak its resolved value into a light subtree.
     ============================================ */
 
-/* ── Light Mode — P6 NORDIC AYDINLIK (v7.5 A+C hibrit) ──
-   Kaynak sözleşme: NERYTH_NORDIC_PILOT.html :root bloğu */
+/* ── Light Mode ── */
 :root {
+    color-scheme: light;
+
     --n-bg-0: 243 246 249;
-    /* #F3F6F9 */
+    /* #F3F6F9 — canvas (shell, header, content) */
     --n-bg-1: 237 241 246;
     /* #EDF1F6 */
     --n-panel: 255 255 255;
     --n-panel-alt: 235 240 245;
-    /* #EBF0F5 — C-input gömük zemini */
+    /* #EBF0F5 */
     --n-border: 213 222 232;
     /* #D5DEE8 */
     --n-text-0: 20 36 56;
@@ -52,15 +56,12 @@
     --n-text-1: 61 81 104;
     /* #3D5168 */
     --n-muted: 91 107 125;
-    /* #5B6B7D — light surfaces üzerinde WCAG AA 5:1+ */
+    /* #5B6B7D — WCAG AA on panel (5.46) and on control fill (4.76) */
     --n-accent: 10 90 112;
-    /* #0A5A70 — light accent chips ve selected tabs üzerinde WCAG AA */
+    /* #0A5A70 */
     --n-accent-strong: 10 90 112;
-    /* #0A5A70 — primary hover */
     --n-accent-light: 8 145 178;
-    /* #0891B2 — ikincil vurgu/hover metin */
     --n-warn: 146 64 14;
-    /* #92400E — light warning chips üzerinde WCAG AA */
     --n-crit: 220 38 38;
     --n-crit-text: 185 28 28; /* #B91C1C — crit as small text on its own tint: 5.54:1 (#DC2626 = 4.13) */
     --n-ok: 15 157 110;
@@ -73,6 +74,20 @@
     --n-on-ok: 255 255 255;
     --n-on-crit: 255 255 255;
     --n-on-warn: 255 255 255;
+
+    /* Structure and controls */
+    --n-hairline: 218 226 235;
+    /* #DAE2EB — 1px structural edge */
+    --n-hairline-row: 226 232 239;
+    /* #E2E8EF — quieter line between rows */
+    --n-control: 235 240 245;
+    /* #EBF0F5 — control and active-row fill */
+    --n-control-line: 212 222 232;
+    /* #D4DEE8 */
+    --n-hover: 232 238 244;
+    /* #E8EEF4 */
+    --n-scrim: 8 12 24;
+    /* overlay colour, used at 46% */
 
     --color-brand-50: 236 254 255;
     --color-brand-100: 207 250 254;
@@ -89,22 +104,29 @@
     --n-stroke-soft: rgba(20, 36, 56, 0.12);
     --n-glow-accent: rgba(14, 116, 144, 0.15);
 
-    --n-shadow-subtle: 0 1px 3px rgba(20, 36, 56, 0.07);
+    /* Depth: floating layers only. Panels are drawn by the 1px line. */
+    --n-shadow-subtle: none; /* was 0 1px 3px rgba(20, 36, 56, 0.07) */
     --n-shadow-panel: none;
-    /* A dili: panel yüksekliği gölgeyle değil 1px konturla */
-    --n-shadow-panel-hover: 0 6px 18px -8px rgba(14, 116, 144, 0.18);
+    --n-shadow-panel-hover: none; /* was 0 6px 18px -8px rgba(14, 116, 144, 0.18) */
     --n-shadow-elevated: 0 12px 36px -8px rgba(20, 36, 56, 0.16);
     --n-shadow-dropdown: 0 10px 28px -10px rgba(20, 36, 56, 0.18), 0 0 0 1px rgba(20, 36, 56, 0.04);
 
-    /* ── v7.5 A+C hibrit ölçü token'ları ── */
-    --n-radius-card: 8px;
-    --n-radius-btn: 6px;
-    --n-radius-input: 11px;
-    --n-inset: inset 0 2px 5px rgba(20, 36, 56, 0.10);
+    /* Geometry. card/btn/input stay as aliases of the two semantic radii. */
+    --n-control-h: 32px;
+    --n-radius-control: 12px;
+    --n-radius-container: 16px;
+    --n-radius-pill: 999px;
+    --n-radius-card: var(--n-radius-container); /* was 8px */
+    --n-radius-btn: var(--n-radius-control); /* was 6px */
+    --n-radius-input: var(--n-radius-control); /* was 11px */
+    --n-inset: none; /* was inset 0 2px 5px rgba(20, 36, 56, 0.10) */
 
-    /* Nordic mono signature (labels, table heads, badges, KPI labels).
-       System fallback chain — zero bundle cost, matches pilot :root. */
-    --mono: "JetBrains Mono", "Cascadia Code", "SF Mono", Consolas, ui-monospace, monospace;
+    /* Primary action. A: brand fill (shipped). B (html.primary-inverse): ink fill, kept for comparison only. */
+    --n-primary: var(--n-accent);
+    --n-on-primary: var(--n-on-accent);
+    --n-primary-hover-ink: var(--n-text-0);
+
+    --mono: Inter, system-ui, sans-serif; /* was "JetBrains Mono", "Cascadia Code", "SF Mono", Consolas, ui-monospace, monospace */
 
     --sidebar-width: 256px;
     --sidebar-collapsed-width: 72px;
@@ -119,47 +141,46 @@
     -moz-osx-font-smoothing: grayscale;
 }
 
-/* ── Dark Mode — Deep Navy + Cyan/Turquoise (P1 eşleniği) ── */
-.dark {
-    /* v7.5 A+C hibrit: dark eşlenik token'lar */
-    --n-accent-strong: 69 219 242;
-    /* dark'ta hover AÇILIR (#45DBF2) */
-    --n-inset: inset 0 2px 6px rgba(0, 0, 0, 0.45);
+/* Touch targets: 44px on coarse pointers and phone widths, fields at 16px (iOS zoom guard, see .input). */
+@media (pointer: coarse), (max-width: 600px) {
+    :root {
+        --n-control-h: 44px;
+    }
+}
 
-    /* Deep Navy Backgrounds */
+/* ── Dark Mode — Deep Navy + Cyan/Turquoise ── */
+.dark {
+    color-scheme: dark;
+
     --n-bg-0: 8 12 24;
-    /* #080C18 - Deep navy */
+    /* #080C18 */
     --n-bg-1: 12 18 35;
-    /* #0C1223 - Darker navy */
+    /* #0C1223 */
     --n-panel: 15 23 42;
-    /* #0F172A - Navy panel */
+    /* #0F172A */
     --n-panel-alt: 22 32 58;
-    /* #16203A - Lighter navy */
+    /* #16203A */
     --n-border: 51 65 85;
-    /* #334155 - Slate border */
-    
-    /* Text - Cool white/slate */
+    /* #334155 */
+
     --n-text-0: 248 250 252;
-    /* #F8FAFC - Off white */
+    /* #F8FAFC */
     --n-text-1: 203 213 225;
-    /* #CBD5E1 - Light slate */
+    /* #CBD5E1 */
     --n-muted: 148 163 184;
-    /* #94A3B8 - Muted slate (v7.4 A19: was #64748B — failed WCAG AA on dark panels) */
-    
-    /* Accent - Cyan/Turquoise (Ocean Tech) */
+    /* #94A3B8 (v7.4 A19: was #64748B — failed WCAG AA on dark panels) */
+
     --n-accent: 34 211 238;
-    /* #22D3EE - Cyan 400 */
+    /* #22D3EE */
+    --n-accent-strong: 69 219 242;
+    /* #45DBF2 */
     --n-accent-light: 103 232 249;
-    /* #67E8F9 - Cyan 300 */
-    
-    /* Semantic - Ocean vibes */
+    /* #67E8F9 */
+
     --n-warn: 250 204 21;
-    /* #FACC15 - Yellow 400 */
     --n-crit: 251 113 133;
-    /* #FB7185 - Rose 400 */
     --n-crit-text: 251 113 133;
     --n-ok: 52 211 153;
-    /* #34D399 - Emerald 400 */
     --n-ok-strong: 52 211 153;
 
     /* Dark: ink #04222B on the bright fills. Ratios: accent 9.16, ok 8.61, crit 6.15, warn 10.81. */
@@ -167,6 +188,18 @@
     --n-on-ok: 4 34 43;
     --n-on-crit: 4 34 43;
     --n-on-warn: 4 34 43;
+
+    --n-hairline: 36 47 68;
+    /* #242F44 */
+    --n-hairline-row: 26 36 55;
+    /* #1A2437 */
+    --n-control: 22 32 58;
+    /* #16203A */
+    --n-control-line: 47 60 84;
+    /* #2F3C54 */
+    --n-hover: 28 41 66;
+    /* #1C2942 */
+    --n-scrim: 8 12 24;
 
     --color-brand-950: 207 250 254;
     --color-brand-900: 165 243 252;
@@ -183,11 +216,68 @@
     --n-stroke-soft: rgba(255, 255, 255, 0.05);
     --n-glow-accent: rgba(34, 211, 238, 0.35);
 
-    --n-shadow-subtle: 0 1px 3px rgba(0, 0, 0, 0.5);
-    --n-shadow-panel: 0 2px 8px rgba(0, 0, 0, 0.65), 0 1px 3px rgba(0, 0, 0, 0.45);
-    --n-shadow-panel-hover: 0 10px 36px rgba(34, 211, 238, 0.20), 0 4px 12px rgba(0, 0, 0, 0.62);
+    --n-shadow-subtle: none; /* was 0 1px 3px rgba(0, 0, 0, 0.5) */
+    --n-shadow-panel: none; /* was 0 2px 8px rgba(0, 0, 0, 0.65), 0 1px 3px rgba(0, 0, 0, 0.45) */
+    --n-shadow-panel-hover: none; /* was 0 10px 36px rgba(34, 211, 238, 0.20), 0 4px 12px rgba(0, 0, 0, 0.62) */
     --n-shadow-elevated: 0 16px 48px -4px rgba(0, 0, 0, 0.80), 0 0 0 1px rgba(255, 255, 255, 0.05);
     --n-shadow-dropdown: 0 12px 36px rgba(0, 0, 0, 0.70), 0 0 0 1px rgba(255, 255, 255, 0.05);
+    --n-inset: none; /* was inset 0 2px 6px rgba(0, 0, 0, 0.45) */
+
+    --n-primary: var(--n-accent);
+    --n-on-primary: var(--n-on-accent);
+    --n-primary-hover-ink: var(--n-text-0);
+}
+
+/* Auth and admin sign-in stay light in a dark app: the same light values, resolved on this subtree. */
+.auth-light {
+    color-scheme: light;
+
+    --n-bg-0: 243 246 249;
+    --n-bg-1: 237 241 246;
+    --n-panel: 255 255 255;
+    --n-panel-alt: 235 240 245;
+    --n-border: 213 222 232;
+    --n-text-0: 20 36 56;
+    --n-text-1: 61 81 104;
+    --n-muted: 91 107 125;
+    --n-accent: 10 90 112;
+    --n-accent-strong: 10 90 112;
+    --n-accent-light: 8 145 178;
+    --n-warn: 146 64 14;
+    --n-crit: 220 38 38;
+    --n-crit-text: 185 28 28; /* #B91C1C — crit as small text on its own tint: 5.54:1 (#DC2626 = 4.13) */
+    --n-ok: 15 157 110;
+    --n-ok-strong: 4 120 87;
+    --n-on-accent: 255 255 255;
+    --n-on-ok: 255 255 255;
+    --n-on-crit: 255 255 255;
+    --n-on-warn: 255 255 255;
+    --n-hairline: 218 226 235;
+    --n-hairline-row: 226 232 239;
+    --n-control: 235 240 245;
+    --n-control-line: 212 222 232;
+    --n-hover: 232 238 244;
+    --n-scrim: 8 12 24;
+    --n-stroke-soft: rgba(20, 36, 56, 0.12);
+    --n-glow-accent: rgba(14, 116, 144, 0.15);
+    --n-shadow-subtle: none;
+    --n-shadow-panel: none;
+    --n-shadow-panel-hover: none;
+    --n-shadow-elevated: 0 12px 36px -8px rgba(20, 36, 56, 0.16);
+    --n-shadow-dropdown: 0 10px 28px -10px rgba(20, 36, 56, 0.18), 0 0 0 1px rgba(20, 36, 56, 0.04);
+    --n-inset: none;
+    --n-primary: var(--n-accent);
+    --n-on-primary: var(--n-on-accent);
+    --n-primary-hover-ink: var(--n-text-0);
+    color: rgb(var(--n-text-0));
+}
+
+/* Comparison switch only (no control in the UI): ink-filled primary instead of brand fill. */
+.primary-inverse,
+.primary-inverse :is(.dark, .auth-light) {
+    --n-primary: var(--n-text-0);
+    --n-on-primary: var(--n-bg-0);
+    --n-primary-hover-ink: var(--n-muted);
 }
 
 /* ============================================
@@ -1179,49 +1269,6 @@ select option {
         animation-iteration-count: 1 !important;
         transition-duration: 0.01ms !important;
     }
-}
-
-/* ============================================
-   AUTH PAGES — always Light Nordic (v7.5)
-   Re-declares the P6 light tokens on the auth subtree so it stays light
-   even when the app theme is dark (custom props resolve to the nearest
-   ancestor). Unlayered, so it also overrides the two .dark component
-   rules (.card opacity, .btn-primary ink) that would otherwise leak in.
-   ============================================ */
-.auth-light {
-    --n-bg-0: 243 246 249;
-    --n-bg-1: 237 241 246;
-    --n-panel: 255 255 255;
-    --n-panel-alt: 235 240 245;
-    --n-border: 213 222 232;
-    --n-text-0: 20 36 56;
-    --n-text-1: 61 81 104;
-    --n-muted: 91 107 125;
-    --n-accent: 10 90 112;
-    --n-accent-strong: 10 90 112;
-    --n-accent-light: 8 145 178;
-    --n-warn: 146 64 14;
-    --n-crit: 220 38 38;
-    --n-crit-text: 185 28 28; /* #B91C1C — crit as small text on its own tint: 5.54:1 (#DC2626 = 4.13) */
-    --n-ok: 15 157 110;
-    --n-ok-strong: 4 120 87;
-    --n-on-accent: 255 255 255;
-    --n-on-ok: 255 255 255;
-    --n-on-crit: 255 255 255;
-    --n-on-warn: 255 255 255;
-    --n-inset: inset 0 2px 5px rgba(20, 36, 56, 0.10);
-    --n-stroke-soft: rgba(20, 36, 56, 0.12);
-    --n-shadow-panel: none;
-    color: rgb(var(--n-text-0));
-}
-
-.auth-light .card {
-    background-color: rgb(var(--n-panel));
-}
-
-.auth-light .btn-primary,
-.auth-light .btn-accent {
-    color: #ffffff;
 }
 
 /* ============================================

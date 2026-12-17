@@ -21,6 +21,12 @@ export default {
                 'n-panel': withVar('--n-panel'),
                 'n-panel-alt': withVar('--n-panel-alt'),
                 'n-border': withVar('--n-border'),
+                // Structural lines and control fills of the 2026 interface language
+                'n-hairline': withVar('--n-hairline'),
+                'n-hairline-row': withVar('--n-hairline-row'),
+                'n-control': withVar('--n-control'),
+                'n-control-line': withVar('--n-control-line'),
+                'n-hover': withVar('--n-hover'),
                 'n-text': withVar('--n-text-0'),
                 'n-text-sub': withVar('--n-text-1'),
                 'n-muted': withVar('--n-muted'),
@@ -120,15 +126,19 @@ export default {
             spacing: {
                 'sidebar': '256px',
                 'sidebar-collapsed': '72px',
+                'control': 'var(--n-control-h)', // 32px fine pointer, 44px coarse / phone
                 'touch': '44px',      // Minimum touch target (WCAG)
                 'touch-lg': '48px',   // Large touch target
                 'bottom-nav': '64px', // Bottom nav height
             },
             borderRadius: {
-                // v7.5 Nordic A+C hybrid measure tokens
-                'card': 'var(--n-radius-card)',
-                'btn': 'var(--n-radius-btn)',
-                'input': 'var(--n-radius-input)',
+                // Semantic radii: controls 12px, containers 16px. The generic sm..4xl scale is left as is
+                // (a global remap would move ~330 rounded-lg and ~100 bare rounded uses, small marks included).
+                'card': 'var(--n-radius-container)',
+                'container': 'var(--n-radius-container)',
+                'btn': 'var(--n-radius-control)',
+                'input': 'var(--n-radius-control)',
+                'control': 'var(--n-radius-control)',
                 'sm': '6px',
                 'md': '8px',
                 'lg': '12px',
