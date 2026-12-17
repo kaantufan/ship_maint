@@ -428,8 +428,8 @@ monitor non-zero çıkmalı ve `ALERT_EMAIL_TO` gerçek kanalına alarm ulaşmal
 monitor tekrar green çalıştırılır. Secret URL/loglanmaz.
 
 Aynı arıza imzası (kırmızı denetimlerin sayısız adları) için alarm postası en çok `ALERT_REPEAT_INTERVAL_SECONDS`
-(varsayılan 21600 = 6 saat) aralıkla gider; kırmızılar kümesi değişince hemen gider; tüm denetimler yeşile dönünce
-durum (`$STATE_DIR/last-failure-alert`) silinir. Alarm testini 6 saat içinde aynı arızayla tekrarlayacaksan önce bu
+(varsayılan 7200 = 2 saat) aralıkla gider; kırmızılar kümesi değişince hemen gider; tüm denetimler yeşile dönünce
+durum (`$STATE_DIR/last-failure-alert`) silinir. Alarm testini 2 saat içinde aynı arızayla tekrarlayacaksan önce bu
 dosyayı sil. Bastırılan koşu günlüğe `Alert delivery: same failure signature ...` satırı yazar; çıkış kodu değişmez.
 
 Gerçek inbox/on-call teslim kaydının içeriği repo dışında owner kasasında tutulur. Yalnız receipt
