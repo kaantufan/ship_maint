@@ -162,6 +162,19 @@ describe('useOnboarding — restartTour()', () => {
 // setStepIndex()
 // ──────────────────��──────────────────────────��───────────────────────────────
 
+describe('useOnboarding — shared between instances', () => {
+    it('lets a restart in one instance (help button) reach another (tour) at once', async () => {
+        localStorage.setItem(scopedKey(), JSON.stringify({ isComplete: true, stepIndex: 0 }));
+        const tour = renderHook(() => useOnboarding());
+        const helpButton = renderHook(() => useOnboarding());
+        await waitFor(() => expect(tour.result.current.isOnboardingComplete).toBe(true));
+
+        act(() => { helpButton.result.current.restartTour(); });
+
+        await waitFor(() => expect(tour.result.current.isOnboardingComplete).toBe(false));
+    });
+});
+
 describe('useOnboarding — setStepIndex()', () => {
     it('advances to the given step index', async () => {
         const { result } = renderHook(() => useOnboarding());

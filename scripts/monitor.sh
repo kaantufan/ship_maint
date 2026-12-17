@@ -61,6 +61,7 @@ TLS_MIN_VALID_SECONDS="${TLS_MIN_VALID_SECONDS:-604800}"
 TLS_CONNECT_TIMEOUT_SECONDS="${TLS_CONNECT_TIMEOUT_SECONDS:-12}"
 MONITOR_LOCAL_PROBE_TIMEOUT_SECONDS="${MONITOR_LOCAL_PROBE_TIMEOUT_SECONDS:-15}"
 ALERT_EMAIL_TO="${ALERT_EMAIL_TO:-}"
+ALERT_REPEAT_INTERVAL_SECONDS="${ALERT_REPEAT_INTERVAL_SECONDS:-21600}"
 if [ "$NODE_ENV" = production ]; then
     ALERT_EMAIL_REQUIRED="${ALERT_EMAIL_REQUIRED:-true}"
     SENTRY_PROBE_REQUIRED="${SENTRY_PROBE_REQUIRED:-true}"
@@ -76,7 +77,13 @@ command -v flock >/dev/null 2>&1 || { echo 'flock is required for monitor serial
 exec 9>"${PROJECT_DIR}/logs/.monitor.lock"
 flock -n 9 || { echo 'Another production monitor run is active.' >&2; exit 75; }
 
+# Failed-check lines of this run (also written from check subshells); they form
+# the alert signature, so a repeat of the same outage is not mailed every run.
+FAILED_CHECKS_FILE=$(mktemp "${TMPDIR:-/tmp}/neryth-monitor-failed.XXXXXX")
+trap 'rm -f -- "$FAILED_CHECKS_FILE"' EXIT
+
 log() {
+    case "$1" in "❌"*) printf '%s\n' "$1" >> "$FAILED_CHECKS_FILE" ;; esac
     echo "[${TIMESTAMP}] $1" | tee -a "$LOG_FILE"
 }
 
@@ -461,7 +468,7 @@ check_numeric_configuration() {
     local name
     for name in BACKUP_MAX_AGE_SECONDS WAL_ARCHIVE_MAX_AGE_SECONDS \
         PITR_LOCAL_MAX_AGE_SECONDS WAL_SPOOL_MAX_BYTES QUEUE_WAITING_MAX \
-        QUEUE_FAILED_MAX QUEUE_OLDEST_MAX_AGE_SECONDS CLAMAV_MAX_SIGNATURE_AGE_HOURS SENDGRID_MONITOR_MAX_AGE_SECONDS TLS_MIN_VALID_SECONDS TLS_CONNECT_TIMEOUT_SECONDS MONITOR_LOCAL_PROBE_TIMEOUT_SECONDS; do
+        QUEUE_FAILED_MAX QUEUE_OLDEST_MAX_AGE_SECONDS CLAMAV_MAX_SIGNATURE_AGE_HOURS SENDGRID_MONITOR_MAX_AGE_SECONDS ALERT_REPEAT_INTERVAL_SECONDS TLS_MIN_VALID_SECONDS TLS_CONNECT_TIMEOUT_SECONDS MONITOR_LOCAL_PROBE_TIMEOUT_SECONDS; do
         if ! is_positive_integer "${!name}"; then
             log "❌ Monitor configuration: ${name} must be a positive integer"
             return 1
@@ -895,8 +902,49 @@ check_sentry_probe() {
     log "✅ Sentry probe: OK"
 }
 
+# Alert throttling: the same failure signature is mailed at most once per
+# ALERT_REPEAT_INTERVAL_SECONDS; a changed signature is mailed at once and the
+# state is cleared when every check is green. Any doubt about the state file
+# (missing, unsafe, unreadable, unwritable) means the alert is sent.
+alert_state_file() {
+    printf '%s\n' "${STATE_DIR}/last-failure-alert"
+}
+
+# Digits are masked so ages, counters and ports do not change the signature.
+alert_signature() {
+    sed -E 's/[0-9]+/N/g' "$FAILED_CHECKS_FILE" | LC_ALL=C sort -u | sha256sum | cut -d' ' -f1
+}
+
+alert_is_suppressed() {
+    local signature="$1" file last_epoch last_signature age
+    file=$(alert_state_file)
+    [ -d "$STATE_DIR" ] && [ ! -L "$STATE_DIR" ] || return 1
+    [ -f "$file" ] && [ ! -L "$file" ] || return 1
+    [ "$(stat -c '%u' "$file" 2>/dev/null || true)" = "$(id -u)" ] || return 1
+    [ "$(stat -c '%a' "$file" 2>/dev/null || true)" = 600 ] || return 1
+    [ "$(stat -c '%h' "$file" 2>/dev/null || true)" = 1 ] || return 1
+    { read -r last_epoch && read -r last_signature; } < "$file" || return 1
+    [[ "$last_epoch" =~ ^[0-9]+$ ]] || return 1
+    [ "$last_signature" = "$signature" ] || return 1
+    age=$(($(date -u +%s) - last_epoch))
+    [ "$age" -ge 0 ] && [ "$age" -lt "$ALERT_REPEAT_INTERVAL_SECONDS" ]
+}
+
+alert_record_sent() {
+    local signature="$1" temp
+    [ -d "$STATE_DIR" ] && [ ! -L "$STATE_DIR" ] || return 1
+    temp=$(mktemp "${STATE_DIR}/.last-failure-alert.XXXXXX") || return 1
+    printf '%s\n%s\n' "$(date -u +%s)" "$signature" > "$temp" || { rm -f -- "$temp"; return 1; }
+    chmod 600 "$temp" || { rm -f -- "$temp"; return 1; }
+    mv -f -- "$temp" "$(alert_state_file)" || { rm -f -- "$temp"; return 1; }
+}
+
+alert_state_clear() {
+    rm -f -- "$(alert_state_file)"
+}
+
 send_failure_alert() {
-    local issue_count="$1" subject="Neryth production monitor failure"
+    local issue_count="$1" subject="Neryth production monitor failure" signature
     if [ -z "$ALERT_EMAIL_TO" ]; then
         [ "$ALERT_EMAIL_REQUIRED" != true ] || log "❌ Alert delivery: ALERT_EMAIL_TO is required"
         return 1
@@ -904,6 +952,11 @@ send_failure_alert() {
     if [[ ! "$ALERT_EMAIL_TO" =~ ^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$ ]]; then
         log "❌ Alert delivery: configured address is invalid"
         return 1
+    fi
+    signature=$(alert_signature)
+    if alert_is_suppressed "$signature"; then
+        log "ℹ️  Alert delivery: same failure signature already mailed within ${ALERT_REPEAT_INTERVAL_SECONDS}s; not repeated"
+        return 0
     fi
     if command -v mail >/dev/null 2>&1; then
         printf 'Neryth monitor detected %s issue(s) at %s. Review the owner-only monitor log.\n' \
@@ -916,6 +969,7 @@ send_failure_alert() {
         return 1
     fi
     log "✅ Alert delivery: failure notification accepted by local mail transport"
+    alert_record_sent "$signature" || log "⚠️  Alert delivery: throttle state could not be written; next run will alert again"
 }
 
 send_uptime_heartbeat() {
@@ -1015,10 +1069,12 @@ else
     else
         if ! write_monitor_success_marker; then
             log "⚠️  Monitor success evidence could not be committed"
+            printf '%s\n' "❌ Monitor success evidence could not be committed" >> "$FAILED_CHECKS_FILE"
             send_failure_alert 1 || true
             exit 1
         fi
     fi
+    alert_state_clear
     log "✅ All checks passed"
     exit 0
 fi

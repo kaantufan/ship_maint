@@ -16,6 +16,7 @@ import { Link } from 'react-router-dom';
 import { createTurnstileOptions, USER_TURNSTILE_ACTION } from '../lib/turnstile';
 import { getTenantBrandingSubdomain, isSharedApplicationHost } from '../lib/authHost';
 import { safeNavigationPath } from '../lib/safeNavigation';
+import { createSupportMailto } from '../config/contact';
 
 // Cloudflare Turnstile global type
 declare global {
@@ -36,7 +37,7 @@ interface LoginForm {
     password: string;
 }
 
-type LoginSubmissionError = { key: 'register.captchaRequired' | 'auth.loginFailed' } | { message: string; deviceLimit?: boolean };
+type LoginSubmissionError = { key: 'register.captchaRequired' | 'auth.loginFailed' } | { message: string; deviceLimit?: boolean; companyInactive?: boolean };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null;
@@ -183,7 +184,7 @@ export default function Login() {
             const serverMessage = readLoginErrorMessage(error, '');
             const message = serverMessage || t('auth.loginFailed');
             setSubmissionError(serverMessage
-                ? { message: serverMessage, deviceLimit: apiErrorCode(error) === 'DEVICE_LIMIT_REACHED' }
+                ? { message: serverMessage, deviceLimit: apiErrorCode(error) === 'DEVICE_LIMIT_REACHED', companyInactive: apiErrorCode(error) === 'COMPANY_INACTIVE' }
                 : { key: 'auth.loginFailed' });
             toast.error(message);
             // Reset Turnstile on auth error to prevent token reuse
@@ -358,6 +359,11 @@ export default function Login() {
                                         <Link to="/forgot-password" className="mt-2 block text-n-accent hover:text-n-accent-strong underline">
                                             {t('auth.resetPasswordEverywhere')}
                                         </Link>
+                                    )}
+                                    {'companyInactive' in submissionError && submissionError.companyInactive && (
+                                        <a href={createSupportMailto(t('auth.requestPackageSubject'))} className="mt-2 block text-n-accent hover:text-n-accent-strong underline">
+                                            {t('auth.requestPackage')}
+                                        </a>
                                     )}
                                 </p>
                             )}

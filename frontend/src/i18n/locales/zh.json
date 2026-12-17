@@ -315,7 +315,9 @@
       "setupUnavailable": "电子邮箱验证成功，但无法开始设置密码。请申请新的验证链接。",
       "setupExpired": "此密码设置链接无效或已过期。请申请新的验证链接。",
       "setupFailed": "无法设置您的密码。请重试。"
-    }
+    },
+    "requestPackage": "向 Neryth 申请套餐",
+    "requestPackageSubject": "套餐申请"
   },
   "dashboard": {
     "title": "仪表盘",
@@ -667,7 +669,9 @@
     "missingRequiredFields": "请填写所有必填字段",
     "createFailed": "创建记录失败",
     "updateFailed": "更新记录失败",
-    "hint": "计划显示本设施或您所有设施中哪些项目何时到期（逾期优先），并附每个项目的工单。记录是保养日志，授权用户在此审批或驳回记录。历史显示某个项目、系统或设施的全部记录，可打印或导出用于检验。"
+    "hint": "计划显示本设施或您所有设施中哪些项目何时到期（逾期优先），并附每个项目的工单。记录是保养日志，授权用户在此审批或驳回记录。历史显示某个项目、系统或设施的全部记录，可打印或导出用于检验。",
+    "recordApproved": "记录已批准",
+    "recordRejected": "记录已拒绝"
   },
   "maintenancePlan": {
     "tab": {
@@ -1685,7 +1689,30 @@
     "deleted": "报表已删除",
     "deleteTitle": "删除报表",
     "deleteConfirm": "确定要删除此报表吗？此操作无法撤销。",
-    "exportPDF": "导出 PDF"
+    "exportPDF": "导出 PDF",
+    "metric": {
+      "totalWOs": "工单总数",
+      "completedCount": "已完成",
+      "completedPercent": "完成率 (%)",
+      "avgResolutionHours": "平均解决时间（小时）",
+      "totalCost": "总成本",
+      "laborCost": "人工成本",
+      "partsCost": "备件成本",
+      "otherCost": "其他成本",
+      "totalItems": "物品总数",
+      "lowStockCount": "低库存物品",
+      "outOfStockCount": "缺货物品",
+      "totalTracked": "受跟踪的工单",
+      "metSLA": "达成 SLA",
+      "breachedSLA": "违反 SLA",
+      "compliancePercent": "SLA 达成率 (%)",
+      "avgResponseTime": "平均响应时间（小时）",
+      "avgResolutionTime": "平均解决时间（小时）",
+      "totalEquipment": "设备总数",
+      "withActiveWOs": "有未结工单的设备",
+      "criticalCount": "关键设备",
+      "avgMTBF": "平均 MTBF（天）"
+    }
   },
   "sector": {
     "DEFAULT": "默认",
@@ -4309,7 +4336,7 @@
     "storage": "受保护存储",
     "aiAssists": "AI 辅助次数（最近 30 天）",
     "needMore": "需要其他限制？",
-    "contactOnly": "付费套餐从一次简短通话开始，并通过发票付款。在线刷卡付款尚未开放。",
+    "contactOnly": "付费套餐从一次简短通话开始。目前通过发票和银行转账付款，在线刷卡付款即将开放。",
     "contactUpgrade": "查看方案",
     "manageAction": "管理订阅",
     "loadFailed": "无法加载订阅详情。请重试，不要假定使用量为零。",

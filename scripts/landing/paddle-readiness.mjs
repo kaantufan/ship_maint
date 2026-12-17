@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { COMMERCIAL_OFFERS, PAID_CHECKOUT_ENABLED } from './vessel-catalog.mjs';
+import { COMMERCIAL_ADD_ONS, COMMERCIAL_OFFERS, PAID_CHECKOUT_ENABLED } from '../../shared/commercial/catalog.mjs';
 import { FOUNDING_TEAM, LEGAL_OPERATOR, ROUTES, SITE_ORIGIN } from './config.mjs';
 import { LEGAL_ROUTE_DEFINITIONS } from './content/claims.mjs';
 
@@ -16,8 +16,9 @@ const canonicalRoutes = Object.freeze([...ROUTES, ...LEGAL_ROUTE_DEFINITIONS].fl
 )));
 
 // Superseded proposals (the August EUR per-vessel draft and the November USD per-workspace list) are never public.
-const SUPERSEDED_PROPOSAL_AMOUNT = /(?:\$|USD\s*)(?:15|45|100|150|180|450|1[.,\s]?000|1[.,\s]?800)\b|EUR\s*(?:149|179|249|299)\b|\b(?:149|179|249|299)\s*EUR\b|€/i;
-// The published per-vessel list prices appear on the pricing page only; other pages point to it.
+// USD 15 left this list when it became the extra-user add-on price (the 2026-12 package catalog).
+const SUPERSEDED_PROPOSAL_AMOUNT = /(?:\$|USD\s*)(?:45|100|150|180|450|1[.,\s]?000|1[.,\s]?800)\b|EUR\s*(?:149|179|249|299)\b|\b(?:149|179|249|299)\s*EUR\b|€/i;
+// The published package list prices and add-on prices appear on the pricing page only; other pages point to it.
 const PUBLIC_PRICE_AMOUNT = /(?:\$|USD\s*)\d|\d\s*USD\b/i;
 
 function outputPath(pathname) {
@@ -90,9 +91,11 @@ function assertProductAndPricing(pages) {
   requireMatch(product.text, /maintenance/i, 'product description or feature detail missing');
   requireMatch(product.text, /checklist|photo|measurement/i, 'key product feature missing');
   requireMatch(pricing.html, /<table class="pricing-table"/, 'pricing table missing');
-  const listPrices = COMMERCIAL_OFFERS.filter(({ pricingAvailability }) => pricingAvailability === 'list_price')
-    .flatMap(({ price }) => [`${price.currency} ${price.perVesselMonthly}`, `${price.currency} ${price.perVesselMonthlyAnnual}`]);
-  for (const value of ['Free', 'Starter', 'Fleet Pro', 'Enterprise', ...listPrices, 'per vessel per month', 'Prices exclude taxes', 'online card payment is not open yet']) {
+  const listPrices = [
+    ...COMMERCIAL_OFFERS.filter(({ pricingAvailability }) => pricingAvailability === 'list_price').map(({ price }) => price),
+    ...COMMERCIAL_ADD_ONS.map(({ price }) => price),
+  ].flatMap((price) => [`${price.currency} ${price.monthly}`, `${price.currency} ${price.monthlyAnnual}`]);
+  for (const value of ['Free', 'Starter', 'Professional', 'Enterprise', ...listPrices, 'per month', 'Prices exclude taxes', 'online card payment is not open yet']) {
     if (!pricing.text.includes(value)) throw new Error(`Paddle domain readiness failed: pricing detail missing: ${value}`);
   }
 }

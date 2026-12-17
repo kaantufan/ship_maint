@@ -303,7 +303,7 @@ function WorkOrderCreateModal({
             title={i18t('workOrders.create')}
             size="lg"
         >
-            <div className="space-y-4 max-h-[70vh] overflow-y-auto pr-1">
+            <div className="space-y-4 max-h-[calc(100vh-19rem)] overflow-y-auto pr-1">
                 {/* Title */}
                 <div>
                     <label className="label" htmlFor={fid('title')}>{i18t('workOrders.workOrderTitle')} <span aria-hidden="true">*</span></label>

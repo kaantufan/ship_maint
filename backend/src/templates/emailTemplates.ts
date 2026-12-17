@@ -208,14 +208,23 @@ function renderWelcome(data: EmailTemplateData): RenderedEmail {
 
 function renderEmailVerification(data: EmailTemplateData): RenderedEmail {
   const { userName, code, expiresIn, verificationUrl } = data;
-  const subject = 'Verify your email address';
+  // An invitation says who invited the reader, to which company and in which role; a bare verification does not.
+  const companyName = safeText(data.companyName).replace(/[\r\n]+/g, ' ').trim();
+  const inviterName = safeText(data.inviterName).replace(/[\r\n]+/g, ' ').trim();
+  const roleLabel = safeText(data.roleLabel).replace(/[\r\n]+/g, ' ').trim();
+  const invited = companyName.length > 0;
+  const subject = invited ? `You are invited to join ${companyName} on Neryth` : 'Verify your email address';
+  const inviteLine = invited
+    ? paragraph(`${inviterName ? `<strong>${escapeHtml(inviterName)}</strong> has invited you` : 'You have been invited'} to join <strong>${escapeHtml(companyName)}</strong> on Neryth${roleLabel ? ` as <strong>${escapeHtml(roleLabel)}</strong>` : ''}.`)
+    : '';
   const usesLink = typeof verificationUrl === 'string' && verificationUrl.length > 0;
   const body = usesLink
     ? `
-      ${heading('Email Verification')}
+      ${heading(invited ? 'You are invited to Neryth' : 'Email Verification')}
       ${paragraph(`Hi ${escapeHtml(userName)},`)}
-      ${paragraph('Use the secure link below to confirm your email address:')}
-      ${actionButton(verificationUrl, 'Verify Email Address')}
+      ${inviteLine}
+      ${paragraph(invited ? 'Use the secure link below to accept the invitation and confirm your email address:' : 'Use the secure link below to confirm your email address:')}
+      ${actionButton(verificationUrl, invited ? 'Accept Invitation' : 'Verify Email Address')}
       ${paragraph(`This link expires in <strong>${escapeHtml(String(expiresIn))}</strong>.`)}
       ${paragraph('If you did not request this, you can safely ignore this email.')}
     `

@@ -37,7 +37,7 @@ export interface ForgotPasswordRequest {
     organization?: string;
 }
 
-export const SELF_REGISTRATION_LEGAL_VERSION = '2026-11-14' as const;
+export const SELF_REGISTRATION_LEGAL_VERSION = '2026-12-17' as const;
 
 export interface RegistrationRequest {
     companyName: string;
@@ -106,6 +106,8 @@ export interface SetPasswordResponse {
     message?: string;
 }
 
+let meInFlight: Promise<any> | null = null;
+
 export const authAPI = {
     login: async (
         identifier: string,
@@ -160,9 +162,12 @@ export const authAPI = {
         const { data } = await api.post('/auth/logout-all');
         return data;
     },
-    me: async () => {
-        const { data } = await api.get('/auth/me');
-        return data;
+    // The shell and the capability hook ask for the profile on the same page load: share one request.
+    me: () => {
+        meInFlight ??= api.get('/auth/me')
+            .then(({ data }) => data)
+            .finally(() => { meInFlight = null; });
+        return meInFlight;
     },
     getMyMaintenance: async (params?: Record<string, unknown>) => {
         const stringParams = params ? Object.fromEntries(

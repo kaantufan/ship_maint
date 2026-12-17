@@ -512,11 +512,12 @@ export async function generatePlannedWorkOrders() {
         overdueCursor = overdueWorkOrders[overdueWorkOrders.length - 1].id;
         overdueCount += overdueWorkOrders.length;
 
-        // Which overdue WOs already have today's notification
+        // Which overdue WOs already have today's notification, or an earlier one the assignee has not read yet
+        // (a daily reminder on top of an unread one only piles up the bell).
         const existingNotifs = await prisma.notification.findMany({
             where: {
                 type: 'WORK_ORDER_OVERDUE',
-                createdAt: { gte: today },
+                OR: [{ createdAt: { gte: today } }, { isRead: false }],
                 userId: { in: overdueWorkOrders.map(wo => wo.assignedToId!) }
             },
             select: { userId: true, metadata: true }

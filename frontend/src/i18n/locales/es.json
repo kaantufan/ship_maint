@@ -315,7 +315,9 @@
       "setupUnavailable": "La verificación del correo electrónico se completó correctamente, pero no se pudo iniciar la configuración de la contraseña. Solicita un nuevo enlace de verificación.",
       "setupExpired": "Este enlace para configurar la contraseña no es válido o ha caducado. Solicita un nuevo enlace de verificación.",
       "setupFailed": "No pudimos configurar tu contraseña. Inténtalo de nuevo."
-    }
+    },
+    "requestPackage": "Solicitar un paquete a Neryth",
+    "requestPackageSubject": "Solicitud de paquete"
   },
   "dashboard": {
     "title": "Panel",
@@ -667,7 +669,9 @@
     "missingRequiredFields": "Complete todos los campos obligatorios",
     "createFailed": "Error al crear el registro",
     "updateFailed": "Error al actualizar el registro",
-    "hint": "Plan muestra qué vence y cuándo, primero lo vencido, para esta instalación o todas las suyas, con la orden de trabajo de cada elemento. Registros es el libro de mantenimiento, donde los usuarios autorizados aprueban o rechazan entradas. Historial muestra todo lo registrado para un elemento, un sistema o una instalación, listo para imprimir o exportar para una inspección."
+    "hint": "Plan muestra qué vence y cuándo, primero lo vencido, para esta instalación o todas las suyas, con la orden de trabajo de cada elemento. Registros es el libro de mantenimiento, donde los usuarios autorizados aprueban o rechazan entradas. Historial muestra todo lo registrado para un elemento, un sistema o una instalación, listo para imprimir o exportar para una inspección.",
+    "recordApproved": "Registro aprobado",
+    "recordRejected": "Registro rechazado"
   },
   "maintenancePlan": {
     "tab": {
@@ -1685,7 +1689,30 @@
     "deleted": "Informe eliminado",
     "deleteTitle": "Eliminar Informe",
     "deleteConfirm": "¿Estás seguro de que quieres eliminar este informe? Esta acción no se puede deshacer.",
-    "exportPDF": "Exportar PDF"
+    "exportPDF": "Exportar PDF",
+    "metric": {
+      "totalWOs": "Total de órdenes de trabajo",
+      "completedCount": "Completadas",
+      "completedPercent": "Tasa de finalización (%)",
+      "avgResolutionHours": "Tiempo medio de resolución (h)",
+      "totalCost": "Costo total",
+      "laborCost": "Costo de mano de obra",
+      "partsCost": "Costo de repuestos",
+      "otherCost": "Otros costos",
+      "totalItems": "Total de artículos",
+      "lowStockCount": "Artículos con stock bajo",
+      "outOfStockCount": "Artículos agotados",
+      "totalTracked": "Órdenes de trabajo con seguimiento",
+      "metSLA": "SLA cumplido",
+      "breachedSLA": "SLA incumplido",
+      "compliancePercent": "Cumplimiento de SLA (%)",
+      "avgResponseTime": "Tiempo medio de respuesta (h)",
+      "avgResolutionTime": "Tiempo medio de resolución (h)",
+      "totalEquipment": "Total de equipos",
+      "withActiveWOs": "Con órdenes de trabajo abiertas",
+      "criticalCount": "Equipos críticos",
+      "avgMTBF": "MTBF medio (días)"
+    }
   },
   "sector": {
     "DEFAULT": "Predeterminado",
@@ -4309,7 +4336,7 @@
     "storage": "Almacenamiento protegido",
     "aiAssists": "Asistencias de IA (últimos 30 días)",
     "needMore": "¿Necesita otros límites?",
-    "contactOnly": "Los planes de pago empiezan con una breve llamada y se pagan con factura. El pago con tarjeta en línea aún no está disponible.",
+    "contactOnly": "Los planes de pago empiezan con una breve llamada. Por ahora, el pago se hace con factura y transferencia bancaria. El pago con tarjeta en línea estará disponible pronto.",
     "contactUpgrade": "Ver opciones de plan",
     "manageAction": "Gestionar suscripción",
     "loadFailed": "No se pudieron cargar los datos. Inténtelo de nuevo sin asumir un uso cero.",

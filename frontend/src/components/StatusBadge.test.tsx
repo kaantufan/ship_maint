@@ -5,7 +5,11 @@ import { join } from 'node:path';
 
 import StatusBadge, { DaysBadge } from './StatusBadge';
 
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (_key: string, fallback?: string) => fallback ?? _key }) }));
+vi.mock('react-i18next', () => ({ useTranslation: () => ({
+    t: (key: string, options?: string | { value?: number }) => (
+        typeof options === 'string' ? options : options?.value !== undefined ? `${key}:${options.value}` : key
+    ),
+}) }));
 
 const WORK_ORDER_STATUSES = ['DRAFT', 'OPEN', 'IN_PROGRESS', 'ON_HOLD', 'COMPLETED', 'CANCELLED'];
 const localesDir = join(__dirname, '../i18n/locales');
@@ -37,10 +41,10 @@ describe('DaysBadge wording', () => {
         const { rerender } = render(<DaysBadge days={0} />);
         expect(screen.getByText('maintenancePlan.dueToday')).toBeInTheDocument();
         rerender(<DaysBadge days={3} />);
-        expect(screen.getByText('3d common.left')).toBeInTheDocument();
+        expect(screen.getByText('maintenancePlan.daysLeft:3')).toBeInTheDocument();
         rerender(<DaysBadge days={-1} />);
-        expect(screen.getByText('1d common.overdue')).toBeInTheDocument();
+        expect(screen.getByText('maintenancePlan.overdueDays:1')).toBeInTheDocument();
         rerender(<DaysBadge days={0} unit="hours" />);
-        expect(screen.getByText('0h common.left')).toBeInTheDocument();
+        expect(screen.getByText('maintenancePlan.hoursLeft:0')).toBeInTheDocument();
     });
 });

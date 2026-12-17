@@ -240,6 +240,7 @@ export default function Certificates() {
         <SearchInput
           value={searchQuery}
           onChange={setSearchQuery}
+          debounceMs={300}
           placeholder={i18t('certificates.searchPlaceholder')}
           className="flex-1 w-full sm:w-auto min-w-[200px]"
         />

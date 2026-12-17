@@ -341,7 +341,7 @@ export default function WorkOrders() {
 
             {/* Filters */}
             <div className="space-y-3">
-                <SearchInput value={searchQuery} onChange={setSearchQuery} placeholder={i18t('workOrders.searchPlaceholder')} className="w-full" />
+                <SearchInput value={searchQuery} onChange={setSearchQuery} placeholder={i18t('workOrders.searchPlaceholder')} className="w-full" debounceMs={300} />
                 <div role="group" aria-label={i18t('workOrders.quickFilters.label')} className="flex flex-wrap gap-2">
                     {quickFilters.map((f) => (
                         <button

@@ -359,7 +359,9 @@
       "setupUnavailable": "Email verification succeeded, but password setup could not start. Please request a new verification link.",
       "setupExpired": "This password setup link is invalid or has expired. Please request a new verification link.",
       "setupFailed": "We could not set your password. Please try again."
-    }
+    },
+    "requestPackage": "Request a package from Neryth",
+    "requestPackageSubject": "Package request"
   },
   "dashboard": {
     "title": "Dashboard",
@@ -597,7 +599,7 @@
     "workDescription": "Work Description",
     "actualDuration": "Actual Duration (hours)",
     "completionCounter": "Counter at completion (hours)",
-    "completionCounterHint": "Current: {{hours}} hours. Leave it as is if the counter has not moved.",
+    "completionCounterHint": "Current: {{hours}} h. Leave it as is if the counter has not moved.",
     "completing": "Completing...",
     "deleteTitle": "Delete Work Order",
     "deleteConfirm": "Are you sure you want to delete this work order? This action cannot be undone.",
@@ -711,7 +713,9 @@
     "missingRequiredFields": "Please fill all required fields",
     "createFailed": "Failed to create record",
     "updateFailed": "Failed to update record",
-    "hint": "Plan shows what is due and when, overdue first, for this facility or all of yours, with a work order for each item. Records holds the maintenance log, where authorized users approve or reject entries. History shows everything recorded for an item, a system or a facility, ready to print or export for an inspection."
+    "hint": "Plan shows what is due and when, overdue first, for this facility or all of yours, with a work order for each item. Records holds the maintenance log, where authorized users approve or reject entries. History shows everything recorded for an item, a system or a facility, ready to print or export for an inspection.",
+    "recordApproved": "Record approved",
+    "recordRejected": "Record rejected"
   },
   "maintenancePlan": {
     "tab": {
@@ -2089,7 +2093,30 @@
     "deleted": "Report deleted",
     "deleteTitle": "Delete Report",
     "deleteConfirm": "Are you sure you want to delete this report? This action cannot be undone.",
-    "exportPDF": "Export PDF"
+    "exportPDF": "Export PDF",
+    "metric": {
+      "totalWOs": "Total work orders",
+      "completedCount": "Completed",
+      "completedPercent": "Completion rate (%)",
+      "avgResolutionHours": "Avg. resolution time (h)",
+      "totalCost": "Total cost",
+      "laborCost": "Labor cost",
+      "partsCost": "Parts cost",
+      "otherCost": "Other costs",
+      "totalItems": "Total items",
+      "lowStockCount": "Low-stock items",
+      "outOfStockCount": "Out-of-stock items",
+      "totalTracked": "Tracked work orders",
+      "metSLA": "SLA met",
+      "breachedSLA": "SLA breached",
+      "compliancePercent": "SLA compliance (%)",
+      "avgResponseTime": "Avg. response time (h)",
+      "avgResolutionTime": "Avg. resolution time (h)",
+      "totalEquipment": "Total equipment",
+      "withActiveWOs": "With open work orders",
+      "criticalCount": "Critical equipment",
+      "avgMTBF": "Avg. MTBF (days)"
+    }
   },
   "sector": {
     "DEFAULT": "Default",
@@ -4204,12 +4231,12 @@
     "editCounterHint": "Change it with Update Counter; every change is recorded.",
     "correctionConfirm": "Set the counter lower to fix a wrong entry. This is logged as a correction with your note. The next maintenance counter does not move.",
     "correctionReasonRequired": "Write the reason for the correction in the note",
-    "currentLabel": "Current: {{hours}} hours",
-    "nextMaintLabel": "Next maintenance: {{hours}} hours",
+    "currentLabel": "Current: {{hours}} h",
+    "nextMaintLabel": "Next maintenance: {{hours}} h",
     "newValueLabel": "New Counter Value (hours)",
     "notePlaceholder": "Daily counter reading",
-    "hoursLeft": "{{hours}} hours left",
-    "hoursOverdue": "{{hours}} hours overdue",
+    "hoursLeft": "{{hours}} h left",
+    "hoursOverdue": "{{hours}} h overdue",
     "bulkOpen": "Enter running hours",
     "bulkTitle": "Enter running hours",
     "bulkLoadFailed": "Running hours could not be loaded",
@@ -4309,7 +4336,7 @@
     "storage": "Protected storage",
     "aiAssists": "AI assists (last 30 days)",
     "needMore": "Need different limits?",
-    "contactOnly": "Paid plans start with a short call and are invoiced. Online card payment is not open yet.",
+    "contactOnly": "Paid plans start with a short call. For now, payment is by invoice and bank transfer. Online card payment is coming soon.",
     "contactUpgrade": "Review plan options",
     "manageAction": "Manage subscription",
     "loadFailed": "Subscription details could not be loaded. Try again without assuming zero usage.",

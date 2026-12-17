@@ -268,10 +268,10 @@ export default function Maintenance() {
     const reviewMutation = useMutation({
         mutationFn: ({ id, status, comment }: { id: string; status: 'APPROVED' | 'REJECTED'; comment?: string }) =>
             maintenanceAPI.review(id, status, comment),
-        onSuccess: () => {
+        onSuccess: (_result, { status }) => {
             queryClient.invalidateQueries({ queryKey: queryKeys.maintenance.all() });
             queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.all() });
-            toast.success(i18t('common.updated'));
+            toast.success(i18t(status === 'APPROVED' ? 'maintenance.recordApproved' : 'maintenance.recordRejected'));
             setViewingRecord(null);
             closeRejectModal();
         },
@@ -426,7 +426,7 @@ export default function Maintenance() {
             {/* Filters Bar */}
             <div className="card p-4">
                 <div className="flex flex-col md:flex-row gap-3">
-                    <SearchInput value={search} onChange={setSearch} placeholder={i18t('maintenance.searchPlaceholder')} className="flex-1" />
+                    <SearchInput value={search} onChange={setSearch} placeholder={i18t('maintenance.searchPlaceholder')} className="flex-1" debounceMs={300} />
                     <div className="flex flex-col gap-2 sm:flex-row">
                         <div className="relative w-full sm:w-auto">
                             <select

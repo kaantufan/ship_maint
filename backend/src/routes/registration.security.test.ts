@@ -64,9 +64,9 @@ const validBody = {
     password: 'Str0ng!Password',
     turnstileToken: 'turnstile-token',
     acceptedTerms: true,
-    termsVersion: '2026-11-14',
+    termsVersion: '2026-12-17',
     acceptedPrivacy: true,
-    privacyVersion: '2026-11-14',
+    privacyVersion: '2026-12-17',
     marketingConsent: false,
 };
 
@@ -168,8 +168,8 @@ describe('public self-registration security contract', () => {
             companyId: 'company-secret',
             ownerUserId: 'user-secret',
             emailHash: expect.stringMatching(/^[a-f0-9]{64}$/),
-            termsVersion: '2026-11-14',
-            privacyVersion: '2026-11-14',
+            termsVersion: '2026-12-17',
+            privacyVersion: '2026-12-17',
             marketingConsent: false,
         }));
     });

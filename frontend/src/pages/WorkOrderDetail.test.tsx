@@ -2,7 +2,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { mockWorkOrdersAPI, mockDocumentsAPI, mockToast, mockNavigate, mockAuthState, commentInputProps } = vi.hoisted(() => ({
+const { mockWorkOrdersAPI, mockDocumentsAPI, mockToast, mockNavigate, mockAuthState, commentInputProps, commentPanelProps } = vi.hoisted(() => ({
+    commentPanelProps: { current: null as null | { comments: Array<{ id: string }>; onCommentsChange: (comments: Array<{ id: string }>) => void } },
     commentInputProps: { current: null as null | { canAttach?: boolean; onSubmit: (content: string, attachments: Array<{ documentId: string }>) => Promise<void> } },
     mockWorkOrdersAPI: {
         getById: vi.fn(),
@@ -63,7 +64,10 @@ vi.mock('../hooks/useSocket', () => ({
     useSocket: () => ({ socket: null, isConnected: false }),
 }));
 vi.mock('../components/workorders/CommentPanel', () => ({
-    CommentPanel: () => null,
+    CommentPanel: (props: NonNullable<typeof commentPanelProps.current>) => {
+        commentPanelProps.current = props;
+        return null;
+    },
 }));
 vi.mock('../components/workorders/CommentInput', () => ({
     CommentInput: (props: NonNullable<typeof commentInputProps.current>) => {
@@ -750,6 +754,23 @@ describe('WorkOrderDetail', () => {
             });
             expect(mockWorkOrdersAPI.addComment).toHaveBeenCalledWith('wo-1', '', [{ documentId: 'doc-9' }]);
             expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.workOrders.all() });
+        });
+
+        it('lists a comment once when the live event arrives before the POST response', async () => {
+            mockAuthState.user = { id: 'technician-1', role: 'TECHNICIAN' };
+            mockWorkOrdersAPI.getById.mockResolvedValue({ data: buildWorkOrder({ status: 'IN_PROGRESS', assignedToId: 'technician-1' }) });
+            const comment = { id: 'c-1', content: 'once', attachments: [] };
+            mockWorkOrdersAPI.addComment.mockResolvedValue({ data: comment });
+            renderWorkOrder();
+            await screen.findByRole('button', { name: 'workOrders.complete' });
+
+            await act(async () => {
+                commentPanelProps.current!.onCommentsChange([...commentPanelProps.current!.comments, comment]);
+            });
+            await act(async () => {
+                await commentInputProps.current!.onSubmit('once', []);
+            });
+            expect(commentPanelProps.current!.comments.map((c) => c.id)).toEqual(['c-1']);
         });
 
         it('shows the API client translated refusal when a comment is rejected', async () => {
