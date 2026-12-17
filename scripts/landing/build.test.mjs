@@ -8,7 +8,7 @@ import { buildLanding, outputPathForUrl } from './build.mjs';
 import { LEGAL_ROUTE_DEFINITIONS } from './content/claims.mjs';
 import { APP_LEGAL_ROUTES, ROUTES } from './config.mjs';
 import { androidHref } from './mobile-app.mjs';
-import { COMMERCIAL_OFFERS } from './vessel-catalog.mjs';
+import { COMMERCIAL_ADD_ONS, COMMERCIAL_OFFERS } from '../../shared/commercial/catalog.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -130,7 +130,7 @@ test('every canonical page identifies both founders while preserving one legal o
   assert.doesNotMatch(terms, /Berk Akçakaya is (?:the )?(?:seller|data controller|contracting party)/is);
 });
 
-test('pricing publishes per-vessel list prices and a worked example from the catalog, without checkout', async () => {
+test('pricing publishes package list prices, add-ons and worked examples from the catalog, without checkout', async () => {
   const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-v61-pricing-'));
   const result = await buildLanding({ outDir, publish: false });
   for (const file of ['tr/fiyatlandirma/index.html', 'en/pricing/index.html']) {
@@ -148,26 +148,41 @@ test('pricing publishes per-vessel list prices and a worked example from the cat
     assert.doesNotMatch(html, /Daha sonra duyurulacaktır|To be announced|announced later|ödeme kapalı|payment unavailable/i);
     for (const offer of COMMERCIAL_OFFERS.filter(({ pricingAvailability }) => pricingAvailability === 'list_price')) {
       assert.ok(html.includes(`<strong>${offer.publicName}</strong>`), `${file} ${offer.id} column`);
-      assert.ok(html.includes(`<span class="pricing-table__price">${usd(offer.price.perVesselMonthly)}</span>`), `${file} ${offer.id} monthly`);
+      assert.ok(html.includes(`<span class="pricing-table__price">${usd(offer.price.monthly)}</span>`), `${file} ${offer.id} monthly`);
       assert.ok(html.includes(turkish
-        ? `gemi başına aylık · yıllık ödemede ${usd(offer.price.perVesselMonthlyAnnual)}`
-        : `per vessel per month · ${usd(offer.price.perVesselMonthlyAnnual)} when paid annually`), `${file} ${offer.id} annual`);
+        ? `aylık · yıllık ödemede ayda ${usd(offer.price.monthlyAnnual)}`
+        : `per month · ${usd(offer.price.monthlyAnnual)} per month when paid annually`), `${file} ${offer.id} annual`);
     }
-    // Worked example: 3 vessels on Starter, 10 on Fleet Pro, both billing periods.
-    for (const [vessels, monthly, annualPerMonth] of [[3, 297, 237], [10, 1290, 1050]]) {
-      assert.ok(html.includes(turkish ? `${vessels} gemi</th>` : `${vessels} vessels</th>`), `${file} example ${vessels}`);
-      assert.ok(html.includes(turkish ? `Ayda ${usd(monthly)}</td>` : `${usd(monthly)} per month</td>`), `${file} example ${vessels} monthly`);
-      assert.ok(html.includes(turkish ? `Ayda ${usd(annualPerMonth)}; yılda ${usd(annualPerMonth * 12)}` : `${usd(annualPerMonth)} per month; ${usd(annualPerMonth * 12)} per year`), `${file} example ${vessels} annual`);
+    // The published prices are the catalog's: 119 / 99 and 299 / 249, nothing per vessel.
+    for (const amount of [119, 99, 299, 249]) assert.ok(html.includes(usd(amount)), `${file} ${amount}`);
+    assert.doesNotMatch(html, /gemi başına|per vessel|Fleet Pro|Fleet Pilot/i);
+    // Add-ons: extra user and each extra 2,000 equipment records, both billing periods.
+    for (const addOn of COMMERCIAL_ADD_ONS) {
+      assert.ok(html.includes(usd(addOn.price.monthly)) && html.includes(usd(addOn.price.monthlyAnnual)), `${file} add-on ${addOn.id}`);
+    }
+    // Worked examples (extra users 15 / 12, extra 2,000 equipment 25 / 20): 6 users on Starter; 10 users on Starter +2 users;
+    // 3,500 equipment on Starter +1 block; 20 users on Professional. Each as [team, plan, monthly, annual per month].
+    const examples = turkish
+      ? [['6 kullanıcı, 1.500 ekipman', 'Starter', 119, 99], ['10 kullanıcı, 1.800 ekipman', 'Starter + 2 ek kullanıcı', 149, 123],
+        ['8 kullanıcı, 3.500 ekipman', 'Starter + 1 ek 2.000 ekipman', 144, 119], ['20 kullanıcı, 9.000 ekipman', 'Professional', 299, 249]]
+      : [['6 users, 1,500 equipment', 'Starter', 119, 99], ['10 users, 1,800 equipment', 'Starter + 2 extra users', 149, 123],
+        ['8 users, 3,500 equipment', 'Starter + 1 extra 2,000 equipment', 144, 119], ['20 users, 9,000 equipment', 'Professional', 299, 249]];
+    for (const [team, plan, monthly, annualPerMonth] of examples) {
+      assert.ok(html.includes(`<th scope="row">${team}</th><td>${plan}</td>`), `${file} example ${team}`);
+      assert.ok(html.includes(turkish ? `Ayda ${usd(monthly)}</td>` : `${usd(monthly)} per month</td>`), `${file} example ${team} monthly`);
+      assert.ok(html.includes(turkish ? `Ayda ${usd(annualPerMonth)}; yılda ${usd(annualPerMonth * 12)}` : `${usd(annualPerMonth)} per month; ${usd(annualPerMonth * 12)} per year`), `${file} example ${team} annual`);
     }
     assert.match(html, turkish ? /Fiyatlara vergiler dahil değildir\./ : /Prices exclude taxes\./);
     assert.match(html, turkish ? /çevrimiçi kartla ödeme henüz açık değil/ : /online card payment is not open yet/);
     assert.match(html, turkish ? /30 günlük pilot/ : /30-day pilot/);
-    assert.match(html, turkish ? /Kullanıcı sınırı yok/ : /No user limit/);
+    assert.match(html, turkish ? /Operasyon kullanıcısı/ : /Operation users/);
+    assert.match(html, turkish ? /Ekipman kaydı/ : /Equipment records/);
     assert.match(html, turkish ? />Anlaşmayla</ : />By agreement</);
     assert.equal((html.match(turkish ? />Bu paketi isteyin</g : />Request this plan</g) ?? []).length, 2);
     assert.doesNotMatch(html, /EUR\s*(?:149|179|249|299)\b|\b(?:149|179|249|299)\s*EUR\b|€|USD\s*(?:45|100|180)\b|\b(?:45|100|180)\s*USD\b/i);
     assert.doesNotMatch(html, /\b(?:Team|AI)\b/);
-    assert.doesNotMatch(html, /yapay zek|indirim|discount/i);
+    // The first-reference-customer discount is offered privately and never published.
+    assert.doesNotMatch(html, /yapay zek|indirim|discount|%\s?40|40\s?%/i);
     assert.match(html, /<table class="pricing-table"/);
     assert.match(html, /class="pricing-table__plan pricing-table__plan--pro"/);
     assert.ok((html.match(/class="pricing-table__plan(?: |")/g) ?? []).length === 4);
@@ -177,6 +192,8 @@ test('pricing publishes per-vessel list prices and a worked example from the cat
     assert.doesNotMatch(html, /test hipotezi|test hypotheses|willingness-to-pay/i);
     const main = html.slice(html.indexOf('<main'), html.indexOf('</main>'));
     assert.doesNotMatch(main, /tesis|fabrika|saha\b|facility|factory|field site|operational site/i);
+    // Vessels are not limited on paid plans, said without the banned "unlimited" wording.
+    assert.match(main, turkish ? /Sınır yok/ : /No limit/);
     assert.match(html, /https:\/\/app\.neryth\.com\/register/);
     assert.match(html, /(?:yönetici onayı gerekmez|no administrator approval is needed)/);
     assert.doesNotMatch(html, /(?:checkout|buy)\.paddle\.com|data-price-id|paddle\.js/i);
@@ -281,9 +298,11 @@ test('register CTAs say Start free, and the Free plan limits come from the comme
     }
   }
   const pricing = await readFile(path.join(outDir, 'en/pricing/index.html'), 'utf8');
-  const { operationalUsersPerActiveFacility: users, activeFacilities } = free.entitlements;
-  assert.match(pricing, new RegExp(`<strong>Free</strong>[\\s\\S]*?<strong>${activeFacilities}</strong></td>\\s*<td><strong>\\d+–\\d+</strong></td>`));
-  assert.match(pricing, new RegExp(`<td><strong>${users}</strong></td>`));
+  const { operationalUsers: users, equipment, sites } = free.entitlements;
+  assert.equal(sites, 1);
+  assert.match(pricing, new RegExp(`Vessels</span></th>\\s*<td><strong>${sites}</strong></td>`));
+  assert.match(pricing, new RegExp(`Operation users</span></th>\\s*<td><strong>${users}</strong></td>`));
+  assert.match(pricing, new RegExp(`Equipment records</span></th>\\s*<td><strong>${new Intl.NumberFormat('en-US').format(equipment)}</strong></td>`));
   // The storage budget is shared by every tenant on the host, so no per-plan storage figure is published.
   assert.doesNotMatch(pricing.slice(pricing.indexOf('<main'), pricing.indexOf('</main>')), /MiB|GiB|depolama|storage/i);
   // AI is not a selling point on the public site.

@@ -115,7 +115,7 @@ describe('self-registration configuration', () => {
             acceptedPrivacy: true,
             privacyVersion: SELF_REGISTRATION_LEGAL_VERSIONS.privacy,
         }).accepted).toBe(false);
-        expect(SELF_REGISTRATION_LEGAL_VERSIONS).toEqual({ terms: '2026-11-14', privacy: '2026-11-14' });
+        expect(SELF_REGISTRATION_LEGAL_VERSIONS).toEqual({ terms: '2026-12-17', privacy: '2026-12-17' });
         expect(validateSelfRegistrationConsent({
             acceptedTerms: true,
             termsVersion: '2026-08-24',

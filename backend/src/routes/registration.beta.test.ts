@@ -48,9 +48,9 @@ const validBody = {
   password: 'Str0ng!Password',
   turnstileToken: 'turnstile-token',
   acceptedTerms: true,
-  termsVersion: '2026-11-14',
+  termsVersion: '2026-12-17',
   acceptedPrivacy: true,
-  privacyVersion: '2026-11-14',
+  privacyVersion: '2026-12-17',
   marketingConsent: false,
 };
 

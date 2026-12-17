@@ -33,7 +33,7 @@ test('readiness rejects missing legal identity, legal navigation, list prices, t
   const cases = [
     ['en/terms/index.html', (value) => value.replaceAll('Kaan Tufan', 'Unknown Operator'), /operator|legal identity|founder/i],
     ['en/index.html', (value) => value.replaceAll('href="/en/privacy/"', 'href="/en/contact/"'), /privacy|footer/i],
-    ['en/pricing/index.html', (value) => value.replaceAll('USD 129', 'Contact'), /price|pricing/i],
+    ['en/pricing/index.html', (value) => value.replaceAll('USD 299', 'Contact'), /price|pricing/i],
     ['en/pricing/index.html', (value) => value.replaceAll('Prices exclude taxes', 'Prices vary'), /price|pricing/i],
     ['en/pricing/index.html', (value) => value.replaceAll('online card payment is not open yet', 'pay online'), /price|pricing/i],
     ['en/product/index.html', (value) => value.replaceAll(/maintenance/gi, 'operations'), /product|feature/i],
