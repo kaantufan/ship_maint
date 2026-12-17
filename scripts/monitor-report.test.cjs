@@ -115,6 +115,7 @@ ALERT_EMAIL_TO=ops@example.com
 ALERT_EMAIL_REQUIRED=true
 APP_DOMAIN=neryth.test
 TIMESTAMP=now
+FAILED_CHECKS_FILE=/dev/null
 log() { :; }
 alert_signature() { echo sig; }
 alert_is_suppressed() { return 1; }
