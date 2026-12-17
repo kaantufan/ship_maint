@@ -445,8 +445,8 @@ export default function WorkOrderDetail() {
     return (
         <div className="space-y-6">
             {/* Header */}
-            <div className="flex items-start justify-between gap-4">
-                <div className="flex items-start gap-3">
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+                <div className="flex min-w-0 items-start gap-3">
                     <button
                         onClick={() => navigate('/work-orders')}
                         aria-label={i18t('common.goBack')}
@@ -454,14 +454,14 @@ export default function WorkOrderDetail() {
                     >
                         <ArrowLeft size={20} />
                     </button>
-                    <div>
+                    <div className="min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
                             <span className="text-sm font-mono text-n-muted">{workOrder.workOrderNumber}</span>
                             <StatusBadge status={workOrder.status} size="md" />
                             {workOrder.status !== 'COMPLETED' && workOrder.status !== 'CANCELLED' && <StatusBadge status={workOrder.priority} size="md" />}
                             {isOverdue && <StatusBadge status="OVERDUE" size="md" />}
                         </div>
-                        <h1 className="text-xl font-bold text-n-text mt-1">{workOrder.title}</h1>
+                        <h1 className="text-xl font-bold text-n-text mt-1 break-words">{workOrder.title}</h1>
                         <p className={`text-sm mt-0.5 ${TYPE_CONFIG[workOrder.type as keyof typeof TYPE_CONFIG]?.color}`}>
                             {TYPE_CONFIG[workOrder.type as keyof typeof TYPE_CONFIG]?.label}
                         </p>
@@ -470,7 +470,7 @@ export default function WorkOrderDetail() {
 
                 {/* Action buttons */}
                 {(canEdit || canEditDetails) && !isFinished && (
-                    <div className="flex flex-wrap items-center justify-end gap-2 flex-shrink-0">
+                    <div className="flex flex-wrap items-center gap-2 sm:flex-shrink-0 sm:justify-end">
                         {canEditDetails && (
                             <button onClick={() => setShowEditModal(true)} className="btn-secondary flex items-center gap-1.5 text-sm">
                                 <PencilSimple size={14} /> {i18t('common.edit')}
