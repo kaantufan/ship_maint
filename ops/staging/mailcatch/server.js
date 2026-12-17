@@ -28,6 +28,7 @@ net.createServer((socket) => {
   socket.on('error', () => {});
   socket.on('data', (chunk) => {
     buffer += chunk.toString('latin1');
+    if (buffer.length > 1_000_000) { socket.destroy(); return; } // a line without CRLF must not grow forever
     for (let i = buffer.indexOf('\r\n'); i !== -1; i = buffer.indexOf('\r\n')) {
       const line = buffer.slice(0, i);
       buffer = buffer.slice(i + 2);
@@ -72,7 +73,7 @@ function summarize(file, n) {
 const files = () => fs.readdirSync(DIR).filter((f) => f.endsWith('.eml')).sort();
 
 http.createServer((req, res) => {
-  if (req.method !== 'GET') { res.writeHead(405).end(); return; }
+  if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405).end(); return; }
   const url = new URL(req.url, 'http://x');
   const list = files();
   if (url.pathname === '/list') {

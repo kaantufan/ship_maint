@@ -5,8 +5,10 @@
 #
 # What it does (all objects are named/labelled neryth-rehearse-<id> and removed on exit, success or not):
 #   1. streams `pg_dump` (custom format) from the live db container straight into `pg_restore` in a throwaway
-#      Postgres container: the dump is never written to disk. The live side is one read-only snapshot transaction
-#      (ACCESS SHARE locks only), niced; it still uses a little CPU/IO on the live database for the duration.
+#      Postgres container: the dump is never written to disk. The live side is one read-only snapshot transaction;
+#      pg_dump takes ACCESS SHARE locks and gives up after --lock-wait-timeout=10s instead of queueing behind a DDL
+#      lock. `nice` only lowers the priority of the pg_dump CLIENT process: the work inside the live postgres server
+#      (reading every table, I/O) is NOT throttled and does use CPU/IO on the live database for the whole copy.
 #   2. runs the REAL `prisma migrate deploy` with the candidate image against the copy and times it.
 #   3. prints COUNTS only (tenants per plan with min/max maxUsers, _prisma_migrations counts, pending list) before/after.
 #   4. starts the image the LIVE backend is running now (the rollback target) against the migrated copy and checks
@@ -15,13 +17,18 @@
 # Safety: the rehearsal network is --internal (no route to the internet or to any other container), no ports are
 # published, the old backend gets throwaway secrets, a throwaway Redis, an unresolvable SMTP host, no worker, no S3.
 # Row data is never printed (pg_restore stderr can contain row fragments, so it is reduced to a count).
-# Env: REHEARSE_MAX_DB_MB (default 4096)  REHEARSE_DEBUG=1 (print filtered pg_restore errors)  SKIP_ROLLBACK_CHECK=1
+# Waits (max 10 min) for a running live deploy / backup / PITR / WAL-archive job first; warns if the live monitor is red.
+# Every container is limited (memory, cpu-shares), labelled, and gets oom_score_adj 500 (killed before the live stack).
+# Env: IGNORE_LIVE_BUSY=1  REHEARSE_MAX_DB_MB (default 4096)  REHEARSE_DEBUG=1 (print filtered pg_restore errors)  SKIP_ROLLBACK_CHECK=1
 set -Eeuo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib.sh
 source "${SCRIPT_DIR}/lib.sh"
 ensure_deploy_user "$@"
 init_log rehearse-migrate
+wait_live_quiet
+live_monitor_note
+log_load "before"
 MAX_DB_MB="${REHEARSE_MAX_DB_MB:-4096}"
 RID="$(date -u +%m%d%H%M%S)"
 PFX="neryth-rehearse-${RID}"
@@ -35,6 +42,7 @@ cleanup() {
     set +e
     log "cleanup: removing every ${PFX}-* object"
     docker rm -f -v "$ROLD" "$RREDIS" "$RDB" >/dev/null 2>&1
+    docker ps -aq --filter "label=${LABEL}" | xargs -r docker rm -f -v >/dev/null 2>&1
     docker volume rm "$RVOL" >/dev/null 2>&1
     docker network rm "$NET" >/dev/null 2>&1
     rm -rf "$TMP"
@@ -71,7 +79,7 @@ docker network create --internal --label "$LABEL" "$NET" >/dev/null
 docker volume create --label "$LABEL" "$RVOL" >/dev/null
 RPW="$(openssl rand -hex 24)"
 POSTGRES_PASSWORD="$RPW" docker run -d --name "$RDB" --network "$NET" --label "$LABEL" -v "${RVOL}:/var/lib/postgresql/data" \
-    --memory 768m --cpu-shares 128 -e POSTGRES_PASSWORD -e "POSTGRES_USER=${PGUSER}" -e "POSTGRES_DB=${PGDB}" \
+    --memory 768m --cpu-shares 128 --oom-score-adj 500 -e POSTGRES_PASSWORD -e "POSTGRES_USER=${PGUSER}" -e "POSTGRES_DB=${PGDB}" \
     "$DB_IMAGE_ID" postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_wal_size=2GB >/dev/null
 for _ in $(seq 1 60); do docker exec "$RDB" pg_isready -U "$PGUSER" -d "$PGDB" >/dev/null 2>&1 && break; sleep 2; done
 docker exec "$RDB" pg_isready -U "$PGUSER" -d "$PGDB" >/dev/null || die "rehearsal Postgres did not start"
@@ -85,7 +93,7 @@ rpsql -c "CREATE ROLE neryth_app LOGIN PASSWORD '${APPPW}'" >/dev/null 2>&1 || t
 step "copy: pg_dump | pg_restore (no dump file on disk)"
 T0=$(date +%s)
 set +e
-docker exec "$LIVE_DB" nice -n 15 pg_dump -U "$PGUSER" -d "$PGDB" --format=custom --no-password 2>"${TMP}/dump.err" \
+docker exec "$LIVE_DB" nice -n 15 pg_dump -U "$PGUSER" -d "$PGDB" --format=custom --no-password --lock-wait-timeout=10s 2>"${TMP}/dump.err" \
     | docker exec -i "$RDB" pg_restore -U "$PGUSER" -d "$PGDB" --single-transaction --exit-on-error --no-password 2>"${TMP}/restore.err"
 pipe_rc=("${PIPESTATUS[@]}")
 set -e
@@ -105,7 +113,7 @@ report() { # label
     rpsql -c "select migration_name from _prisma_migrations where finished_at is not null and rolled_back_at is null order by 1" >"${TMP}/applied-${1}.txt"
 }
 CAND_DIRS="${TMP}/candidate-migrations.txt"
-docker run --rm --network none --entrypoint sh "$APP_IMAGE_NAME" -c 'ls /app/backend/prisma/migrations' | grep -v '\.toml$' | sort >"$CAND_DIRS"
+docker run --rm --network none --label "$LABEL" --oom-score-adj 500 --memory 128m --entrypoint sh "$APP_IMAGE_NAME" -c 'ls /app/backend/prisma/migrations' | grep -v '\.toml$' | sort >"$CAND_DIRS"
 step "BEFORE migration (counts only)"
 report before
 echo "  -- pending migrations (in candidate image, not yet applied):"
@@ -116,12 +124,12 @@ step "prisma migrate deploy (candidate image) on the copy"
 T1=$(date +%s)
 set +e
 DATABASE_URL="postgresql://${PGUSER}:${RPW}@${RDB}:5432/${PGDB}?schema=public" DIRECT_URL="postgresql://${PGUSER}:${RPW}@${RDB}:5432/${PGDB}?schema=public" \
-    docker run --rm --network "$NET" --memory 512m --cpu-shares 128 -e DATABASE_URL -e DIRECT_URL -e CHECKPOINT_DISABLE=1 -e PRISMA_HIDE_UPDATE_MESSAGE=1 \
+    docker run --rm --network "$NET" --label "$LABEL" --memory 512m --cpu-shares 128 --oom-score-adj 500 -e DATABASE_URL -e DIRECT_URL -e CHECKPOINT_DISABLE=1 -e PRISMA_HIDE_UPDATE_MESSAGE=1 \
     -w /app/backend "$APP_IMAGE_NAME" npx prisma migrate deploy >"${TMP}/migrate.out" 2>&1
 mig_rc=$?
 set -e
 MIG_S=$(( $(date +%s) - T1 ))
-grep -Ev 'postgresql://' "${TMP}/migrate.out" | tail -n 30 | sed 's/^/     /'
+grep -Ev 'postgresql://|DETAIL|Key \(' "${TMP}/migrate.out" | tail -n 30 | sed 's/^/     /'
 log "prisma migrate deploy exit=${mig_rc}, duration ${MIG_S} s, ${PENDING_N} migration(s) were pending"
 [ "$mig_rc" = "0" ] || { RC=1; die "migrate deploy FAILED on the copy of live data: the release must not be deployed until this is understood"; }
 provision
@@ -137,7 +145,7 @@ if [ "${SKIP_ROLLBACK_CHECK:-0}" = "1" ]; then
 else
     step "rollback proof: the OLD (currently live) backend image against the migrated copy"
     ROLLPW="$(openssl rand -hex 24)"
-    docker run -d --name "$RREDIS" --network "$NET" --label "$LABEL" --memory 96m -e "REDIS_PASSWORD=${ROLLPW}" "$REDIS_IMAGE_ID" \
+    docker run -d --name "$RREDIS" --network "$NET" --label "$LABEL" --memory 96m --oom-score-adj 500 -e "REDIS_PASSWORD=${ROLLPW}" "$REDIS_IMAGE_ID" \
         sh -c 'exec redis-server --save "" --appendonly no --requirepass "$REDIS_PASSWORD" --maxmemory 64mb --maxmemory-policy noeviction' >/dev/null
     r() { openssl rand -hex 32; }
     {
@@ -157,7 +165,7 @@ else
         echo "AI_ENABLED=false"; echo "LOG_TO_FILE=false"; echo "CUTOVER_WRITE_MODE=blocked"; echo "SELF_REGISTRATION_MODE=disabled"
     } >"${TMP}/old.env"
     chmod 600 "${TMP}/old.env"
-    docker run -d --name "$ROLD" --network "$NET" --label "$LABEL" --memory 512m --cpu-shares 128 --env-file "${TMP}/old.env" "$OLD_IMAGE_ID" >/dev/null
+    docker run -d --name "$ROLD" --network "$NET" --label "$LABEL" --memory 512m --cpu-shares 128 --oom-score-adj 500 --env-file "${TMP}/old.env" "$OLD_IMAGE_ID" >/dev/null
     ok_live=0
     for _ in $(seq 1 45); do
         if docker exec "$ROLD" wget -q -O - --timeout=3 http://127.0.0.1:3001/api/health/live >"${TMP}/live.out" 2>/dev/null; then ok_live=1; break; fi
@@ -182,6 +190,7 @@ else
 fi
 
 step "live stack comparison"
+log_load "end"
 live_guard "$BEFORE"
 [ "$RC" = "0" ] || die "rehearsal finished with problems (see above)"
 log "REHEARSAL OK: ${PENDING_N} pending migration(s) applied to a copy of live data in ${MIG_S} s; copy will now be deleted"

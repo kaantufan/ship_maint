@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Shared helpers for the staging scripts. Sourced, never executed. Defines functions and constants only.
 # Rules every script follows: never print a secret, never touch the live compose project (neryth),
-# never touch ufw/iptables, never pull an image, never run `docker builder prune` or `docker system prune`.
+# never change ufw/iptables (only read NERYTH-INGRESS counters), never pull an image, never run `docker builder prune` or `docker system prune`.
 
 STG_USER="${STG_USER:-nerythdeploy}"
 STG_HOME="${STG_HOME:-/home/${STG_USER}}"
@@ -13,8 +13,11 @@ LIVE_PROJECT="neryth"
 STG_HOST="staging.neryth.com"
 STG_PORT="8443"
 STG_URL="https://${STG_HOST}:${STG_PORT}"
-# The release candidate (feat/paket-fiyat). up.sh refuses to build anything that does not contain it.
-CANDIDATE_SHA="7ee7435eeccf6f0263e6e09887dfd2c88e0ca31f"
+# The combined release candidate (release/aday-1217: old candidate 7ee7435e + 17 fixes + landing site).
+# up.sh/dbtests.sh refuse to build anything that does not contain it. Override only with EXPECTED_CANDIDATE=<full 40-hex sha>.
+EXPECTED_CANDIDATE="${EXPECTED_CANDIDATE:-6c53fc76a221902312d3e8ba38de009b928328fd}"
+[[ "$EXPECTED_CANDIDATE" =~ ^[0-9a-f]{40}$ ]] || { echo "EXPECTED_CANDIDATE must be a full 40-hex sha" >&2; exit 1; }
+CANDIDATE_SHA="$EXPECTED_CANDIDATE"
 OPS_BRANCH="ops/staging-20261217"
 OPS_REL="ops/staging"
 COMPOSE_REL="${OPS_REL}/docker-compose.staging.yml"
@@ -38,17 +41,26 @@ need_cmd() { command -v "$1" >/dev/null 2>&1 || die "required command not found:
 ensure_deploy_user() {
     if [ "$(id -un)" = "$STG_USER" ]; then return 0; fi
     if [ "$(id -u)" = "0" ]; then
-        exec runuser -u "$STG_USER" -- env "STG_DIR=$STG_DIR" bash "$0" "$@"
+        # HOME/XDG/DOCKER_CONFIG are set here, in one place: runuser keeps root's HOME otherwise (git and docker then
+        # read/write /root). Every other variable the scripts read is passed through the same env list.
+        exec runuser -u "$STG_USER" -- env "HOME=$STG_HOME" "XDG_CONFIG_HOME=$STG_HOME/.config" "XDG_CACHE_HOME=$STG_HOME/.cache" \
+            "DOCKER_CONFIG=$STG_HOME/.docker" "STG_DIR=$STG_DIR" "ALLOW_IP=${ALLOW_IP:-}" "REBUILD=${REBUILD:-}" "SKIP_SMOKE=${SKIP_SMOKE:-}" \
+            "KEEP_CLONE=${KEEP_CLONE:-}" "IGNORE_LIVE_BUSY=${IGNORE_LIVE_BUSY:-}" "EXPECTED_CANDIDATE=$EXPECTED_CANDIDATE" bash "$0" "$@"
     fi
     die "run as ${STG_USER} (or root, which drops to ${STG_USER}); current user: $(id -un)"
 }
 
 # Output goes to the terminal and to a 0600 log; survives `nohup`. Secrets are never printed, so the log is safe.
 init_log() {
+    local old_umask
+    old_umask="$(umask)"
     umask 077
     mkdir -p "$LOG_DIR"
     chmod 700 "$LOG_DIR"
     LOGFILE="${LOG_DIR}/$1-$(date -u +%Y%m%dT%H%M%SZ).log"
+    : >>"$LOGFILE" # created here, under umask 077, before tee opens it
+    chmod 600 "$LOGFILE"
+    umask "$old_umask" # only the log is private; git checkouts and generated bind-mount files must stay readable for uid 1000
     exec > >(tee -a "$LOGFILE") 2>&1
     trap 'rc=$?; printf "[%s] FAIL at line %s (exit %s) -- see %s\n" "$(ts)" "$LINENO" "$rc" "$LOGFILE" >&2' ERR
     log "log file: ${LOGFILE}"
@@ -78,7 +90,7 @@ live_snapshot() {
     # shellcheck disable=SC2086
     docker inspect --format 'container {{.Name}} id={{.Id}} image={{.Image}} started={{.State.StartedAt}} restarts={{.RestartCount}} status={{.State.Status}}' $ids | sort
     docker image ls --no-trunc --format 'image {{.Repository}}:{{.Tag}} {{.ID}}' | grep -E '^image (neryth-app|neryth-frontend|neryth-rollback-[a-z]+):' | sort || true
-    docker volume ls -q | grep -E '^neryth_' | sort | while read -r v; do docker volume inspect --format 'volume {{.Name}} {{.CreatedAt}}' "$v"; done || true
+    docker volume ls -q | grep -E '^neryth_' | sort | while read -r v; do docker volume inspect --format 'volume {{.Name}} {{.CreatedAt}}' "$v" </dev/null; done || true
     docker network ls --filter "label=com.docker.compose.project=${LIVE_PROJECT}" --format 'network {{.Name}} {{.ID}}' | sort
 }
 live_resources_file() { # kind name lines for audit_compose.py
@@ -118,8 +130,30 @@ compose_audit() {
 caddy_peers() { # comma list -> space list for the Caddyfile
     printf '%s' "$1" | tr ',' ' '
 }
-valid_peer() { # IPv4/IPv6 address or CIDR; deliberately strict, no hostnames
-    [[ "$1" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}(/[0-9]{1,2})?$ ]] || [[ "$1" =~ ^[0-9a-fA-F:]+(/[0-9]{1,3})?$ ]]
+# One peer = a single IPv4 address (or /32) or an IPv6 address with prefix 64..128. No hostnames, no 0.0.0.0/0, no ::/0,
+# no newlines or spaces, no loopback/multicast/unspecified. python3 does the parsing (it is on the server; pick_free_subnet needs it too).
+valid_peer() {
+    [ -n "${1:-}" ] || return 1
+    case "$1" in *[[:space:]]*) return 1 ;; esac
+    python3 - "$1" <<'PY'
+import ipaddress, sys
+try:
+    n = ipaddress.ip_network(sys.argv[1], strict=True)
+except ValueError:
+    sys.exit(1)
+if n.network_address.is_unspecified or n.network_address.is_loopback or n.network_address.is_multicast:
+    sys.exit(1)
+sys.exit(0 if (n.version == 4 and n.prefixlen == 32) or (n.version == 6 and n.prefixlen >= 64) else 1)
+PY
+}
+# Validates EVERY comma-separated entry of a list ($1), also rejects newlines/empty entries. Prints the offending entry on failure.
+valid_peer_list() {
+    local list="$1" entry
+    [ -n "$list" ] || { echo "(empty list)"; return 1; }
+    case "$list" in *[[:space:]]*) echo "(list contains whitespace or a newline)"; return 1 ;; esac
+    while IFS= read -r entry; do
+        valid_peer "$entry" </dev/null || { printf '%s' "$entry"; return 1; }
+    done < <(printf '%s\n' "$list" | tr ',' '\n')
 }
 write_allow_file() { # $1 = comma list of allowed client peers
     local list="$1" f tmp tools_ip
@@ -136,6 +170,50 @@ write_allow_file() { # $1 = comma list of allowed client peers
     } >"$tmp"
     mv "$tmp" "$f"
 }
+
+# ---- the live server is busy? (review O7) ----
+# The live deploy.sh and the backup / PITR / WAL-archive units are the work that must not be slowed down or
+# starved of memory. Wait up to 10 minutes for them, then stop with a clear message (IGNORE_LIVE_BUSY=1 skips the wait).
+# The lock file is opened read-only: creating files in /tmp under another user's name could trip fs.protected_regular
+# for the live deploy.sh, which does `exec 9>/tmp/neryth-deploy.lock`.
+LIVE_LOCK="/tmp/neryth-deploy.lock"
+LIVE_UNITS="neryth-backup neryth-pitr-local neryth-pitr-base neryth-wal-archive"
+live_busy_reason() {
+    local u st
+    if command -v flock >/dev/null 2>&1 && [ -r "$LIVE_LOCK" ] && ( exec 8<"$LIVE_LOCK"; ! flock -n -s 8 ); then
+        echo "the live deploy.sh holds ${LIVE_LOCK}"; return 0
+    fi
+    if command -v systemctl >/dev/null 2>&1; then
+        for u in $LIVE_UNITS; do
+            st="$(systemctl show -p ActiveState --value "${u}.service" 2>/dev/null || true)"
+            case "$st" in activating | active) echo "systemd unit ${u}.service is ${st}"; return 0 ;; esac
+        done
+    fi
+    return 1
+}
+wait_live_quiet() {
+    local waited=0 why
+    if [ "${IGNORE_LIVE_BUSY:-}" = "1" ]; then warn "IGNORE_LIVE_BUSY=1: not checking whether the live server is busy"; return 0; fi
+    while why="$(live_busy_reason)"; do
+        if [ "$waited" -ge 600 ]; then
+            die "live server still busy after 10 minutes (${why}). Nothing was started. Run again when it is quiet (or IGNORE_LIVE_BUSY=1 if you know better)."
+        fi
+        log "live server busy: ${why}; waiting (${waited}s of 600s)"
+        sleep 20; waited=$((waited + 20))
+    done
+    log "live server quiet (no deploy lock, no backup/PITR/WAL-archive unit running)"
+}
+# Informational only: a red monitor is not a reason to stop, but you should know before adding load.
+live_monitor_note() {
+    local last="${LIVE_DIR}/logs/monitor.log"
+    if [ -r "$last" ]; then
+        if tail -n 3 "$last" | grep -q "All checks passed"; then log "live monitor: last lines show 'All checks passed'"
+        else warn "live monitor is NOT green in its last 3 lines (${last}); staging adds load, so check the live stack first"; fi
+    else
+        warn "cannot read ${last}; live monitor state unknown"
+    fi
+}
+log_load() { log "load: $(cut -d' ' -f1-3 /proc/loadavg)   $(free -m | awk '/^Mem:/ {printf "mem used %s MB, available %s MB", $3, $7}')  [$1]"; }
 
 # What the operator must add by hand. Printed only; this toolkit never changes iptables/ufw.
 print_firewall_hint() {

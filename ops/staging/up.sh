@@ -4,8 +4,10 @@
 #   nohup bash /home/nerythdeploy/neryth-staging/ops/staging/up.sh ALLOW_IP=<YOUR_IP> >/dev/null 2>&1 &
 #   (progress: tail -f /home/nerythdeploy/neryth-staging-logs/up-*.log)
 #
-# Options (KEY=value): ALLOW_IP=<ip[,ip...]> (required first time; kept in .env afterwards)
+# Options (KEY=value): ALLOW_IP=<ip[,ip...]> (required first time; kept in .env afterwards; single addresses only)
 #                      REBUILD=1  rebuild images even if the tags exist     SKIP_SMOKE=1  skip the HTTP smoke test
+#                      IGNORE_LIVE_BUSY=1  do not wait for live deploy / backup / PITR / WAL-archive jobs (default: wait up to 10 min)
+# Builds the combined candidate EXPECTED_CANDIDATE (lib.sh; release/aday-1217) and refuses any other source tree.
 # Idempotent: re-running keeps generated secrets and data, rebuilds nothing that exists, re-applies config.
 # Never touches: the live compose project, ufw, iptables, DNS, Cloudflare, `docker builder prune`, `docker system prune`.
 set -Eeuo pipefail
@@ -17,6 +19,7 @@ ensure_deploy_user "$@"
 ALLOW_IP_ARG="" REBUILD="${REBUILD:-0}" SKIP_SMOKE="${SKIP_SMOKE:-0}"
 for arg in "$@"; do
     case "$arg" in
+        IGNORE_LIVE_BUSY=*) IGNORE_LIVE_BUSY="${arg#IGNORE_LIVE_BUSY=}" ;;
         ALLOW_IP=*) ALLOW_IP_ARG="${arg#ALLOW_IP=}" ;;
         REBUILD=*) REBUILD="${arg#REBUILD=}" ;;
         SKIP_SMOKE=*) SKIP_SMOKE="${arg#SKIP_SMOKE=}" ;;
@@ -25,11 +28,13 @@ for arg in "$@"; do
 done
 [ "$SCRIPT_DIR" = "${STG_DIR}/${OPS_REL}" ] || die "run this script from the staging clone (${STG_DIR}/${OPS_REL}), not from ${SCRIPT_DIR}"
 init_log up
+wait_live_quiet
+live_monitor_note
 START_EPOCH="$(date +%s)"
 
 # ------------------------------------------------------------------------------------------------
 step "preflight (read-only host checks)"
-for c in docker git openssl python3 curl awk sed grep diff nice ionice; do need_cmd "$c"; done
+for c in docker git openssl python3 curl awk sed grep diff nice ionice free; do need_cmd "$c"; done
 docker info >/dev/null 2>&1 || die "cannot talk to docker as $(id -un) (docker group?)"
 docker compose version >/dev/null 2>&1 || die "docker compose v2 plugin missing"
 [ "$STG_DIR" != "$LIVE_DIR" ] || die "STG_DIR equals LIVE_DIR; refusing"
@@ -45,6 +50,11 @@ awk -v l="$load1" 'BEGIN { exit !(l > 2.5) }' && die "load average ${load1} is h
 for img in node:22.13.0-alpine caddy:2.11.4-alpine; do
     docker image inspect "$img" >/dev/null 2>&1 || die "base image ${img} is not on this host; this toolkit never pulls images"
 done
+# Dockerfile.backend/.frontend pin node by digest. If the local image does not carry that digest, BuildKit would go to the registry.
+NODE_DIGEST="sha256:f2dc6eea95f787e25f173ba9904c9d0647ab2506178c7b5b7c5a3d02bc4af145"
+docker image inspect --format '{{join .RepoDigests " "}}' node:22.13.0-alpine | grep -q "$NODE_DIGEST" \
+    || die "local node:22.13.0-alpine does not carry the digest pinned in the Dockerfiles (${NODE_DIGEST:0:19}...); the build would pull from the registry. Nothing was built."
+log_load "preflight"
 LIVE_BEFORE="${LOG_DIR}/live-before-$(date -u +%Y%m%dT%H%M%SZ).txt"
 live_snapshot >"$LIVE_BEFORE"
 chmod 600 "$LIVE_BEFORE"
@@ -52,6 +62,7 @@ log "live identity snapshot saved: ${LIVE_BEFORE} ($(wc -l <"$LIVE_BEFORE") line
 
 # ------------------------------------------------------------------------------------------------
 step "source: staging clone ${STG_DIR}"
+umask 022 # git checkouts must stay world-readable: the containers run as uid 1000 and bind-mount ops/staging/*
 [ -d "${STG_DIR}/.git" ] || die "${STG_DIR} is not a git clone (see README 'First run')"
 cd "$STG_DIR"
 [ "$(git rev-parse --show-toplevel)" = "$STG_DIR" ] || die "unexpected git toplevel"
@@ -64,24 +75,25 @@ if [ "${UP_REEXEC:-0}" != "1" ]; then
         UP_REEXEC=1 exec bash "${SCRIPT_DIR}/up.sh" "$@"
     fi
 fi
-git merge-base --is-ancestor "$CANDIDATE_SHA" HEAD || die "HEAD does not contain the release candidate ${CANDIDATE_SHA}"
-extra="$(git diff --name-only "$CANDIDATE_SHA" HEAD | grep -v "^${OPS_REL}/" || true)"
+git cat-file -e "${CANDIDATE_SHA}^{commit}" 2>/dev/null || die "expected candidate ${CANDIDATE_SHA} is not in this clone (git fetch origin?); refusing to build an unknown tree"
+git merge-base --is-ancestor "$CANDIDATE_SHA" HEAD || die "HEAD $(git rev-parse --short=12 HEAD) does not contain the expected candidate ${CANDIDATE_SHA}; refusing to build"
+extra="$(git diff --name-only --no-renames "$CANDIDATE_SHA" HEAD | grep -v "^${OPS_REL}/" || true)"
 [ -z "$extra" ] || die "HEAD differs from the candidate outside ${OPS_REL}/ (would build something else):"$'\n'"$extra"
 [ -z "$(git status --porcelain)" ] || die "clone has uncommitted changes; refusing to build"
-log "HEAD $(git rev-parse --short=12 HEAD) = candidate ${CANDIDATE_SHA:0:12} + ${OPS_REL}/ only; application code is byte-identical to the candidate"
+log "SOURCE TREE BUILT: HEAD $(git rev-parse HEAD)  (tree $(git rev-parse 'HEAD^{tree}' | cut -c1-12))"
+log "expected candidate : ${CANDIDATE_SHA} (is an ancestor of HEAD; HEAD differs from it only under ${OPS_REL}/, so application code is byte-identical)"
 
 # ------------------------------------------------------------------------------------------------
 step "staging .env (generated on this host, mode 0600, never printed)"
-umask 077
-[ -f "$ENV_FILE" ] || : >"$ENV_FILE"
+(umask 077; [ -f "$ENV_FILE" ] || : >"$ENV_FILE")
 chmod 600 "$ENV_FILE"
 if [ -n "$ALLOW_IP_ARG" ]; then
-    IFS=',' read -ra _peers <<<"$ALLOW_IP_ARG"
-    for p in "${_peers[@]}"; do valid_peer "$p" || die "ALLOW_IP entry is not an IP/CIDR: $p"; done
+    bad_peer="$(valid_peer_list "$ALLOW_IP_ARG")" || die "ALLOW_IP is not a list of single IP addresses (offending entry: ${bad_peer}); no /0 or wide ranges, no hostnames, no whitespace"
     env_set ALLOW_IP "$ALLOW_IP_ARG"
 fi
 ALLOW_IP_VALUE="$(env_get ALLOW_IP)"
 [ -n "$ALLOW_IP_VALUE" ] || die "ALLOW_IP=<your public IP> is required on the first run"
+bad_peer="$(valid_peer_list "$ALLOW_IP_VALUE")" || die "stored ALLOW_IP is invalid (offending entry: ${bad_peer}); run allow-ip.sh with a valid single IP"
 env_set STG_SHA "$CANDIDATE_SHA"
 env_set APP_IMAGE "$APP_IMAGE_NAME"
 env_set FRONTEND_IMAGE "$FRONTEND_IMAGE_NAME"
@@ -123,8 +135,13 @@ compose_audit
 if docker network inspect "${STG_PROJECT}_net" >/dev/null 2>&1; then log "network ${STG_PROJECT}_net exists (re-run)"; fi
 
 # ------------------------------------------------------------------------------------------------
-step "build images (sequential, low priority; BuildKit cache is shared with live but only ever added to)"
+step "build images (sequential; BuildKit cache is shared with live but only ever added to)"
+# HONEST NOTE: nice/ionice below only lower the priority of the `docker build` CLI process. The build itself runs inside
+# dockerd/BuildKit, which is NOT throttled by them, and the builds share CPU and disk with the live stack. What limits the
+# impact is: builds run one after the other (no parallel stages from us), load is printed before and after, and the live
+# monitor is checked first. Goal: do not turn the live monitor red. Watch `uptime` / the live monitor while this step runs.
 export DOCKER_BUILDKIT=1
+log_load "before builds"
 build() { # name, tag, args...
     local name="$1" tag="$2"; shift 2
     if [ "$REBUILD" != "1" ] && docker image inspect "$tag" >/dev/null 2>&1; then log "image ${tag} exists, skipping ${name} (REBUILD=1 to force)"; return 0; fi
@@ -137,6 +154,7 @@ build spa "$SPA_IMAGE_NAME" -f Dockerfile.frontend --target builder \
     --build-arg VITE_TURNSTILE_SITE_KEY=1x00000000000000000000AA --build-arg VITE_ENABLE_BRANDING=false \
     --build-arg VITE_ENABLE_CUSTOM_DOMAINS=false --build-arg VITE_AI_ENABLED=false
 build frontend "$FRONTEND_IMAGE_NAME" -f "${OPS_REL}/Dockerfile.frontend.staging" --build-arg "SPA_IMAGE=${SPA_IMAGE_NAME}" --build-arg "NERYTH_RELEASE_SHA=${CANDIDATE_SHA}"
+log_load "after builds"
 live_guard "$LIVE_BEFORE"
 
 # ------------------------------------------------------------------------------------------------
@@ -166,7 +184,7 @@ provision_roles() {
 step "database roles, migrations (prisma migrate deploy with the candidate image), roles again"
 provision_roles
 log "roles provisioned (before migrations)"
-dc run --rm --no-deps -T migrate 2>&1 | grep -Ev 'password|PASSWORD' | tail -n 25
+dc run --rm --no-deps -T migrate 2>&1 | grep -Ev 'password|PASSWORD|DETAIL|Key \(' | tail -n 25
 provision_roles
 log "grants re-applied after migrations"
 
@@ -174,29 +192,50 @@ step "test data (tenant 'staging', 2 facilities incl. maritime, 6 role users, eq
 dc run --rm --no-deps -T seed 2>&1 | grep -E '^\[seed\]' || die "seed produced no result line (see log)"
 
 # ------------------------------------------------------------------------------------------------
-step "start backend, worker, frontend"
-dc up -d backend worker frontend
+step "start backend + frontend, then worker (the worker waits for ClamAV, which may need minutes on a first start)"
+dc up -d backend frontend
 wait_healthy backend 240 || die "backend not healthy; inspect: docker compose -p ${STG_PROJECT} logs --tail 80 backend (secrets are not logged)"
 wait_healthy frontend 120 || die "frontend (Caddy) not healthy; check ops/staging/Caddyfile.staging and generated/allow.caddy"
-if wait_healthy worker 180; then :; else warn "worker not healthy yet (usually waiting for ClamAV's first signature download); login does not depend on it, uploads and e-mail do"; fi
-wait_healthy clamav 240 || warn "clamav not healthy yet (first start downloads ~300 MB of signatures); re-check with status.sh"
+if wait_healthy clamav 420; then
+    dc up -d worker || warn "worker did not start; retry later: docker compose -p ${STG_PROJECT} -f ${COMPOSE_REL} --env-file .env up -d worker"
+    wait_healthy worker 180 || warn "worker not healthy yet; login does not depend on it, uploads and queued e-mail do"
+else
+    warn "clamav not healthy after 7 min (first start downloads ~300 MB of signatures); worker NOT started. Login/UI work; uploads/e-mail queue need the worker: start it later with 'dc up -d worker' once status.sh shows clamav healthy"
+fi
 
 # ------------------------------------------------------------------------------------------------
-step "access gate check from this server (must be refused)"
+step "access gate: (a) Caddy answers TLS on ${STG_PORT}, (b) a non-allowed source is refused, (c) an allowed source gets 200"
+# (a)+(b): from this server. Source address here is the host/bridge gateway, which is not on the allow-list, so Caddy must
+# complete the TLS handshake (time_appconnect > 0) and then abort the request (HTTP code 000, no response at all).
+FIRST_ALLOWED="$(printf '%s' "$ALLOW_IP_VALUE" | cut -d, -f1)"
 gate_fail=0
 for target in 127.0.0.1 "$(hostname -I | awk '{print $1}')"; do
     [ -n "$target" ] || continue
-    code="$(curl -ks -o /dev/null -w '%{http_code}' --max-time 8 --resolve "${STG_HOST}:${STG_PORT}:${target}" "${STG_URL}/" 2>/dev/null || true)"
-    if [ "$code" = "000" ] || [ -z "$code" ]; then
-        log "peer ${target}: connection aborted by Caddy (expected)"
-    else
-        warn "peer ${target} received HTTP ${code}: the allow-list did NOT stop this source"
-        gate_fail=1
-    fi
+    for xff in "" "$FIRST_ALLOWED"; do
+        out="$(curl -ks -o /dev/null -w '%{time_appconnect} %{http_code}' --max-time 8 --resolve "${STG_HOST}:${STG_PORT}:${target}" \
+            ${xff:+-H "X-Forwarded-For: ${xff}"} "${STG_URL}/" 2>/dev/null || true)"
+        tconn="${out%% *}"; code="${out##* }"
+        label="${target}${xff:+ with X-Forwarded-For=<allowed ip>}"
+        if ! awk -v t="${tconn:-0}" 'BEGIN { exit !(t + 0 > 0) }'; then
+            die "(a) FAILED for ${label}: no TLS handshake on ${STG_PORT} (curl reported '${out}'). Caddy is not listening or the port mapping is wrong: docker compose ps / ports; nothing is exposed."
+        fi
+        if [ "$code" = "000" ]; then
+            log "(a) handshake ok (${tconn}s), (b) refused as expected: ${label}"
+        else
+            warn "(b) FAILED: ${label} received HTTP ${code} after the handshake: the allow-list did NOT stop this source"
+            gate_fail=1
+        fi
+    done
 done
 if [ "$gate_fail" = "1" ]; then
     dc stop frontend
     die "ACCESS GATE FAILED; frontend stopped so nothing is exposed. Check generated/allow.caddy and the Caddyfile."
+fi
+# (c): from the in-stack tools container (its fixed IP is always allowed). Failing here means the stack is up but unusable, so it is fatal.
+if gate_c="$(dc run --rm --no-deps -T browser -e "fetch(process.env.STG_URL + '/').then(r => { console.log('HTTP ' + r.status); process.exit(r.status === 200 ? 0 : 1); }).catch(e => { console.log('ERR ' + ((e.cause && e.cause.code) || e.message)); process.exit(2); })" 2>&1)"; then
+    log "(c) allowed source (tools container $(env_get STAGING_TOOLS_IP)) got: $(printf '%s' "$gate_c" | tail -n1)"
+else
+    die "(c) FAILED: the allowed in-stack source did not get HTTP 200 (result: $(printf '%s' "$gate_c" | tail -n1)). Caddy refuses the allow-list itself or the app is down. Look at: docker compose -p ${STG_PROJECT} logs --tail 40 frontend backend. Stack left running for inspection."
 fi
 
 if [ "$SKIP_SMOKE" != "1" ]; then
@@ -207,6 +246,7 @@ fi
 # ------------------------------------------------------------------------------------------------
 step "final checks"
 live_guard "$LIVE_BEFORE"
+log_load "end of up.sh"
 dc ps --format 'table {{.Service}}\t{{.State}}\t{{.Health}}\t{{.Ports}}'
 log "memory (docker stats, one sample):"
 docker stats --no-stream --format '    {{.Name}}: {{.MemUsage}}' $(dc ps -q) 2>/dev/null || true

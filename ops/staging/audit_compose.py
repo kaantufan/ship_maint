@@ -80,6 +80,31 @@ for sname, s in (cfg.get("services") or {}).items():
     for p in s.get("ports") or []:
         published.append((sname, str(p.get("published")), p.get("target"), p.get("host_ip", ""), p.get("protocol")))
 
+# Resource contract: hard memory limit everywhere, never restart on its own, first victim of the OOM killer.
+# Total of what runs at the same time (all long-running services + the browser tools container) must stay <= 5 GiB.
+MEM_BUDGET_MIB = 5120
+mem_total = 0
+for sname, s in (cfg.get("services") or {}).items():
+    lim = (((s.get("deploy") or {}).get("resources") or {}).get("limits") or {}).get("memory") or s.get("mem_limit")
+    try:  # compose prints bytes (int or numeric string); tolerate "512M" style too
+        txt = str(lim).strip().lower()
+        mult = {"k": 1024, "m": 1024 ** 2, "g": 1024 ** 3}.get(txt[-1:], 1)
+        mib = int(float(txt.rstrip("kmgb")) * mult) // (1024 * 1024)
+    except (TypeError, ValueError, IndexError):
+        mib = 0
+    if mib <= 0:
+        bad.append("service %s has no memory limit" % sname)
+    if sname not in ("migrate", "seed"):  # migrate/seed run before backend/worker exist
+        mem_total += mib
+    if s.get("restart") != "no":
+        bad.append("service %s restart is %r (must be \"no\")" % (sname, s.get("restart")))
+    if s.get("oom_score_adj") != 500:
+        bad.append("service %s oom_score_adj is %r (must be 500)" % (sname, s.get("oom_score_adj")))
+if mem_total > MEM_BUDGET_MIB:
+    bad.append("memory limits add up to %d MiB (running together), budget is %d MiB" % (mem_total, MEM_BUDGET_MIB))
+else:
+    ok.append("memory limits running together: %d MiB (budget %d MiB); restart=no, oom_score_adj=500 on all services" % (mem_total, MEM_BUDGET_MIB))
+
 if sorted((p[1], p[2]) for p in published) != [("8443", 8443)]:
     bad.append("published ports must be exactly host 8443 -> container 8443, got %r" % [(p[0], p[1], p[2]) for p in published])
 else:

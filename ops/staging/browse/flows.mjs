@@ -95,6 +95,8 @@ await step('password reset: request -> mail link -> new password -> login', () =
 await step('password reset again: restore the fixed test password', () => resetCycle(temp, tech.password));
 
 // ---- self-registration -> verification mail ----
+// Must equal SELF_REGISTRATION_LEGAL_VERSIONS in backend/src/config/selfRegistration.ts (terms and privacy are both '2026-12-17' in release/aday-1217).
+const LEGAL_VERSION = '2026-12-17';
 const stamp = Date.now().toString(36);
 const regEmail = `stg-reg-${stamp}@staging.neryth.test`;
 await step('self-registration: API accepts, verification mail captured, link opens', async () => {
@@ -102,7 +104,7 @@ await step('self-registration: API accepts, verification mail captured, link ope
     method: 'POST',
     body: {
       email: regEmail, name: 'Stg Registrant', companyName: `Stg Reg ${stamp}`, subdomain: `stgreg${stamp}`.slice(0, 30),
-      acceptedTerms: true, acceptedPrivacy: true, termsVersion: '2026-11-14', privacyVersion: '2026-11-14', turnstileToken: DUMMY_TURNSTILE,
+      acceptedTerms: true, acceptedPrivacy: true, termsVersion: LEGAL_VERSION, privacyVersion: LEGAL_VERSION, turnstileToken: DUMMY_TURNSTILE,
     },
   });
   expect(r.status === 202, `HTTP ${r.status} ${JSON.stringify(r.json && r.json.error || '').slice(0, 100)} (mount path or legal versions may differ)`);

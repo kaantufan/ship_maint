@@ -9,6 +9,12 @@
 #   - host ports            : only 8443 (frontend). db/redis/clamav/backend/mailcatch are not published
 #   - no container_name, no docker.sock, no host network, no privileged
 #
+# Memory budget (hard limits; staging total must stay <= 5 GiB while everything runs, the live stack needs ~3 GB of ~12 GB free):
+#   db 512 + redis 128 + clamav 2000 + mailcatch 64 + backend 576 + worker 768 + frontend 96 = 4144 MiB
+#   + transient tools container (browser 640) = 4784 MiB; migrate/seed (512 each) run before backend/worker exist.
+# Every service has restart "no" (a reboot must not bring staging back next to live) and oom_score_adj 500
+# (if the host runs out of memory the kernel kills staging processes before the live stack).
+#
 # Rendered with: docker compose -p neryth-staging --project-directory <clone> -f this --env-file <clone>/.env
 x-labels: &labels
   ops.neryth.staging: "1"
@@ -98,7 +104,8 @@ services:
   db:
     image: ${DB_IMAGE:?}
     pull_policy: never
-    restart: unless-stopped
+    restart: "no"
+    oom_score_adj: 500
     labels: *labels
     logging: *logging
     command:
@@ -122,14 +129,15 @@ services:
       retries: 10
     deploy:
       resources:
-        limits: { memory: 640M }
+        limits: { memory: 512M }
     cpu_shares: 256
     networks: [net]
 
   redis:
     image: ${REDIS_IMAGE:?}
     pull_policy: never
-    restart: unless-stopped
+    restart: "no"
+    oom_score_adj: 500
     labels: *labels
     logging: *logging
     # No persistence: queue state is disposable on staging. noeviction is what BullMQ requires.
@@ -150,7 +158,8 @@ services:
   clamav:
     image: ${CLAMAV_IMAGE:?}
     pull_policy: never
-    restart: unless-stopped
+    restart: "no"
+    oom_score_adj: 500
     labels: *labels
     logging: *logging
     user: "1000:1000"
@@ -173,14 +182,15 @@ services:
       start_period: 180s
     deploy:
       resources:
-        limits: { cpus: "1.00", memory: 2400M }
+        limits: { cpus: "1.00", memory: 2000M }
     cpu_shares: 256
     networks: [net]
 
   mailcatch:
     image: ${APP_IMAGE:?}
     pull_policy: never
-    restart: unless-stopped
+    restart: "no"
+    oom_score_adj: 500
     labels: *labels
     logging: *logging
     user: node
@@ -207,7 +217,8 @@ services:
   backend:
     image: ${APP_IMAGE:?}
     pull_policy: never
-    restart: unless-stopped
+    restart: "no"
+    oom_score_adj: 500
     labels: *labels
     logging: *logging
     depends_on:
@@ -229,14 +240,15 @@ services:
       start_period: 40s
     deploy:
       resources:
-        limits: { memory: 640M }
+        limits: { memory: 576M }
     cpu_shares: 256
     networks: [net]
 
   worker:
     image: ${APP_IMAGE:?}
     pull_policy: never
-    restart: unless-stopped
+    restart: "no"
+    oom_score_adj: 500
     labels: *labels
     logging: *logging
     command: ["node", "dist/workers/index.js"]
@@ -263,14 +275,15 @@ services:
       start_period: 60s
     deploy:
       resources:
-        limits: { memory: 1024M }
+        limits: { memory: 768M }
     cpu_shares: 256
     networks: [net]
 
   frontend:
     image: ${FRONTEND_IMAGE:?}
     pull_policy: never
-    restart: unless-stopped
+    restart: "no"
+    oom_score_adj: 500
     labels: *labels
     logging: *logging
     depends_on:
@@ -285,13 +298,14 @@ services:
       - caddy_data:/data
       - caddy_config:/config
     healthcheck:
-      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://127.0.0.1:8081/healthz"]
+      # 8081 = Caddy answers; 8443 = the TLS site (the only published port) is listening. Handshake/gate checks are up.sh's job.
+      test: ["CMD-SHELL", "wget -q --tries=1 --spider http://127.0.0.1:8081/healthz && nc -z 127.0.0.1 8443"]
       interval: 15s
       timeout: 5s
       retries: 5
     deploy:
       resources:
-        limits: { memory: 128M }
+        limits: { memory: 96M }
     cpu_shares: 256
     networks:
       net:
@@ -302,9 +316,14 @@ services:
     profiles: [tools]
     image: ${APP_IMAGE:?}
     pull_policy: never
+    restart: "no"
+    oom_score_adj: 500
     labels: *labels
     working_dir: /app/backend
     command: ["npx", "prisma", "migrate", "deploy"]
+    deploy:
+      resources:
+        limits: { memory: 512M }
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}?schema=public
       DIRECT_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}?schema=public
@@ -319,6 +338,11 @@ services:
     labels: *labels
     working_dir: /app/backend
     command: ["node", "/opt/staging/seed/staging-seed.cjs"]
+    restart: "no"
+    oom_score_adj: 500
+    deploy:
+      resources:
+        limits: { memory: 512M }
     environment:
       <<: *app-env
       # Owner connection: the seed writes across tenants-scoped tables before any user exists.
@@ -339,6 +363,8 @@ services:
     labels: *labels
     working_dir: /opt/staging/browse
     entrypoint: ["node"]
+    restart: "no"
+    oom_score_adj: 500
     environment:
       STG_URL: https://staging.neryth.com:8443
       STG_MAIL_URL: https://staging.neryth.com:8443/__stg_mail
@@ -355,7 +381,7 @@ services:
       - shots:/shots
     deploy:
       resources:
-        limits: { memory: 768M }
+        limits: { memory: 640M }
     networks:
       net:
         ipv4_address: ${STAGING_TOOLS_IP:?}

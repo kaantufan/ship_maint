@@ -1,7 +1,8 @@
-# Neryth staging stack (release candidate 7ee7435e)
+# Neryth staging stack (combined release candidate 6c53fc76)
 
 Isolated copy of the application next to the live stack on the Hostinger VPS, for testing the candidate
-(`feat/paket-fiyat`, `7ee7435eeccf6f0263e6e09887dfd2c88e0ca31f`) with empty data + test users. Nothing here was run
+(`release/aday-1217`, `6c53fc76a221902312d3e8ba38de009b928328fd` = the old candidate `7ee7435e` + 17 live-test fixes + landing site;
+Terms/Privacy version `2026-12-17`) with empty data + test users. Nothing here was run
 by its author: every assumption that could not be checked offline is a run-time check in `up.sh` (they stop loudly).
 
 Address: `https://staging.neryth.com:8443`, **no public DNS record, no Cloudflare**. The client resolves the name itself.
@@ -10,20 +11,27 @@ Address: `https://staging.neryth.com:8443`, **no public DNS record, no Cloudflar
 
 ```bash
 # 1. clone the ops branch (candidate + ops/staging/ only) as the deploy user. The origin URL is reused, not printed.
-ORIGIN="$(runuser -u nerythdeploy -- git -C /home/nerythdeploy/neryth remote get-url origin)"
-runuser -u nerythdeploy -- git clone --quiet --branch ops/staging-20261217 "$ORIGIN" /home/nerythdeploy/neryth-staging
+# (env HOME=...: runuser keeps root's HOME, so git would look for root's config and credentials)
+ORIGIN="$(runuser -u nerythdeploy -- env HOME=/home/nerythdeploy git -C /home/nerythdeploy/neryth remote get-url origin)"
+runuser -u nerythdeploy -- env HOME=/home/nerythdeploy git clone --quiet --branch ops/staging-20261217 "$ORIGIN" /home/nerythdeploy/neryth-staging
+git -C /home/nerythdeploy/neryth-staging rev-parse HEAD     # compare with the ops-branch SHA you were given before you continue
 # 2. build + start (20-30 min the first time: full image builds, ClamAV signatures). Safe to close the console.
 nohup bash /home/nerythdeploy/neryth-staging/ops/staging/up.sh ALLOW_IP=<YOUR_IP> >/dev/null 2>&1 &
 tail -f /home/nerythdeploy/neryth-staging-logs/up-*.log          # progress; the last block is the summary
 # 3. add the firewall rule printed at the end of the summary (section 3), then test from the allowed IP.
 ```
-Run `up.sh` when the host is quiet: it refuses to start above load 2.5, below 6.5 GB available memory or 20 GB free disk.
+Run `up.sh` when the host is quiet: it first WAITS (max 10 min, then stops with a message) while the live `deploy.sh` holds
+`/tmp/neryth-deploy.lock` or one of `neryth-backup`, `neryth-pitr-local`, `neryth-pitr-base`, `neryth-wal-archive` is active
+(`IGNORE_LIVE_BUSY=1` skips that), warns if the live monitor's last lines are not "All checks passed", and refuses to start above
+load 2.5, below 6.5 GB available memory or 20 GB free disk. It builds only the tree whose ancestor is the expected candidate
+(`EXPECTED_CANDIDATE` in `lib.sh`; it logs the full HEAD SHA it builds) and stops otherwise. **Nothing restarts by itself**: every
+service has `restart: "no"`, so after a reboot staging stays down (run `up.sh` again; data is kept) and remember `down.sh` when finished.
 
 ## 2. Scripts (all `set -Eeuo pipefail`, non-interactive, idempotent, log to `~/neryth-staging-logs/`, never print secrets)
 
 | Script | Purpose |
 |---|---|
-| `up.sh ALLOW_IP=<ip[,ip]>` | verify clone = candidate + ops only; generate `.env` (0600); compose isolation audit; build; DB roles + `prisma migrate deploy` + seed; start; gate check from the server; smoke test; live-stack before/after comparison; summary + firewall rule text |
+| `up.sh ALLOW_IP=<ip[,ip]>` | wait for a quiet live host; verify clone = expected candidate + ops only (log the SHA built); generate `.env` (0600); compose isolation audit; build; DB roles + `prisma migrate deploy` + seed; start; gate check from the server; smoke test; live-stack before/after comparison; summary + firewall rule text |
 | `status.sh` | staging + live containers, memory, host load, live backend health (docker + its own `/api/health/live`) |
 | `allow-ip.sh <ip[,ip]>` | change the allowed client peers: regenerates `generated/allow.caddy`, `caddy validate`, `caddy reload`; prints (never applies) the firewall rules to swap |
 | `mail.sh list|show <n>|link <n>|clear` | read the captured e-mail |
@@ -57,8 +65,14 @@ IPv6: no rule (ip6tables chain stays DROP). Findings from `scripts/bootstrap-hos
   and the chain counters instead. After you add the rule, the packet counter of the new rule must increase when you connect.
 
 Second layer (always on): Caddy aborts every connection whose TCP peer is not in `generated/allow.caddy`
-(`not remote_ip <ALLOW_IP> <tools container>` -> `abort`, a route ordered first). `up.sh` verifies from the server
-(127.0.0.1 and its own public address) that such a peer gets no HTTP answer; if it does, it stops the frontend and fails.
+(`not remote_ip <ALLOW_IP> <tools container>` -> `abort`, a route ordered first). `up.sh` checks it in three separate parts:
+(a) Caddy listens on 8443 and the TLS handshake completes (`curl` `time_appconnect` > 0), otherwise it stops with "no handshake";
+(b) from the server (127.0.0.1 and its own address, also with a forged `X-Forwarded-For: <allowed ip>`) the non-allowed source is
+refused after the handshake (HTTP code 000); if it gets any answer, `up.sh` stops the frontend and fails;
+(c) the in-stack tools container (always allowed) must get HTTP 200, otherwise `up.sh` fails (the stack would be unusable).
+The frontend healthcheck also verifies that 8443 is listening. Allowed entries are single addresses only (IPv4, or IPv6 with a
+prefix of 64 or longer): `0.0.0.0/0`, `/0`..`/31` of IPv4, hostnames, newlines and malformed values are rejected, every entry is checked,
+and `allow-ip.sh` restores the previous list if Caddy rejects the new one.
 
 ## 4. Using it
 
@@ -67,6 +81,10 @@ Second layer (always on): Caddy aborts every connection whose TCP peer is not in
   (Playwright: `launch({args:['--host-resolver-rules=MAP staging.neryth.com <SERVER_PUBLIC_IP>']})` + `ignoreHTTPSErrors:true`).
   TLS is Caddy's internal CA (`tls internal`), hence the certificate flag. Use a private/incognito profile or log out of
   live first: live cookies are `Domain=.neryth.com` and are sent to staging too (same names), staging's own are host-only.
+* Terms/Privacy: the combined candidate has **no per-user acceptance field and no login gate** (checked in `schema.prisma`, auth
+  routes and `Login.tsx`); the version `2026-12-17` (`SELF_REGISTRATION_LEGAL_VERSIONS`) is only sent and stored at self-registration
+  (`SelfServiceEnrollment`). So the seeded users need no acceptance flag, and a "re-accept" user cannot be built (nothing to re-accept
+  in this candidate). `flows.mjs` sends `2026-12-17`; if the backend constant changes, change `LEGAL_VERSION` in `browse/flows.mjs`.
 * Users (`test-users.json`, e-mail verified, 2FA off, tenant `staging`, plan `pro`):
 
 | Role | E-mail | Password |
@@ -102,13 +120,18 @@ Second layer (always on): Caddy aborts every connection whose TCP peer is not in
   `neryth-staging-{app,spa,frontend,test}:<sha12>` (live `neryth-app`, `neryth-frontend`, `neryth-rollback-*` untouched),
   volumes all explicitly named `neryth-staging_*` (no `${VAR:-neryth_*}` defaults exist in this file, so no variable can
   bind a live volume), no `container_name`, no docker.sock, no host network, `pull_policy: never` everywhere.
-  db/redis/clamav reuse the **images the live containers run** via extra local tags `neryth-staging-db|redis|clamav:<sha12>` (no pull, same pgvector 0.8.1 build as live; `docker tag` only adds a name).
+  db/redis/clamav reuse the **images the live containers run** via extra local tags `neryth-staging-db|redis|clamav:<sha12>` (no pull; `docker tag` only
+  adds a name; the Postgres/pgvector version is whatever the live db container runs, check it with the `docker inspect` line in the review report).
 * `up.sh` snapshots live container IDs, image IDs, start times, restart counts, volumes, networks before and re-compares
   after the build and at the end; any difference stops the run with a diff.
-* Memory limits (MiB): db 640, redis 128, clamav 2400, backend 640, worker 1024, frontend 128, mailcatch 64 = 5024 (about
-  4.9 GiB); the `browser` tool container adds up to 768 while running. Live had ~12 GB available.
-* Build impact: sequential `docker build` under `ionice -c3 nice -n 19` (this only lowers the CLI's own priority, dockerd's
-  work is not throttled: expect the live host to feel it), `--pull=false`, no `--no-cache`, no prune of any kind. The frontend
+* Memory limits (MiB): db 512, redis 128, clamav 2000, backend 576, worker 768, frontend 96, mailcatch 64 = 4144; the `browser`
+  tool container adds 640 while it runs = 4784, under the 5120 MiB budget (`audit_compose.py` fails the run above it). `migrate`/`seed`
+  (512 each) run before backend/worker exist. Every service: `restart: "no"` and `oom_score_adj: 500` (the kernel kills staging
+  before live when memory runs out); every `docker run` of the rehearsal/test scripts gets `--oom-score-adj 500` too. Live had ~12 GB available.
+* Build impact: sequential `docker build` (never parallel from our side) under `ionice -c3 nice -n 19`, which **only lowers the priority
+  of the `docker` CLI process: BuildKit runs inside dockerd and is NOT throttled**, so the build does take CPU and disk from the live
+  host. What limits the damage is the pre-check (quiet host, monitor green) and the load/memory lines printed before and after the build;
+  the goal is not to turn the live monitor red. `--pull=false`, no `--no-cache`, no prune of any kind. The frontend
   uses stock `caddy:2.11.4-alpine` (Dockerfile.frontend.staging) instead of the xcaddy compile. BuildKit cache is shared with
   live but only added to; `down.sh` leaves it (removing it would need `docker builder prune`, which could hit live rollback layers).
 
@@ -144,18 +167,22 @@ network (no egress, no published port), runs the real `prisma migrate deploy` wi
 (tenants per plan with min/max `maxUsers`, `_prisma_migrations` total/finished/unfinished/rolled_back, pending list, duration),
 then boots the image the live backend runs now against the migrated copy (throwaway secrets/Redis, unresolvable SMTP, no
 worker) and checks `/api/health/live` + `/ready` + a Prisma read; finally deletes everything and compares the live stack.
-Refuses above `REHEARSE_MAX_DB_MB` (4096). Cost on live: one niced snapshot read of the database.
+Refuses above `REHEARSE_MAX_DB_MB` (4096). Cost on live: one full read of the database through `pg_dump` (a snapshot
+transaction with ACCESS SHARE locks, `--lock-wait-timeout=10s`). The `nice` on it is **client-side only**: the live postgres server
+does the reading at normal priority, so expect CPU and I/O load on the live database for the whole copy. Waits for deploy/backup/PITR jobs first.
 
 ## 8. dbtests.sh
-Builds the `builder` stage of `Dockerfile.backend` (cached after `up.sh`), Postgres without network, Redis and the runner in
-its namespace (loopback only), migrates, grants, then runs the 21-file isolation suite (or all 27 `*.postgres.test.ts` with
+Builds the `builder` stage of `Dockerfile.backend` (cached after `up.sh`; the build itself is not throttled, see section 5),
+Postgres without network, Redis and the runner in its namespace (loopback only; Postgres and the runner each `--cpus 1 --cpu-shares 128`,
+`--oom-score-adj 500`, runner with `--init` and `timeout -k 30 3000`; leftover containers are removed by label), migrates, grants, then runs the 21-file isolation suite (or all 27 `*.postgres.test.ts` with
 `--all-postgres`) serially. Tests that need extra sentinel variables may skip or fail; the summary lists files only.
 `rehearse-release.sh` was not wrapped: it needs host Node/npm/prisma and a clean worktree.
 
 ## 9. Teardown
 `bash /home/nerythdeploy/neryth-staging/ops/staging/down.sh` (`KEEP_CLONE=1` keeps the clone/.env). Removes containers, volumes
 (all staging data), network, `neryth-staging-*` images, then the clone; verifies nothing staging-named remains and the live
-snapshot is unchanged. Then delete the firewall rule (section 3). Logs stay in `~/neryth-staging-logs` (no secrets).
+snapshot is unchanged. Then delete the firewall rule (section 3). Logs stay in `~/neryth-staging-logs` (mode 0600, no secrets are
+printed; migrate error output is filtered of `DETAIL`/`Key (` lines, which could carry row values).
 
 ## 10. Known limitations / not verified
 * Passkeys/WebAuthn exist only for the admin console (none here). Cookie clash with live `.neryth.com` cookies if the same browser
@@ -166,7 +193,17 @@ snapshot is unchanged. Then delete the firewall rule (section 3). Logs stay in `
   `caddy validate` of `Caddyfile.staging`, `docker compose config` and the whole `up.sh` flow are first exercised on the server.
   The `client`-less `remote_ip` gate relies on Docker preserving the source IP for published ports (it does with iptables DNAT; with
   the userland proxy, local sources appear as the bridge gateway, which is not allowed either).
-* First start downloads ClamAV signatures; `worker` stays unhealthy until then (login, dashboards work; uploads/mail jobs wait).
+* First start downloads ClamAV signatures; `up.sh` waits up to 7 min for it and starts the `worker` afterwards (if ClamAV is still
+  not healthy it warns and leaves the worker stopped: login and dashboards work, uploads/queued mail wait).
+* Known limits, deliberately not fixed (cost more than the risk): (K11) the clone contains the live deploy tooling
+  (`scripts/deploy.sh`, `docker-compose.prod.yml` with `neryth_*` volume defaults): **never run a deploy or `docker compose -f docker-compose.prod.yml`
+  command inside this clone**. (K12) the scripts follow the tip of branch `ops/staging-20261217`, only the application tree is pinned to the
+  expected candidate SHA; compare `git rev-parse HEAD` with the SHA you were given. (K7) live cookies (`Domain=.neryth.com`) are sent to
+  staging too: use a private window. (K10) every `down.sh` + `up.sh` cycle re-downloads ~300 MB of ClamAV signatures from the same IP as the live
+  ClamAV: do not cycle repeatedly. (K8) `lib.sh` reads `iptables -L NERYTH-INGRESS` (read-only, takes the xtables lock, may use `sudo -n`);
+  nothing is ever added or deleted. Staging containers reach the internet through NAT (ClamAV signatures, the app's Turnstile call is
+  shimmed for the dummy token only). Base images: no registry pull is ever started by these scripts; `up.sh` checks that the local
+  `node:22.13.0-alpine` carries the digest pinned in the Dockerfiles and stops otherwise.
 
 ## 11. Later, optional: Cloudflare proxied path (when Kaan is in the right account)
 Not used by default. Steps, each with its revert: (1) DNS: proxied `A staging -> <server IP>` (revert: delete the record);

@@ -33,13 +33,13 @@ if docker network inspect "${STG_PROJECT}_net" >/dev/null 2>&1; then docker netw
 step "volumes (staging data is deleted)"
 while read -r v; do
     [[ "$v" == ${STG_PROJECT}_* ]] || continue
-    docker volume rm "$v" >/dev/null && log "removed volume ${v}"
+    docker volume rm "$v" >/dev/null </dev/null && log "removed volume ${v}"
 done < <(docker volume ls -q)
 
 step "images (neryth-staging-* tags only; the db/redis/clamav tags are extra names on images the live stack uses, so only the name goes)"
 while read -r img; do
     [[ "$img" == neryth-staging-* ]] || continue
-    docker image rm "$img" >/dev/null && log "removed image ${img}"
+    docker image rm "$img" >/dev/null </dev/null && log "removed image ${img}" || warn "could not remove image ${img} (in use?); remove it by hand later: docker image rm ${img}"
 done < <(docker image ls --format '{{.Repository}}:{{.Tag}}' | grep -E '^neryth-staging-(app|frontend|spa|test|db|redis|clamav):' || true)
 
 step "verify nothing staging-named is left, and live is untouched"
