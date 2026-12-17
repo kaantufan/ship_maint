@@ -96,11 +96,17 @@ function lockoutWaitText(message: string): string | null {
     const minutes = Number(/(\d+)\s+minutes?\b/i.exec(message)?.[1]);
     if (!Number.isFinite(minutes) || minutes < 1 || !i18next.exists('errors.ACCOUNT_LOCKED_RETRY')) return null;
     const inHours = minutes >= 60;
-    const duration = formatNumber(inHours ? Math.ceil(minutes / 60) : minutes, {
-        style: 'unit',
-        unit: inHours ? 'hour' : 'minute',
-        unitDisplay: 'long',
-    });
+    let duration: string;
+    try {
+        duration = formatNumber(inHours ? Math.ceil(minutes / 60) : minutes, {
+            style: 'unit',
+            unit: inHours ? 'hour' : 'minute',
+            unitDisplay: 'long',
+        });
+    } catch {
+        // Old browsers (Safari 14.0) throw RangeError on Intl unit formatting: fall back to the plain text without a wait.
+        return null;
+    }
     return i18next.t('errors.ACCOUNT_LOCKED_RETRY', { duration });
 }
 

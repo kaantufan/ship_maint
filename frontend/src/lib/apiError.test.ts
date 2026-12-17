@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import i18next from 'i18next';
 import en from '../i18n/locales/en.json';
 import tr from '../i18n/locales/tr.json';
@@ -93,6 +93,21 @@ describe('localizeApiErrorMessage', () => {
         await i18next.changeLanguage('en');
         expect(wait('Account temporarily locked. Try again in 15 minutes.')).toBe('Too many failed attempts. Try again in 15 minutes.');
         expect(wait('Account temporarily locked. Try again in 60 minutes.')).toBe('Too many failed attempts. Try again in 1 hour.');
+    });
+
+    it('falls back to the plain lockout text when the browser throws on Intl unit formatting', async () => {
+        await i18next.changeLanguage('en');
+        const intl = vi.spyOn(Intl, 'NumberFormat').mockImplementation(function () {
+            throw new RangeError('Invalid style unit for Intl.NumberFormat');
+        });
+        try {
+            for (const minutes of [15, 90]) {
+                expect(localizeApiErrorMessage('ACCOUNT_LOCKED', `Account temporarily locked. Try again in ${minutes} minutes.`, 429))
+                    .toBe(en.errors.ACCOUNT_LOCKED);
+            }
+        } finally {
+            intl.mockRestore();
+        }
     });
 
     it('claims no wait time when the lockout message has no number (re-authentication lockouts)', async () => {
