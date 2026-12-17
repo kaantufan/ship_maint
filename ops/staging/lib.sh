@@ -216,7 +216,7 @@ live_monitor_note() {
 }
 # Plain `docker build` needs the buildx CLI plugin for BuildKit and this host has none. `docker compose build` (what the
 # live deploy.sh uses) brings its own builder client; docker-compose.build.yml holds the build-only definitions.
-stg_build() { # $1 = service in docker-compose.build.yml (app | spa | frontend | dbtest)
+stg_build() { # $1 = service in docker-compose.build.yml (app | spa | frontend | dbtest | gates)
     APP_IMAGE_NAME="$APP_IMAGE_NAME" SPA_IMAGE_NAME="$SPA_IMAGE_NAME" FRONTEND_IMAGE_NAME="$FRONTEND_IMAGE_NAME" \
     TEST_IMAGE_NAME="$TEST_IMAGE_NAME" CANDIDATE_SHA="$CANDIDATE_SHA" DOCKER_BUILDKIT=1 \
         ionice -c3 nice -n 19 docker compose -p "$STG_PROJECT" --env-file /dev/null \

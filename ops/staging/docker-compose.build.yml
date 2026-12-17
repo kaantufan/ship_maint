@@ -16,6 +16,14 @@ services:
       context: ../..
       dockerfile: Dockerfile.backend
       target: builder
+  gates: # linuxgates.sh: the test image plus the shell tools the root check:* scripts need
+    image: ${TEST_IMAGE_NAME:?}-gates
+    build:
+      context: .
+      dockerfile_inline: |
+        FROM ${TEST_IMAGE_NAME:?}
+        RUN apk add --no-cache bash jq git coreutils findutils grep sed util-linux procps && mkdir /work && chown node:node /work
+        USER node
   spa:
     image: ${SPA_IMAGE_NAME:?}
     build:

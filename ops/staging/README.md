@@ -38,6 +38,7 @@ service has `restart: "no"`, so after a reboot staging stays down (run `up.sh` a
 | `browse.sh [script.mjs]` | headless Chromium **inside the stack** (candidate backend image has `/usr/bin/chromium` + `puppeteer-core`; nothing to download). Text output only |
 | `rehearse-migrate.sh` | migration rehearsal on a throwaway copy of the live DB (section 7) |
 | `dbtests.sh [--all-postgres]` | repo Postgres tests against a throwaway Postgres+Redis in containers (section 8) |
+| `linuxgates.sh` | the gates a Windows workstation cannot measure (root `check:*`, ops script tests, 17 backend vitest files), in one throwaway container without network; needs the test image from `dbtests.sh` and downloads Alpine's bash/jq/git once |
 | `down.sh` | remove everything staging (section 9) |
 
 ## 3. Host firewall (approved by Kaan: only his current IP, only 8443; the scripts never touch ufw/iptables)
