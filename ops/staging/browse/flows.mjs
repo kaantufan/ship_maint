@@ -33,7 +33,7 @@ async function uiLogin(page, u) {
   await page.type('#login-password', u.password);
   try {
     await page.waitForFunction(() => { const b = document.querySelector('button[type=submit]'); return b && !b.disabled; }, { timeout: 25_000 });
-  } catch { /* widget may not load without internet; handled below */ }
+  } catch { return 0; /* widget did not load (no egress from the stack): the caller falls back to the in-page API login */ }
   const [resp] = await Promise.all([
     page.waitForResponse((r) => r.url().includes('/api/auth/login') && r.request().method() === 'POST', { timeout: 30_000 }),
     page.click('button[type=submit]'),
