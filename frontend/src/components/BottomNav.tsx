@@ -160,7 +160,7 @@ export default function BottomNav({ capabilities }: { capabilities?: CapabilityM
                                             hapticFeedback('selection');
                                             setMoreOpen(false);
                                         }}
-                                        className={`flex min-h-11 items-center gap-3 px-4 py-3 rounded-control transition-colors duration-[140ms]
+                                        className={`flex min-h-11 items-center gap-3 px-4 py-3 rounded-control transition-colors duration-200
                                             ${isActive
                                                 ? 'bg-n-control text-n-text'
                                                 : 'text-n-text-sub hover:bg-n-hover'
@@ -198,17 +198,26 @@ export default function BottomNav({ capabilities }: { capabilities?: CapabilityM
                                 onClick={() => hapticFeedback('tap')}
                                 className={({ isActive }) => `
                                     flex flex-col items-center justify-center gap-0.5 flex-1 py-1
-                                    rounded-control mx-0.5 transition-colors duration-[140ms] min-w-0
+                                    rounded-control mx-0.5 transition-all duration-200 min-w-0
                                     ${isActive
                                         ? 'text-n-accent font-semibold'
                                         : 'text-n-muted'
                                     }
                                 `}
                             >
-                                {() => (
+                                {({ isActive }) => (
                                     <>
-                                        <Icon className="w-5 h-5" />
-                                        <span className="text-[11px] leading-tight truncate w-full text-center">
+                                        <div className="relative">
+                                            <Icon className={`w-5 h-5 transition-transform ${isActive ? 'scale-110' : ''}`} />
+                                            {isActive && (
+                                                <motion.div
+                                                    className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-full bg-n-accent"
+                                                    layoutId="bottomNavIndicator"
+                                                    transition={{ duration: 0.2, ease: [0.4, 0, 0.2, 1] }}
+                                                />
+                                            )}
+                                        </div>
+                                        <span className={`text-[11px] leading-tight truncate w-full text-center ${isActive ? 'text-n-accent' : ''}`}>
                                             {item.name}
                                         </span>
                                     </>
@@ -226,14 +235,14 @@ export default function BottomNav({ capabilities }: { capabilities?: CapabilityM
                             setMoreOpen(!moreOpen);
                         }}
                         className={`min-h-11 flex flex-col items-center justify-center gap-0.5 flex-1 py-1
-                            rounded-control mx-0.5 transition-colors duration-[140ms] min-w-0
+                            rounded-control mx-0.5 transition-all duration-200 min-w-0
                             ${isMoreActive || moreOpen
                                 ? 'text-n-accent font-semibold'
                                 : 'text-n-muted'
                             }`}
                     >
-                        <MoreHorizontal className="w-5 h-5" />
-                        <span className="text-[11px] leading-tight">
+                        <MoreHorizontal className={`w-5 h-5 transition-transform ${moreOpen ? 'rotate-90 scale-110' : ''}`} />
+                        <span className={`text-[11px] leading-tight ${isMoreActive || moreOpen ? 'text-n-accent' : ''}`}>
                             {translate('nav.more')}
                         </span>
                     </button>

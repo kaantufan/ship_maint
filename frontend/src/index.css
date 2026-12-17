@@ -598,6 +598,12 @@ select option {
         padding-inline: 8px;
     }
 
+    /* Icon-only button: a square at control height, same variants as any other button. */
+    .btn-icon {
+        padding-inline: 0;
+        min-width: var(--n-control-h);
+    }
+
     .btn-lg {
         padding-inline: 16px;
     }
@@ -1175,10 +1181,15 @@ select option {
 }
 
 /* ============================================
-   SKELETON — still placeholder (no shimmer)
+   SKELETON — shimmer kept (existing motion)
    ============================================ */
 .skeleton {
-    background: rgb(var(--n-border) / 0.6);
+    background: linear-gradient(90deg,
+            rgb(var(--n-border) / 0.3) 0%,
+            rgb(var(--n-border) / 0.5) 50%,
+            rgb(var(--n-border) / 0.3) 100%);
+    background-size: 200% 100%;
+    animation: shimmer 2.2s linear infinite;
 }
 
 :where(.skeleton) {

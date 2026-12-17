@@ -98,13 +98,13 @@ export default function DataTable<T extends Record<string, any>>({
     if (loading) {
         return (
             <div className="table-card" aria-busy="true">
-                <div className="space-y-2">
-                    <div className="skeleton h-8" />
+                <div className="animate-pulse">
+                    <div className="h-8 rounded-control bg-n-control" />
                     {Array.from({ length: 5 }).map((_, i) => (
                         <div key={i} className="flex gap-4 border-b border-n-hairline-row px-3 py-4">
-                            <div className="skeleton h-4 flex-1" />
-                            <div className="skeleton h-4 w-24" />
-                            <div className="skeleton h-4 w-32" />
+                            <div className="h-4 flex-1 rounded-control bg-n-border/40" />
+                            <div className="h-4 w-24 rounded-control bg-n-border/40" />
+                            <div className="h-4 w-32 rounded-control bg-n-border/40" />
                         </div>
                     ))}
                 </div>
@@ -122,7 +122,7 @@ export default function DataTable<T extends Record<string, any>>({
                                 <th scope="col"
                                     key={col.key}
                                     className={`text-start ${
-                                        col.sortable ? 'cursor-pointer select-none hover:text-n-text transition-colors duration-[140ms]' : ''
+                                        col.sortable ? 'cursor-pointer select-none hover:text-n-text transition-colors duration-180' : ''
                                     } ${col.headerClassName || ''}`}
                                     onClick={col.sortable ? () => handleSort(col.key) : undefined}
                                     onKeyDown={col.sortable ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleSort(col.key); } } : undefined}

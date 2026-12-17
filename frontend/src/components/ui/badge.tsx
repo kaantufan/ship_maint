@@ -28,7 +28,7 @@ const toneClass: Record<NonNullable<BadgeProps['variant']>, string> = {
 const Badge = React.forwardRef<HTMLDivElement, BadgeProps>(
     ({ className, variant = 'default', size, dot, dotPosition, ...props }, ref) => {
         void size; void dot; void dotPosition;
-        return <div ref={ref} className={cn(toneClass[variant], className)} {...props} />;
+        return <div ref={ref} className={cn(toneClass[variant], 'transition-colors duration-200', className)} {...props} />;
     }
 );
 

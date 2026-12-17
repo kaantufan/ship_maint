@@ -30,24 +30,12 @@ const variantClass = {
     success: 'btn-success',
 };
 
-// Square icon buttons keep their variant through utilities (the .icon-button colour rules have zero specificity).
-const iconVariantClass = {
-    default: 'bg-[rgb(var(--n-primary))] text-[rgb(var(--n-on-primary))] hover:text-[rgb(var(--n-on-primary))]',
-    gradient: 'bg-[rgb(var(--n-primary))] text-[rgb(var(--n-on-primary))] hover:text-[rgb(var(--n-on-primary))]',
-    premium: 'border-n-control-line text-n-text',
-    secondary: 'bg-n-control border-n-control-line text-n-text',
-    outline: 'border-n-control-line text-n-text',
-    ghost: '',
-    destructive: 'bg-n-crit text-[rgb(var(--n-on-crit))] hover:text-[rgb(var(--n-on-crit))]',
-    success: 'bg-[rgb(var(--n-ok-strong))] text-[rgb(var(--n-on-ok))] hover:text-[rgb(var(--n-on-ok))]',
-};
-
 const sizeClass = {
     default: '',
     sm: 'btn-sm',
     lg: 'btn-lg',
     xl: 'btn-xl',
-    icon: '',
+    icon: 'btn-icon',
 };
 
 const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
@@ -74,7 +62,7 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
             <button
                 ref={ref}
                 className={cn(
-                    size === 'icon' ? ['icon-button', iconVariantClass[variant]] : variantClass[variant],
+                    variantClass[variant],
                     sizeClass[size],
                     fullWidth && 'w-full',
                     className,

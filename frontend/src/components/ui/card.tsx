@@ -22,7 +22,7 @@ const variantClass: Record<NonNullable<CardProps['variant']>, string> = {
     elevated: '',
     glass: '',
     alert: '',
-    interactive: 'cursor-pointer transition-colors duration-[140ms] hover:bg-n-control hover:border-n-control-line',
+    interactive: 'cursor-pointer hover:bg-n-control hover:border-n-control-line',
     spotlight: 'relative overflow-hidden',
     stat: 'p-5',
 };
@@ -35,7 +35,7 @@ const Card = React.forwardRef<HTMLDivElement, CardProps>(
         return (
             <div
                 ref={ref}
-                className={cn('rounded-card border border-n-hairline min-w-0', variantClass[variant], className)}
+                className={cn('rounded-card border border-n-hairline min-w-0 transition-all duration-200 ease-cinematic', variantClass[variant], className)}
                 {...props}
             />
         );
