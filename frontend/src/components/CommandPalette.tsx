@@ -281,7 +281,7 @@ export default function CommandPalette({ capabilities }: { capabilities?: Capabi
                                         {/* Navigation Section */}
                                         {navigationItems.length > 0 && (
                                             <div className="space-y-0.5">
-                                                <p className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-n-muted/60">
+                                                <p className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-n-muted">
                                                     {t('commandPalette.navigation', 'Navigation')}
                                                 </p>
                                                 {navigationItems.map((cmd) =>
@@ -296,7 +296,7 @@ export default function CommandPalette({ capabilities }: { capabilities?: Capabi
                                         {/* Quick Actions Section */}
                                         {quickActionItems.length > 0 && (
                                             <div className="space-y-0.5 pt-2 border-t border-n-border/30">
-                                                <p className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-n-muted/60">
+                                                <p className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-n-muted">
                                                     {t('commandPalette.quickActions', 'Quick Actions')}
                                                 </p>
                                                 {quickActionItems.map((cmd) =>
@@ -311,7 +311,7 @@ export default function CommandPalette({ capabilities }: { capabilities?: Capabi
                                         {/* Records Section (v7.4 A12) */}
                                         {trimmed.length >= 2 && (
                                             <div className="space-y-0.5 pt-2 border-t border-n-border/30">
-                                                <p className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-n-muted/60">
+                                                <p className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-n-muted">
                                                     {t('commandPalette.records', 'Records')}
                                                     {recordsLoading && <span className="ml-2 normal-case font-normal">{t('commandPalette.searching', 'searching…')}</span>}
                                                 </p>
