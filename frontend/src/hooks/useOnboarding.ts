@@ -10,6 +10,8 @@ import {
 } from '../lib/principalStorage';
 
 const STORAGE_KEY = ONBOARDING_STORAGE_KEY;
+// The help button and the tour each own a hook instance; this keeps them in step (a restart reaches the tour at once).
+const ONBOARDING_CHANGED_EVENT = 'neryth:onboarding-changed';
 
 interface OnboardingState {
     isComplete: boolean;
@@ -31,8 +33,7 @@ export function useOnboarding() {
     const [state, setState] = useState<OnboardingState>(initialState);
     const stateRef = useRef<OnboardingState>(initialState);
 
-    useEffect(() => {
-        setIsReady(false);
+    const hydrate = useCallback(() => {
         const parsed = readPrincipalValue<Partial<OnboardingState>>(STORAGE_KEY, principal);
         if (parsed) {
             const candidateStep = parsed.stepIndex;
@@ -51,8 +52,18 @@ export function useOnboarding() {
             stateRef.current = cleanState;
             setState(cleanState);
         }
+    }, [principal]);
+
+    useEffect(() => {
+        setIsReady(false);
+        hydrate();
         setIsReady(true);
-    }, [principalKey, principal]);
+    }, [principalKey, hydrate]);
+
+    useEffect(() => {
+        window.addEventListener(ONBOARDING_CHANGED_EVENT, hydrate);
+        return () => window.removeEventListener(ONBOARDING_CHANGED_EVENT, hydrate);
+    }, [hydrate]);
 
     const saveState = useCallback((newState: Partial<OnboardingState>): boolean => {
         const updated = { ...stateRef.current, ...newState };
@@ -61,6 +72,7 @@ export function useOnboarding() {
         }
         stateRef.current = updated;
         setState(updated);
+        window.dispatchEvent(new Event(ONBOARDING_CHANGED_EVENT));
         return true;
     }, [principal]);
 
