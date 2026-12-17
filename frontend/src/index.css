@@ -19,6 +19,34 @@
 @import '@fontsource/inter/cyrillic-700.css';
 @import '@fontsource/inter/cyrillic-ext-700.css';
 
+/* Heading and readout faces, self-hosted (SIL OFL 1.1, licence texts in assets/fonts; origin: tasarim/panel/THIRD_PARTY.md).
+   Bricolage Grotesque: the marketing site's own file, variable on weight 500-800. JetBrains Mono: variable wght, latin + latin-ext. */
+@font-face {
+    font-family: 'Bricolage Grotesque';
+    font-style: normal;
+    font-display: swap;
+    font-weight: 500 800;
+    src: url('./assets/fonts/neryth-display-latin-ext.woff2') format('woff2');
+}
+
+@font-face {
+    font-family: 'JetBrains Mono';
+    font-style: normal;
+    font-display: swap;
+    font-weight: 100 800;
+    src: url('./assets/fonts/jetbrains-mono-latin-ext-wght-normal.woff2') format('woff2');
+    unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+    font-family: 'JetBrains Mono';
+    font-style: normal;
+    font-display: swap;
+    font-weight: 100 800;
+    src: url('./assets/fonts/jetbrains-mono-latin-wght-normal.woff2') format('woff2');
+    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -43,30 +71,21 @@
     color-scheme: light;
 
     --n-bg-0: 243 246 249;
-    /* #F3F6F9 — canvas (shell, header, content) */
     --n-bg-1: 237 241 246;
-    /* #EDF1F6 */
     --n-panel: 255 255 255;
-    --n-panel-alt: 235 240 245;
-    /* #EBF0F5 */
+    --n-panel-alt: 238 242 247;
     --n-border: 213 222 232;
-    /* #D5DEE8 */
     --n-text-0: 20 36 56;
-    /* #142438 */
     --n-text-1: 61 81 104;
-    /* #3D5168 */
-    --n-muted: 91 107 125;
-    /* #5B6B7D — WCAG AA on panel (5.46) and on control fill (4.76) */
+    --n-muted: 85 101 122;
     --n-accent: 10 90 112;
-    /* #0A5A70 */
     --n-accent-strong: 10 90 112;
     --n-accent-light: 8 145 178;
     --n-warn: 146 64 14;
-    --n-crit: 220 38 38;
-    --n-crit-text: 185 28 28; /* #B91C1C — crit as small text on its own tint: 5.54:1 (#DC2626 = 4.13) */
-    --n-ok: 15 157 110;
-    --n-ok-strong: 4 120 87;
-    /* #047857 — AA text on the soft success tint */
+    --n-crit: 185 28 28;
+    --n-crit-text: 185 28 28;
+    --n-ok: 11 122 85;
+    --n-ok-strong: 10 112 78; /* a step darker than --n-ok: AA text on its own 10% tint over the canvas */
 
     /* On-colour text for solid accent/ok/crit/warn fills (WCAG 1.4.3, A11Y-04).
        Light: white. Light ratios: accent 7.75, ok-strong 5.48, crit 4.83, warn 7.09. */
@@ -76,18 +95,12 @@
     --n-on-warn: 255 255 255;
 
     /* Structure and controls */
-    --n-hairline: 218 226 235;
-    /* #DAE2EB — 1px structural edge */
+    --n-hairline: 213 222 232;
     --n-hairline-row: 226 232 239;
-    /* #E2E8EF — quieter line between rows */
-    --n-control: 235 240 245;
-    /* #EBF0F5 — control and active-row fill */
-    --n-control-line: 212 222 232;
-    /* #D4DEE8 */
-    --n-hover: 232 238 244;
-    /* #E8EEF4 */
-    --n-scrim: 8 12 24;
-    /* overlay colour, used at 46% */
+    --n-control: 238 242 247;
+    --n-control-line: 124 141 162;
+    --n-hover: 229 235 242;
+    --n-scrim: 11 30 51;
 
     --color-brand-50: 236 254 255;
     --color-brand-100: 207 250 254;
@@ -108,22 +121,21 @@
     --n-shadow-subtle: none; /* was 0 1px 3px rgba(20, 36, 56, 0.07) */
     --n-shadow-panel: none;
     --n-shadow-panel-hover: none; /* was 0 6px 18px -8px rgba(14, 116, 144, 0.18) */
-    --n-shadow-elevated: 0 12px 36px -8px rgba(20, 36, 56, 0.16);
-    --n-shadow-dropdown: 0 10px 28px -10px rgba(20, 36, 56, 0.18), 0 0 0 1px rgba(20, 36, 56, 0.04);
-
-    /* Geometry. card/btn/input stay as aliases of the two semantic radii. */
-    --n-control-h: 32px;
+    --n-shadow-elevated: 0 12px 32px -10px rgb(11 30 51 / 0.28), 0 0 0 1px rgb(11 30 51 / 0.06);
+    --n-shadow-dropdown: 0 12px 32px -10px rgb(11 30 51 / 0.28), 0 0 0 1px rgb(11 30 51 / 0.06);
+    --hit: 44px; /* control and touch target; 48px in the dark theme (night shift, gloves) */
+    --n-control-h: var(--hit);
     --n-row-h: 56px;
     --n-text-body: 14px;
     --n-leading-body: 20px;
     --n-text-sec: 12px;
     --n-leading-sec: 16px;
-    --n-radius-control: 12px;
-    --n-radius-container: 16px;
+    --n-radius-control: 6px;
+    --n-radius-container: 8px;
     --n-radius-pill: 999px;
-    --n-radius-card: var(--n-radius-container); /* was 8px */
-    --n-radius-btn: var(--n-radius-control); /* was 6px */
-    --n-radius-input: var(--n-radius-control); /* was 11px */
+    --n-radius-card: var(--n-radius-container);
+    --n-radius-btn: var(--n-radius-control);
+    --n-radius-input: var(--n-radius-control);
     --n-inset: none; /* was inset 0 2px 5px rgba(20, 36, 56, 0.10) */
 
     /* Primary action. A: brand fill (shipped). B (html.primary-inverse): ink fill, kept for comparison only. */
@@ -143,19 +155,32 @@
     --ease: cubic-bezier(0.4, 0, 0.2, 1);
     --seat: cubic-bezier(0.22, 0.72, 0.24, 1);
 
-    --mono: Inter, system-ui, sans-serif; /* was "JetBrains Mono", "Cascadia Code", "SF Mono", Consolas, ui-monospace, monospace */
+    --font-body: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+    --font-head: 'Bricolage Grotesque', 'Inter', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, 'Cascadia Code', Consolas, monospace;
+    --mono: var(--font-mono);
 
-    --sidebar-width: 256px;
-    --sidebar-collapsed-width: 72px;
-    --header-height: 56px;
+    --sidebar-width: 248px;
+    --sidebar-collapsed-width: 76px;
+    --header-height: 64px;
 
-    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    font-family: var(--font-body);
     line-height: 1.5;
     font-weight: 400;
     font-synthesis: none;
     text-rendering: optimizeLegibility;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    --n-border-strong: 124 141 162;
+    --n-warn-mark: 217 119 6;
+    --n-rail-bg: 11 30 51;
+    --n-rail-raised: 19 44 71;
+    --n-rail-text: 238 243 248;
+    --n-rail-muted: 169 187 205;
+    --n-rail-active: 127 211 230;
+    --n-focus: 10 90 112;
+    --n-shadow-drawer: -16px 0 40px -16px rgb(11 30 51 / 0.32);
+    --n-shadow-card: 0 1px 0 rgb(11 30 51 / 0.03);
 }
 
 /* Touch targets: 44px on coarse pointers and phone widths, fields at 16px (iOS zoom guard, see .input). */
@@ -169,54 +194,36 @@
 .dark {
     color-scheme: dark;
 
-    --n-bg-0: 8 12 24;
-    /* #080C18 */
-    --n-bg-1: 12 18 35;
-    /* #0C1223 */
-    --n-panel: 15 23 42;
-    /* #0F172A */
-    --n-panel-alt: 22 32 58;
-    /* #16203A */
-    --n-border: 51 65 85;
-    /* #334155 */
+    --n-bg-0: 7 18 31;
+    --n-bg-1: 10 24 40;
+    --n-panel: 13 27 44;
+    --n-panel-alt: 19 38 59;
+    --n-border: 34 56 79;
 
-    --n-text-0: 248 250 252;
-    /* #F8FAFC */
-    --n-text-1: 203 213 225;
-    /* #CBD5E1 */
-    --n-muted: 148 163 184;
-    /* #94A3B8 (v7.4 A19: was #64748B — failed WCAG AA on dark panels) */
+    --n-text-0: 230 237 245;
+    --n-text-1: 200 212 226;
+    --n-muted: 157 176 196;
 
-    --n-accent: 34 211 238;
-    /* #22D3EE */
-    --n-accent-strong: 69 219 242;
-    /* #45DBF2 */
-    --n-accent-light: 103 232 249;
-    /* #67E8F9 */
+    --n-accent: 108 196 212;
+    --n-accent-strong: 108 196 212;
+    --n-accent-light: 150 214 226;
 
-    --n-warn: 250 204 21;
-    --n-crit: 251 113 133;
-    --n-crit-text: 251 113 133;
-    --n-ok: 52 211 153;
-    --n-ok-strong: 52 211 153;
+    --n-warn: 229 169 61;
+    --n-crit: 242 119 110;
+    --n-crit-text: 242 119 110;
+    --n-ok: 88 192 143;
+    --n-ok-strong: 88 192 143;
+    --n-on-accent: 7 18 31;
+    --n-on-ok: 7 18 31;
+    --n-on-crit: 7 18 31;
+    --n-on-warn: 7 18 31;
 
-    /* Dark: ink #04222B on the bright fills. Ratios: accent 9.16, ok 8.61, crit 6.15, warn 10.81. */
-    --n-on-accent: 4 34 43;
-    --n-on-ok: 4 34 43;
-    --n-on-crit: 4 34 43;
-    --n-on-warn: 4 34 43;
-
-    --n-hairline: 36 47 68;
-    /* #242F44 */
-    --n-hairline-row: 26 36 55;
-    /* #1A2437 */
-    --n-control: 22 32 58;
-    /* #16203A */
-    --n-control-line: 47 60 84;
-    /* #2F3C54 */
-    --n-hover: 28 41 66;
-    /* #1C2942 */
-    --n-scrim: 8 12 24;
+    --n-hairline: 34 56 79;
+    --n-hairline-row: 25 44 66;
+    --n-control: 19 38 59;
+    --n-control-line: 100 122 148;
+    --n-hover: 26 48 72;
+    --n-scrim: 2 8 15;
 
     --color-brand-950: 207 250 254;
     --color-brand-900: 165 243 252;
@@ -236,14 +243,26 @@
     --n-shadow-subtle: none; /* was 0 1px 3px rgba(0, 0, 0, 0.5) */
     --n-shadow-panel: none; /* was 0 2px 8px rgba(0, 0, 0, 0.65), 0 1px 3px rgba(0, 0, 0, 0.45) */
     --n-shadow-panel-hover: none; /* was 0 10px 36px rgba(34, 211, 238, 0.20), 0 4px 12px rgba(0, 0, 0, 0.62) */
-    --n-shadow-elevated: 0 16px 48px -4px rgba(0, 0, 0, 0.80), 0 0 0 1px rgba(255, 255, 255, 0.05);
-    --n-shadow-dropdown: 0 12px 36px rgba(0, 0, 0, 0.70), 0 0 0 1px rgba(255, 255, 255, 0.05);
+    --n-shadow-elevated: 0 14px 34px -10px rgb(0 0 0 / 0.6), 0 0 0 1px rgb(255 255 255 / 0.06);
+    --n-shadow-dropdown: 0 14px 34px -10px rgb(0 0 0 / 0.6), 0 0 0 1px rgb(255 255 255 / 0.06);
     --n-inset: none; /* was inset 0 2px 6px rgba(0, 0, 0, 0.45) */
 
     --n-primary: var(--n-accent);
     --n-on-primary: var(--n-on-accent);
     --n-primary-hover-ink: var(--n-text-0);
     --n-focus-ring: 165 243 252; /* #A5F3FC */
+    --n-border-strong: 100 122 148;
+    --n-warn-mark: 229 169 61;
+    --n-rail-bg: 5 14 25;
+    --n-rail-raised: 15 31 50;
+    --n-rail-text: 230 237 245;
+    --n-rail-muted: 157 176 196;
+    --n-rail-active: 108 196 212;
+    --n-focus: 108 196 212;
+    --n-shadow-drawer: -16px 0 44px -16px rgb(0 0 0 / 0.7);
+    --n-shadow-card: none;
+    --hit: 48px;
+    --n-control-h: 48px;
 }
 
 /* Auth and admin sign-in stay light in a dark app: the same light values, resolved on this subtree. */
@@ -253,42 +272,54 @@
     --n-bg-0: 243 246 249;
     --n-bg-1: 237 241 246;
     --n-panel: 255 255 255;
-    --n-panel-alt: 235 240 245;
+    --n-panel-alt: 238 242 247;
     --n-border: 213 222 232;
     --n-text-0: 20 36 56;
     --n-text-1: 61 81 104;
-    --n-muted: 91 107 125;
+    --n-muted: 85 101 122;
     --n-accent: 10 90 112;
     --n-accent-strong: 10 90 112;
     --n-accent-light: 8 145 178;
     --n-warn: 146 64 14;
-    --n-crit: 220 38 38;
-    --n-crit-text: 185 28 28; /* #B91C1C — crit as small text on its own tint: 5.54:1 (#DC2626 = 4.13) */
-    --n-ok: 15 157 110;
-    --n-ok-strong: 4 120 87;
+    --n-crit: 185 28 28;
+    --n-crit-text: 185 28 28;
+    --n-ok: 11 122 85;
+    --n-ok-strong: 10 112 78; /* a step darker than --n-ok: AA text on its own 10% tint over the canvas */
     --n-on-accent: 255 255 255;
     --n-on-ok: 255 255 255;
     --n-on-crit: 255 255 255;
     --n-on-warn: 255 255 255;
-    --n-hairline: 218 226 235;
+    --n-hairline: 213 222 232;
     --n-hairline-row: 226 232 239;
-    --n-control: 235 240 245;
-    --n-control-line: 212 222 232;
-    --n-hover: 232 238 244;
-    --n-scrim: 8 12 24;
+    --n-control: 238 242 247;
+    --n-control-line: 124 141 162;
+    --n-hover: 229 235 242;
+    --n-scrim: 11 30 51;
     --n-stroke-soft: rgba(20, 36, 56, 0.12);
     --n-glow-accent: rgba(14, 116, 144, 0.15);
     --n-shadow-subtle: none;
     --n-shadow-panel: none;
     --n-shadow-panel-hover: none;
-    --n-shadow-elevated: 0 12px 36px -8px rgba(20, 36, 56, 0.16);
-    --n-shadow-dropdown: 0 10px 28px -10px rgba(20, 36, 56, 0.18), 0 0 0 1px rgba(20, 36, 56, 0.04);
+    --n-shadow-elevated: 0 12px 32px -10px rgb(11 30 51 / 0.28), 0 0 0 1px rgb(11 30 51 / 0.06);
+    --n-shadow-dropdown: 0 12px 32px -10px rgb(11 30 51 / 0.28), 0 0 0 1px rgb(11 30 51 / 0.06);
     --n-inset: none;
     --n-primary: var(--n-accent);
     --n-on-primary: var(--n-on-accent);
     --n-primary-hover-ink: var(--n-text-0);
     --n-focus-ring: 8 145 178;
     color: rgb(var(--n-text-0));
+    --n-border-strong: 124 141 162;
+    --n-warn-mark: 217 119 6;
+    --n-rail-bg: 11 30 51;
+    --n-rail-raised: 19 44 71;
+    --n-rail-text: 238 243 248;
+    --n-rail-muted: 169 187 205;
+    --n-rail-active: 127 211 230;
+    --n-focus: 10 90 112;
+    --n-shadow-drawer: -16px 0 40px -16px rgb(11 30 51 / 0.32);
+    --n-shadow-card: 0 1px 0 rgb(11 30 51 / 0.03);
+    --hit: 44px;
+    --n-control-h: 44px;
 }
 
 /* Comparison switch only (no control in the UI): ink-filled primary instead of brand fill. */
@@ -318,6 +349,9 @@
    ============================================ */
 body {
     margin: 0;
+    font-size: 14px;
+    line-height: 1.5;
+    font-feature-settings: 'cv11', 'ss03';
     min-height: 100dvh;
     background-color: rgb(var(--n-bg-0));
     color: rgb(var(--n-text-0));
@@ -407,7 +441,7 @@ select option {
     /* A11Y-06: one visible keyboard-focus indicator (accent, 2px, 2px clearance) for every focusable element.
        Components that deliberately suppress it via focus-visible:outline-none must draw their own full-strength ring. */
     :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
-        outline: 2px solid rgb(var(--n-accent));
+        outline: 2px solid rgb(var(--n-focus));
         outline-offset: 2px;
     }
 
@@ -426,6 +460,7 @@ select option {
     h5,
     h6 {
         @apply tracking-tight font-semibold;
+        font-family: var(--font-head);
         color: rgb(var(--n-text-0));
     }
 
@@ -471,6 +506,11 @@ select option {
         color: inherit;
     }
 
+    .card {
+        background-color: rgb(var(--n-panel));
+        box-shadow: var(--n-shadow-card);
+    }
+
     .card-interactive {
         cursor: pointer;
         transition: background-color 140ms, border-color 140ms;
@@ -489,7 +529,7 @@ select option {
     }
 
     .metric-number {
-        font: 500 30px/36px Inter, system-ui, sans-serif;
+        font: 650 30px/36px var(--font-head);
         letter-spacing: -0.025em;
         font-variant-numeric: tabular-nums;
         color: rgb(var(--n-text-0));
@@ -783,8 +823,8 @@ select option {
         font-size: var(--n-text-body);
         line-height: var(--n-leading-body);
         color: rgb(var(--n-text-0));
-        background-color: rgb(var(--n-control));
-        border: 1px solid rgb(var(--n-control-line));
+        background-color: rgb(var(--n-panel));
+        border: 1px solid rgb(var(--n-border-strong));
         border-radius: var(--n-radius-control);
         transition: color 140ms, background-color 140ms, border-color 140ms;
     }
@@ -807,7 +847,7 @@ select option {
     }
 
     :is(.input, .select):is(:focus, .is-focus) {
-        outline: 2px solid rgb(var(--n-accent));
+        outline: 2px solid rgb(var(--n-focus));
         outline-offset: 2px;
     }
 
@@ -821,7 +861,7 @@ select option {
     .input:-webkit-autofill {
         -webkit-text-fill-color: rgb(var(--n-text-0));
         caret-color: rgb(var(--n-text-0));
-        box-shadow: 0 0 0 1000px rgb(var(--n-control)) inset;
+        box-shadow: 0 0 0 1000px rgb(var(--n-panel)) inset;
     }
 
     .label {
@@ -971,9 +1011,10 @@ select option {
     }
 
     .page-title {
-        font-size: 28px;
-        line-height: 34px;
-        font-weight: 500;
+        font-family: var(--font-head);
+        font-size: 30px;
+        line-height: 1.12;
+        font-weight: 650;
         letter-spacing: -0.02em;
         color: rgb(var(--n-text-0));
     }
@@ -1028,25 +1069,26 @@ select option {
     .nav-item {
         display: flex;
         align-items: center;
-        gap: 8px;
+        gap: 12px;
         position: relative;
         isolation: isolate;
         width: 100%;
         min-height: var(--n-control-h);
         padding: 0 12px;
-        font-size: var(--n-text-body);
-        line-height: var(--n-leading-body);
-        font-weight: 400;
+        font-size: 14.5px;
+        line-height: 20px;
+        font-weight: 500;
         text-align: left;
         white-space: nowrap;
         color: rgb(var(--n-muted));
         background-color: transparent;
         border: 1px solid transparent;
-        border-radius: var(--n-radius-control);
+        border-radius: var(--n-radius-container);
         transition: color 140ms, background-color 140ms, border-color 140ms;
     }
 
     .nav-item.is-active {
+        font-weight: 600;
         color: rgb(var(--n-text-0));
     }
 
@@ -1058,6 +1100,17 @@ select option {
         border-radius: inherit;
         background-color: rgb(var(--n-control));
         pointer-events: none;
+    }
+
+    /* 3px bar on the leading edge; it travels with the fill. */
+    .nav-fill::before {
+        content: '';
+        position: absolute;
+        inset-block: 8px;
+        inset-inline-start: 0;
+        width: 3px;
+        border-radius: 0 3px 3px 0;
+        background-color: rgb(var(--n-rail-active));
     }
 
     .nav-label {
@@ -1079,9 +1132,55 @@ select option {
     /* Quiet group label: muted 12px sentence case. */
     .nav-section {
         color: rgb(var(--n-muted));
-        font-size: var(--n-text-sec);
-        line-height: var(--n-leading-sec);
+        font-size: 11.5px;
+        line-height: 16px;
         font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.09em;
+    }
+
+    /* The deep-navy command rail, in both themes. Inside it the shared tokens are re-pointed at the rail
+       palette, so every text-n-*, bg-n-*, border-n-* class and .nav-item/.nav-fill adapts without markup changes. */
+    .rail {
+        --n-bg-0: var(--n-rail-bg);
+        --n-text-0: var(--n-rail-text);
+        --n-text-1: var(--n-rail-text);
+        --n-muted: var(--n-rail-muted);
+        --n-accent: var(--n-rail-active);
+        --n-on-accent: var(--n-rail-bg);
+        --n-hairline: var(--n-rail-raised);
+        --n-control: var(--n-rail-raised);
+        --n-control-line: var(--n-rail-raised);
+        --n-hover: var(--n-rail-raised);
+        --n-panel: var(--n-rail-bg);
+        --n-focus: var(--n-rail-active);
+        background-color: rgb(var(--n-rail-bg));
+        color: rgb(var(--n-rail-text));
+    }
+
+    .rail .nav-item.is-active {
+        color: rgb(var(--n-rail-active));
+    }
+
+    /* Top-bar search: a wide, clearly bordered field (display comes from the utilities on the element). */
+    .searchbar {
+        align-items: center;
+        gap: 10px;
+        flex: 0 1 520px;
+        min-width: 0;
+        min-height: var(--n-control-h);
+        padding: 0 8px 0 14px;
+        border-radius: var(--n-radius-container);
+        border: 1px solid rgb(var(--n-border-strong));
+        background-color: rgb(var(--n-bg-0));
+        color: rgb(var(--n-muted));
+        text-align: start;
+        transition: border-color var(--quick) var(--ease), background-color var(--quick) var(--ease);
+    }
+
+    .searchbar:hover {
+        border-color: rgb(var(--n-accent));
+        background-color: rgb(var(--n-panel));
     }
 
     .kbd,
@@ -1152,14 +1251,17 @@ select option {
     .empty .tile {
         height: 56px;
         width: 56px;
-        border-radius: var(--n-radius-container);
+        border-radius: 14px;
         margin-bottom: 8px;
+        color: rgb(var(--n-accent));
+        background: rgb(var(--n-panel-alt));
     }
 
     .empty h2,
     .empty h3 {
         font-size: 20px;
         line-height: 28px;
+        font-weight: 650;
     }
 
     .empty p {
@@ -1215,15 +1317,15 @@ select option {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    padding: 2px 8px;
-    font: 500 var(--n-text-sec)/var(--n-leading-sec) Inter, system-ui, sans-serif;
+    padding: 4px 10px;
+    font: 600 var(--n-text-sec)/var(--n-leading-sec) var(--font-body);
     border-radius: var(--n-radius-pill);
     white-space: nowrap;
     color: rgb(var(--tone));
     /* Keep a row hover from darkening the tint under small text. */
     background: rgb(var(--n-bg-0));
     background: color-mix(in srgb, rgb(var(--n-bg-0)), rgb(var(--tone)) 6%);
-    border: 1px solid rgb(var(--tone) / 0.16);
+    border: 1px solid rgb(var(--tone) / 0.3);
     /* A status change slides the colours over (Seat), the words change with them. */
     transition: color var(--small-move) var(--seat), background-color var(--small-move) var(--seat),
         border-color var(--small-move) var(--seat);
@@ -1243,7 +1345,7 @@ select option {
 }
 
 /* An icon inside the badge replaces the dot. */
-:is(.badge, .badge-success, .badge-warning, .badge-danger, .badge-info, .badge-neutral):has(> svg)::before {
+:is(.badge, .badge-success, .badge-warning, .badge-danger, .badge-info, .badge-neutral):has(> svg, > .prio-bars)::before {
     display: none;
 }
 
@@ -1258,6 +1360,34 @@ select option {
 .badge-danger {
     --tone: var(--n-crit-text);
 }
+
+/* Only alarms are filled (words and shape still carry the status, not colour alone). */
+.badge-danger {
+    color: rgb(var(--n-on-crit));
+    background: rgb(var(--n-crit));
+    border-color: rgb(var(--n-crit));
+}
+
+/* Priority bars: four steps, filled up to the level. */
+.prio-bars {
+    display: inline-flex;
+    align-items: flex-end;
+    gap: 2px;
+    height: 14px;
+}
+
+.prio-bars i {
+    width: 3px;
+    border-radius: 1px;
+    background: currentColor;
+    opacity: 0.3;
+}
+
+.prio-bars i:nth-child(1) { height: 5px; }
+.prio-bars i:nth-child(2) { height: 8px; }
+.prio-bars i:nth-child(3) { height: 11px; }
+.prio-bars i:nth-child(4) { height: 14px; }
+.prio-bars i.on { opacity: 1; }
 
 .badge-info {
     --tone: var(--n-accent);
@@ -1334,55 +1464,59 @@ select option {
 }
 
 :where(.table-card) thead th {
-    height: var(--n-control-h);
-    padding: 0 12px;
+    height: 40px;
+    padding: 0 16px;
     text-align: start;
-    font-size: var(--n-text-sec);
-    line-height: var(--n-leading-sec);
+    font-size: 11.5px;
+    line-height: 16px;
     font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
     color: rgb(var(--n-muted));
-    background-color: rgb(var(--n-control));
-    border-block: 1px solid rgb(var(--n-control-line));
+    background-color: rgb(var(--n-panel-alt));
+    border-block: 1px solid rgb(var(--n-border));
 }
 
 :where(.table-card) thead th:first-child {
-    border-inline-start: 1px solid rgb(var(--n-control-line));
+    border-inline-start: 1px solid rgb(var(--n-border));
     border-start-start-radius: var(--n-radius-control);
     border-end-start-radius: var(--n-radius-control);
 }
 
 :where(.table-card) thead th:last-child {
-    border-inline-end: 1px solid rgb(var(--n-control-line));
+    border-inline-end: 1px solid rgb(var(--n-border));
     border-start-end-radius: var(--n-radius-control);
     border-end-end-radius: var(--n-radius-control);
 }
 
 :where(.table-card) tbody td {
     height: var(--n-row-h);
-    padding: 4px 12px;
+    padding: 10px 16px;
     border-bottom: 1px solid rgb(var(--n-hairline-row));
 }
 
 :where(.table-card) tbody tr:hover {
-    background-color: rgb(var(--n-hover));
+    background-color: rgb(var(--n-panel-alt));
 }
 
 /* Same look for the glass-named wrapper (kept for compat). */
 :where(.table-glass) thead th {
-    height: var(--n-control-h);
-    padding: 0 12px;
+    height: 40px;
+    padding: 0 16px;
     text-align: start;
-    font-size: var(--n-text-sec);
-    line-height: var(--n-leading-sec);
+    font-size: 11.5px;
+    line-height: 16px;
     font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
     color: rgb(var(--n-muted));
-    background-color: rgb(var(--n-control));
-    border-block: 1px solid rgb(var(--n-control-line));
+    background-color: rgb(var(--n-panel-alt));
+    border-block: 1px solid rgb(var(--n-border));
 }
 
 :where(.table-glass) tbody td {
     height: var(--n-row-h);
-    padding: 4px 12px;
+    padding: 10px 16px;
     border-bottom: 1px solid rgb(var(--n-hairline-row));
 }
 

@@ -21,6 +21,15 @@ export default {
                 'n-panel': withVar('--n-panel'),
                 'n-panel-alt': withVar('--n-panel-alt'),
                 'n-border': withVar('--n-border'),
+                'n-border-strong': withVar('--n-border-strong'),
+                'n-focus': withVar('--n-focus'),
+                'n-rail': {
+                    DEFAULT: withVar('--n-rail-bg'),
+                    raised: withVar('--n-rail-raised'),
+                    text: withVar('--n-rail-text'),
+                    muted: withVar('--n-rail-muted'),
+                    active: withVar('--n-rail-active'),
+                },
                 // Structural lines and control fills of the 2026 interface language
                 'n-hairline': withVar('--n-hairline'),
                 'n-hairline-row': withVar('--n-hairline-row'),
@@ -32,6 +41,7 @@ export default {
                 'n-muted': withVar('--n-muted'),
                 'n-accent': { DEFAULT: withVar('--n-accent'), light: withVar('--n-accent-light') },
                 'n-warn': withVar('--n-warn'),
+                'n-warn-mark': withVar('--n-warn-mark'),
                 'n-crit': withVar('--n-crit'),
                 'n-ok': withVar('--n-ok'),
 
@@ -119,6 +129,7 @@ export default {
                 sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
                 // v7.5 Nordic: mono signature for labels / table heads / badges
                 mono: ['var(--mono)'],
+                display: ['var(--font-head)'],
             },
             fontSize: {
                 '2xs': ['0.65rem', { lineHeight: '1rem' }],
