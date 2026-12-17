@@ -11,6 +11,8 @@ LOG_FILE="${PROJECT_DIR}/logs/monitor.log"
 
 # shellcheck source=scripts/lib/monitor-status.sh
 source "${SCRIPT_DIR}/lib/monitor-status.sh"
+# shellcheck source=scripts/lib/monitor-report.sh
+source "${SCRIPT_DIR}/lib/monitor-report.sh"
 # shellcheck source=scripts/lib/tls-certificate-probe.sh
 source "${SCRIPT_DIR}/lib/tls-certificate-probe.sh"
 # shellcheck source=scripts/lib/load-env-file-without-eval.sh
@@ -944,7 +946,9 @@ alert_state_clear() {
 }
 
 send_failure_alert() {
-    local issue_count="$1" subject="Neryth production monitor failure" signature
+    local issue_count="$1" new_failures="${2:-}" subject="Neryth production monitor failure" signature extra=""
+    # Registry keys only (checked by monitor-report.sh); the details live behind the admin sign-in.
+    [ -z "$new_failures" ] || extra=" New failure: ${new_failures//,/, }. Details: https://admin.${APP_DOMAIN}/admin/system"
     if [ -z "$ALERT_EMAIL_TO" ]; then
         [ "$ALERT_EMAIL_REQUIRED" != true ] || log "❌ Alert delivery: ALERT_EMAIL_TO is required"
         return 1
@@ -959,11 +963,11 @@ send_failure_alert() {
         return 0
     fi
     if command -v mail >/dev/null 2>&1; then
-        printf 'Neryth monitor detected %s issue(s) at %s. Review the owner-only monitor log.\n' \
-            "$issue_count" "$TIMESTAMP" | mail -s "$subject" "$ALERT_EMAIL_TO"
+        printf 'Neryth monitor detected %s issue(s) at %s. Review the owner-only monitor log.%s\n' \
+            "$issue_count" "$TIMESTAMP" "$extra" | mail -s "$subject" "$ALERT_EMAIL_TO"
     elif command -v sendmail >/dev/null 2>&1; then
-        printf 'To: %s\nSubject: %s\n\nNeryth monitor detected %s issue(s) at %s. Review the owner-only monitor log.\n' \
-            "$ALERT_EMAIL_TO" "$subject" "$issue_count" "$TIMESTAMP" | sendmail -t
+        printf 'To: %s\nSubject: %s\n\nNeryth monitor detected %s issue(s) at %s. Review the owner-only monitor log.%s\n' \
+            "$ALERT_EMAIL_TO" "$subject" "$issue_count" "$TIMESTAMP" "$extra" | sendmail -t
     else
         log "❌ Alert delivery: no local mail transport is installed"
         return 1
@@ -1056,12 +1060,21 @@ else
     log "APPLICATION_DOWN: ${availability_errors} public availability check(s) failed"
 fi
 
+monitor_report_to_panel
+
 if [ "$readiness_errors" -gt 0 ]; then
     if [ "$availability_errors" -eq 0 ]; then
         log "DATA_PROTECTION_DEGRADED: application is up; ${readiness_errors} readiness check(s) failed"
     fi
     log "⚠️  ${readiness_errors} issue(s) detected!"
-    send_failure_alert "$readiness_errors" || true
+    # The panel holds this run's result: mail only a failure that is new. Without it, mail as before.
+    if [ "$PANEL_INGEST" != ok ]; then
+        send_failure_alert "$readiness_errors" || true
+    elif [ -n "$PANEL_NEW_FAILURES" ]; then
+        send_failure_alert "$readiness_errors" "$PANEL_NEW_FAILURES" || true
+    else
+        log "ℹ️  System status: no new failure; the panel shows it, no mail"
+    fi
     exit 1
 else
     if [ -n "$MONITOR_EXPECTED_RELEASE_SHA" ]; then
