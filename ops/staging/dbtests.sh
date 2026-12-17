@@ -175,7 +175,7 @@ set -e
 log "vitest exit=${VRC} after $(( $(date +%s) - T0 )) s"
 sed 's/\x1b\[[0-9;]*m//g' "${TMP}/vitest.out" | grep -E '^ *(Test Files|Tests|Duration) ' | sed 's/^/    /'
 echo "    failing files:"
-sed 's/\x1b\[[0-9;]*m//g' "${TMP}/vitest.out" | grep -E '^ *(FAIL|❯) .*\.test\.ts' | sed -E 's/ >.*//' | sort -u | head -n 40 | sed 's/^/      /'
+sed 's/\x1b\[[0-9;]*m//g' "${TMP}/vitest.out" | grep -E '^ *(FAIL|❯) .*\.test\.ts' | sed -E 's/ >.*//' | sort -u | head -n 40 | sed 's/^/      /' || true # a green run has no failing file: grep exits 1
 [ "$VRC" = "0" ] || warn "some tests failed or could not run; compare the failing file list above with a run on a quiet host before judging the candidate"
 
 step "contract packages (own database + exact environment per test file; one vitest call each)"
