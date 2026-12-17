@@ -24,7 +24,8 @@ await step('login ADMIN (dummy Turnstile token, cookies Secure/HttpOnly/host-onl
   expect(r.setCookies.length > 0, 'no Set-Cookie');
   for (const c of r.setCookies) {
     expect(/;\s*Secure/i.test(c), 'cookie without Secure');
-    expect(/;\s*HttpOnly/i.test(c), 'cookie without HttpOnly');
+    // csrf-token is readable by design (double-submit, backend/src/middleware/csrf.ts); every other cookie must be HttpOnly
+    expect(/^csrf-token=/.test(c) || /;\s*HttpOnly/i.test(c), `cookie without HttpOnly: ${c.split('=')[0]}`);
     expect(!/;\s*Domain=/i.test(c), 'cookie has a Domain attribute (would be shared with live)');
   }
   adminCookie = cookieHeader(r.setCookies);
