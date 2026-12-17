@@ -241,6 +241,7 @@ Legend: **R** = compose fails or the app refuses to start without it; **S** = se
 | `WAL_CONTAINER_DIR`, `WAL_ARCHIVE_MAX_AGE_SECONDS`, `PITR_LOCAL_MAX_AGE_SECONDS`, `WAL_SPOOL_MAX_BYTES`, `PITR_POSTGRES_IMAGE`, `PITR_APP_IMAGE`, `PITR_RTO_MAX_SECONDS` | WAL/PITR parameters (drill images must be `@sha256` pinned) | |
 | `SENTRY_DSN`, `VITE_SENTRY_DSN`, `SENTRY_PROBE_URL`, `INDEPENDENT_UPTIME_HEARTBEAT_URL` | Telemetry endpoints (URLs contain tokens) | DSN/probe/heartbeat: S-ish |
 | `ALERT_EMAIL_TO`, `ALERT_EMAIL_REQUIRED`, `SENTRY_PROBE_REQUIRED`, `INDEPENDENT_UPTIME_REQUIRED` | Alerting; the three `*_REQUIRED` must be `true` for the schedule installer | |
+| `ALERT_REPEAT_INTERVAL_SECONDS` | Minimum seconds between failure mails for the same failure signature (default 21600); a new or changed signature mails at once | |
 | `SERVICE_WORKER_PATH`, `CHECK_*`, `BACKUP_MAX_AGE_SECONDS`, `QUEUE_*`, `SENDGRID_MONITOR_MAX_AGE_SECONDS`, `TLS_*`, `LOG_LEVEL`, `LOG_TO_FILE` | Monitor tuning/logging | |
 
 ### Edge / build / rate limit / workers
