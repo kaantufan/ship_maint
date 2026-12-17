@@ -1,0 +1,6 @@
+# Written by up.sh / allow-ip.sh as ops/staging/generated/allow.caddy (git-ignored, not committed).
+# Fail-closed template: a peer list that matches nothing but the staging tools container.
+route {
+	@staging_denied not remote_ip 172.29.250.50
+	abort @staging_denied
+}

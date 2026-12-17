@@ -1,0 +1,394 @@
+# Neryth STAGING stack (candidate release rehearsal). NEVER used for the live stack.
+#
+# Isolation contract (checked at run time by lib.sh `compose_audit`, not just by reading):
+#   - compose project name  : neryth-staging   (live project is "neryth")
+#   - every volume/network  : explicit name starting with "neryth-staging_"; no `external`,
+#                             no ${VAR:-neryth_...} defaults that could point at a live volume
+#   - images                : built here as neryth-staging-*; db/redis/clamav use extra tags (neryth-staging-db etc.) that up.sh puts on the
+#                             images the live stack already runs (pull_policy: never everywhere)
+#   - host ports            : only 8443 (frontend). db/redis/clamav/backend/mailcatch are not published
+#   - no container_name, no docker.sock, no host network, no privileged
+#
+# Rendered with: docker compose -p neryth-staging --project-directory <clone> -f this --env-file <clone>/.env
+x-labels: &labels
+  ops.neryth.staging: "1"
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-app-env: &app-env
+  NODE_ENV: production
+  NODE_OPTIONS: "--require /opt/staging/shim/staging-shim.cjs --max-old-space-size=${NODE_HEAP_MB:-400}"
+  STAGING_SHIM: "1"
+  STAGING_MAIL_HOST: mailcatch
+  TZ: UTC
+  # Production defaults to CUTOVER_WRITE_MODE=blocked (all writes refused); staging must accept writes.
+  CUTOVER_WRITE_MODE: enabled
+  CUTOVER_CONTROL_PLANE_COMMISSIONING: "false"
+  DATABASE_URL: postgresql://${APP_DB_USER}:${APP_DB_PASSWORD}@db:5432/${POSTGRES_DB}?schema=public
+  DIRECT_URL: postgresql://${APP_DB_USER}:${APP_DB_PASSWORD}@db:5432/${POSTGRES_DB}?schema=public
+  JWT_SECRET: ${JWT_SECRET:?}
+  JWT_EXPIRES_IN: 15m
+  JWT_REFRESH_EXPIRES_IN: 7d
+  ADMIN_JWT_SECRET: ${ADMIN_JWT_SECRET:?}
+  ADMIN_SESSION_HMAC_SECRET: ${ADMIN_SESSION_HMAC_SECRET:?}
+  SECRET_ENCRYPTION_KEY: ${SECRET_ENCRYPTION_KEY:?}
+  SIGNED_URL_SECRET: ${SIGNED_URL_SECRET:?}
+  # Address model: one tenant host, https://staging.neryth.com:8443 (see README "Tenant host model").
+  APP_DOMAIN: neryth.com
+  APP_URL: https://staging.neryth.com:8443
+  FRONTEND_URL: https://staging.neryth.com:8443
+  ALLOWED_ORIGINS: https://staging.neryth.com:8443
+  # Empty = host-only cookies, so staging never writes Domain=.neryth.com cookies over the live ones.
+  COOKIE_DOMAIN: ""
+  ADMIN_WEBAUTHN_RP_ID: staging.neryth.com
+  ADMIN_WEBAUTHN_ORIGIN: https://staging.neryth.com:8443
+  # Cloudflare public TEST secret (always passes); the shim accepts only its documented dummy token.
+  TURNSTILE_SECRET_KEY: "1x0000000000000000000000000000000AA"
+  TURNSTILE_EXPECTED_HOSTNAME: staging.neryth.com
+  TURNSTILE_EXPECTED_HOSTNAMES: staging.neryth.com
+  TURNSTILE_EXPECTED_ACTION: user-login
+  SELF_REGISTRATION_MODE: open
+  SELF_REGISTRATION_MAX_PER_HOUR: "30"
+  SELF_REGISTRATION_HMAC_SECRET: ${SELF_REGISTRATION_HMAC_SECRET:?}
+  REDIS_HOST: redis
+  REDIS_PORT: "6379"
+  REDIS_PASSWORD: ${REDIS_PASSWORD:?}
+  REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
+  # No AI, no push, no Sentry, no Paddle, no SendGrid, no WhatsApp, no S3: keys are simply absent.
+  AI_ENABLED: "false"
+  MOBILE_PUSH_ENABLED: "false"
+  TENANT_ACCESS_INVITATION_TRANSPORT_PROFILE: default
+  SENDGRID_EVENT_WEBHOOK_ENABLED: "false"
+  SENDGRID_INVITATION_SMTP_ENABLED: "false"
+  # E-mail goes to the in-stack capture server only (ops/staging/mailcatch). The credentials are dummies
+  # (the capture server accepts any); SMTP_PASS is only there because production boot demands it.
+  SMTP_HOST: mailcatch
+  SMTP_PORT: "2525"
+  SMTP_SECURE: "false"
+  SMTP_USER: staging
+  SMTP_PASS: ${SMTP_PASS:?}
+  EMAIL_FROM: noreply@staging.neryth.test
+  EMAIL_FROM_NAME: Neryth Staging
+  EMAIL_ENVELOPE_FROM: noreply@staging.neryth.test
+  EMAIL_MAILBOX_PROBE_ENABLED: "false"
+  EMAIL_DELIVERY_CORRELATION_SECRET: ${EMAIL_DELIVERY_CORRELATION_SECRET:?}
+  # Local storage in production needs all three; every S3_*/B2_* variable stays unset.
+  STORAGE_PROVIDER: local
+  LOCAL_STORAGE_PRODUCTION_ENABLED: "true"
+  UPLOAD_DIR: /app/uploads
+  MAX_FILE_SIZE_MB: "52"
+  STORAGE_BUDGET_HARD_LIMIT_BYTES: "536870912"
+  CLAMAV_HOST: clamav
+  CLAMAV_PORT: "3310"
+  CLAMAV_CONNECT_TIMEOUT_MS: "3000"
+  CLAMAV_SCAN_TIMEOUT_MS: "30000"
+  CLAMAV_MAX_OUTPUT_BYTES: "4096"
+  CLAMAV_MAX_SIGNATURE_AGE_HOURS: "72"
+  DOCUMENT_MALWARE_MAX_BYTES: "10485760"
+  DOCUMENT_MALWARE_STALE_AFTER_MS: "1800000"
+  NERYTH_RELEASE_SHA: ${STG_SHA:?}
+  LOG_LEVEL: info
+  LOG_TO_FILE: "false"
+
+services:
+  db:
+    image: ${DB_IMAGE:?}
+    pull_policy: never
+    restart: unless-stopped
+    labels: *labels
+    logging: *logging
+    command:
+      - postgres
+      - -c
+      - shared_buffers=128MB
+      - -c
+      - effective_cache_size=256MB
+      - -c
+      - max_connections=80
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?}
+      POSTGRES_USER: ${POSTGRES_USER:?}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    deploy:
+      resources:
+        limits: { memory: 640M }
+    cpu_shares: 256
+    networks: [net]
+
+  redis:
+    image: ${REDIS_IMAGE:?}
+    pull_policy: never
+    restart: unless-stopped
+    labels: *labels
+    logging: *logging
+    # No persistence: queue state is disposable on staging. noeviction is what BullMQ requires.
+    command: ["sh", "-c", "exec redis-server --save '' --appendonly no --requirepass \"$$REDIS_PASSWORD\" --maxmemory 96mb --maxmemory-policy noeviction"]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?}
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a $$REDIS_PASSWORD --no-auth-warning ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits: { memory: 128M }
+    cpu_shares: 256
+    networks: [net]
+
+  clamav:
+    image: ${CLAMAV_IMAGE:?}
+    pull_policy: never
+    restart: unless-stopped
+    labels: *labels
+    logging: *logging
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    expose: ["3310"]
+    volumes:
+      - clamav_db:/var/lib/clamav
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777
+      - /run/clamav:rw,noexec,nosuid,nodev,size=8m,mode=0750,uid=1000,gid=1000
+      - /var/lock:rw,noexec,nosuid,nodev,size=1m,mode=0755,uid=1000,gid=1000
+      - /var/log/clamav:rw,noexec,nosuid,nodev,size=16m,mode=0750,uid=1000,gid=1000
+    healthcheck:
+      test: ["CMD-SHELL", "clamdscan --ping=1 --wait --no-summary /tmp >/dev/null 2>&1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 180s
+    deploy:
+      resources:
+        limits: { cpus: "1.00", memory: 2400M }
+    cpu_shares: 256
+    networks: [net]
+
+  mailcatch:
+    image: ${APP_IMAGE:?}
+    pull_policy: never
+    restart: unless-stopped
+    labels: *labels
+    logging: *logging
+    user: node
+    working_dir: /opt/staging/mailcatch
+    command: ["node", "server.js"]
+    environment:
+      MAIL_DIR: /mail
+      SMTP_PORT: "2525"
+      HTTP_PORT: "8025"
+    volumes:
+      - ./ops/staging/mailcatch:/opt/staging/mailcatch:ro
+      - mail:/mail
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://127.0.0.1:8025/list"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits: { memory: 64M }
+    cpu_shares: 128
+    networks: [net]
+
+  backend:
+    image: ${APP_IMAGE:?}
+    pull_policy: never
+    restart: unless-stopped
+    labels: *labels
+    logging: *logging
+    depends_on:
+      db: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      mailcatch: { condition: service_healthy }
+    environment:
+      <<: *app-env
+      PORT: "3001"
+      RUN_BULLMQ_WORKERS: "false"
+    volumes:
+      - ./ops/staging/shim:/opt/staging/shim:ro
+      - uploads:/app/uploads
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:3001/api/health/live"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+    deploy:
+      resources:
+        limits: { memory: 640M }
+    cpu_shares: 256
+    networks: [net]
+
+  worker:
+    image: ${APP_IMAGE:?}
+    pull_policy: never
+    restart: unless-stopped
+    labels: *labels
+    logging: *logging
+    command: ["node", "dist/workers/index.js"]
+    depends_on:
+      db: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      mailcatch: { condition: service_healthy }
+      clamav: { condition: service_healthy }
+    environment:
+      <<: *app-env
+      RUN_BULLMQ_WORKERS: "true"
+      WORKER_READINESS_REQUIRED: "true"
+      WORKER_DOCUMENT_CONCURRENCY: "2"
+      WORKER_DOCUMENT_MALWARE_CONCURRENCY: "1"
+      WORKER_PDF_CONCURRENCY: "1"
+    volumes:
+      - ./ops/staging/shim:/opt/staging/shim:ro
+      - uploads:/app/uploads
+    healthcheck:
+      test: ["CMD", "node", "-e", "const fs=require('fs');const age=Date.now()-Number(fs.readFileSync('/tmp/neryth-worker-ready','utf8'));process.exit(Number.isFinite(age)&&age>=0&&age<120000?0:1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    deploy:
+      resources:
+        limits: { memory: 1024M }
+    cpu_shares: 256
+    networks: [net]
+
+  frontend:
+    image: ${FRONTEND_IMAGE:?}
+    pull_policy: never
+    restart: unless-stopped
+    labels: *labels
+    logging: *logging
+    depends_on:
+      backend: { condition: service_healthy }
+    # The ONLY published port of the stack. Whether it is reachable from outside is decided by the host
+    # firewall chain (NERYTH-INGRESS drops it by default) and by the remote_ip gate inside the Caddyfile.
+    ports:
+      - "0.0.0.0:8443:8443"
+    volumes:
+      - ./ops/staging/Caddyfile.staging:/etc/caddy/Caddyfile:ro
+      - ./ops/staging/generated:/etc/caddy/generated:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://127.0.0.1:8081/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits: { memory: 128M }
+    cpu_shares: 256
+    networks:
+      net:
+        ipv4_address: ${STAGING_FRONTEND_IP:?}
+
+  # ---- one-off tools (profile "tools"; started with `run --rm`, never by `up`) ----
+  migrate:
+    profiles: [tools]
+    image: ${APP_IMAGE:?}
+    pull_policy: never
+    labels: *labels
+    working_dir: /app/backend
+    command: ["npx", "prisma", "migrate", "deploy"]
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}?schema=public
+      DIRECT_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}?schema=public
+      CHECKPOINT_DISABLE: "1"
+      PRISMA_HIDE_UPDATE_MESSAGE: "1"
+    networks: [net]
+
+  seed:
+    profiles: [tools]
+    image: ${APP_IMAGE:?}
+    pull_policy: never
+    labels: *labels
+    working_dir: /app/backend
+    command: ["node", "/opt/staging/seed/staging-seed.cjs"]
+    environment:
+      <<: *app-env
+      # Owner connection: the seed writes across tenants-scoped tables before any user exists.
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}?schema=public
+      DIRECT_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}?schema=public
+      RUN_BULLMQ_WORKERS: "false"
+      TEST_USERS_FILE: /opt/staging/test-users.json
+    volumes:
+      - ./ops/staging/shim:/opt/staging/shim:ro
+      - ./ops/staging/seed:/opt/staging/seed:ro
+      - ./ops/staging/test-users.json:/opt/staging/test-users.json:ro
+    networks: [net]
+
+  browser:
+    profiles: [tools]
+    image: ${APP_IMAGE:?}
+    pull_policy: never
+    labels: *labels
+    working_dir: /opt/staging/browse
+    entrypoint: ["node"]
+    environment:
+      STG_URL: https://staging.neryth.com:8443
+      STG_MAIL_URL: https://staging.neryth.com:8443/__stg_mail
+      NODE_TLS_REJECT_UNAUTHORIZED: "0"
+      SHOTS_DIR: /shots
+      CHROMIUM_PATH: /usr/bin/chromium
+      STG_SKIP_TLS_VERIFY: "1"
+    # Resolve the public name to the frontend container: no DNS record, no hosts-file edit on any machine.
+    extra_hosts:
+      - "staging.neryth.com:${STAGING_FRONTEND_IP:?}"
+    volumes:
+      - ./ops/staging/browse:/opt/staging/browse:ro
+      - ./ops/staging/test-users.json:/opt/staging/test-users.json:ro
+      - shots:/shots
+    deploy:
+      resources:
+        limits: { memory: 768M }
+    networks:
+      net:
+        ipv4_address: ${STAGING_TOOLS_IP:?}
+
+volumes:
+  pgdata:
+    name: neryth-staging_pgdata
+    labels: *labels
+  clamav_db:
+    name: neryth-staging_clamav_db
+    labels: *labels
+  uploads:
+    name: neryth-staging_uploads
+    labels: *labels
+  mail:
+    name: neryth-staging_mail
+    labels: *labels
+  shots:
+    name: neryth-staging_shots
+    labels: *labels
+  caddy_data:
+    name: neryth-staging_caddy_data
+    labels: *labels
+  caddy_config:
+    name: neryth-staging_caddy_config
+    labels: *labels
+
+networks:
+  net:
+    name: neryth-staging_net
+    driver: bridge
+    labels: *labels
+    ipam:
+      config:
+        - subnet: ${STAGING_SUBNET:?}
+          gateway: ${STAGING_GATEWAY:?}
