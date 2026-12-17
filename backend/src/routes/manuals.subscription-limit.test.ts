@@ -76,3 +76,23 @@ describe('manual upload subscription storage boundary', () => {
         });
     });
 });
+
+describe('manual library list', () => {
+    it('leaves work-order attachments out of the library', async () => {
+        const findMany = vi.fn().mockResolvedValue([]);
+        mocks.getTenantPrisma.mockReturnValue({ document: { findMany } });
+        const route = (router as unknown as { stack: Layer[] }).stack.find(
+            (layer) => layer.route?.path === '/' && layer.route.methods.get,
+        )?.route;
+        const req = createMockReq({ query: {} });
+        req.user = { id: 'user-1', companyId: 'company-1', role: 'ADMIN' } as never;
+        const res = createMockRes();
+
+        await route!.stack.at(-1)!.handle(req, res);
+
+        expect(res.statusCode).toBe(200);
+        expect(findMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({ workOrderId: null }),
+        }));
+    });
+});
