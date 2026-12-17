@@ -237,13 +237,15 @@ export default function CommandPalette({ capabilities }: { capabilities?: Capabi
                         onClick={() => setIsOpen(false)}
                     />
 
-                    {/* Modal */}
+                    {/* Modal. Centred by a full-width flex wrapper: motion's scale/y write a transform that would
+                        overwrite a -translate-x-1/2 class on the same element. */}
+                    <div className="pointer-events-none fixed inset-x-0 top-[20%] z-[101] flex justify-center px-4">
                     <motion.div
                         initial={{ opacity: 0, scale: 0.96, y: -10 }}
                         animate={{ opacity: 1, scale: 1, y: 0 }}
                         exit={{ opacity: 0, scale: 0.96, y: -10 }}
                         transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-                        className="fixed top-[20%] left-1/2 -translate-x-1/2 z-[101] w-full max-w-lg mx-4"
+                        className="pointer-events-auto w-full max-w-lg"
                     >
                         <div className="bg-n-panel rounded-container shadow-elevated border border-n-hairline overflow-hidden">
                             {/* Search Header */}
@@ -350,6 +352,7 @@ export default function CommandPalette({ capabilities }: { capabilities?: Capabi
                             </div>
                         </div>
                     </motion.div>
+                    </div>
                 </>
             )}
         </AnimatePresence>
