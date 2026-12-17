@@ -5,7 +5,7 @@ import { authenticate, hasPermission } from '../middleware';
 import { requireRole } from '../middleware/requireRole';
 import { assertFacilityAccess, assertWorkOrderAccess, getAccessiblePartFacilityId, getAssignedFacilityIds } from '../middleware/facilityAccess';
 import { getAccessibleFacilityIds } from '../services/facilityScopeService';
-import { isAdminRole } from '../config/rbac';
+import { isAdminRole, assignableUserWhere } from '../config/rbac';
 import { UserRole, WorkOrderPriority, WorkOrderStatus, WorkOrderType } from '@prisma/client';
 import logger from '../config/logger';
 import { parsePositiveInteger } from '../utils/queryParams';
@@ -429,12 +429,7 @@ router.get('/assignable-personnel',
 
             const db = getTenantPrisma(user.companyId);
             const personnel = await db.user.findMany({
-                where: {
-                    role: UserRole.TECHNICIAN,
-                    isActive: true,
-                    deletedAt: null,
-                    facilityAssignments: { some: { facilityId } }
-                },
+                where: assignableUserWhere(facilityId, user.companyId),
                 select: {
                     id: true,
                     name: true,

@@ -547,7 +547,7 @@ describe('GET /assignable-personnel', () => {
         expect(mockPrisma.user.findMany).not.toHaveBeenCalled();
     });
 
-    it('returns only active technicians assigned to the selected facility', async () => {
+    it('lists active admins, managers and technicians who can work in the selected facility', async () => {
         const facilityId = 'facility-1';
         const personnel = [{ id: 'tech-1', name: 'Ada Tech', rank: { name: 'Senior' } }];
         mockPrisma.facility.findFirst.mockResolvedValue({ id: facilityId });
@@ -561,10 +561,14 @@ describe('GET /assignable-personnel', () => {
         expect(res.body.data).toEqual(personnel);
         expect(mockPrisma.user.findMany).toHaveBeenCalledWith({
             where: {
-                role: 'TECHNICIAN',
+                role: { in: ['ADMIN', 'MANAGER', 'TECHNICIAN'] },
                 isActive: true,
                 deletedAt: null,
-                facilityAssignments: { some: { facilityId } }
+                // An ADMIN reaches every facility without an assignment row; others need one.
+                OR: [
+                    { role: 'ADMIN' },
+                    { facilityAssignments: { some: { facilityId, companyId: 'company-1' } } }
+                ]
             },
             select: {
                 id: true,

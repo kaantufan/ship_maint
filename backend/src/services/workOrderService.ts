@@ -4,6 +4,7 @@ import { TenantPrismaClient } from '../config/tenantPrisma';
 import { createNotification } from '../utils/notifications';
 import { notifyMobileRecordChanged } from './mobileDeliveryNotifier';
 import logger from '../config/logger';
+import { assignableUserWhere } from '../config/rbac';
 import { resetDocumentMalwareScanData } from './documentMalwareScanService';
 import { DOCUMENT_RAG_ERROR_CODES, DOCUMENT_RAG_STATUS } from './ai/documentRagIndexState';
 
@@ -396,15 +397,7 @@ async function validateWorkOrderRelations(
 
     if (input.assignedToId) {
         const assignee = await db.user.findFirst({
-            where: {
-                id: input.assignedToId,
-                role: UserRole.TECHNICIAN,
-                deletedAt: null,
-                isActive: true,
-                facilityAssignments: {
-                    some: { facilityId: facilityId!, companyId: user.companyId }
-                }
-            },
+            where: { id: input.assignedToId, ...assignableUserWhere(facilityId!, user.companyId) },
             select: { id: true }
         });
         if (!assignee) {
@@ -1231,15 +1224,7 @@ export async function assignWorkOrder(
             throw new BusinessRuleError('Select a facility before assigning a technician');
         }
         const assignee = await db.user.findFirst({
-            where: {
-                id: assignedToId,
-                role: UserRole.TECHNICIAN,
-                deletedAt: null,
-                isActive: true,
-                facilityAssignments: {
-                    some: { facilityId: existing.facilityId, companyId: user.companyId }
-                }
-            },
+            where: { id: assignedToId, ...assignableUserWhere(existing.facilityId, user.companyId) },
             select: { name: true }
         });
         if (!assignee) {
