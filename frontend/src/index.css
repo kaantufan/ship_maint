@@ -1154,6 +1154,21 @@ select option {
         --n-hover: var(--n-rail-raised);
         --n-panel: var(--n-rail-bg);
         --n-focus: var(--n-rail-active);
+        --n-panel-alt: var(--n-rail-raised);
+        --n-bg-1: var(--n-rail-raised); /* disabled controls: muted text 7.22:1 on this */
+        --n-border: 34 56 79;
+        --n-border-strong: 100 122 148;
+        --n-accent-strong: var(--n-rail-active);
+        /* Status colours use their dark-theme values on the navy (6.1 / 8.1 / 7.5:1), filled ones take dark ink. */
+        --n-crit: 242 119 110;
+        --n-crit-text: 242 119 110;
+        --n-warn: 229 169 61;
+        --n-warn-mark: 229 169 61;
+        --n-ok: 88 192 143;
+        --n-ok-strong: 88 192 143;
+        --n-on-crit: 7 18 31;
+        --n-on-warn: 7 18 31;
+        --n-on-ok: 7 18 31;
         background-color: rgb(var(--n-rail-bg));
         color: rgb(var(--n-rail-text));
     }
