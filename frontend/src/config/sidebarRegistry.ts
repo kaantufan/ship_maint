@@ -18,7 +18,9 @@ import {
     FileText,
     Buildings as Building2,
     TreeStructure,
+    ListPlus,
     Package,
+    ShoppingCart,
     Truck,
     ChartBar as BarChart3,
     Users,
@@ -138,13 +140,13 @@ const SIDEBAR_ITEM_METADATA: SidebarItemPresentationDef[] = [
     },
     {
         id: 'purchase-orders',
-        icon: ClipboardList,
+        icon: ShoppingCart,
         group: 'ASSETS',
         minimumRole: 'VIEWER',
     },
     {
         id: 'material-requests',
-        icon: Package,
+        icon: ListPlus,
         group: 'ASSETS',
     },
 
