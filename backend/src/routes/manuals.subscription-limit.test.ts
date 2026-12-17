@@ -92,7 +92,7 @@ describe('manual library list', () => {
 
         expect(res.statusCode).toBe(200);
         expect(findMany).toHaveBeenCalledWith(expect.objectContaining({
-            where: expect.objectContaining({ workOrderId: null }),
+            where: expect.objectContaining({ workOrderId: null, maintenanceRecordId: null }),
         }));
     });
 });

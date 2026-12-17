@@ -1612,6 +1612,16 @@ describe('assignWorkOrder', () => {
         expect(db.workOrder.updateMany).not.toHaveBeenCalled();
     });
 
+    it('only accepts approved assignees, so an invited user who has not accepted yet is refused', async () => {
+        expect(assignableUserWhere('facility-a', 'company-1')).toMatchObject({ status: 'APPROVED', isActive: true, deletedAt: null });
+        const existing = buildWorkOrder({ status: 'OPEN', version: 1, facilityId: 'facility-a' });
+        db.workOrder.findFirst.mockResolvedValue(existing);
+        db.user.findFirst.mockResolvedValue(null); // the PENDING user does not match the where above
+
+        await expect(assignWorkOrder(db, existing.id, 'user-pending', 1, testUser)).rejects.toThrow();
+        expect(db.workOrder.updateMany).not.toHaveBeenCalled();
+    });
+
     it('rejects assigning a legacy work order that has no facility', async () => {
         const existing = buildWorkOrder({ status: 'OPEN', version: 1, facilityId: null });
         db.workOrder.findFirst.mockResolvedValue(existing);

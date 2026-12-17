@@ -214,15 +214,20 @@ if [ "\${HARNESS_CLEAR:-}" = 1 ]; then alert_state_clear; else send_failure_aler
     run(1000 + 22300, stale(1), { HARNESS_STATE: path.join(fixture, 'missing') });
     run(1000 + 22301, stale(1), { HARNESS_STATE: path.join(fixture, 'missing') });
     assert.equal(sent(), 8, 'an unwritable state directory must alert on every run');
+    // mktemp failed at start-up (FAILED_CHECKS_FILE empty): no signature, so mail every run like before the throttle.
+    run(1000 + 22400, stale(1), { HARNESS_FAILED_FILE: '' });
+    run(1000 + 22401, stale(1), { HARNESS_FAILED_FILE: '' });
+    assert.equal(sent(), 10, 'without a failed-checks file every run must still alert');
   } finally {
     fs.rmSync(fixture, { recursive: true, force: true });
   }
 });
 
 test('alert throttle setting is validated, documented and never touches the exit code or deploy gate', () => {
-  assert.match(source, /ALERT_REPEAT_INTERVAL_SECONDS="\$\{ALERT_REPEAT_INTERVAL_SECONDS:-21600\}"/);
+  assert.match(source, /ALERT_REPEAT_INTERVAL_SECONDS="\$\{ALERT_REPEAT_INTERVAL_SECONDS:-7200\}"/);
   assert.match(source, /SENDGRID_MONITOR_MAX_AGE_SECONDS ALERT_REPEAT_INTERVAL_SECONDS TLS_MIN_VALID_SECONDS/);
-  assert.match(productionEnv, /^ALERT_REPEAT_INTERVAL_SECONDS=21600$/m);
+  assert.match(productionEnv, /^ALERT_REPEAT_INTERVAL_SECONDS=7200$/m);
+  assert.match(source, /FAILED_CHECKS_FILE=\$\(mktemp [^\n]*\) \|\| FAILED_CHECKS_FILE=""/);
   // Suppression happens inside send_failure_alert, which every caller already ignores
   // (`|| true`) before `exit 1`: the status deploy.sh's health gate reads is unchanged.
   assert.match(source, /send_failure_alert "\$readiness_errors" \|\| true\n    exit 1/);

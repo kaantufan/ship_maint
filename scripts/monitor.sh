@@ -61,7 +61,7 @@ TLS_MIN_VALID_SECONDS="${TLS_MIN_VALID_SECONDS:-604800}"
 TLS_CONNECT_TIMEOUT_SECONDS="${TLS_CONNECT_TIMEOUT_SECONDS:-12}"
 MONITOR_LOCAL_PROBE_TIMEOUT_SECONDS="${MONITOR_LOCAL_PROBE_TIMEOUT_SECONDS:-15}"
 ALERT_EMAIL_TO="${ALERT_EMAIL_TO:-}"
-ALERT_REPEAT_INTERVAL_SECONDS="${ALERT_REPEAT_INTERVAL_SECONDS:-21600}"
+ALERT_REPEAT_INTERVAL_SECONDS="${ALERT_REPEAT_INTERVAL_SECONDS:-7200}"
 if [ "$NODE_ENV" = production ]; then
     ALERT_EMAIL_REQUIRED="${ALERT_EMAIL_REQUIRED:-true}"
     SENTRY_PROBE_REQUIRED="${SENTRY_PROBE_REQUIRED:-true}"
@@ -79,11 +79,12 @@ flock -n 9 || { echo 'Another production monitor run is active.' >&2; exit 75; }
 
 # Failed-check lines of this run (also written from check subshells); they form
 # the alert signature, so a repeat of the same outage is not mailed every run.
-FAILED_CHECKS_FILE=$(mktemp "${TMPDIR:-/tmp}/neryth-monitor-failed.XXXXXX")
-trap 'rm -f -- "$FAILED_CHECKS_FILE"' EXIT
+# If mktemp fails the file stays empty: no signature, so every failure is mailed as before.
+FAILED_CHECKS_FILE=$(mktemp "${TMPDIR:-/tmp}/neryth-monitor-failed.XXXXXX" 2>/dev/null) || FAILED_CHECKS_FILE=""
+trap '[ -z "$FAILED_CHECKS_FILE" ] || rm -f -- "$FAILED_CHECKS_FILE"' EXIT
 
 log() {
-    case "$1" in "❌"*) printf '%s\n' "$1" >> "$FAILED_CHECKS_FILE" ;; esac
+    case "$1" in "❌"*) [ -z "$FAILED_CHECKS_FILE" ] || printf '%s\n' "$1" >> "$FAILED_CHECKS_FILE" ;; esac
     echo "[${TIMESTAMP}] $1" | tee -a "$LOG_FILE"
 }
 
@@ -953,10 +954,13 @@ send_failure_alert() {
         log "❌ Alert delivery: configured address is invalid"
         return 1
     fi
-    signature=$(alert_signature)
-    if alert_is_suppressed "$signature"; then
-        log "ℹ️  Alert delivery: same failure signature already mailed within ${ALERT_REPEAT_INTERVAL_SECONDS}s; not repeated"
-        return 0
+    signature=""
+    if [ -n "$FAILED_CHECKS_FILE" ]; then
+        signature=$(alert_signature)
+        if alert_is_suppressed "$signature"; then
+            log "ℹ️  Alert delivery: same failure signature already mailed within ${ALERT_REPEAT_INTERVAL_SECONDS}s; not repeated"
+            return 0
+        fi
     fi
     if command -v mail >/dev/null 2>&1; then
         printf 'Neryth monitor detected %s issue(s) at %s. Review the owner-only monitor log.\n' \
@@ -969,7 +973,7 @@ send_failure_alert() {
         return 1
     fi
     log "✅ Alert delivery: failure notification accepted by local mail transport"
-    alert_record_sent "$signature" || log "⚠️  Alert delivery: throttle state could not be written; next run will alert again"
+    [ -z "$signature" ] || alert_record_sent "$signature" || log "⚠️  Alert delivery: throttle state could not be written; next run will alert again"
 }
 
 send_uptime_heartbeat() {
@@ -1069,7 +1073,7 @@ else
     else
         if ! write_monitor_success_marker; then
             log "⚠️  Monitor success evidence could not be committed"
-            printf '%s\n' "❌ Monitor success evidence could not be committed" >> "$FAILED_CHECKS_FILE"
+            [ -z "$FAILED_CHECKS_FILE" ] || printf '%s\n' "❌ Monitor success evidence could not be committed" >> "$FAILED_CHECKS_FILE"
             send_failure_alert 1 || true
             exit 1
         fi

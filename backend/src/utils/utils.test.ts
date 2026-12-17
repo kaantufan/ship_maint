@@ -1158,6 +1158,40 @@ describe('generatePlannedWorkOrders', () => {
         expect(mockPrisma.notification.createMany).not.toHaveBeenCalled();
     });
 
+    it('repeats an overdue notice only once the earlier one was read and a day has passed', async () => {
+        type Stored = { userId: string; type: string; isRead: boolean; createdAt: Date; metadata: { workOrderId: string } };
+        const day = 86_400_000;
+        const now = Date.now();
+        const stored: Stored[] = [
+            { userId: 'u1', type: 'WORK_ORDER_OVERDUE', isRead: false, createdAt: new Date(now - 3 * day), metadata: { workOrderId: 'wo-unread' } },
+            { userId: 'u1', type: 'WORK_ORDER_OVERDUE', isRead: true, createdAt: new Date(now - 3 * day), metadata: { workOrderId: 'wo-read' } },
+            { userId: 'u1', type: 'WORK_ORDER_OVERDUE', isRead: true, createdAt: new Date(now - 1000), metadata: { workOrderId: 'wo-today' } },
+            { userId: 'u2', type: 'WORK_ORDER_OVERDUE', isRead: false, createdAt: new Date(now - 3 * day), metadata: { workOrderId: 'wo-moved' } },
+        ];
+        // Answer like the database: only rows that match type, user list and the OR of "today" / "unread".
+        mockPrisma.notification.findMany.mockImplementation(async ({ where }: { where: { type: string; userId: { in: string[] }; OR: Array<{ createdAt?: { gte: Date }; isRead?: boolean }> } }) =>
+            stored.filter((n) => n.type === where.type && where.userId.in.includes(n.userId)
+                && where.OR.some((c) => (c.createdAt ? n.createdAt >= c.createdAt.gte : n.isRead === c.isRead))));
+        const order = (id: string, userId: string) => ({
+            id, workOrderNumber: id, title: id, assignedToId: userId, companyId: 'comp-od', facilityId: null,
+            assignedTo: { role: 'TECHNICIAN', facilityAssignments: [] },
+        });
+        mockPrisma.part.findMany.mockResolvedValue([]);
+        mockPrisma.workOrder.findMany.mockResolvedValue([
+            order('wo-unread', 'u1'), order('wo-read', 'u1'), order('wo-today', 'u1'),
+            order('wo-moved', 'u1'), order('wo-other', 'u1'),
+        ]);
+        mockPrisma.notification.createMany.mockResolvedValue({ count: 3 });
+
+        await generatePlannedWorkOrders();
+
+        const created = mockPrisma.notification.createMany.mock.calls[0][0].data
+            .map((n: { metadata: { workOrderId: string } }) => n.metadata.workOrderId);
+        // wo-unread: still unread, so no pile-up. wo-today: already sent today. The rest are new for u1:
+        // wo-read (read earlier, day passed), wo-moved (the unread one belongs to the previous assignee u2), wo-other (new).
+        expect(created).toEqual(['wo-read', 'wo-moved', 'wo-other']);
+    });
+
     it('handles errors during work order creation gracefully', async () => {
         mockPrisma.part.findMany.mockResolvedValue([schedulerPart()]);
         mockGenerateWorkOrderNumber.mockRejectedValue(new Error('DB connection lost'));
