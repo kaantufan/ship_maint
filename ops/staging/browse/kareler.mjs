@@ -16,9 +16,9 @@ const FRAMES = [
   '07-isemri-yeni-pencere-acik-1440', '08-isemri-ayrinti-koyu-1440', '09-komut-paleti-koyu-1440', '10-ray-daraltilmis-koyu-1440',
   '11-tablo-acik-1440', '12-ayarlar-acik-1440', '13-profil-menusu-acik-1440', '14-raporlar-koyu-1440', '15-pano-acik-390',
   '16-isemri-koyu-390', '17-diger-menu-acik-390', '18-odak-dugme-acik', '19-odak-dugme-koyu', '20-pano-acik-1024',
-  '21-pano-acik-125', '22-yonetici-acik-1440',
+  '21-pano-acik-125', '22-yonetici-acik-1440', '23-pano-acik-768', '24-isemri-koyu-768',
 ];
-const VP = { desk: [1440, 900], phone: [390, 844], tablet: [1024, 768], zoom125: [1152, 720] };
+const VP = { desk: [1440, 900], phone: [390, 844], tablet: [1024, 768], zoom125: [1152, 720], t768: [768, 1024] };
 
 class Skip extends Error {} // route/content absent: SKIP, not a failed frame
 const oneLine = (e) => String((e && e.message) || e).split('\n')[0].slice(0, 240);
@@ -379,6 +379,9 @@ if (!signedIn) {
     await take('20', plain('/', 'light'));
     await setVp(h, VP.zoom125); // CSS-zoom equivalent of 125 % on 1440x900
     await take('21', plain('/', 'light'));
+    await setVp(h, VP.t768); // tablet portrait: the width where the top bar is tightest
+    await take('23', plain('/', 'light'));
+    await take('24', plain('/work-orders', 'dark'));
   });
 
   await step('390x844: 15 17 light, 16 dark', async () => {
