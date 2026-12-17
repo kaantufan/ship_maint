@@ -30,7 +30,9 @@ export const CHECKS: readonly CheckDef[] = [
     // The alert mail itself may be what is broken, so this one is never mailed.
     { key: 'host-external', group: 'external', mailOnFail: false },
     { key: 'host-other', group: 'host', mailOnFail: true, optional: true },
-    { key: 'app-errors', group: 'app', mailOnFail: true },
+    // Panel only: monitor.sh decides on mail inside its failing-run branch, which a green host never enters,
+    // so marking this one as mailed would only use up the episode's mail without sending anything.
+    { key: 'app-errors', group: 'app', mailOnFail: false },
     { key: 'app-ai', group: 'external', mailOnFail: false },
 ];
 

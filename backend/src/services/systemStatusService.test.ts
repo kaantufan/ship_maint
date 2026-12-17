@@ -186,8 +186,15 @@ describe('planUpdates', () => {
     });
 
     it('never mails the checks that are not mail candidates', () => {
-        const external = new Map<string, Observation>([['host-external', { level: 'FAIL', parts: { alertMail: 'FAIL' }, values: {} }], ['app-ai', { level: 'WARN', parts: {}, values: {} }]]);
-        expect(planUpdates(new Map(), external, t0).newFailures).toEqual([]);
+        const external = new Map<string, Observation>([
+            ['host-external', { level: 'FAIL', parts: { alertMail: 'FAIL' }, values: {} }],
+            ['app-ai', { level: 'WARN', parts: {}, values: {} }],
+            ['app-errors', { level: 'FAIL', parts: {}, values: { count15m: 40 } }],
+        ]);
+        const plan = planUpdates(new Map(), external, t0);
+        expect(plan.newFailures).toEqual([]);
+        // The episode's mail is not used up either: nothing was sent for it.
+        expect(plan.writes.every((write) => write.data.emailedAt === null)).toBe(true);
     });
 
     it('ignores keys outside the registry', () => {
