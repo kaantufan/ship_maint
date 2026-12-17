@@ -102,9 +102,10 @@ export default function WorkOrderDetail() {
         try {
             const res = await workOrdersAPI.addComment(id, content, attachments);
             if (res.data) {
-                // Add to local state immediately for optimistic UI
+                // Add to local state immediately for optimistic UI. The socket 'comment:new' event can
+                // arrive before this response, so skip a comment that is already listed.
                 const newComment = res.data;
-                setComments(prev => [...prev, newComment]);
+                setComments(prev => (prev.some(c => c.id === newComment.id) ? prev : [...prev, newComment]));
             }
             // The photos were uploaded as work-order documents; refresh that list too.
             if (attachments.length > 0) await invalidate();
