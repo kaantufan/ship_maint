@@ -1,9 +1,11 @@
 import * as React from 'react';
+import { motion } from 'framer-motion';
+import { seat, instant, useReducedMotion } from '../../lib/motion';
 import { cn } from '../../lib/utils';
 
 /**
- * Neryth 4.0 Tabs Component
- * Accessible tab navigation with keyboard support
+ * Neryth Tabs Component
+ * Accessible tab navigation; the selected tab keeps its pill (colours/radius/lines follow the new language).
  */
 
 export interface TabsProps {
@@ -17,6 +19,8 @@ export interface TabsProps {
 interface TabsContextValue {
     value: string;
     onValueChange: (value: string) => void;
+    /** Scopes the shared pill (layoutId) to this tab list. */
+    id: string;
 }
 
 const TabsContext = React.createContext<TabsContextValue | undefined>(undefined);
@@ -31,6 +35,8 @@ export function Tabs({
     const [internalValue, setInternalValue] = React.useState(defaultValue || '');
     const value = controlledValue !== undefined ? controlledValue : internalValue;
 
+    const id = React.useId();
+
     const handleValueChange = (newValue: string) => {
         if (controlledValue === undefined) {
             setInternalValue(newValue);
@@ -39,7 +45,7 @@ export function Tabs({
     };
 
     return (
-        <TabsContext.Provider value={{ value, onValueChange: handleValueChange }}>
+        <TabsContext.Provider value={{ value, onValueChange: handleValueChange, id }}>
             <div className={cn('w-full', className)}>{children}</div>
         </TabsContext.Provider>
     );
@@ -55,9 +61,9 @@ export const TabsList = React.forwardRef<HTMLDivElement, TabsListProps>(
             ref={ref}
             className={cn(
                 'inline-flex items-center gap-1',
-                'p-1 rounded-[var(--n-radius-card)]',
-                'bg-[rgb(var(--n-panel-alt))]',
-                'border border-[rgb(var(--n-border))]/30',
+                'p-1 rounded-control',
+                'bg-n-control',
+                'border border-n-control-line',
                 className
             )}
             role="tablist"
@@ -77,6 +83,7 @@ export interface TabsTriggerProps extends React.ButtonHTMLAttributes<HTMLButtonE
 export const TabsTrigger = React.forwardRef<HTMLButtonElement, TabsTriggerProps>(
     ({ value, children, className, ...props }, ref) => {
         const context = React.useContext(TabsContext);
+        const reduceMotion = useReducedMotion();
         if (!context) throw new Error('TabsTrigger must be used within Tabs');
 
         const isActive = context.value === value;
@@ -89,18 +96,20 @@ export const TabsTrigger = React.forwardRef<HTMLButtonElement, TabsTriggerProps>
                 onClick={() => context.onValueChange(value)}
                 className={cn(
                     'relative px-4 py-2 text-sm font-medium',
-                    'rounded-lg transition-all duration-200',
-                    'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--n-accent))]/30',
+                    'rounded-control transition-colors duration-200',
+                    'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--n-accent))]',
                     isActive
-                        ? 'text-[rgb(var(--n-accent))]'
+                        ? 'text-n-text'
                         : 'text-[rgb(var(--n-muted))] hover:text-[rgb(var(--n-text-1))]',
                     className
                 )}
                 {...props}
             >
                 {isActive && (
-                    <span
-                        className="absolute inset-0 rounded-lg bg-[rgb(var(--n-panel))] shadow-sm"
+                    <motion.span
+                        layoutId={`tab-fill-${context.id}`}
+                        transition={reduceMotion ? instant : seat}
+                        className="absolute inset-0 rounded-control border border-n-control-line bg-[rgb(var(--n-panel))]"
                         aria-hidden="true"
                     />
                 )}

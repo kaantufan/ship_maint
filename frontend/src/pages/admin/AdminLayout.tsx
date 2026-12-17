@@ -23,6 +23,8 @@ import NerythLogo from '../../components/NerythLogo';
 import AdminStepUpDialog from '../../components/admin/AdminStepUpDialog';
 import { Button } from '../../components/ui/button';
 import { foldForSearch } from '../../lib/format';
+import { motion } from 'framer-motion';
+import { seat, instant, useReducedMotion } from '../../lib/motion';
 
 type AdminRole = 'SUPER_ADMIN' | 'PLATFORM_ADMIN' | 'PLATFORM_SUPPORT';
 
@@ -49,6 +51,7 @@ function isRouteActive(pathname: string, item: NavItem) {
 
 export default function AdminLayout() {
     const { t } = useTranslation();
+    const reduceMotion = useReducedMotion();
     const {
         isAdminAuthenticated,
         adminToken,
@@ -286,6 +289,14 @@ export default function AdminLayout() {
                                         aria-current={active ? 'page' : undefined}
                                         className={`nav-item w-full ${active ? 'is-active' : ''}`}
                                     >
+                                        {active && (
+                                            <motion.span
+                                                layoutId={`admin-nav-fill-${mobile ? 'drawer' : 'rail'}`}
+                                                transition={reduceMotion ? instant : seat}
+                                                className="nav-fill"
+                                                aria-hidden="true"
+                                            />
+                                        )}
                                         <Icon size={17} weight={active ? 'fill' : 'regular'} aria-hidden="true" />
                                         <span>{item.label}</span>
                                         {item.badge ? <span className="badge badge-danger ml-auto tabular-nums" aria-label={item.badge === '!' ? t('admin.systemStatus.monitorSilent') : `${t('admin.systemStatus.openAlerts')}: ${item.badge}`}>{item.badge}</span> : null}
@@ -301,8 +312,8 @@ export default function AdminLayout() {
 
     return (
         <div className="min-h-screen bg-n-bg text-n-text">
-            <aside className="fixed inset-y-0 left-0 z-40 hidden w-[248px] border-r border-n-border bg-n-panel lg:flex lg:flex-col">
-                <div className="flex h-[var(--header-height)] items-center border-b border-n-border px-5">
+            <aside className="rail fixed inset-y-0 left-0 z-40 hidden w-[248px] border-r border-n-hairline lg:flex lg:flex-col">
+                <div className="flex h-[var(--header-height)] items-center border-b border-n-hairline px-5">
                     <Link to="/admin" className="flex items-center gap-3" aria-label={t('nav.admin')}>
                         <span className="flex h-8 w-8 items-center justify-center rounded-btn bg-n-accent text-[rgb(var(--n-on-accent))]">
                             <NerythLogo size={21} aria-hidden="true" />
@@ -316,14 +327,14 @@ export default function AdminLayout() {
                 <div className="flex-1 overflow-y-auto px-3 py-6">
                     {renderNav()}
                 </div>
-                <div className="border-t border-n-border p-3">
-                    <div className="flex items-center gap-3 rounded-btn bg-n-bg px-3 py-2.5">
-                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-n-accent/35 bg-n-accent/10 text-xs font-semibold text-n-accent">
+                <div className="border-t border-n-hairline p-3">
+                    <div className="flex items-center gap-3 rounded-control bg-n-control px-3 py-2.5">
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-control border border-n-control-line bg-n-bg text-xs font-semibold text-n-accent">
                             {initials}
                         </span>
                         <div className="min-w-0 flex-1">
                             <p className="truncate text-xs font-semibold text-n-text">{adminUser?.name}</p>
-                            <p className="truncate text-[10px] uppercase tracking-[0.12em] text-n-muted">{roleLabel}</p>
+                            <p className="truncate text-xs text-n-muted">{roleLabel}</p>
                         </div>
                         <button type="button" onClick={() => void handleLogout()} className="icon-button" aria-label={t('nav.logOut')} disabled={logoutPending}>
                             <SignOut size={16} aria-hidden="true" />
@@ -334,9 +345,9 @@ export default function AdminLayout() {
 
             {mobileOpen && (
                 <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-labelledby="admin-mobile-menu-title">
-                    <button type="button" className="absolute inset-0 bg-black/45" onClick={() => setMobileOpen(false)} aria-label={t('common.close')} />
-                    <aside ref={mobileMenuRef} id="admin-mobile-menu" className="relative flex h-full w-[min(86vw,320px)] flex-col border-r border-n-border bg-n-panel shadow-elevated">
-                        <div className="flex h-[var(--header-height)] items-center justify-between border-b border-n-border px-5">
+                    <button type="button" className="absolute inset-0 bg-[rgb(var(--n-scrim)/0.46)]" onClick={() => setMobileOpen(false)} aria-label={t('common.close')} />
+                    <aside ref={mobileMenuRef} id="admin-mobile-menu" className="rail relative flex h-full w-[min(86vw,320px)] flex-col border-r border-n-hairline shadow-elevated">
+                        <div className="flex h-[var(--header-height)] items-center justify-between border-b border-n-hairline px-5">
                             <Link to="/admin" className="flex items-center gap-3" onClick={() => setMobileOpen(false)}>
                                 <span className="flex h-8 w-8 items-center justify-center rounded-btn bg-n-accent text-[rgb(var(--n-on-accent))]"><NerythLogo size={21} aria-hidden="true" /></span>
                                 <span id="admin-mobile-menu-title" className="text-sm font-semibold text-n-text">Neryth</span>
@@ -349,7 +360,7 @@ export default function AdminLayout() {
             )}
 
             <div className="lg:pl-[248px]">
-                <header className="sticky top-0 z-30 border-b border-n-border bg-n-bg" style={{ minHeight: 'var(--header-height)' }}>
+                <header className="sticky top-0 z-30 border-b border-n-hairline bg-n-bg" style={{ minHeight: 'var(--header-height)' }}>
                     <div className="flex min-h-[var(--header-height)] items-center gap-3 px-4 sm:px-6 lg:px-8">
                         <button ref={mobileTriggerRef} type="button" className="icon-button lg:hidden" onClick={() => setMobileOpen(true)} aria-label={t('nav.expandMenu')} aria-expanded={mobileOpen} aria-controls="admin-mobile-menu">
                             <List size={20} aria-hidden="true" />
@@ -364,7 +375,7 @@ export default function AdminLayout() {
                             <input
                                 value={search}
                                 onChange={(event) => setSearch(event.target.value)}
-                                className="input h-10 w-full pl-9 pr-3 text-xs sm:w-[240px]"
+                                className="input w-full !pl-9 sm:w-[240px]"
                                 placeholder={t('common.search')}
                                 aria-label={t('common.search')}
                             />
@@ -382,7 +393,7 @@ export default function AdminLayout() {
                             </div>
                         )}
                         <div className="hidden items-center gap-2 md:flex">
-                            <span className="flex h-8 w-8 items-center justify-center rounded-full border border-n-accent/35 bg-n-accent/10 text-xs font-semibold text-n-accent">{initials}</span>
+                            <span className="flex h-8 w-8 items-center justify-center rounded-control border border-n-control-line bg-n-control text-xs font-semibold text-n-accent">{initials}</span>
                             <span className="hidden text-xs font-medium text-n-text xl:block">{adminUser?.name}</span>
                         </div>
                         <button type="button" className="icon-button md:hidden" onClick={() => void handleLogout()} aria-label={t('nav.logOut')} disabled={logoutPending}><SignOut size={17} aria-hidden="true" /></button>

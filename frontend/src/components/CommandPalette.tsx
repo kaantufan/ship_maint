@@ -233,7 +233,7 @@ export default function CommandPalette({ capabilities }: { capabilities?: Capabi
                         animate={{ opacity: 1 }}
                         exit={{ opacity: 0 }}
                         transition={{ duration: 0.15 }}
-                        className="fixed inset-0 z-[100] bg-n-bg-0/60 backdrop-blur-sm"
+                        className="fixed inset-0 z-[100] bg-[rgb(var(--n-scrim)/0.46)]"
                         onClick={() => setIsOpen(false)}
                     />
 
@@ -245,7 +245,7 @@ export default function CommandPalette({ capabilities }: { capabilities?: Capabi
                         transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
                         className="fixed top-[20%] left-1/2 -translate-x-1/2 z-[101] w-full max-w-lg mx-4"
                     >
-                        <div className="bg-n-panel/95 dark:bg-n-panel/98 backdrop-blur-xl rounded-2xl shadow-2xl border border-n-border overflow-hidden">
+                        <div className="bg-n-panel rounded-container shadow-elevated border border-n-hairline overflow-hidden">
                             {/* Search Header */}
                             <div className="flex items-center gap-3 px-4 py-3.5 border-b border-n-border/50">
                                 <Search className="w-5 h-5 text-n-muted flex-shrink-0" />

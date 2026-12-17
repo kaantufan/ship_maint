@@ -1,8 +1,11 @@
-import { useEffect, useId, useRef, useCallback, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useCallback, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X } from '@phosphor-icons/react';
 import { useTranslation } from 'react-i18next';
+import {
+    SURFACE_SCALE, getTriggerPoint, originFor, reducedFade, scrimIn, surfaceIn, surfaceOut, useReducedMotion,
+} from '../lib/motion';
 
 interface ModalProps {
     isOpen: boolean;
@@ -44,6 +47,15 @@ export default function Modal({ isOpen, onClose, title, children, size = 'md', d
     const titleId = useId();
     const triggerRef = useRef<HTMLElement | null>(null);
     const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
+    const reduceMotion = useReducedMotion();
+    const [origin, setOrigin] = useState('center');
+
+    // The surface grows from the centre of the control that opened it. Runs before paint and before
+    // focus moves into the dialog (that happens in a later frame), so the trigger is still the focused element.
+    useLayoutEffect(() => {
+        if (!isOpen || !modalRef.current) return;
+        setOrigin(originFor(modalRef.current.getBoundingClientRect(), getTriggerPoint()));
+    }, [isOpen, portalTarget]);
 
     // Create portal target on mount
     useEffect(() => {
@@ -146,11 +158,9 @@ export default function Modal({ isOpen, onClose, title, children, size = 'md', d
                 <motion.div
                     key="modal-overlay"
                     initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    exit={{ opacity: 0 }}
-                    transition={{ duration: 0.15 }}
-                    className="fixed inset-0 z-50 flex items-center justify-center p-4"
-                    style={{ background: 'rgba(4, 3, 10, 0.75)' }}
+                    animate={{ opacity: 1, transition: reduceMotion ? reducedFade : scrimIn }}
+                    exit={{ opacity: 0, pointerEvents: 'none', transition: reduceMotion ? reducedFade : surfaceOut }}
+                    className="fixed inset-0 z-50 flex items-center justify-center bg-[rgb(var(--n-scrim)/0.46)] p-4"
                     onClick={handleBackdropClick}
                     role="dialog"
                     aria-modal="true"
@@ -160,28 +170,30 @@ export default function Modal({ isOpen, onClose, title, children, size = 'md', d
                     <motion.div
                         key="modal-panel"
                         ref={modalRef}
-                        initial={{ opacity: 0, y: 8 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0, y: 8 }}
-                        transition={{ duration: 0.15, ease: [0.4, 0, 0.2, 1] }}
-                        className={`${sizeClasses[size]} w-full glass-modal`}
+                        style={{ transformOrigin: origin }}
+                        initial={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: SURFACE_SCALE }}
+                        animate={{ opacity: 1, scale: 1, transition: reduceMotion ? reducedFade : surfaceIn }}
+                        exit={reduceMotion
+                            ? { opacity: 0, transition: reducedFade }
+                            : { opacity: 0, scale: SURFACE_SCALE, transition: surfaceOut }}
+                        className={`${sizeClasses[size]} dialog w-full`}
                         onClick={(e) => e.stopPropagation()}
                     >
                         {/* Header */}
-                        <div className="flex items-center justify-between px-6 py-4 divider">
+                        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-n-hairline px-5 py-3">
                             <h2 id={titleId} className="text-base font-semibold text-n-text">{title}</h2>
                             <button
                                 type="button"
                                 onClick={onClose}
                                 aria-label={t('common.close')}
-                                className="flex min-h-[45px] min-w-[45px] items-center justify-center rounded-lg text-n-muted transition-all duration-180 hover:bg-n-panel-alt hover:text-n-text"
+                                className="icon-button"
                             >
-                                <X className="w-4 h-4" />
+                                <X className="w-4 h-4" aria-hidden="true" />
                             </button>
                         </div>
 
                         {/* Content */}
-                        <div className="px-6 py-5 max-h-[calc(100vh-10rem)] overflow-y-auto">
+                        <div className="min-h-0 overflow-y-auto px-5 py-5 max-h-[calc(100dvh-10rem)]">
                             {children}
                         </div>
                     </motion.div>

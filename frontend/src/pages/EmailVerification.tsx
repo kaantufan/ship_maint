@@ -256,7 +256,7 @@ export default function EmailVerification() {
                 className="w-full max-w-md"
             >
                 <div className="flex items-center justify-center gap-2 mb-8">
-                    <div className="w-10 h-10 rounded-card flex items-center justify-center bg-n-accent"
+                    <div className="w-10 h-10 rounded-card flex items-center justify-center bg-n-accent text-[rgb(var(--n-on-accent))]"
                          style={{ boxShadow: 'none' }}>
                         <NerythLogo size={22} />
                     </div>

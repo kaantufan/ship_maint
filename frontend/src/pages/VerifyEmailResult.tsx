@@ -383,7 +383,7 @@ export default function VerifyEmailResult() {
         <main className="auth-light min-h-screen bg-n-bg px-4 py-12">
             <div className="fixed top-4 end-4 sm:top-6 sm:end-6"><LanguageSelector /></div>
             <div className="mx-auto w-full max-w-md">
-                <div className="mb-7 flex justify-center"><NerythLogo size={56} /></div>
+                <div className="mb-7 flex justify-center"><NerythLogo size={56} className="text-n-accent" /></div>
                 <section className="rounded-card border border-n-border bg-n-panel p-6 shadow-subtle sm:p-8">
                     {content}
                 </section>

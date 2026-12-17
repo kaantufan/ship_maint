@@ -71,7 +71,7 @@ export default function WorkspaceSelect() {
         <main className="auth-light min-h-screen flex items-center justify-center bg-n-bg p-6">
             <section className="card w-full max-w-md p-7" aria-labelledby="workspace-select-title">
                 <div className="mb-7 flex items-center gap-3">
-                    <div className="rounded-card flex h-10 w-10 items-center justify-center bg-n-accent">
+                    <div className="rounded-card flex h-10 w-10 items-center justify-center bg-n-accent text-[rgb(var(--n-on-accent))]">
                         <NerythLogo size={24} />
                     </div>
                     <div>

@@ -58,7 +58,7 @@ describe('stylesheet contract', () => {
     });
 
     it('draws one global keyboard-focus indicator from the accent token (A11Y-06)', () => {
-        expect(css).toMatch(/:focus-visible\s*\{[^}]*outline:\s*2px solid rgb\(var\(--n-accent\)\)/);
+        expect(css).toMatch(/:focus-visible\s*\{[^}]*outline:\s*2px solid rgb\(var\(--n-focus\)\)/);
     });
 });
 

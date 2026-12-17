@@ -35,7 +35,6 @@ import {
     CardHeader,
     CardContent,
     StatCard,
-    SpotlightCard,
 } from '../components/ui';
 
 // Legacy Components
@@ -244,9 +243,9 @@ export default function Dashboard() {
                 <p className="text-sm text-[rgb(var(--n-muted))] flex items-center gap-3 flex-wrap">
                     {currentFacility && (
                         <>
-                            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[rgb(var(--n-accent)/0.1)] text-[rgb(var(--n-accent))] text-xs font-medium">
+                            <span className="badge-info">
                                 {currentFacility.name}
-                                <span className="text-[10px] text-[rgb(var(--n-text-1))]">
+                                <span className="text-[rgb(var(--n-text-1))]">
                                     {sectorLabel}
                                 </span>
                             </span>
@@ -291,7 +290,7 @@ export default function Dashboard() {
                     aria-busy="true"
                     aria-label={`${pageHeading}: ${t('common.loading')}`}
                 >
-                    <div className="h-8 w-48 skeleton rounded-lg" aria-hidden="true" />
+                    <div className="h-8 w-48 skeleton" aria-hidden="true" />
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
                         {[...Array(4)].map((_, i) => (
                             <div key={i} className="h-28 skeleton rounded-card" aria-hidden="true" />
@@ -373,7 +372,7 @@ export default function Dashboard() {
             </div>
 
             {canCapability('procurement.approve') && procurementApprovalCount > 0 && (
-                <Card variant="elevated" className="border-n-warn/30">
+                <Card className="border-n-warn/40">
                     <CardContent className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
                         <div>
                             <p className="text-sm font-semibold text-n-text">{t('procurement.pendingApprovals', 'Pending approvals')}</p>
@@ -390,7 +389,7 @@ export default function Dashboard() {
                MAIN CONTENT GRID (BENTO LAYOUT)
                ========================================== */}
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 auto-rows-fr">
-                <SpotlightCard className="lg:col-span-2 flex flex-col">
+                <Card className="lg:col-span-2 flex flex-col">
                     <CardHeader
                         title={t('calendar.title', 'Calendar')}
                         icon={<Calendar size={18} className="text-[rgb(var(--n-accent))]" />}
@@ -414,9 +413,9 @@ export default function Dashboard() {
                                 ? loadingPlaceholder
                                 : <DashboardCalendar upcoming={calendarUpcoming} overdue={calendarOverdue} />}
                     </CardContent>
-                </SpotlightCard>
+                </Card>
 
-                <Card variant="elevated" className="flex flex-col">
+                <Card className="flex flex-col">
                     <CardHeader
                         title={t('dashboard.recentActivity')}
                         icon={<Clock size={16} className="text-[rgb(var(--n-muted))]" />}

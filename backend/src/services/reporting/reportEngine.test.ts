@@ -94,6 +94,14 @@ describe('report engine tenant and facility query contracts', () => {
     }
   });
 
+  it('keeps completions dated before creation out of both resolution-time averages', async () => {
+    await generateReport('WO_SUMMARY', filters);
+
+    const [, overall, , , byTechnician] = rawQueries(db).map(queryText);
+    expect(overall).toContain('wo."completedDate" >= wo."createdAt"');
+    expect(byTechnician).toContain(`FILTER (WHERE wo.status = 'COMPLETED' AND wo."completedDate" >= wo."createdAt")`);
+  });
+
   it('applies tenant and facility scope to every maintenance-cost raw query', async () => {
     await generateReport('MAINTENANCE_COST', filters);
 

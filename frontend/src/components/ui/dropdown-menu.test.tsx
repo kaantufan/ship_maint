@@ -10,7 +10,7 @@
  *  (6) DropdownMenuSeparator and DropdownMenuLabel render
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import {
     DropdownMenu, DropdownMenuTrigger, DropdownMenuContent,
     DropdownMenuItem, DropdownMenuCheckboxItem, DropdownMenuSeparator,
@@ -51,7 +51,7 @@ describe('DropdownMenu — open/close', () => {
         expect(screen.getByText('Item 1')).toBeDefined();
     });
 
-    it('clicking trigger again closes the menu', () => {
+    it('clicking trigger again closes the menu', async () => {
         render(
             <DropdownMenu>
                 <DropdownMenuTrigger>Open</DropdownMenuTrigger>
@@ -63,10 +63,11 @@ describe('DropdownMenu — open/close', () => {
         const trigger = screen.getByText('Open');
         fireEvent.click(trigger); // open
         fireEvent.click(trigger); // close
-        expect(screen.queryByText('Item 1')).toBeNull();
+        expect(screen.getByRole('menu')).toHaveAttribute('data-closing');
+        await waitFor(() => expect(screen.queryByText('Item 1')).toBeNull());
     });
 
-    it('clicking outside closes an open menu', () => {
+    it('clicking outside closes an open menu', async () => {
         render(
             <div>
                 <button>Outside</button>
@@ -82,7 +83,8 @@ describe('DropdownMenu — open/close', () => {
         fireEvent.click(screen.getByText('Open'));
         expect(screen.getByText('Item 1')).toBeVisible();
         fireEvent.mouseDown(screen.getByText('Outside'));
-        expect(screen.queryByText('Item 1')).toBeNull();
+        expect(screen.getByRole('menu')).toHaveAttribute('data-closing');
+        await waitFor(() => expect(screen.queryByText('Item 1')).toBeNull());
     });
 });
 
@@ -106,7 +108,7 @@ describe('DropdownMenu — item selection', () => {
         expect(onSelect).toHaveBeenCalledTimes(1);
     });
 
-    it('menu closes after item is clicked', () => {
+    it('menu closes after item is clicked', async () => {
         render(
             <DropdownMenu>
                 <DropdownMenuTrigger>Open</DropdownMenuTrigger>
@@ -117,7 +119,8 @@ describe('DropdownMenu — item selection', () => {
         );
         fireEvent.click(screen.getByText('Open'));
         fireEvent.click(screen.getByText('Action'));
-        expect(screen.queryByText('Action')).toBeNull();
+        expect(screen.getByRole('menu')).toHaveAttribute('data-closing');
+        await waitFor(() => expect(screen.queryByText('Action')).toBeNull());
     });
 });
 
@@ -126,7 +129,7 @@ describe('DropdownMenu — item selection', () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('DropdownMenu — keyboard', () => {
-    it('Escape key closes the open menu', () => {
+    it('Escape key closes the open menu', async () => {
         render(
             <DropdownMenu>
                 <DropdownMenuTrigger>Open</DropdownMenuTrigger>
@@ -139,7 +142,8 @@ describe('DropdownMenu — keyboard', () => {
         expect(screen.getByText('Item')).toBeDefined();
 
         fireEvent.keyDown(document, { key: 'Escape' });
-        expect(screen.queryByText('Item')).toBeNull();
+        expect(screen.getByRole('menu')).toHaveAttribute('data-closing');
+        await waitFor(() => expect(screen.queryByText('Item')).toBeNull());
     });
 
     it('moves focus down and up through menu items without leaving the bounds', () => {

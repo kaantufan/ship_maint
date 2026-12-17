@@ -2,8 +2,9 @@ import * as React from 'react';
 import { cn } from '../../lib/utils';
 
 /**
- * Neryth 4.0 Card System
- * Ultra-premium card variants: default, elevated, glass, interactive, spotlight, stat, alert
+ * Neryth Card System
+ * Flat containers: 1px structural line, 16px radius, no fill, no shadow, no blur, no coloured edge.
+ * Padding stays with the caller (CardHeader / CardContent / className), so a Card never double-pads.
  */
 
 // ============================================
@@ -15,61 +16,26 @@ export interface CardProps extends React.HTMLAttributes<HTMLDivElement> {
     accent?: 'default' | 'success' | 'warning' | 'danger' | 'info';
 }
 
+// Every variant shares one flat look; only interactive adds a hover fill, stat a padding and spotlight clipping.
+const variantClass: Record<NonNullable<CardProps['variant']>, string> = {
+    default: '',
+    elevated: '',
+    glass: '',
+    alert: '',
+    interactive: 'cursor-pointer hover:bg-n-control hover:border-n-control-line',
+    spotlight: 'relative overflow-hidden',
+    stat: 'p-5',
+};
+
 const Card = React.forwardRef<HTMLDivElement, CardProps>(
     ({ className, variant = 'default', accent = 'default', ...props }, ref) => {
-        const baseStyles = cn(
-            'rounded-card',
-            'transition-all duration-200 ease-cinematic',
-        );
-
-        const variants = {
-            default: cn(
-                'bg-[rgb(var(--n-panel))]',
-                'border border-[rgb(var(--n-border))]/50',
-            ),
-            elevated: cn(
-                'bg-[rgb(var(--n-panel))]',
-                'border border-[rgb(var(--n-border))]/50',
-                'shadow-panel',
-            ),
-            glass: cn(
-                'bg-[rgb(var(--n-panel))]/80',
-                'backdrop-blur-xl',
-                'border border-[rgb(var(--n-border))]/30',
-            ),
-            interactive: cn(
-                'bg-[rgb(var(--n-panel))]',
-                'border border-[rgb(var(--n-border))]/50',
-                'shadow-panel',
-                'hover:shadow-panel-hover',
-                'cursor-pointer',
-            ),
-            spotlight: cn(
-                'bg-[rgb(var(--n-panel))]',
-                'border border-[rgb(var(--n-border))]/50',
-                'relative overflow-hidden',
-                'group',
-            ),
-            stat: cn(
-                'bg-[rgb(var(--n-panel))]',
-                'border border-[rgb(var(--n-border))]/30',
-                'p-5',
-            ),
-            alert: cn(
-                'bg-[rgb(var(--n-panel))]',
-                'border-l-[3px]',
-                accent === 'success' && 'border-l-[rgb(var(--n-ok))]',
-                accent === 'warning' && 'border-l-[rgb(var(--n-warn))]',
-                accent === 'danger' && 'border-l-[rgb(var(--n-crit))]',
-                accent === 'info' && 'border-l-[rgb(var(--n-accent))]',
-                accent === 'default' && 'border-l-[rgb(var(--n-accent))]',
-            ),
-        };
+        // `accent` kept for API compat: the language has no coloured card edges.
+        void accent;
 
         return (
             <div
                 ref={ref}
-                className={cn(baseStyles, variants[variant], className)}
+                className={cn('rounded-card border border-n-hairline min-w-0 transition-all duration-200 ease-cinematic', variantClass[variant], className)}
                 {...props}
             />
         );
@@ -105,7 +71,7 @@ const CardHeader = React.forwardRef<HTMLDivElement, CardHeaderProps>(
                         {title && (
                             <div className="flex items-center gap-2">
                                 {icon && <span className="text-[rgb(var(--n-muted))]">{icon}</span>}
-                                <h3 className="text-lg font-semibold tracking-tight text-[rgb(var(--n-text-0))] truncate">
+                                <h3 className="truncate text-[rgb(var(--n-text-0))]">
                                     {title}
                                 </h3>
                             </div>
@@ -174,38 +140,36 @@ export interface StatCardProps extends React.HTMLAttributes<HTMLDivElement> {
 }
 
 const StatCard = React.forwardRef<HTMLDivElement, StatCardProps>(
-    ({ className, title, value, trend, icon, iconColor = 'default', ...props }, ref) => {
+    ({ className, title, value, trend, icon, iconColor = 'default', onClick, ...props }, ref) => {
         const iconColors = {
             default: 'bg-[rgb(var(--n-accent))]/10 text-[rgb(var(--n-accent))]',
-            success: 'bg-[rgb(var(--n-ok))]/10 text-[rgb(var(--n-ok))]',
+            success: 'bg-[rgb(var(--n-ok))]/10 text-[rgb(var(--n-ok-strong))]',
             warning: 'bg-[rgb(var(--n-warn))]/10 text-[rgb(var(--n-warn))]',
-            danger: 'bg-[rgb(var(--n-crit))]/10 text-[rgb(var(--n-crit))]',
+            danger: 'bg-[rgb(var(--n-crit))]/10 text-[rgb(var(--n-crit-text))]',
             info: 'bg-[rgb(var(--n-accent))]/10 text-[rgb(var(--n-accent))]',
         };
 
         const trendColor = trend && trend.value > 0
-            ? 'text-[rgb(var(--n-ok))]'
+            ? 'text-[rgb(var(--n-ok-strong))]'
             : trend && trend.value < 0
-                ? 'text-[rgb(var(--n-crit))]'
+                ? 'text-[rgb(var(--n-crit-text))]'
                 : 'text-[rgb(var(--n-muted))]';
 
         return (
             <Card
                 ref={ref}
-                variant="stat"
-                className={cn(
-                    'group cursor-pointer',
-                    'hover:shadow-panel-hover',
-                    className
-                )}
+                // Only a card that actually does something looks clickable.
+                variant={onClick ? 'interactive' : 'stat'}
+                className={cn('p-5', className)}
+                onClick={onClick}
                 {...props}
             >
-                <div className="flex items-start justify-between">
+                <div className="flex items-start justify-between gap-3">
                     <div className="flex-1 min-w-0">
-                        <p className="text-xs font-medium tracking-wide uppercase text-[rgb(var(--n-muted))] truncate">
+                        <p className="truncate text-xs font-semibold text-[rgb(var(--n-muted))]">
                             {title}
                         </p>
-                        <p className="mt-2 text-3xl font-bold tracking-tighter tabular-nums text-[rgb(var(--n-text-0))]">
+                        <p className="metric-number mt-2">
                             {typeof value === 'number' ? value.toLocaleString() : value}
                         </p>
                         {trend && (
@@ -223,7 +187,7 @@ const StatCard = React.forwardRef<HTMLDivElement, StatCardProps>(
                     </div>
                     {icon && (
                         <div className={cn(
-                            'flex-shrink-0 p-2.5 rounded-xl',
+                            'flex-shrink-0 p-2 rounded-control',
                             iconColors[iconColor]
                         )}>
                             {icon}

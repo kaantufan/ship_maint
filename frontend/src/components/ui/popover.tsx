@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { cn } from '../../lib/utils';
+import { useExitPresence } from '../../lib/motion';
 
 /**
  * Neryth 4.0 Popover Component
@@ -24,6 +25,14 @@ const sideStyles = {
     left: 'right-full mr-2',
 };
 
+// The surface grows from the edge that faces the trigger.
+const originStyles = {
+    top: 'origin-bottom',
+    right: 'origin-left',
+    bottom: 'origin-top',
+    left: 'origin-right',
+};
+
 const alignStyles = {
     start: 'left-0',
     center: 'left-1/2 -translate-x-1/2',
@@ -43,6 +52,7 @@ export function Popover({
     const [internalOpen, setInternalOpen] = React.useState(false);
     const isOpen = controlledOpen !== undefined ? controlledOpen : internalOpen;
     const containerRef = React.useRef<HTMLDivElement>(null);
+    const { mounted, closing } = useExitPresence(isOpen);
 
     const handleOpenChange = React.useCallback((newOpen: boolean) => {
         if (controlledOpen === undefined) {
@@ -76,15 +86,17 @@ export function Popover({
                 {children}
             </div>
 
-            {isOpen && (
+            {mounted && (
                 <div
+                    data-closing={closing || undefined}
                     className={cn(
                         'absolute z-50 min-w-[200px]',
                         'rounded-xl',
                         'bg-[rgb(var(--n-panel))]',
                         'border border-[rgb(var(--n-border))]/50',
                         'shadow-dropdown',
-                        'animate-slide-down',
+                        'menu-surface',
+                        originStyles[side],
                         sideStyles[side],
                         alignStyles[align],
                         className

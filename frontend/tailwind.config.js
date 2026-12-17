@@ -21,11 +21,27 @@ export default {
                 'n-panel': withVar('--n-panel'),
                 'n-panel-alt': withVar('--n-panel-alt'),
                 'n-border': withVar('--n-border'),
+                'n-border-strong': withVar('--n-border-strong'),
+                'n-focus': withVar('--n-focus'),
+                'n-rail': {
+                    DEFAULT: withVar('--n-rail-bg'),
+                    raised: withVar('--n-rail-raised'),
+                    text: withVar('--n-rail-text'),
+                    muted: withVar('--n-rail-muted'),
+                    active: withVar('--n-rail-active'),
+                },
+                // Structural lines and control fills of the 2026 interface language
+                'n-hairline': withVar('--n-hairline'),
+                'n-hairline-row': withVar('--n-hairline-row'),
+                'n-control': withVar('--n-control'),
+                'n-control-line': withVar('--n-control-line'),
+                'n-hover': withVar('--n-hover'),
                 'n-text': withVar('--n-text-0'),
                 'n-text-sub': withVar('--n-text-1'),
                 'n-muted': withVar('--n-muted'),
                 'n-accent': { DEFAULT: withVar('--n-accent'), light: withVar('--n-accent-light') },
                 'n-warn': withVar('--n-warn'),
+                'n-warn-mark': withVar('--n-warn-mark'),
                 'n-crit': withVar('--n-crit'),
                 'n-ok': withVar('--n-ok'),
 
@@ -113,6 +129,7 @@ export default {
                 sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
                 // v7.5 Nordic: mono signature for labels / table heads / badges
                 mono: ['var(--mono)'],
+                display: ['var(--font-head)'],
             },
             fontSize: {
                 '2xs': ['0.65rem', { lineHeight: '1rem' }],
@@ -120,15 +137,19 @@ export default {
             spacing: {
                 'sidebar': '256px',
                 'sidebar-collapsed': '72px',
+                'control': 'var(--n-control-h)', // 32px fine pointer, 44px coarse / phone
                 'touch': '44px',      // Minimum touch target (WCAG)
                 'touch-lg': '48px',   // Large touch target
                 'bottom-nav': '64px', // Bottom nav height
             },
             borderRadius: {
-                // v7.5 Nordic A+C hybrid measure tokens
-                'card': 'var(--n-radius-card)',
-                'btn': 'var(--n-radius-btn)',
-                'input': 'var(--n-radius-input)',
+                // Semantic radii: controls 12px, containers 16px. The generic sm..4xl scale is left as is
+                // (a global remap would move ~330 rounded-lg and ~100 bare rounded uses, small marks included).
+                'card': 'var(--n-radius-container)',
+                'container': 'var(--n-radius-container)',
+                'btn': 'var(--n-radius-control)',
+                'input': 'var(--n-radius-control)',
+                'control': 'var(--n-radius-control)',
                 'sm': '6px',
                 'md': '8px',
                 'lg': '12px',

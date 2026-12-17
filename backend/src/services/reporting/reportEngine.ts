@@ -110,7 +110,7 @@ async function generateWOSummary(filters: ReportFilters): Promise<ReportResult> 
       FROM work_orders wo
       JOIN facilities f ON f.id = wo."facilityId" AND f."companyId" = wo."companyId"
       WHERE wo."companyId" = ${companyId} AND wo."deletedAt" IS NULL
-        AND wo.status = 'COMPLETED' AND wo."completedDate" IS NOT NULL
+        AND wo.status = 'COMPLETED' AND wo."completedDate" >= wo."createdAt"
         AND f."companyId" = ${companyId} AND f."deletedAt" IS NULL AND f."isActive" = true
         ${filters.facilityId ? Prisma.sql`AND wo."facilityId" = ${filters.facilityId}` : Prisma.empty}
         ${filters.dateFrom ? Prisma.sql`AND wo."createdAt" >= ${filters.dateFrom}` : Prisma.empty}
@@ -163,7 +163,7 @@ async function generateWOSummary(filters: ReportFilters): Promise<ReportResult> 
         u.name,
         COUNT(*)::int AS assigned,
         COUNT(*) FILTER (WHERE wo.status = 'COMPLETED')::int AS completed,
-        COALESCE(AVG(EXTRACT(EPOCH FROM (wo."completedDate" - wo."createdAt")) / 3600) FILTER (WHERE wo.status = 'COMPLETED'), 0)::float AS "avgHours"
+        COALESCE(AVG(EXTRACT(EPOCH FROM (wo."completedDate" - wo."createdAt")) / 3600) FILTER (WHERE wo.status = 'COMPLETED' AND wo."completedDate" >= wo."createdAt"), 0)::float AS "avgHours"
       FROM work_orders wo
       JOIN users u ON u.id = wo."assignedToId"
       JOIN facilities f ON f.id = wo."facilityId" AND f."companyId" = wo."companyId"
