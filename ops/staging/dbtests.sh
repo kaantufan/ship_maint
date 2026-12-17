@@ -33,6 +33,7 @@ TMP="$(mktemp -d)"; chmod 700 "$TMP"
 cleanup() {
     local rc=$?
     set +e
+    trap - ERR  # the ERR trap assigns rc (dynamic scope): a harmless non-zero below turned a green run into exit 1
     docker rm -f -v "$RDC" "$PGC" >/dev/null 2>&1
     docker ps -aq --filter "label=${LABEL}" | xargs -r docker rm -f -v >/dev/null 2>&1 # runner/helper containers left by a timeout
     rm -rf "$TMP"

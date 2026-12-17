@@ -40,6 +40,7 @@ RC=0
 cleanup() {
     local rc=$?
     set +e
+    trap - ERR  # the ERR trap assigns rc (dynamic scope): a harmless non-zero below turned a green run into exit 1
     log "cleanup: removing every ${PFX}-* object"
     docker rm -f -v "$ROLD" "$RREDIS" "$RDB" >/dev/null 2>&1
     docker ps -aq --filter "label=${LABEL}" | xargs -r docker rm -f -v >/dev/null 2>&1
