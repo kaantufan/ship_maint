@@ -24,13 +24,13 @@ services:
         FROM ${TEST_IMAGE_NAME:?}
         RUN apk add --no-cache postgresql16-client
   gates: # linuxgates.sh: the test image plus the shell tools the root check:* scripts need
-    image: ${TEST_IMAGE_NAME:?}-gates2
+    image: ${TEST_IMAGE_NAME:?}-gates3
     build:
       context: .
       dockerfile_inline: |
         FROM ${TEST_IMAGE_NAME:?}
         # The tests call tools by their Ubuntu paths (/usr/bin/stat, /usr/bin/ssh-keygen): link /bin and /usr/bin both ways.
-        RUN apk add --no-cache bash jq git coreutils findutils grep sed gawk diffutils tar util-linux procps openssh-keygen openssh-client python3 curl \
+        RUN apk add --no-cache bash jq git coreutils findutils grep sed gawk diffutils tar util-linux procps openssh-keygen openssh-client python3 curl perl-utils \
             && for f in /bin/* /sbin/*; do [ -e "/usr/bin/$${f##*/}" ] || ln -s "$$f" "/usr/bin/$${f##*/}"; done \
             && for f in /usr/bin/*; do [ -e "/bin/$${f##*/}" ] || ln -s "$$f" "/bin/$${f##*/}"; done \
             && mkdir /work && chown node:node /work
