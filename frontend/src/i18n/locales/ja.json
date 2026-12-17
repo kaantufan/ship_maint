@@ -1106,7 +1106,8 @@
       "pending": "保留中",
       "approved": "承認済み",
       "rejected": "却下"
-    }
+    },
+    "emailAlreadyInUse": "このメールアドレスのユーザーは、このワークスペースにすでに存在します。再招待せず、一覧からそのアカウントを探してください。"
   },
   "personnel": {
     "title": "人員管理",
@@ -1180,7 +1181,7 @@
       "available": "残り{{count}}枠",
       "available_other": "残り{{count}}枠",
       "full": "空き枠はありません",
-      "description": "上限の対象は管理者、マネージャー、技術者です。依頼者と閲覧者は無料で、人数の制限はありません。保留中または無効なアカウントは含まれません。",
+      "description": "上限の対象は管理者、マネージャー、技術者で、まだ招待を承諾していない保留中のユーザーも含まれます。依頼者と閲覧者は無料で、人数の制限はありません。無効なアカウントは含まれません。",
       "loadFailed": "人員枠を読み込めませんでした。"
     },
     "allFacilities": "すべての施設",
@@ -1622,7 +1623,8 @@
     "WORK_ORDER_NOT_EXECUTABLE": "作業の完了後は、チェックリストの回答を送信できません。",
     "WORK_ORDER_EDIT_FORBIDDEN": "この作業指示書を編集できるのは、作成者、担当者、または「作業指示書を管理」権限を持つ人だけです。",
     "COMPANY_INACTIVE": "この会社の Neryth アカウントは有効ではありません。試用期間またはサブスクリプションが終了したか、アカウントが停止されています。Neryth サポート（support.neryth@gmail.com）にお問い合わせください。",
-    "CUTOVER_WRITES_BLOCKED": "Neryth の更新中のため、保存を一時的に停止しています。数分後にもう一度お試しください。"
+    "CUTOVER_WRITES_BLOCKED": "Neryth の更新中のため、保存を一時的に停止しています。数分後にもう一度お試しください。",
+    "ACCOUNT_LOCKED": "失敗した試行が多すぎます。このアカウントは一時的にロックされています。数分後にもう一度お試しください。"
   },
   "chat": {
     "helpAssistant": "ヘルプアシスタント",
@@ -1712,6 +1714,26 @@
       "withActiveWOs": "未完了の作業指示書がある設備",
       "criticalCount": "重要設備",
       "avgMTBF": "平均MTBF (日)"
+    },
+    "column": {
+      "name": "名前",
+      "assigned": "割り当て",
+      "completed": "完了",
+      "avgHours": "平均時間 (時間)",
+      "totalCost": "総コスト",
+      "woCount": "作業指示書",
+      "month": "月",
+      "cost": "コスト",
+      "consumed": "消費",
+      "remaining": "残り",
+      "category": "単位",
+      "count": "品目",
+      "totalValue": "在庫合計",
+      "total": "合計",
+      "met": "達成",
+      "compliance": "遵守率 (%)",
+      "lastFailure": "最終故障",
+      "value": "値"
     }
   },
   "sector": {

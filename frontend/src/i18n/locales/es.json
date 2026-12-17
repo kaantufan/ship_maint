@@ -1106,7 +1106,8 @@
       "pending": "Pendiente",
       "approved": "Aprobado",
       "rejected": "Rechazado"
-    }
+    },
+    "emailAlreadyInUse": "Ya existe un usuario con este correo en este espacio de trabajo. Busque esa cuenta en la lista en lugar de invitar de nuevo."
   },
   "personnel": {
     "title": "Gestion de personal",
@@ -1180,7 +1181,7 @@
       "available": "{{count}} plaza disponible",
       "available_other": "{{count}} plazas disponibles",
       "full": "No quedan plazas disponibles",
-      "description": "Cuentan para el límite los administradores, gerentes y técnicos. Los solicitantes y observadores son gratuitos e ilimitados. Las cuentas pendientes e inactivas no cuentan.",
+      "description": "Cuentan para el límite los administradores, gerentes y técnicos, también los invitados que aún no han aceptado. Los solicitantes y observadores son gratuitos e ilimitados. Las cuentas inactivas no cuentan.",
       "loadFailed": "No se pudo cargar la capacidad de personal."
     },
     "allFacilities": "Todas las instalaciones",
@@ -1622,7 +1623,8 @@
     "WORK_ORDER_NOT_EXECUTABLE": "No se pueden enviar respuestas de la lista de verificación después de terminar el trabajo.",
     "WORK_ORDER_EDIT_FORBIDDEN": "Solo quien creó la orden de trabajo, la persona asignada o un gestor de órdenes de trabajo puede editarla.",
     "COMPANY_INACTIVE": "La cuenta de Neryth de esta empresa no está activa: el periodo de prueba o la suscripción ha terminado, o la cuenta está suspendida. Contacte con el soporte de Neryth en support.neryth@gmail.com.",
-    "CUTOVER_WRITES_BLOCKED": "Guardar está en pausa durante un momento mientras se actualiza Neryth. Vuelva a intentarlo en unos minutos."
+    "CUTOVER_WRITES_BLOCKED": "Guardar está en pausa durante un momento mientras se actualiza Neryth. Vuelva a intentarlo en unos minutos.",
+    "ACCOUNT_LOCKED": "Demasiados intentos fallidos. Esta cuenta está bloqueada temporalmente. Inténtelo de nuevo en unos minutos."
   },
   "chat": {
     "helpAssistant": "Asistente de ayuda",
@@ -1712,6 +1714,26 @@
       "withActiveWOs": "Con órdenes de trabajo abiertas",
       "criticalCount": "Equipos críticos",
       "avgMTBF": "MTBF medio (días)"
+    },
+    "column": {
+      "name": "Nombre",
+      "assigned": "Asignadas",
+      "completed": "Completadas",
+      "avgHours": "Horas medias",
+      "totalCost": "Costo total",
+      "woCount": "Órdenes de trabajo",
+      "month": "Mes",
+      "cost": "Costo",
+      "consumed": "Consumido",
+      "remaining": "Restante",
+      "category": "Unidad",
+      "count": "Artículos",
+      "totalValue": "Existencias totales",
+      "total": "Total",
+      "met": "Cumplidas",
+      "compliance": "Cumplimiento (%)",
+      "lastFailure": "Última falla",
+      "value": "Valor"
     }
   },
   "sector": {

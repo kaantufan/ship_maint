@@ -1106,7 +1106,8 @@
       "pending": "Ausstehend",
       "approved": "Genehmigt",
       "rejected": "Abgelehnt"
-    }
+    },
+    "emailAlreadyInUse": "In diesem Arbeitsbereich gibt es bereits einen Benutzer mit dieser E-Mail-Adresse. Suchen Sie das Konto in der Liste, statt erneut einzuladen."
   },
   "personnel": {
     "title": "Personalverwaltung",
@@ -1180,7 +1181,7 @@
       "available": "{{count}} Platz verfügbar",
       "available_other": "{{count}} Plätze verfügbar",
       "full": "Keine Plätze verfügbar",
-      "description": "Auf das Limit zählen Admins, Manager und Techniker. Antragsteller und Betrachter sind kostenlos und unbegrenzt. Ausstehende und inaktive Konten zählen nicht.",
+      "description": "Auf das Limit zählen Admins, Manager und Techniker, auch eingeladene Personen, die die Einladung noch nicht angenommen haben. Antragsteller und Betrachter sind kostenlos und unbegrenzt. Inaktive Konten zählen nicht.",
       "loadFailed": "Die Personalkapazität konnte nicht geladen werden."
     },
     "allFacilities": "Alle Standorte",
@@ -1622,7 +1623,8 @@
     "WORK_ORDER_NOT_EXECUTABLE": "Checklistenantworten können nach Abschluss der Arbeit nicht mehr gesendet werden.",
     "WORK_ORDER_EDIT_FORBIDDEN": "Nur die Person, die den Arbeitsauftrag erstellt hat, die zugewiesene Person oder ein Arbeitsauftragsverwalter kann ihn bearbeiten.",
     "COMPANY_INACTIVE": "Das Neryth-Konto dieses Unternehmens ist nicht aktiv: Der Testzeitraum oder das Abonnement ist abgelaufen oder das Konto ist gesperrt. Wenden Sie sich an den Neryth-Support: support.neryth@gmail.com.",
-    "CUTOVER_WRITES_BLOCKED": "Speichern ist kurzzeitig angehalten, während Neryth aktualisiert wird. Versuchen Sie es in ein paar Minuten erneut."
+    "CUTOVER_WRITES_BLOCKED": "Speichern ist kurzzeitig angehalten, während Neryth aktualisiert wird. Versuchen Sie es in ein paar Minuten erneut.",
+    "ACCOUNT_LOCKED": "Zu viele fehlgeschlagene Versuche. Dieses Konto ist vorübergehend gesperrt. Versuchen Sie es in einigen Minuten erneut."
   },
   "chat": {
     "helpAssistant": "Hilfe-Assistent",
@@ -1712,6 +1714,26 @@
       "withActiveWOs": "Mit offenen Arbeitsaufträgen",
       "criticalCount": "Kritische Anlagen",
       "avgMTBF": "Ø MTBF (Tage)"
+    },
+    "column": {
+      "name": "Name",
+      "assigned": "Zugewiesen",
+      "completed": "Abgeschlossen",
+      "avgHours": "Ø Stunden",
+      "totalCost": "Gesamtkosten",
+      "woCount": "Arbeitsaufträge",
+      "month": "Monat",
+      "cost": "Kosten",
+      "consumed": "Verbraucht",
+      "remaining": "Verbleibend",
+      "category": "Einheit",
+      "count": "Positionen",
+      "totalValue": "Gesamtbestand",
+      "total": "Gesamt",
+      "met": "Eingehalten",
+      "compliance": "Einhaltung (%)",
+      "lastFailure": "Letzte Störung",
+      "value": "Wert"
     }
   },
   "sector": {

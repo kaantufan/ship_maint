@@ -1106,7 +1106,8 @@
       "pending": "대기 중",
       "approved": "승인됨",
       "rejected": "거부됨"
-    }
+    },
+    "emailAlreadyInUse": "이 이메일 주소를 사용하는 사용자가 이 워크스페이스에 이미 있습니다. 다시 초대하지 말고 목록에서 해당 계정을 찾으세요."
   },
   "personnel": {
     "title": "인원 관리",
@@ -1180,7 +1181,7 @@
       "available": "{{count}}자리 남음",
       "available_other": "{{count}}자리 남음",
       "full": "남은 자리가 없습니다",
-      "description": "한도에는 관리자, 매니저, 기술자가 포함됩니다. 요청자와 뷰어는 무료이며 인원 제한이 없습니다. 대기 중이거나 비활성 계정은 포함되지 않습니다.",
+      "description": "한도에는 관리자, 매니저, 기술자가 포함되며, 아직 초대를 수락하지 않은 대기 중인 사용자도 포함됩니다. 요청자와 뷰어는 무료이며 인원 제한이 없습니다. 비활성 계정은 포함되지 않습니다.",
       "loadFailed": "인원 용량을 불러오지 못했습니다."
     },
     "allFacilities": "모든 시설",
@@ -1622,7 +1623,8 @@
     "WORK_ORDER_NOT_EXECUTABLE": "작업이 끝난 후에는 체크리스트 응답을 보낼 수 없습니다.",
     "WORK_ORDER_EDIT_FORBIDDEN": "이 작업 지시서는 작성자, 담당자 또는 '작업 지시 관리' 권한이 있는 사람만 수정할 수 있습니다.",
     "COMPANY_INACTIVE": "이 회사의 Neryth 계정이 활성 상태가 아닙니다. 체험 기간 또는 구독이 종료되었거나 계정이 정지되었습니다. Neryth 지원팀(support.neryth@gmail.com)에 문의하세요.",
-    "CUTOVER_WRITES_BLOCKED": "Neryth 업데이트 중이라 저장이 잠시 중단되었습니다. 몇 분 후 다시 시도하세요."
+    "CUTOVER_WRITES_BLOCKED": "Neryth 업데이트 중이라 저장이 잠시 중단되었습니다. 몇 분 후 다시 시도하세요.",
+    "ACCOUNT_LOCKED": "실패한 시도가 너무 많습니다. 이 계정은 일시적으로 잠겼습니다. 몇 분 후에 다시 시도하세요."
   },
   "chat": {
     "helpAssistant": "도움말 도우미",
@@ -1712,6 +1714,26 @@
       "withActiveWOs": "진행 중인 작업 지시서가 있는 장비",
       "criticalCount": "핵심 장비",
       "avgMTBF": "평균 MTBF (일)"
+    },
+    "column": {
+      "name": "이름",
+      "assigned": "할당",
+      "completed": "완료",
+      "avgHours": "평균 시간 (시간)",
+      "totalCost": "총 비용",
+      "woCount": "작업 지시서",
+      "month": "월",
+      "cost": "비용",
+      "consumed": "소비",
+      "remaining": "잔량",
+      "category": "단위",
+      "count": "품목",
+      "totalValue": "총 재고",
+      "total": "합계",
+      "met": "준수",
+      "compliance": "준수율 (%)",
+      "lastFailure": "최근 고장",
+      "value": "값"
     }
   },
   "sector": {

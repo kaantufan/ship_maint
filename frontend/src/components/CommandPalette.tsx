@@ -25,6 +25,9 @@ import { foldForSearch } from '../lib/format';
 // v7.4 A24: CommandItem + buildPaletteCommands moved to lib/paletteCommands
 // (own module so test mocks of CommandPalette don't break ShortcutHelpModal).
 
+/** Wait this long after the last keystroke before asking the server (one request per word, not per key). */
+export const RECORD_SEARCH_DEBOUNCE_MS = 250;
+
 export default function CommandPalette({ capabilities }: { capabilities?: CapabilityMap }) {
     const [isOpen, setIsOpen] = useState(false);
     const [search, setSearch] = useState('');
@@ -41,15 +44,23 @@ export default function CommandPalette({ capabilities }: { capabilities?: Capabi
         [terminology, currentSector, t, capabilities, currentFacilityId]
     );
 
-    // v7.4 A12 — global record search (debounced via React state + staleTime)
+    // v7.4 A12 — global record search. The query key follows the debounced text, so a slow answer for an
+    // older text can never replace the result of the current one (each text is its own cache entry).
     const trimmed = search.trim();
-    const { data: recordData, isFetching: recordsLoading } = useQuery({
-        queryKey: ['global-search', trimmed],
-        queryFn: ({ signal }) => searchAPI.global(trimmed, signal),
-        enabled: isOpen && trimmed.length >= 2,
+    const [debouncedQuery, setDebouncedQuery] = useState('');
+    useEffect(() => {
+        const timer = setTimeout(() => setDebouncedQuery(trimmed), RECORD_SEARCH_DEBOUNCE_MS);
+        return () => clearTimeout(timer);
+    }, [trimmed]);
+    const { data: recordData, isFetching: fetching } = useQuery({
+        queryKey: ['global-search', debouncedQuery],
+        queryFn: ({ signal }) => searchAPI.global(debouncedQuery, signal),
+        enabled: isOpen && debouncedQuery.length >= 2,
         staleTime: 15_000,
         placeholderData: (prev) => prev,
     });
+
+    const recordsLoading = fetching || trimmed !== debouncedQuery;
 
     const recordItems = useMemo<CommandItem[]>(() => {
         if (trimmed.length < 2 || !recordData?.data) return [];

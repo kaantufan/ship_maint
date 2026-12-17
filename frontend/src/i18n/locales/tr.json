@@ -1146,7 +1146,8 @@
       "pending": "Bekliyor",
       "approved": "Onaylandı",
       "rejected": "Reddedildi"
-    }
+    },
+    "emailAlreadyInUse": "Bu e-posta adresine sahip bir kullanıcı bu çalışma alanında zaten var. Yeniden davet etmek yerine listede o hesabı bulun."
   },
   "personnel": {
     "title": "Personel Yönetimi",
@@ -1220,7 +1221,7 @@
       "available": "{{count}} kişilik boş yer var",
       "available_other": "{{count}} kişilik boş yer var",
       "full": "Boş yer kalmadı",
-      "description": "Sınıra yöneticiler, müdürler ve teknisyenler sayılır. Talep edenler ve görüntüleyiciler ücretsiz ve sınırsızdır. Bekleyen ve pasif hesaplar sayılmaz.",
+      "description": "Sınıra yöneticiler, müdürler ve teknisyenler sayılır; henüz daveti kabul etmemiş bekleyen kullanıcılar da dahildir. Talep edenler ve görüntüleyiciler ücretsiz ve sınırsızdır. Pasif hesaplar sayılmaz.",
       "loadFailed": "Personel kontenjanı yüklenemedi."
     },
     "allFacilities": "Tüm tesisler",
@@ -1973,7 +1974,8 @@
     "WORK_ORDER_NOT_EXECUTABLE": "İş tamamlandıktan sonra kontrol listesi yanıtları gönderilemez.",
     "WORK_ORDER_EDIT_FORBIDDEN": "Bu iş emrini yalnızca oluşturan kişi, atanan kişi ya da iş emirlerini yönetme izni olan biri düzenleyebilir.",
     "COMPANY_INACTIVE": "Bu şirketin Neryth hesabı aktif değil: deneme süresi ya da abonelik sona ermiş veya hesap askıya alınmış. Neryth destekle support.neryth@gmail.com adresinden iletişime geçin.",
-    "CUTOVER_WRITES_BLOCKED": "Neryth güncellenirken kaydetme kısa bir süre için durduruldu. Birkaç dakika sonra tekrar deneyin."
+    "CUTOVER_WRITES_BLOCKED": "Neryth güncellenirken kaydetme kısa bir süre için durduruldu. Birkaç dakika sonra tekrar deneyin.",
+    "ACCOUNT_LOCKED": "Çok fazla başarısız deneme yapıldı. Hesap geçici olarak kilitlendi. Birkaç dakika sonra tekrar deneyin."
   },
   "photos": {
     "title": "Fotoğraflar",
@@ -2116,6 +2118,26 @@
       "withActiveWOs": "Açık iş emri olan",
       "criticalCount": "Kritik ekipman",
       "avgMTBF": "Ort. MTBF (gün)"
+    },
+    "column": {
+      "name": "Ad",
+      "assigned": "Atanan",
+      "completed": "Tamamlanan",
+      "avgHours": "Ort. süre (sa)",
+      "totalCost": "Toplam maliyet",
+      "woCount": "İş emri",
+      "month": "Ay",
+      "cost": "Maliyet",
+      "consumed": "Tüketilen",
+      "remaining": "Kalan",
+      "category": "Birim",
+      "count": "Kalem",
+      "totalValue": "Toplam stok",
+      "total": "Toplam",
+      "met": "Karşılanan",
+      "compliance": "Uyum (%)",
+      "lastFailure": "Son arıza",
+      "value": "Değer"
     }
   },
   "notifications": {

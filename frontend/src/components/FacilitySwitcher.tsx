@@ -155,10 +155,12 @@ export default function FacilitySwitcher() {
         <Buildings className="w-4 h-4 text-n-muted flex-shrink-0" />
         {currentFacility ? (
           <div className="flex items-center gap-2 min-w-0">
-            <span className="text-n-text font-medium truncate max-w-[140px]">
+            <span className="text-n-text font-medium truncate max-w-[96px] lg:max-w-[140px]">
               {currentFacility.name}
             </span>
-            <SectorBadge sector={currentFacility.sector} />
+            <span className="hidden lg:inline-flex">
+              <SectorBadge sector={currentFacility.sector} />
+            </span>
           </div>
         ) : (
           <span className="text-n-muted font-medium">{i18t('facilities.selectFacility')}</span>

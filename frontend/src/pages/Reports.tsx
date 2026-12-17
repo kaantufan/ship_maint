@@ -16,7 +16,7 @@ import {
 } from '@phosphor-icons/react';
 import toast from 'react-hot-toast';
 import ConfirmDialog from '../components/ConfirmDialog';
-import { formatDate } from '../lib/format';
+import { formatDate, formatNumber } from '../lib/format';
 
 type TabKey = 'generate' | 'saved';
 
@@ -29,6 +29,19 @@ const REPORT_TYPES = [
 ] as const;
 
 type ReportType = typeof REPORT_TYPES[number];
+
+// Numeric columns that arrive as strings (SQL numeric) and the date column; everything else is shown as is.
+const NUMERIC_STRING_COLUMNS = new Set(['consumed', 'remaining', 'totalValue']);
+
+/** Table cell text: localized numbers (no float noise) and dates; other values unchanged. */
+export function formatReportCell(column: string, value: unknown): string {
+    if (typeof value === 'number' && Number.isFinite(value)) return formatNumber(value, { maximumFractionDigits: 2 });
+    if (typeof value === 'string' && NUMERIC_STRING_COLUMNS.has(column) && value.trim() !== '' && Number.isFinite(Number(value))) {
+        return formatNumber(Number(value), { maximumFractionDigits: 2 });
+    }
+    if (typeof value === 'string' && column === 'lastFailure') return formatDate(value);
+    return formatReportValue(value);
+}
 
 export const MAX_CLIENT_EXPORT_BYTES = 5 * 1024 * 1024;
 
@@ -278,10 +291,11 @@ export default function Reports() {
     const metricLabel = (key: string) => t(`report.metric.${key}`, {
         defaultValue: key.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, (c) => c.toUpperCase()),
     });
-    const cellValue = (value: unknown) => (
+    const columnLabel = (key: string) => t(`report.column.${key}`, { defaultValue: key });
+    const cellValue = (column: string, value: unknown) => (
         typeof value === 'string' && /^[A-Z][A-Z_]+$/.test(value)
             ? t(`status.${value}`, { defaultValue: value })
-            : formatReportValue(value)
+            : formatReportCell(column, value)
     );
     const savedTypeLabel = (apiType: string) => {
         const key = (Object.keys(REPORT_TYPE_API_MAP) as ReportType[]).find((k) => REPORT_TYPE_API_MAP[k] === apiType);
@@ -629,7 +643,7 @@ export default function Reports() {
                                                             key={col}
                                                             className="text-left px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider"
                                                         >
-                                                            {col}
+                                                            {columnLabel(col)}
                                                         </th>
                                                     ))}
                                                 </tr>
@@ -639,7 +653,7 @@ export default function Reports() {
                                                     <tr key={idx} className="hover:bg-n-accent/[0.09] transition-colors">
                                                         {generatedResult.columns.map((col) => (
                                                             <td key={col} className="px-4 py-3 text-n-text">
-                                                                {cellValue(row[col])}
+                                                                {cellValue(col, row[col])}
                                                             </td>
                                                         ))}
                                                     </tr>

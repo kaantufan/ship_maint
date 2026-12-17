@@ -1106,7 +1106,8 @@
       "pending": "En attente",
       "approved": "Approuvé",
       "rejected": "Rejeté"
-    }
+    },
+    "emailAlreadyInUse": "Un utilisateur avec cette adresse e-mail existe déjà dans cet espace de travail. Retrouvez ce compte dans la liste au lieu de réinviter."
   },
   "personnel": {
     "title": "Gestion du personnel",
@@ -1180,7 +1181,7 @@
       "available": "{{count}} place disponible",
       "available_other": "{{count}} places disponibles",
       "full": "Aucune place disponible",
-      "description": "Les administrateurs, responsables et techniciens comptent dans la limite. Les demandeurs et observateurs sont gratuits et illimités. Les comptes en attente et inactifs ne comptent pas.",
+      "description": "Les administrateurs, responsables et techniciens comptent dans la limite, y compris les personnes invitées qui n'ont pas encore accepté. Les demandeurs et observateurs sont gratuits et illimités. Les comptes inactifs ne comptent pas.",
       "loadFailed": "La capacité du personnel n’a pas pu être chargée."
     },
     "allFacilities": "Toutes les installations",
@@ -1622,7 +1623,8 @@
     "WORK_ORDER_NOT_EXECUTABLE": "Les réponses de la liste de contrôle ne peuvent plus être envoyées une fois le travail terminé.",
     "WORK_ORDER_EDIT_FORBIDDEN": "Seuls la personne qui a créé l’ordre de travail, la personne assignée ou un gestionnaire des ordres de travail peuvent le modifier.",
     "COMPANY_INACTIVE": "Le compte Neryth de cette entreprise n’est pas actif : la période d’essai ou l’abonnement est terminé, ou le compte est suspendu. Contactez le support Neryth à support.neryth@gmail.com.",
-    "CUTOVER_WRITES_BLOCKED": "L’enregistrement est suspendu un court instant pendant la mise à jour de Neryth. Réessayez dans quelques minutes."
+    "CUTOVER_WRITES_BLOCKED": "L’enregistrement est suspendu un court instant pendant la mise à jour de Neryth. Réessayez dans quelques minutes.",
+    "ACCOUNT_LOCKED": "Trop de tentatives échouées. Ce compte est temporairement verrouillé. Réessayez dans quelques minutes."
   },
   "chat": {
     "helpAssistant": "Assistant d'aide",
@@ -1712,6 +1714,26 @@
       "withActiveWOs": "Avec ordres de travail ouverts",
       "criticalCount": "Équipements critiques",
       "avgMTBF": "MTBF moyen (jours)"
+    },
+    "column": {
+      "name": "Nom",
+      "assigned": "Assignés",
+      "completed": "Terminés",
+      "avgHours": "Heures moy.",
+      "totalCost": "Coût total",
+      "woCount": "Ordres de travail",
+      "month": "Mois",
+      "cost": "Coût",
+      "consumed": "Consommé",
+      "remaining": "Restant",
+      "category": "Unité",
+      "count": "Articles",
+      "totalValue": "Stock total",
+      "total": "Total",
+      "met": "Respectés",
+      "compliance": "Conformité (%)",
+      "lastFailure": "Dernière panne",
+      "value": "Valeur"
     }
   },
   "sector": {

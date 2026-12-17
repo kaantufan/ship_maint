@@ -119,12 +119,12 @@ Also asked: new work order, create a work order, add a job, how do I make a work
 You need to be a Technician or above with the create permission.
 1. Open Work Orders and click "New Work Order".
 2. Fill in the required Title and Facility. Optional: type (Planned, Corrective, Emergency), priority (Low, Medium, High, Critical), system or part, description, dates, estimated hours, checklist steps and notes.
-3. Save.
-A "Repeat Issue Detected" warning appears when the same part had a similar problem within 90 days. A new order starts as Draft.
+3. Click "Create" to open the work order right away, or "Save as draft" to keep it as a draft for now.
+A "Repeat Issue Detected" warning appears when the same part had a similar problem within 90 days. A work order saved with "Create" starts as Open; only "Save as draft" makes it a Draft.
 
 ## What do the work order statuses mean (Draft, Open, In Progress, Completed, Cancelled)?
 Also asked: work order status, what is draft, what does open mean, in progress, completed work order, cancelled, work order flow, why is my work order in draft, can I edit a completed work order
-Flow: Draft, then Open, then In Progress, then Completed.
+Flow: Draft (only if you chose "Save as draft"), then Open, then In Progress, then Completed. A work order created with "Create" starts as Open.
 - Draft: created but not released. It is not shown in the mobile app.
 - Open: released and ready to be worked.
 - In Progress: someone has started the work.
@@ -135,8 +135,8 @@ The list can be shown as List or Kanban with the "List view" and "Kanban view" b
 ## How do I start, continue and complete a work order on the web?
 Also asked: start work order, begin a work order, continue work order, complete work order, close a work order, finish a job on the website, work order buttons, how to complete work order
 On the work order detail page the main button depends on the status:
-1. Draft: click "Start". It becomes Open.
-2. Open: click "Continue". It becomes In Progress.
+1. Draft: click "Release". It becomes Open.
+2. Open: click "Start work". It becomes In Progress.
 3. In Progress: click "Complete".
 In the Complete dialog enter the work description, the actual duration (hours) and notes. All checklist steps must be ticked and all timers stopped first. The web "Complete" does not require evidence files. If the order is linked to a part, completing also adds an entry to the Maintenance page for a manager to review. If someone else changed the order meanwhile, the page refreshes and says it was modified by another user.
 
@@ -154,7 +154,7 @@ Checklist templates from the Checklists page are not applied to work orders auto
 
 ## Why can't I see my work order on the mobile app?
 Also asked: my technician cannot see the job I gave him, why is the work order I created not showing in the app on my phone, work order not showing on phone, missing work order mobile, why is the job not on the app, my assigned work order does not appear, work order not visible on mobile, where is my work order
-Most often the work order is still in Draft. Drafts are not shown in the mobile app. It becomes visible when it is released: click "Start" on the web (it becomes Open) or assign a person to it.
+Most often the work order is still in Draft. Drafts are not shown in the mobile app. It becomes visible when it is released: click "Release" on the web (it becomes Open) or assign a person to it.
 Also check:
 - The mobile My Work list shows Open, In Progress and On hold orders only.
 - Technicians see orders assigned to them under "Assigned"; Managers and above also have "Facility".

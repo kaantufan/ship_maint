@@ -1106,7 +1106,8 @@
       "pending": "Pendente",
       "approved": "Aprovado",
       "rejected": "Rejeitado"
-    }
+    },
+    "emailAlreadyInUse": "Já existe um usuário com este e-mail neste espaço de trabalho. Procure essa conta na lista em vez de convidar novamente."
   },
   "personnel": {
     "title": "Gestao de pessoal",
@@ -1180,7 +1181,7 @@
       "available": "{{count}} vaga disponível",
       "available_other": "{{count}} vagas disponíveis",
       "full": "Não há vagas disponíveis",
-      "description": "Contam no limite administradores, gerentes e técnicos. Solicitantes e visualizadores são gratuitos e ilimitados. Contas pendentes e inativas não contam.",
+      "description": "Contam no limite administradores, gerentes e técnicos, inclusive os convidados que ainda não aceitaram. Solicitantes e visualizadores são gratuitos e ilimitados. Contas inativas não contam.",
       "loadFailed": "Não foi possível carregar a capacidade de pessoal."
     },
     "allFacilities": "Todas as instalações",
@@ -1622,7 +1623,8 @@
     "WORK_ORDER_NOT_EXECUTABLE": "As respostas da lista de verificação não podem ser enviadas depois que o trabalho for concluído.",
     "WORK_ORDER_EDIT_FORBIDDEN": "Somente quem criou a ordem de trabalho, a pessoa atribuída ou um gestor de ordens de trabalho pode editá-la.",
     "COMPANY_INACTIVE": "A conta Neryth desta empresa não está ativa: o período de teste ou a assinatura terminou, ou a conta está suspensa. Fale com o suporte da Neryth em support.neryth@gmail.com.",
-    "CUTOVER_WRITES_BLOCKED": "Salvar está pausado por um curto período enquanto a Neryth é atualizada. Tente novamente em alguns minutos."
+    "CUTOVER_WRITES_BLOCKED": "Salvar está pausado por um curto período enquanto a Neryth é atualizada. Tente novamente em alguns minutos.",
+    "ACCOUNT_LOCKED": "Muitas tentativas malsucedidas. Esta conta está temporariamente bloqueada. Tente novamente em alguns minutos."
   },
   "chat": {
     "helpAssistant": "Assistente de ajuda",
@@ -1712,6 +1714,26 @@
       "withActiveWOs": "Com ordens de serviço abertas",
       "criticalCount": "Equipamentos críticos",
       "avgMTBF": "MTBF médio (dias)"
+    },
+    "column": {
+      "name": "Nome",
+      "assigned": "Atribuídas",
+      "completed": "Concluídas",
+      "avgHours": "Horas médias",
+      "totalCost": "Custo total",
+      "woCount": "Ordens de serviço",
+      "month": "Mês",
+      "cost": "Custo",
+      "consumed": "Consumido",
+      "remaining": "Restante",
+      "category": "Unidade",
+      "count": "Itens",
+      "totalValue": "Estoque total",
+      "total": "Total",
+      "met": "Cumpridas",
+      "compliance": "Conformidade (%)",
+      "lastFailure": "Última falha",
+      "value": "Valor"
     }
   },
   "sector": {

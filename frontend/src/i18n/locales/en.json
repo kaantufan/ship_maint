@@ -1146,7 +1146,8 @@
       "pending": "Pending",
       "approved": "Approved",
       "rejected": "Rejected"
-    }
+    },
+    "emailAlreadyInUse": "A user with this email already exists in this workspace. Find that account in the list instead of inviting again."
   },
   "personnel": {
     "title": "Personnel Management",
@@ -1220,7 +1221,7 @@
       "available": "{{count}} place available",
       "available_other": "{{count}} places available",
       "full": "No places available",
-      "description": "Admins, managers and technicians count toward the limit. Requesters and viewers are free and unlimited. Pending and inactive accounts do not count.",
+      "description": "Admins, managers and technicians count toward the limit, including invited people who have not accepted yet. Requesters and viewers are free and unlimited. Inactive accounts do not count.",
       "loadFailed": "Personnel capacity could not be loaded."
     },
     "allFacilities": "All facilities",
@@ -1973,7 +1974,8 @@
     "WORK_ORDER_NOT_EXECUTABLE": "Checklist answers cannot be sent after the work is finished.",
     "WORK_ORDER_EDIT_FORBIDDEN": "Only the work order's creator, its assignee or someone with the permission to manage work orders can edit it.",
     "COMPANY_INACTIVE": "This company's Neryth account is not active: the trial or subscription has ended, or the account is suspended. Contact Neryth support at support.neryth@gmail.com.",
-    "CUTOVER_WRITES_BLOCKED": "Saving is paused for a short time while Neryth is being updated. Try again in a few minutes."
+    "CUTOVER_WRITES_BLOCKED": "Saving is paused for a short time while Neryth is being updated. Try again in a few minutes.",
+    "ACCOUNT_LOCKED": "Too many failed attempts. This account is temporarily locked. Try again in a few minutes."
   },
   "photos": {
     "title": "Photos",
@@ -2116,6 +2118,26 @@
       "withActiveWOs": "With open work orders",
       "criticalCount": "Critical equipment",
       "avgMTBF": "Avg. MTBF (days)"
+    },
+    "column": {
+      "name": "Name",
+      "assigned": "Assigned",
+      "completed": "Completed",
+      "avgHours": "Avg. hours",
+      "totalCost": "Total cost",
+      "woCount": "Work orders",
+      "month": "Month",
+      "cost": "Cost",
+      "consumed": "Consumed",
+      "remaining": "Remaining",
+      "category": "Unit",
+      "count": "Items",
+      "totalValue": "Total stock",
+      "total": "Total",
+      "met": "Met",
+      "compliance": "Compliance (%)",
+      "lastFailure": "Last failure",
+      "value": "Value"
     }
   },
   "sector": {

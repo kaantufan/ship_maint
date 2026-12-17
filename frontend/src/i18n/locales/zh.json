@@ -1106,7 +1106,8 @@
       "pending": "待处理",
       "approved": "已批准",
       "rejected": "已拒绝"
-    }
+    },
+    "emailAlreadyInUse": "此工作区中已存在使用该邮箱的用户。请在列表中查找该账户，而不是再次邀请。"
   },
   "personnel": {
     "title": "人员管理",
@@ -1180,7 +1181,7 @@
       "available": "剩余 {{count}} 个名额",
       "available_other": "剩余 {{count}} 个名额",
       "full": "没有可用名额",
-      "description": "计入限额的是管理员、经理和技术员。请求者和查看者免费且不限人数。待处理和停用账户不计入。",
+      "description": "计入限额的是管理员、经理和技术员，包括尚未接受邀请的待处理用户。请求者和查看者免费且不限人数。停用账户不计入。",
       "loadFailed": "无法加载人员容量。"
     },
     "allFacilities": "全部设施",
@@ -1622,7 +1623,8 @@
     "WORK_ORDER_NOT_EXECUTABLE": "工作完成后无法再提交检查清单答案。",
     "WORK_ORDER_EDIT_FORBIDDEN": "只有工单的创建人、被分配人员或拥有“管理工单”权限的人员可以编辑此工单。",
     "COMPANY_INACTIVE": "该公司的 Neryth 账户未激活：试用期或订阅已结束，或账户已被暂停。请联系 Neryth 支持：support.neryth@gmail.com。",
-    "CUTOVER_WRITES_BLOCKED": "Neryth 正在更新，保存功能暂时停用。请几分钟后重试。"
+    "CUTOVER_WRITES_BLOCKED": "Neryth 正在更新，保存功能暂时停用。请几分钟后重试。",
+    "ACCOUNT_LOCKED": "失败尝试次数过多，此账户已被暂时锁定。请几分钟后再试。"
   },
   "chat": {
     "helpAssistant": "帮助助手",
@@ -1712,6 +1714,26 @@
       "withActiveWOs": "有未结工单的设备",
       "criticalCount": "关键设备",
       "avgMTBF": "平均 MTBF（天）"
+    },
+    "column": {
+      "name": "名称",
+      "assigned": "已分配",
+      "completed": "已完成",
+      "avgHours": "平均小时数",
+      "totalCost": "总成本",
+      "woCount": "工单",
+      "month": "月份",
+      "cost": "成本",
+      "consumed": "已消耗",
+      "remaining": "剩余",
+      "category": "单位",
+      "count": "物品",
+      "totalValue": "库存总量",
+      "total": "总计",
+      "met": "已达成",
+      "compliance": "达成率 (%)",
+      "lastFailure": "最近故障",
+      "value": "值"
     }
   },
   "sector": {
