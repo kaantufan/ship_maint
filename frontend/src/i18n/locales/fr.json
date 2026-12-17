@@ -1624,7 +1624,8 @@
     "WORK_ORDER_EDIT_FORBIDDEN": "Seuls la personne qui a créé l’ordre de travail, la personne assignée ou un gestionnaire des ordres de travail peuvent le modifier.",
     "COMPANY_INACTIVE": "Le compte Neryth de cette entreprise n’est pas actif : la période d’essai ou l’abonnement est terminé, ou le compte est suspendu. Contactez le support Neryth à support.neryth@gmail.com.",
     "CUTOVER_WRITES_BLOCKED": "L’enregistrement est suspendu un court instant pendant la mise à jour de Neryth. Réessayez dans quelques minutes.",
-    "ACCOUNT_LOCKED": "Trop de tentatives échouées. Ce compte est temporairement verrouillé. Réessayez dans quelques minutes."
+    "ACCOUNT_LOCKED": "Trop de tentatives échouées. Réessayez plus tard.",
+    "ACCOUNT_LOCKED_RETRY": "Trop de tentatives échouées. Réessayez dans {{duration}}."
   },
   "chat": {
     "helpAssistant": "Assistant d'aide",
@@ -1733,7 +1734,8 @@
       "met": "Respectés",
       "compliance": "Conformité (%)",
       "lastFailure": "Dernière panne",
-      "value": "Valeur"
+      "value": "Valeur",
+      "status": "Statut"
     }
   },
   "sector": {

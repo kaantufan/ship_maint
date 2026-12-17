@@ -1,4 +1,5 @@
 import i18next from 'i18next';
+import { formatNumber } from './format';
 
 type ApiErrorBody = {
     error?: string | { code?: unknown; message?: unknown };
@@ -71,6 +72,8 @@ const STATUS_FALLBACK_CODES: Record<number, string> = { 403: 'FORBIDDEN', 404: '
  * for the HTTP status (or the generic one).
  */
 export function localizeApiErrorMessage(code: unknown, message: string, status?: number): string {
+    const lockout = code === 'ACCOUNT_LOCKED' ? lockoutWaitText(message) : null;
+    if (lockout) return lockout;
     const key = typeof code === 'string' ? `errors.${code}` : '';
     if (key && i18next.exists(key)) return i18next.t(key);
     const language = i18next.resolvedLanguage || i18next.language;
@@ -82,6 +85,23 @@ export function localizeApiErrorMessage(code: unknown, message: string, status?:
         if (i18next.exists('errors.generic')) return i18next.t('errors.generic');
     }
     return message;
+}
+
+/**
+ * The sign-in lockout (429) names its wait only inside the English message ("... in N minutes."; the response has no
+ * structured field or Retry-After). Read N and show it as a localized duration; over an hour is shown in hours, rounded up
+ * so nobody retries early. No number (re-authentication lockouts) falls through to the plain translated text.
+ */
+function lockoutWaitText(message: string): string | null {
+    const minutes = Number(/(\d+)\s+minutes?\b/i.exec(message)?.[1]);
+    if (!Number.isFinite(minutes) || minutes < 1 || !i18next.exists('errors.ACCOUNT_LOCKED_RETRY')) return null;
+    const inHours = minutes >= 60;
+    const duration = formatNumber(inHours ? Math.ceil(minutes / 60) : minutes, {
+        style: 'unit',
+        unit: inHours ? 'hour' : 'minute',
+        unitDisplay: 'long',
+    });
+    return i18next.t('errors.ACCOUNT_LOCKED_RETRY', { duration });
 }
 
 /** AI quota / rate-limit codes with a dedicated `errors.<CODE>` message. */

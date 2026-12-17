@@ -1624,7 +1624,8 @@
     "WORK_ORDER_EDIT_FORBIDDEN": "이 작업 지시서는 작성자, 담당자 또는 '작업 지시 관리' 권한이 있는 사람만 수정할 수 있습니다.",
     "COMPANY_INACTIVE": "이 회사의 Neryth 계정이 활성 상태가 아닙니다. 체험 기간 또는 구독이 종료되었거나 계정이 정지되었습니다. Neryth 지원팀(support.neryth@gmail.com)에 문의하세요.",
     "CUTOVER_WRITES_BLOCKED": "Neryth 업데이트 중이라 저장이 잠시 중단되었습니다. 몇 분 후 다시 시도하세요.",
-    "ACCOUNT_LOCKED": "실패한 시도가 너무 많습니다. 이 계정은 일시적으로 잠겼습니다. 몇 분 후에 다시 시도하세요."
+    "ACCOUNT_LOCKED": "실패한 시도가 너무 많습니다. 나중에 다시 시도하세요.",
+    "ACCOUNT_LOCKED_RETRY": "실패한 시도가 너무 많습니다. {{duration}} 후에 다시 시도하세요."
   },
   "chat": {
     "helpAssistant": "도움말 도우미",
@@ -1733,7 +1734,8 @@
       "met": "준수",
       "compliance": "준수율 (%)",
       "lastFailure": "최근 고장",
-      "value": "값"
+      "value": "값",
+      "status": "상태"
     }
   },
   "sector": {
