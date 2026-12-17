@@ -136,7 +136,10 @@ export function DaysBadge({ days, unit = 'days', className = '' }: DaysBadgeProp
     const isOverdue = days < 0;
     const isSoon    = days >= 0 && days <= 7;
     const abs = Math.abs(Math.round(days));
-    const unitLabel = unit === 'hours' ? 'h' : 'd';
+    // Same translated wording as the maintenance plan ("27 gün gecikmiş", "3 sa kaldı").
+    const wording = unit === 'hours'
+        ? { overdue: 'maintenancePlan.overdueHours', left: 'maintenancePlan.hoursLeft', plain: 'maintenancePlan.hours' }
+        : { overdue: 'maintenancePlan.overdueDays', left: 'maintenancePlan.daysLeft', plain: 'maintenancePlan.days' };
 
     let tone: Tone;
     let bar = false;
@@ -144,14 +147,14 @@ export function DaysBadge({ days, unit = 'days', className = '' }: DaysBadgeProp
 
     if (isOverdue) {
         tone = 'crit'; bar = true;
-        text = `${abs}${unitLabel} ${t('common.overdue')}`;
+        text = t(wording.overdue, { value: abs });
     } else if (isSoon) {
         tone = 'warn'; bar = true;
         // Due today is not overdue yet (utils/maintenanceDue.ts): the plan's wording, not "0d left".
-        text = abs === 0 && unit === 'days' ? t('maintenancePlan.dueToday') : `${abs}${unitLabel} ${t('common.left')}`;
+        text = abs === 0 && unit === 'days' ? t('maintenancePlan.dueToday') : t(wording.left, { value: abs });
     } else {
         tone = 'accent';
-        text = `${abs}${unitLabel}`;
+        text = t(wording.plain, { value: abs });
     }
 
     const v = TONE_VAR[tone];
