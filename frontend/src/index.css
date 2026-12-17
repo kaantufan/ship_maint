@@ -112,7 +112,12 @@
     --n-shadow-dropdown: 0 10px 28px -10px rgba(20, 36, 56, 0.18), 0 0 0 1px rgba(20, 36, 56, 0.04);
 
     /* Geometry. card/btn/input stay as aliases of the two semantic radii. */
-    --n-control-h: 32px;
+    --n-control-h: 36px;
+    --n-row-h: 56px;
+    --n-text-body: 15px;
+    --n-leading-body: 22px;
+    --n-text-sec: 13px;
+    --n-leading-sec: 18px;
     --n-radius-control: 12px;
     --n-radius-container: 16px;
     --n-radius-pill: 999px;
@@ -141,7 +146,7 @@
     -moz-osx-font-smoothing: grayscale;
 }
 
-/* Touch targets: 44px on coarse pointers and phone widths, fields at 16px (iOS zoom guard, see .input). */
+/* Comfortable density is the only one. Touch targets: 44px on coarse pointers and phone widths, fields at 16px (iOS zoom guard, see .input). */
 @media (pointer: coarse), (max-width: 600px) {
     :root {
         --n-control-h: 44px;
@@ -299,6 +304,8 @@
    ============================================ */
 body {
     margin: 0;
+    font-size: var(--n-text-body);
+    line-height: var(--n-leading-body);
     min-height: 100dvh;
     background-color: rgb(var(--n-bg-0));
     color: rgb(var(--n-text-0));
@@ -560,14 +567,15 @@ select option {
 
     .tooltip {
         display: inline-block;
-        font-size: 12px;
+        font-size: var(--n-text-sec);
+        line-height: var(--n-leading-sec);
         background: rgb(var(--n-text-0));
         color: rgb(var(--n-bg-0));
         padding: 4px 10px;
         border-radius: var(--n-radius-control);
     }
 
-    /* ── Controls: 32px (44px coarse), 12px radius, 1px line ──
+    /* ── Controls: 36px (44px coarse), 12px radius, 1px line ──
        Variant classes stand alone in JSX (className="btn-primary"); `.btn` is the neutral base. */
     .btn,
     .btn-primary,
@@ -582,9 +590,9 @@ select option {
         justify-content: center;
         gap: 8px;
         min-height: var(--n-control-h);
-        padding: 5px 12px;
-        font-size: 14px;
-        line-height: 20px;
+        padding: 6px 14px;
+        font-size: var(--n-text-body);
+        line-height: var(--n-leading-body);
         font-weight: 500;
         text-align: center;
         border-radius: var(--n-radius-control);
@@ -718,8 +726,8 @@ select option {
         min-width: 0;
         min-height: var(--n-control-h);
         padding: 0 12px;
-        font-size: 14px;
-        line-height: 20px;
+        font-size: var(--n-text-body);
+        line-height: var(--n-leading-body);
         color: rgb(var(--n-text-0));
         background-color: rgb(var(--n-control));
         border: 1px solid rgb(var(--n-control-line));
@@ -766,8 +774,8 @@ select option {
         display: block;
         margin-bottom: 6px;
         color: rgb(var(--n-muted));
-        font-size: 12px;
-        line-height: 16px;
+        font-size: var(--n-text-sec);
+        line-height: var(--n-leading-sec);
         font-weight: 600;
     }
 
@@ -917,8 +925,8 @@ select option {
     }
 
     .page-subtitle {
-        font-size: 14px;
-        line-height: 20px;
+        font-size: var(--n-text-sec);
+        line-height: var(--n-leading-sec);
         color: rgb(var(--n-muted));
         margin-top: 6px;
     }
@@ -939,8 +947,8 @@ select option {
         gap: 8px;
         min-height: var(--n-control-h);
         padding: 0 12px;
-        font-size: 14px;
-        line-height: 20px;
+        font-size: var(--n-text-body);
+        line-height: var(--n-leading-body);
         font-weight: 500;
         white-space: nowrap;
         color: rgb(var(--n-muted));
@@ -970,8 +978,8 @@ select option {
         width: 100%;
         min-height: var(--n-control-h);
         padding: 0 12px;
-        font-size: 14px;
-        line-height: 20px;
+        font-size: var(--n-text-body);
+        line-height: var(--n-leading-body);
         font-weight: 400;
         text-align: left;
         white-space: nowrap;
@@ -998,8 +1006,8 @@ select option {
     /* Quiet group label: muted 12px sentence case. */
     .nav-section {
         color: rgb(var(--n-muted));
-        font-size: 12px;
-        line-height: 16px;
+        font-size: var(--n-text-sec);
+        line-height: var(--n-leading-sec);
         font-weight: 600;
     }
 
@@ -1132,7 +1140,7 @@ select option {
     align-items: center;
     gap: 6px;
     padding: 2px 8px;
-    font: 500 12px/16px Inter, system-ui, sans-serif;
+    font: 500 var(--n-text-sec)/var(--n-leading-sec) Inter, system-ui, sans-serif;
     border-radius: var(--n-radius-pill);
     white-space: nowrap;
     color: rgb(var(--tone));
@@ -1250,8 +1258,8 @@ select option {
     height: var(--n-control-h);
     padding: 0 12px;
     text-align: start;
-    font-size: 12px;
-    line-height: 16px;
+    font-size: var(--n-text-sec);
+    line-height: var(--n-leading-sec);
     font-weight: 600;
     color: rgb(var(--n-muted));
     background-color: rgb(var(--n-control));
@@ -1271,7 +1279,7 @@ select option {
 }
 
 :where(.table-card) tbody td {
-    height: 56px;
+    height: var(--n-row-h);
     padding: 4px 12px;
     border-bottom: 1px solid rgb(var(--n-hairline-row));
 }
@@ -1285,8 +1293,8 @@ select option {
     height: var(--n-control-h);
     padding: 0 12px;
     text-align: start;
-    font-size: 12px;
-    line-height: 16px;
+    font-size: var(--n-text-sec);
+    line-height: var(--n-leading-sec);
     font-weight: 600;
     color: rgb(var(--n-muted));
     background-color: rgb(var(--n-control));
@@ -1294,7 +1302,7 @@ select option {
 }
 
 :where(.table-glass) tbody td {
-    height: 56px;
+    height: var(--n-row-h);
     padding: 4px 12px;
     border-bottom: 1px solid rgb(var(--n-hairline-row));
 }
