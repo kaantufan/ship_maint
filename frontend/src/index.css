@@ -131,6 +131,15 @@
     --n-on-primary: var(--n-on-accent);
     --n-primary-hover-ink: var(--n-text-0);
 
+    /* Motion: the one place for durations and curves (Framer twins live in lib/motion.ts). */
+    --press: 90ms;
+    --quick: 140ms;
+    --small-move: 200ms;
+    --enter: 260ms;
+    --leave: 180ms;
+    --ease: cubic-bezier(0.4, 0, 0.2, 1);
+    --seat: cubic-bezier(0.22, 0.72, 0.24, 1);
+
     --mono: Inter, system-ui, sans-serif; /* was "JetBrains Mono", "Cascadia Code", "SF Mono", Consolas, ui-monospace, monospace */
 
     --sidebar-width: 256px;
@@ -597,8 +606,19 @@ select option {
         text-align: center;
         border-radius: var(--n-radius-control);
         border: 1px solid transparent;
+        position: relative;
         user-select: none;
-        transition: color 140ms, background-color 140ms, border-color 140ms, transform 140ms;
+        outline: 2px solid transparent;
+        outline-offset: 0;
+        transition: color var(--quick) var(--ease), background-color var(--quick) var(--ease),
+            border-color var(--quick) var(--ease), transform var(--press) var(--ease),
+            outline-offset var(--quick) var(--ease);
+    }
+
+    /* Keyboard focus: the ring grows from the border out to a 3px gap. */
+    :is(.btn, .btn-primary, .btn-accent, .btn-secondary, .btn-outline, .btn-ghost, .btn-danger, .btn-success):focus-visible {
+        outline-color: rgb(var(--n-accent));
+        outline-offset: 3px;
     }
 
     /* Sizes change the horizontal padding only; every control stays one height. */
@@ -661,6 +681,7 @@ select option {
         color: rgb(var(--ink));
         background-color: rgb(var(--fill));
         border-color: transparent;
+        box-shadow: inset 0 1px rgb(255 255 255 / 0.18);
     }
 
     :is(.btn, .btn-secondary, .btn-outline, .btn-ghost, .icon-button, .nav-item):is(:hover, .is-hover):not(:disabled, [aria-disabled='true']) {
@@ -675,8 +696,26 @@ select option {
         text-decoration: none;
     }
 
+    /* Press: 1px down and a touch smaller, no layout shift. */
     :is(.btn, .btn-primary, .btn-accent, .btn-secondary, .btn-outline, .btn-ghost, .btn-danger, .btn-success, .icon-button):active:not(:disabled, [aria-disabled='true']) {
-        transform: translateY(1px);
+        transform: translateY(1px) scale(0.98);
+    }
+
+    /* Disabled buttons also drop the solid edge for a dashed one (words and shape, not colour alone). */
+    :is(.btn, .btn-primary, .btn-accent, .btn-secondary, .btn-outline, .btn-ghost, .btn-danger, .btn-success):is(:disabled, [aria-disabled='true']) {
+        border-style: dashed;
+        box-shadow: none;
+    }
+
+    /* Loading: the label keeps its place (and the width), the ring sits on top of it. */
+    button.is-loading > :not(.btn-spinner) {
+        opacity: 0;
+    }
+
+    .btn-spinner {
+        position: absolute;
+        inset: 0;
+        margin: auto;
     }
 
     /* Disabled: legible muted text on a recessed surface (never a dimmed copy of the enabled look). */
@@ -699,7 +738,7 @@ select option {
         min-width: var(--n-control-h);
         min-height: var(--n-control-h);
         cursor: pointer;
-        transition: background-color 140ms, color 140ms, transform 140ms;
+        transition: background-color var(--quick) var(--ease), color var(--quick) var(--ease), transform var(--press) var(--ease);
     }
 
     :where(.icon-button) {

@@ -5,7 +5,8 @@ import { CircleNotch as Loader2 } from '@phosphor-icons/react';
 /**
  * Neryth Button
  * Emits the shared .btn-* classes from index.css (one look for JSX buttons and
- * plain-class buttons). Focus, disabled and press states live in that CSS.
+ * plain-class buttons). Focus, disabled, press and loading states live in that CSS:
+ * while `loading` the label, icons and width stay (hidden, still named), the spinner overlays them.
  */
 
 export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
@@ -65,16 +66,17 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
                     variantClass[variant],
                     sizeClass[size],
                     fullWidth && 'w-full',
+                    loading && 'is-loading',
                     className,
                 )}
                 disabled={disabled || loading}
                 aria-busy={loading || undefined}
                 {...props}
             >
-                {loading && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
-                {!loading && leftIcon && <span className="inline-flex">{leftIcon}</span>}
+                {loading && <Loader2 className="btn-spinner h-4 w-4 animate-spin" aria-hidden="true" />}
+                {leftIcon && <span className="inline-flex">{leftIcon}</span>}
                 <span>{children}</span>
-                {!loading && rightIcon && <span className="inline-flex">{rightIcon}</span>}
+                {rightIcon && <span className="inline-flex">{rightIcon}</span>}
             </button>
         );
     }
