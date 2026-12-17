@@ -46,8 +46,9 @@ export default function SyncIndicator() {
         }
     }, [state]);
 
+    // Phones (below 640 px): hidden while up to date, so the 390 px top bar keeps room for the facility name.
     return (
-        <div className="flex items-center gap-1.5 px-1" title={label || undefined}>
+        <div className={`flex items-center gap-1.5 px-1${state === 'online' ? ' max-sm:hidden' : ''}`} title={label || undefined}>
             <NerythLogo state={state} size={18} className={state === 'offline' ? 'text-n-warn' : 'text-n-accent'} />
             <span className="sr-only text-[13px] leading-[18px] text-n-muted 2xl:not-sr-only">{label}</span>
             <span role="status" className="sr-only">{announced && t(LABEL_KEY[announced])}</span>

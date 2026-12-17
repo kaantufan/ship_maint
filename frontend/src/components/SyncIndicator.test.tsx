@@ -79,6 +79,14 @@ describe('SyncIndicator', () => {
         expect(screen.getByRole('status')).toBeEmptyDOMElement();
     });
 
+    it('is hidden on phones only while up to date', () => {
+        const { container, rerender } = render(<SyncIndicator />);
+        expect(container.firstElementChild).toHaveClass('max-sm:hidden');
+        pending = 1;
+        rerender(<SyncIndicator />);
+        expect(container.firstElementChild).not.toHaveClass('max-sm:hidden');
+    });
+
     it('keeps the same mark mounted across states so the halves glide from where they are', () => {
         const { container, rerender } = render(<SyncIndicator />);
         const before = container.querySelector('svg');
