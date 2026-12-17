@@ -231,7 +231,8 @@ export function serializeGeneratedReport(
 }
 
 export function formatFileSize(bytes?: number | null): string {
-    if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes < 0) return '—';
+    // A saved report is a record of the request; no file is stored, so 0 means "no size", not "0 B".
+    if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes <= 0) return '—';
     if (bytes < 1024) return `${bytes} B`;
     if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
@@ -273,6 +274,19 @@ export function getPresetRange(preset: 'last30d' | 'last90d' | 'ytd' | 'lastYear
 
 export default function Reports() {
     const { t } = useTranslation();
+    // Summary keys (totalWOs, ...) and enum cells (DRAFT) come from the API; show them in the reader's language.
+    const metricLabel = (key: string) => t(`report.metric.${key}`, {
+        defaultValue: key.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, (c) => c.toUpperCase()),
+    });
+    const cellValue = (value: unknown) => (
+        typeof value === 'string' && /^[A-Z][A-Z_]+$/.test(value)
+            ? t(`status.${value}`, { defaultValue: value })
+            : formatReportValue(value)
+    );
+    const savedTypeLabel = (apiType: string) => {
+        const key = (Object.keys(REPORT_TYPE_API_MAP) as ReportType[]).find((k) => REPORT_TYPE_API_MAP[k] === apiType);
+        return key ? t(`report.${key}`) : apiType;
+    };
     const queryClient = useQueryClient();
     const user = useAuthStore((state) => state.user);
     const currentFacilityId = useFacilityStore((state) => state.currentFacilityId);
@@ -596,7 +610,7 @@ export default function Reports() {
                                             key={idx}
                                             className="bg-n-panel rounded-card border border-n-border p-4"
                                         >
-                                            <p className="text-xs text-n-muted mb-1">{metric.label}</p>
+                                            <p className="text-xs text-n-muted mb-1">{metricLabel(metric.label)}</p>
                                             <p className="text-xl font-bold text-n-text">{formatReportValue(metric.value)}</p>
                                         </div>
                                     ))}
@@ -625,7 +639,7 @@ export default function Reports() {
                                                     <tr key={idx} className="hover:bg-n-accent/[0.09] transition-colors">
                                                         {generatedResult.columns.map((col) => (
                                                             <td key={col} className="px-4 py-3 text-n-text">
-                                                                {formatReportValue(row[col])}
+                                                                {cellValue(row[col])}
                                                             </td>
                                                         ))}
                                                     </tr>
@@ -685,7 +699,7 @@ export default function Reports() {
                                 <tbody className="divide-y divide-n-border">
                                     {savedReports.map((report) => (
                                         <tr key={report.id} className="hover:bg-n-accent/[0.09] transition-colors">
-                                            <td className="px-4 py-3 text-n-text">{report.reportType}</td>
+                                            <td className="px-4 py-3 text-n-text">{savedTypeLabel(report.reportType)}</td>
                                             <td className="px-4 py-3 text-n-text font-medium">{report.title}</td>
                                             <td className="px-4 py-3 text-n-muted">
                                                 {formatSavedReportDate(report)}

@@ -828,6 +828,8 @@ export async function processInvitationOutboxRow(
         emailDeliveryComplaintAt: true,
         role: true,
         invitedById: true,
+        invitedBy: { select: { name: true } },
+        company: { select: { name: true } },
         passwordHash: true,
       },
     });
@@ -892,6 +894,11 @@ export async function processInvitationOutboxRow(
     const verificationUrl = `${config.appUrl}/verify-email?token=${encodeURIComponent(verificationToken)}`;
     const rendered = renderEmailTemplate('EMAIL_VERIFICATION', {
       userName: lockedCurrent.name,
+      companyName: lockedCurrent.company?.name,
+      inviterName: lockedCurrent.invitedBy?.name,
+      roleLabel: typeof lockedCurrent.role === 'string'
+        ? lockedCurrent.role.toLowerCase().replace(/_/g, ' ').replace(/^./, (c: string) => c.toUpperCase())
+        : undefined,
       verificationUrl,
       expiresIn: remainingInvitationLifetime(lockedCurrent.emailVerificationExpires, lockedAt),
     });

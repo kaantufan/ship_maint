@@ -32,6 +32,23 @@ export function isAdminRole(role: UserRole): boolean {
   return role === UserRole.SUPER_ADMIN || role === UserRole.ADMIN;
 }
 
+/**
+ * Who a work order can be assigned to in a facility: active ADMIN, MANAGER and TECHNICIAN
+ * users. ADMIN reaches every facility without an assignment row (RBAC rule 9 only
+ * restricts non-admins), so a single-admin tenant can still assign work to itself.
+ */
+export function assignableUserWhere(facilityId: string, companyId: string) {
+  return {
+    role: { in: [UserRole.ADMIN, UserRole.MANAGER, UserRole.TECHNICIAN] },
+    deletedAt: null,
+    isActive: true,
+    OR: [
+      { role: UserRole.ADMIN },
+      { facilityAssignments: { some: { facilityId, companyId } } },
+    ],
+  };
+}
+
 // Deny-by-default permission matrix per role
 // These are broad capability categories — fine-grained permissions still use the Rank model
 export interface RoleCapabilities {

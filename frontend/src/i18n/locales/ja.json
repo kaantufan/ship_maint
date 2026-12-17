@@ -315,7 +315,9 @@
       "setupUnavailable": "メールアドレスの確認は完了しましたが、パスワードの設定を開始できませんでした。新しい確認リンクをリクエストしてください。",
       "setupExpired": "このパスワード設定リンクは無効か、有効期限が切れています。新しい確認リンクをリクエストしてください。",
       "setupFailed": "パスワードを設定できませんでした。もう一度お試しください。"
-    }
+    },
+    "requestPackage": "Neryth にプランを依頼する",
+    "requestPackageSubject": "プランのご依頼"
   },
   "dashboard": {
     "title": "ダッシュボード",
@@ -667,7 +669,9 @@
     "missingRequiredFields": "すべての必須項目を入力してください",
     "createFailed": "記録を作成できませんでした",
     "updateFailed": "記録を更新できませんでした",
-    "hint": "計画では、この施設またはすべての施設について、何がいつ期限を迎えるかを期限切れを先頭に、各項目の作業指示とともに表示します。記録は保守記録簿で、権限のあるユーザーが記録を承認または却下します。履歴では、項目・システム・施設ごとに記録されたすべてを、検査用に印刷またはエクスポートできる形で表示します。"
+    "hint": "計画では、この施設またはすべての施設について、何がいつ期限を迎えるかを期限切れを先頭に、各項目の作業指示とともに表示します。記録は保守記録簿で、権限のあるユーザーが記録を承認または却下します。履歴では、項目・システム・施設ごとに記録されたすべてを、検査用に印刷またはエクスポートできる形で表示します。",
+    "recordApproved": "記録を承認しました",
+    "recordRejected": "記録を却下しました"
   },
   "maintenancePlan": {
     "tab": {
@@ -1685,7 +1689,30 @@
     "deleted": "レポートを削除しました",
     "deleteTitle": "レポートを削除",
     "deleteConfirm": "このレポートを削除してもよろしいですか？この操作は元に戻せません。",
-    "exportPDF": "PDFをエクスポート"
+    "exportPDF": "PDFをエクスポート",
+    "metric": {
+      "totalWOs": "作業指示書の合計",
+      "completedCount": "完了",
+      "completedPercent": "完了率 (%)",
+      "avgResolutionHours": "平均解決時間 (時間)",
+      "totalCost": "総コスト",
+      "laborCost": "人件費",
+      "partsCost": "部品コスト",
+      "otherCost": "その他のコスト",
+      "totalItems": "品目の合計",
+      "lowStockCount": "在庫不足の品目",
+      "outOfStockCount": "在庫切れの品目",
+      "totalTracked": "追跡中の作業指示書",
+      "metSLA": "SLA達成",
+      "breachedSLA": "SLA違反",
+      "compliancePercent": "SLA遵守率 (%)",
+      "avgResponseTime": "平均応答時間 (時間)",
+      "avgResolutionTime": "平均解決時間 (時間)",
+      "totalEquipment": "設備の合計",
+      "withActiveWOs": "未完了の作業指示書がある設備",
+      "criticalCount": "重要設備",
+      "avgMTBF": "平均MTBF (日)"
+    }
   },
   "sector": {
     "DEFAULT": "デフォルト",
@@ -4309,7 +4336,7 @@
     "storage": "保護ストレージ",
     "aiAssists": "AI支援（過去30日間）",
     "needMore": "別の上限が必要ですか？",
-    "contactOnly": "有料プランは短い打ち合わせから始まり、請求書でお支払いいただきます。オンラインのカード決済はまだ利用できません。",
+    "contactOnly": "有料プランは短い打ち合わせから始まります。現在のお支払いは請求書と銀行振込です。オンラインのカード決済は近日対応予定です。",
     "contactUpgrade": "プランを確認",
     "manageAction": "サブスクリプションを管理",
     "loadFailed": "詳細を読み込めませんでした。使用量をゼロとみなさず再試行してください。",

@@ -477,8 +477,9 @@ router.get('/overdue-work-orders', authenticate, async (req: Request, res: Respo
                 priority: wo.priority,
                 dueDate: wo.dueDate,
                 facility: wo.facility?.name ?? '',
+                // Whole days past the due date, as the maintenance rule counts them (3.5 days late is 3).
                 daysOverdue: wo.dueDate
-                    ? Math.max(1, Math.ceil((now.getTime() - wo.dueDate.getTime()) / (1000 * 60 * 60 * 24)))
+                    ? Math.max(1, Math.floor((now.getTime() - wo.dueDate.getTime()) / (1000 * 60 * 60 * 24)))
                     : null,
             })),
         });

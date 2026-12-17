@@ -315,7 +315,9 @@
       "setupUnavailable": "이메일 인증은 완료되었지만 비밀번호 설정을 시작할 수 없습니다. 새 인증 링크를 요청해 주세요.",
       "setupExpired": "이 비밀번호 설정 링크는 유효하지 않거나 만료되었습니다. 새 인증 링크를 요청해 주세요.",
       "setupFailed": "비밀번호를 설정할 수 없습니다. 다시 시도해 주세요."
-    }
+    },
+    "requestPackage": "Neryth에 요금제 요청하기",
+    "requestPackageSubject": "요금제 요청"
   },
   "dashboard": {
     "title": "대시보드",
@@ -667,7 +669,9 @@
     "missingRequiredFields": "모든 필수 필드를 입력하십시오",
     "createFailed": "기록을 생성할 수 없습니다",
     "updateFailed": "기록을 업데이트할 수 없습니다",
-    "hint": "계획은 이 시설 또는 모든 시설에 대해 무엇이 언제 도래하는지 기한 초과 항목부터, 항목별 작업 지시와 함께 보여 줍니다. 기록은 권한 있는 사용자가 기록을 승인하거나 반려하는 정비 일지입니다. 이력은 항목, 시스템 또는 시설에 기록된 모든 내용을 검사용으로 인쇄하거나 내보낼 수 있게 보여 줍니다."
+    "hint": "계획은 이 시설 또는 모든 시설에 대해 무엇이 언제 도래하는지 기한 초과 항목부터, 항목별 작업 지시와 함께 보여 줍니다. 기록은 권한 있는 사용자가 기록을 승인하거나 반려하는 정비 일지입니다. 이력은 항목, 시스템 또는 시설에 기록된 모든 내용을 검사용으로 인쇄하거나 내보낼 수 있게 보여 줍니다.",
+    "recordApproved": "기록이 승인되었습니다",
+    "recordRejected": "기록이 반려되었습니다"
   },
   "maintenancePlan": {
     "tab": {
@@ -1685,7 +1689,30 @@
     "deleted": "보고서가 삭제되었습니다",
     "deleteTitle": "보고서 삭제",
     "deleteConfirm": "이 보고서를 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다.",
-    "exportPDF": "PDF 내보내기"
+    "exportPDF": "PDF 내보내기",
+    "metric": {
+      "totalWOs": "작업 지시서 총계",
+      "completedCount": "완료",
+      "completedPercent": "완료율 (%)",
+      "avgResolutionHours": "평균 해결 시간 (시간)",
+      "totalCost": "총 비용",
+      "laborCost": "인건비",
+      "partsCost": "부품 비용",
+      "otherCost": "기타 비용",
+      "totalItems": "전체 품목",
+      "lowStockCount": "재고 부족 품목",
+      "outOfStockCount": "재고 소진 품목",
+      "totalTracked": "추적 중인 작업 지시서",
+      "metSLA": "SLA 준수",
+      "breachedSLA": "SLA 위반",
+      "compliancePercent": "SLA 준수율 (%)",
+      "avgResponseTime": "평균 응답 시간 (시간)",
+      "avgResolutionTime": "평균 해결 시간 (시간)",
+      "totalEquipment": "전체 장비",
+      "withActiveWOs": "진행 중인 작업 지시서가 있는 장비",
+      "criticalCount": "핵심 장비",
+      "avgMTBF": "평균 MTBF (일)"
+    }
   },
   "sector": {
     "DEFAULT": "기본",
@@ -4309,7 +4336,7 @@
     "storage": "보호된 저장 공간",
     "aiAssists": "AI 지원 (최근 30일)",
     "needMore": "다른 한도가 필요하신가요?",
-    "contactOnly": "유료 요금제는 짧은 상담으로 시작하며 청구서로 결제합니다. 온라인 카드 결제는 아직 지원되지 않습니다.",
+    "contactOnly": "유료 요금제는 짧은 상담으로 시작합니다. 현재는 청구서와 계좌 이체로 결제합니다. 온라인 카드 결제는 곧 지원될 예정입니다.",
     "contactUpgrade": "플랜 옵션 보기",
     "manageAction": "구독 관리",
     "loadFailed": "구독 정보를 불러오지 못했습니다. 사용량을 0으로 간주하지 말고 다시 시도하세요.",

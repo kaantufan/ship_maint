@@ -238,7 +238,8 @@ wal_names=$(docker compose -f "$COMPOSE_FILE" exec -T db \
 
 last_wal=""
 last_hash=""
-while IFS= read -r archive_name; do
+# The names come in on fd 9: docker/gpg/rclone inside the loop read stdin and would swallow the rest of the list.
+while IFS= read -r archive_name <&9; do
     [ -n "$archive_name" ] || continue
     is_safe_archive_name "$archive_name" || {
         echo "Unsafe entry found in the WAL spool." >&2
@@ -292,7 +293,7 @@ while IFS= read -r archive_name; do
         last_wal="$archive_name"
         last_hash="$cipher_hash"
     fi
-done <<< "$wal_names"
+done 9<<< "$wal_names"
 
 [ -n "$last_wal" ] || { echo "No completed WAL segment was committed." >&2; exit 1; }
 

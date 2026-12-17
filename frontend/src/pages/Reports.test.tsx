@@ -164,6 +164,8 @@ describe('Reports response normalization', () => {
         expect(result.columns).toEqual(['name', 'cost']);
         expect(formatFileSize(null)).toBe('—');
         expect(formatFileSize(Number.NaN)).toBe('—');
+        expect(formatFileSize(0)).toBe('—');
+        expect(formatFileSize(2048)).toBe('2.0 KB');
         expect(formatSavedReportDate({
             generatedAt: '2026-07-10T10:00:00.000Z',
             createdAt: 'invalid',
@@ -371,7 +373,7 @@ describe('Reports facility and role enforcement', () => {
             reportType: 'INVENTORY_STATUS',
             filters: {},
         }));
-        expect(await screen.findByText('totalItems')).toBeVisible();
+        expect(await screen.findByText('report.metric.totalItems')).toBeVisible();
         expect(screen.getAllByText('3').length).toBeGreaterThan(0);
         expect(screen.queryByText('NaN')).not.toBeInTheDocument();
 

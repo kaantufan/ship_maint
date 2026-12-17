@@ -149,3 +149,82 @@ check_owner_mac_marker_contract "$HARNESS_MARKER"
     fs.rmSync(fixture, { recursive: true, force: true });
   }
 });
+
+test('failure alerts are throttled per failure signature, reset on recovery and fail toward alerting', () => {
+  const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-monitor-throttle-'));
+  const state = path.join(fixture, 'state');
+  const mails = path.join(fixture, 'mails');
+  const functions = ['alert_state_file', 'alert_signature', 'alert_is_suppressed',
+    'alert_record_sent', 'alert_state_clear', 'send_failure_alert']
+    .map((name) => source.match(new RegExp(`^${name}\\(\\) \\{[\\s\\S]*?^\\}`, 'm'))?.[0] ?? '')
+    .join('\n');
+  assert.ok(!functions.includes('()  {') && functions.includes('send_failure_alert() {'));
+  fs.mkdirSync(state, { mode: 0o700 });
+  const harness = path.join(fixture, 'run.sh');
+  fs.writeFileSync(harness, `#!/bin/bash
+set -euo pipefail
+STATE_DIR="$HARNESS_STATE"
+ALERT_EMAIL_TO=ops@example.com
+ALERT_EMAIL_REQUIRED=true
+ALERT_REPEAT_INTERVAL_SECONDS=21600
+TIMESTAMP=now
+FAILED_CHECKS_FILE="$HARNESS_FAILED_FILE"
+log() { printf '%s\\n' "$*" >&2; }
+date() { echo "$HARNESS_NOW"; }
+stat() { case "$2" in '%u') /usr/bin/id -u ;; '%a') echo "\${HARNESS_MODE:-600}" ;; '%h') echo 1 ;; esac; }
+mail() { echo sent >> "$HARNESS_MAILS"; cat >/dev/null; }
+${functions}
+if [ "\${HARNESS_CLEAR:-}" = 1 ]; then alert_state_clear; else send_failure_alert 1; fi
+`, { mode: 0o700 });
+  const failedFile = path.join(fixture, 'failed');
+  const run = (now, failed, extra = {}) => {
+    fs.writeFileSync(failedFile, failed);
+    const result = spawnSync('bash', [harness], {
+      encoding: 'utf8',
+      env: { ...process.env, HARNESS_STATE: state, HARNESS_MAILS: mails, HARNESS_NOW: String(now),
+        HARNESS_FAILED_FILE: failedFile, ...extra },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    return result;
+  };
+  const sent = () => (fs.existsSync(mails) ? fs.readFileSync(mails, 'utf8').split('\n').filter(Boolean).length : 0);
+  const stale = (n) => `❌ Scheduled backup: stale (${n}s)\n`;
+  try {
+    run(1000, stale(728064));
+    assert.equal(sent(), 1, 'first failure must alert');
+    const quiet = run(1300, stale(728364));
+    assert.equal(sent(), 1, 'same signature (only the age changed) must not repeat inside the interval');
+    assert.match(quiet.stderr, /not repeated/);
+    run(1000 + 21600, stale(750000));
+    assert.equal(sent(), 2, 'same signature must alert again once the interval has elapsed');
+    run(1000 + 21700, stale(1) + '❌ ClamAV: signatures are stale (5s)\n');
+    assert.equal(sent(), 3, 'a changed set of failing checks must alert at once');
+    run(1000 + 21800, stale(1) + '❌ ClamAV: signatures are stale (5s)\n');
+    assert.equal(sent(), 3);
+    run(1000 + 21900, '', { HARNESS_CLEAR: '1' });
+    assert.equal(fs.existsSync(path.join(state, 'last-failure-alert')), false, 'recovery clears the state');
+    run(1000 + 22000, stale(1) + '❌ ClamAV: signatures are stale (5s)\n');
+    assert.equal(sent(), 4, 'the next outage after recovery alerts at once');
+    // Doubt about the state file means alerting, never silence.
+    run(1000 + 22100, stale(1) + '❌ ClamAV: signatures are stale (5s)\n', { HARNESS_MODE: '644' });
+    assert.equal(sent(), 5, 'an unsafe state file must not suppress the alert');
+    fs.writeFileSync(path.join(state, 'last-failure-alert'), 'garbage');
+    run(1000 + 22200, stale(1) + '❌ ClamAV: signatures are stale (5s)\n');
+    assert.equal(sent(), 6, 'an unreadable state file must not suppress the alert');
+    run(1000 + 22300, stale(1), { HARNESS_STATE: path.join(fixture, 'missing') });
+    run(1000 + 22301, stale(1), { HARNESS_STATE: path.join(fixture, 'missing') });
+    assert.equal(sent(), 8, 'an unwritable state directory must alert on every run');
+  } finally {
+    fs.rmSync(fixture, { recursive: true, force: true });
+  }
+});
+
+test('alert throttle setting is validated, documented and never touches the exit code or deploy gate', () => {
+  assert.match(source, /ALERT_REPEAT_INTERVAL_SECONDS="\$\{ALERT_REPEAT_INTERVAL_SECONDS:-21600\}"/);
+  assert.match(source, /SENDGRID_MONITOR_MAX_AGE_SECONDS ALERT_REPEAT_INTERVAL_SECONDS TLS_MIN_VALID_SECONDS/);
+  assert.match(productionEnv, /^ALERT_REPEAT_INTERVAL_SECONDS=21600$/m);
+  // Suppression happens inside send_failure_alert, which every caller already ignores
+  // (`|| true`) before `exit 1`: the status deploy.sh's health gate reads is unchanged.
+  assert.match(source, /send_failure_alert "\$readiness_errors" \|\| true\n    exit 1/);
+  assert.match(source, /send_failure_alert 1 \|\| true\n            exit 1/);
+});

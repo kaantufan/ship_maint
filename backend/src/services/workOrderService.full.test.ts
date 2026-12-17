@@ -30,6 +30,7 @@ import {
 import { buildWorkOrder as buildWorkOrderFixture } from '../__tests__/helpers/factories';
 import { createNotification } from '../utils/notifications';
 import { notifyMobileRecordChanged } from './mobileDeliveryNotifier';
+import { assignableUserWhere } from '../config/rbac';
 
 // Mock logger
 vi.mock('../config/logger', () => ({
@@ -362,8 +363,7 @@ describe('createWorkOrder', () => {
         expect(db.user.findFirst).toHaveBeenCalledWith(expect.objectContaining({
             where: expect.objectContaining({
                 id: 'tech-2',
-                role: UserRole.TECHNICIAN,
-                facilityAssignments: { some: { facilityId: 'f-1', companyId: 'company-1' } },
+                ...assignableUserWhere('f-1', 'company-1'),
             }),
         }));
         expect(db.workOrder.create).toHaveBeenCalled();
@@ -1606,10 +1606,7 @@ describe('assignWorkOrder', () => {
         expect(db.user.findFirst).toHaveBeenCalledWith(expect.objectContaining({
             where: expect.objectContaining({
                 id: 'user-other',
-                role: UserRole.TECHNICIAN,
-                facilityAssignments: {
-                    some: { facilityId: 'facility-a', companyId: 'company-1' },
-                },
+                ...assignableUserWhere('facility-a', 'company-1'),
             }),
         }));
         expect(db.workOrder.updateMany).not.toHaveBeenCalled();

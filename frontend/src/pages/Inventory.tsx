@@ -846,7 +846,7 @@ export default function Inventory() {
             )}
 
             <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[minmax(240px,1fr)_280px_auto_auto]">
-                <SearchInput value={searchQuery} onChange={setSearchQuery} placeholder={t('inventory.searchPlaceholder')} />
+                <SearchInput value={searchQuery} onChange={setSearchQuery} placeholder={t('inventory.searchPlaceholder')} debounceMs={300} />
                 <label className="sr-only" htmlFor="inventory-facility-filter">{t('inventory.facilityFilter')}</label>
                 <select id="inventory-facility-filter" className="select min-h-11" aria-label={t('inventory.facilityFilter')} value={facilityFilter} onChange={(event) => setFacilityFilter(event.target.value)} disabled={!facilitiesReady}>
                     <option value="">{t('inventory.allFacilities')}</option>

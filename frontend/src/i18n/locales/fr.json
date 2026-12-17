@@ -315,7 +315,9 @@
       "setupUnavailable": "Votre adresse e-mail a été vérifiée, mais la configuration du mot de passe n’a pas pu démarrer. Veuillez demander un nouveau lien de vérification.",
       "setupExpired": "Ce lien de configuration du mot de passe est invalide ou a expiré. Veuillez demander un nouveau lien de vérification.",
       "setupFailed": "Nous n’avons pas pu définir votre mot de passe. Veuillez réessayer."
-    }
+    },
+    "requestPackage": "Demander une offre à Neryth",
+    "requestPackageSubject": "Demande d'offre"
   },
   "dashboard": {
     "title": "Tableau de bord",
@@ -667,7 +669,9 @@
     "missingRequiredFields": "Veuillez remplir tous les champs obligatoires",
     "createFailed": "Échec de la création de l'enregistrement",
     "updateFailed": "Échec de la mise à jour de l'enregistrement",
-    "hint": "Le plan montre ce qui arrive à échéance et quand, les retards en premier, pour cette installation ou toutes les vôtres, avec l’ordre de travail de chaque élément. Enregistrements est le journal de maintenance, où les utilisateurs autorisés approuvent ou refusent les entrées. Historique montre tout ce qui a été enregistré pour un élément, un système ou une installation, prêt à imprimer ou exporter pour une inspection."
+    "hint": "Le plan montre ce qui arrive à échéance et quand, les retards en premier, pour cette installation ou toutes les vôtres, avec l’ordre de travail de chaque élément. Enregistrements est le journal de maintenance, où les utilisateurs autorisés approuvent ou refusent les entrées. Historique montre tout ce qui a été enregistré pour un élément, un système ou une installation, prêt à imprimer ou exporter pour une inspection.",
+    "recordApproved": "Enregistrement approuvé",
+    "recordRejected": "Enregistrement rejeté"
   },
   "maintenancePlan": {
     "tab": {
@@ -1685,7 +1689,30 @@
     "deleted": "Rapport supprimé",
     "deleteTitle": "Supprimer le rapport",
     "deleteConfirm": "Êtes-vous sûr de vouloir supprimer ce rapport ? Cette action est irréversible.",
-    "exportPDF": "Exporter en PDF"
+    "exportPDF": "Exporter en PDF",
+    "metric": {
+      "totalWOs": "Total des ordres de travail",
+      "completedCount": "Terminés",
+      "completedPercent": "Taux d'achèvement (%)",
+      "avgResolutionHours": "Temps moyen de résolution (h)",
+      "totalCost": "Coût total",
+      "laborCost": "Coût de main-d'œuvre",
+      "partsCost": "Coût des pièces",
+      "otherCost": "Autres coûts",
+      "totalItems": "Total des articles",
+      "lowStockCount": "Articles en stock faible",
+      "outOfStockCount": "Articles en rupture",
+      "totalTracked": "Ordres de travail suivis",
+      "metSLA": "SLA respecté",
+      "breachedSLA": "SLA non respecté",
+      "compliancePercent": "Conformité SLA (%)",
+      "avgResponseTime": "Temps de réponse moyen (h)",
+      "avgResolutionTime": "Temps de résolution moyen (h)",
+      "totalEquipment": "Total des équipements",
+      "withActiveWOs": "Avec ordres de travail ouverts",
+      "criticalCount": "Équipements critiques",
+      "avgMTBF": "MTBF moyen (jours)"
+    }
   },
   "sector": {
     "DEFAULT": "Par défaut",
@@ -4309,7 +4336,7 @@
     "storage": "Stockage protégé",
     "aiAssists": "Assistances IA (30 derniers jours)",
     "needMore": "Besoin d’autres limites ?",
-    "contactOnly": "Les offres payantes commencent par un court appel et sont réglées sur facture. Le paiement en ligne par carte n'est pas encore ouvert.",
+    "contactOnly": "Les offres payantes commencent par un court appel. Pour l'instant, le paiement se fait sur facture, par virement bancaire. Le paiement en ligne par carte sera bientôt disponible.",
     "contactUpgrade": "Voir les offres",
     "manageAction": "Gérer l’abonnement",
     "loadFailed": "Les détails n’ont pas pu être chargés. Réessayez sans supposer une utilisation nulle.",
