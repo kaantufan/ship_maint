@@ -652,7 +652,7 @@ export default function PurchaseOrderDetail() {
                           {t('purchaseOrders.receive.mapInventory')}
                         </Button>
                       </div>
-                    ) : <p className="max-w-48 text-xs text-n-danger">{t('purchaseOrders.receive.mappingRequired')}</p>
+                    ) : <p className="max-w-48 text-xs text-n-crit">{t('purchaseOrders.receive.mappingRequired')}</p>
                   )}
                   {item.inventoryDisposition === 'NON_STOCK' && (
                     <p className="max-w-48 text-xs text-n-muted">{t('purchaseOrders.receive.nonStock')}</p>

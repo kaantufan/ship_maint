@@ -39,11 +39,14 @@ export default {
                 'n-text': withVar('--n-text-0'),
                 'n-text-sub': withVar('--n-text-1'),
                 'n-muted': withVar('--n-muted'),
-                'n-accent': { DEFAULT: withVar('--n-accent'), light: withVar('--n-accent-light') },
+                'n-accent': { DEFAULT: withVar('--n-accent'), light: withVar('--n-accent-light'), strong: withVar('--n-accent-strong') },
                 'n-warn': withVar('--n-warn'),
                 'n-warn-mark': withVar('--n-warn-mark'),
                 'n-crit': withVar('--n-crit'),
+                'n-crit-text': withVar('--n-crit-text'),
                 'n-ok': withVar('--n-ok'),
+                'n-ok-strong': withVar('--n-ok-strong'),
+                'n-surface': withVar('--n-panel-alt'),
 
                 // ── Sidebar — Glass / Zinc ──
                 sidebar: {
