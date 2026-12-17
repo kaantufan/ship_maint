@@ -43,6 +43,14 @@ describe('motion tokens', () => {
     });
 });
 
+describe('status pill', () => {
+    it('slides its colours with Seat when the tone changes', () => {
+        const rule = /\.badge,[\s\S]*?\.badge-neutral \{([\s\S]*?)\n\}/.exec(css)![1];
+        expect(rule).toMatch(/transition: color var\(--small-move\) var\(--seat\)/);
+        expect(rule).toContain('background-color var(--small-move)');
+    });
+});
+
 describe('useReducedMotion', () => {
     it('follows the prefers-reduced-motion query', () => {
         mockReduced(true);

@@ -1208,6 +1208,9 @@ select option {
     background: rgb(var(--n-bg-0));
     background: color-mix(in srgb, rgb(var(--n-bg-0)), rgb(var(--tone)) 6%);
     border: 1px solid rgb(var(--tone) / 0.16);
+    /* A status change slides the colours over (Seat), the words change with them. */
+    transition: color var(--small-move) var(--seat), background-color var(--small-move) var(--seat),
+        border-color var(--small-move) var(--seat);
 }
 
 .badge::before,
