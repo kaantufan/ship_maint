@@ -295,7 +295,7 @@ describe('Modal — focus and interaction (B6)', () => {
         expect(document.activeElement).toBe(trigger);
     });
 
-    it('localizes the close name and uses the shared icon-button target (36px, 44px on touch)', async () => {
+    it('localizes the close name and uses the shared icon-button target (32px, 44px on touch)', async () => {
         await renderAndFlush(
             <Modal isOpen title="Accessible close" onClose={() => {}}>
                 <p>Content</p>

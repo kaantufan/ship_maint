@@ -126,7 +126,7 @@ export default {
             spacing: {
                 'sidebar': '256px',
                 'sidebar-collapsed': '72px',
-                'control': 'var(--n-control-h)', // 36px fine pointer, 44px coarse / phone
+                'control': 'var(--n-control-h)', // 32px fine pointer, 44px coarse / phone
                 'touch': '44px',      // Minimum touch target (WCAG)
                 'touch-lg': '48px',   // Large touch target
                 'bottom-nav': '64px', // Bottom nav height
