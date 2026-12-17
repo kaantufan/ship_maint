@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useQuery, useMutation } from '@tanstack/react-query';
+import { Link } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import { authAPI } from '../services/api';
@@ -271,6 +272,12 @@ export default function MyAccount() {
                     </form>
                 )}
             </div>
+
+            {/* The profile dropdown that links here is hidden below 640px, so phones reach Sessions from this page. */}
+            <Link to="/devices" className="card flex min-h-11 items-center gap-2 p-4 text-n-text hover:bg-n-panel-alt">
+                <Shield className="w-5 h-5" />
+                {i18n('nav.devices')}
+            </Link>
 
             {/* Recent Maintenance Activity */}
             <div className="card p-6">
