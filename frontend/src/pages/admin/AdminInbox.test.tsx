@@ -283,6 +283,18 @@ describe('operator landing signals', () => {
         await waitFor(() => expect(card).toHaveTextContent('2'));
     });
 
+    it('does not show zero open alerts while the monitor is not reporting', async () => {
+        mocks.adminSupportAPI.summary.mockResolvedValue({ openThreads: 0, unreadThreads: 0, newFeedback: 0 });
+        mocks.adminErrorsAPI.summary.mockResolvedValue({ serverGroups24h: 0, capped: false });
+        mocks.adminSystemStatusAPI.get.mockResolvedValue({ overall: 'FAIL', monitorStale: true, lastCheckedAt: null, unseen: 0, checks: [] });
+        renderPage(<AdminOperatorSignals />, '/admin');
+
+        const card = (await screen.findByText('admin.systemStatus.openAlerts')).closest('a')!;
+        await waitFor(() => expect(card).toHaveTextContent('admin.systemStatus.monitorSilent'));
+        expect(card).toHaveTextContent('—');
+        expect(card).not.toHaveTextContent(/(^|\D)0(\D|$)/);
+    });
+
     it('marks a failed system status count instead of showing zero', async () => {
         mocks.adminSupportAPI.summary.mockResolvedValue({ openThreads: 0, unreadThreads: 0, newFeedback: 0 });
         mocks.adminErrorsAPI.summary.mockResolvedValue({ serverGroups24h: 0, capped: false });

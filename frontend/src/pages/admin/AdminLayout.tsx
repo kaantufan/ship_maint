@@ -31,7 +31,7 @@ interface NavItem {
     label: string;
     icon: typeof SquaresFour;
     exact?: boolean;
-    badge?: number;
+    badge?: number | string;
 }
 
 const ROLE_LABEL_KEYS: Record<AdminRole, string> = {
@@ -162,7 +162,9 @@ export default function AdminLayout() {
     const canReadErrors = useAdminCan('security.read');
     // Same query key as the page and the dashboard card; hidden tabs do not poll.
     const systemStatus = useQuery({ queryKey: ADMIN_SYSTEM_STATUS_KEY, queryFn: () => adminSystemStatusAPI.get(), enabled: canReadErrors && !isRecoveryRestricted, refetchInterval: 60_000 });
-    const unseenAlerts = systemStatus.data?.unseen ?? 0;
+    // A monitor that is not reporting must not look like zero alerts.
+    const monitorSilent = Boolean(systemStatus.data?.monitorStale);
+    const unseenAlerts = monitorSilent ? '!' : (systemStatus.data?.unseen ?? 0);
     const navGroups = useMemo(() => {
         const overview: NavItem[] = [
             { to: '/admin', label: t('nav.dashboard'), icon: SquaresFour, exact: true },
@@ -286,7 +288,7 @@ export default function AdminLayout() {
                                     >
                                         <Icon size={17} weight={active ? 'fill' : 'regular'} aria-hidden="true" />
                                         <span>{item.label}</span>
-                                        {item.badge ? <span className="badge badge-danger ml-auto tabular-nums" aria-label={`${t('admin.systemStatus.openAlerts')}: ${item.badge}`}>{item.badge}</span> : null}
+                                        {item.badge ? <span className="badge badge-danger ml-auto tabular-nums" aria-label={item.badge === '!' ? t('admin.systemStatus.monitorSilent') : `${t('admin.systemStatus.openAlerts')}: ${item.badge}`}>{item.badge}</span> : null}
                                     </Link>
                                 );
                             })}

@@ -3485,6 +3485,7 @@
       "loadFailed": "Sistem durumu yüklenemedi.",
       "markFailed": "Görüldü olarak işaretlenemedi.",
       "openAlerts": "Açık sistem uyarıları",
+      "monitorSilent": "Sunucu izleyicisi sonuç yazmıyor",
       "checks": {
         "host-access": "Genel erişim",
         "host-containers": "Sunucu kapsayıcıları",

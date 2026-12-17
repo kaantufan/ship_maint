@@ -440,6 +440,16 @@ describe('Admin authentication shell', () => {
         expect((await screen.findAllByLabelText('admin.systemStatus.openAlerts: 2')).length).toBeGreaterThan(0);
     });
 
+    it('shows ! instead of an empty badge in the menu while the monitor is not reporting', async () => {
+        mocks.adminSystemStatusAPI.get.mockResolvedValue({ overall: 'FAIL', monitorStale: true, lastCheckedAt: null, unseen: 0, checks: [] });
+        renderQuery(<Routes><Route path="/admin/*" element={<AdminLayout />}><Route index element={<p>dashboard outlet</p>} /></Route></Routes>, ['/admin']);
+        await screen.findByText('dashboard outlet');
+        useAdminStore.setState({ adminUser: { ...adminUser, permissions: [...adminUser.permissions, 'security.read'] as const } });
+
+        const badges = await screen.findAllByLabelText('admin.systemStatus.monitorSilent');
+        expect(badges[0]).toHaveTextContent('!');
+    });
+
     it('validates an in-memory bootstrap session before attempting refresh', async () => {
         mocks.adminAuthAPI.me.mockResolvedValue({ user: adminUser, authLevel: 'RECOVERY', sessionId: 'session-bootstrap' });
         mocks.adminAuthAPI.refreshSession.mockRejectedValue(new Error('refresh should not run after login'));

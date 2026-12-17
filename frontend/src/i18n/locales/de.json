@@ -3485,6 +3485,7 @@
       "loadFailed": "Der Systemstatus konnte nicht geladen werden.",
       "markFailed": "Konnte nicht als gesehen markiert werden.",
       "openAlerts": "Offene Systemwarnungen",
+      "monitorSilent": "Der Server-Monitor meldet keine Ergebnisse",
       "checks": {
         "host-access": "Öffentlicher Zugriff",
         "host-containers": "Server-Container",

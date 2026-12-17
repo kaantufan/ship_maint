@@ -3485,6 +3485,7 @@
       "loadFailed": "시스템 상태를 불러올 수 없습니다.",
       "markFailed": "확인함으로 표시할 수 없습니다.",
       "openAlerts": "미해결 시스템 알림",
+      "monitorSilent": "서버 모니터가 결과를 보고하지 않습니다",
       "checks": {
         "host-access": "공개 접근",
         "host-containers": "서버 컨테이너",

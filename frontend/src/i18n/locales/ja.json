@@ -3485,6 +3485,7 @@
       "loadFailed": "システム状態を読み込めませんでした。",
       "markFailed": "確認済みにできませんでした。",
       "openAlerts": "未解決のシステムアラート",
+      "monitorSilent": "サーバー監視が結果を報告していません",
       "checks": {
         "host-access": "公開アクセス",
         "host-containers": "サーバーのコンテナ",

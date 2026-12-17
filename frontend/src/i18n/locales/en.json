@@ -3485,6 +3485,7 @@
       "loadFailed": "System status could not be loaded.",
       "markFailed": "Could not mark as seen.",
       "openAlerts": "Open system alerts",
+      "monitorSilent": "The server monitor is not reporting",
       "checks": {
         "host-access": "Public access",
         "host-containers": "Server containers",

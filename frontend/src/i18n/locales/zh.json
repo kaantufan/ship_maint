@@ -3485,6 +3485,7 @@
       "loadFailed": "无法加载系统状态。",
       "markFailed": "无法标记为已查看。",
       "openAlerts": "未处理的系统告警",
+      "monitorSilent": "服务器监控未上报结果",
       "checks": {
         "host-access": "公网访问",
         "host-containers": "服务器容器",

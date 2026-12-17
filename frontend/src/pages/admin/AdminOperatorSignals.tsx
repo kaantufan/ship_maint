@@ -40,7 +40,7 @@ export default function AdminOperatorSignals() {
                 {canReadSupport && <Signal to="/admin/support" label={t('admin.signals.unreadThreads')} value={support.data?.unreadThreads} failed={support.isError} failedLabel={failedLabel} />}
                 {canReadSupport && typeof support.data?.newFeedback === 'number' && <Signal to="/admin/support?tab=feedback&status=NEW" label={t('admin.signals.newFeedback')} value={support.data?.newFeedback} failed={support.isError} failedLabel={failedLabel} />}
                 {canReadErrors && <Signal to="/admin/errors" label={t('admin.signals.newErrorGroups')} value={errors.data ? errors.data.serverGroups24h : undefined} failed={errors.isError} failedLabel={failedLabel} />}
-                {canReadErrors && <Signal to="/admin/system" label={t('admin.systemStatus.openAlerts')} value={system.data ? system.data.checks.filter((check) => check.status === 'WARN' || check.status === 'FAIL').length : undefined} failed={system.isError} failedLabel={failedLabel} />}
+                {canReadErrors && <Signal to="/admin/system" label={t('admin.systemStatus.openAlerts')} value={system.data ? system.data.checks.filter((check) => check.status === 'WARN' || check.status === 'FAIL').length : undefined} failed={system.isError || Boolean(system.data?.monitorStale)} failedLabel={system.data?.monitorStale ? t('admin.systemStatus.monitorSilent') : failedLabel} />}
             </div>
             <div className={`card flex flex-col gap-2 px-4 py-3 text-xs sm:flex-row sm:items-center sm:justify-between ${mismatch ? 'border-n-warn/40' : ''}`}>
                 <p className="font-medium text-n-text">{t('admin.signals.release')}</p>
