@@ -43,6 +43,16 @@ describe('motion tokens', () => {
     });
 });
 
+describe('button focus', () => {
+    it('lights the edge of the button (no gap), arrives in --quick, keeps an outline in forced colours', () => {
+        expect(css).toMatch(/:focus-visible \{\s*outline: none;\s*box-shadow: var\(--lip[^;]*0 0 0 2px rgb\(var\(--n-focus-ring\)\), 0 0 0 5px rgb\(var\(--n-focus-ring\) \/ 0\.26\)/);
+        expect(css).toMatch(/@media \(forced-colors: active\) \{[^}]*\{\s*outline: 2px solid CanvasText;\s*outline-offset: 2px;/);
+        expect(css).toContain('box-shadow var(--quick) var(--ease)');
+        expect(css).toContain('--n-focus-ring: 165 243 252');
+        expect(css).toContain('--n-focus-ring: 8 145 178');
+    });
+});
+
 describe('status pill', () => {
     it('slides its colours with Seat when the tone changes', () => {
         const rule = /\.badge,[\s\S]*?\.badge-neutral \{([\s\S]*?)\n\}/.exec(css)![1];

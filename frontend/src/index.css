@@ -130,6 +130,7 @@
     --n-primary: var(--n-accent);
     --n-on-primary: var(--n-on-accent);
     --n-primary-hover-ink: var(--n-text-0);
+    --n-focus-ring: 8 145 178; /* #0891B2 lit edge of a focused button */
 
     /* Motion: the one place for durations and curves (Framer twins live in lib/motion.ts). */
     --press: 90ms;
@@ -242,6 +243,7 @@
     --n-primary: var(--n-accent);
     --n-on-primary: var(--n-on-accent);
     --n-primary-hover-ink: var(--n-text-0);
+    --n-focus-ring: 165 243 252; /* #A5F3FC */
 }
 
 /* Auth and admin sign-in stay light in a dark app: the same light values, resolved on this subtree. */
@@ -285,6 +287,7 @@
     --n-primary: var(--n-accent);
     --n-on-primary: var(--n-on-accent);
     --n-primary-hover-ink: var(--n-text-0);
+    --n-focus-ring: 8 145 178;
     color: rgb(var(--n-text-0));
 }
 
@@ -608,17 +611,10 @@ select option {
         border: 1px solid transparent;
         position: relative;
         user-select: none;
-        outline: 2px solid transparent;
-        outline-offset: 0;
+        --lip: inset 0 0 0 0 transparent;
         transition: color var(--quick) var(--ease), background-color var(--quick) var(--ease),
             border-color var(--quick) var(--ease), transform var(--press) var(--ease),
-            outline-offset var(--quick) var(--ease);
-    }
-
-    /* Keyboard focus: the ring grows from the border out to a 3px gap. */
-    :is(.btn, .btn-primary, .btn-accent, .btn-secondary, .btn-outline, .btn-ghost, .btn-danger, .btn-success):focus-visible {
-        outline-color: rgb(var(--n-accent));
-        outline-offset: 3px;
+            box-shadow var(--quick) var(--ease);
     }
 
     /* Sizes: small 28, default 32, large 40 (coarse pointers and phones: 44 for all, see the media block). */
@@ -684,7 +680,8 @@ select option {
         color: rgb(var(--ink));
         background-color: rgb(var(--fill));
         border-color: transparent;
-        box-shadow: inset 0 1px rgb(255 255 255 / 0.18);
+        --lip: inset 0 1px rgb(255 255 255 / 0.18);
+        box-shadow: var(--lip);
     }
 
     :is(.btn, .btn-secondary, .btn-outline, .btn-ghost, .icon-button, .nav-item):is(:hover, .is-hover):not(:disabled, [aria-disabled='true']) {
@@ -697,6 +694,20 @@ select option {
         background-color: rgb(var(--fill));
         background-color: color-mix(in srgb, rgb(var(--fill)), rgb(var(--hover-ink, var(--n-text-0))) 14%);
         text-decoration: none;
+    }
+
+    /* Keyboard focus: a lit edge hugging the button (no gap, follows its radius), arrives in --quick.
+       The inner top highlight of filled buttons stays. High-contrast mode gets a real outline instead. */
+    :is(.btn, .btn-primary, .btn-accent, .btn-secondary, .btn-outline, .btn-ghost, .btn-danger, .btn-success, .icon-button):focus-visible {
+        outline: none;
+        box-shadow: var(--lip, inset 0 0 0 0 transparent), 0 0 0 2px rgb(var(--n-focus-ring)), 0 0 0 5px rgb(var(--n-focus-ring) / 0.26);
+    }
+
+    @media (forced-colors: active) {
+        :is(.btn, .btn-primary, .btn-accent, .btn-secondary, .btn-outline, .btn-ghost, .btn-danger, .btn-success, .icon-button):focus-visible {
+            outline: 2px solid CanvasText;
+            outline-offset: 2px;
+        }
     }
 
     /* Press: 1px down and a touch smaller, no layout shift. */
@@ -741,7 +752,8 @@ select option {
         min-width: var(--n-control-h);
         min-height: var(--n-control-h);
         cursor: pointer;
-        transition: background-color var(--quick) var(--ease), color var(--quick) var(--ease), transform var(--press) var(--ease);
+        transition: background-color var(--quick) var(--ease), color var(--quick) var(--ease), transform var(--press) var(--ease),
+            box-shadow var(--quick) var(--ease);
     }
 
     :where(.icon-button) {
