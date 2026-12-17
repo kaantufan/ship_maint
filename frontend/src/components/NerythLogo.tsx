@@ -5,8 +5,10 @@ interface NerythLogoProps {
     /** Overrides the ink (defaults to currentColor, so the parent's text colour decides). */
     color?: string;
     /** static: seated mark. intro: halves slide together once, then the name appears (lockup).
-     *  loading: halves open and close while a load is in progress. */
-    state?: 'static' | 'intro' | 'loading';
+     *  loading: halves open and close while a load is in progress.
+     *  offline / syncing / online: connection openness 1 / 0.5 / 0. The halves ease to the new
+     *  position (360 ms, 1100 ms toward syncing) and rest there; no motion while the state holds. */
+    state?: 'static' | 'intro' | 'loading' | 'offline' | 'syncing' | 'online';
 }
 
 // Splice geometry (final-splice/splice.json, 64 x 64): two halves, the second is the first turned 180 degrees.
@@ -25,6 +27,7 @@ const WORD: Array<[number, string]> = [
 /**
  * Neryth logo: the Splice mark (two cut halves forming an N). Motion lives in index.css
  * (transform/opacity keyframes, off under prefers-reduced-motion); only `loading` repeats.
+ * The connection states keep their geometry under reduced motion and show it without the glide.
  */
 export default function NerythLogo({ className = '', size = 24, color, state = 'static' }: NerythLogoProps) {
     const fill = color ?? 'currentColor';

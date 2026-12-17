@@ -29,6 +29,7 @@ import Breadcrumbs from './Breadcrumbs';
 import TrialBanner from './TrialBanner';
 import BottomNav from './BottomNav';
 import OfflineBanner from './OfflineBanner';
+import SyncIndicator from './SyncIndicator';
 import UpdatePrompt from './UpdatePrompt';
 import InstallPrompt from './InstallPrompt';
 import CommandPalette from './CommandPalette';
@@ -526,6 +527,8 @@ export default function Layout() {
                             <div className="md:hidden lg:block">
                                 <HelpButton variant="header" />
                             </div>
+
+                            <SyncIndicator />
 
                             <ThemeToggle collapsed />
 

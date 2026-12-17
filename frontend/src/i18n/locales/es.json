@@ -4292,6 +4292,8 @@
     "reconnected": "Conexión restablecida",
     "online": "En línea",
     "offline": "Sin conexión",
+    "syncing": "Sincronizando",
+    "upToDate": "Al día",
     "readsOnly": "Solo lecturas en caché; los cambios requieren conexión",
     "pendingActions": "Las acciones locales antiguas quedan en cuarentena; ninguna se repite automáticamente",
     "syncPending": "Los cambios requieren conexión; nada se repite automáticamente",
