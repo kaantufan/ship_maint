@@ -1106,7 +1106,8 @@
       "pending": "En attente",
       "approved": "Approuvé",
       "rejected": "Rejeté"
-    }
+    },
+    "emailAlreadyInUse": "Un utilisateur avec cette adresse e-mail existe déjà dans cet espace de travail. Retrouvez ce compte dans la liste au lieu de réinviter."
   },
   "personnel": {
     "title": "Gestion du personnel",

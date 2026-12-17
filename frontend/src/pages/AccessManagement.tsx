@@ -770,6 +770,14 @@ function AccessManagementContent() {
                 reportError(t('accessManagement.userLimitReached', { defaultValue: USER_LIMIT_FALLBACK }), error);
                 return;
             }
+            // The server checks this inside the caller's own workspace only (409 EMAIL_ALREADY_IN_USE).
+            if (errorCode(error) === 'EMAIL_ALREADY_IN_USE') {
+                void refreshUsers();
+                reportError(t('accessManagement.emailAlreadyInUse', {
+                    defaultValue: 'A user with this email already exists in this workspace. Find that account in the list instead of inviting again.',
+                }));
+                return;
+            }
             if (isAccessConflict(error)) {
                 void refreshUsers();
                 reportError(t('accessManagement.staleVersion', 'This account changed. The latest data has been loaded.'));

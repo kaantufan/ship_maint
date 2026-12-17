@@ -1106,7 +1106,8 @@
       "pending": "Ausstehend",
       "approved": "Genehmigt",
       "rejected": "Abgelehnt"
-    }
+    },
+    "emailAlreadyInUse": "In diesem Arbeitsbereich gibt es bereits einen Benutzer mit dieser E-Mail-Adresse. Suchen Sie das Konto in der Liste, statt erneut einzuladen."
   },
   "personnel": {
     "title": "Personalverwaltung",

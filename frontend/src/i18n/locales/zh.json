@@ -1106,7 +1106,8 @@
       "pending": "待处理",
       "approved": "已批准",
       "rejected": "已拒绝"
-    }
+    },
+    "emailAlreadyInUse": "此工作区中已存在使用该邮箱的用户。请在列表中查找该账户，而不是再次邀请。"
   },
   "personnel": {
     "title": "人员管理",

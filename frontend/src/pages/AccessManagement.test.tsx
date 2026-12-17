@@ -534,6 +534,23 @@ describe('Access Management', () => {
             .toHaveAttribute('href', '/settings/subscription');
     });
 
+    it('tells the admin the email already exists in this workspace on a create 409', async () => {
+        mockTenantAccessAPI.create.mockRejectedValue({
+            response: { status: 409, data: { error: { code: 'EMAIL_ALREADY_IN_USE', message: 'A tenant user with this email already exists' } } },
+        });
+        renderPage('ADMIN');
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Create user' }));
+        fireEvent.change(await screen.findByLabelText('Operational rank'), { target: { value: 'rank-junior' } });
+        fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Dup Test' } });
+        fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'dup@example.com' } });
+        fireEvent.submit(screen.getByRole('dialog').querySelector('form') as HTMLFormElement);
+
+        await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith(
+            'A user with this email already exists in this workspace. Find that account in the list instead of inviting again.',
+        ));
+    });
+
     it('opens the deep-linked create dialog with initial focus inside its first form control', async () => {
         renderPage('ADMIN', '/access-management?create=true');
 

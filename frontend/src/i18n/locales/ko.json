@@ -1106,7 +1106,8 @@
       "pending": "대기 중",
       "approved": "승인됨",
       "rejected": "거부됨"
-    }
+    },
+    "emailAlreadyInUse": "이 이메일 주소를 사용하는 사용자가 이 워크스페이스에 이미 있습니다. 다시 초대하지 말고 목록에서 해당 계정을 찾으세요."
   },
   "personnel": {
     "title": "인원 관리",

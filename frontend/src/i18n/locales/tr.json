@@ -1146,7 +1146,8 @@
       "pending": "Bekliyor",
       "approved": "Onaylandı",
       "rejected": "Reddedildi"
-    }
+    },
+    "emailAlreadyInUse": "Bu e-posta adresine sahip bir kullanıcı bu çalışma alanında zaten var. Yeniden davet etmek yerine listede o hesabı bulun."
   },
   "personnel": {
     "title": "Personel Yönetimi",

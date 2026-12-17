@@ -1106,7 +1106,8 @@
       "pending": "Pendiente",
       "approved": "Aprobado",
       "rejected": "Rechazado"
-    }
+    },
+    "emailAlreadyInUse": "Ya existe un usuario con este correo en este espacio de trabajo. Busque esa cuenta en la lista en lugar de invitar de nuevo."
   },
   "personnel": {
     "title": "Gestion de personal",

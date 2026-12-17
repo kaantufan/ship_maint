@@ -1146,7 +1146,8 @@
       "pending": "Pending",
       "approved": "Approved",
       "rejected": "Rejected"
-    }
+    },
+    "emailAlreadyInUse": "A user with this email already exists in this workspace. Find that account in the list instead of inviting again."
   },
   "personnel": {
     "title": "Personnel Management",
