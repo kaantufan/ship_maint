@@ -1,4 +1,6 @@
 import * as React from 'react';
+import { motion, useReducedMotion } from 'framer-motion';
+import { seat, instant } from '../../lib/motion';
 import { cn } from '../../lib/utils';
 
 /**
@@ -17,6 +19,8 @@ export interface TabsProps {
 interface TabsContextValue {
     value: string;
     onValueChange: (value: string) => void;
+    /** Scopes the shared pill (layoutId) to this tab list. */
+    id: string;
 }
 
 const TabsContext = React.createContext<TabsContextValue | undefined>(undefined);
@@ -31,6 +35,8 @@ export function Tabs({
     const [internalValue, setInternalValue] = React.useState(defaultValue || '');
     const value = controlledValue !== undefined ? controlledValue : internalValue;
 
+    const id = React.useId();
+
     const handleValueChange = (newValue: string) => {
         if (controlledValue === undefined) {
             setInternalValue(newValue);
@@ -39,7 +45,7 @@ export function Tabs({
     };
 
     return (
-        <TabsContext.Provider value={{ value, onValueChange: handleValueChange }}>
+        <TabsContext.Provider value={{ value, onValueChange: handleValueChange, id }}>
             <div className={cn('w-full', className)}>{children}</div>
         </TabsContext.Provider>
     );
@@ -77,6 +83,7 @@ export interface TabsTriggerProps extends React.ButtonHTMLAttributes<HTMLButtonE
 export const TabsTrigger = React.forwardRef<HTMLButtonElement, TabsTriggerProps>(
     ({ value, children, className, ...props }, ref) => {
         const context = React.useContext(TabsContext);
+        const reduceMotion = useReducedMotion();
         if (!context) throw new Error('TabsTrigger must be used within Tabs');
 
         const isActive = context.value === value;
@@ -89,7 +96,7 @@ export const TabsTrigger = React.forwardRef<HTMLButtonElement, TabsTriggerProps>
                 onClick={() => context.onValueChange(value)}
                 className={cn(
                     'relative px-4 py-2 text-sm font-medium',
-                    'rounded-control transition-all duration-200',
+                    'rounded-control transition-colors duration-200',
                     'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--n-accent))]',
                     isActive
                         ? 'text-n-text'
@@ -99,7 +106,9 @@ export const TabsTrigger = React.forwardRef<HTMLButtonElement, TabsTriggerProps>
                 {...props}
             >
                 {isActive && (
-                    <span
+                    <motion.span
+                        layoutId={`tab-fill-${context.id}`}
+                        transition={reduceMotion ? instant : seat}
                         className="absolute inset-0 rounded-control border border-n-control-line bg-[rgb(var(--n-panel))]"
                         aria-hidden="true"
                     />
