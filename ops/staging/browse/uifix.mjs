@@ -4,6 +4,8 @@
 // measured numbers; screenshots go to the neryth-staging_shots volume (file names are printed as "shot" lines).
 // Login path = same as flows.mjs fallback: in-page POST /api/auth/login with the documented dummy Turnstile token
 // (the real widget is not needed for these checks). Check 7 drives the real login form with a stub Turnstile widget.
+// Phone logins (checks 2 and 9): on HTTP 409 DEVICE_LIMIT_REACHED the script frees slots through the app's own endpoints
+// (see freeDeviceSlots) and retries once; a phone session is logged out (POST /api/auth/logout) when its step ends.
 // Order of groups: 1,2,3,4,5,6,8,9,10, then 7 LAST (it locks the seeded REQUESTER account for ~15-20 min from this network).
 // Side effects: creates one work order titled UIFIX-... (check 2); check 4 generates reports (the app saves each one);
 // nothing else is written (check 6 must NOT create a user).
@@ -73,7 +75,7 @@ try {
 // Every context opened through newPage() is closed at the end of the group (the browser container has 640 MiB).
 async function group(id, title, fn, limitMs = 150_000) {
   console.log(`\n=== ${id}: ${title}`);
-  const g = { ctxs: [] };
+  const g = { ctxs: [], handles: [] };
   let timer;
   try {
     await Promise.race([
@@ -85,6 +87,7 @@ async function group(id, title, fn, limitMs = 150_000) {
     else fail(id, `UNEXPECTED ERROR (script or environment, not a product measurement): ${oneLine(e)}`);
   } finally {
     clearTimeout(timer);
+    for (const h of g.handles) await endMobileSession(h); // free the phone's device slot for the next step
     for (const c of g.ctxs) await c.close().catch(() => {});
   }
 }
@@ -122,7 +125,9 @@ async function newPage(g, { width = 1280, height = 800, mobile = false, lang = '
       if (/^\/api(\/v1)?\/search$/.test(u.pathname)) issues.search.push({ t: Date.now(), q: u.searchParams.get('q') });
     } catch { /* ignore */ }
   });
-  return { page, issues, lang, user: null };
+  const h = { page, issues, lang, user: null, mobile, loggedOut: false };
+  g.handles.push(h);
+  return h;
 }
 
 // Written into localStorage before every page script runs: tour done, greeting skipped, language, sidebar open.
@@ -137,23 +142,62 @@ function preseed(ids) {
   } catch { /* storage denied: tour/greeting may show */ }
 }
 
-// In-page API login (cookies land in this browser context). Maps environment problems to SKIP, anything else to an Error.
+// One in-page POST /api/auth/login (cookies land in this browser context).
+const loginInPage = (page, u) => page.evaluate(async (email, password, token) => {
+  const res = await fetch('/api/auth/login', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ identifier: email, password, turnstileToken: token }),
+  });
+  let j = null; try { j = await res.json(); } catch { /* not JSON */ }
+  const e = j && j.error;
+  return {
+    status: res.status, code: e && typeof e === 'object' ? e.code : null,
+    user: j && j.data && j.data.user ? { id: j.data.user.id, companyId: j.data.user.companyId } : null,
+  };
+}, u.email, u.password, DUMMY_TURNSTILE);
+
+// Device limit (2 live devices per user; a login from an already known browser+OS family reuses its slot): log in once with
+// the browser's own desktop UA (same family as the earlier desktop steps), remove the user's other sessions through the app's
+// own endpoints, and end that temporary session too. Used only when a phone-UA login got HTTP 409.
+//   GET /api/devices (list, isCurrent), POST /api/devices/:id/force-remove (frontend devicesAPI.forceRemove),
+//   POST /api/auth/refresh (a removal bumps the user's authorization version, which stales the access token), POST /api/auth/logout.
+async function freeDeviceSlots(page, u) {
+  await page.setUserAgent({ userAgent: await browser.userAgent() });
+  try {
+    const r = await loginInPage(page, u);
+    if (r.status !== 200) return `cleanup login with the desktop UA answered HTTP ${r.status} ${r.code || ''}; nothing removed`;
+    const call = async (method, path) => {
+      let x = await apiInPage(page, method, path);
+      if (x.status === 401) { await apiInPage(page, 'POST', '/api/auth/refresh'); x = await apiInPage(page, method, path); }
+      return x;
+    };
+    const list = await call('GET', '/api/devices');
+    const devices = list.status === 200 && list.json && Array.isArray(list.json.data) ? list.json.data : [];
+    const others = devices.filter((d) => !d.isCurrent);
+    let removed = 0;
+    for (const d of others) {
+      const x = await call('POST', `/api/devices/${d.id}/force-remove`);
+      if (x.status === 200) removed += 1;
+      await apiInPage(page, 'POST', '/api/auth/refresh');
+    }
+    await apiInPage(page, 'POST', '/api/auth/logout'); // best effort: frees the temporary desktop session as well
+    return `GET /api/devices -> HTTP ${list.status}, ${devices.length} live session(s), removed ${removed}/${others.length} other(s) via force-remove`;
+  } finally {
+    await page.setUserAgent({ userAgent: MOBILE_UA });
+  }
+}
+
+// Maps environment problems to SKIP, anything else to an Error. A phone login that hits the device limit gets one cleanup + retry.
 async function signIn(h, u, lang = 'en') {
   const { page } = h;
   await page.goto(`${STG_URL}/login`, { waitUntil: 'domcontentloaded', timeout: 20_000 });
-  const r = await page.evaluate(async (email, password, token) => {
-    const res = await fetch('/api/auth/login', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ identifier: email, password, turnstileToken: token }),
-    });
-    let j = null; try { j = await res.json(); } catch { /* not JSON */ }
-    const e = j && j.error;
-    return {
-      status: res.status, code: e && typeof e === 'object' ? e.code : null,
-      user: j && j.data && j.data.user ? { id: j.data.user.id, companyId: j.data.user.companyId } : null,
-    };
-  }, u.email, u.password, DUMMY_TURNSTILE);
-  if (r.status === 409) throw new SkipError(`login ${u.role}: HTTP 409 ${r.code || ''} (device limit? remove a session at /devices) - cannot run this check`, 'SKIP(login)');
+  let r = await loginInPage(page, u);
+  if (r.status === 409 && h.mobile) {
+    const note = await freeDeviceSlots(page, u);
+    info(`login ${u.role}`, `phone login HTTP 409 ${r.code || ''} -> ${note}; retrying the phone login once`);
+    r = await loginInPage(page, u);
+  }
+  if (r.status === 409) throw new SkipError(`login ${u.role}: HTTP 409 ${r.code || ''} (device limit; the automatic cleanup did not free a slot) - cannot run this check`, 'SKIP(login)');
   if (r.status === 429) throw new SkipError(`login ${u.role}: HTTP 429 ${r.code || 'rate limit'} - cannot run this check`, 'SKIP(login)');
   if (r.status !== 200 || !r.user) throw new Error(`API login for ${u.role} returned HTTP ${r.status} ${r.code || ''}`);
   h.user = r.user;
@@ -195,7 +239,13 @@ async function apiInPage(page, method, path, body) {
 }
 
 // Close one handle's context early (groups that open several contexts keep memory low this way).
-const closePage = (h) => h.page.browserContext().close().catch(() => {});
+// A phone handle logs out first (POST /api/auth/logout) so its device slot is free for the next step.
+async function endMobileSession(h) {
+  if (!h.mobile || !h.user || h.loggedOut) return;
+  h.loggedOut = true;
+  await Promise.race([apiInPage(h.page, 'POST', '/api/auth/logout').catch(() => null), sleep(5000)]);
+}
+const closePage = async (h) => { await endMobileSession(h); await h.page.browserContext().close().catch(() => {}); };
 
 // ======================================================================================================================
 // 1. Top bar at tablet widths (bell + account button inside the viewport, not covered, no horizontal overflow)
@@ -296,6 +346,19 @@ await group('1T', 'Top bar for TECHNICIAN (/work-orders: /settings/subscription 
   await headerCheck(g, 'TECHNICIAN', '/work-orders', [768, 1024]);
 });
 
+// Creates an OPEN UIFIX work order through the app's API (GET /api/facilities, POST /api/work-orders) and returns its id.
+let uifixWorkOrderCreated = false; // set by check 2; check 4 creates one itself when check 2 could not
+async function createUifixWorkOrder(page, title) {
+  const fac = await apiInPage(page, 'GET', '/api/facilities');
+  const list = fac.json && (Array.isArray(fac.json) ? fac.json : fac.json.data || fac.json.facilities);
+  if (fac.status !== 200 || !Array.isArray(list) || !list.length) throw new Error(`GET /api/facilities -> HTTP ${fac.status}, no facility to create a work order in`);
+  const created = await apiInPage(page, 'POST', '/api/work-orders', { title, type: 'CORRECTIVE', priority: 'MEDIUM', facilityId: list[0].id, status: 'OPEN' });
+  const woId = created.json && created.json.data && created.json.data.id;
+  if (created.status !== 201 || !woId) throw new Error(`POST /api/work-orders -> HTTP ${created.status} ${JSON.stringify((created.json && created.json.error) || '').slice(0, 120)}`);
+  uifixWorkOrderCreated = true;
+  return woId;
+}
+
 // ======================================================================================================================
 // 2. Phone (390x844) work-order detail: action buttons inside the viewport, no horizontal overflow
 // ======================================================================================================================
@@ -320,15 +383,9 @@ function woDetailProbe() {
 await group('2', 'Phone 390x844 work-order detail (ADMIN, OPEN work order UIFIX-...)', async (g) => {
   const h = await newPage(g, { width: 390, height: 844, mobile: true });
   await signIn(h, users.ADMIN);
-  const fac = await apiInPage(h.page, 'GET', '/api/facilities');
-  const list = fac.json && (Array.isArray(fac.json) ? fac.json : fac.json.data || fac.json.facilities);
-  if (fac.status !== 200 || !Array.isArray(list) || !list.length) throw new Error(`GET /api/facilities -> HTTP ${fac.status}, no facility to create a work order in`);
   const stamp = Date.now().toString(36);
   // long unbroken title on purpose: WorkOrderDetail must wrap it (break-words) instead of pushing the buttons out
-  const title = `UIFIX-${stamp}-${'W'.repeat(40)}`;
-  const created = await apiInPage(h.page, 'POST', '/api/work-orders', { title, type: 'CORRECTIVE', priority: 'MEDIUM', facilityId: list[0].id, status: 'OPEN' });
-  const woId = created.json && created.json.data && created.json.data.id;
-  if (created.status !== 201 || !woId) throw new Error(`POST /api/work-orders -> HTTP ${created.status} ${JSON.stringify((created.json && created.json.error) || '').slice(0, 120)}`);
+  const woId = await createUifixWorkOrder(h.page, `UIFIX-${stamp}-${'W'.repeat(40)}`);
   info('2', `created work order ${String(woId).slice(0, 8)}... title=UIFIX-${stamp}-W*40 status=OPEN`);
   const at = await gotoApp(h.page, `/work-orders/${woId}`);
   await need(h.page, '#main-content h1', 'work order detail #main-content h1');
@@ -459,6 +516,13 @@ await group('4', 'Reports: headers and numbers (ADMIN, EN and TR, all five repor
       await gotoApp(h.page, '/reports');
       await need(h.page, '#report-type', 'report type select: #report-type');
       await need(h.page, '#main-content button.btn-accent', 'generate button: #main-content button.btn-accent');
+      if (!uifixWorkOrderCreated) {
+        // check 2 could not create one: the work-order summary needs at least one work order (the form has no date filter by default, so today is covered)
+        try {
+          const id4 = await createUifixWorkOrder(h.page, `UIFIX-${Date.now().toString(36)}-reports`);
+          info(`4 setup/${lang}`, `check 2 created no work order; created UIFIX-...-reports (${String(id4).slice(0, 8)}...) via POST /api/work-orders for the work-order summary`);
+        } catch (e) { info(`4 setup/${lang}`, `could not create a UIFIX work order for the summary: ${oneLine(e)}`); }
+      }
       await shot(h.page, `4-${lang}-reports-page`);
       ready = true;
     });
