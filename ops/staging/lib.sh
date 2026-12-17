@@ -45,7 +45,7 @@ ensure_deploy_user() {
         # read/write /root). Every other variable the scripts read is passed through the same env list.
         exec runuser -u "$STG_USER" -- env "HOME=$STG_HOME" "XDG_CONFIG_HOME=$STG_HOME/.config" "XDG_CACHE_HOME=$STG_HOME/.cache" \
             "DOCKER_CONFIG=$STG_HOME/.docker" "STG_DIR=$STG_DIR" "ALLOW_IP=${ALLOW_IP:-}" "REBUILD=${REBUILD:-}" "SKIP_SMOKE=${SKIP_SMOKE:-}" \
-            "KEEP_CLONE=${KEEP_CLONE:-}" "IGNORE_LIVE_BUSY=${IGNORE_LIVE_BUSY:-}" "EXPECTED_CANDIDATE=$EXPECTED_CANDIDATE" bash "$0" "$@"
+            "KEEP_CLONE=${KEEP_CLONE:-}" "IGNORE_LIVE_BUSY=${IGNORE_LIVE_BUSY:-}" "ONLY=${ONLY:-}" "EXPECTED_CANDIDATE=$EXPECTED_CANDIDATE" bash "$0" "$@"
     fi
     die "run as ${STG_USER} (or root, which drops to ${STG_USER}); current user: $(id -un)"
 }

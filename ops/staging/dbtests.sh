@@ -3,6 +3,7 @@
 #
 #   nohup bash /home/nerythdeploy/neryth-staging/ops/staging/dbtests.sh >/dev/null 2>&1 &
 #   options: --all-postgres   every *.postgres.test.ts (27 files) instead of the 21-file isolation suite
+#   env:     ONLY=<name part>  only that contract package, e.g. ONLY=mobile-work-order-review (implies --all-postgres)
 #
 # scripts/rehearse-release.sh and run-guarded-predeploy-acceptance.sh are NOT reused: they need host Node/npm/prisma
 # and a clean worktree on the machine running them, which this server deliberately does not have.
@@ -27,6 +28,10 @@ source "${SCRIPT_DIR}/lib.sh"
 ensure_deploy_user "$@"
 ALL_PG=0
 for arg in "$@"; do case "$arg" in --all-postgres) ALL_PG=1 ;; *) die "unknown argument: $arg" ;; esac; done
+# ONLY=<part of a contract package's file name>: run just that package (no shared run), e.g. ONLY=mobile-work-order-review
+ONLY="${ONLY:-}"
+[[ -z "$ONLY" || "$ONLY" =~ ^[A-Za-z0-9._-]+$ ]] || die "ONLY may contain only letters, digits, . _ -"
+[ -z "$ONLY" ] || ALL_PG=1
 init_log dbtests
 wait_live_quiet
 live_monitor_note
@@ -150,6 +155,11 @@ src/__tests__/integration/document-malware-reconciliation-lease.postgres.test.ts
 LIST
 grep -vxFf "${TMP}/special.txt" "${TMP}/files.txt" >"${TMP}/generic.txt" || true
 grep -xFf "${TMP}/special.txt" "${TMP}/files.txt" >"${TMP}/pkgs.txt" || true
+if [ -n "$ONLY" ]; then
+    grep -F -- "$ONLY" "${TMP}/pkgs.txt" >"${TMP}/pkgs.only" || true
+    [ -s "${TMP}/pkgs.only" ] || die "ONLY=${ONLY} matches no contract package; candidates: $(sed 's|.*/||; s|\.postgres\.test\.ts||' "${TMP}/special.txt" | tr '\n' ' ')"
+    mv "${TMP}/pkgs.only" "${TMP}/pkgs.txt"; : >"${TMP}/generic.txt"
+fi
 log "$(wc -l <"${TMP}/generic.txt") file(s) in the shared run + $(wc -l <"${TMP}/pkgs.txt") contract package(s) run one by one; $(wc -l <"${TMP}/urlvars.txt") per-test database URL variable(s) point the shared run at the throwaway database"
 
 step "vitest (serial; output reduced to counts and failing files)"
@@ -167,13 +177,15 @@ step "vitest (serial; output reduced to counts and failing files)"
 chmod 600 "${TMP}/test.env"
 T0=$(date +%s)
 set +e
+if [ -s "${TMP}/generic.txt" ]; then
 # shellcheck disable=SC2046
 timeout -k 30 3000 docker run --rm --init --network "container:${PGC}" --memory 1536m --cpus 1 --cpu-shares 128 --oom-score-adj 500 --label "$LABEL" -w /app/backend --env-file "${TMP}/test.env" \
     "$TEST_IMAGE_NAME" npx vitest run $(tr '\n' ' ' <"${TMP}/generic.txt") --no-file-parallelism --maxWorkers=1 >"${TMP}/vitest.out" 2>&1
 VRC=$?
+else : >"${TMP}/vitest.out"; VRC=0; log "ONLY=${ONLY}: shared run skipped"; fi
 set -e
 log "vitest exit=${VRC} after $(( $(date +%s) - T0 )) s"
-sed 's/\x1b\[[0-9;]*m//g' "${TMP}/vitest.out" | grep -E '^ *(Test Files|Tests|Duration) ' | sed 's/^/    /'
+sed 's/\x1b\[[0-9;]*m//g' "${TMP}/vitest.out" | grep -E '^ *(Test Files|Tests|Duration) ' | sed 's/^/    /' || true # ONLY runs have no shared output
 echo "    failing files:"
 sed 's/\x1b\[[0-9;]*m//g' "${TMP}/vitest.out" | grep -E '^ *(FAIL|❯) .*\.test\.ts' | sed -E 's/ >.*//' | sort -u | head -n 40 | sed 's/^/      /' || true # a green run has no failing file: grep exits 1
 [ "$VRC" = "0" ] || warn "some tests failed or could not run; compare the failing file list above with a run on a quiet host before judging the candidate"
