@@ -727,6 +727,33 @@ await group('8', 'Personnel page capacity text (ADMIN, EN and TR)', async (g) =>
 // ======================================================================================================================
 // 9. Phone (390x844) My Account links to Sessions (/devices)
 // ======================================================================================================================
+// Runs in the page: where the Sessions link is and what is at its centre point (fixed/sticky bars near the bottom are listed).
+function linkHitProbe() {
+  const a = document.querySelector('#main-content a[href="/devices"]');
+  const r = a.getBoundingClientRect();
+  const ih = window.innerHeight;
+  const iw = window.innerWidth;
+  const round = (n) => Math.round(n * 10) / 10;
+  const cx = Math.round((r.left + r.right) / 2);
+  const cy = Math.round((r.top + r.bottom) / 2);
+  const desc = (el) => {
+    if (!el) return 'nothing (centre is outside the viewport)';
+    const cls = typeof el.className === 'string' && el.className ? `.${el.className.trim().split(/\s+/).slice(0, 3).join('.')}` : '';
+    const txt = (el.getAttribute('aria-label') || el.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 40);
+    return `${el.tagName.toLowerCase()}${cls}${txt ? ` "${txt}"` : ''}`;
+  };
+  const hit = cy >= 0 && cy < ih && cx >= 0 && cx < iw ? document.elementFromPoint(cx, cy) : null;
+  const bars = [];
+  for (const el of document.body.querySelectorAll('*')) {
+    const pos = getComputedStyle(el).position;
+    if (pos !== 'fixed' && pos !== 'sticky') continue;
+    const b = el.getBoundingClientRect();
+    if (b.width < iw * 0.5 || b.height < 20 || b.top < ih * 0.5 || b.top >= ih) continue;
+    bars.push({ name: desc(el).slice(0, 60), top: round(b.top), bottom: round(b.bottom) });
+  }
+  return { top: round(r.top), bottom: round(r.bottom), ih, cx, cy, hit: desc(hit), ok: !!hit && (hit === a || a.contains(hit)), bars };
+}
+
 await group('9', 'Phone 390x844: My Account > Sessions link opens /devices (TECHNICIAN)', async (g) => {
   const h = await newPage(g, { width: 390, height: 844, mobile: true });
   await signIn(h, users.TECHNICIAN);
@@ -745,10 +772,55 @@ await group('9', 'Phone 390x844: My Account > Sessions link opens /devices (TECH
   });
   await shot(h.page, '9-phone-account');
   chk('9 link', m.w > 0 && m.l >= -TOL && m.r <= m.iw + TOL && m.h >= 43.5, `"${m.text}" l=${m.l} r=${m.r} w=${m.w} h=${m.h} innerWidth=${m.iw} (touch target needs h>=44)`);
-  await h.page.click('#main-content a[href="/devices"]');
-  try {
-    await h.page.waitForFunction(() => location.pathname === '/devices', { timeout: 15_000 });
-  } catch { fail('9 opens', `after clicking the link the path is ${await h.page.evaluate(() => location.pathname)} (expected /devices)`); return; }
+  // Measure what sits at the link's centre (phone bottom bar?), first as loaded, then after scrolling the link to the middle,
+  // then at the very end of the page. Covered at first = INFO (the user can scroll); covered even at the end = FAIL.
+  const say = (label, p) => info('9', `${label}: link top=${p.top} bottom=${p.bottom} innerHeight=${p.ih}; fixed/sticky bars near the bottom: ${p.bars.length ? p.bars.map((b) => `${b.name} top=${b.top} bottom=${b.bottom}`).join('; ') : 'none'}; element at link centre (${p.cx},${p.cy}): ${p.hit} -> ${p.ok ? 'link itself (clickable)' : 'NOT the link (covered)'}`);
+  const first = await h.page.evaluate(linkHitProbe);
+  say('as loaded (no scroll)', first);
+  await h.page.evaluate(() => document.querySelector('#main-content a[href="/devices"]').scrollIntoView({ block: 'center' }));
+  await sleep(300);
+  let at = await h.page.evaluate(linkHitProbe);
+  say('after scrollIntoView(center)', at);
+  if (!at.ok) {
+    await h.page.evaluate(() => {
+      const a = document.querySelector('#main-content a[href="/devices"]');
+      a.scrollIntoView({ block: 'end' });
+      window.scrollTo(0, document.documentElement.scrollHeight);
+      for (let el = a.parentElement; el; el = el.parentElement) el.scrollTop = el.scrollHeight;
+    });
+    await sleep(300);
+    at = await h.page.evaluate(linkHitProbe);
+    say('after scrolling to the very end', at);
+    await shot(h.page, '9-phone-account-covered');
+    if (!at.ok) { fail('9 opens', `Sessions link is covered by ${at.hit} even at the end of the page (link top=${at.top} bottom=${at.bottom}, innerHeight=${at.ih}, clicking its centre (${at.cx},${at.cy}) hits that element instead)`); return; }
+  }
+  const httpBefore = h.issues.http.length;
+  const consoleBefore = h.issues.console.length;
+  await h.page.mouse.click(at.cx, at.cy); // the point just verified to be the link
+  // sample the path every 100 ms for 2 s: does /devices open and stay open, or is it redirected?
+  const seq = [];
+  for (let i = 0; i <= 20; i += 1) {
+    const path = await h.page.evaluate(() => location.pathname).catch(() => '?');
+    if (!seq.length || seq[seq.length - 1].path !== path) seq.push({ t: i * 100, path });
+    await sleep(100);
+  }
+  if (seq[seq.length - 1].path !== '/devices' && !seq.some((x) => x.path === '/devices')) {
+    await h.page.waitForFunction(() => location.pathname === '/devices', { timeout: 10_000 }).catch(() => {}); // slow route chunk
+    const late = await h.page.evaluate(() => location.pathname).catch(() => '?');
+    if (late !== seq[seq.length - 1].path) seq.push({ t: 'later', path: late });
+  }
+  const finalPath = seq[seq.length - 1].path;
+  const seqText = seq.map((x) => `t=${x.t}ms ${x.path}`).join(' -> ');
+  if (finalPath !== '/devices') {
+    const http = h.issues.http.slice(httpBefore);
+    const cons = h.issues.console.slice(consoleBefore);
+    info('9', `path sequence after the click: ${seqText}`);
+    info('9', `4xx/5xx API answers since the click: ${http.length ? http.join(', ') : 'none'}; console errors since the click: ${cons.length ? cons.slice(0, 3).join(' || ') : 'none'}`);
+    await shot(h.page, '9-phone-after-click');
+    fail('9 opens', `the link was hit (element at the click point = ${at.hit}) but the path is ${finalPath} (expected /devices); ${seq.some((x) => x.path === '/devices') ? 'it was /devices for a moment and then redirected' : 'it never was /devices'}; sequence: ${seqText}`);
+    return;
+  }
+  info('9', `path sequence after the click: ${seqText}`);
   await h.page.waitForNetworkIdle({ idleTime: 700, timeout: 8000, concurrency: 2 }).catch(() => {});
   const d = await h.page.evaluate(() => {
     const main = document.querySelector('#main-content');
