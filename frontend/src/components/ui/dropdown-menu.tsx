@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { cn } from '../../lib/utils';
+import { useExitPresence } from '../../lib/motion';
 import { Check, CaretRight as ChevronRight } from '@phosphor-icons/react';
 
 /**
@@ -78,6 +79,7 @@ export const DropdownMenuContent = React.forwardRef<HTMLDivElement, DropdownMenu
 
         const contentRef = React.useRef<HTMLDivElement>(null);
         React.useImperativeHandle(ref, () => contentRef.current!);
+        const { mounted, closing } = useExitPresence(open);
 
         // Click outside to close
         React.useEffect(() => {
@@ -125,18 +127,19 @@ export const DropdownMenuContent = React.forwardRef<HTMLDivElement, DropdownMenu
             return () => document.removeEventListener('keydown', handleKeyDown);
         }, [open, activeIndex, setOpen, setActiveIndex]);
 
-        if (!open) return null;
+        if (!mounted) return null;
 
         const alignStyles = {
-            start: 'left-0',
-            center: 'left-1/2 -translate-x-1/2',
-            end: 'right-0',
+            start: 'left-0 origin-top-left',
+            center: 'left-1/2 -translate-x-1/2 origin-top',
+            end: 'right-0 origin-top-right',
         };
 
         return (
             <div
                 ref={contentRef}
                 role="menu"
+                data-closing={closing || undefined}
                 className={cn(
                     'absolute z-50 min-w-[12rem]',
                     'mt-1',
@@ -145,7 +148,7 @@ export const DropdownMenuContent = React.forwardRef<HTMLDivElement, DropdownMenu
                     'bg-[rgb(var(--n-panel))]',
                     'border border-[rgb(var(--n-border))]/50',
                     'shadow-dropdown',
-                    'animate-slide-down',
+                    'menu-surface',
                     'p-1',
                     className
                 )}

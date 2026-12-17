@@ -46,7 +46,7 @@ import HelpButton from './onboarding/HelpButton';
 import QRScanButton from "./QRScanButton";
 import { getSidebarItemsForSector, type SidebarItemDef } from "../config/sidebarRegistry";
 import { useCapabilities } from '../hooks/useCapabilities';
-import { seat, instant, useReducedMotion } from '../lib/motion';
+import { seat, instant, menuMotion, useReducedMotion } from '../lib/motion';
 
 const DESKTOP_MEDIA_QUERY = '(min-width: 768px)';
 const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform);
@@ -569,10 +569,7 @@ export default function Layout() {
                                 <AnimatePresence>
                                     {profileOpen && (
                                         <motion.div
-                                            initial={{ opacity: 0, y: 6 }}
-                                            animate={{ opacity: 1, y: 0 }}
-                                            exit={{ opacity: 0, y: 6 }}
-                                            transition={{ duration: 0.16, ease: [0.4, 0, 0.2, 1] }}
+                                            {...menuMotion(reduceMotion, 'top right')}
                                             className="absolute right-0 top-full mt-2 w-56 max-w-[calc(100vw-2rem)] rounded-container overflow-hidden dropdown-glass"
                                         >
                                             <div className="border-b border-n-hairline p-3">

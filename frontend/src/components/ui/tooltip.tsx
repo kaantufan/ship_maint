@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { cn } from '../../lib/utils';
+import { useExitPresence } from '../../lib/motion';
 
 /**
  * Neryth 4.0 Tooltip Component
@@ -20,6 +21,14 @@ const sideStyles = {
     right: 'left-full top-1/2 -translate-y-1/2 ml-2',
     bottom: 'top-full left-1/2 -translate-x-1/2 mt-2',
     left: 'right-full top-1/2 -translate-y-1/2 mr-2',
+};
+
+// The surface grows from the edge that faces the trigger.
+const originStyles = {
+    top: 'origin-bottom',
+    right: 'origin-left',
+    bottom: 'origin-top',
+    left: 'origin-right',
 };
 
 const arrowStyles = {
@@ -60,6 +69,7 @@ export function Tooltip({
     }, []);
 
     const isOpen = isVisible || isFocused;
+    const { mounted, closing } = useExitPresence(isOpen);
 
     return (
         <div className="relative inline-flex">
@@ -74,9 +84,10 @@ export function Tooltip({
                 {children}
             </div>
             
-            {isOpen && (
+            {mounted && (
                 <div
                     role="tooltip"
+                    data-closing={closing || undefined}
                     className={cn(
                         'absolute z-50 px-3 py-2',
                         'rounded-lg text-sm font-medium',
@@ -85,7 +96,8 @@ export function Tooltip({
                         'shadow-dropdown',
                         'text-[rgb(var(--n-text-0))]',
                         'whitespace-nowrap',
-                        'animate-fade-in',
+                        'menu-surface',
+                        originStyles[side],
                         sideStyles[side],
                         className
                     )}

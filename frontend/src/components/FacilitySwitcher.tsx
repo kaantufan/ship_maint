@@ -9,6 +9,7 @@ import { useAuthStore } from '../store/authStore';
 import { facilitiesAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import { foldForSearch } from '../lib/format';
+import { menuMotion, useReducedMotion } from '../lib/motion';
 
 function SectorBadge({ sector }: { sector: Sector }) {
   const { t } = useTranslation();
@@ -31,6 +32,7 @@ export default function FacilitySwitcher() {
   const searchRef = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
   const { t: i18t } = useTranslation();
+  const reduceMotion = useReducedMotion();
   const { currentFacility, setCurrentFacility } = useFacilityStore();
   const principalCompanyId = useAuthStore((state) => (
     state.isAuthenticated ? state.user?.companyId ?? null : null
@@ -175,10 +177,7 @@ export default function FacilitySwitcher() {
       <AnimatePresence>
         {open && (
           <motion.div
-            initial={{ opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 6 }}
-            transition={{ duration: 0.16, ease: [0.4, 0, 0.2, 1] }}
+            {...menuMotion(reduceMotion, 'top left')}
             className="absolute left-0 top-full mt-2 w-72 rounded-xl overflow-hidden shadow-dropdown dropdown-glass z-50"
           >
             {/* Search (v7.4 A23 — only for longer lists) */}
