@@ -1734,7 +1734,8 @@
       "met": "준수",
       "compliance": "준수율 (%)",
       "lastFailure": "최근 고장",
-      "value": "값"
+      "value": "값",
+      "status": "상태"
     }
   },
   "sector": {

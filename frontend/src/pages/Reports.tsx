@@ -33,6 +33,17 @@ type ReportType = typeof REPORT_TYPES[number];
 // Numeric columns that arrive as strings (SQL numeric) and the date column; everything else is shown as is.
 const NUMERIC_STRING_COLUMNS = new Set(['consumed', 'remaining', 'totalValue']);
 
+// A column key can mean different things per report: with no technician rows the work-order summary falls back to
+// status counts as { category, value } (backend routes/reports.ts), while in the inventory report category is the unit.
+const COLUMN_LABEL_KEY_BY_REPORT: Record<string, Record<string, string>> = {
+    WO_SUMMARY: { category: 'status', value: 'woCount' },
+};
+
+/** i18n key suffix (under report.column) for a table column of the given API report type. */
+export function reportColumnLabelKey(apiReportType: string | null, column: string): string {
+    return COLUMN_LABEL_KEY_BY_REPORT[apiReportType ?? '']?.[column] ?? column;
+}
+
 /** Table cell text: localized numbers (no float noise) and dates; other values unchanged. */
 export function formatReportCell(column: string, value: unknown): string {
     if (typeof value === 'number' && Number.isFinite(value)) return formatNumber(value, { maximumFractionDigits: 2 });
@@ -291,7 +302,7 @@ export default function Reports() {
     const metricLabel = (key: string) => t(`report.metric.${key}`, {
         defaultValue: key.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, (c) => c.toUpperCase()),
     });
-    const columnLabel = (key: string) => t(`report.column.${key}`, { defaultValue: key });
+    const columnLabel = (key: string) => t(`report.column.${reportColumnLabelKey(generatedType, key)}`, { defaultValue: key });
     const cellValue = (column: string, value: unknown) => (
         typeof value === 'string' && /^[A-Z][A-Z_]+$/.test(value)
             ? t(`status.${value}`, { defaultValue: value })
@@ -313,6 +324,8 @@ export default function Reports() {
     ));
     const [deleteId, setDeleteId] = useState<string | null>(null);
     const [generatedResult, setGeneratedResult] = useState<GeneratedResult | null>(null);
+    // API type of the shown result; the form's select may have changed since it was generated.
+    const [generatedType, setGeneratedType] = useState<string | null>(null);
 
     const [form, setForm] = useState<GenerateForm>({
         reportType: 'woSummary',
@@ -369,7 +382,8 @@ export default function Reports() {
             const res = await api.post('/reports/generate', payload);
             return res.data;
         },
-        onSuccess: (data) => {
+        onSuccess: (data, variables) => {
+            setGeneratedType(variables.reportType);
             setGeneratedResult(normalizeGeneratedReport(data.data || data, t('report.title')));
             toast.success(t('report.generateSuccess'));
         },

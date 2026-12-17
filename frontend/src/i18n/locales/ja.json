@@ -1734,7 +1734,8 @@
       "met": "達成",
       "compliance": "遵守率 (%)",
       "lastFailure": "最終故障",
-      "value": "値"
+      "value": "値",
+      "status": "ステータス"
     }
   },
   "sector": {

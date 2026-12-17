@@ -72,6 +72,7 @@ import Reports, {
     formatReportCell,
     formatSavedReportDate,
     getPresetRange,
+    reportColumnLabelKey,
     normalizeGeneratedReport,
     serializeGeneratedReport,
 } from './Reports';
@@ -436,6 +437,18 @@ describe('formatReportCell', () => {
         expect(formatReportCell('consumed', '2.0000')).toBe('2');
         expect(formatReportCell('name', '007')).toBe('007');
         expect(formatReportCell('name', null)).toBe('—');
+    });
+});
+
+describe('reportColumnLabelKey', () => {
+    it('labels the same key per report type: unit in inventory, status in the work order summary fallback', () => {
+        expect(reportColumnLabelKey('INVENTORY_STATUS', 'category')).toBe('category');
+        expect(reportColumnLabelKey('WO_SUMMARY', 'category')).toBe('status');
+        expect(reportColumnLabelKey('WO_SUMMARY', 'value')).toBe('woCount');
+        // every other column of every report keeps its own key
+        expect(reportColumnLabelKey('WO_SUMMARY', 'avgHours')).toBe('avgHours');
+        expect(reportColumnLabelKey('INVENTORY_STATUS', 'totalValue')).toBe('totalValue');
+        expect(reportColumnLabelKey(null, 'category')).toBe('category');
     });
 });
 

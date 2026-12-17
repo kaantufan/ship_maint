@@ -1734,7 +1734,8 @@
       "met": "Eingehalten",
       "compliance": "Einhaltung (%)",
       "lastFailure": "Letzte Störung",
-      "value": "Wert"
+      "value": "Wert",
+      "status": "Status"
     }
   },
   "sector": {

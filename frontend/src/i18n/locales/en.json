@@ -2138,7 +2138,8 @@
       "met": "Met",
       "compliance": "Compliance (%)",
       "lastFailure": "Last failure",
-      "value": "Value"
+      "value": "Value",
+      "status": "Status"
     }
   },
   "sector": {

@@ -2138,7 +2138,8 @@
       "met": "Karşılanan",
       "compliance": "Uyum (%)",
       "lastFailure": "Son arıza",
-      "value": "Değer"
+      "value": "Değer",
+      "status": "Durum"
     }
   },
   "notifications": {

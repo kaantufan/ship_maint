@@ -1734,7 +1734,8 @@
       "met": "Cumpridas",
       "compliance": "Conformidade (%)",
       "lastFailure": "Última falha",
-      "value": "Valor"
+      "value": "Valor",
+      "status": "Status"
     }
   },
   "sector": {

@@ -1734,7 +1734,8 @@
       "met": "المحققة",
       "compliance": "الالتزام (%)",
       "lastFailure": "آخر عطل",
-      "value": "القيمة"
+      "value": "القيمة",
+      "status": "الحالة"
     }
   },
   "sector": {

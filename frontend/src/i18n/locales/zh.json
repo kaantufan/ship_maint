@@ -1734,7 +1734,8 @@
       "met": "已达成",
       "compliance": "达成率 (%)",
       "lastFailure": "最近故障",
-      "value": "值"
+      "value": "值",
+      "status": "状态"
     }
   },
   "sector": {

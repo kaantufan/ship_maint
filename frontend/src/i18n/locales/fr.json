@@ -1734,7 +1734,8 @@
       "met": "Respectés",
       "compliance": "Conformité (%)",
       "lastFailure": "Dernière panne",
-      "value": "Valeur"
+      "value": "Valeur",
+      "status": "Statut"
     }
   },
   "sector": {
