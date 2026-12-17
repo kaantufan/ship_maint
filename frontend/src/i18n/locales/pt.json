@@ -1712,6 +1712,26 @@
       "withActiveWOs": "Com ordens de serviço abertas",
       "criticalCount": "Equipamentos críticos",
       "avgMTBF": "MTBF médio (dias)"
+    },
+    "column": {
+      "name": "Nome",
+      "assigned": "Atribuídas",
+      "completed": "Concluídas",
+      "avgHours": "Horas médias",
+      "totalCost": "Custo total",
+      "woCount": "Ordens de serviço",
+      "month": "Mês",
+      "cost": "Custo",
+      "consumed": "Consumido",
+      "remaining": "Restante",
+      "category": "Unidade",
+      "count": "Itens",
+      "totalValue": "Estoque total",
+      "total": "Total",
+      "met": "Cumpridas",
+      "compliance": "Conformidade (%)",
+      "lastFailure": "Última falha",
+      "value": "Valor"
     }
   },
   "sector": {

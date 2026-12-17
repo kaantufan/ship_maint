@@ -1712,6 +1712,26 @@
       "withActiveWOs": "未完了の作業指示書がある設備",
       "criticalCount": "重要設備",
       "avgMTBF": "平均MTBF (日)"
+    },
+    "column": {
+      "name": "名前",
+      "assigned": "割り当て",
+      "completed": "完了",
+      "avgHours": "平均時間 (時間)",
+      "totalCost": "総コスト",
+      "woCount": "作業指示書",
+      "month": "月",
+      "cost": "コスト",
+      "consumed": "消費",
+      "remaining": "残り",
+      "category": "単位",
+      "count": "品目",
+      "totalValue": "在庫合計",
+      "total": "合計",
+      "met": "達成",
+      "compliance": "遵守率 (%)",
+      "lastFailure": "最終故障",
+      "value": "値"
     }
   },
   "sector": {

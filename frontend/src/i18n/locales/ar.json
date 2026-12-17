@@ -1712,6 +1712,26 @@
       "withActiveWOs": "لديها أوامر عمل مفتوحة",
       "criticalCount": "المعدات الحرجة",
       "avgMTBF": "متوسط MTBF (أيام)"
+    },
+    "column": {
+      "name": "الاسم",
+      "assigned": "المعيّنة",
+      "completed": "المكتملة",
+      "avgHours": "متوسط الساعات",
+      "totalCost": "إجمالي التكلفة",
+      "woCount": "أوامر العمل",
+      "month": "الشهر",
+      "cost": "التكلفة",
+      "consumed": "المستهلك",
+      "remaining": "المتبقي",
+      "category": "الوحدة",
+      "count": "الأصناف",
+      "totalValue": "إجمالي المخزون",
+      "total": "الإجمالي",
+      "met": "المحققة",
+      "compliance": "الالتزام (%)",
+      "lastFailure": "آخر عطل",
+      "value": "القيمة"
     }
   },
   "sector": {

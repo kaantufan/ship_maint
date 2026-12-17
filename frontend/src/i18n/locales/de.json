@@ -1712,6 +1712,26 @@
       "withActiveWOs": "Mit offenen Arbeitsaufträgen",
       "criticalCount": "Kritische Anlagen",
       "avgMTBF": "Ø MTBF (Tage)"
+    },
+    "column": {
+      "name": "Name",
+      "assigned": "Zugewiesen",
+      "completed": "Abgeschlossen",
+      "avgHours": "Ø Stunden",
+      "totalCost": "Gesamtkosten",
+      "woCount": "Arbeitsaufträge",
+      "month": "Monat",
+      "cost": "Kosten",
+      "consumed": "Verbraucht",
+      "remaining": "Verbleibend",
+      "category": "Einheit",
+      "count": "Positionen",
+      "totalValue": "Gesamtbestand",
+      "total": "Gesamt",
+      "met": "Eingehalten",
+      "compliance": "Einhaltung (%)",
+      "lastFailure": "Letzte Störung",
+      "value": "Wert"
     }
   },
   "sector": {

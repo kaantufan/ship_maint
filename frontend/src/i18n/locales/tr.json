@@ -2116,6 +2116,26 @@
       "withActiveWOs": "Açık iş emri olan",
       "criticalCount": "Kritik ekipman",
       "avgMTBF": "Ort. MTBF (gün)"
+    },
+    "column": {
+      "name": "Ad",
+      "assigned": "Atanan",
+      "completed": "Tamamlanan",
+      "avgHours": "Ort. süre (sa)",
+      "totalCost": "Toplam maliyet",
+      "woCount": "İş emri",
+      "month": "Ay",
+      "cost": "Maliyet",
+      "consumed": "Tüketilen",
+      "remaining": "Kalan",
+      "category": "Birim",
+      "count": "Kalem",
+      "totalValue": "Toplam stok",
+      "total": "Toplam",
+      "met": "Karşılanan",
+      "compliance": "Uyum (%)",
+      "lastFailure": "Son arıza",
+      "value": "Değer"
     }
   },
   "notifications": {

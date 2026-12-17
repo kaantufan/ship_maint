@@ -69,6 +69,7 @@ import Reports, {
     ClientReportExportLimitError,
     MAX_CLIENT_EXPORT_BYTES,
     formatFileSize,
+    formatReportCell,
     formatSavedReportDate,
     getPresetRange,
     normalizeGeneratedReport,
@@ -424,6 +425,17 @@ describe('Reports facility and role enforcement', () => {
 
         anchorClick.mockRestore();
         vi.unstubAllGlobals();
+    });
+});
+
+describe('formatReportCell', () => {
+    it('rounds float noise, formats SQL numeric strings and leaves names alone', () => {
+        expect(formatReportCell('avgHours', 0.016851666666666668)).toBe('0.02');
+        expect(formatReportCell('woCount', 3)).toBe('3');
+        expect(formatReportCell('totalValue', '1250.5000')).toBe('1,250.5');
+        expect(formatReportCell('consumed', '2.0000')).toBe('2');
+        expect(formatReportCell('name', '007')).toBe('007');
+        expect(formatReportCell('name', null)).toBe('—');
     });
 });
 

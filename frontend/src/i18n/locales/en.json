@@ -2116,6 +2116,26 @@
       "withActiveWOs": "With open work orders",
       "criticalCount": "Critical equipment",
       "avgMTBF": "Avg. MTBF (days)"
+    },
+    "column": {
+      "name": "Name",
+      "assigned": "Assigned",
+      "completed": "Completed",
+      "avgHours": "Avg. hours",
+      "totalCost": "Total cost",
+      "woCount": "Work orders",
+      "month": "Month",
+      "cost": "Cost",
+      "consumed": "Consumed",
+      "remaining": "Remaining",
+      "category": "Unit",
+      "count": "Items",
+      "totalValue": "Total stock",
+      "total": "Total",
+      "met": "Met",
+      "compliance": "Compliance (%)",
+      "lastFailure": "Last failure",
+      "value": "Value"
     }
   },
   "sector": {

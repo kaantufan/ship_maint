@@ -1712,6 +1712,26 @@
       "withActiveWOs": "진행 중인 작업 지시서가 있는 장비",
       "criticalCount": "핵심 장비",
       "avgMTBF": "평균 MTBF (일)"
+    },
+    "column": {
+      "name": "이름",
+      "assigned": "할당",
+      "completed": "완료",
+      "avgHours": "평균 시간 (시간)",
+      "totalCost": "총 비용",
+      "woCount": "작업 지시서",
+      "month": "월",
+      "cost": "비용",
+      "consumed": "소비",
+      "remaining": "잔량",
+      "category": "단위",
+      "count": "품목",
+      "totalValue": "총 재고",
+      "total": "합계",
+      "met": "준수",
+      "compliance": "준수율 (%)",
+      "lastFailure": "최근 고장",
+      "value": "값"
     }
   },
   "sector": {

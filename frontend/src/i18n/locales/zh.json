@@ -1712,6 +1712,26 @@
       "withActiveWOs": "有未结工单的设备",
       "criticalCount": "关键设备",
       "avgMTBF": "平均 MTBF（天）"
+    },
+    "column": {
+      "name": "名称",
+      "assigned": "已分配",
+      "completed": "已完成",
+      "avgHours": "平均小时数",
+      "totalCost": "总成本",
+      "woCount": "工单",
+      "month": "月份",
+      "cost": "成本",
+      "consumed": "已消耗",
+      "remaining": "剩余",
+      "category": "单位",
+      "count": "物品",
+      "totalValue": "库存总量",
+      "total": "总计",
+      "met": "已达成",
+      "compliance": "达成率 (%)",
+      "lastFailure": "最近故障",
+      "value": "值"
     }
   },
   "sector": {

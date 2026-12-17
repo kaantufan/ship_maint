@@ -1712,6 +1712,26 @@
       "withActiveWOs": "Con órdenes de trabajo abiertas",
       "criticalCount": "Equipos críticos",
       "avgMTBF": "MTBF medio (días)"
+    },
+    "column": {
+      "name": "Nombre",
+      "assigned": "Asignadas",
+      "completed": "Completadas",
+      "avgHours": "Horas medias",
+      "totalCost": "Costo total",
+      "woCount": "Órdenes de trabajo",
+      "month": "Mes",
+      "cost": "Costo",
+      "consumed": "Consumido",
+      "remaining": "Restante",
+      "category": "Unidad",
+      "count": "Artículos",
+      "totalValue": "Existencias totales",
+      "total": "Total",
+      "met": "Cumplidas",
+      "compliance": "Cumplimiento (%)",
+      "lastFailure": "Última falla",
+      "value": "Valor"
     }
   },
   "sector": {

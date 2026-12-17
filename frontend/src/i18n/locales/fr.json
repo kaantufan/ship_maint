@@ -1712,6 +1712,26 @@
       "withActiveWOs": "Avec ordres de travail ouverts",
       "criticalCount": "Équipements critiques",
       "avgMTBF": "MTBF moyen (jours)"
+    },
+    "column": {
+      "name": "Nom",
+      "assigned": "Assignés",
+      "completed": "Terminés",
+      "avgHours": "Heures moy.",
+      "totalCost": "Coût total",
+      "woCount": "Ordres de travail",
+      "month": "Mois",
+      "cost": "Coût",
+      "consumed": "Consommé",
+      "remaining": "Restant",
+      "category": "Unité",
+      "count": "Articles",
+      "totalValue": "Stock total",
+      "total": "Total",
+      "met": "Respectés",
+      "compliance": "Conformité (%)",
+      "lastFailure": "Dernière panne",
+      "value": "Valeur"
     }
   },
   "sector": {

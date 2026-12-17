@@ -1712,6 +1712,26 @@
       "withActiveWOs": "С открытыми нарядами",
       "criticalCount": "Критическое оборудование",
       "avgMTBF": "Средний MTBF (дн.)"
+    },
+    "column": {
+      "name": "Название",
+      "assigned": "Назначено",
+      "completed": "Завершено",
+      "avgHours": "Среднее время (ч)",
+      "totalCost": "Общая стоимость",
+      "woCount": "Наряды",
+      "month": "Месяц",
+      "cost": "Стоимость",
+      "consumed": "Израсходовано",
+      "remaining": "Остаток",
+      "category": "Единица",
+      "count": "Позиции",
+      "totalValue": "Общий запас",
+      "total": "Всего",
+      "met": "Соблюдено",
+      "compliance": "Соблюдение (%)",
+      "lastFailure": "Последний отказ",
+      "value": "Значение"
     }
   },
   "sector": {
