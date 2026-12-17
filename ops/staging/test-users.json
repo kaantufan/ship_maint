@@ -1,7 +1,7 @@
 {
   "_comment": "Staging-only test credentials. The e-mail domain is never resolvable and all mail is captured inside the stack (mail.sh). Do not reuse these passwords anywhere else.",
   "loginUrl": "https://staging.neryth.com:8443",
-  "company": { "id": "stg-neryth-staging", "name": "Neryth Staging Co.", "subdomain": "staging", "plan": "pro" },
+  "company": { "id": "5f0c1d2e-3a4b-4c5d-8e6f-7a8b9c0d1e2f", "name": "Neryth Staging Co.", "subdomain": "staging", "plan": "pro" },
   "users": [
     { "role": "SUPER_ADMIN", "email": "stg-super-admin@staging.neryth.test", "name": "Stg Super Admin", "password": "Stg-SuperAdmin-2026-a1" },
     { "role": "ADMIN",       "email": "stg-admin@staging.neryth.test",       "name": "Stg Admin",       "password": "Stg-Admin-2026-b2" },

@@ -1,7 +1,7 @@
-# Neryth staging stack (combined release candidate 3613b8d5)
+# Neryth staging stack (combined release candidate 3f432d26)
 
 Isolated copy of the application next to the live stack on the Hostinger VPS, for testing the candidate
-(`release/aday-1217`, `3613b8d5a6f4843f63e6873068ea8e1686eb9035` = the old candidate `7ee7435e` + 17 live-test fixes + landing site;
+(`release/aday-1217`, `3f432d26a13b1efccd7a8808f6542a9774f053d9` = the old candidate `7ee7435e` + 17 live-test fixes + landing site;
 Terms/Privacy version `2026-12-17`) with empty data + test users. Nothing here was run
 by its author: every assumption that could not be checked offline is a run-time check in `up.sh` (they stop loudly).
 
