@@ -539,7 +539,7 @@ export default function Layout() {
                             <MagnifyingGlass className="h-[18px] w-[18px] flex-shrink-0" aria-hidden="true" />
                             {/* Below 1280 px only the icon button shows (44 px target); field text and key hint need the room. */}
                             <span className="hidden min-w-0 flex-1 truncate text-start text-sm xl:block">{i18t('commandPalette.placeholder')}</span>
-                            <kbd className="kbd hidden flex-none 2xl:inline-flex">{IS_MAC ? '\u2318K' : 'Ctrl K'}</kbd>
+                            <kbd className="kbd">{IS_MAC ? '\u2318K' : 'Ctrl K'}</kbd>
                         </button>
 
                         <div className="flex-1" />
