@@ -489,6 +489,29 @@ describe('tenant access invitation lifecycle', () => {
     });
   });
 
+  it.each([
+    ['an open sign-up gets the plain verification mail', { role: 'ADMIN', invitedById: null, passwordHash: 'hash' }, false],
+    ['a staff invitation names inviter, company and role', { role: 'TECHNICIAN', invitedById: 'admin-1', passwordHash: null }, true],
+  ])('%s', async (_label, overrides, invited) => {
+    const db = tx({ user: { findFirst: vi.fn().mockResolvedValue(user({
+      emailVerificationToken: 'signed-token',
+      emailVerificationExpires: new Date(NOW.getTime() + 60_000),
+      emailVerificationInvitationId: 'invitation-1',
+      company: { name: 'Ayse Denizcilik' },
+      invitedBy: { name: 'Kaan' },
+      ...overrides,
+    })) }, notificationOutbox: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) } });
+    expect(await processInvitationOutboxRow(db, claimedRow(), NOW, () => NOW)).toBe('sent');
+    const data = renderMock.mock.calls[0][1];
+    if (invited) {
+      expect(data).toMatchObject({ companyName: 'Ayse Denizcilik', inviterName: 'Kaan', roleLabel: 'Technician' });
+    } else {
+      expect(data.companyName).toBeUndefined();
+      expect(data.inviterName).toBeUndefined();
+      expect(data.roleLabel).toBeUndefined();
+    }
+  });
+
   it('uses the explicitly selected zero-cost SMTP profile without SendGrid provider gates', async () => {
     transportProfileMock.mockReturnValue('default');
     buildCorrelationMock.mockReturnValue('outbox-1');

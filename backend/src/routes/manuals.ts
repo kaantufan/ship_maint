@@ -406,8 +406,8 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
         const { category, facilityId, systemId, partId, search } = req.query;
         const db = getTenantPrisma(req.user!.companyId);
 
-        // Work-order attachments have their own list (/documents/wo/:id); they are not library manuals.
-        const where: Prisma.DocumentWhereInput = { workOrderId: null };
+        // Work-order and maintenance-record attachments have their own lists; they are not library manuals.
+        const where: Prisma.DocumentWhereInput = { workOrderId: null, maintenanceRecordId: null };
         if (category) where.category = category as DocumentCategory;
         if (systemId) where.systemId = systemId as string;
         if (partId) where.partId = partId as string;

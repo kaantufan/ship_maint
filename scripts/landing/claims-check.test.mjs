@@ -108,15 +108,15 @@ test('public terms and refund policies keep evaluation approval, describe the op
     assert.match(termsText, locale === 'tr' ? /onay tarihinden itibaren 30 gün/i : /30 days from administrator approval/i);
     assert.match(termsText, locale === 'tr' ? /Free paketle açık kayıt/ : /open sign-up on the Free plan/);
     assert.match(termsText, locale === 'tr' ? /Free paket geçerlidir: kart istemez, süre sınırı yoktur/ : /Free plan applies: it requires no card, has no time limit/);
-    assert.match(termsText, locale === 'tr' ? /üç operasyon kullanıcısı, 100 ekipman kaydı, 250 MiB/ : /three operation users, 100 equipment records, 250 MiB/);
-    assert.match(termsText, locale === 'tr' ? /bütün workspace için rolling aylık dönemde 20 AI Assist/ : /20 AI Assist actions per rolling month for the whole workspace/);
+    assert.match(termsText, locale === 'tr' ? /üç operasyon kullanıcısı ve 100 ekipman kaydı içerir; depolama ve AI Assist kullanım sınırları hesabın “Abonelik” sayfasında/ : /three operation users, and 100 equipment records; storage and AI Assist usage limits are the values shown on the Subscription page/);
     // Pilot: started by Neryth on a Free workspace, once per workspace and per tax number, with the Professional limits; data kept at the end.
     assert.match(termsText, locale === 'tr' ? /başlattığı günden itibaren 30 gün/ : /30 days from the day Neryth starts it/);
     assert.match(termsText, locale === 'tr' ? /yalnızca bir kez/ : /only once/);
     assert.match(termsText, locale === 'tr' ? /vergi numarasıyla tanınan her şirket/ : /each company identified by its tax number/);
     assert.match(termsText, locale === 'tr' ? /Professional paketin sınırlarıyla çalışır/ : /limits of the Professional package/);
-    assert.match(termsText, locale === 'tr' ? /25 operasyon kullanıcısı, 10\.000 ekipman kaydı, 50 GB korunan depolama/ : /25 operation users, 10,000 equipment records, 50 GB protected storage/);
-    assert.match(termsText, locale === 'tr' ? /1\.500 AI Assist/ : /1,500 AI Assist/);
+    assert.match(termsText, locale === 'tr' ? /25 operasyon kullanıcısı ve 10\.000 ekipman kaydı\. Pilot süresince Professional paketinin özellikleri açılır; depolama ve AI Assist kullanım sınırları hesabın “Abonelik” sayfasında gösterilen değerlerdir ve pilot boyunca adil kullanım kapsamında uygulanır/ : /25 operation users, and 10,000 equipment records\. The Professional package features are open for the duration of the pilot; storage and AI Assist usage limits are the values shown on the Subscription page of the account and apply during the pilot under fair use/);
+    // The site never promises a storage or AI Assist quantity: production has one shared storage ceiling, and the in-app Subscription page is authoritative.
+    assert.doesNotMatch(termsText, /\b\d[\d.,]*\s?(?:GB|GiB|MiB)\b|\b\d[\d.,]*\s+AI Assist/);
     assert.doesNotMatch(termsText, locale === 'tr' ? /en fazla 15 gemi|beş kullanıcı|gemi başına/ : /up to 15 vessels|five users per site|per-vessel/);
     assert.doesNotMatch(`${termsText} ${refundsText}`, /Fleet Pro|Fleet Pilot|Filo pilotu/);
     assert.match(`${termsText} ${refundsText}`, locale === 'tr' ? /veriler silinmez/ : /not deleted/);
