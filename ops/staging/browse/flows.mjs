@@ -35,10 +35,10 @@ async function uiLogin(page, u) {
     await page.waitForFunction(() => { const b = document.querySelector('button[type=submit]'); return b && !b.disabled; }, { timeout: 25_000 });
   } catch { return 0; /* widget did not load (no egress from the stack): the caller falls back to the in-page API login */ }
   const [resp] = await Promise.all([
-    page.waitForResponse((r) => r.url().includes('/api/auth/login') && r.request().method() === 'POST', { timeout: 30_000 }),
+    page.waitForResponse((r) => r.url().includes('/api/auth/login') && r.request().method() === 'POST', { timeout: 10_000 }),
     page.click('button[type=submit]'),
-  ]);
-  return resp.status();
+  ]).catch(() => [null]); // no request left the form: it holds the submit until the Turnstile widget yields a token
+  return resp ? resp.status() : 0;
 }
 
 for (const role of Object.keys(users)) {
