@@ -17,12 +17,16 @@ services:
       dockerfile: Dockerfile.backend
       target: builder
   gates: # linuxgates.sh: the test image plus the shell tools the root check:* scripts need
-    image: ${TEST_IMAGE_NAME:?}-gates
+    image: ${TEST_IMAGE_NAME:?}-gates2
     build:
       context: .
       dockerfile_inline: |
         FROM ${TEST_IMAGE_NAME:?}
-        RUN apk add --no-cache bash jq git coreutils findutils grep sed util-linux procps && mkdir /work && chown node:node /work
+        # The tests call tools by their Ubuntu paths (/usr/bin/stat, /usr/bin/ssh-keygen): link /bin and /usr/bin both ways.
+        RUN apk add --no-cache bash jq git coreutils findutils grep sed gawk diffutils tar util-linux procps openssh-keygen openssh-client python3 curl \
+            && for f in /bin/* /sbin/*; do [ -e "/usr/bin/$${f##*/}" ] || ln -s "$$f" "/usr/bin/$${f##*/}"; done \
+            && for f in /usr/bin/*; do [ -e "/bin/$${f##*/}" ] || ln -s "$$f" "/bin/$${f##*/}"; done \
+            && mkdir /work && chown node:node /work
         USER node
   spa:
     image: ${SPA_IMAGE_NAME:?}

@@ -16,7 +16,7 @@ wait_live_quiet
 live_monitor_note
 log_load "before"
 need_cmd docker
-GATES_IMAGE_NAME="${TEST_IMAGE_NAME}-gates"
+GATES_IMAGE_NAME="${TEST_IMAGE_NAME}-gates2" # bump the suffix when the gates build in docker-compose.build.yml changes
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
