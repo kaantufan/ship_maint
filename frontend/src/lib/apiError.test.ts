@@ -82,6 +82,14 @@ describe('localizeApiErrorMessage', () => {
         expect(localizeApiErrorMessage('TURNSTILE_FAILED', 'raw')).toBe(en.errors.TURNSTILE_FAILED);
     });
 
+    it('translates the sign-in lockout (429 ACCOUNT_LOCKED) instead of showing the generic error', async () => {
+        await i18next.changeLanguage('tr');
+        const turkish = localizeApiErrorMessage('ACCOUNT_LOCKED', 'Account temporarily locked. Try again in 5 minutes.');
+        expect(turkish).toBe(tr.errors.ACCOUNT_LOCKED);
+        expect(turkish).not.toBe(tr.errors.generic);
+        await i18next.changeLanguage('en');
+    });
+
     it.each(['FACILITY_LIMIT_REACHED', 'USER_LIMIT_REACHED', 'SUBSCRIPTION_AI_LIMIT_REACHED', 'AI_BURST_LIMIT', 'AI_DAILY_LIMIT'])(
         'gives plan-limit code %s its own Turkish and English message (no generic fallback, no "upgrade")',
         async (code) => {
