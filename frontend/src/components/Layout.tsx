@@ -478,7 +478,7 @@ export default function Layout() {
 
                 {/* ── Top header bar — Glass (theme-aware) ── */}
                 <header className="sticky top-0 z-30 h-14 header-glass">
-                    <div className="h-full flex items-center px-4 lg:px-6 gap-4">
+                    <div className="h-full flex items-center px-4 lg:px-6 gap-4 md:gap-2 lg:gap-4">
                         {/* Mobile menu */}
                         <button
                             ref={sidebarTriggerRef}
@@ -492,7 +492,7 @@ export default function Layout() {
                         </button>
 
                         {/* Breadcrumbs */}
-                        <div className="hidden sm:block">
+                        <div className="hidden min-w-0 overflow-hidden whitespace-nowrap xl:block">
                             <Breadcrumbs />
                         </div>
 
@@ -514,8 +514,11 @@ export default function Layout() {
                         <div className="flex-1" />
 
                         {/* Right section */}
-                        <div className="flex items-center gap-2">
-                            <HelpButton variant="header" />
+                        <div className="flex flex-shrink-0 items-center gap-2 md:gap-1 lg:gap-2">
+                            {/* Tablet widths (md to lg) are too narrow for the tour button next to bell and account menu */}
+                            <div className="md:hidden lg:block">
+                                <HelpButton variant="header" />
+                            </div>
 
                             <ThemeToggle collapsed />
 
@@ -529,11 +532,11 @@ export default function Layout() {
                                     });
                                     window.dispatchEvent(event);
                                 }}
-                                className="hidden md:flex min-h-11 items-center gap-1.5 px-2 py-1.5 rounded-lg text-n-muted hover:text-n-text hover:bg-n-panel-alt/50 transition-all duration-200"
+                                className="hidden md:flex min-h-11 min-w-11 items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg text-n-muted hover:text-n-text hover:bg-n-panel-alt/50 transition-all duration-200"
                                 title={i18t('layout.commandPaletteTitle')}
                             >
                                 <Command className="w-4 h-4" />
-                                <span className="text-xs font-medium">{IS_MAC ? '⌘K' : 'Ctrl K'}</span>
+                                <span className="hidden text-xs font-medium lg:inline">{IS_MAC ? '⌘K' : 'Ctrl K'}</span>
                             </button>
 
                             <QRScanButton onScan={handleQrScan} />
