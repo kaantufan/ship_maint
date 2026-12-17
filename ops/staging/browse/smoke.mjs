@@ -47,7 +47,7 @@ await step('forgot-password mail is captured (outbox -> SMTP -> mailcatch, .test
   const before = (await mailList(users.VIEWER.email)).length;
   const r = await api('/api/auth/forgot-password', { method: 'POST', body: { email: users.VIEWER.email } });
   expect(r.status === 200, `HTTP ${r.status}`);
-  const mail = await waitMail(users.VIEWER.email, before);
+  const mail = await waitMail(users.VIEWER.email, before, 90_000, /reset/i);
   return `mail #${mail.n} "${mail.subject}"`;
 });
 process.exit(failures() ? 1 : 0);

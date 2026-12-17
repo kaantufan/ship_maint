@@ -84,7 +84,7 @@ async function resetCycle(fromPassword, toPassword) {
   const before = (await mailList(tech.email)).length;
   const r = await api('/api/auth/forgot-password', { method: 'POST', body: { email: tech.email } });
   expect(r.status === 200, `forgot-password HTTP ${r.status}`);
-  const mail = await waitMail(tech.email, before);
+  const mail = await waitMail(tech.email, before, 90_000, /reset/i);
   const link = linkFromMail(await mailRaw(mail.n), /\/reset-password\?token=/);
   const token = new URL(link).searchParams.get('token');
   const rr = await api('/api/auth/reset-password', { method: 'POST', body: { token, newPassword: toPassword } });

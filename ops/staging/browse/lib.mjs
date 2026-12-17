@@ -62,11 +62,12 @@ export async function mailRaw(n) {
   if (!res.ok) throw new Error(`mail ${n} HTTP ${res.status}`);
   return res.text();
 }
-export async function waitMail(to, afterCount, timeoutMs = 90_000) {
+// subjectRe: other mails (e.g. "New device login detected") reach the same recipient in the same outbox batch.
+export async function waitMail(to, afterCount, timeoutMs = 90_000, subjectRe = /./) {
   const end = Date.now() + timeoutMs;
   while (Date.now() < end) {
-    const rows = await mailList(to);
-    if (rows.length > afterCount) return rows[rows.length - 1];
+    const rows = (await mailList(to)).slice(afterCount).filter((row) => subjectRe.test(row.subject || ''));
+    if (rows.length) return rows[rows.length - 1];
     await sleep(2000);
   }
   throw new Error(`no new mail for ${to} within ${timeoutMs / 1000}s (worker/outbox running? ./mail.sh list)`);
