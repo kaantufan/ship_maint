@@ -141,6 +141,21 @@ describe('security email templates', () => {
     expect(rendered.text).not.toContain(`${verificationUrl}.`);
   });
 
+  it('tells an invited person who invited them, to which company and in which role', () => {
+    const rendered = renderEmailTemplate('EMAIL_VERIFICATION', {
+      userName: 'Ada',
+      companyName: 'Tufan <Marine>',
+      inviterName: 'Kaan',
+      roleLabel: 'Technician',
+      verificationUrl: 'https://example.test/verify-email?token=a.b.c',
+      expiresIn: '7 days',
+    });
+
+    expect(rendered.subject).toBe('You are invited to join Tufan <Marine> on Neryth');
+    expect(rendered.html).toContain('<strong>Kaan</strong> has invited you to join <strong>Tufan &lt;Marine&gt;</strong> on Neryth as <strong>Technician</strong>.');
+    expect(rendered.text).toContain('Accept Invitation:');
+  });
+
   it('renders a secret-free evaluation review request with an absolute admin link', () => {
     const rendered = renderEmailTemplate('EVALUATION_REVIEW_REQUEST', {
       companyName: '<Acme & Sons>',
