@@ -17,5 +17,7 @@ script="${1:-flows.mjs}"
 init_log "browse-${script%.mjs}"
 frontend="$(dc ps -q frontend | head -n1)"
 [ -n "$frontend" ] && [ "$(docker inspect --format '{{.State.Status}}' "$frontend")" = "running" ] || die "staging frontend is not running (run up.sh)"
+# A fresh named volume is root-owned; the image runs as `node`, so screenshots failed with EACCES.
+dc run --rm --no-deps -T --user 0:0 --entrypoint chown browser node:node /shots
 log "running ${script} inside the stack against ${STG_URL}"
 dc run --rm --no-deps -T browser "/opt/staging/browse/${script}"
