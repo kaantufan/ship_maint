@@ -563,6 +563,7 @@ describe('GET /assignable-personnel', () => {
             where: {
                 role: { in: ['ADMIN', 'MANAGER', 'TECHNICIAN'] },
                 isActive: true,
+                status: 'APPROVED',
                 deletedAt: null,
                 // An ADMIN reaches every facility without an assignment row; others need one.
                 OR: [
