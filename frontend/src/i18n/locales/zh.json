@@ -4294,6 +4294,7 @@
     "offline": "离线",
     "syncing": "同步中",
     "upToDate": "已是最新",
+    "syncFailed": "未保存",
     "readsOnly": "仅可读取缓存；更改需要网络连接",
     "pendingActions": "旧本地操作将被隔离；不会自动重放任何操作",
     "syncPending": "更改需要网络连接；不会自动重放任何操作",

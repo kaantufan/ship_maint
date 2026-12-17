@@ -29,7 +29,7 @@ import Breadcrumbs from './Breadcrumbs';
 import TrialBanner from './TrialBanner';
 import BottomNav from './BottomNav';
 import OfflineBanner from './OfflineBanner';
-import SyncIndicator from './SyncIndicator';
+import SyncIndicator, { useSyncStatus } from './SyncIndicator';
 import UpdatePrompt from './UpdatePrompt';
 import InstallPrompt from './InstallPrompt';
 import CommandPalette from './CommandPalette';
@@ -63,6 +63,7 @@ export default function Layout() {
     const currentFacility = useFacilityStore((s) => s.currentFacility);
     const capabilitySnapshot = useCapabilities();
     const reduceMotion = useReducedMotion();
+    const sync = useSyncStatus();
 
     // V7.1 — Sidebar registry-driven (config/sidebarRegistry.ts)
     // Sektör görünürlüğü ve sıralaması registry'den gelir.
@@ -507,7 +508,8 @@ export default function Layout() {
                         </div>
 
                         {/* Facility Switcher */}
-                        <div className="hidden md:block">
+                        {/* min-w-0: when the bar is tight the facility name gives way (ellipsis) before anything overflows. */}
+                        <div className="hidden min-w-0 md:block">
                             <FacilitySwitcher />
                         </div>
                         {/* Phones: compact current-facility chip that opens the facility picker page */}
@@ -546,8 +548,9 @@ export default function Layout() {
 
                         {/* Right section */}
                         <div className="flex flex-shrink-0 items-center gap-1 lg:gap-2">
-                            {/* Tablet widths (md to lg) are too narrow for the tour button next to bell and account menu */}
-                            <div className="md:hidden lg:block">
+                            {/* Only phones and 1280 px+ have room for the tour button; on a phone it steps aside while
+                                the sync words (offline, syncing, not saved) need the room. */}
+                            <div className={`${sync.active ? 'max-md:hidden ' : ''}md:hidden xl:block`}>
                                 <HelpButton variant="header" />
                             </div>
 
@@ -566,13 +569,13 @@ export default function Layout() {
                                     aria-haspopup="true"
                                     aria-expanded={profileOpen}
                                     aria-label={user?.name ? `${i18t('nav.myAccount')}: ${user.name}` : i18t('nav.myAccount')}
-                                    className={`min-h-11 flex items-center gap-2.5 pl-3 pr-2 py-1.5 rounded-control transition-all duration-200 hover:bg-n-hover ${profileOpen ? 'bg-n-control' : ''}`}
+                                    className={`min-h-11 flex items-center gap-2.5 pl-3 pr-2 py-1.5 max-lg:min-w-11 max-lg:gap-0 max-lg:px-2 rounded-control transition-all duration-200 hover:bg-n-hover ${profileOpen ? 'bg-n-control' : ''}`}
                                 >
                                     <div className="w-7 h-7 rounded-control flex items-center justify-center text-[rgb(var(--n-on-accent))] text-xs font-bold flex-shrink-0"
                                         style={{ background: 'rgb(var(--n-accent))' }}>
                                         {user?.name?.charAt(0)?.toUpperCase() || 'U'}
                                     </div>
-                                    <ChevronDown size={14} className={`text-n-muted transition-transform duration-200 ${profileOpen ? 'rotate-180' : ''}`} />
+                                    <ChevronDown size={14} className={`text-n-muted max-lg:hidden transition-transform duration-200 ${profileOpen ? 'rotate-180' : ''}`} />
                                 </button>
 
                                 <AnimatePresence>

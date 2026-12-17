@@ -4294,6 +4294,7 @@
     "offline": "Çevrimdışı",
     "syncing": "Eşitleniyor",
     "upToDate": "Güncel",
+    "syncFailed": "Kaydedilemedi",
     "readsOnly": "Yalnızca önbellekteki veriler okunabilir; değişiklikler için bağlantı gerekir",
     "pendingActions": "Eski yerel işlemler karantinaya alınır; hiçbir işlem otomatik yeniden oynatılmaz",
     "syncPending": "Değişiklikler için çevrimiçi bağlantı gerekir; hiçbir işlem otomatik yeniden oynatılmaz",

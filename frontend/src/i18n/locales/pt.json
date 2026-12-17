@@ -4294,6 +4294,7 @@
     "offline": "Offline",
     "syncing": "Sincronizando",
     "upToDate": "Atualizado",
+    "syncFailed": "Não salvo",
     "readsOnly": "Apenas leituras em cache; alterações exigem conexão",
     "pendingActions": "Ações locais antigas ficam em quarentena; nenhuma será reproduzida automaticamente",
     "syncPending": "As alterações exigem conexão; nada é reproduzido automaticamente",

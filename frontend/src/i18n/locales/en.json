@@ -4294,6 +4294,7 @@
     "offline": "Offline",
     "syncing": "Syncing",
     "upToDate": "Up to date",
+    "syncFailed": "Not saved",
     "readsOnly": "Cached reads only; changes require a connection",
     "pendingActions": "Legacy local actions are quarantined; no actions will replay automatically",
     "syncPending": "Changes require an online connection; nothing is replayed automatically",
