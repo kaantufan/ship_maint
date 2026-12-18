@@ -123,9 +123,9 @@ test('public copy leads with ships and never promises what the product does not 
   const home = { tr: await page(root, ROUTES[0], 'tr'), en: await page(root, ROUTES[0], 'en') };
   assert.match(home.en, /<title>[^<]*[Mm]aintenance[^<]*<\/title>/);
   assert.match(home.tr, /<title>[^<]*[Bb]akım[^<]*<\/title>/);
-  // The home pages are the opening experience's: general maintenance title, the four kinds of site named in the description.
-  assert.match(home.en, /<meta name="description" content="[^"]*vessels[^"]*factories[^"]*power plants[^"]*pump stations/);
-  assert.match(home.tr, /<meta name="description" content="[^"]*[Gg]emi[^"]*fabrika[^"]*santral[^"]*pompa istasyon/);
+  // The home pages are the opening experience's: general maintenance title; the description names the two kinds of site the home page serves.
+  assert.match(home.en, /<meta name="description" content="[^"]*vessels and facilities\.">/);
+  assert.match(home.tr, /<meta name="description" content="[^"]*gemiler ve tesisler için\.">/);
   assert.equal((home.en.match(/<h1\b/g) ?? []).length, 1);
   assert.equal((home.tr.match(/<h1\b/g) ?? []).length, 1);
   for (const route of ALL_ROUTES) {

@@ -443,23 +443,23 @@
   },
   {
    "path": "en/index.html",
-   "bytes": 16501,
-   "sha256": "2b877b0c5018788c8c39cf99bc68bf7ab826b7e5f755a02d848880edb6caf9e4"
+   "bytes": 16448,
+   "sha256": "685bdbf5ec87f4724a2acb726bb87bbd2a73be0163de01a61efadb8f327ede11"
   },
   {
    "path": "en/sectors/energy/index.html",
-   "bytes": 5845,
-   "sha256": "5440f1ff97a4dc7e74b0429e6f408ff428fda88cc41193c881d9e6e5121e508c"
+   "bytes": 5758,
+   "sha256": "81ae0a2c496849ae5d9247fdc91bf12b1a7a7fd2191a636266f946b5e08024ef"
   },
   {
    "path": "en/sectors/manufacturing/index.html",
-   "bytes": 5827,
-   "sha256": "fc625ef6317a94c8892476cd9efd9ba55e09c751849b8613c46a6eebd24257d3"
+   "bytes": 5740,
+   "sha256": "9397a02f10425428534e12e6b5ecf8b67c6dcc7e65a452241227c4dc3c244b2d"
   },
   {
    "path": "en/sectors/water/index.html",
-   "bytes": 5809,
-   "sha256": "2217a3edd97bbeadee9c82d5ae2dcee9540726b3b62a72e274a2bb275863cd31"
+   "bytes": 5736,
+   "sha256": "7f84d47ea4388ee93a7806c0fd0bee031114a319bda01ded682286500e584ec0"
   },
   {
    "path": "kod-gercek/dil.js",
@@ -578,23 +578,23 @@
   },
   {
    "path": "tr/index.html",
-   "bytes": 16655,
-   "sha256": "7292c8e28446cc85af7fa1b57ba19fc492d29f534963db01dbe8e63f5d0c39a5"
+   "bytes": 16589,
+   "sha256": "0cc3183eebe216b7103cdc70c04dbdbff186fff19b1efec6ea694a21796ec701"
   },
   {
    "path": "tr/sektorler/enerji/index.html",
-   "bytes": 6065,
-   "sha256": "a4fae62b9be4c5430e8cf9dbab3bc727422ac613dda7f6d53234ea27e99ffcb0"
+   "bytes": 5957,
+   "sha256": "91791d63a1120eced0dbeb62f14476e0cfc3c0955c9f6c13bc9041f53878c17f"
   },
   {
    "path": "tr/sektorler/su/index.html",
-   "bytes": 6024,
-   "sha256": "c01b6958bc1554b20be81bb895ce82a322b4bb68e675c1f6aded76e95628437b"
+   "bytes": 5933,
+   "sha256": "2bfa9710a3c25138adc1536784418dec521299b2e7b04502f08e466ce26591b3"
   },
   {
    "path": "tr/sektorler/uretim/index.html",
-   "bytes": 6024,
-   "sha256": "4704983b1811c7f62e65012722ce996f33f8ab6395118da3bc967847655ce2ec"
+   "bytes": 5901,
+   "sha256": "da15b95d11bcc6562a46adc56250ca9d938922dfb93b0c17c0f93eb3c978223a"
   }
  ]
 }

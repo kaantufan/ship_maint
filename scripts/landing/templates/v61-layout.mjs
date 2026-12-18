@@ -195,7 +195,7 @@ const LD_TAG = 'script';
 
 const SOFTWARE_COPY = Object.freeze({
   tr: {
-    description: 'Gemiler için planlı bakım yazılımı: iş emirleri, takvime ve çalışma saatine dayalı bakım, yedek parça ve satın alma, sertifikalar ve klas sörveyleri, gemi bazında.',
+    description: 'Gemiler ve tesisler için planlı bakım yazılımı: iş emirleri, takvime ve çalışma saatine dayalı bakım, yedek parça ve satın alma, sertifikalar ve klas sörveyleri, gemi veya tesis bazında.',
     features: [
       'Kontrol listesi, fotoğraf ve imza onayı içeren iş emirleri',
       'Takvim aralığına ve çalışma saatine dayalı planlı bakım',
@@ -208,7 +208,7 @@ const SOFTWARE_COPY = Object.freeze({
     ],
   },
   en: {
-    description: 'Planned maintenance software for ships: jobs, calendar and running-hour maintenance, spare parts and purchasing, certificates and class surveys, per vessel.',
+    description: 'Planned maintenance software for vessels and facilities: jobs, calendar and running-hour maintenance, spare parts and purchasing, certificates and class surveys, per vessel or facility.',
     features: [
       'Work orders with checklists, photos and sign-off',
       'Planned maintenance by calendar interval and running hours',
@@ -223,8 +223,8 @@ const SOFTWARE_COPY = Object.freeze({
 });
 
 const ORGANIZATION_DESCRIPTION = Object.freeze({
-  tr: 'Küçük filoları işleten gemi işletmecileri ve gemi personeli için planlı bakım yazılımı.',
-  en: 'Planned maintenance software for ship managers and crews running small fleets.',
+  tr: 'Gemiler ve tesisler için planlı bakım yönetimi yazılımı.',
+  en: 'Planned maintenance management software for vessels and facilities.',
 });
 
 const FOUNDER_TITLES = Object.freeze({

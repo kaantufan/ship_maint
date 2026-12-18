@@ -32,9 +32,9 @@ test('the served skeleton carries a skip link, nav, one h1, main, footer links w
 
 test('the sector pages carry the owner\'s titles and descriptions', async ({ request }) => {
   const expected: Record<string, [string, string]> = {
-    '/tr/sektorler/uretim/': ['Fabrikalar için planlı bakım yazılımı | Neryth', 'Makinelerin bakımını takvime ve çalışma saatine göre planlayın; iş emirlerini, kontrol listelerini ve yedek parçayı fabrika bazında tek sistemde yönetin.'],
-    '/en/sectors/water/': ['Maintenance software for water utilities | Neryth', 'Plan maintenance for pump stations and treatment plants by calendar and running hours; manage work orders, checklists and spare parts in one system.'],
-    '/tr/sektorler/enerji/': ['Enerji santralleri için planlı bakım yazılımı | Neryth', 'Türbin ve jeneratör bakımını takvime ve çalışma saatine göre planlayın; iş emirlerini, kontrol listelerini ve yedek parçayı santral bazında tek sistemde yönetin.'],
+    '/tr/sektorler/uretim/': ['Fabrikalar için bakım yazılımı | Neryth', 'Makine bakımını takvime ve çalışma saatine göre planlayın. İş emirleri, kontrol listeleri ve yedek parça, fabrika bazında tek sistemde.'],
+    '/en/sectors/water/': ['Maintenance software for water utilities | Neryth', 'Plan pump station and treatment plant maintenance by calendar and running hours. Work orders, checklists and spare parts in one system.'],
+    '/tr/sektorler/enerji/': ['Enerji santralleri için bakım yazılımı | Neryth', 'Türbin ve jeneratör bakımını takvime ve çalışma saatine göre planlayın. İş emirleri, kontrol listeleri ve yedek parça, santral bazında tek sistemde.'],
   };
   for (const [route, [title, description]] of Object.entries(expected)) {
     const html = await (await request.get(route)).text();
