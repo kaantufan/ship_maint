@@ -433,6 +433,11 @@ model Company {
   logoFileSize  BigInt?
   maxUsers      Int     @default(30)
   maxFacilities Int     @default(10)
+  // Package overrides (null = plan default): add-ons the operator sets per company.
+  maxEquipment  Int?
+  maxStorageMB  Int?
+  // Legal entity tax number (VKN/TCKN or foreign VAT id), normalized; the pilot is once per tax number.
+  taxId         String?
 
   // Subscription & Billing
   billingEmail          String?
@@ -556,6 +561,7 @@ model Company {
   subscriptionUsageSnapshots SubscriptionUsageSnapshot[]
   selfServiceEnrollment      SelfServiceEnrollment?
 
+  @@index([taxId])
   @@map("companies")
 }
 
@@ -987,6 +993,8 @@ model System {
   id          String    @id @default(uuid())
   name        String
   description String?
+  // Dashboard room template key (shared SYSTEM_KINDS); null renders as a neutral box.
+  kind        String?   @db.VarChar(32)
   deletedAt   DateTime?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
@@ -3989,8 +3997,11 @@ model AiUsageQuota {
   monthlyCostLimitUsd      Float?
   // Company-level row only: per-user monthly AI-assist override (null = plan default)
   // and a cap on the company total (null = none). Independent of token/USD ceilings.
+  // aiAssistsPerUserOverride is no longer read (fixed pools since 2026-12-07); kept so no data is dropped.
   aiAssistsPerUserOverride Int?
   aiAssistsCompanyCap      Int?
+  // Monthly AI-assist pool override for the whole workspace (null = plan pool).
+  aiAssistsMonthlyPool     Int?
   hardStop                 Boolean  @default(true)
   enabled                  Boolean  @default(true)
   createdByAdminId         String?
@@ -4090,4 +4101,27 @@ model UsageAlert {
   @@index([companyId, status, createdAt])
   @@index([thresholdId, createdAt])
   @@map("usage_alerts")
+}
+
+// Platform-level monitoring state, one row per check key (the registry in
+// services/systemStatusRegistry.ts). NOT tenant data: no companyId by design,
+// no FK to any tenant row. `detail` holds registry part names and numbers only.
+model SystemStatusEntry {
+  key           String    @id
+  status        String    @default("OK") // OK | WARN | FAIL
+  detail        Json?
+  openedAt      DateTime? // first failing run of the current episode
+  lastSeenAt    DateTime? // last failing run
+  lastOkAt      DateTime?
+  lastCheckedAt DateTime
+  occurrences   Int       @default(0) // failing runs in the current episode
+  reopenCount   Int       @default(0)
+  seenAt        DateTime? // an operator pressed "seen"; cleared on escalation or a new episode
+  seenById      String? // AdminUser id, no FK: the audit log keeps the actor
+  resolvedAt    DateTime?
+  emailedAt     DateTime? // the one monitor mail of the current episode
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@map("system_status_entries")
 }

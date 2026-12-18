@@ -26,7 +26,6 @@ vi.mock('../queues', () => ({
 vi.mock('../middleware', () => ({
     authenticate: (_req: unknown, _res: unknown, next: () => void) => next(),
     requireRole: () => (_req: unknown, _res: unknown, next: () => void) => next(),
-    checkFacilityAccess: (_req: unknown, _res: unknown, next: () => void) => next(),
     hasPermission: () => (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
 vi.mock('../services/facilityScopeService', () => {

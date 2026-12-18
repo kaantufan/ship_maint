@@ -4,14 +4,15 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { buildLanding } from './build.mjs';
-import { PAGE_LASTMOD, ROUTES, SOCIAL_IMAGE_SIZE } from './config.mjs';
+import { EXPERIENCE_ROUTES, PAGE_LASTMOD, ROUTES, SOCIAL_IMAGE_SIZE } from './config.mjs';
+import { loadExperience } from './experience.mjs';
 import { LEGAL_ROUTE_DEFINITIONS } from './content/claims.mjs';
 import { readImageDimensions } from './media-check.mjs';
-import { auditReleaseText } from './release-check.mjs';
+import { LIBRARY_CHUNKS, auditReleaseText } from './release-check.mjs';
 import { checkSeo } from './seo-check.mjs';
 import { keepLocale } from './templates/v61-layout.mjs';
 
-const ALL_ROUTES = [...ROUTES, ...LEGAL_ROUTE_DEFINITIONS];
+const ALL_ROUTES = [...ROUTES, ...EXPERIENCE_ROUTES, ...LEGAL_ROUTE_DEFINITIONS];
 const ld = (html) => [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((match) => JSON.parse(match[1]));
 const page = (root, route, locale) => readFile(path.join(root, `${route[locale].slice(1)}index.html`), 'utf8');
 
@@ -88,7 +89,7 @@ test('sitemap carries committed lastmod dates and reciprocal hreflang alternates
   const root = await built();
   const sitemap = await readFile(path.join(root, 'sitemap.xml'), 'utf8');
   const entries = [...sitemap.matchAll(/<url>([\s\S]*?)<\/url>/g)].map((match) => match[1]);
-  assert.equal(entries.length, 30);
+  assert.equal(entries.length, 36);
   assert.match(sitemap, /xmlns:xhtml="http:\/\/www\.w3\.org\/1999\/xhtml"/);
   for (const entry of entries) {
     assert.match(entry, /<lastmod>\d{4}-\d{2}-\d{2}<\/lastmod>/);
@@ -120,17 +121,69 @@ test('the declared share-image size is the real size of the approved hero photog
 test('public copy leads with ships and never promises what the product does not do', async () => {
   const root = await built();
   const home = { tr: await page(root, ROUTES[0], 'tr'), en: await page(root, ROUTES[0], 'en') };
-  assert.match(home.en, /<title>[^<]*ships[^<]*<\/title>/);
-  assert.match(home.tr, /<title>[^<]*[Gg]emi[^<]*<\/title>/);
-  assert.match(home.en, /<h1[^>]*>[\s\S]*?vessel[\s\S]*?<\/h1>/);
-  assert.match(home.tr, /<h1[^>]*>[\s\S]*?gemi[\s\S]*?<\/h1>/);
+  assert.match(home.en, /<title>[^<]*[Mm]aintenance[^<]*<\/title>/);
+  assert.match(home.tr, /<title>[^<]*[Bb]akım[^<]*<\/title>/);
+  // The home pages are the opening experience's: general maintenance title; the description names the two kinds of site the home page serves.
+  assert.match(home.en, /<meta name="description" content="[^"]*vessels and facilities\.">/);
+  assert.match(home.tr, /<meta name="description" content="[^"]*gemiler ve tesisler için\.">/);
+  assert.equal((home.en.match(/<h1\b/g) ?? []).length, 1);
+  assert.equal((home.tr.match(/<h1\b/g) ?? []).length, 1);
   for (const route of ALL_ROUTES) {
     for (const locale of ['tr', 'en']) {
       const text = (await page(root, route, locale)).replace(/<script[\s\S]*?<\/script>/g, ' ').replace(/<[^>]+>/g, ' ');
-      assert.doesNotMatch(text, /reminder|hatırlatıcı|hatırlatma|Zapier|\bIoT\b|offline sync|15 sekt|testimonial|aggregateRating/i, `${route[locale]} over-claims`);
+      // Certificate and survey reminders are real (backend expiryReminderService: 60, 30 and 7 days before), so they may be named.
+      assert.doesNotMatch(text, /Zapier|\bIoT\b|offline sync|15 sekt|testimonial|aggregateRating/i, `${route[locale]} over-claims`);
       assert.doesNotMatch(text, /(?:is|are|olarak)\s+(?:a\s+)?class[- ]approved|klas onaylı(?:dır| bir sistemdir)/i, `${route[locale]} claims class approval`);
     }
   }
+});
+
+// Working without a connection is bounded by the mobile offline lease (mobileAuthorizationService: 7 days by default).
+// Longer leases are a company feature with no console field, so the site promises 7 days and never 30.
+// Legal pages keep their own storage wording and are not checked here.
+const OFFLINE_CLAIM = /without (?:a |an )?(?:connection|internet)|no (?:connection|internet)|offline|bağlantı olmadan|bağlantı yok|internet yok|internetsiz|çevrim\s*dışı/i;
+
+test('every commercial page that claims work without a connection states the 7-day limit and the role restriction', async () => {
+  const root = await built();
+  let claims = 0;
+  for (const route of ROUTES) {
+    for (const locale of ['tr', 'en']) {
+      const text = (await page(root, route, locale)).replace(/<script[\s\S]*?<\/script>/g, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+      if (!OFFLINE_CLAIM.test(text)) continue;
+      claims += 1;
+      assert.match(text, locale === 'tr' ? /7 güne kadar/ : /up to 7 days/, `${route[locale]} states no offline limit`);
+      assert.match(text, locale === 'tr' ? /Saha işi yapma yetkisi olan roller/ : /roles allowed to do field work/, `${route[locale]} omits the role restriction`);
+      assert.doesNotMatch(text, /30 (?:days|güne)[^.]{0,30}(?:connection|bağlantı|extend|uzat)|(?:extend|uzat)[^.]{0,60}30/i, `${route[locale]} promises a 30-day offline period`);
+      assert.doesNotMatch(text, /(?:offline|connection|internet|bağlantı|çevrim\s*dışı)[^.]{0,60}30[ -]?(?:days?|gün)|30[ -]?(?:days?|gün)[^.]{0,60}(?:offline|connection|internet|bağlantı|çevrim\s*dışı)/i, `${route[locale]} puts a 30-day figure next to the offline claim`);
+    }
+  }
+  assert.ok(claims >= 4, 'product and solutions carry the claim in both languages');
+});
+
+// The 3D pages draw their words with script: the experience's own scripts (not the library chunks) carry them. Each language's offline sentence is the approved one,
+// and no string of theirs claims more.
+test('the experience\'s own scripts carry the offline claim only as the approved sentence, in both languages, and no over-claim', async () => {
+  const root = await built();
+  const experience = await loadExperience();
+  const literal = /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`/g;
+  const claims = { tr: 0, en: 0 };
+  let scripts = 0;
+  for (const file of experience.pins.keys()) {
+    if (!/^assets\/.*\.js$/.test(file) || LIBRARY_CHUNKS.some((pattern) => pattern.test(file))) continue;
+    scripts += 1;
+    for (const [text] of (await readFile(path.join(root, file), 'utf8')).matchAll(literal)) {
+      assert.doesNotMatch(text, /Zapier|\bIoT\b|offline sync|15 sekt|testimonial|aggregateRating/i, `${file} over-claims`);
+      assert.doesNotMatch(text, /(?:is|are|olarak)\s+(?:a\s+)?class[- ]approved|klas onaylı(?:dır| bir sistemdir)/i, `${file} claims class approval`);
+      if (!OFFLINE_CLAIM.test(text)) continue;
+      const locale = /7 güne kadar/.test(text) ? 'tr' : /up to 7 days/.test(text) ? 'en' : null;
+      assert.ok(locale, `${file} has an offline claim without its 7-day limit: ${text.slice(0, 80)}`);
+      assert.match(text, locale === 'tr' ? /Saha işi yapma yetkisi olan roller/ : /roles allowed to do field work/, `${file} omits the role restriction`);
+      assert.doesNotMatch(text, /30[ -]?(?:days?|gün)/i, `${file} puts 30 days next to the offline claim`);
+      claims[locale] += 1;
+    }
+  }
+  assert.ok(scripts >= 3, 'the experience scripts are scanned');
+  assert.ok(claims.tr >= 1 && claims.en >= 1, 'both languages carry the approved sentence');
 });
 
 test('release scanner allows xhtml alternates to our own origin only', () => {
@@ -165,5 +218,5 @@ test('SEO checker rejects a drifted x-default, a stale sitemap date, and an FAQ 
   await writeFile(aboutPath, about.replace('</main>', '<img src="/assets/x.jpg" alt="Gemi"></main>'));
   await assert.rejects(() => checkSeo(root), /width and height/);
   await writeFile(aboutPath, about);
-  assert.equal((await checkSeo(root)).pages, 30);
+  assert.equal((await checkSeo(root)).pages, 36);
 });

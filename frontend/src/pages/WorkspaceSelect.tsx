@@ -1,15 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { CheckCircle, CircleNotch as Loader2 } from '@phosphor-icons/react';
 import { useTranslation } from 'react-i18next';
 import toast from 'react-hot-toast';
 import NerythLogo from '../components/NerythLogo';
 import { authAPI } from '../services/api';
+import { apiErrorCode } from '../lib/apiError';
+import { safeNavigationPath } from '../lib/safeNavigation';
 import { useAuthStore } from '../store/authStore';
 
 export default function WorkspaceSelect() {
     const { t } = useTranslation();
     const navigate = useNavigate();
+    // Where Login was asked to return (protected deep link or expired-session page), checked again here.
+    const returnTo = safeNavigationPath((useLocation().state as { returnTo?: unknown } | null)?.returnTo) ?? '/';
     const headingRef = useRef<HTMLHeadingElement>(null);
     const submittingRef = useRef(false);
     const pending = useAuthStore((state) => state.pendingWorkspaceSelection);
@@ -50,10 +54,12 @@ export default function WorkspaceSelect() {
             }
             login(response.data.accessToken, response.data.user);
             toast.success(t('auth.welcomeMessage'));
-            navigate('/', { replace: true });
-        } catch {
+            navigate(returnTo, { replace: true });
+        } catch (error: unknown) {
             clearWorkspaceSelection();
-            toast.error(t('auth.workspaceSelectionExpired'));
+            toast.error(t(apiErrorCode(error) === 'DEVICE_LIMIT_REACHED'
+                ? 'errors.DEVICE_LIMIT_REACHED'
+                : 'auth.workspaceSelectionExpired'));
             navigate('/login', { replace: true });
         } finally {
             submittingRef.current = false;
@@ -65,7 +71,7 @@ export default function WorkspaceSelect() {
         <main className="auth-light min-h-screen flex items-center justify-center bg-n-bg p-6">
             <section className="card w-full max-w-md p-7" aria-labelledby="workspace-select-title">
                 <div className="mb-7 flex items-center gap-3">
-                    <div className="rounded-card flex h-10 w-10 items-center justify-center bg-n-accent">
+                    <div className="rounded-card flex h-10 w-10 items-center justify-center bg-n-accent text-[rgb(var(--n-on-accent))]">
                         <NerythLogo size={24} />
                     </div>
                     <div>

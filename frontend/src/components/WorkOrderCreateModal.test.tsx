@@ -406,6 +406,24 @@ describe('WorkOrderCreateModal deterministic component cascade', () => {
         create.disabled = true;
     });
 
+    it('offers only "assign to me" to a technician who may create but not assign', async () => {
+        const user = userEvent.setup();
+        mocks.create.mockResolvedValue({});
+        renderModal({ canAssign: false, selfAssignId: 'tech-me' });
+
+        expect(screen.queryByLabelText('workOrders.assignedPerson')).not.toBeInTheDocument();
+        mocks.clientGet.mockResolvedValue({ data: { data: [] } });
+        await user.selectOptions(screen.getByRole('combobox', { name: /^Facility$/ }), 'facility-1');
+        await screen.findByRole('combobox', { name: 'System' });
+        await user.type(screen.getByPlaceholderText('workOrders.workOrderTitle'), 'My own job');
+        await user.click(screen.getByRole('checkbox', { name: 'workOrders.assignToMe' }));
+        await user.click(screen.getByRole('button', { name: 'common.create' }));
+
+        await waitFor(() => expect(mocks.create).toHaveBeenCalledTimes(1));
+        expect(mocks.create.mock.calls[0][0]).toMatchObject({ assignedToId: 'tech-me' });
+        expect(mocks.getAssignablePersonnel).not.toHaveBeenCalled();
+    });
+
     it('reconciles a selected system omitted by an authoritative 200 before creating', async () => {
         const user = userEvent.setup();
         mocks.create.mockResolvedValue({});
@@ -558,6 +576,39 @@ describe('WorkOrderCreateModal deterministic component cascade', () => {
 
         expect(submit).toBeEnabled();
         expect(screen.queryByText('workOrders.requiredFieldsHint')).not.toBeInTheDocument();
+    });
+
+    it('creates an open work order by default and opens it', async () => {
+        const user = userEvent.setup();
+        const onCreated = vi.fn();
+        mocks.create.mockResolvedValue({ data: { id: 'wo-new' } });
+        mocks.clientGet.mockResolvedValue({ data: { data: [] } });
+        renderModal({ onCreated });
+
+        await user.type(screen.getByLabelText(/^workOrders\.workOrderTitle/), 'Leak at pump');
+        await user.selectOptions(screen.getByLabelText(/^Facility/), 'facility-1');
+        await user.click(screen.getByRole('button', { name: 'common.create' }));
+
+        await waitFor(() => expect(onCreated).toHaveBeenCalledWith('wo-new'));
+        expect(mocks.create.mock.calls[0][0]).toMatchObject({ status: 'OPEN' });
+    });
+
+    it('saves a draft only when the user picks "save as draft"', async () => {
+        const user = userEvent.setup();
+        const onCreated = vi.fn();
+        mocks.create.mockResolvedValue({ data: { id: 'wo-draft' } });
+        mocks.clientGet.mockResolvedValue({ data: { data: [] } });
+        renderModal({ onCreated });
+
+        const draft = screen.getByRole('button', { name: 'workOrders.saveAsDraft' });
+        expect(draft).toBeDisabled();
+        await user.type(screen.getByLabelText(/^workOrders\.workOrderTitle/), 'Plan overhaul');
+        await user.selectOptions(screen.getByLabelText(/^Facility/), 'facility-1');
+        await user.click(draft);
+
+        await waitFor(() => expect(mocks.create).toHaveBeenCalledTimes(1));
+        expect(mocks.create.mock.calls[0][0]).toMatchObject({ status: 'DRAFT' });
+        await waitFor(() => expect(onCreated).toHaveBeenCalledWith('wo-draft'));
     });
 
     it('submits the type, priority, dates and estimate chosen through the labelled controls', async () => {

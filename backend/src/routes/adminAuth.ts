@@ -33,6 +33,9 @@ import {
     consumeAdminMfaChallenge,
     recordAdminLoginFailure,
     recordAdminMfaFailure,
+    releaseAdminMfaSessionAttempt,
+    reserveAdminMfaAttempt,
+    reserveAdminMfaSessionAttempt,
 } from '../services/adminRateLimitService';
 import {
     AdminAuditPersistenceError,
@@ -77,13 +80,6 @@ const ADMIN_PASSWORD_MIN_LENGTH = 12;
 const ADMIN_DUMMY_BCRYPT_HASH = '$2a$12$Ha3fBWoemZ..DrNHq/NLsOa66JIoDH1kZVYD3O1B8cxexkmM14N5C';
 // Failure codes that represent a wrong or replayed second factor and therefore
 // count toward the per-challenge and per-administrator MFA budgets.
-const ADMIN_MFA_FAILURE_CODES = new Set([
-    'ADMIN_TOTP_INVALID',
-    'ADMIN_TOTP_REPLAYED',
-    'RECOVERY_CODE_INVALID',
-    'RECOVERY_CODE_REUSED',
-]);
-
 interface AdminMfaChallengePayload extends jwt.JwtPayload {
     purpose: 'admin-mfa';
     adminId: string;
@@ -284,9 +280,38 @@ async function bestEffort(work: Promise<void>, operation: string): Promise<void>
     }
 }
 
-async function recordMfaFailureIfApplicable(context: AdminMfaAttemptContext | undefined, code: string): Promise<void> {
-    if (!context || !ADMIN_MFA_FAILURE_CODES.has(code)) return;
-    await bestEffort(recordAdminMfaFailure(context), 'record-mfa-failure');
+/**
+ * In-session code checks (step-up, recovery-code regeneration, authenticator
+ * enrolment) draw on the session's own budget and the administrator's 24-hour
+ * cap, never the sign-in budget: a stolen access token cannot keep the real
+ * administrator from signing in with TOTP or from stepping up in another
+ * session. A session that spends its budget is ended. A refusal is answered and
+ * audited here; an attempt-store outage propagates to the caller.
+ */
+async function reserveSessionMfaAttempt(req: Request, res: Response, action: string, safePath: string): Promise<boolean> {
+    const decision = await reserveAdminMfaSessionAttempt(req.adminUser!.id, req.adminSessionId!);
+    if (decision.allowed) return true;
+    if (decision.reason === 'SESSION_EXHAUSTED') {
+        // Ten codes without a success: an attacker or a broken client. Ending it does not wait on the audit.
+        await prisma.adminSession.updateMany({
+            where: { id: req.adminSessionId!, adminUserId: req.adminUser!.id, revokedAt: null },
+            data: { revokedAt: new Date(), revokeReason: 'mfa_attempts_exhausted' },
+        });
+        await auditSessionMfaFailure(req, action, safePath, 'ADMIN_MFA_SESSION_ENDED');
+        clearSessionCookies(res);
+        res.status(401).json({ success: false, error: { code: 'ADMIN_MFA_SESSION_ENDED', message: 'Too many verification attempts; this session has ended. Sign in again.' } });
+        return false;
+    }
+    await auditSessionMfaFailure(req, action, safePath, 'ADMIN_MFA_RATE_LIMITED');
+    respondMfaAttemptRefused(res, decision);
+    return false;
+}
+
+/** As for sign-in, a refused code keeps its own answer; an unwritable audit row is only logged. Its 24-hour cap slot stays spent. */
+async function auditSessionMfaFailure(req: Request, action: string, safePath: string, code: string): Promise<void> {
+    if (!await auditAdminSecurityFailure(req, { action, safePath }, code)) {
+        logger.warn('Admin session code failure could not be audited', { action, code, requestId: req.requestId });
+    }
 }
 
 class AdminAuthMutationError extends Error {
@@ -376,7 +401,8 @@ router.post('/admin/login',
                             authLevel: AdminAuthLevel.PASSWORD_TOTP,
                             userAgent: requestUserAgent(req),
                             ipAddress,
-                            stepUpAt: new Date(),
+                            // AUTHN-11: a trusted device skips the sign-in code only. No stepUpAt, so
+                            // step-up-gated actions still need a fresh code (/admin/totp/step-up).
                         }, tx);
                         await tx.adminUser.update({ where: { id: admin.id }, data: { lastLoginAt: new Date() } });
                         await auditAdminSecurityMutation(signInActorRequest(req, admin, created.session), {
@@ -467,7 +493,7 @@ router.post('/admin/login/totp',
         try {
             const challenge = verifyAdminMfaChallenge(String(req.body.challengeToken));
             attempt = mfaAttemptContext(challenge);
-            const decision = await checkAdminMfaAttempt(attempt);
+            const decision = await reserveAdminMfaAttempt(attempt);
             if (!decision.allowed) {
                 logger.warn('Admin authenticator login refused', { code: decision.reason, requestId: req.requestId });
                 respondMfaAttemptRefused(res, decision);
@@ -566,7 +592,6 @@ router.post('/admin/login/totp',
             const failure = error instanceof AdminAuthMutationError
                 ? error
                 : new AdminAuthMutationError(401, 'ADMIN_MFA_CHALLENGE_INVALID', 'Authenticator verification failed.');
-            await recordMfaFailureIfApplicable(attempt, failure.code);
             // The administrator id comes from the signed, verified challenge.
             if (attempt) await auditSignInFailure(req, { id: attempt.adminId }, 'ADMIN_LOGIN_TOTP', '/admin/login/totp', failure.code);
             logger.warn('Admin authenticator login failed', { code: failure.code, requestId: req.requestId });
@@ -589,7 +614,7 @@ router.post('/admin/login/recovery/verify',
         try {
             const challenge = verifyAdminMfaChallenge(String(req.body.challengeToken));
             attempt = mfaAttemptContext(challenge);
-            const decision = await checkAdminMfaAttempt(attempt);
+            const decision = await reserveAdminMfaAttempt(attempt);
             if (!decision.allowed) {
                 logger.warn('Admin challenge recovery refused', { code: decision.reason, requestId: req.requestId });
                 respondMfaAttemptRefused(res, decision);
@@ -658,7 +683,6 @@ router.post('/admin/login/recovery/verify',
             const failure = error instanceof AdminAuthMutationError
                 ? error
                 : new AdminAuthMutationError(401, 'RECOVERY_LOGIN_FAILED', 'Recovery verification failed.');
-            await recordMfaFailureIfApplicable(attempt, failure.code);
             if (attempt) await auditSignInFailure(req, { id: attempt.adminId }, 'ADMIN_LOGIN_RECOVERY', '/admin/login/recovery/verify', failure.code);
             logger.warn('Admin challenge recovery failed', { code: failure.code, requestId: req.requestId });
             res.status(failure.statusCode).json({ success: false, error: { code: failure.code, message: failure.safeMessage } });
@@ -743,7 +767,7 @@ router.post('/admin/login/recovery',
                 if (admin) await auditSignInFailure(req, admin, 'ADMIN_LOGIN_RECOVERY', '/admin/login/recovery', 'INVALID_CREDENTIALS');
                 res.status(401).json({ success: false, error: { code: 'INVALID_CREDENTIALS', message: 'Invalid credentials.' } }); return;
             }
-            const mfaDecision = await checkAdminMfaAttempt({ adminId: admin.id });
+            const mfaDecision = await reserveAdminMfaAttempt({ adminId: admin.id });
             if (!mfaDecision.allowed) {
                 respondMfaAttemptRefused(res, mfaDecision);
                 return;
@@ -751,7 +775,6 @@ router.post('/admin/login/recovery',
             const candidate = await findMatchingAdminRecoveryCode(admin.recoveryCodes, String(req.body.recoveryCode));
             if (!candidate) {
                 await recordAdminLoginFailure(email, ipAddress);
-                await bestEffort(recordAdminMfaFailure({ adminId: admin.id }), 'record-mfa-failure');
                 await auditSignInFailure(req, admin, 'ADMIN_LOGIN_RECOVERY', '/admin/login/recovery', 'RECOVERY_CODE_INVALID');
                 res.status(401).json({ success: false, error: { code: 'RECOVERY_CODE_INVALID', message: 'Recovery code is invalid or already used.' } });
                 return;
@@ -759,7 +782,6 @@ router.post('/admin/login/recovery',
             const consumed = await prisma.adminRecoveryCode.updateMany({ where: { id: candidate.id, usedAt: null }, data: { usedAt: new Date() } });
             if (consumed.count !== 1) {
                 await recordAdminLoginFailure(email, ipAddress);
-                await bestEffort(recordAdminMfaFailure({ adminId: admin.id }), 'record-mfa-failure');
                 await auditSignInFailure(req, admin, 'ADMIN_LOGIN_RECOVERY', '/admin/login/recovery', 'RECOVERY_CODE_REUSED');
                 res.status(401).json({ success: false, error: { code: 'RECOVERY_CODE_REUSED', message: 'Recovery code is invalid or already used.' } });
                 return;
@@ -1071,6 +1093,7 @@ router.post('/admin/totp/enable',
             return;
         }
         try {
+            if (!await reserveSessionMfaAttempt(req, res, 'ADMIN_TOTP_ENABLED', '/admin/totp/enable')) return;
             const pendingAdmin = await prisma.adminUser.findFirst({
                 where: { id: req.adminUser.id, isActive: true },
             });
@@ -1137,6 +1160,7 @@ router.post('/admin/totp/enable',
                 return { admin, session };
             }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
             clearTrustedDeviceCookie(res);
+            await bestEffort(releaseAdminMfaSessionAttempt(req.adminUser!.id, req.adminSessionId!), 'clear-mfa-failures');
             res.json({
                 success: true,
                 data: {
@@ -1147,6 +1171,11 @@ router.post('/admin/totp/enable',
                 },
             });
         } catch (error) {
+            if (error instanceof AdminAuthAttemptStoreUnavailableError) {
+                logger.warn('Admin authenticator enrolment refused: attempt store unavailable', { requestId: req.requestId });
+                respondAdminAuthUnavailable(res);
+                return;
+            }
             if (error instanceof AdminAuditPersistenceError) {
                 auditUnavailable(res);
                 return;
@@ -1154,6 +1183,7 @@ router.post('/admin/totp/enable',
             const failure = error instanceof AdminAuthMutationError
                 ? error
                 : new AdminAuthMutationError(500, 'ADMIN_TOTP_ENABLE_FAILED', 'Authenticator setup could not be completed.');
+            if (error instanceof AdminAuthMutationError) await auditSessionMfaFailure(req, 'ADMIN_TOTP_ENABLED', '/admin/totp/enable', failure.code);
             res.status(failure.statusCode).json({ success: false, error: { code: failure.code, message: failure.safeMessage } });
         }
     },
@@ -1172,6 +1202,7 @@ router.post('/admin/totp/step-up',
             return;
         }
         try {
+            if (!await reserveSessionMfaAttempt(req, res, 'ADMIN_SESSION_TOTP_STEP_UP', '/admin/totp/step-up')) return;
             const now = new Date();
             const result = await prisma.$transaction(async (tx) => {
                 const admin = await tx.adminUser.findFirst({ where: { id: req.adminUser!.id, isActive: true, totpEnabled: true } });
@@ -1204,8 +1235,14 @@ router.post('/admin/totp/step-up',
                 }, tx);
                 return { admin, session, stepUpAt: now };
             }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+            await bestEffort(releaseAdminMfaSessionAttempt(req.adminUser!.id, req.adminSessionId!), 'clear-mfa-failures');
             res.json({ success: true, data: { accessToken: issueAdminAccessToken(result.admin, result.session), stepUpAt: result.stepUpAt } });
         } catch (error) {
+            if (error instanceof AdminAuthAttemptStoreUnavailableError) {
+                logger.warn('Admin step-up refused: attempt store unavailable', { requestId: req.requestId });
+                respondAdminAuthUnavailable(res);
+                return;
+            }
             if (error instanceof AdminAuditPersistenceError) {
                 auditUnavailable(res);
                 return;
@@ -1213,6 +1250,7 @@ router.post('/admin/totp/step-up',
             const failure = error instanceof AdminAuthMutationError
                 ? error
                 : new AdminAuthMutationError(401, 'ADMIN_TOTP_INVALID', 'Authenticator verification failed.');
+            await auditSessionMfaFailure(req, 'ADMIN_SESSION_TOTP_STEP_UP', '/admin/totp/step-up', failure.code);
             res.status(failure.statusCode).json({ success: false, error: { code: failure.code, message: failure.safeMessage } });
         }
     },
@@ -1496,6 +1534,7 @@ router.post('/admin/recovery-codes/regenerate', authenticateAdmin, body('totpCod
         return;
     }
     try {
+        if (!await reserveSessionMfaAttempt(req, res, 'ADMIN_RECOVERY_CODES_REGENERATE', '/admin/recovery-codes/regenerate')) return;
         const admin = await prisma.adminUser.findFirst({ where: { id: adminId, isActive: true, totpEnabled: true } });
         if (!admin?.totpSecret) throw new AdminAuthMutationError(401, 'ADMIN_TOTP_INVALID', 'Authenticator code is invalid.');
         const verified = verifyAdminTotp({ token: String(req.body.totpCode), encryptedSecret: admin.totpSecret, afterTimeStep: admin.totpLastUsedStep });
@@ -1522,13 +1561,20 @@ router.post('/admin/recovery-codes/regenerate', authenticateAdmin, body('totpCod
                 result: { outcome: 'success' },
             }, tx);
         });
+        await bestEffort(releaseAdminMfaSessionAttempt(req.adminUser!.id, req.adminSessionId!), 'clear-mfa-failures');
         res.json({ success: true, data: { codes: recovery.codes } });
     } catch (error) {
+        if (error instanceof AdminAuthAttemptStoreUnavailableError) {
+            logger.warn('Admin recovery-code regeneration refused: attempt store unavailable', { requestId: req.requestId });
+            respondAdminAuthUnavailable(res);
+            return;
+        }
         if (error instanceof AdminAuditPersistenceError) {
             auditUnavailable(res);
             return;
         }
         if (error instanceof AdminAuthMutationError) {
+            await auditSessionMfaFailure(req, 'ADMIN_RECOVERY_CODES_REGENERATE', '/admin/recovery-codes/regenerate', error.code);
             res.status(error.statusCode).json({ success: false, error: { code: error.code, message: error.safeMessage } });
             return;
         }

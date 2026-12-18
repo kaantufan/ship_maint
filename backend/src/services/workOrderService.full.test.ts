@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { UserRole, WorkOrderStatus } from '@prisma/client';
+import { Prisma, UserRole, WorkOrderStatus } from '@prisma/client';
 import {
     createWorkOrder,
     updateWorkOrder,
@@ -16,15 +16,21 @@ import {
     BusinessRuleError,
     WorkOrderCompletionRequiredError,
     WorkOrderAuthorizationError,
+    WorkOrderMaterialsNotReturnedError,
+    WorkOrderPlannedEquipmentLockedError,
+    assertNoUnreturnedMaterials,
     CreateWorkOrderInput,
     UpdateWorkOrderInput,
     CompleteWorkOrderInput,
     addWorkOrderChecklistItem,
+    toggleWorkOrderChecklistItem,
+    deleteWorkOrderChecklistItem,
     isWorkOrderNumberCollision,
 } from './workOrderService';
 import { buildWorkOrder as buildWorkOrderFixture } from '../__tests__/helpers/factories';
 import { createNotification } from '../utils/notifications';
 import { notifyMobileRecordChanged } from './mobileDeliveryNotifier';
+import { assignableUserWhere } from '../config/rbac';
 
 // Mock logger
 vi.mock('../config/logger', () => ({
@@ -75,6 +81,9 @@ function createMockDb() {
         },
         timeEntry: {
             findFirst: vi.fn().mockResolvedValue(null),
+        },
+        workOrderMaterialLine: {
+            findMany: vi.fn().mockResolvedValue([]),
         },
         facility: {
             findFirst: vi.fn().mockResolvedValue(null),
@@ -221,6 +230,22 @@ describe('createWorkOrder', () => {
         );
     });
 
+    it('creates an open work order when the form asks for it', async () => {
+        db.workOrder.create.mockResolvedValue(buildWorkOrder({ status: 'OPEN' }));
+
+        await createWorkOrder(db, { title: 'Fix pump', status: 'OPEN' }, testUser);
+
+        expect(db.workOrder.create).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({ status: 'OPEN' }),
+        }));
+    });
+
+    it('rejects any other creation status before writing', async () => {
+        await expect(createWorkOrder(db, { title: 'Fix pump', status: 'COMPLETED' as never }, testUser))
+            .rejects.toThrow('status must be DRAFT or OPEN');
+        expect(db.workOrder.create).not.toHaveBeenCalled();
+    });
+
     it('creates a work order with custom type, priority and dates', async () => {
         const created = buildWorkOrder({ type: 'EMERGENCY', priority: 'CRITICAL' });
         db.workOrder.findFirst.mockResolvedValue(null);
@@ -338,8 +363,7 @@ describe('createWorkOrder', () => {
         expect(db.user.findFirst).toHaveBeenCalledWith(expect.objectContaining({
             where: expect.objectContaining({
                 id: 'tech-2',
-                role: UserRole.TECHNICIAN,
-                facilityAssignments: { some: { facilityId: 'f-1', companyId: 'company-1' } },
+                ...assignableUserWhere('f-1', 'company-1'),
             }),
         }));
         expect(db.workOrder.create).toHaveBeenCalled();
@@ -423,6 +447,85 @@ describe('updateWorkOrder', () => {
         await expect(
             updateWorkOrder(db, 'wo-1', { version: 2, title: 'X' }, testUser)
         ).rejects.toThrow(OptimisticLockError);
+    });
+
+    describe('edit rules', () => {
+        const technician = { id: 'tech-1', companyId: 'company-1', role: UserRole.TECHNICIAN };
+        const stubUpdated = (existing: Record<string, unknown>) => {
+            db.workOrder.findFirst.mockResolvedValueOnce(existing).mockResolvedValueOnce({ ...existing, version: 2 });
+            db.facility.findFirst.mockResolvedValue({ id: 'facility-1' });
+            db.facilityAssignment.findFirst.mockResolvedValue({ id: 'assignment-1' });
+        };
+
+        it('lets a create-only editor change an order they created or are assigned, nothing else', async () => {
+            db.workOrder.findFirst.mockResolvedValueOnce(buildWorkOrder({ type: 'CORRECTIVE', version: 1, createdById: 'someone', assignedToId: 'other' }));
+            await expect(updateWorkOrder(db, 'wo-1', { version: 1, title: 'X' }, technician, { ownOnly: true }))
+                .rejects.toMatchObject({ name: 'WorkOrderAuthorizationError', code: 'WORK_ORDER_EDIT_FORBIDDEN' });
+            expect(db.workOrder.updateMany).not.toHaveBeenCalled();
+
+            stubUpdated(buildWorkOrder({ type: 'CORRECTIVE', version: 1, createdById: 'tech-1' }));
+            await expect(updateWorkOrder(db, 'wo-1', { version: 1, title: 'Mine' }, technician, { ownOnly: true })).resolves.toBeTruthy();
+
+            stubUpdated(buildWorkOrder({ type: 'CORRECTIVE', version: 1, createdById: 'someone', assignedToId: 'tech-1' }));
+            await expect(updateWorkOrder(db, 'wo-1', { version: 1, title: 'Assigned' }, technician, { ownOnly: true })).resolves.toBeTruthy();
+        });
+
+        it('refuses to clear the part of a planned order or to change its type, nothing else', async () => {
+            const planned = buildWorkOrder({ type: 'PLANNED', version: 1, systemId: 'system-1', partId: 'part-1' });
+            for (const change of [{ partId: null }, { partId: '' }, { type: 'CORRECTIVE' as never }]) {
+                db.workOrder.findFirst.mockResolvedValueOnce(planned);
+                await expect(updateWorkOrder(db, 'wo-1', { version: 1, ...change }, testUser))
+                    .rejects.toBeInstanceOf(WorkOrderPlannedEquipmentLockedError);
+            }
+            expect(db.workOrder.updateMany).not.toHaveBeenCalled();
+        });
+
+        it('lets a planned order move to another part, change system with its part, or gain a part', async () => {
+            const planned = buildWorkOrder({ type: 'PLANNED', version: 1, systemId: 'system-1', partId: 'part-1' });
+            db.system.findFirst.mockResolvedValue({ facilityId: 'facility-1' });
+
+            stubUpdated(planned);
+            db.part.findFirst.mockResolvedValue({ systemId: 'system-1', system: { facilityId: 'facility-1' } });
+            await expect(updateWorkOrder(db, 'wo-1', { version: 1, partId: 'part-2' }, testUser)).resolves.toBeTruthy();
+
+            stubUpdated(planned);
+            db.part.findFirst.mockResolvedValue({ systemId: 'system-2', system: { facilityId: 'facility-1' } });
+            await expect(updateWorkOrder(db, 'wo-1', { version: 1, systemId: 'system-2', partId: 'part-3' }, testUser)).resolves.toBeTruthy();
+
+            stubUpdated(buildWorkOrder({ type: 'PLANNED', version: 1, systemId: null, partId: null }));
+            await expect(updateWorkOrder(db, 'wo-1', { version: 1, type: 'CORRECTIVE' as never, partId: 'part-3' }, testUser)).resolves.toBeTruthy();
+            expect(db.workOrder.updateMany).toHaveBeenCalledTimes(3);
+        });
+
+        it('keeps the part-belongs-to-system check when a planned order changes system only', async () => {
+            db.workOrder.findFirst.mockResolvedValueOnce(buildWorkOrder({ type: 'PLANNED', version: 1, systemId: 'system-1', partId: 'part-1' }));
+            db.facility.findFirst.mockResolvedValue({ id: 'facility-1' });
+            db.system.findFirst.mockResolvedValue({ facilityId: 'facility-1' });
+            db.part.findFirst.mockResolvedValue({ systemId: 'system-1', system: { facilityId: 'facility-1' } });
+            await expect(updateWorkOrder(db, 'wo-1', { version: 1, systemId: 'system-2' }, testUser))
+                .rejects.toThrow('Part must belong to the selected system');
+        });
+
+        it('does not re-validate an unchanged assignee, system or part', async () => {
+            // The assignee was deactivated and the part removed since; neither lookup would succeed.
+            stubUpdated(buildWorkOrder({ type: 'CORRECTIVE', version: 1, systemId: 'system-1', partId: 'part-1', assignedToId: 'gone' }));
+            await updateWorkOrder(db, 'wo-1', { version: 1, systemId: 'system-1', description: 'More detail' }, testUser);
+
+            expect(db.user.findFirst).not.toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ id: 'gone' }) }));
+            expect(db.system.findFirst).not.toHaveBeenCalled();
+            expect(db.part.findFirst).not.toHaveBeenCalled();
+            expect(db.workOrder.updateMany).toHaveBeenCalledTimes(1);
+        });
+
+        it('still validates a part that is being changed, with its current system', async () => {
+            db.workOrder.findFirst.mockResolvedValueOnce(buildWorkOrder({ type: 'CORRECTIVE', version: 1, systemId: 'system-1', partId: 'part-1' }));
+            db.facility.findFirst.mockResolvedValue({ id: 'facility-1' });
+            db.system.findFirst.mockResolvedValue({ facilityId: 'facility-1' });
+            db.part.findFirst.mockResolvedValue({ systemId: 'system-9', system: { facilityId: 'facility-1' } });
+
+            await expect(updateWorkOrder(db, 'wo-1', { version: 1, partId: 'part-2' }, testUser))
+                .rejects.toThrow('Part must belong to the selected system');
+        });
     });
 
     it('updates work order and increments version', async () => {
@@ -550,6 +653,8 @@ describe('updateWorkOrder', () => {
                 actionUrl: `/work-orders/${existing.id}`,
                 ...(existing.facilityId ? { facilityId: existing.facilityId } : {}),
                 workOrderNumber: existing.workOrderNumber,
+                // The web bell translates the title from this key.
+                i18nKey: 'notifications.events.workOrderAssigned',
             },
             testUser.companyId
         );
@@ -794,6 +899,75 @@ describe('changeWorkOrderStatus', () => {
         await expect(changeWorkOrderStatus(db, 'wo-1', WorkOrderStatus.OPEN, 0, testUser))
             .rejects.toThrow(InvalidStatusTransitionError);
         expect(notifyMobileRecordChanged).not.toHaveBeenCalled();
+    });
+
+    describe('who may change the status', () => {
+        const createOnly = { id: 'tech-1', companyId: 'company-1', role: UserRole.TECHNICIAN, rank: { permissions: ['WORK_ORDER_CREATE'] } };
+        const noRank = { id: 'tech-1', companyId: 'company-1', role: UserRole.TECHNICIAN, rank: null };
+        const manager = { id: 'mgr-1', companyId: 'company-1', role: UserRole.MANAGER, rank: { permissions: ['WORK_ORDER_MANAGE'] } };
+        const EXECUTION = 'WORK_ORDER_EXECUTION_FORBIDDEN';
+        const CANCEL = 'WORK_ORDER_CANCEL_FORBIDDEN';
+
+        it.each([
+            ['the assignee starts', 'OPEN', 'IN_PROGRESS', createOnly, { assignedToId: 'tech-1' }, null],
+            ['the creator who is not assigned starts', 'OPEN', 'IN_PROGRESS', createOnly, { createdById: 'tech-1' }, EXECUTION],
+            ['an unassigned technician without a rank starts', 'OPEN', 'IN_PROGRESS', noRank, {}, EXECUTION],
+            ['the assignee without a rank pauses', 'IN_PROGRESS', 'OPEN', noRank, { assignedToId: 'tech-1' }, null],
+            ['the creator with WORK_ORDER_CREATE opens a draft', 'DRAFT', 'OPEN', createOnly, { createdById: 'tech-1' }, null],
+            ['the creator without a rank opens a draft', 'DRAFT', 'OPEN', noRank, { createdById: 'tech-1' }, EXECUTION],
+            ['the assignee cancels', 'OPEN', 'CANCELLED', createOnly, { assignedToId: 'tech-1' }, CANCEL],
+            ['the assignee reopens', 'CANCELLED', 'DRAFT', createOnly, { assignedToId: 'tech-1' }, CANCEL],
+            ['a work-order manager cancels', 'OPEN', 'CANCELLED', manager, {}, null],
+            ['the creator with WORK_ORDER_CREATE cancels their own draft', 'DRAFT', 'CANCELLED', createOnly, { createdById: 'tech-1' }, null],
+            ['the creator cancels their own order once it is open', 'OPEN', 'CANCELLED', createOnly, { createdById: 'tech-1' }, CANCEL],
+            ['the creator without a rank cancels their own draft', 'DRAFT', 'CANCELLED', noRank, { createdById: 'tech-1' }, CANCEL],
+            ['a create-only technician cancels a draft of someone else', 'DRAFT', 'CANCELLED', createOnly, {}, CANCEL],
+            ['a work-order manager starts an order of someone else', 'OPEN', 'IN_PROGRESS', manager, { assignedToId: 'tech-9' }, null],
+        ])('%s', async (_label, from, to, actor, overrides, code) => {
+            const existing = buildWorkOrder({ status: from, version: 1, createdById: 'someone-else', ...overrides });
+            db.workOrder.findFirst
+                .mockResolvedValueOnce(existing)
+                .mockResolvedValueOnce({ ...existing, status: to, version: 2 });
+
+            const attempt = changeWorkOrderStatus(db, existing.id, to as WorkOrderStatus, 1, actor);
+
+            if (code) {
+                await expect(attempt).rejects.toMatchObject({ name: 'WorkOrderAuthorizationError', code });
+                expect(db.workOrder.updateMany).not.toHaveBeenCalled();
+            } else {
+                await expect(attempt).resolves.toMatchObject({ status: to });
+            }
+        });
+    });
+
+    describe('stock on cancel and delete', () => {
+        const line = (issued: string, returned: string) => ({
+            issuedQuantity: new Prisma.Decimal(issued), returnedQuantity: new Prisma.Decimal(returned),
+        });
+
+        it('cancels with used material recorded; used parts stay consumed', async () => {
+            const existing = buildWorkOrder({ status: 'IN_PROGRESS', version: 2 });
+            db.workOrder.findFirst
+                .mockResolvedValueOnce(existing)
+                .mockResolvedValueOnce({ ...existing, status: 'CANCELLED', version: 3 });
+            db.workOrderMaterialLine.findMany.mockResolvedValue([line('1.5', '0.5')]);
+
+            const result = await changeWorkOrderStatus(db, existing.id, WorkOrderStatus.CANCELLED, 2, testUser);
+            expect(result.status).toBe('CANCELLED');
+            expect(db.workOrderMaterialLine.findMany).not.toHaveBeenCalled();
+        });
+
+        it('delete guard: blocks only while some used quantity is not returned', async () => {
+            db.workOrderMaterialLine.findMany.mockResolvedValue([line('2', '2'), line('1.5', '0.5')]);
+            await expect(assertNoUnreturnedMaterials(db, 'wo-1')).rejects.toBeInstanceOf(WorkOrderMaterialsNotReturnedError);
+            expect(db.workOrderMaterialLine.findMany).toHaveBeenCalledWith({
+                where: { workOrderId: 'wo-1' },
+                select: { issuedQuantity: true, returnedQuantity: true },
+            });
+
+            db.workOrderMaterialLine.findMany.mockResolvedValue([line('3', '3')]);
+            await expect(assertNoUnreturnedMaterials(db, 'wo-1')).resolves.toBeUndefined();
+        });
     });
 
     it('allows OPEN -> IN_PROGRESS transition', async () => {
@@ -1051,6 +1225,69 @@ describe('completeWorkOrder', () => {
         expect(db.maintenanceRecord.create).not.toHaveBeenCalled();
     });
 
+    describe('counter at completion on a part with running-hours tracking (audit finding 22)', () => {
+        const meteredPart = { id: 'part-42', runningHoursEnabled: true, currentRunningHours: 1500 };
+        const metered = () => buildWorkOrder({ status: 'IN_PROGRESS', version: 1, partId: 'part-42', part: meteredPart });
+
+        beforeEach(() => {
+            db.part.updateMany = vi.fn().mockResolvedValue({ count: 1 });
+            db.runningHoursLog = { create: vi.fn().mockResolvedValue({ id: 'log-1' }) };
+        });
+
+        it('stores the current counter on the record when none is entered, without a new reading', async () => {
+            db.workOrder.findFirst.mockResolvedValue(metered());
+
+            await completeWorkOrder(db, 'wo-1', { version: 1 }, testUser);
+
+            expect(db.maintenanceRecord.create.mock.calls[0][0].data.runningHoursReading).toBe(1500);
+            expect(db.runningHoursLog.create).not.toHaveBeenCalled();
+        });
+
+        it('records a higher entered counter as a forward-only reading and stores it on the record', async () => {
+            db.workOrder.findFirst.mockResolvedValue(metered());
+
+            await completeWorkOrder(db, 'wo-1', { version: 1, runningHoursReading: 1520 }, testUser);
+
+            expect(db.part.updateMany).toHaveBeenCalledWith({
+                where: { id: 'part-42', companyId: testUser.companyId, currentRunningHours: { lte: 1520 } },
+                data: { currentRunningHours: 1520 },
+            });
+            expect(db.runningHoursLog.create).toHaveBeenCalledWith({
+                data: expect.objectContaining({ reading: 1520, partId: 'part-42', recordedById: testUser.id, companyId: testUser.companyId }),
+            });
+            expect(db.maintenanceRecord.create.mock.calls[0][0].data.runningHoursReading).toBe(1520);
+        });
+
+        it('refuses a counter below the current one', async () => {
+            db.workOrder.findFirst.mockResolvedValue(metered());
+
+            await expect(completeWorkOrder(db, 'wo-1', { version: 1, runningHoursReading: 1400 }, testUser))
+                .rejects.toThrow(BusinessRuleError);
+            expect(db.maintenanceRecord.create).not.toHaveBeenCalled();
+            expect(db.workOrder.updateMany).not.toHaveBeenCalled();
+        });
+
+        it('answers a conflict when a larger reading committed meanwhile', async () => {
+            db.workOrder.findFirst.mockResolvedValue(metered());
+            db.part.updateMany.mockResolvedValue({ count: 0 });
+
+            await expect(completeWorkOrder(db, 'wo-1', { version: 1, runningHoursReading: 1520 }, testUser))
+                .rejects.toThrow(OptimisticLockError);
+            expect(db.runningHoursLog.create).not.toHaveBeenCalled();
+        });
+
+        it('stores no counter for a part without tracking', async () => {
+            db.workOrder.findFirst.mockResolvedValue(buildWorkOrder({
+                status: 'IN_PROGRESS', version: 1, partId: 'part-42', part: { ...meteredPart, runningHoursEnabled: false },
+            }));
+
+            await completeWorkOrder(db, 'wo-1', { version: 1, runningHoursReading: 1520 }, testUser);
+
+            expect(db.maintenanceRecord.create.mock.calls[0][0].data.runningHoursReading).toBeNull();
+            expect(db.part.updateMany).not.toHaveBeenCalled();
+        });
+    });
+
     it('rechecks that the facility is active before completing inside the transaction', async () => {
         const existing = buildWorkOrder({
             status: 'IN_PROGRESS',
@@ -1082,6 +1319,7 @@ describe('work-order checklist execution boundary', () => {
         db.workOrder.findFirst.mockResolvedValue(buildWorkOrder({
             status: 'IN_PROGRESS',
             facilityId: 'facility-1',
+            assignedToId: 'technician-1',
         }));
         db.facility.findFirst.mockResolvedValue({ id: 'facility-1' });
         db.user.findFirst.mockResolvedValue({
@@ -1119,6 +1357,79 @@ describe('work-order checklist execution boundary', () => {
         });
     });
 
+    it.each([
+        ['add', (db: ReturnType<typeof createMockDb>, actor: never) => addWorkOrderChecklistItem(db, 'wo-1', 'Step', actor), 'create'],
+        ['toggle', (db: ReturnType<typeof createMockDb>, actor: never) => toggleWorkOrderChecklistItem(db, 'wo-1', 'cl-1', actor), 'update'],
+        ['delete', (db: ReturnType<typeof createMockDb>, actor: never) => deleteWorkOrderChecklistItem(db, 'wo-1', 'cl-1', actor), 'deleteMany'],
+    ] as const)('refuses to %s a checklist item for a technician who is not the assignee', async (_label, run, write) => {
+        const db = createMockDb();
+        db.workOrder.findFirst.mockResolvedValue(buildWorkOrder({
+            status: 'IN_PROGRESS',
+            facilityId: 'facility-1',
+            assignedToId: 'someone-else',
+        }));
+        db.facility.findFirst.mockResolvedValue({ id: 'facility-1' });
+        db.user.findFirst.mockResolvedValue({ id: 'technician-1', name: 'Live technician', role: UserRole.TECHNICIAN });
+        db.facilityAssignment.findFirst.mockResolvedValue({ id: 'assignment-1' });
+        db.workOrderChecklist.findFirst.mockResolvedValue({ id: 'cl-1', isCompleted: false });
+        const technician = {
+            id: 'technician-1', companyId: 'company-1', role: UserRole.TECHNICIAN,
+            rank: { permissions: ['WORK_ORDER_CREATE'] },
+        };
+
+        await expect(run(db, technician as never))
+            .rejects.toMatchObject({ code: 'WORK_ORDER_EXECUTION_FORBIDDEN' });
+        expect(db.workOrderChecklist[write]).not.toHaveBeenCalled();
+    });
+
+    it('lets a work-order manager change the checklist of an order assigned to someone else', async () => {
+        const db = createMockDb();
+        db.workOrder.findFirst.mockResolvedValue(buildWorkOrder({
+            status: 'IN_PROGRESS',
+            facilityId: 'facility-1',
+            assignedToId: 'someone-else',
+        }));
+        db.facility.findFirst.mockResolvedValue({ id: 'facility-1' });
+        db.user.findFirst.mockResolvedValue({ id: 'manager-1', name: 'Live manager', role: UserRole.MANAGER });
+        db.facilityAssignment.findFirst.mockResolvedValue({ id: 'assignment-1' });
+        db.workOrderChecklist.create.mockResolvedValue({ id: 'checklist-9' });
+
+        await expect(addWorkOrderChecklistItem(db, 'wo-1', 'Extra step', {
+            id: 'manager-1', companyId: 'company-1', role: UserRole.MANAGER, rank: { permissions: ['WORK_ORDER_MANAGE'] },
+        })).resolves.toEqual({ id: 'checklist-9' });
+    });
+
+    it('completes only for the assignee on the locked row, never for a just-replaced assignee', async () => {
+        const db = createMockDb();
+        const technician = { id: 'tech-1', companyId: 'company-1', role: UserRole.TECHNICIAN, rank: { permissions: ['WORK_ORDER_CREATE'] } };
+        db.facility.findFirst.mockResolvedValue({ id: 'facility-1' });
+        db.facilityAssignment.findFirst.mockResolvedValue({ id: 'assignment-1' });
+        db.user.findFirst.mockResolvedValue({ id: 'tech-1', name: 'Live technician', role: UserRole.TECHNICIAN });
+        const order = { status: 'IN_PROGRESS', version: 3, facilityId: 'facility-1', partId: null };
+        // The pre-read still shows tech-1; the reassignment commits before the row lock.
+        db.workOrder.findFirst
+            .mockResolvedValueOnce(buildWorkOrder({ ...order, assignedToId: 'tech-1' }))
+            .mockResolvedValue(buildWorkOrder({ ...order, assignedToId: 'tech-2' }));
+
+        await expect(completeWorkOrder(db, 'wo-1', { version: 3 }, technician))
+            .rejects.toMatchObject({ code: 'WORK_ORDER_EXECUTION_FORBIDDEN' });
+        expect(db.workOrder.updateMany).not.toHaveBeenCalled();
+        expect(db.maintenanceRecord.create).not.toHaveBeenCalled();
+    });
+
+    it('lets the locked-row assignee complete', async () => {
+        const db = createMockDb();
+        db.facility.findFirst.mockResolvedValue({ id: 'facility-1' });
+        db.facilityAssignment.findFirst.mockResolvedValue({ id: 'assignment-1' });
+        db.user.findFirst.mockResolvedValue({ id: 'tech-1', name: 'Live technician', role: UserRole.TECHNICIAN });
+        db.workOrder.findFirst.mockResolvedValue(buildWorkOrder({ status: 'IN_PROGRESS', version: 3, facilityId: 'facility-1', partId: null, assignedToId: 'tech-1' }));
+
+        await completeWorkOrder(db, 'wo-1', { version: 3 }, { id: 'tech-1', companyId: 'company-1', role: UserRole.TECHNICIAN });
+        expect(db.workOrder.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({ status: 'COMPLETED', completedById: 'tech-1' }),
+        }));
+    });
+
     it('does not add a checklist item after a work order is completed', async () => {
         const db = createMockDb();
         db.workOrder.findFirst.mockResolvedValue(buildWorkOrder({
@@ -1150,6 +1461,64 @@ describe('assignWorkOrder', () => {
 
     beforeEach(() => {
         db = createMockDb();
+    });
+
+    describe('take this job (self-claim)', () => {
+        const tech = { id: 'tech-1', companyId: 'company-1' };
+
+        it('claims an unassigned open order with the versioned claim bound to "still unassigned"', async () => {
+            const existing = buildWorkOrder({ status: 'OPEN', version: 2, facilityId: 'facility-1', assignedToId: null });
+            db.workOrder.findFirst
+                .mockResolvedValueOnce(existing)
+                .mockResolvedValueOnce({ ...existing, assignedToId: 'tech-1', version: 3 });
+            db.user.findFirst.mockResolvedValue({ name: 'Tech One' });
+
+            await assignWorkOrder(db, existing.id, 'tech-1', 2, tech, { selfClaim: true });
+
+            expect(db.workOrder.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+                where: expect.objectContaining({ status: 'OPEN', version: 2, assignedToId: null }),
+                data: expect.objectContaining({ assignedToId: 'tech-1', status: 'OPEN' }),
+            }));
+        });
+
+        it.each([
+            ['already has an assignee', { status: 'OPEN', assignedToId: 'tech-2' }, 'WORK_ORDER_ALREADY_TAKEN'],
+            ['is still a draft', { status: 'DRAFT', assignedToId: null }, 'WORK_ORDER_NOT_CLAIMABLE'],
+            ['is in progress', { status: 'IN_PROGRESS', assignedToId: null }, 'WORK_ORDER_NOT_CLAIMABLE'],
+        ])('refuses an order that %s', async (_label, overrides, code) => {
+            db.workOrder.findFirst.mockResolvedValue(buildWorkOrder({ version: 2, facilityId: 'facility-1', ...overrides }));
+
+            await expect(assignWorkOrder(db, 'wo-1', 'tech-1', 2, tech, { selfClaim: true })).rejects.toMatchObject({ code });
+            expect(db.workOrder.updateMany).not.toHaveBeenCalled();
+        });
+
+        it('lets a technician take a planned order the scheduler opened for a part with no assignee', async () => {
+            // The scheduler's shape: PLANNED, on a part, OPEN, no assignee, created by the first admin.
+            const generated = buildWorkOrder({
+                type: 'PLANNED', status: 'OPEN', version: 1, facilityId: 'facility-1', partId: 'part-1',
+                assignedToId: null, createdById: 'admin-1', priority: 'CRITICAL',
+            });
+            db.workOrder.findFirst
+                .mockResolvedValueOnce(generated)
+                .mockResolvedValueOnce({ ...generated, assignedToId: 'tech-1', version: 2 });
+            db.user.findFirst.mockResolvedValue({ name: 'Tech One' });
+
+            await assignWorkOrder(db, generated.id, 'tech-1', 1, tech, { selfClaim: true });
+
+            expect(db.workOrder.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+                where: expect.objectContaining({ status: 'OPEN', version: 1, assignedToId: null }),
+                data: expect.objectContaining({ assignedToId: 'tech-1', status: 'OPEN' }),
+            }));
+        });
+
+        it('reports a lost race as taken by someone else', async () => {
+            db.workOrder.findFirst.mockResolvedValue(buildWorkOrder({ status: 'OPEN', version: 2, facilityId: 'facility-1', assignedToId: null }));
+            db.user.findFirst.mockResolvedValue({ name: 'Tech One' });
+            db.workOrder.updateMany.mockResolvedValue({ count: 0 });
+
+            await expect(assignWorkOrder(db, 'wo-1', 'tech-1', 2, tech, { selfClaim: true }))
+                .rejects.toMatchObject({ code: 'WORK_ORDER_ALREADY_TAKEN' });
+        });
     });
 
     it('throws BusinessRuleError when work order not found', async () => {
@@ -1237,12 +1606,19 @@ describe('assignWorkOrder', () => {
         expect(db.user.findFirst).toHaveBeenCalledWith(expect.objectContaining({
             where: expect.objectContaining({
                 id: 'user-other',
-                role: UserRole.TECHNICIAN,
-                facilityAssignments: {
-                    some: { facilityId: 'facility-a', companyId: 'company-1' },
-                },
+                ...assignableUserWhere('facility-a', 'company-1'),
             }),
         }));
+        expect(db.workOrder.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('only accepts approved assignees, so an invited user who has not accepted yet is refused', async () => {
+        expect(assignableUserWhere('facility-a', 'company-1')).toMatchObject({ status: 'APPROVED', isActive: true, deletedAt: null });
+        const existing = buildWorkOrder({ status: 'OPEN', version: 1, facilityId: 'facility-a' });
+        db.workOrder.findFirst.mockResolvedValue(existing);
+        db.user.findFirst.mockResolvedValue(null); // the PENDING user does not match the where above
+
+        await expect(assignWorkOrder(db, existing.id, 'user-pending', 1, testUser)).rejects.toThrow();
         expect(db.workOrder.updateMany).not.toHaveBeenCalled();
     });
 

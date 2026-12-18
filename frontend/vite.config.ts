@@ -38,6 +38,8 @@ export default defineConfig(({ mode }) => ({
                 // out: an online refresh must always ask the network for the
                 // current entry-asset map instead of reviving an old shell.
                 globPatterns: ['**/*.{js,css,svg,png,woff,woff2}'],
+                // The 3D room engine (about 550 KB) is fetched only by users who open that view, so it stays out of the precache.
+                globIgnores: ['**/assets/three*.js'],
                 // Runtime caching strategies
                 runtimeCaching: [
                     {

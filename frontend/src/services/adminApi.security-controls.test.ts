@@ -1,6 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const transport = vi.hoisted(() => ({
+// Callable like an axios instance, so the interceptor can re-send a request.
+const transport = vi.hoisted(() => Object.assign(vi.fn(), {
     get: vi.fn(),
     post: vi.fn(),
     patch: vi.fn(),
@@ -24,6 +25,8 @@ import {
     adminActivityAPI,
     adminAiUsageAPI,
     adminAuthAPI,
+    adminErrorsAPI,
+    adminReleaseAPI,
     adminSupportAPI,
     adminUsageAPI,
     adminUsersAPI,
@@ -32,9 +35,11 @@ import {
     adminRegistrationsAPI,
     adminSecurityAPI,
     adminTenantUsersAPI,
+    registerAdminStepUpPrompt,
     safeAdminReturnPath,
     tenantsAPI,
 } from './adminApi';
+import type { AdminUser } from '../store/adminStore';
 import { useAdminStore } from '../store/adminStore';
 
 // Captured before beforeEach clears the registration calls.
@@ -168,7 +173,7 @@ describe('remaining platform control-plane adapters', () => {
         await tenantsAPI.update('company-1', { name: 'Northwind Updated' });
         await tenantsAPI.suspend('company-1', 'Review');
         await tenantsAPI.activate('company-1');
-        await tenantsAPI.impersonate('company-1', { confirmPassword: 'password' });
+        await tenantsAPI.impersonate('company-1', { confirmPassword: 'password', reason: 'Ticket 42' });
         await tenantsAPI.addDomain('company-1', 'ops.example.com');
         await tenantsAPI.removeDomain('company-1', 'domain-1');
         await tenantsAPI.verifyDomain('company-1', 'domain-1');
@@ -185,6 +190,41 @@ describe('remaining platform control-plane adapters', () => {
         expect(transport.post).toHaveBeenCalledWith('/admin/tenants', { name: 'Northwind', plan: 'basic' });
         expect(transport.delete).toHaveBeenCalledWith('/admin/users/admin-1');
     });
+
+    it('calls the operator inbox, error-report and release endpoints', async () => {
+        transport.get.mockResolvedValue({ data: { data: [] } });
+        transport.patch.mockResolvedValue({ data: {} });
+
+        await adminSupportAPI.summary();
+        await adminSupportAPI.updateFeedbackStatus('feedback-1', 'RESOLVED');
+        await analyticsAPI.getFeedback(1, 25, { companyId: 'company-1', status: 'NEW' });
+        await adminErrorsAPI.summary();
+        await adminErrorsAPI.groups({ source: 'browser', days: 7, limit: 50 });
+        await adminErrorsAPI.get('error-1');
+
+        expect(transport.get).toHaveBeenCalledWith('/admin/support/summary');
+        expect(transport.patch).toHaveBeenCalledWith('/admin/support/feedback/feedback-1', { status: 'RESOLVED' });
+        expect(transport.get).toHaveBeenCalledWith('/admin/analytics/feedback', { params: { page: 1, limit: 25, companyId: 'company-1', status: 'NEW' } });
+        expect(transport.get).toHaveBeenCalledWith('/admin/errors/summary');
+        expect(transport.get).toHaveBeenCalledWith('/admin/errors/groups', { params: { source: 'browser', days: 7, limit: 50 } });
+        expect(transport.get).toHaveBeenCalledWith('/admin/errors/error-1');
+
+        // Support threads come one page at a time; a missing pagination block means no next page.
+        transport.get.mockResolvedValueOnce({ data: { data: [{ id: 'thread-1' }], pagination: { page: 2, pageSize: 50, hasMore: true } } });
+        await expect(adminSupportAPI.list({ status: 'OPEN', page: 2 })).resolves.toEqual({ threads: [{ id: 'thread-1' }], hasMore: true });
+        expect(transport.get).toHaveBeenLastCalledWith('/admin/support/threads', { params: { status: 'OPEN', page: 2 } });
+        transport.get.mockResolvedValueOnce({ data: { data: [] } });
+        await expect(adminSupportAPI.list()).resolves.toEqual({ threads: [], hasMore: false });
+
+        // A degraded (503) detailed health still carries the release, so it is read, not thrown.
+        transport.get.mockResolvedValueOnce({ data: { status: 'degraded', release: { sha: 'a'.repeat(40), builtAt: null } } });
+        await expect(adminReleaseAPI.backend()).resolves.toEqual({ sha: 'a'.repeat(40), builtAt: null });
+        const [path, options] = transport.get.mock.calls[transport.get.mock.calls.length - 1] as [string, { validateStatus: (status: number) => boolean }];
+        expect(path).toBe('/health/detailed');
+        expect([200, 503, 401, 500].map(options.validateStatus)).toEqual([true, true, false, false]);
+        transport.get.mockResolvedValueOnce({ data: {} });
+        await expect(adminReleaseAPI.backend()).resolves.toEqual({ sha: null, builtAt: null });
+    });
 });
 
 describe('admin step-up redirect', () => {
@@ -200,6 +240,139 @@ describe('admin step-up redirect', () => {
         } finally {
             vi.unstubAllGlobals();
         }
+    });
+
+    describe('in-place authenticator step-up', () => {
+        const stepUpRequired = (config: Record<string, unknown> = { url: '/admin/tenants/tenant-1/suspend', headers: {} }) => ({
+            config,
+            response: { status: 403, data: { error: { code: 'ADMIN_STEP_UP_REQUIRED' } } },
+        });
+        let assign: ReturnType<typeof vi.fn>;
+        let unregister: (() => void) | undefined;
+
+        beforeEach(() => {
+            assign = vi.fn();
+            vi.stubGlobal('location', { ...window.location, pathname: '/admin/tenants/tenant-1', assign });
+            useAdminStore.getState().adminLogin('session-token', { id: 'admin-1' } as AdminUser, { authLevel: 'PASSWORD_TOTP' });
+        });
+
+        afterEach(() => {
+            unregister?.();
+            unregister = undefined;
+            vi.unstubAllGlobals();
+            useAdminStore.getState().adminLogout();
+        });
+
+        it('asks for a code and re-sends the blocked request with the token the server returned', async () => {
+            const prompt = vi.fn(async () => {
+                useAdminStore.getState().adminSyncSession({ adminToken: 'stepped-up-token' });
+                return true;
+            });
+            unregister = registerAdminStepUpPrompt(prompt);
+            transport.mockResolvedValueOnce({ data: { success: true } });
+
+            await expect(rejectResponse(stepUpRequired())).resolves.toEqual({ data: { success: true } });
+
+            expect(prompt).toHaveBeenCalledTimes(1);
+            expect(transport).toHaveBeenCalledWith(expect.objectContaining({
+                url: '/admin/tenants/tenant-1/suspend',
+                _stepUpRetry: true,
+                headers: { Authorization: 'Bearer stepped-up-token' },
+            }));
+            expect(useAdminStore.getState().isAdminAuthenticated).toBe(true);
+            expect(assign).not.toHaveBeenCalled();
+        });
+
+        it('does not prompt again when the re-sent request is still refused, so there is no loop', async () => {
+            const prompt = vi.fn(async () => true);
+            unregister = registerAdminStepUpPrompt(prompt);
+
+            await expect(rejectResponse(stepUpRequired({ url: '/admin/tenants/tenant-1/suspend', _stepUpRetry: true }))).rejects.toBeDefined();
+
+            expect(prompt).not.toHaveBeenCalled();
+            expect(transport).not.toHaveBeenCalled();
+            expect(assign).toHaveBeenCalledWith('/admin/login?reason=step-up&next=%2Fadmin%2Ftenants%2Ftenant-1');
+        });
+
+        it('keeps the session and drops the action when the admin cancels', async () => {
+            unregister = registerAdminStepUpPrompt(async () => false);
+
+            await expect(rejectResponse(stepUpRequired())).rejects.toBeDefined();
+
+            expect(transport).not.toHaveBeenCalled();
+            expect(useAdminStore.getState().adminToken).toBe('session-token');
+            expect(assign).not.toHaveBeenCalled();
+        });
+
+        it('shares one prompt between concurrent blocked requests', async () => {
+            let confirm: (value: boolean) => void = () => undefined;
+            const prompt = vi.fn(() => new Promise<boolean>((resolve) => { confirm = resolve; }));
+            unregister = registerAdminStepUpPrompt(prompt);
+            transport.mockResolvedValue({ data: { success: true } });
+
+            const first = rejectResponse(stepUpRequired());
+            const second = rejectResponse(stepUpRequired({ url: '/admin/tenants/tenant-2/suspend', headers: {} }));
+            confirm(true);
+            await Promise.all([first, second]);
+
+            expect(prompt).toHaveBeenCalledTimes(1);
+            expect(transport).toHaveBeenCalledTimes(2);
+        });
+
+        it('still signs out to the passkey login when the session is not an authenticator session', async () => {
+            const prompt = vi.fn(async () => true);
+            unregister = registerAdminStepUpPrompt(prompt);
+            useAdminStore.getState().adminSyncSession({ adminAuthLevel: 'PASSWORD_WEBAUTHN' });
+
+            await expect(rejectResponse(stepUpRequired())).rejects.toBeDefined();
+
+            expect(prompt).not.toHaveBeenCalled();
+            expect(assign).toHaveBeenCalledWith('/admin/login?reason=step-up&next=%2Fadmin%2Ftenants%2Ftenant-1');
+        });
+
+        it.each(['/auth/admin/totp/step-up', '/auth/admin/totp/enable', '/auth/admin/recovery-codes/regenerate'])(
+            'signs out without a refresh or retry when %s answers that the session was ended',
+            async (url) => {
+                await expect(rejectResponse({
+                    config: { url, headers: { Authorization: 'Bearer session-token' } },
+                    response: { status: 401, data: { error: { code: 'ADMIN_MFA_SESSION_ENDED' } } },
+                })).rejects.toBeDefined();
+
+                expect(transport.post).not.toHaveBeenCalled();
+                expect(transport).not.toHaveBeenCalled();
+                expect(useAdminStore.getState().isAdminAuthenticated).toBe(false);
+                expect(useAdminStore.getState().adminToken).toBeNull();
+                expect(assign).toHaveBeenCalledTimes(1);
+                expect(assign).toHaveBeenCalledWith('/admin/login?reason=mfa-session-ended&next=%2Fadmin%2Ftenants%2Ftenant-1');
+            },
+        );
+
+        it.each([
+            [429, { error: { code: 'ADMIN_MFA_RATE_LIMITED' }, retryAfterMs: 23 * 60 * 60_000 }],
+            [503, { error: { code: 'ADMIN_AUTH_UNAVAILABLE' } }],
+        ])('keeps the session when the step-up call answers %i', async (status, data) => {
+            await expect(rejectResponse({
+                config: { url: '/auth/admin/totp/step-up', headers: {} },
+                response: { status, data },
+            })).rejects.toBeDefined();
+
+            expect(transport.post).not.toHaveBeenCalled();
+            expect(transport).not.toHaveBeenCalled();
+            expect(useAdminStore.getState().adminToken).toBe('session-token');
+            expect(assign).not.toHaveBeenCalled();
+        });
+
+        it('leaves a wrong code to the prompt: no refresh, no sign-out, no retry', async () => {
+            await expect(rejectResponse({
+                config: { url: '/auth/admin/totp/step-up', headers: {} },
+                response: { status: 401, data: { error: { code: 'ADMIN_TOTP_INVALID' } } },
+            })).rejects.toBeDefined();
+
+            expect(transport.post).not.toHaveBeenCalled();
+            expect(transport).not.toHaveBeenCalled();
+            expect(useAdminStore.getState().isAdminAuthenticated).toBe(true);
+            expect(assign).not.toHaveBeenCalled();
+        });
     });
 
     it('switches to the security-only layout when MFA enrollment is incomplete', async () => {

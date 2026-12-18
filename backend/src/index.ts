@@ -28,7 +28,6 @@ import { generatePlannedWorkOrders } from './utils/workOrderScheduler';
 import { getStorageService, LocalStorageService } from './services/storageService';
 import { initSocketServer, type SocketOriginPolicy } from './socket/socketServer';
 import { initializeWorkers, gracefulShutdown as shutdownWorkers } from './workers';
-import { mountBullBoardRoutes } from './utils/bullboard';
 import { checkRedisAvailability, closeQueues, initializeRedisConnection, initializeQueues } from './queues';
 import { initCacheInvalidator, closeCacheInvalidator } from './services/cacheInvalidator';
 import { startUsageMeteringFlush } from './services/usageMeteringService';
@@ -590,9 +589,6 @@ app.use('/api', routes);
 // not the SPA index.html (and never bubble up as 500 INTERNAL_ERROR).
 // Must come BEFORE express.static + SPA fallback so /api never leaks HTML.
 app.use('/api', notFoundHandler);
-
-// Bull Board Admin UI and API routes
-mountBullBoardRoutes(app);
 
 // Serve frontend in production (SPA fallback)
 if (config.nodeEnv === 'production') {

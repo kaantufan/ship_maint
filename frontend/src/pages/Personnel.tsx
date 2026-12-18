@@ -22,6 +22,7 @@ import { cn } from '../lib/utils';
 import { useCreateQueryModal } from '../hooks/useCreateQueryModal';
 import { useSubscription } from '../hooks/useSubscription';
 import { createSupportMailto } from '../config/contact';
+import { hasNoUserLimit } from '../config/subscriptionOffers';
 import { foldForSearch, lowerCase } from '../lib/format';
 import { canManagePersonnel, isTenantAdmin, useAuthStore } from '../store/authStore';
 import { Link } from 'react-router-dom';
@@ -259,6 +260,8 @@ export default function Personnel() {
 
     const activeUserCount = subscription.usage?.usage.activeUsers;
     const activeUserLimit = subscription.usage?.limits.maxUsers;
+    // Enterprise stores 999 operation users: show "no user limit", never "996 places available".
+    const noUserLimit = typeof activeUserLimit === 'number' && hasNoUserLimit(activeUserLimit);
     const availableUserCount = typeof activeUserCount === 'number' && typeof activeUserLimit === 'number'
         ? Math.max(0, activeUserLimit - activeUserCount)
         : null;
@@ -317,10 +320,12 @@ export default function Personnel() {
                                 ) : (
                                     <>
                                         <p className="mt-1 text-sm text-n-text-sub">
-                                            {i18t('personnel.capacity.used', {
-                                                used: activeUserCount,
-                                                limit: activeUserLimit,
-                                            })}
+                                            {noUserLimit
+                                                ? `${activeUserCount} · ${i18t('subscription.noUserLimit')}`
+                                                : i18t('personnel.capacity.used', {
+                                                    used: activeUserCount,
+                                                    limit: activeUserLimit,
+                                                })}
                                         </p>
                                         <p className="mt-1 text-xs text-n-muted">{i18t('personnel.capacity.description')}</p>
                                     </>
@@ -332,8 +337,10 @@ export default function Personnel() {
                             && availableUserCount !== null
                             && activeUserLimit !== undefined && (
                             <div className="flex shrink-0 flex-wrap items-center gap-3 sm:justify-end">
-                                <span className={`badge ${availableUserCount > 0 ? 'badge-success' : 'badge-warning'}`}>
-                                    {availableUserCount > 0
+                                <span className={`badge ${noUserLimit || availableUserCount > 0 ? 'badge-success' : 'badge-warning'}`}>
+                                    {noUserLimit
+                                        ? i18t('subscription.noUserLimit')
+                                        : availableUserCount > 0
                                         ? i18t('personnel.capacity.available', { count: availableUserCount })
                                         : i18t('personnel.capacity.full')}
                                 </span>
@@ -345,6 +352,7 @@ export default function Personnel() {
                     </div>
                     {!subscription.isLoading
                         && !subscription.isError
+                        && !noUserLimit
                         && activeUserCount !== undefined
                         && activeUserLimit !== undefined && (
                         <div

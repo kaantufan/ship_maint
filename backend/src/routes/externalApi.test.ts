@@ -20,6 +20,7 @@ vi.mock('../middleware/apiKeyAuth', () => ({
 }));
 
 import externalApiRouter from './externalApi';
+import { authenticateApiKey } from '../middleware/apiKeyAuth';
 
 type ExternalApiRequest = Partial<Pick<Request, 'body' | 'headers' | 'params' | 'query'>>;
 type ExternalApiResponseBody = {
@@ -199,5 +200,64 @@ describe('external API facility boundary', () => {
     expect(res.statusCode).toBe(400);
     expect(res.body?.error?.code).toBe('IDEMPOTENCY_KEY_REQUIRED');
     expect(mocks.db.workOrder.create).not.toHaveBeenCalled();
+  });
+});
+
+describe('external API key scope follows the facility lifecycle', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  type Middleware = (req: Record<string, unknown>, res: { locals: Record<string, unknown> }, next: (error?: unknown) => void) => Promise<void>;
+  const keyAuth = (externalApiRouter as unknown as { stack: Array<{ route?: unknown; handle: Middleware }> }).stack.find((layer) => !layer.route)!.handle;
+  const authenticateAs = (facilityIds: string[]) => vi.mocked(authenticateApiKey).mockImplementation(async (req, _res, next) => {
+    Object.assign(req, { user: { companyId: 'company-1' }, apiKeyId: 'key-1', apiKeyName: 'Zapier', apiKeyPermissions: ['read:work-orders'], apiKeyFacilityIds: facilityIds });
+    next();
+  });
+
+  it('drops a facility that was deactivated or deleted after the key was saved', async () => {
+    authenticateAs(['facility-a', 'facility-inactive', 'facility-deleted']);
+    mocks.db.facility.findMany.mockResolvedValue([{ id: 'facility-a' }]);
+    const res = { locals: {} as Record<string, unknown> };
+    const next = vi.fn();
+
+    await keyAuth({ headers: {} }, res, next);
+
+    expect(mocks.db.facility.findMany).toHaveBeenCalledWith({
+      where: { id: { in: ['facility-a', 'facility-inactive', 'facility-deleted'] }, isActive: true, deletedAt: null },
+      select: { id: true },
+    });
+    expect(res.locals.apiKeyCtx).toMatchObject({ companyId: 'company-1', facilityIds: ['facility-a'], keyId: 'key-1' });
+    expect(next).toHaveBeenCalledWith();
+  });
+
+  it('reads nothing once every scoped facility is gone, and a refused key never reaches the lookup', async () => {
+    authenticateAs(['facility-inactive']);
+    mocks.db.facility.findMany.mockResolvedValue([]);
+    const res = { locals: {} as Record<string, unknown> };
+    await keyAuth({ headers: {} }, res, vi.fn());
+    expect(res.locals.apiKeyCtx).toMatchObject({ facilityIds: [] });
+
+    // With the narrowed scope the list predicate matches no facility.
+    mocks.db.workOrder.findMany.mockResolvedValue([]);
+    mocks.db.workOrder.count.mockResolvedValue(0);
+    const listRes = response();
+    listRes.locals.apiKeyCtx.facilityIds = (res.locals.apiKeyCtx as { facilityIds: string[] }).facilityIds;
+    await handler('get', '/work-orders')({ query: {} }, listRes);
+    expect(mocks.db.workOrder.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ facilityId: { in: [] } }) }));
+
+    mocks.db.facility.findMany.mockClear();
+    vi.mocked(authenticateApiKey).mockImplementation(async () => undefined);
+    const next = vi.fn();
+    await keyAuth({ headers: {} }, { locals: {} }, next);
+    expect(next).not.toHaveBeenCalled();
+    expect(mocks.db.facility.findMany).not.toHaveBeenCalled();
+  });
+
+  it('passes a failed facility lookup to the error handler instead of hanging', async () => {
+    authenticateAs(['facility-a']);
+    const failure = new Error('pool timeout');
+    mocks.db.facility.findMany.mockRejectedValue(failure);
+    const next = vi.fn();
+    await keyAuth({ headers: {} }, { locals: {} }, next);
+    expect(next).toHaveBeenCalledWith(failure);
   });
 });

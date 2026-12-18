@@ -69,8 +69,10 @@ import Reports, {
     ClientReportExportLimitError,
     MAX_CLIENT_EXPORT_BYTES,
     formatFileSize,
+    formatReportCell,
     formatSavedReportDate,
     getPresetRange,
+    reportColumnLabelKey,
     normalizeGeneratedReport,
     serializeGeneratedReport,
 } from './Reports';
@@ -164,6 +166,8 @@ describe('Reports response normalization', () => {
         expect(result.columns).toEqual(['name', 'cost']);
         expect(formatFileSize(null)).toBe('—');
         expect(formatFileSize(Number.NaN)).toBe('—');
+        expect(formatFileSize(0)).toBe('—');
+        expect(formatFileSize(2048)).toBe('2.0 KB');
         expect(formatSavedReportDate({
             generatedAt: '2026-07-10T10:00:00.000Z',
             createdAt: 'invalid',
@@ -228,6 +232,23 @@ describe('Reports response normalization', () => {
         }, 'csv');
 
         expect(csv).toBe(`"value"\n"'${prefix}cmd|calc"`);
+    });
+
+    it.each([
+        ['x;=HYPERLINK("https://attacker.test","click")', `"x;'=HYPERLINK(""https://attacker.test"",""click"")"`],
+        ['a;+1;-2\t@x', `"a;'+1;'-2\t'@x"`],
+        ['-5', `"'-5"`],
+        ['+90 212 555 00 00', `"'+90 212 555 00 00"`],
+        ['2026-11-29', '"2026-11-29"'],
+        ['x;"=1+1;', `"x;""'=1+1;"`],
+        ['abc\n=1+1;', `"abc\n'=1+1;"`],
+        ['x;\n=1+1', `"x;\n'=1+1"`],
+        ['a-b; c', '"a-b; c"'],
+    ])('neutralizes formula triggers after ; or tab inside a cell: %j', (value, expected) => {
+        const csv = serializeGeneratedReport({
+            title: 'Formula test', summary: {}, reportData: {}, metrics: [], rows: [{ value }], columns: ['value'],
+        }, 'csv');
+        expect(csv).toBe(`"value"\n${expected}`);
     });
 
     it('rejects oversized local CSV and JSON downloads', () => {
@@ -354,7 +375,7 @@ describe('Reports facility and role enforcement', () => {
             reportType: 'INVENTORY_STATUS',
             filters: {},
         }));
-        expect(await screen.findByText('totalItems')).toBeVisible();
+        expect(await screen.findByText('report.metric.totalItems')).toBeVisible();
         expect(screen.getAllByText('3').length).toBeGreaterThan(0);
         expect(screen.queryByText('NaN')).not.toBeInTheDocument();
 
@@ -405,6 +426,34 @@ describe('Reports facility and role enforcement', () => {
 
         anchorClick.mockRestore();
         vi.unstubAllGlobals();
+    });
+});
+
+describe('formatReportCell', () => {
+    it('rounds float noise, formats SQL numeric strings and leaves names alone', () => {
+        expect(formatReportCell('avgHours', 0.016851666666666668)).toBe('0.02');
+        expect(formatReportCell('woCount', 3)).toBe('3');
+        expect(formatReportCell('totalValue', '1250.5000')).toBe('1,250.5');
+        expect(formatReportCell('consumed', '2.0000')).toBe('2');
+        // Stock keeps the database's 3 decimals; money and hours stay at 2; no padding zeros.
+        expect(formatReportCell('remaining', '0.004')).toBe('0.004');
+        expect(formatReportCell('consumed', '12.3450')).toBe('12.345');
+        expect(formatReportCell('remaining', 12.3456)).toBe('12.346');
+        expect(formatReportCell('totalCost', 12.345)).toBe('12.35');
+        expect(formatReportCell('name', '007')).toBe('007');
+        expect(formatReportCell('name', null)).toBe('—');
+    });
+});
+
+describe('reportColumnLabelKey', () => {
+    it('labels the same key per report type: unit in inventory, status in the work order summary fallback', () => {
+        expect(reportColumnLabelKey('INVENTORY_STATUS', 'category')).toBe('category');
+        expect(reportColumnLabelKey('WO_SUMMARY', 'category')).toBe('status');
+        expect(reportColumnLabelKey('WO_SUMMARY', 'value')).toBe('woCount');
+        // every other column of every report keeps its own key
+        expect(reportColumnLabelKey('WO_SUMMARY', 'avgHours')).toBe('avgHours');
+        expect(reportColumnLabelKey('INVENTORY_STATUS', 'totalValue')).toBe('totalValue');
+        expect(reportColumnLabelKey(null, 'category')).toBe('category');
     });
 });
 

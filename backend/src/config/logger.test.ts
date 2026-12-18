@@ -20,3 +20,10 @@ describe('logger email redaction', () => {
         expect(out.path).toBe(hostile);
     });
 });
+
+describe('logger key redaction', () => {
+    it('redacts tax numbers under any of their key spellings (D-10)', () => {
+        const out = redact({ message: 'tenant update', taxId: '1234567890', tax_id: '1234567890', nested: { taxID: '1234567890' } });
+        expect(JSON.stringify(out)).not.toContain('1234567890');
+    });
+});

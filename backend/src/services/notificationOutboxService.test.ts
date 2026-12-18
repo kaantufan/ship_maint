@@ -9,11 +9,10 @@ import {
 } from './tenantAccessInvitationDelivery';
 
 const {
-  sendMailMock, sseMock, companyFindManyMock, getTenantPrismaMock,
+  sendMailMock, companyFindManyMock, getTenantPrismaMock,
   senderDisabledMock, senderDisabledForSubmissionMock, transportProfileMock,
 } = vi.hoisted(() => ({
   sendMailMock: vi.fn().mockResolvedValue({ state: 'accepted', acceptedRecipientCount: 1, rejectedRecipientCount: 0, attemptCount: 1 }),
-  sseMock: vi.fn(),
   companyFindManyMock: vi.fn().mockResolvedValue([]),
   getTenantPrismaMock: vi.fn(),
   senderDisabledMock: vi.fn().mockResolvedValue(false),
@@ -27,7 +26,6 @@ vi.mock('../config/email', () => ({
   getTenantAccessInvitationTransportProfile: transportProfileMock,
   buildEmailTransportMessageId: (value?: string) => value ? `<${value}@example.test>` : undefined,
 }));
-vi.mock('../routes/notificationStream', () => ({ sendSSEToUser: sseMock }));
 vi.mock('../config/logger', () => ({ default: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 vi.mock('../config/database', () => ({ prisma: { company: { findMany: companyFindManyMock } } }));
 vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma: getTenantPrismaMock }));
@@ -80,7 +78,6 @@ function db(overrides: Record<string, any> = {}) {
 describe('notification outbox processor', () => {
   beforeEach(() => {
     sendMailMock.mockReset().mockResolvedValue({ state: 'accepted', acceptedRecipientCount: 1, rejectedRecipientCount: 0, attemptCount: 1 });
-    sseMock.mockReset();
     companyFindManyMock.mockReset().mockResolvedValue([]);
     getTenantPrismaMock.mockReset();
     senderDisabledMock.mockReset().mockResolvedValue(false);
@@ -100,7 +97,6 @@ describe('notification outbox processor', () => {
     expect(second).toBe('sent');
     expect(tenant.notification.upsert).toHaveBeenCalledTimes(2);
     expect(tenant.notification.upsert.mock.calls[0][0].where).toEqual({ companyId_outboxId: { companyId: 'company-1', outboxId: 'outbox-1' } });
-    expect(sseMock).toHaveBeenCalledTimes(2);
   });
 
   it('dead-letters an unknown event without mapping it to SYSTEM_ALERT', async () => {
@@ -110,6 +106,32 @@ describe('notification outbox processor', () => {
     expect(tenant.notification.upsert).not.toHaveBeenCalled();
     expect(tenant.notificationOutbox.updateMany.mock.calls.at(-1)?.[0].data).toMatchObject({ status: NotificationOutboxStatus.DEAD_LETTER });
     expect(tenant.notificationOutbox.updateMany.mock.calls.at(-1)?.[0].data.lastError).toContain('UNKNOWN_NOTIFICATION_EVENT');
+  });
+
+  it('delivers a certificate reminder in-app with its translation key and honours the IN_APP preference', async () => {
+    const reminder = row({
+      eventType: 'CERTIFICATE_EXPIRED',
+      actionUrl: '/certificates/cert-1',
+      payload: { i18nKey: 'notifications.reminders.certificateExpired', i18nParams: { name: 'IOPP' }, certificateId: 'cert-1' },
+    });
+    const tenant = db();
+    expect(await processNotificationOutboxRow(tenant, reminder)).toBe('sent');
+    expect(tenant.notification.upsert.mock.calls[0][0].create).toMatchObject({
+      type: 'CERTIFICATE_EXPIRED',
+      metadata: expect.objectContaining({
+        actionUrl: '/certificates/cert-1',
+        facilityId: 'facility-1',
+        i18nKey: 'notifications.reminders.certificateExpired',
+        i18nParams: { name: 'IOPP' },
+      }),
+    });
+    expect(tenant.notificationPreference.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ channel: NotificationOutboxChannel.IN_APP, type: 'CERTIFICATE_EXPIRING' }),
+    }));
+
+    const muted = db({ notificationPreference: { findFirst: vi.fn().mockResolvedValue({ enabled: false }) } });
+    expect(await processNotificationOutboxRow(muted, reminder)).toBe('sent');
+    expect(muted.notification.upsert).not.toHaveBeenCalled();
   });
 
   it('delivers the exact evaluation review event to the fixed operator without tenant-recipient preferences', async () => {
@@ -238,6 +260,43 @@ describe('notification outbox processor', () => {
     }
   });
 
+  it('delivers the support-thread notice with the tenant name and inbox link only, and fails closed on any drift', async () => {
+    const notice = {
+      facilityId: null,
+      eventType: 'SUPPORT_THREAD_OPERATOR_NOTICE',
+      recipientId: null,
+      recipientEmailSnapshot: 'support.neryth@gmail.com',
+      channel: NotificationOutboxChannel.EMAIL,
+      actionUrl: '/admin/support',
+      payload: { companyName: 'Acme <b>Marine</b>', createdAt: '2026-11-29T09:00:00.000Z', budget: 'shared' },
+    };
+    const tenant = db();
+    await expect(processNotificationOutboxRow(tenant, row(notice))).resolves.toBe('sent');
+    expect(tenant.user.findFirst).not.toHaveBeenCalled();
+    expect(sendMailMock).toHaveBeenCalledWith(expect.objectContaining({
+      to: 'support.neryth@gmail.com',
+      subject: '[Neryth] New support request',
+      html: expect.stringContaining('https://admin.neryth.com/admin/support'),
+    }), { maxAttempts: 1 });
+    expect(sendMailMock.mock.calls[0][0].html).toContain('Acme &lt;b&gt;Marine&lt;/b&gt;');
+    sendMailMock.mockClear();
+
+    for (const overrides of [
+      { recipientEmailSnapshot: 'attacker@example.test' },
+      { actionUrl: '/admin/registrations' },
+      { actionUrl: 'https://attacker.example/admin/support' },
+      { recipientId: 'user-1' },
+      { channel: NotificationOutboxChannel.IN_APP },
+      { payload: { ...notice.payload, subject: 'tenant-written text' } },
+      { payload: { ...notice.payload, createdAt: 'yesterday' } },
+    ]) {
+      const bad = db();
+      await expect(processNotificationOutboxRow(bad, row({ ...notice, ...overrides }))).resolves.toBe('dead');
+      expect(bad.notificationOutbox.updateMany.mock.calls.at(-1)?.[0].data.lastError).toBe('INVALID_SUPPORT_THREAD_NOTICE');
+      expect(sendMailMock).not.toHaveBeenCalled();
+    }
+  });
+
   it('keeps the database review request authoritative when operator SMTP delivery is deferred', async () => {
     sendMailMock.mockRejectedValueOnce(Object.assign(new Error('temporary failure'), {
       name: 'EmailSubmissionError', code: 'EMAIL_SUBMISSION_EXHAUSTED', retryable: true,
@@ -309,7 +368,6 @@ describe('notification outbox processor', () => {
     await expect(processNotificationOutboxRow(tenant, row({ channel }))).resolves.toBe('dead');
     expect(tenant.notification.upsert).not.toHaveBeenCalled();
     expect(sendMailMock).not.toHaveBeenCalled();
-    expect(sseMock).not.toHaveBeenCalled();
     expect(tenant.notificationOutbox.updateMany.mock.calls.at(-1)?.[0].data).toMatchObject({
       status: NotificationOutboxStatus.DEAD_LETTER,
       lastError: 'NOTIFICATION_RECIPIENT_FACILITY_ACCESS_REVOKED',
@@ -420,6 +478,31 @@ describe('notification outbox processor', () => {
     expect(update.data.status).toBe(NotificationOutboxStatus.DEAD_LETTER);
     expect(update.data.lastError).toContain('EMAIL_SUBMISSION_EXHAUSTED');
   });
+
+  it('mails the stored in-app path as an absolute link on the configured app origin', async () => {
+    const tenant = db({ notificationPreference: { findFirst: vi.fn().mockResolvedValue({ enabled: true }) } });
+
+    await expect(processNotificationOutboxRow(tenant, row({ channel: NotificationOutboxChannel.EMAIL }))).resolves.toBe('sent');
+
+    const expected = new URL('/material-requests/request-1', config.appUrl).toString();
+    const mail = sendMailMock.mock.calls.at(-1)?.[0];
+    expect(mail.html).toContain(`href="${expected}"`);
+    expect(mail.text).toContain(expected);
+    expect(mail.html).not.toContain('href="/');
+  });
+
+  it.each(['/\\evil.example/login', '/\\/evil.example', '/x\\..\\..\\evil'])(
+    'dead-letters the backslash path %s instead of mailing a link off the app origin',
+    async (actionUrl) => {
+      expect(new URL('/\\evil.example/login', config.appUrl).host).toBe('evil.example');
+      const tenant = db({ notificationPreference: { findFirst: vi.fn().mockResolvedValue({ enabled: true }) } });
+
+      await expect(processNotificationOutboxRow(tenant, row({ channel: NotificationOutboxChannel.EMAIL, actionUrl }))).resolves.toBe('dead');
+
+      expect(sendMailMock).not.toHaveBeenCalled();
+      expect(tenant.notificationOutbox.updateMany.mock.calls.at(-1)?.[0].data.lastError).toBe('INVALID_NOTIFICATION_ACTION_URL');
+    },
+  );
 
   it('dead-letters a permanent email submission failure without scheduling another attempt', async () => {
     sendMailMock.mockRejectedValue(Object.assign(new Error('EMAIL_SUBMISSION_REJECTED'), {
@@ -661,7 +744,7 @@ describe('notification outbox processor', () => {
     expect(queryRaw.mock.calls[0][0].values).toContain(100);
   });
 
-  it('suppresses disabled preferences, delivers email, and tolerates an SSE client failure', async () => {
+  it('suppresses disabled preferences and delivers email and in-app rows', async () => {
     const disabled = db({ notificationPreference: { findFirst: vi.fn().mockResolvedValue({ enabled: false }) } });
     expect(await processNotificationOutboxRow(disabled, row({ channel: NotificationOutboxChannel.EMAIL }))).toBe('sent');
     expect(sendMailMock).not.toHaveBeenCalled();
@@ -673,7 +756,6 @@ describe('notification outbox processor', () => {
       { maxAttempts: 1 },
     );
 
-    sseMock.mockImplementationOnce(() => { throw new Error('client disconnected'); });
     const inApp = db({ notificationPreference: { findFirst: vi.fn().mockResolvedValue({ enabled: true }) } });
     expect(await processNotificationOutboxRow(inApp, row())).toBe('sent');
     expect(inApp.notificationOutbox.updateMany.mock.calls.at(-1)?.[0].data.status).toBe(NotificationOutboxStatus.SENT);

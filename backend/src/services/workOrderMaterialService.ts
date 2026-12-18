@@ -401,9 +401,7 @@ function assertCanMutateWorkOrder(
     if (operation === 'consume' && !materialReadyStatuses.includes(workOrder.status)) {
         fail(409, 'WORK_ORDER_NOT_MATERIAL_READY', 'Materials can only be consumed from an open work order');
     }
-    if (operation === 'return' && workOrder.status === WorkOrderStatus.CANCELLED) {
-        fail(409, 'WORK_ORDER_NOT_MATERIAL_READY', 'Cancelled work orders cannot receive material returns');
-    }
+    // Returns stay allowed after a cancel so unused parts can go back on the shelf.
     if (workOrder.status === WorkOrderStatus.COMPLETED && !isManagerOrAbove(actor.role)) {
         fail(403, 'MATERIAL_MUTATION_FORBIDDEN', 'Only a manager may correct completed work-order materials');
     }
@@ -590,7 +588,11 @@ async function notifyLowStock(tx: any, actor: MaterialActor, item: { id: string;
             type: NotificationType.LOW_STOCK,
             title: 'Low Stock Warning',
             message: `${item.name} stock is at ${newStock} (minimum ${item.minimumStock})`,
-            metadata: { inventoryItemId: item.id, facilityId: item.facilityId, commandId },
+            metadata: {
+                inventoryItemId: item.id, facilityId: item.facilityId, commandId,
+                i18nKey: 'notifications.events.lowStock',
+                i18nParams: { item: item.name, stock: String(newStock), minimum: String(item.minimumStock) },
+            },
             userId: id,
             companyId: actor.companyId,
         })),

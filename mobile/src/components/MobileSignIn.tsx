@@ -268,7 +268,9 @@ export function MobileSignIn({
                 ? 'runtime.signIn.connectionFailed'
                 : /^MOBILE_(AUTH_)?RATE_LIMITED$/.test(snapshot.errorCode ?? '')
                   ? 'runtime.signIn.rateLimited'
-                  : safeErrorTranslationKey('signInFailed'))}
+                  : snapshot.errorCode === 'MOBILE_DEVICE_LIMIT_REACHED'
+                    ? 'runtime.signIn.deviceLimit'
+                    : safeErrorTranslationKey('signInFailed'))}
             </Text>
           ) : null}
           <View style={styles.action}>

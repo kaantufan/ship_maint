@@ -98,6 +98,33 @@ describe('email transport submission contract', () => {
         }));
     });
 
+    it('marks mail auto-generated and keeps an uncorrelated Message-ID on the From domain, not the envelope', async () => {
+        process.env.EMAIL_ENVELOPE_FROM = 'bounces@bounce.example.org';
+        mocks.transportSendMail.mockResolvedValue({ accepted: ['recipient@example.test'], rejected: [] });
+        const { sendMail } = await import('./email');
+
+        await sendMail({ to: 'recipient@example.test', subject: 'Subject', html: 'Body' });
+
+        const submitted = mocks.transportSendMail.mock.calls[0]?.[0];
+        expect(submitted.headers).toEqual({ 'Auto-Submitted': 'auto-generated' });
+        expect(submitted.messageId).toMatch(/^<[0-9a-f-]{36}@example\.test>$/);
+        expect(submitted.envelope.from).toBe('bounces@bounce.example.org');
+    });
+
+    it.each([
+        ['production', 'Neryth <noreply@gmail.com>', true],
+        ['production', 'Neryth <noreply@GoogleMail.com>', true],
+        ['production', 'Neryth <noreply@neryth.com>', false],
+        ['development', 'Neryth <noreply@outlook.com>', false],
+    ])('in %s warns at startup for %s: %s', async (nodeEnv, from, warns) => {
+        process.env.NODE_ENV = nodeEnv;
+        process.env.EMAIL_FROM = from;
+        await import('./email');
+
+        const warned = mocks.logger.warn.mock.calls.some(([message]) => String(message).includes('free-mail domain'));
+        expect(warned).toBe(warns);
+    });
+
     it('uses the isolated SendGrid invitation STARTTLS profile and exact durable Message-ID', async () => {
         process.env.SENDGRID_INVITATION_SMTP_ENABLED = 'true';
         process.env.SENDGRID_INVITATION_SMTP_API_KEY = 'SG.test-only';
@@ -122,6 +149,7 @@ describe('email transport submission contract', () => {
             envelope: { from: 'invites@invitation.example', to: ['recipient@example.test'] },
             messageId: `<${token}@invitation.example>`,
             headers: {
+                'Auto-Submitted': 'auto-generated',
                 'X-SMTPAPI': JSON.stringify({
                     filters: {
                         clicktrack: { settings: { enable: 0, enable_text: false } },

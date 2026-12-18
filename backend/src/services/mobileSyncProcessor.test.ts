@@ -6,6 +6,7 @@ import {
 } from '../utils/userAuthorizationVersion';
 import * as inventoryService from './inventoryService';
 import { notifyMobileRecordChanged } from './mobileDeliveryNotifier';
+import { generatePlannedWorkOrderForPart } from '../utils/workOrderScheduler';
 import * as accountAuthorityService from './mobileAccountAuthorityService';
 import {
     applyMobileOperation,
@@ -20,6 +21,7 @@ const ENTITY_ID = '00000000-0000-4000-8000-000000000004';
 const actor = { id: USER_ID, companyId: COMPANY_ID, name: 'Crew', role: UserRole.TECHNICIAN };
 
 vi.mock('./mobileDeliveryNotifier', () => ({ notifyMobileRecordChanged: vi.fn() }));
+vi.mock('../utils/workOrderScheduler', () => ({ generatePlannedWorkOrderForPart: vi.fn().mockResolvedValue(null) }));
 
 vi.mock('./inventoryService', async (importOriginal) => {
     const actual = await importOriginal<typeof import('./inventoryService')>();
@@ -62,20 +64,28 @@ function domainDb(workOrderOverrides: Record<string, unknown> = {}) {
                 partId: null,
                 title: 'Inspect pump',
                 description: 'Routine check',
+                createdAt: new Date('2026-01-01T00:00:00.000Z'),
                 ...workOrderOverrides,
             }),
+            findMany: vi.fn().mockResolvedValue([]),
             updateMany: vi.fn().mockResolvedValue({ count: 1 }),
         },
+        workOrderAudit: { findFirst: vi.fn().mockResolvedValue(null), create: vi.fn().mockResolvedValue({ id: 'audit-id' }) },
         maintenanceRecord: { create: vi.fn().mockResolvedValue({ id: 'maintenance-record' }) },
         workOrderChecklist: {
-            findFirst: vi.fn().mockResolvedValue({ id: ENTITY_ID, isCompleted: false, workOrder: { status: 'IN_PROGRESS' } }),
+            findFirst: vi.fn().mockResolvedValue({
+                id: ENTITY_ID, isCompleted: false, createdAt: new Date('2026-01-01T00:00:00.000Z'),
+                workOrder: { id: ENTITY_ID, status: 'IN_PROGRESS', createdAt: new Date('2026-01-01T00:00:00.000Z') },
+            }),
+            findMany: vi.fn().mockResolvedValue([{ id: ENTITY_ID, description: 'Check seal' }]),
             updateMany: vi.fn().mockResolvedValue({ count: 1 }),
         },
+        mobileSyncOperation: { findMany: vi.fn().mockResolvedValue([]), findFirst: vi.fn().mockResolvedValue(null) },
         part: {
             findFirst: vi.fn().mockResolvedValue({ id: ENTITY_ID, version: 4, currentRunningHours: 10, runningHoursEnabled: true }),
             updateMany: vi.fn().mockResolvedValue({ count: 1 }),
         },
-        runningHoursLog: { create: vi.fn().mockResolvedValue({ id: 'reading-id' }) },
+        runningHoursLog: { create: vi.fn().mockResolvedValue({ id: 'reading-id' }), findFirst: vi.fn().mockResolvedValue(null) },
         workOrderComment: { create: vi.fn().mockResolvedValue({ id: 'comment-id', createdAt: new Date('2026-08-12T10:01:00.000Z') }) },
         timeEntry: { findFirst: vi.fn().mockResolvedValue(null), create: vi.fn().mockResolvedValue({ id: 'time-entry-id' }) },
         mobileAttachmentUpload: {
@@ -297,6 +307,84 @@ describe('mobile durable-sync processor', () => {
         }));
     });
 
+    it('stores the counter at completion on the maintenance record of a metered part, as the web does', async () => {
+        const tx = domainDb({ status: 'IN_PROGRESS', partId: 'part-id' });
+        tx.workOrderChecklist.findFirst.mockResolvedValue(null);
+        tx.part.findFirst.mockResolvedValue({ runningHoursEnabled: true, currentRunningHours: 1520 } as never);
+
+        await applyMobileOperation(tx as never, operation('WORK_ORDER_COMPLETION_SUBMIT', { expectedVersion: 4 }) as never, actor);
+
+        expect(tx.maintenanceRecord.create).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({ partId: 'part-id', runningHoursReading: 1520 }),
+        }));
+
+        const unmetered = domainDb({ status: 'IN_PROGRESS', partId: 'part-id' });
+        unmetered.workOrderChecklist.findFirst.mockResolvedValue(null);
+        unmetered.part.findFirst.mockResolvedValue({ runningHoursEnabled: false, currentRunningHours: 0 } as never);
+
+        await applyMobileOperation(unmetered as never, operation('WORK_ORDER_COMPLETION_SUBMIT', { expectedVersion: 4 }) as never, actor);
+
+        expect(unmetered.maintenanceRecord.create.mock.calls[0][0].data.runningHoursReading).toBeNull();
+    });
+
+    it('pairs the record date with the counter as of that date (review: device date, server counter)', async () => {
+        vi.useFakeTimers();
+        try {
+            vi.setSystemTime(new Date('2026-08-12T12:00:00.000Z'));
+            const window = { offlineWindowDays: 7 };
+            const complete = async (clientTimestamp: string, setUp: (tx: ReturnType<typeof domainDb>) => void) => {
+                const tx = domainDb({ status: 'IN_PROGRESS', partId: 'part-id', createdAt: new Date('2026-08-01T00:00:00.000Z') });
+                tx.workOrderChecklist.findFirst.mockResolvedValue(null);
+                setUp(tx);
+                await applyMobileOperation(tx as never, operation('WORK_ORDER_COMPLETION_SUBMIT', { expectedVersion: 4 }, {
+                    clientTimestamp: new Date(clientTimestamp), createdAt: new Date('2026-08-12T11:59:00.000Z'),
+                }) as never, actor, window);
+                const data = tx.maintenanceRecord.create.mock.calls[0][0].data;
+                return { tx, pair: [data.performedDate.toISOString(), data.runningHoursReading] };
+            };
+
+            // The batch's own reading was applied first: the record keeps that reading.
+            const sameBatch = await complete('2026-08-12T10:00:00.000Z', (tx) => {
+                tx.part.findFirst.mockResolvedValue({ runningHoursEnabled: true, currentRunningHours: 1030 } as never);
+                tx.mobileSyncOperation.findFirst.mockImplementation(async (input: { where?: { operationType?: string } }) => (
+                    input?.where?.operationType === 'MEASUREMENT_APPEND' ? { payload: { reading: 1010, expectedVersion: 4 } } : null
+                ));
+                tx.runningHoursLog.findFirst.mockResolvedValue({ reading: 1005 });
+            });
+            expect(sameBatch.pair).toEqual(['2026-08-12T10:00:00.000Z', 1010]);
+            expect(sameBatch.tx.mobileSyncOperation.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+                where: expect.objectContaining({ operationType: 'MEASUREMENT_APPEND', entityId: 'part-id', status: 'APPLIED' }),
+            }));
+
+            // A colleague logged 1050 after the work; this technician's 1012 was refused as backwards.
+            const colleague = await complete('2026-08-12T10:00:00.000Z', (tx) => {
+                tx.part.findFirst.mockResolvedValue({ runningHoursEnabled: true, currentRunningHours: 1050 } as never);
+                tx.runningHoursLog.findFirst.mockResolvedValue({ reading: 1000 });
+            });
+            expect(colleague.pair).toEqual(['2026-08-12T10:00:00.000Z', 1000]);
+            expect(colleague.tx.runningHoursLog.findFirst).toHaveBeenCalledWith({
+                where: { companyId: COMPANY_ID, partId: 'part-id', recordedAt: { lte: new Date('2026-08-12T10:00:00.000Z') } },
+                orderBy: { recordedAt: 'desc' },
+                select: { reading: true },
+            });
+
+            // Synced three days late, no reading in the batch: the counter logged before the work.
+            const late = await complete('2026-08-09T12:00:00.000Z', (tx) => {
+                tx.part.findFirst.mockResolvedValue({ runningHoursEnabled: true, currentRunningHours: 1100 } as never);
+                tx.runningHoursLog.findFirst.mockResolvedValue({ reading: 980 });
+            });
+            expect(late.pair).toEqual(['2026-08-09T12:00:00.000Z', 980]);
+
+            // Nothing logged before the work: the current counter, as before.
+            const unlogged = await complete('2026-08-09T12:00:00.000Z', (tx) => {
+                tx.part.findFirst.mockResolvedValue({ runningHoursEnabled: true, currentRunningHours: 1100 } as never);
+            });
+            expect(unlogged.pair).toEqual(['2026-08-09T12:00:00.000Z', 1100]);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it('applies every supported typed domain operation with authoritative CAS and append semantics', async () => {
         const cases = [
             ['WORK_ORDER_PAUSE', { expectedVersion: 4 }, { status: 'IN_PROGRESS' }, { serverVersion: '5' }],
@@ -400,6 +488,315 @@ describe('mobile durable-sync processor', () => {
                 .rejects.toMatchObject({ state: 'CONFLICT', code: 'WORK_ORDER_STATE_CONFLICT' });
             expect(terminal.workOrderChecklist.updateMany).not.toHaveBeenCalled();
         }
+    });
+
+    it('records offline work at the device time only between its floor, the tenant window and now', async () => {
+        vi.useFakeTimers();
+        try {
+            const serverNow = new Date('2026-08-12T12:00:00.000Z');
+            vi.setSystemTime(serverNow);
+            const created = new Date('2026-08-10T00:00:00.000Z');
+            const assigned = new Date('2026-08-12T08:00:00.000Z');
+            const at = (value: string) => ({ clientTimestamp: new Date(value), createdAt: new Date('2026-08-12T11:59:00.000Z') });
+            const oneDay = { offlineWindowDays: 1 };
+            const setUp = (floorAudit: Date | null = assigned) => {
+                const tx = domainDb({ status: 'IN_PROGRESS', partId: 'part-id', createdAt: created });
+                tx.workOrderAudit.findFirst.mockResolvedValue(floorAudit ? { createdAt: floorAudit } : null);
+                tx.workOrderChecklist.findFirst.mockResolvedValue({
+                    id: ENTITY_ID, isCompleted: false, createdAt: created,
+                    workOrder: { id: ENTITY_ID, status: 'IN_PROGRESS', createdAt: created },
+                });
+                tx.workOrder.findMany.mockResolvedValue([{ id: ENTITY_ID, createdAt: created, assignedToId: USER_ID }]);
+                return tx;
+            };
+            const recordAll = async (clientTimestamp: string, recorded: Date, floorAudit: Date | null, context: { offlineWindowDays: number }) => {
+                const done = setUp(floorAudit);
+                done.workOrderChecklist.findFirst.mockResolvedValue(null);
+                await applyMobileOperation(done as never, operation('WORK_ORDER_COMPLETION_SUBMIT', { expectedVersion: 4 }, at(clientTimestamp)) as never, actor, context);
+                expect(done.workOrder.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+                    data: expect.objectContaining({ completedDate: recorded }),
+                }));
+                expect(done.maintenanceRecord.create).toHaveBeenCalledWith({ data: expect.objectContaining({ performedDate: recorded }) });
+                expect(done.workOrderAudit.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+                    where: expect.objectContaining({ OR: [
+                        { action: 'ASSIGNMENT', newValue: USER_ID },
+                        { action: 'STATUS_CHANGE', newValue: 'IN_PROGRESS' },
+                    ] }),
+                }));
+                expect(done.workOrderAudit.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+                    action: 'STATUS_CHANGE', oldValue: 'IN_PROGRESS', newValue: 'COMPLETED',
+                    metadata: expect.objectContaining({
+                        source: 'MOBILE',
+                        deviceCompletedAt: clientTimestamp,
+                        recordedCompletedAt: recorded.toISOString(),
+                        serverReceivedAt: '2026-08-12T11:59:00.000Z',
+                    }),
+                }) });
+
+                const checked = setUp(floorAudit);
+                await applyMobileOperation(checked as never, operation('CHECKLIST_ITEM_CAS', {
+                    workOrderId: ENTITY_ID, expectedCompleted: false, newCompleted: true,
+                }, { entityType: 'WorkOrderChecklist', ...at(clientTimestamp) }) as never, actor, context);
+                expect(checked.workOrderChecklist.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+                    data: expect.objectContaining({ completedAt: recorded }),
+                }));
+
+                const metered = setUp(floorAudit);
+                await applyMobileOperation(metered as never, operation('MEASUREMENT_APPEND', { expectedVersion: 4, reading: 12 }, {
+                    entityType: 'Part', ...at(clientTimestamp),
+                }) as never, actor, context);
+                expect(metered.runningHoursLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ recordedAt: recorded }) });
+            };
+            await recordAll('2026-08-12T10:00:00.000Z', new Date('2026-08-12T10:00:00.000Z'), assigned, oneDay);
+            await recordAll('2026-08-12T12:03:00.000Z', serverNow, assigned, oneDay); // within skew: clamped to now
+            await recordAll('2026-08-12T13:00:00.000Z', serverNow, assigned, oneDay); // ahead of now
+            await recordAll('2026-08-12T07:00:00.000Z', serverNow, assigned, oneDay); // before the assignment floor
+            await recordAll('2026-08-09T23:00:00.000Z', serverNow, null, { offlineWindowDays: 7 }); // before the order existed
+            await recordAll('2026-08-11T06:00:00.000Z', serverNow, null, oneDay); // older than the tenant window
+            await recordAll('2026-08-11T06:00:00.000Z', new Date('2026-08-11T06:00:00.000Z'), null, { offlineWindowDays: 3 });
+
+            // A checklist item added after the work can only have been answered after it existed.
+            const lateItem = setUp();
+            lateItem.workOrderChecklist.findFirst.mockResolvedValue({
+                id: ENTITY_ID, isCompleted: false, createdAt: new Date('2026-08-12T11:00:00.000Z'),
+                workOrder: { id: ENTITY_ID, status: 'IN_PROGRESS', createdAt: created },
+            });
+            await applyMobileOperation(lateItem as never, operation('CHECKLIST_ITEM_CAS', {
+                workOrderId: ENTITY_ID, expectedCompleted: false, newCompleted: true,
+            }, { entityType: 'WorkOrderChecklist', ...at('2026-08-12T10:00:00.000Z') }) as never, actor, oneDay);
+            expect(lateItem.workOrderChecklist.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+                data: expect.objectContaining({ completedAt: serverNow }),
+            }));
+            // A meter with no order the actor may execute has no floor: server time.
+            const noParent = setUp();
+            noParent.workOrder.findMany.mockResolvedValue([]);
+            await applyMobileOperation(noParent as never, operation('MEASUREMENT_APPEND', { expectedVersion: 4, reading: 12 }, {
+                entityType: 'Part', ...at('2026-08-12T10:00:00.000Z'),
+            }) as never, actor, oneDay);
+            expect(noParent.runningHoursLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ recordedAt: serverNow }) });
+
+            // [sent start, sent end, floor audit, recorded start, recorded end, minutes]
+            const timeCases = [
+                ['2026-08-12T09:00:00.000Z', '2026-08-12T10:00:00.000Z', assigned, '2026-08-12T09:00:00.000Z', '2026-08-12T10:00:00.000Z', 60],
+                ['2026-08-12T13:00:00.000Z', '2026-08-12T13:30:00.000Z', assigned, '2026-08-12T11:30:00.000Z', '2026-08-12T12:00:00.000Z', 30],
+                ['2026-08-12T07:00:00.000Z', '2026-08-12T07:30:00.000Z', assigned, '2026-08-12T11:30:00.000Z', '2026-08-12T12:00:00.000Z', 30],
+                ['2026-08-11T06:00:00.000Z', '2026-08-11T06:30:00.000Z', null, '2026-08-12T11:30:00.000Z', '2026-08-12T12:00:00.000Z', 30],
+            ] as const;
+            for (const [startTime, endTime, floorAudit, recordedStart, recordedEnd, duration] of timeCases) {
+                const timed = setUp(floorAudit);
+                await applyMobileOperation(timed as never, operation('TIME_ENTRY_APPEND', { startTime, endTime }) as never, actor, oneDay);
+                expect(timed.timeEntry.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+                    startTime: new Date(recordedStart), endTime: new Date(recordedEnd), duration,
+                }) });
+            }
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('takes a meter reading floor from its own order, else the latest of the own orders of the user', async () => {
+        vi.useFakeTimers();
+        try {
+            vi.setSystemTime(new Date('2026-08-12T12:00:00.000Z'));
+            const manager = { ...actor, role: UserRole.MANAGER, rank: { permissions: ['WORK_ORDER_MANAGE'] } };
+            const OTHER_ORDER = '00000000-0000-4000-8000-000000000044';
+            // Two active orders on the meter: the manager's own (assigned 09:00) and a colleague's (created 01:00).
+            const floors: Record<string, Date> = {
+                [ENTITY_ID]: new Date('2026-08-12T09:00:00.000Z'),
+                [OTHER_ORDER]: new Date('2026-08-12T01:00:00.000Z'),
+            };
+            const reading = async (sentAt: string, batchOrder: string | null) => {
+                const tx = domainDb();
+                tx.workOrder.findMany.mockResolvedValue([
+                    { id: ENTITY_ID, createdAt: new Date('2026-08-12T00:00:00.000Z'), assignedToId: USER_ID },
+                    { id: OTHER_ORDER, createdAt: floors[OTHER_ORDER], assignedToId: 'colleague' },
+                ]);
+                tx.workOrderAudit.findFirst.mockImplementation(async (input: { where: { workOrderId: string } }) => (
+                    input.where.workOrderId === ENTITY_ID ? { createdAt: floors[ENTITY_ID] } : null
+                ));
+                tx.mobileSyncOperation.findFirst.mockResolvedValue(batchOrder ? { entityId: batchOrder } : null);
+                await applyMobileOperation(tx as never, operation('MEASUREMENT_APPEND', { expectedVersion: 4, reading: 12 }, {
+                    entityType: 'Part', clientTimestamp: new Date(sentAt),
+                }) as never, manager);
+                expect(tx.mobileSyncOperation.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+                    where: { companyId: COMPANY_ID, batchId: 'batch-id', entityType: 'WorkOrder' },
+                }));
+                return (tx.runningHoursLog.create.mock.calls[0]![0] as { data: { recordedAt: Date } }).data.recordedAt.toISOString();
+            };
+            const serverNow = '2026-08-12T12:00:00.000Z';
+            // 05:00 is after the colleague's order existed but before the manager's own order was assigned.
+            expect(await reading('2026-08-12T05:00:00.000Z', ENTITY_ID)).toBe(serverNow); // sent with the manager's order
+            expect(await reading('2026-08-12T05:00:00.000Z', null)).toBe(serverNow); // latest of the manager's own orders
+            expect(await reading('2026-08-12T05:00:00.000Z', OTHER_ORDER)).toBe('2026-08-12T05:00:00.000Z'); // sent with the colleague's order
+            expect(await reading('2026-08-12T10:00:00.000Z', null)).toBe('2026-08-12T10:00:00.000Z');
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('accepts an offline start after an hours-reached escalation but not after a human edit', async () => {
+        // The scheduler's escalation changes due date and priority and keeps the version (pinned in
+        // utils.test.ts), so the phone that downloaded version 4 can still start the order.
+        const escalated = domainDb({ status: 'OPEN', version: 4, priority: 'CRITICAL', dueDate: new Date('2026-08-12T10:00:00.000Z') });
+        await expect(applyMobileOperation(escalated as never, operation('WORK_ORDER_START', { expectedVersion: 4 }) as never, actor))
+            .resolves.toMatchObject({ serverVersion: '5', payload: { status: 'IN_PROGRESS', version: 5 } });
+        expect(escalated.workOrder.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({ status: 'OPEN', version: 4 }),
+        }));
+
+        // An office edit bumps the version: the start from the older download is still refused.
+        const edited = domainDb({ status: 'OPEN', version: 5 });
+        await expect(applyMobileOperation(edited as never, operation('WORK_ORDER_START', { expectedVersion: 4 }) as never, actor))
+            .rejects.toMatchObject({ state: 'CONFLICT', code: 'WORK_ORDER_STATE_CONFLICT' });
+        expect(edited.workOrder.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('accepts a start of an already started work order only at the version the app read', async () => {
+        const started = domainDb({ status: 'IN_PROGRESS', version: 4 });
+        await expect(applyMobileOperation(started as never, operation('WORK_ORDER_START', { expectedVersion: 4 }) as never, actor))
+            .resolves.toMatchObject({ serverVersion: '4', payload: { status: 'IN_PROGRESS', version: 4 }, changed: false });
+        expect(started.workOrder.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({ assignedToId: USER_ID }),
+        }));
+        expect(started.workOrder.updateMany).not.toHaveBeenCalled();
+        await expect(applyMobileOperation(domainDb({ status: 'COMPLETED' }) as never,
+            operation('WORK_ORDER_START', { expectedVersion: 4 }) as never, actor))
+            .rejects.toMatchObject({ state: 'CONFLICT', code: 'WORK_ORDER_STATE_CONFLICT' });
+
+        // Review probe: the phone read v3 IN_PROGRESS, the office then changed the order (v4). The
+        // start must conflict, or the completion (expecting 4) would close over the office change.
+        const officeChanged = domainDb({ status: 'IN_PROGRESS', version: 4 });
+        officeChanged.workOrderChecklist.findFirst.mockResolvedValue(null);
+        await expect(applyMobileOperation(officeChanged as never, operation('WORK_ORDER_START', { expectedVersion: 3 }) as never, actor))
+            .rejects.toMatchObject({ state: 'CONFLICT', code: 'WORK_ORDER_STATE_CONFLICT' });
+        expect(officeChanged.workOrder.updateMany).not.toHaveBeenCalled();
+
+        // After a no-op start at 4 the app expects 5: only exactly 4 completes.
+        const completion = operation('WORK_ORDER_COMPLETION_SUBMIT', { expectedVersion: 5 }, { deviceId: 'device-id' }) as never;
+        const unchanged = domainDb({ status: 'IN_PROGRESS', version: 4 });
+        unchanged.workOrderChecklist.findFirst.mockResolvedValue(null);
+        unchanged.mobileSyncOperation.findFirst.mockResolvedValue({ id: 'start-receipt' });
+        await expect(applyMobileOperation(unchanged as never, completion, actor))
+            .resolves.toMatchObject({ serverVersion: '5', payload: { status: 'COMPLETED', version: 5 } });
+        expect(unchanged.mobileSyncOperation.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({
+                userId: USER_ID, deviceId: 'device-id', entityType: 'WorkOrder', entityId: ENTITY_ID,
+                operationType: 'WORK_ORDER_START', status: 'APPLIED', baseVersion: '4', serverVersion: '4',
+            }),
+        }));
+        expect(unchanged.workOrder.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({ status: 'IN_PROGRESS', version: 4 }),
+        }));
+        // The office changed it after that no-op start (v5): the completion must not close over it.
+        const changedAfterStart = domainDb({ status: 'IN_PROGRESS', version: 5 });
+        changedAfterStart.workOrderChecklist.findFirst.mockResolvedValue(null);
+        changedAfterStart.mobileSyncOperation.findFirst.mockResolvedValue({ id: 'start-receipt' });
+        await expect(applyMobileOperation(changedAfterStart as never, completion, actor))
+            .rejects.toMatchObject({ state: 'CONFLICT', code: 'WORK_ORDER_STATE_CONFLICT' });
+        expect(changedAfterStart.workOrder.updateMany).not.toHaveBeenCalled();
+        // Without a no-op start the normal expected version applies; a correction never looks one up.
+        const normal = domainDb({ status: 'IN_PROGRESS', version: 5 });
+        normal.workOrderChecklist.findFirst.mockResolvedValue(null);
+        await expect(applyMobileOperation(normal as never, completion, actor)).resolves.toMatchObject({ serverVersion: '6' });
+        const correction = domainDb({ status: 'IN_PROGRESS', version: 5 });
+        correction.workOrderChecklist.findFirst.mockResolvedValue(null);
+        correction.mobileSyncOperation.findFirst.mockResolvedValue({ id: 'start-receipt' });
+        await expect(applyMobileOperation(correction as never, operation('WORK_ORDER_COMPLETION_SUBMIT', { expectedVersion: 5 }, {
+            deviceId: 'device-id', correctionForOperationId: 'original-op',
+        }) as never, actor)).resolves.toMatchObject({ serverVersion: '6' });
+        expect(correction.mobileSyncOperation.findFirst).not.toHaveBeenCalled();
+    });
+
+    it('closes a job on No answers only from this device after its latest start, and records the finding', async () => {
+        const startedAt = new Date('2026-08-12T09:00:00.000Z');
+        const completion = operation('WORK_ORDER_COMPLETION_SUBMIT', { expectedVersion: 4 }, { deviceId: 'device-id' }) as never;
+        const answering = (answers: unknown[], items = [{ id: ENTITY_ID, description: 'Check seal' }]) => {
+            const tx = domainDb({ status: 'IN_PROGRESS', partId: 'part-id' });
+            // The no-op start lookup (it filters on baseVersion) finds nothing; the latest start does.
+            tx.mobileSyncOperation.findFirst.mockImplementation(async (input: { where: Record<string, unknown> }) => (
+                'baseVersion' in input.where ? null : { processedAt: startedAt }
+            ));
+            tx.workOrderChecklist.findMany.mockResolvedValue(items);
+            tx.mobileSyncOperation.findMany.mockResolvedValue(answers);
+            return tx;
+        };
+        const no = { entityId: ENTITY_ID, payload: { workOrderId: ENTITY_ID, expectedCompleted: false, newCompleted: false } };
+        const answeredNo = answering([no, { ...no, payload: { ...no.payload, newCompleted: true } }]);
+        await expect(applyMobileOperation(answeredNo as never, completion, actor))
+            .resolves.toMatchObject({ payload: { status: 'COMPLETED' } });
+        expect(answeredNo.mobileSyncOperation.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({
+                userId: USER_ID, deviceId: 'device-id', entityType: 'WorkOrder', entityId: ENTITY_ID,
+                operationType: 'WORK_ORDER_START', status: 'APPLIED',
+            }),
+        }));
+        expect(answeredNo.mobileSyncOperation.findMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({
+                companyId: COMPANY_ID, facilityId: FACILITY_ID, userId: USER_ID, deviceId: 'device-id',
+                entityType: 'WorkOrderChecklist', entityId: { in: [ENTITY_ID] },
+                operationType: 'CHECKLIST_ITEM_CAS', status: 'APPLIED', processedAt: { gt: startedAt },
+            }),
+        }));
+        expect(answeredNo.workOrderChecklist.updateMany).not.toHaveBeenCalled();
+        expect(answeredNo.workOrderComment.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+            workOrderId: ENTITY_ID, content: 'Checklist answered No (1):\n- Check seal',
+        }) });
+        // The record note starts with the finding, so an approver cannot miss it.
+        expect(answeredNo.maintenanceRecord.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+            notes: 'Checklist answered No (1):\n- Check seal\n\nRoutine check',
+        }) });
+
+        // A long list is cut with a visible marker.
+        const many = Array.from({ length: 40 }, (_, index) => ({ id: `item-${index}`, description: `${index} `.padEnd(400, 'x') }));
+        const longList = answering(many.map((item) => ({ entityId: item.id, payload: { ...no.payload } })), many);
+        await applyMobileOperation(longList as never, completion, actor);
+        const content = (longList.workOrderComment.create.mock.calls[0]![0] as { data: { content: string } }).data.content;
+        expect(content.startsWith('Checklist answered No (40):\n')).toBe(true);
+        expect(content).toMatch(/\n…and \d+ more$/);
+        expect(content.length).toBeLessThanOrEqual(9_100);
+
+        // No start from this device, the latest answer is Yes, or the answer is for another order: still open.
+        const noStart = answering([no]);
+        noStart.mobileSyncOperation.findFirst.mockResolvedValue(null);
+        for (const unanswered of [
+            noStart,
+            answering([{ ...no, payload: { ...no.payload, expectedCompleted: true, newCompleted: true } }]),
+            answering([{ ...no, payload: { ...no.payload, workOrderId: 'other-work-order' } }]),
+        ]) {
+            await expect(applyMobileOperation(unanswered as never, completion, actor))
+                .rejects.toMatchObject({ state: 'CONFLICT', code: 'WORK_ORDER_COMPLETION_REQUIRED' });
+            expect(unanswered.workOrder.updateMany).not.toHaveBeenCalled();
+            expect(unanswered.workOrderComment.create).not.toHaveBeenCalled();
+        }
+    });
+
+    it('lets a manager execute only assigned work unless the rank holds WORK_ORDER_MANAGE', async () => {
+        const manager = { ...actor, role: UserRole.MANAGER };
+        const rankless = domainDb({ status: 'OPEN', version: 4 });
+        await applyMobileOperation(rankless as never, operation('WORK_ORDER_START', { expectedVersion: 4 }) as never, manager);
+        expect(rankless.workOrder.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({ assignedToId: USER_ID }),
+        }));
+        const managing = domainDb({ status: 'OPEN', version: 4 });
+        await applyMobileOperation(managing as never, operation('WORK_ORDER_START', { expectedVersion: 4 }) as never, {
+            ...manager, rank: { permissions: ['WORK_ORDER_MANAGE'] },
+        });
+        expect(managing.workOrder.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.not.objectContaining({ assignedToId: expect.anything() }),
+        }));
+        const admin = domainDb({ status: 'OPEN', version: 4 });
+        await applyMobileOperation(admin as never, operation('WORK_ORDER_START', { expectedVersion: 4 }) as never, { ...actor, role: UserRole.ADMIN });
+        expect(admin.workOrder.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.not.objectContaining({ assignedToId: expect.anything() }),
+        }));
+        // A technician stays assignee-only even with the rank permission.
+        const technician = domainDb({ status: 'OPEN', version: 4 });
+        await applyMobileOperation(technician as never, operation('WORK_ORDER_START', { expectedVersion: 4 }) as never, {
+            ...actor, rank: { permissions: ['WORK_ORDER_MANAGE'] },
+        });
+        expect(technician.workOrder.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({ assignedToId: USER_ID }),
+        }));
     });
 
     it('writes facility, assignee and redacted requester change events', async () => {
@@ -659,6 +1056,29 @@ describe('mobile durable-sync processor', () => {
             userIds: [USER_ID, 'requester-id'],
             actorId: USER_ID,
         });
+    });
+
+    it('sends no notice, change event or second audit for a start that changed nothing', async () => {
+        const state = processorDatabase({
+            operationOverrides: { operationType: 'WORK_ORDER_START', payload: { expectedVersion: 4 } },
+        });
+        state.db.workOrder.findFirst.mockResolvedValue({
+            id: ENTITY_ID, status: 'IN_PROGRESS', version: 4, facilityId: FACILITY_ID, partId: null,
+            title: 'Inspect pump', description: 'Routine check', createdAt: new Date('2026-01-01T00:00:00.000Z'),
+        });
+        const processor = createMobileSyncProcessor({
+            tenantDb: () => state.db as never,
+            now: () => new Date('2026-08-12T10:00:00.000Z'),
+        });
+
+        await expect(processor.processOperation(COMPANY_ID, 'receipt-id')).resolves.toMatchObject({ state: 'APPLIED' });
+
+        expect(state.db.workOrder.updateMany).not.toHaveBeenCalled();
+        expect(state.db.mobileChangeEvent.create).not.toHaveBeenCalled();
+        expect(notifyMobileRecordChanged).not.toHaveBeenCalled();
+        expect(state.db.activityLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+            metadata: expect.objectContaining({ operationType: 'WORK_ORDER_START', unchanged: true, changeId: null }),
+        }) });
     });
 
     it('sends nothing for non-transition operations, lost claims, rollbacks or terminal outcomes', async () => {
@@ -1002,5 +1422,116 @@ describe('mobile durable-sync processor', () => {
         expect(state.db.workOrder.findFirst).not.toHaveBeenCalled();
         expect(state.db.mobileChangeEvent.create).not.toHaveBeenCalled();
         expect(state.db.activityLog.create).not.toHaveBeenCalled();
+    });
+
+    describe('meter reading and completion in one batch (review points 4 and 6)', () => {
+        const PART_ID = '00000000-0000-4000-8000-000000000020';
+
+        function batchOf(order: 'measurement-first' | 'completion-first') {
+            const state = processorDatabase();
+            // A stored operation always has its server receipt time; the audit row records it next to the device time.
+            const base = { ...state.stored, createdAt: new Date('2026-08-12T10:00:00.000Z') };
+            const measurement = {
+                ...base, id: 'measurement-row', opId: '00000000-0000-4000-8000-000000000011',
+                operationType: 'MEASUREMENT_APPEND', entityType: 'Part', entityId: PART_ID,
+                payload: { expectedVersion: 4, reading: 1010 }, batchOrder: 0,
+            };
+            const completion = {
+                ...base, id: 'completion-row', opId: '00000000-0000-4000-8000-000000000012',
+                operationType: 'WORK_ORDER_COMPLETION_SUBMIT', entityType: 'WorkOrder', entityId: ENTITY_ID,
+                payload: { expectedVersion: 4 }, batchOrder: 1,
+            };
+            const events: string[] = [];
+            state.db.mobileSyncOperation.findMany.mockResolvedValue(
+                order === 'measurement-first' ? [measurement, completion] : [completion, measurement],
+            );
+            state.db.mobileSyncOperation.findFirst.mockImplementation(async (input: unknown) => {
+                const { where, select } = input as { where?: { id?: string }; select?: Record<string, unknown> };
+                const row = where?.id === completion.id ? completion : measurement;
+                if (select?.attemptCount) return { attemptCount: 1 };
+                events.push(`load:${row.operationType}`);
+                return row;
+            });
+            state.db.activityLog.create.mockImplementation(async (input: { data: { metadata?: { operationType?: string } } }) => {
+                events.push(`applied:${input.data.metadata?.operationType}`);
+                return {};
+            });
+            state.db.workOrder.findFirst.mockResolvedValue({
+                id: ENTITY_ID, status: 'IN_PROGRESS', version: 4, facilityId: FACILITY_ID, partId: PART_ID,
+                title: 'Main engine', description: null, createdAt: new Date('2026-01-01T00:00:00.000Z'),
+            });
+            state.db.workOrderChecklist.findFirst.mockResolvedValue(null);
+            return { state, events };
+        }
+
+        it.each(['measurement-first', 'completion-first'] as const)(
+            'holds the completion until the earlier reading has been applied (%s arrival)',
+            async (arrival) => {
+                const { state, events } = batchOf(arrival);
+                const processor = createMobileSyncProcessor({
+                    tenantDb: () => state.db as never, now: () => new Date('2026-08-12T10:00:00.000Z'), concurrency: 4,
+                });
+
+                await processor.processBatch(COMPANY_ID, 'batch-id');
+
+                expect(events.indexOf('applied:MEASUREMENT_APPEND')).toBeGreaterThanOrEqual(0);
+                expect(events.indexOf('load:WORK_ORDER_COMPLETION_SUBMIT'))
+                    .toBeGreaterThan(events.indexOf('applied:MEASUREMENT_APPEND'));
+            },
+        );
+
+        it('keeps holding the completion while the reading waits for a retry, and releases it when the reading fails for good', async () => {
+            const retrying = batchOf('measurement-first');
+            retrying.state.db.part.findFirst.mockRejectedValue(new Error('database briefly unavailable'));
+            await createMobileSyncProcessor({
+                tenantDb: () => retrying.state.db as never, now: () => new Date('2026-08-12T10:00:00.000Z'), random: () => 0, concurrency: 4,
+            }).processBatch(COMPANY_ID, 'batch-id');
+            expect(retrying.events).toContain('load:MEASUREMENT_APPEND');
+            expect(retrying.events).not.toContain('load:WORK_ORDER_COMPLETION_SUBMIT');
+
+            const rejected = batchOf('measurement-first');
+            rejected.state.db.part.findFirst.mockResolvedValue({ id: PART_ID, version: 4, currentRunningHours: 10, runningHoursEnabled: false });
+            await createMobileSyncProcessor({
+                tenantDb: () => rejected.state.db as never, now: () => new Date('2026-08-12T10:00:00.000Z'), concurrency: 4,
+            }).processBatch(COMPANY_ID, 'batch-id');
+            expect(rejected.events).toContain('load:WORK_ORDER_COMPLETION_SUBMIT');
+        });
+
+        it('stops holding the completion once the retrying reading has had 5 attempts', async () => {
+            const stuck = batchOf('measurement-first');
+            const rows = await stuck.state.db.mobileSyncOperation.findMany();
+            for (const row of rows as Array<{ operationType: string; attemptCount: number }>) {
+                if (row.operationType === 'MEASUREMENT_APPEND') row.attemptCount = 5;
+            }
+            stuck.state.db.part.findFirst.mockRejectedValue(new Error('same failure every time'));
+            await createMobileSyncProcessor({
+                tenantDb: () => stuck.state.db as never, now: () => new Date('2026-08-12T10:00:00.000Z'), random: () => 0, concurrency: 4,
+            }).processBatch(COMPANY_ID, 'batch-id');
+            expect(stuck.events).toContain('load:WORK_ORDER_COMPLETION_SUBMIT');
+        });
+
+        it('runs the planned-work-order rule for the measured part once the reading has committed', async () => {
+            const { state } = batchOf('measurement-first');
+            const processor = createMobileSyncProcessor({
+                tenantDb: () => state.db as never, now: () => new Date('2026-08-12T10:00:00.000Z'),
+            });
+
+            await expect(processor.processOperation(COMPANY_ID, 'measurement-row')).resolves.toMatchObject({ state: 'APPLIED' });
+
+            expect(generatePlannedWorkOrderForPart).toHaveBeenCalledWith(COMPANY_ID, PART_ID);
+        });
+
+        it('does not run it for other operations, and a scheduler failure does not touch the applied reading', async () => {
+            vi.mocked(generatePlannedWorkOrderForPart).mockClear();
+            const comment = processorDatabase();
+            await createMobileSyncProcessor({ tenantDb: () => comment.db as never, now: () => new Date('2026-08-12T10:00:00.000Z') })
+                .processOperation(COMPANY_ID, 'receipt-id');
+            expect(generatePlannedWorkOrderForPart).not.toHaveBeenCalled();
+
+            vi.mocked(generatePlannedWorkOrderForPart).mockRejectedValueOnce(new Error('scheduler down'));
+            const { state } = batchOf('measurement-first');
+            await expect(createMobileSyncProcessor({ tenantDb: () => state.db as never, now: () => new Date('2026-08-12T10:00:00.000Z') })
+                .processOperation(COMPANY_ID, 'measurement-row')).resolves.toMatchObject({ state: 'APPLIED' });
+        });
     });
 });

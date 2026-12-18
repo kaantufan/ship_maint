@@ -191,3 +191,50 @@ describe('WorkOrders Kanban board (FUN-07)', () => {
         });
     });
 });
+
+const lastOf = <T,>(calls: T[]): T | undefined => calls[calls.length - 1];
+
+describe('WorkOrders quick filters', () => {
+    it('sends the due window to the list and to every board column, one window at a time', async () => {
+        renderPage();
+        await waitFor(() => expect(listCalls()).toHaveLength(1));
+        expect(screen.queryByRole('button', { name: 'workOrders.quickFilters.mine' })).not.toBeInTheDocument();
+
+        const overdue = screen.getByRole('button', { name: 'workOrders.quickFilters.overdue' });
+        const week = screen.getByRole('button', { name: 'workOrders.quickFilters.week' });
+        fireEvent.click(overdue);
+        expect(overdue).toHaveAttribute('aria-pressed', 'true');
+        await waitFor(() => expect(lastOf(listCalls())).toEqual(expect.objectContaining({ due: 'overdue', page: 1 })));
+
+        fireEvent.click(week);
+        expect(overdue).toHaveAttribute('aria-pressed', 'false');
+        expect(week).toHaveAttribute('aria-pressed', 'true');
+        await waitFor(() => expect(lastOf(listCalls())).toEqual(expect.objectContaining({ due: 'week' })));
+
+        api.getAll.mockClear();
+        fireEvent.click(screen.getByRole('button', { name: 'workOrders.kanbanView' }));
+        await waitFor(() => expect(boardCalls()).toHaveLength(5));
+        expect(boardCalls().every((p) => p.due === 'week')).toBe(true);
+
+        fireEvent.click(week);
+        expect(week).toHaveAttribute('aria-pressed', 'false');
+        await waitFor(() => expect(lastOf(boardCalls())).not.toHaveProperty('due'));
+    });
+
+    it('lets a technician combine "assigned to me" with a due window and clear both', async () => {
+        renderPage();
+        useAuthStore.setState({ user: { ...user, id: 'tech-1', role: 'TECHNICIAN' } });
+        const mine = await screen.findByRole('button', { name: 'workOrders.quickFilters.mine' });
+        fireEvent.click(mine);
+        fireEvent.click(screen.getByRole('button', { name: 'workOrders.quickFilters.overdue' }));
+        await waitFor(() => expect(lastOf(listCalls())).toEqual(expect.objectContaining({ assignedToId: 'tech-1', due: 'overdue' })));
+
+        fireEvent.click(screen.getAllByRole('button', { name: 'common.clearFilters' })[0]);
+        expect(mine).toHaveAttribute('aria-pressed', 'false');
+        await waitFor(() => {
+            const last = lastOf(listCalls());
+            expect(last).not.toHaveProperty('assignedToId');
+            expect(last).not.toHaveProperty('due');
+        });
+    });
+});

@@ -4,7 +4,7 @@ import logger from '../config/logger';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { nextAuthorizationUpdatedAt } from '../utils/userAuthorizationVersion';
 import { seedInventoryItemWithOpeningBalance } from './seedInventoryLedger';
-import { lockTenantQuotaBoundary } from './tenantQuotaService';
+import { lockAndCheckTenantQuota, lockTenantQuotaBoundary } from './tenantQuotaService';
 
 export type DemoSector = 'MARITIME' | 'MANUFACTURING';
 
@@ -345,6 +345,16 @@ const DEMO_TEMPLATES: Record<DemoSector, DemoTemplate> = {
     MANUFACTURING: MANUFACTURING_TEMPLATE,
 };
 
+// Demo rows carry no marker column, so a facility counts as demo only while it
+// keeps the exact name and identifier a template seeded (a rename makes it real).
+const demoFacilityKey = (f: { name: string; identifier: string | null }) => `${f.identifier}\n${f.name}`;
+const DEMO_FACILITY_KEYS = new Set(
+    Object.values(DEMO_TEMPLATES).flatMap((template) => template.facilities.map(demoFacilityKey)),
+);
+// Irreplaceable records seedDemoData never creates (uploaded files first).
+// Personnel assignments are left out: exploring demo data legitimately makes them.
+const DEMO_UNSEEDED_MODELS = ['document', 'photo', 'survey', 'runningHoursLog'] as const;
+
 const FACILITY_TYPE_NAME_CANDIDATES: Record<DemoSector, string[]> = {
     MARITIME: ['Vessel', 'Gemi'],
     MANUFACTURING: ['Plant', 'Fabrika', 'Factory'],
@@ -381,12 +391,17 @@ export async function seedDemoData(companyId: string, userId: string, sector: De
     // pass it. Re-check under the tenant row lock so a burst cannot multiply
     // facilities past the plan limit that facilities.ts enforces on every other path.
     const facilities = await prisma.$transaction(async (tx) => {
-        await lockTenantQuotaBoundary(tx, companyId);
+        const siteQuota = await lockAndCheckTenantQuota(tx, companyId, 'facility');
         if (await tx.facility.count({ where: { companyId, deletedAt: null } }) > 0) {
             throw Object.assign(new Error('Demo data already loaded'), { code: 'DEMO_ALREADY_SEEDED' });
         }
+        if (!siteQuota.allowed) {
+            throw Object.assign(new Error('Facility limit reached'), { code: 'FACILITY_LIMIT_REACHED' });
+        }
+        // A one-site plan (Free) gets the first demo site only; demoSite() puts the rest of the data there.
+        const siteCount = Math.min(template.facilities.length, siteQuota.max - siteQuota.current);
         const created = [];
-        for (const f of template.facilities) {
+        for (const f of template.facilities.slice(0, siteCount)) {
             created.push(await tx.facility.create({
                 data: {
                     name: f.name,
@@ -400,6 +415,7 @@ export async function seedDemoData(companyId: string, userId: string, sector: De
         }
         return created;
     });
+    const demoSite = (index: number) => facilities[Math.min(index, facilities.length - 1)];
 
     // ============================================
     // SYSTEMS
@@ -410,7 +426,7 @@ export async function seedDemoData(companyId: string, userId: string, sector: De
                 data: {
                     name: s.name,
                     description: s.description,
-                    facilityId: facilities[s.facilityIndex].id,
+                    facilityId: demoSite(s.facilityIndex).id,
                     companyId,
                 },
             })
@@ -420,9 +436,14 @@ export async function seedDemoData(companyId: string, userId: string, sector: De
     // ============================================
     // PARTS
     // ============================================
-    const parts = await Promise.all(
-        template.parts.map(p =>
-            prisma.part.create({
+    const parts = await prisma.$transaction(async (tx) => {
+        const quota = await lockAndCheckTenantQuota(tx, companyId, 'equipment', template.parts.length);
+        if (!quota.allowed) {
+            throw Object.assign(new Error('Equipment limit reached'), { code: 'EQUIPMENT_LIMIT_REACHED' });
+        }
+        const created = [];
+        for (const p of template.parts) {
+            created.push(await tx.part.create({
                 data: {
                     name: p.name,
                     partNumber: p.partNumber,
@@ -435,9 +456,10 @@ export async function seedDemoData(companyId: string, userId: string, sector: De
                     lastMaintenanceDate: daysFromNow(p.lastMaintenanceDateOffset),
                     nextMaintenanceDate: daysFromNow(p.nextMaintenanceDateOffset),
                 },
-            })
-        )
-    );
+            }));
+        }
+        return created;
+    });
 
     // ============================================
     // SUPPLIER & INVENTORY
@@ -470,7 +492,7 @@ export async function seedDemoData(companyId: string, userId: string, sector: De
 
     const inventoryItems = [];
     for (const item of template.inventoryItems) {
-        const facility = facilities[item.facilityIndex];
+        const facility = demoSite(item.facilityIndex);
         if (!facility) throw new Error(`Demo inventory facilityIndex is invalid: ${item.facilityIndex}`);
         inventoryItems.push(await seedInventoryItemWithOpeningBalance(prisma, {
             companyId,
@@ -526,7 +548,7 @@ export async function seedDemoData(companyId: string, userId: string, sector: De
                     scheduledDate: daysFromNow(wo.scheduledDateOffset),
                     dueDate: daysFromNow(wo.dueDateOffset),
                     estimatedHours: wo.estimatedHours,
-                    facilityId: facilities[wo.facilityIndex].id,
+                    facilityId: demoSite(wo.facilityIndex).id,
                     systemId: systems[wo.systemIndex].id,
                     partId: parts[wo.partIndex].id,
                     ...(wo.assignToUser ? { assignedToId: userId } : {}),
@@ -577,7 +599,7 @@ export async function seedDemoData(companyId: string, userId: string, sector: De
                         issuedBy: c.issuedBy,
                         issuedDate: daysFromNow(c.issuedDateOffset),
                         expiryDate: daysFromNow(c.expiryDateOffset),
-                        facilityId: facilities[c.facilityIndex].id,
+                        facilityId: demoSite(c.facilityIndex).id,
                         companyId,
                     },
                 })
@@ -608,6 +630,11 @@ export interface DemoClearActor {
 /**
  * Clears all demo/generated data for a company, keeping the company, admin user, and defaults.
  *
+ * The wipe is company-wide, so unless `allowNonDemoData` is set it refuses
+ * (code DEMO_CLEAR_NOT_ALLOWED) when any facility, soft-deleted ones included,
+ * is not an untouched demo facility, or when the tenant holds any row of a
+ * model that seeding never writes (DEMO_UNSEEDED_MODELS).
+ *
  * Activity log rows are never deleted: they are the tenant's audit trail and
  * must survive a demo reset. The clear itself is recorded in the same
  * transaction, so a successful wipe always leaves an attributable entry.
@@ -615,9 +642,30 @@ export interface DemoClearActor {
 export async function clearDemoData(
     companyId: string,
     actor: DemoClearActor,
+    options: { allowNonDemoData?: boolean } = {},
 ): Promise<{ affectedUserIds: string[] }> {
     const db = getTenantPrisma(companyId);
     const affectedUserIds = await db.$transaction(async (tx: any) => {
+        if (!options.allowNonDemoData) {
+            // Facility creation takes this tenant row lock too, so no real
+            // facility can appear between this check and the wipe.
+            await lockTenantQuotaBoundary(tx, companyId);
+            const facilities: Array<{ name: string; identifier: string | null }> = await tx.facility.findMany({
+                where: { companyId, _includeDeleted: true },
+                select: { name: true, identifier: true },
+            });
+            let realData = facilities.length === 0 || facilities.some((f) => !DEMO_FACILITY_KEYS.has(demoFacilityKey(f)));
+            // seedDemoData never writes these, so any row was entered by a person,
+            // even under a demo facility: uploaded files, surveys, meter readings.
+            for (const model of DEMO_UNSEEDED_MODELS) {
+                if (realData) break;
+                realData = await tx[model].count({ where: { companyId } }) > 0;
+            }
+            if (realData) {
+                throw Object.assign(new Error('Tenant holds data that is not demo data'), { code: 'DEMO_CLEAR_NOT_ALLOWED' });
+            }
+        }
+
         const affectedUsers = await tx.user.findMany({
             where: {
                 OR: [
@@ -645,6 +693,9 @@ export async function clearDemoData(
         await tx.stockMovement.deleteMany({ where: { companyId } });
         await tx.inventoryCommand.deleteMany({ where: { companyId } });
         await tx.notification.deleteMany({ where: { companyId } });
+        // Surveys first: their findings (cascade) reference work orders with
+        // onDelete Restrict. Only reachable through the ALLOW_DEMO_CLEAR override.
+        await tx.survey.deleteMany({ where: { companyId } });
         await tx.workOrderChecklist.deleteMany({ where: { companyId } });
         await tx.workOrder.deleteMany({ where: { companyId } });
         await tx.maintenanceRecord.deleteMany({ where: { companyId } });
@@ -653,7 +704,6 @@ export async function clearDemoData(
         await tx.partAssignment.deleteMany({ where: { companyId } });
         await tx.facilityAssignment.deleteMany({ where: { companyId } });
         await tx.certificate.deleteMany({ where: { companyId } });
-        await tx.survey.deleteMany({ where: { companyId } });
         await tx.photo.deleteMany({ where: { companyId } });
         await tx.document.deleteMany({ where: { companyId } });
         await tx.inventoryItem.deleteMany({ where: { companyId } });

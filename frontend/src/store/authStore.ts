@@ -7,6 +7,7 @@ import {
     clearPrincipalContext,
 } from '../services/sessionBoundary';
 import {
+    clearRefreshOutcomeUnknown,
     publishAuthorizationChanged,
     publishSessionCleared,
     publishSessionReplaced,
@@ -277,6 +278,8 @@ export const useAuthStore = create<AuthState>()(
                 // reload. Purge the previous tenant before exposing the next one.
                 resetSessionScopedClientState();
                 hydratePrincipalScopedClientState(principalForUser(user));
+                // The sign-in response set a new refresh cookie.
+                clearRefreshOutcomeUnknown();
                 set((state) => ({
                     token: accessToken,
                     refreshToken: null,

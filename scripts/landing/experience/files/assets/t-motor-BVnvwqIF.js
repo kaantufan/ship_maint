@@ -1,0 +1,1 @@
+function e(e){e.part(`govde`),e.emotor(0,.43,0,1.2,.3,`paint`),e.part(`sase`),e.slab(1.3,.05,.7,`dark`,.05,0,0,{c:.01}),e.boltRow(`y`,4,-.45,.06,-.3,.3,0,0).boltRow(`y`,4,-.45,.06,.3,.3,0,0),e.part(`mil`),e.cyl(`x`,.13,.12,`steel`,.78,.43,0,{seg:14})}export{e as build};

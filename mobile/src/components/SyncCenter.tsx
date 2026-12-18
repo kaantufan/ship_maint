@@ -6,7 +6,7 @@ import type {
   MobileInboxItem,
 } from '@neryth/shared/mobile';
 
-import type { WorkExecutionReceiptState } from '@/features/work-execution';
+import type { CachedAssignedWork, UnsentWork, WorkExecutionReceiptState } from '@/features/work-execution';
 import type { DurableSyncRecoveryReceipt } from '@/sync/recoveryJournal';
 import type { FieldProjectionStatus } from '@/field/projectionCache';
 import { useAppTheme } from '@/design/theme';
@@ -26,6 +26,41 @@ const FILTERS: readonly SyncFilter[] = [
   'ALL', 'RETRYABLE', 'CONFLICT', 'REJECTED', 'QUARANTINED', 'RECOVERED',
 ];
 
+const CHANGED_CODES = new Set([
+  'WORK_ORDER_STATE_CONFLICT', 'CHECKLIST_CAS_CONFLICT', 'MEASUREMENT_VERSION_CONFLICT',
+  'MATERIAL_LINE_CONFLICT', 'INVENTORY_COMMAND_CONFLICT',
+]);
+const NOT_FOUND_CODES = new Set(['MOBILE_ENTITY_NOT_FOUND', 'MOBILE_ATTACHMENT_NOT_FOUND', 'INVENTORY_ITEM_NOT_FOUND']);
+
+/** Plain-words reason group for a server outcome code; unknown codes fall back by state. */
+export function syncAttentionReason(state: SyncAttentionItem['state'], errorCode: string | null): string {
+  if (state === 'RETRYABLE') return 'RETRY';
+  const code = errorCode ?? '';
+  if (CHANGED_CODES.has(code)) return 'CHANGED';
+  if (code === 'WORK_ORDER_COMPLETION_REQUIRED') return 'INCOMPLETE';
+  if (code === 'TIME_ENTRY_OVERLAP') return 'TIME_OVERLAP';
+  if (NOT_FOUND_CODES.has(code)) return 'NOT_FOUND';
+  if (code === 'MOBILE_DEPENDENCY_FAILED') return 'DEPENDENCY';
+  if (code.startsWith('MOBILE_ACCOUNT_') || code.startsWith('MOBILE_AUTHORIZATION_') || code === 'LOGOUT_PENDING_PRESERVED') return 'ACCESS';
+  if (code.startsWith('MOBILE_ATTACHMENT_')) return 'EVIDENCE';
+  return state === 'CONFLICT' ? 'CHANGED' : 'OTHER';
+}
+
+/** The job a sync record belongs to: work orders by id, checklist items and meters through the cached work. */
+export function syncAttentionJobTitle(
+  item: Pick<SyncAttentionItem, 'entityType' | 'entityId'>,
+  workItems: readonly CachedAssignedWork[],
+  unsentWork: readonly UnsentWork[],
+): string | null {
+  const work = workItems.find((candidate) => (item.entityType === 'WorkOrder' && candidate.workOrderId === item.entityId)
+    || (item.entityType === 'WorkOrderChecklist' && candidate.checklistItems.some((entry) => entry.id === item.entityId))
+    || (item.entityType === 'Part' && candidate.meteredPartId === item.entityId));
+  if (work) return work.title;
+  return item.entityType === 'WorkOrder'
+    ? unsentWork.find((candidate) => candidate.workOrderId === item.entityId)?.title ?? null
+    : null;
+}
+
 function filterPresentationId(filter: SyncFilter): string {
   if (filter === 'ALL') return 'all';
   if (filter === 'RECOVERED') return 'recovered';
@@ -34,7 +69,7 @@ function filterPresentationId(filter: SyncFilter): string {
 
 export function SyncCenter({
   state, attentions = [], recoveredReceipts = [], historyUnavailable = false,
-  inbox, historyStatus, onRecovered,
+  inbox, historyStatus, onRecovered, workItems = [], unsentWork = [],
 }: {
   state?: WorkExecutionReceiptState | undefined;
   attentions?: readonly SyncAttentionItem[] | undefined;
@@ -49,6 +84,9 @@ export function SyncCenter({
   }>;
   historyStatus?: 'loading' | 'ready' | 'unavailable' | 'unknown';
   onRecovered?(receipt: DurableSyncRecoveryReceipt['response']): void | Promise<void>;
+  /** Used only to name the job each sync record belongs to. */
+  workItems?: readonly CachedAssignedWork[] | undefined;
+  unsentWork?: readonly UnsentWork[] | undefined;
 }) {
   const { t, i18n } = useTranslation();
   const { palette, tokens, elevation } = useAppTheme();
@@ -77,11 +115,17 @@ export function SyncCenter({
           style={[styles.item, { backgroundColor: palette.surfaceAlt, borderRadius: tokens.radius.control }]}
           testID={`sync-attention-${item.recordId}`}
         >
+          <Text style={[styles.job, { color: palette.text }]} testID={`sync-attention-job-${item.recordId}`}>
+            {syncAttentionJobTitle(item, workItems, unsentWork) ?? t('workExecution.sync.unknownJob')}
+          </Text>
           <StatusLabel
             label={t(`workExecution.receipts.${item.state}.label`)}
             tone={tone(item.state)}
             testID={`sync-attention-state-${item.recordId}`}
           />
+          <Text style={[styles.body, { color: palette.mutedText }]} testID={`sync-attention-reason-${item.recordId}`}>
+            {t(`workExecution.sync.reasons.${syncAttentionReason(item.state, item.errorCode)}`)}
+          </Text>
           {item.retryAt ? (
             <Text style={[styles.body, { color: palette.mutedText }]} testID={`sync-attention-retry-at-${item.recordId}`}>
               {t('workExecution.sync.retryAt', { time: presentInstant(item.retryAt) })}
@@ -192,6 +236,7 @@ const styles = StyleSheet.create({
   filter: { alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14 },
   filters: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   item: { gap: 10, padding: 12 },
+  job: { fontSize: 16, fontWeight: '600', textAlign: 'auto', writingDirection: 'auto' },
   stack: { gap: 10 },
   title: { fontWeight: '700', textAlign: 'auto', writingDirection: 'auto' },
 });

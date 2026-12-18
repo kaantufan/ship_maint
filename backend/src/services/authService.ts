@@ -21,7 +21,7 @@ import {
     UserAuthorizationState,
     USER_AUTHORIZATION_STATE_SELECT,
 } from '../utils/userAuthorizationVersion';
-import { DeviceInfo, isSameDevice, parseUserAgent } from '../utils/deviceParser';
+import { DeviceInfo, ipNetwork, isSameDevice, parseUserAgent } from '../utils/deviceParser';
 import {
     confirmSecurityEventInTransaction,
     digestSecurityActionToken,
@@ -45,6 +45,8 @@ export interface TokenPair {
 export interface LoginSessionResult extends TokenPair {
     isNewDevice: boolean;
     deviceInfo: DeviceInfo;
+    /** A retired dead session could still hold a live access token; the caller must drop the user's sockets. */
+    staleDeviceAccessRevoked: boolean;
     user: {
         id: string;
         email: string;
@@ -101,6 +103,7 @@ interface LockoutRule {
 
 const MINUTE_MS = 60 * 1000;
 const HOUR_MS = 60 * MINUTE_MS;
+const KNOWN_DEVICE_WINDOW_MS = 30 * 24 * HOUR_MS;
 
 /**
  * Failed-login lockout thresholds.
@@ -216,6 +219,32 @@ export class RefreshAlreadyRotatedError extends Error {
         super('Refresh token was already rotated by another request');
         this.name = 'RefreshAlreadyRotatedError';
     }
+}
+
+/** Devices a user may be signed in on at once, web and mobile together, whatever the role (anti account-sharing). */
+export const MAX_ACTIVE_DEVICES_PER_USER = 2;
+
+/** Web sessions whose refresh token can still refresh. Call inside a transaction holding the user row lock. */
+export function countLiveWebSessions(tx: any, companyId: string, userId: string, now: Date): Promise<number> {
+    return tx.deviceSession.count({
+        where: { userId, companyId, isActive: true, refreshToken: { is: { revokedAt: null, expiresAt: { gt: now } } } },
+    });
+}
+
+/**
+ * Mobile installations holding a live refresh token, optionally leaving one installation out.
+ * Mobile refresh revokes a device whose fingerprint is not the user's current authorization
+ * version, so only devices carrying `authzFingerprint` can ever refresh again and count.
+ */
+export function countLiveMobileDevices(
+    tx: any, companyId: string, userId: string, now: Date, authzFingerprint: string, exceptInstallationId?: string,
+): Promise<number> {
+    return tx.mobileDevice.count({
+        where: {
+            companyId, userId, isActive: true, revokedAt: null, refreshExpiresAt: { gt: now }, authzFingerprint,
+            ...(exceptInstallationId ? { installationId: { not: exceptInstallationId } } : {}),
+        },
+    });
 }
 
 export class DeviceLimitReachedError extends Error {
@@ -494,22 +523,75 @@ export class AuthService {
                 )
             ) return null;
 
-            const sessions = await tx.deviceSession.findMany({
+            const sessions: Array<{
+                id: string;
+                userAgent: string;
+                refreshTokenId: string | null;
+                lastActiveAt: Date;
+                refreshToken: { expiresAt: Date; revokedAt: Date | null } | null;
+            }> = await tx.deviceSession.findMany({
                 where: { userId, companyId, isActive: true },
                 select: {
                     id: true,
                     userAgent: true,
                     refreshTokenId: true,
                     lastActiveAt: true,
+                    refreshToken: { select: { expiresAt: true, revokedAt: true } },
                 },
                 orderBy: { lastActiveAt: 'desc' },
             });
-            const existingSession = sessions.find((session: { userAgent: string }) => (
+            const existingSession = sessions.find((session) => (
                 isSameDevice(session.userAgent, userAgent)
             ));
-            const maxDevices = authorizationState.role === UserRole.ADMIN ? 5 : 3;
+            const maxDevices = MAX_ACTIVE_DEVICES_PER_USER;
 
-            if (!existingSession && sessions.length >= maxDevices) {
+            // A session whose refresh token is revoked, expired or already purged can never refresh
+            // again (refreshTokens refuses it): its token is revoked and the session switched off.
+            const now = new Date();
+            const staleSessions = sessions.filter((session) => session !== existingSession && (
+                !session.refreshToken
+                || session.refreshToken.revokedAt !== null
+                || session.refreshToken.expiresAt < now
+            ));
+            if (staleSessions.length > 0) {
+                await tx.refreshToken.updateMany({
+                    where: {
+                        id: { in: staleSessions.flatMap((session) => session.refreshTokenId ?? []) },
+                        userId,
+                        companyId,
+                        revokedAt: null,
+                    },
+                    data: { revokedAt: now },
+                });
+                const retired = await tx.deviceSession.updateMany({
+                    where: { id: { in: staleSessions.map((session) => session.id) }, userId, companyId, isActive: true },
+                    data: { isActive: false, deleteConfirmToken: null, deleteConfirmExpires: null },
+                });
+                if (retired.count !== staleSessions.length) throw new Error('Device session changed during login');
+            }
+            // An access token (and its socket, which expires with it) lives jwtAccessExpiresIn from the login
+            // or refresh that last set lastActiveAt. Only a session retired inside that window can still hold
+            // one; then, like an explicit device removal, every access token of the user is invalidated (the
+            // login route drops the sockets). Otherwise no bump: it would also void the user's mobile session.
+            const accessCutoff = now.getTime() - this.parseDuration(config.jwtAccessExpiresIn) - 60_000;
+            const staleAccessPossible = staleSessions.some((session) => session.lastActiveAt.getTime() > accessCutoff);
+            if (staleAccessPossible) {
+                const updatedAt = nextAuthorizationUpdatedAt(authorizationState.updatedAt);
+                const authorizationInvalidated = await tx.user.updateMany({
+                    where: { id: userId, updatedAt: authorizationState.updatedAt },
+                    data: { updatedAt },
+                });
+                if (authorizationInvalidated.count !== 1) {
+                    throw new Error('User authorization changed during login');
+                }
+                // The pair issued below must carry the new authorization version.
+                authorizationState.updatedAt = updatedAt;
+            }
+
+            // Mobile installations share the limit; mobile login holds this same user row lock.
+            if (!existingSession
+                && sessions.length - staleSessions.length
+                    + await countLiveMobileDevices(tx, companyId, userId, now, buildUserAuthorizationVersion(authorizationState)) >= maxDevices) {
                 // Never silently evict a device here: its already-issued access
                 // JWT and socket would otherwise remain usable until expiry.
                 // Explicit removal performs the full authz-version bump and
@@ -550,6 +632,32 @@ export class AuthService {
             } else {
                 const deviceSessionId = crypto.randomUUID();
                 const deviceSessionCreatedAt = new Date();
+                // Logout switches the session off, so a re-login always makes a new row. Mail only when no
+                // session of this user in the last 30 days had the same browser family + OS on the same network.
+                // A session last active before the user row's updatedAt does not count: device removal,
+                // log-out-everywhere, refresh-token reuse, password changes and deactivation all move it,
+                // a plain logout does not.
+                const network = ipNetwork(ipAddress);
+                const recentSessions: Array<{ userAgent: string; ipAddress: string; lastIpAddress: string }> = network
+                    ? await tx.deviceSession.findMany({
+                        where: {
+                            userId,
+                            companyId,
+                            isActive: false,
+                            lastActiveAt: {
+                                gte: new Date(now.getTime() - KNOWN_DEVICE_WINDOW_MS),
+                                gt: authorizationState.updatedAt,
+                            },
+                        },
+                        select: { userAgent: true, ipAddress: true, lastIpAddress: true },
+                        orderBy: { lastActiveAt: 'desc' },
+                        take: 50,
+                    })
+                    : [];
+                const knownDevice = recentSessions.some((session) => (
+                    isSameDevice(session.userAgent, userAgent)
+                    && (ipNetwork(session.ipAddress) === network || ipNetwork(session.lastIpAddress) === network)
+                ));
                 await tx.deviceSession.create({
                     data: {
                         id: deviceSessionId,
@@ -566,7 +674,7 @@ export class AuthService {
                         createdAt: deviceSessionCreatedAt,
                     },
                 });
-                await queueNewDeviceLoginSecurityEvent(tx, {
+                if (!knownDevice) await queueNewDeviceLoginSecurityEvent(tx, {
                     companyId,
                     recipientId: userId,
                     deviceSessionId,
@@ -584,6 +692,7 @@ export class AuthService {
                 refreshToken: issued.refreshToken,
                 isNewDevice: !existingSession,
                 deviceInfo,
+                staleDeviceAccessRevoked: staleAccessPossible,
                 user: {
                     id: authorizationState.id,
                     email: authorizationState.email,
@@ -689,6 +798,25 @@ export class AuthService {
                         throw new RefreshAlreadyRotatedError();
                     }
                 }
+                // Reuse of a ROTATED token (it has a successor) means it was copied: end everything, like
+                // "log out everywhere". The authorization bump voids every access token of the user (web and
+                // mobile) and makes the next login from any of these devices send the new-device mail again.
+                // A token revoked with no successor (logout, device removal) is only a stale tab: it keeps the
+                // older behaviour (refresh tokens revoked below, access tokens run out on their own).
+                // The user row is already locked above.
+                const copied = Boolean(storedToken.replacedBy);
+                const owner = copied
+                    ? await tx.user.findFirst({
+                        where: { id: discoveredToken.userId, companyId: discoveredToken.companyId },
+                        select: { updatedAt: true },
+                    })
+                    : null;
+                if (owner) {
+                    await tx.user.updateMany({
+                        where: { id: discoveredToken.userId, companyId: discoveredToken.companyId, updatedAt: owner.updatedAt },
+                        data: { updatedAt: nextAuthorizationUpdatedAt(owner.updatedAt) },
+                    });
+                }
                 await tx.refreshToken.updateMany({
                     where: {
                         userId: discoveredToken.userId,
@@ -697,6 +825,12 @@ export class AuthService {
                     },
                     data: { revokedAt: new Date() },
                 });
+                if (copied) {
+                    await tx.deviceSession.updateMany({
+                        where: { userId: discoveredToken.userId, companyId: discoveredToken.companyId, isActive: true },
+                        data: { isActive: false },
+                    });
+                }
                 return null;
             }
             if (storedToken.expiresAt < new Date()) {

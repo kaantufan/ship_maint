@@ -438,7 +438,9 @@ export function exportToJSON(report: ReportResult): string {
 // ─── Helpers ────────────────────────────────────────────────────────────
 
 function escapeCSV(value: string): string {
-  const neutralized = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+  // A `;`-locale Excel splits this comma file at `;` (and paste at tabs), reads a quote there as the start of a
+  // field and a line break as a new row: a trigger after any of them starts a cell, so it gets the apostrophe.
+  const neutralized = value.replace(/(^|[;\t\r\n"])(?=[=+\-@\t\r])/g, "$1'");
   if (neutralized.includes(',') || neutralized.includes('"') || neutralized.includes('\n') || neutralized.includes('\r')) {
     return `"${neutralized.replace(/"/g, '""')}"`;
   }

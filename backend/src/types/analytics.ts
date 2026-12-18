@@ -188,6 +188,8 @@ export interface ActivityLogItem {
     description: string;
     metadata: unknown;
     ipAddress: string | null;
+    /** SUCCESS, FAILURE or DENIED; null on rows written before outcomes were recorded. Failed sign-ins appear here as LOGIN + FAILURE. */
+    outcome: string | null;
     createdAt: Date;
     user: {
         id: string;

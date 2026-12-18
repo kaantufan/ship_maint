@@ -77,3 +77,38 @@ test('status fails closed for stale evidence', () => {
     assert.equal(result.status, 1);
     assert.match(result.stderr, /stale/);
 });
+
+test('every spooled file is archived in one run even when docker reads stdin', () => {
+    // Runs the real archive loop with stubbed tools; a stub that drains stdin (like `docker compose exec`)
+    // used to swallow the here-string and end the loop after the first file.
+    const loop = source.match(/last_wal=""\nlast_hash=""\n(?:#[^\n]*\n)?while IFS= read -r archive_name[\s\S]*?\ndone [^\n]*\n/);
+    assert.ok(loop, 'archive loop not found');
+    const names = source.match(/is_safe_wal_name\(\) \{[\s\S]*?\n\}\n\nis_safe_archive_name\(\) \{[\s\S]*?\n\}\n/);
+    assert.ok(names, 'name validators not found');
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neryth-wal-loop-'));
+    const harness = path.join(root, 'harness.sh');
+    fs.writeFileSync(harness, `set -euo pipefail
+${names[0]}
+WAL_LOCAL_DIR="${root.replace(/\\/g, '/')}/local"; mkdir -p "$WAL_LOCAL_DIR"
+COMPOSE_FILE=x; WAL_CONTAINER_DIR=/spool; RCLONE_CONTRACT=x; B2_REMOTE_NAME=r; B2_BUCKET=b
+encryption_fingerprint=F; BACKUP_SIGNING_FINGERPRINT=F; PLAIN_TEMP=""
+UPLOADS="${root.replace(/\\/g, '/')}/uploads.log"; : > "$UPLOADS"
+docker() { cat > /dev/null; case " $* " in *" cat "*) printf 'wal-bytes';; esac; }
+gpg() { while [ "$#" -gt 0 ]; do [ "$1" != -o ] || printf 'cipher' > "$2"; shift; done; }
+rclone() { cat > /dev/null; case "$5" in r:b/db/wal/*) echo "$5" >> "$UPLOADS";; esac; }
+_backup_manifest_sha256() { echo aaaa; }
+sign_backup_manifest() { : > "$2"; }
+wal_names=$'000000010000000000000001\\n000000010000000000000002'
+${loop[0]}
+echo "last=$last_wal"
+`);
+    const result = spawnSync('bash', [harness], { encoding: 'utf8', input: '' });
+    const uploads = fs.readFileSync(path.join(root, 'uploads.log'), 'utf8').trim().split('\n');
+    fs.rmSync(root, { recursive: true, force: true });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(uploads, [
+        'r:b/db/wal/000000010000000000000001.gpg',
+        'r:b/db/wal/000000010000000000000002.gpg',
+    ]);
+    assert.match(result.stdout, /last=000000010000000000000002/);
+});

@@ -10,7 +10,6 @@ import { authAPI } from '../services/api';
 import { SELF_REGISTRATION_LEGAL_VERSION, type RegistrationMode } from '../services/api/auth';
 import { freePlanLimits } from '../config/subscriptionOffers';
 import { apiErrorCode, apiErrorReason } from '../lib/apiError';
-import { satisfiesPasswordPolicy } from '../lib/passwordPolicy';
 import { SELF_REGISTRATION_TURNSTILE_ACTION } from '../lib/turnstile';
 
 type RegistrationForm = {
@@ -18,8 +17,6 @@ type RegistrationForm = {
     subdomain: string;
     name: string;
     email: string;
-    password: string;
-    confirmPassword: string;
     acceptedLegal: boolean;
     marketingConsent: boolean;
 };
@@ -29,8 +26,6 @@ const EMPTY_FORM: RegistrationForm = {
     subdomain: '',
     name: '',
     email: '',
-    password: '',
-    confirmPassword: '',
     acceptedLegal: false,
     marketingConsent: false,
 };
@@ -40,11 +35,10 @@ const FIELD_CONFIG = [
     { key: 'subdomain', label: 'register.subdomain', type: 'text', autoComplete: 'off' },
     { key: 'name', label: 'register.fullName', type: 'text', autoComplete: 'name' },
     { key: 'email', label: 'register.email', type: 'email', autoComplete: 'email' },
-    { key: 'password', label: 'register.password', type: 'password', autoComplete: 'new-password' },
-    { key: 'confirmPassword', label: 'register.confirmPassword', type: 'password', autoComplete: 'new-password' },
 ] as const;
 
-type FieldName = 'subdomain' | 'email' | 'password';
+// The password is set after e-mail verification, from the verification link.
+type FieldName = 'subdomain' | 'email';
 
 // `EMAIL_UNDELIVERABLE` reasons that have their own copy; a future reason falls back to `generic`.
 const EMAIL_REASONS: ReadonlySet<string> = new Set([
@@ -134,13 +128,11 @@ export default function Register() {
     const onTurnstileToken = useCallback((token: string) => setTurnstileToken(token), []);
 
     const validate = (): string => {
-        if (!form.companyName.trim() || !form.subdomain.trim() || !form.name.trim() || !form.email.trim() || !form.password || !form.confirmPassword) {
+        if (!form.companyName.trim() || !form.subdomain.trim() || !form.name.trim() || !form.email.trim()) {
             return t('register.requiredFields');
         }
         if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) return t('register.emailInvalid');
         if (!/^[a-z0-9](?:[a-z0-9-]{1,61}[a-z0-9])?$/.test(form.subdomain.trim().toLowerCase())) return t('register.subdomainPattern');
-        if (form.password !== form.confirmPassword) return t('register.passwordsDoNotMatch');
-        if (!satisfiesPasswordPolicy(form.password)) return t('auth.passwordPolicy');
         if (!form.acceptedLegal) return t('register.legalRequired');
         if (turnstileRequired && !turnstileToken) return t('register.captchaRequired');
         return '';
@@ -165,7 +157,6 @@ export default function Register() {
                 subdomain: form.subdomain.trim().toLowerCase(),
                 name: form.name.trim(),
                 email: form.email.trim(),
-                password: form.password,
                 turnstileToken,
                 acceptedTerms: true,
                 termsVersion: SELF_REGISTRATION_LEGAL_VERSION,
@@ -187,8 +178,6 @@ export default function Register() {
                 setFieldError({ field: 'email', message: t(`register.emailUndeliverable.${EMAIL_REASONS.has(reason) ? reason : 'generic'}`) });
             } else if (code === 'INVALID_ORGANIZATION_CODE') {
                 setFieldError({ field: 'subdomain', message: t('register.subdomainRejected') });
-            } else if (code === 'INVALID_PASSWORD_POLICY') {
-                setFieldError({ field: 'password', message: t('auth.passwordPolicy') });
             } else {
                 // Stale consent must be given again, so the box is cleared along with the message.
                 if (code === 'LEGAL_CONSENT_REQUIRED') setForm((current) => ({ ...current, acceptedLegal: false }));
@@ -207,7 +196,7 @@ export default function Register() {
         <main className="auth-light min-h-screen bg-n-bg px-4 py-8 sm:py-12">
             <div className="fixed top-4 end-4 z-10 sm:top-6 sm:end-6"><LanguageSelector /></div>
             <div className="mx-auto w-full max-w-xl">
-                <div className="mb-6 flex justify-center"><NerythLogo size={56} /></div>
+                <div className="mb-6 flex justify-center"><NerythLogo size={56} className="text-n-accent" /></div>
                 <section className="rounded-card border border-n-border bg-n-panel p-5 shadow-subtle sm:p-8">
                     {submitted ? (
                         <div className="py-6 text-center" role="status" aria-live="polite">
@@ -215,9 +204,24 @@ export default function Register() {
                             <h1 className="mb-3 text-2xl font-bold text-n-text">{t('register.pendingTitle')}</h1>
                             <p className="text-sm leading-relaxed text-n-text-sub">{t('register.queuedTruth')}</p>
                             <p className="mt-3 text-sm leading-relaxed text-n-muted">{t('register.inboxGuidance')}</p>
-                            <Link to="/login" className="mt-6 inline-flex min-h-11 items-center text-sm font-medium text-n-accent hover:underline">
-                                {t('register.signIn')}
-                            </Link>
+                            <p className="mt-3 text-sm leading-relaxed text-n-muted">{t('register.passwordAfterVerification')}</p>
+                            {/* The API answers a taken code like a fresh sign-up (anti-enumeration), so name both causes here. */}
+                            <p className="mt-3 text-sm leading-relaxed text-n-muted">{t('register.noEmailHint')}</p>
+                            <div className="mt-6 flex flex-col items-center gap-1">
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setSubmitted(false);
+                                        setTimeout(() => document.getElementById('register-subdomain')?.focus(), 0);
+                                    }}
+                                    className="inline-flex min-h-11 items-center text-sm font-medium text-n-accent hover:underline"
+                                >
+                                    {t('register.tryDifferentCode')}
+                                </button>
+                                <Link to="/login" className="inline-flex min-h-11 items-center text-sm font-medium text-n-accent hover:underline">
+                                    {t('register.signIn')}
+                                </Link>
+                            </div>
                         </div>
                     ) : mode === 'loading' ? (
                         <div role="status" aria-live="polite" className="py-10 text-center text-sm text-n-muted">{t('common.loading')}</div>
@@ -236,6 +240,7 @@ export default function Register() {
                             <p className="mt-2 text-center text-sm text-n-muted">
                                 {open ? t('register.openSummary', limits) : t('register.evaluationSummary')}
                             </p>
+                            <p className="mt-2 text-center text-sm text-n-muted">{t('register.passwordAfterVerification')}</p>
                             <form
                                 aria-label={t(open ? 'register.openFormLabel' : 'register.formLabel')}
                                 className="mt-6 space-y-4"

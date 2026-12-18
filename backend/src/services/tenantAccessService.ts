@@ -18,6 +18,7 @@ import {
     HttpError,
 } from '../utils/errors';
 import { getTenantPrisma } from '../config/tenantPrisma';
+import { prisma as basePrisma } from '../config/database';
 import {
     ensureActiveAdminRemains,
     lockAndReloadPersonnelMutationContext,
@@ -31,6 +32,7 @@ import { invalidateUserCache } from '../middleware/auth';
 import { disconnectPersonnelSockets } from '../socket/socketServer';
 import { generateUsername } from '../utils/usernameGenerator';
 import { lockAndCheckTenantQuota } from './tenantQuotaService';
+import { isOperationRole } from './planDefinitions';
 import { canonicalizeEmail } from '../utils/emailCanonicalization';
 import { checkEmailDeliverability } from '../utils/emailDeliverability';
 import {
@@ -656,10 +658,21 @@ export async function changeTenantAccessRole(
     const requestedRole = resolveTenantAccessRole(accessRole);
     await assertTargetExistsForTenant(db, targetId);
     await db.$transaction(async (tx: any) => {
+        // Company row before the user row, the same lock order as changeTenantAccessState.
+        const seatQuota = isOperationRole(requestedRole)
+            ? await lockAndCheckTenantQuota(tx, actor.companyId, 'user')
+            : null;
         const { actor: currentActor, target } = await lockTarget(tx, actor, targetId, expectedVersion);
         ensureNotSelf(actor, target);
         assertOperationalTarget(target);
         if (target.role === requestedRole) return;
+        // Only a free role (viewer, requester) becoming an operation role takes a new seat.
+        if (seatQuota && !seatQuota.allowed && target.isActive && !isOperationRole(target.role)) {
+            throw new ForbiddenError(
+                `User limit reached (${seatQuota.max}). Please upgrade your plan.`,
+                'USER_LIMIT_REACHED',
+            );
+        }
 
         await ensureActiveAdminRemains(tx, currentActor.companyId, [target.id], {
             role: requestedRole,
@@ -757,8 +770,10 @@ export async function changeTenantAccessState(
                 'INVITATION_TARGET_INELIGIBLE',
             );
         }
-        if (changes.isActive === true && target.isActive === false
-            && activationQuota && !activationQuota.allowed) {
+        const takesSeat = changes.isActive === true
+            && (target.isActive === false || target.deletedAt !== null)
+            && isOperationRole(target.role);
+        if (takesSeat && activationQuota && !activationQuota.allowed) {
             throw new ForbiddenError(
                 `User limit reached (${activationQuota.max}). Please upgrade your plan.`,
                 'USER_LIMIT_REACHED',
@@ -1286,6 +1301,36 @@ export async function createTenantAccess(
     actor: TenantAccessActor,
     input: TenantAccessCreateInput,
 ): Promise<TenantAccessUser> {
+    try {
+        return await createTenantAccessOnce(db, actor, input);
+    } catch (error) {
+        if (!isUsernameUniqueViolation(error)) throw error;
+    }
+    // A concurrent invite took the username between the lookup and the insert. The failed
+    // insert aborted that transaction, so run the whole create once more with a fresh username.
+    try {
+        return await createTenantAccessOnce(db, actor, input);
+    } catch (error) {
+        if (!isUsernameUniqueViolation(error)) throw error;
+        throw new ConflictError(
+            'Another account was created with the same username at the same time. Try again.',
+            'TENANT_ACCESS_USERNAME_CONFLICT',
+        );
+    }
+}
+
+function isUsernameUniqueViolation(error: unknown): boolean {
+    const candidate = error as { code?: unknown; meta?: { target?: unknown } } | null;
+    if (candidate?.code !== 'P2002') return false;
+    const target = candidate.meta?.target;
+    return (Array.isArray(target) ? target : [target]).some((field) => String(field ?? '').includes('username'));
+}
+
+async function createTenantAccessOnce(
+    db: TenantAccessDb,
+    actor: TenantAccessActor,
+    input: TenantAccessCreateInput,
+): Promise<TenantAccessUser> {
     assertExactTenantAdmin(actor);
     if (typeof input.name !== 'string' || input.name.trim().length < 2 || input.name.trim().length > 100) {
         throw new BadRequestError('name must be between 2 and 100 characters', 'VALIDATION_ERROR');
@@ -1308,6 +1353,13 @@ export async function createTenantAccess(
     if (input.operationalRankId !== undefined && input.operationalRankId !== null && typeof input.operationalRankId !== 'string') {
         throw new BadRequestError('operationalRankId must be a string or null', 'INVALID_OPERATIONAL_RANK');
     }
+    // Manager/technician permissions come only from the rank; without one they cannot act.
+    if ((accessRole === UserRole.MANAGER || accessRole === UserRole.TECHNICIAN) && !input.operationalRankId) {
+        throw new BadRequestError(
+            'Managers and technicians need a personnel duty (rank)',
+            'OPERATIONAL_RANK_REQUIRED',
+        );
+    }
     const existing = await db.user.findFirst({
         where: { email, _includeDeleted: true },
         select: { id: true },
@@ -1316,12 +1368,15 @@ export async function createTenantAccess(
         throw new ConflictError('A tenant user with this email already exists', 'EMAIL_ALREADY_IN_USE');
     }
 
-    const username = await generateUsername(input.name.trim(), actor.companyId, db as any);
+    // Base client: soft-deleted users still hold their username in the (username, companyId)
+    // unique index, and the tenant client hides them. The compound selector carries companyId.
+    const username = await generateUsername(input.name.trim(), actor.companyId, basePrisma);
     let targetId = '';
 
     await db.$transaction(async (tx: any) => {
+        // The lock also serializes creates; only operation roles use a seat.
         const quota = await lockAndCheckTenantQuota(tx, actor.companyId, 'user');
-        if (!quota.allowed) {
+        if (isOperationRole(accessRole) && !quota.allowed) {
             throw new ForbiddenError(
                 `User limit reached (${quota.max}). Please upgrade your plan.`,
                 'USER_LIMIT_REACHED',

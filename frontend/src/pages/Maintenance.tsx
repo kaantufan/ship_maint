@@ -35,6 +35,13 @@ import StatusBadge from '../components/StatusBadge';
 import PhotoUploader from '../components/PhotoUploader';
 import { useCreateQueryModal } from '../hooks/useCreateQueryModal';
 import { offlineMutationMessage } from '../db/offlinePolicy';
+import { Tabs, TabsList, TabsTrigger } from '../components/ui/tabs';
+import MaintenancePlanView from '../components/maintenance/MaintenancePlanView';
+import EquipmentHistoryView from '../components/maintenance/EquipmentHistoryView';
+
+// The menu entry opens the plan (what is due); the record log is the second tab.
+const MAINTENANCE_VIEWS = ['plan', 'records', 'history'] as const;
+type MaintenanceView = typeof MAINTENANCE_VIEWS[number];
 
 interface MaintenanceForm {
     partId: string;
@@ -83,6 +90,8 @@ export default function Maintenance() {
 
     // `?record=<id>` deep link (Dashboard action center): open that record's detail once.
     const [searchParams, setSearchParams] = useSearchParams();
+    const view: MaintenanceView = MAINTENANCE_VIEWS.find((value) => value === searchParams.get('view')) ?? 'plan';
+    const changeView = (next: string) => setSearchParams(next === 'plan' ? {} : { view: next });
     const recordParam = searchParams.get('record');
     const { data: linkedRecord } = useQuery({
         queryKey: queryKeys.maintenance.all('detail', recordParam),
@@ -149,7 +158,8 @@ export default function Maintenance() {
             if (facilityFilter) params.facilityId = facilityFilter;
             if (search.trim()) params.q = search.trim();
             return maintenanceAPI.getAll(params);
-        }
+        },
+        enabled: view === 'records',
     });
 
     const { data: facilitiesData } = useQuery({
@@ -258,10 +268,10 @@ export default function Maintenance() {
     const reviewMutation = useMutation({
         mutationFn: ({ id, status, comment }: { id: string; status: 'APPROVED' | 'REJECTED'; comment?: string }) =>
             maintenanceAPI.review(id, status, comment),
-        onSuccess: () => {
+        onSuccess: (_result, { status }) => {
             queryClient.invalidateQueries({ queryKey: queryKeys.maintenance.all() });
             queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.all() });
-            toast.success(i18t('common.updated'));
+            toast.success(i18t(status === 'APPROVED' ? 'maintenance.recordApproved' : 'maintenance.recordRejected'));
             setViewingRecord(null);
             closeRejectModal();
         },
@@ -388,7 +398,7 @@ export default function Maintenance() {
                         <h1 className="page-title">{pageHeading}</h1>
                         <HintButton hint={i18t('maintenance.hint')} />
                     </div>
-                    <p className="page-subtitle">{i18t('maintenance.subtitle')}</p>
+                    <p className="page-subtitle">{i18t(view === 'plan' ? 'maintenancePlan.subtitle' : view === 'history' ? 'equipmentHistory.subtitle' : 'maintenance.subtitle')}</p>
                 </div>
                 {canCreateMaintenance && (
                     <motion.button
@@ -401,10 +411,22 @@ export default function Maintenance() {
                 )}
             </div>
 
+            <Tabs value={view} onValueChange={changeView}>
+                <TabsList aria-label={pageHeading}>
+                    {MAINTENANCE_VIEWS.map((value) => (
+                        <TabsTrigger key={value} value={value} className="min-h-11">{i18t(value === 'history' ? 'equipmentHistory.tab' : `maintenancePlan.tab.${value}`)}</TabsTrigger>
+                    ))}
+                </TabsList>
+            </Tabs>
+
+            {view === 'plan' && <MaintenancePlanView />}
+            {view === 'history' && <EquipmentHistoryView />}
+
+            {view === 'records' && <>
             {/* Filters Bar */}
             <div className="card p-4">
                 <div className="flex flex-col md:flex-row gap-3">
-                    <SearchInput value={search} onChange={setSearch} placeholder={i18t('maintenance.searchPlaceholder')} className="flex-1" />
+                    <SearchInput value={search} onChange={setSearch} placeholder={i18t('maintenance.searchPlaceholder')} className="flex-1" debounceMs={300} />
                     <div className="flex flex-col gap-2 sm:flex-row">
                         <div className="relative w-full sm:w-auto">
                             <select
@@ -578,6 +600,7 @@ export default function Maintenance() {
                     </div>
                 </div>
             )}
+            </>}
 
             {/* Create Modal */}
             <Modal isOpen={canCreateMaintenance && isCreateOpen} onClose={closeCreate} title={i18t('maintenance.newMaintenanceRecord')} size="lg">

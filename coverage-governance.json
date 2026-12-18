@@ -194,6 +194,11 @@
         "regex": "^(?:docs|reports|memory|backups)/",
         "classification": "documentation/artifact",
         "reason": "Contains no backend/frontend production executable source."
+      },
+      {
+        "regex": "^frontend/src/features/room3d/vendor/three\\.module\\.min\\.js$",
+        "classification": "vendored third-party library",
+        "reason": "The exact vendored three.js 0.187.0 bundle (MIT, checksum in the adjacent THIRD_PARTY.md) is minified third-party code, not application source; the room3d unit tests and the frontend build exercise it."
       }
     ]
   }

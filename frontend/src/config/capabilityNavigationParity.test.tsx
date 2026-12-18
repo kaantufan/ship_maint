@@ -84,7 +84,9 @@ describe('capability navigation parity', () => {
             const item = getNavigationItem(id)!;
             const expected = canUseNavigationItem(item, capabilities, facilityId);
             const inSidebar = sidebarIds.includes(id);
-            expect(inSidebar).toBe(expected);
+            // A tenant admin reaches Personnel from Access Management, not the menu.
+            const adminPersonnel = id === 'personnel' && capabilities[CAPABILITY_KEYS.TENANT_ACCESS_MANAGE] === true;
+            expect(inSidebar).toBe(expected && !adminPersonnel);
             expect(palettePaths.has(item.href)).toBe(expected);
             if (mobileIds.includes(id)) expect(expected).toBe(true);
         }

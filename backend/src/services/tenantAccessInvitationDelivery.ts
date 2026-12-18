@@ -828,6 +828,8 @@ export async function processInvitationOutboxRow(
         emailDeliveryComplaintAt: true,
         role: true,
         invitedById: true,
+        invitedBy: { select: { name: true } },
+        company: { select: { name: true } },
         passwordHash: true,
       },
     });
@@ -890,8 +892,15 @@ export async function processInvitationOutboxRow(
       );
     }
     const verificationUrl = `${config.appUrl}/verify-email?token=${encodeURIComponent(verificationToken)}`;
+    // Open sign-ups share this path; they are not invited by anyone, so they get the plain verification mail.
+    const invited = !isSelfRegistrationLifecycleUser(lockedCurrent);
     const rendered = renderEmailTemplate('EMAIL_VERIFICATION', {
       userName: lockedCurrent.name,
+      companyName: invited ? lockedCurrent.company?.name : undefined,
+      inviterName: invited ? lockedCurrent.invitedBy?.name : undefined,
+      roleLabel: invited && typeof lockedCurrent.role === 'string'
+        ? lockedCurrent.role.toLowerCase().replace(/_/g, ' ').replace(/^./, (c: string) => c.toUpperCase())
+        : undefined,
       verificationUrl,
       expiresIn: remainingInvitationLifetime(lockedCurrent.emailVerificationExpires, lockedAt),
     });

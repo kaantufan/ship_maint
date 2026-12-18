@@ -7,12 +7,12 @@ import {
     ArrowLeft, Calendar, Clock, User, Buildings as Building2, Wrench, GearSix as Settings2,
     CheckCircle as CheckCircle2, Circle, Plus, Trash as Trash2, Play, XCircle,
     FileText, PauseCircle, ChatText as MessageSquare, DownloadSimple as Download,
-    Paperclip
+    Paperclip, PencilSimple
 } from '@phosphor-icons/react';
 import { workOrdersAPI, documentsAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
-import { apiErrorMessage } from '../lib/apiError';
-import { formatDate, formatDateTime, lowerCase } from '../lib/format';
+import { apiErrorCode, apiErrorMessage } from '../lib/apiError';
+import { formatDate, formatDateTime, formatNumber, lowerCase } from '../lib/format';
 import { useAuthStore, isAdmin, hasPermission, isRoleAtLeast } from '../store/authStore';
 import { useTerminology } from '../hooks/useTerminology';
 import { useSocket } from '../hooks/useSocket';
@@ -24,6 +24,7 @@ import { CommentPanel } from '../components/workorders/CommentPanel';
 import { CommentInput } from '../components/workorders/CommentInput';
 import WorkOrderMaterials from '../components/workorders/WorkOrderMaterials';
 import WorkOrderCopilot from '../components/workorders/WorkOrderCopilot';
+import WorkOrderEditModal from '../components/workorders/WorkOrderEditModal';
 import toast from 'react-hot-toast';
 import { useUndoToast } from '../hooks/useUndoToast';
 
@@ -38,7 +39,7 @@ interface Comment {
         name: string;
         avatar?: string;
     };
-    attachments: Array<{ url: string; type: string; name: string }>;
+    attachments: Array<{ documentId?: string; url?: string; type?: string; name?: string; fileName?: string }>;
 }
 
 export default function WorkOrderDetail() {
@@ -60,8 +61,13 @@ export default function WorkOrderDetail() {
     const [showCompleteModal, setShowCompleteModal] = useState(false);
     const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
     const [showCancelConfirm, setShowCancelConfirm] = useState(false);
+    const [showEditModal, setShowEditModal] = useState(false);
+    const [assigneeDraft, setAssigneeDraft] = useState<string | null>(null);
+    const [assignSaving, setAssignSaving] = useState(false);
     const completeFieldId = useId();
-    const [completionForm, setCompletionForm] = useState({ workDescription: '', actualHours: '', notes: '' });
+    const [completionForm, setCompletionForm] = useState({ workDescription: '', actualHours: '', notes: '', runningHoursReading: '' });
+    const [completionCounterError, setCompletionCounterError] = useState('');
+    const [counterPrefill, setCounterPrefill] = useState('');
     const [submitting, setSubmitting] = useState(false);
 
     // Waiting reason state
@@ -91,17 +97,20 @@ export default function WorkOrderDetail() {
         setComments(newComments);
     }, []);
 
-    const handleCommentSubmit = async (content: string, attachments: Array<{ url: string; type: string; name: string }>) => {
+    const handleCommentSubmit = async (content: string, attachments: Array<{ documentId: string }>) => {
         if (!id) return;
         try {
             const res = await workOrdersAPI.addComment(id, content, attachments);
             if (res.data) {
-                // Add to local state immediately for optimistic UI
+                // Add to local state immediately for optimistic UI. The socket 'comment:new' event can
+                // arrive before this response, so skip a comment that is already listed.
                 const newComment = res.data;
-                setComments(prev => [...prev, newComment]);
+                setComments(prev => (prev.some(c => c.id === newComment.id) ? prev : [...prev, newComment]));
             }
+            // The photos were uploaded as work-order documents; refresh that list too.
+            if (attachments.length > 0) await invalidate();
         } catch (error: any) {
-            toast.error(error.response?.data?.error?.message || i18t('workOrders.comment.sendFailed'));
+            toast.error(apiErrorMessage(error, i18t('workOrders.comment.sendFailed')));
             throw error;
         }
     };
@@ -109,13 +118,14 @@ export default function WorkOrderDetail() {
     const handleCommentEdit = useCallback(async (comment: Comment) => {
         if (!id || !comment.content.trim()) return;
         try {
-            const res = await workOrdersAPI.updateComment(id, comment.id, comment.content, comment.attachments);
+            // Editing changes the text only; the stored attachments are kept server-side.
+            const res = await workOrdersAPI.updateComment(id, comment.id, comment.content);
             if (res.data) {
                 setComments(prev => prev.map(c => c.id === comment.id ? { ...c, ...res.data } : c));
                 setEditingComment(null);
             }
         } catch (error: any) {
-            toast.error(error.response?.data?.error?.message || i18t('workOrders.comment.updateFailed'));
+            toast.error(apiErrorMessage(error, i18t('workOrders.comment.updateFailed')));
         }
     }, [id, i18t]);
 
@@ -125,7 +135,7 @@ export default function WorkOrderDetail() {
             await workOrdersAPI.deleteComment(id, commentId);
             setComments(prev => prev.filter(c => c.id !== commentId));
         } catch (error: any) {
-            toast.error(error.response?.data?.error?.message || i18t('workOrders.comment.deleteFailed'));
+            toast.error(apiErrorMessage(error, i18t('workOrders.comment.deleteFailed')));
         }
     };
 
@@ -155,7 +165,7 @@ export default function WorkOrderDetail() {
             await invalidate();
         },
         onError: (error: any) => {
-            toast.error(error.response?.data?.error?.message || error.response?.data?.error || i18t('workOrders.documents.uploadError', 'Failed to upload document'));
+            toast.error(apiErrorMessage(error, i18t('workOrders.documents.uploadError', 'Failed to upload document')));
         },
     });
 
@@ -167,8 +177,69 @@ export default function WorkOrderDetail() {
 
     const canManage = hasPermission(user, 'WORK_ORDER_MANAGE') || isAdmin(user);
     const isAssignee = workOrder?.assignedToId === user?.id;
+    // Same rule as the API: start, pause, complete and the checklist are the assignee's or a manager's; cancel is a manager's.
     const canEdit = isRoleAtLeast(user, 'TECHNICIAN') && (canManage || isAssignee);
     const isFinished = workOrder?.status === 'COMPLETED' || workOrder?.status === 'CANCELLED';
+    // Same gates as PUT /work-orders/:id and PATCH /work-orders/:id/assign: managers edit any order
+    // in scope, WORK_ORDER_CREATE alone only orders the user created or is assigned to.
+    const canEditDetails = isRoleAtLeast(user, 'TECHNICIAN') && (canManage
+        || (hasPermission(user, 'WORK_ORDER_CREATE') && (isAssignee || workOrder?.createdById === user?.id)));
+    const canAssign = isRoleAtLeast(user, 'TECHNICIAN') && canManage && Boolean(workOrder?.facilityId);
+    // "Take this job": a technician whose rank may create work orders may take an unassigned open one (PATCH /assign self-claim).
+    const canTakeJob = !canAssign && user?.role === 'TECHNICIAN' && hasPermission(user, 'WORK_ORDER_CREATE')
+        && workOrder?.status === 'OPEN' && !workOrder?.assignedToId;
+
+    const { data: personnelData, isLoading: personnelLoading } = useQuery({
+        queryKey: queryKeys.workOrders.assignablePersonnel(workOrder?.facilityId ?? undefined),
+        queryFn: () => workOrdersAPI.getAssignablePersonnel(workOrder.facilityId),
+        enabled: assigneeDraft !== null && canAssign,
+    });
+    const personnel: Array<{ id: string; name: string; rank?: { name: string } | null }> = personnelData?.data || [];
+
+    // Read each time the complete dialog opens: the server refuses completion while any timer on the order runs.
+    const { data: timeEntriesData } = useQuery({
+        queryKey: queryKeys.timeEntries.byWorkOrder(id!),
+        queryFn: () => workOrdersAPI.getTimeEntries(id!),
+        enabled: showCompleteModal && !!id,
+        staleTime: 0,
+    });
+    const timerRunning = ((timeEntriesData?.data?.timeEntries ?? []) as Array<{ endTime?: string | null }>)
+        .some((entry) => !entry.endTime);
+
+    const handleAssign = async () => {
+        if (!assigneeDraft) return;
+        try {
+            setAssignSaving(true);
+            await workOrdersAPI.assign(id!, assigneeDraft, workOrder?.version);
+            toast.success(i18t('workOrders.assign.saved'));
+            setAssigneeDraft(null);
+            await invalidate();
+        } catch (error) {
+            if ((error as { response?: { status?: number } }).response?.status === 409) {
+                toast.error(i18t('workOrders.recordModifiedRefresh'));
+                setAssigneeDraft(null);
+                await invalidate();
+                return;
+            }
+            toast.error(apiErrorMessage(error, i18t('workOrders.assign.failed')));
+        } finally {
+            setAssignSaving(false);
+        }
+    };
+
+    const handleTakeJob = async () => {
+        try {
+            setAssignSaving(true);
+            await workOrdersAPI.assign(id!, user!.id, workOrder?.version);
+            toast.success(i18t('workOrders.takeJobDone'));
+        } catch (error) {
+            // WORK_ORDER_ALREADY_TAKEN arrives translated; the refresh then shows who took it.
+            toast.error(apiErrorMessage(error, i18t('workOrders.assign.failed')));
+        } finally {
+            setAssignSaving(false);
+            await invalidate();
+        }
+    };
 
     const handleStatusChange = async (newStatus: string) => {
         try {
@@ -185,13 +256,41 @@ export default function WorkOrderDetail() {
         }
     };
 
+    const meteredPart = workOrder?.part?.runningHoursEnabled ? workOrder.part : null;
+    const openCompleteModal = () => {
+        const prefill = meteredPart ? String(meteredPart.currentRunningHours ?? 0) : '';
+        setCounterPrefill(prefill);
+        setCompletionForm((form) => ({ ...form, runningHoursReading: prefill }));
+        setCompletionCounterError('');
+        setShowCompleteModal(true);
+    };
+
     const handleComplete = async () => {
+        let runningHoursReading: number | undefined;
+        const typedCounter = completionForm.runningHoursReading.trim();
+        // Sent only when the technician changed it: left as shown, the server takes the counter it
+        // holds now, which may have moved since this page loaded.
+        if (meteredPart && typedCounter !== '' && typedCounter !== counterPrefill) {
+            const current = meteredPart.currentRunningHours ?? 0;
+            const entered = Number(typedCounter);
+            if (!Number.isFinite(entered) || entered < 0) {
+                setCompletionCounterError(i18t('runningHours.invalidValue'));
+                return;
+            }
+            if (entered < current) {
+                setCompletionCounterError(i18t('runningHours.valueTooLow', { current }));
+                return;
+            }
+            runningHoursReading = entered;
+        }
+        setCompletionCounterError('');
         try {
             setSubmitting(true);
             await workOrdersAPI.complete(id!, {
                 workDescription: completionForm.workDescription || workOrder.title,
                 actualHours: completionForm.actualHours ? Number(completionForm.actualHours) : undefined,
                 notes: completionForm.notes || undefined,
+                runningHoursReading,
                 version: workOrder?.version
             });
             setShowCompleteModal(false);
@@ -204,7 +303,25 @@ export default function WorkOrderDetail() {
                 setShowCompleteModal(false);
                 return;
             }
+            if (runningHoursReading !== undefined && error.response?.status === 400) {
+                // A reading recorded meanwhile may have moved the counter past the typed value.
+                const detailKey = queryKeys.workOrders.detail(id!);
+                await queryClient.refetchQueries({ queryKey: detailKey, exact: true });
+                const fresh = queryClient.getQueryData<{ part?: { currentRunningHours?: number } }>(detailKey)?.part?.currentRunningHours;
+                if (fresh !== undefined && fresh > runningHoursReading) {
+                    setCounterPrefill(String(fresh));
+                    setCompletionForm((form) => ({ ...form, runningHoursReading: String(fresh) }));
+                    setCompletionCounterError(i18t('runningHours.valueTooLow', { current: fresh }));
+                    return;
+                }
+            }
             toast.error(apiErrorMessage(error, i18t('workOrders.completeFailed')));
+            if (apiErrorCode(error) === 'WORK_ORDER_COMPLETION_REQUIRED') {
+                // Someone ticked off a step or started a timer meanwhile: reload both in the background so
+                // the open dialog's blocker box names the real reason. The reason above shows at once.
+                void invalidate();
+                void queryClient.invalidateQueries({ queryKey: queryKeys.timeEntries.byWorkOrder(id!) });
+            }
         } finally {
             setSubmitting(false);
         }
@@ -218,7 +335,7 @@ export default function WorkOrderDetail() {
             await invalidate();
         } catch (error) {
             console.error('Failed to add checklist item:', error);
-            toast.error(i18t('workOrders.checklistAddFailed'));
+            toast.error(apiErrorMessage(error, i18t('workOrders.checklistAddFailed')));
         }
     };
 
@@ -228,7 +345,7 @@ export default function WorkOrderDetail() {
             await invalidate();
         } catch (error) {
             console.error('Failed to toggle checklist item:', error);
-            toast.error(i18t('common.couldNotUpdate'));
+            toast.error(apiErrorMessage(error, i18t('common.couldNotUpdate')));
         }
     };
 
@@ -249,7 +366,7 @@ export default function WorkOrderDetail() {
                     await invalidate();
                 } catch (error) {
                     console.error('Failed to delete checklist item:', error);
-                    toast.error(i18t('common.couldNotDelete'));
+                    toast.error(apiErrorMessage(error, i18t('common.couldNotDelete')));
                 } finally {
                     release();
                 }
@@ -321,12 +438,15 @@ export default function WorkOrderDetail() {
     const checklistTotal = visibleChecklist.length;
     const checklistCompleted = visibleChecklist.filter((c: any) => c.isCompleted).length;
     const checklistPercent = checklistTotal > 0 ? Math.round((checklistCompleted / checklistTotal) * 100) : 0;
+    // What the server's completion check (completeWorkOrder) would refuse, said before the technician tries.
+    const openChecklistItems = (visibleChecklist as Array<{ id: string; description: string; isCompleted?: boolean }>).filter((c) => !c.isCompleted);
+    const hasCompletionBlockers = openChecklistItems.length > 0 || timerRunning;
 
     return (
         <div className="space-y-6">
             {/* Header */}
-            <div className="flex items-start justify-between gap-4">
-                <div className="flex items-start gap-3">
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+                <div className="flex min-w-0 items-start gap-3">
                     <button
                         onClick={() => navigate('/work-orders')}
                         aria-label={i18t('common.goBack')}
@@ -334,14 +454,14 @@ export default function WorkOrderDetail() {
                     >
                         <ArrowLeft size={20} />
                     </button>
-                    <div>
+                    <div className="min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
                             <span className="text-sm font-mono text-n-muted">{workOrder.workOrderNumber}</span>
                             <StatusBadge status={workOrder.status} size="md" />
                             {workOrder.status !== 'COMPLETED' && workOrder.status !== 'CANCELLED' && <StatusBadge status={workOrder.priority} size="md" />}
                             {isOverdue && <StatusBadge status="OVERDUE" size="md" />}
                         </div>
-                        <h1 className="text-xl font-bold text-n-text mt-1">{workOrder.title}</h1>
+                        <h1 className="text-xl font-bold text-n-text mt-1 break-words">{workOrder.title}</h1>
                         <p className={`text-sm mt-0.5 ${TYPE_CONFIG[workOrder.type as keyof typeof TYPE_CONFIG]?.color}`}>
                             {TYPE_CONFIG[workOrder.type as keyof typeof TYPE_CONFIG]?.label}
                         </p>
@@ -349,29 +469,35 @@ export default function WorkOrderDetail() {
                 </div>
 
                 {/* Action buttons */}
-                {canEdit && !isFinished && (
-                    <div className="flex items-center gap-2 flex-shrink-0">
-                        {workOrder.status === 'DRAFT' && (
+                {(canEdit || canEditDetails) && !isFinished && (
+                    <div className="flex flex-wrap items-center gap-2 sm:flex-shrink-0 sm:justify-end">
+                        {canEditDetails && (
+                            <button onClick={() => setShowEditModal(true)} className="btn-secondary flex items-center gap-1.5 text-sm">
+                                <PencilSimple size={14} /> {i18t('common.edit')}
+                            </button>
+                        )}
+                        {/* Opening a draft also follows the edit rule (PATCH /status allows the creator with WORK_ORDER_CREATE). */}
+                        {(canEdit || canEditDetails) && workOrder.status === 'DRAFT' && (
                             <button onClick={() => handleStatusChange('OPEN')} className="btn-primary flex items-center gap-1.5 text-sm">
                                 <Play size={14} /> {i18t('workOrders.start')}
                             </button>
                         )}
-                        {workOrder.status === 'OPEN' && (
+                        {canEdit && workOrder.status === 'OPEN' && (
                             <button onClick={() => handleStatusChange('IN_PROGRESS')} className="btn-primary flex items-center gap-1.5 text-sm">
                                 <Play size={14} /> {i18t('workOrders.continue')}
                             </button>
                         )}
-                        {workOrder.status === 'IN_PROGRESS' && (
-                            <button onClick={() => setShowCompleteModal(true)} className="btn-success flex items-center gap-1.5 text-sm">
+                        {canEdit && workOrder.status === 'IN_PROGRESS' && (
+                            <button onClick={openCompleteModal} className="btn-success flex items-center gap-1.5 text-sm">
                                 <CheckCircle2 size={14} /> {i18t('workOrders.complete')}
                             </button>
                         )}
-                        {workOrder.status !== 'CANCELLED' && canManage && (
+                        {(canManage || (workOrder.status === 'DRAFT' && workOrder.createdById === user?.id && canEditDetails)) && (
                             <button onClick={() => setShowCancelConfirm(true)} className="btn-secondary text-n-crit flex items-center gap-1.5 text-sm">
                                 <XCircle size={14} /> {i18t('workOrders.cancelAction')}
                             </button>
                         )}
-                        {canManage && (
+                        {canEdit && canManage && (
                             <button onClick={() => setShowDeleteConfirm(true)} aria-label={i18t('workOrders.deleteTitle')} className="p-2 min-h-11 min-w-11 inline-flex items-center justify-center rounded-lg text-n-crit/60 hover:bg-n-crit/10 hover:text-n-crit transition-colors duration-200 ease-maritime">
                                 <Trash2 size={16} />
                             </button>
@@ -500,6 +626,7 @@ export default function WorkOrderDetail() {
                         partId={workOrder.partId}
                         canEdit={canEdit}
                         isFinished={isFinished}
+                        canReturn={!isFinished || workOrder.status === 'CANCELLED'}
                     />
 
                     {/* Documents */}
@@ -611,6 +738,7 @@ export default function WorkOrderDetail() {
                                 isConnected={isConnected}
                                 onSubmit={handleCommentSubmit}
                                 disabled={isFinished}
+                                canAttach={canManage || isAssignee}
                             />
                         )}
                     </div>
@@ -633,8 +761,53 @@ export default function WorkOrderDetail() {
                                 <DetailRow icon={<Wrench size={14} />} label={t.part} value={`${workOrder.part.name}${workOrder.part.partNumber ? ` (${workOrder.part.partNumber})` : ''}`} />
                             )}
                             <DetailRow icon={<User size={14} />} label={i18t('workOrders.createdBy', 'Created By')} value={workOrder.createdBy?.name ?? workOrder.createdByNameSnapshot ?? '—'} />
-                            {(workOrder.assignedTo || workOrder.assignedToNameSnapshot) && (
-                                <DetailRow icon={<User size={14} />} label={i18t('workOrders.assignedTo', 'Assigned To')} value={workOrder.assignedTo ? `${workOrder.assignedTo.name}${workOrder.assignedTo.rank ? ` · ${workOrder.assignedTo.rank.name}` : ''}` : (workOrder.assignedToNameSnapshot ?? '—')} />
+                            {(workOrder.assignedTo || workOrder.assignedToNameSnapshot || canAssign || canTakeJob) && (
+                                <DetailRow icon={<User size={14} />} label={i18t('workOrders.assignedTo', 'Assigned To')} value={workOrder.assignedTo ? `${workOrder.assignedTo.name}${workOrder.assignedTo.rank ? ` · ${workOrder.assignedTo.rank.name}` : ''}` : (workOrder.assignedToNameSnapshot ?? i18t('common.unassigned'))} />
+                            )}
+                            {canAssign && !isFinished && (assigneeDraft === null ? (
+                                <button
+                                    type="button"
+                                    onClick={() => setAssigneeDraft(workOrder.assignedToId ?? '')}
+                                    className="btn-secondary btn-sm w-full"
+                                >
+                                    {workOrder.assignedToId ? i18t('workOrders.assign.reassign') : i18t('workOrders.assign.assign')}
+                                </button>
+                            ) : (
+                                <div className="space-y-2">
+                                    <label htmlFor={`${completeFieldId}-assignee`} className="label text-xs">{i18t('workOrders.assignedPerson')}</label>
+                                    <select
+                                        id={`${completeFieldId}-assignee`}
+                                        value={assigneeDraft}
+                                        onChange={(e) => setAssigneeDraft(e.target.value)}
+                                        className="input"
+                                        disabled={personnelLoading}
+                                    >
+                                        <option value="">
+                                            {personnelLoading
+                                                ? i18t('common.loading')
+                                                : personnel.length === 0 ? i18t('workOrders.noAssignablePersonnel') : i18t('common.select')}
+                                        </option>
+                                        {personnel.map((p) => (
+                                            <option key={p.id} value={p.id}>{p.name}{p.rank ? ` (${p.rank.name})` : ''}</option>
+                                        ))}
+                                    </select>
+                                    <div className="flex gap-2">
+                                        <button
+                                            type="button"
+                                            onClick={handleAssign}
+                                            disabled={assignSaving || !assigneeDraft || assigneeDraft === workOrder.assignedToId}
+                                            className="btn-primary btn-sm flex-1"
+                                        >
+                                            {assignSaving ? i18t('common.saving') : i18t('common.save')}
+                                        </button>
+                                        <button type="button" onClick={() => setAssigneeDraft(null)} disabled={assignSaving} className="btn-secondary btn-sm">{i18t('common.cancel')}</button>
+                                    </div>
+                                </div>
+                            ))}
+                            {canTakeJob && (
+                                <button type="button" onClick={handleTakeJob} disabled={assignSaving} className="btn-primary btn-sm w-full">
+                                    {i18t('workOrders.takeJob')}
+                                </button>
                             )}
                             {(workOrder.completedBy || workOrder.completedByNameSnapshot) && (
                                 <DetailRow icon={<CheckCircle2 size={14} />} label={i18t('workOrders.completedBy', 'Completed By')} value={workOrder.completedBy?.name ?? workOrder.completedByNameSnapshot ?? '—'} />
@@ -656,7 +829,7 @@ export default function WorkOrderDetail() {
                                 <DetailRow icon={<Clock size={14} />} label={i18t('workOrders.estimated', 'Estimated')} value={`${workOrder.estimatedHours} ${i18t('common.hours', 'hours')}`} />
                             )}
                             {workOrder.actualHours && (
-                                <DetailRow icon={<Clock size={14} />} label={i18t('workOrders.actual', 'Actual')} value={`${workOrder.actualHours} ${i18t('common.hours', 'hours')}`} />
+                                <DetailRow icon={<Clock size={14} />} label={i18t('workOrders.actual', 'Actual')} value={`${formatNumber(workOrder.actualHours, { maximumFractionDigits: 2 })} ${i18t('common.hours', 'hours')}`} />
                             )}
                         </div>
 
@@ -767,7 +940,25 @@ export default function WorkOrderDetail() {
                 onClose={() => { if (!submitting) setShowCompleteModal(false); }}
                 title={i18t('workOrders.completeModalTitle')}
                 size="lg"
+                descriptionId={hasCompletionBlockers ? `${completeFieldId}-blockers` : undefined}
             >
+                {/* Always mounted so a timer found after the dialog opened is still announced. */}
+                <div id={`${completeFieldId}-blockers`} aria-live="polite">
+                    {hasCompletionBlockers && (
+                        <div className="mb-4 rounded-lg border border-n-warn/40 bg-n-warn/10 p-3 text-sm text-n-text">
+                            <p className="font-medium">{i18t('workOrders.completeBlockers')}</p>
+                            {openChecklistItems.length > 0 && (
+                                <>
+                                    <p className="mt-2">{i18t('workOrders.completeBlockerChecklist')}</p>
+                                    <ul className="mt-1 list-disc space-y-0.5 ps-5">
+                                        {openChecklistItems.map((item) => <li key={item.id}>{item.description}</li>)}
+                                    </ul>
+                                </>
+                            )}
+                            {timerRunning && <p className="mt-2">{i18t('workOrders.completeBlockerTimer')}</p>}
+                        </div>
+                    )}
+                </div>
                 <div className="space-y-4">
                     <div>
                         <label htmlFor={`${completeFieldId}-desc`} className="label">{i18t('workOrders.workDescription')}</label>
@@ -793,6 +984,26 @@ export default function WorkOrderDetail() {
                             className="input w-full"
                         />
                     </div>
+                    {meteredPart && (
+                        <div>
+                            <label htmlFor={`${completeFieldId}-counter`} className="label">{i18t('workOrders.completionCounter')}</label>
+                            <input
+                                id={`${completeFieldId}-counter`}
+                                type="number"
+                                inputMode="decimal"
+                                step="0.1"
+                                min={meteredPart.currentRunningHours ?? 0}
+                                value={completionForm.runningHoursReading}
+                                onChange={(e) => { setCompletionForm({ ...completionForm, runningHoursReading: e.target.value }); setCompletionCounterError(''); }}
+                                className="input w-full"
+                                aria-invalid={completionCounterError ? true : undefined}
+                                aria-describedby={`${completeFieldId}-counter-hint`}
+                            />
+                            <p id={`${completeFieldId}-counter-hint`} className={`text-xs mt-1 ${completionCounterError ? 'text-n-crit' : 'text-n-muted'}`} role={completionCounterError ? 'alert' : undefined}>
+                                {completionCounterError || i18t('workOrders.completionCounterHint', { hours: meteredPart.currentRunningHours ?? 0 })}
+                            </p>
+                        </div>
+                    )}
                     <div>
                         <label htmlFor={`${completeFieldId}-notes`} className="label">{i18t('common.notes')}</label>
                         <textarea
@@ -812,6 +1023,15 @@ export default function WorkOrderDetail() {
                 </div>
             </Modal>
 
+            {canEditDetails && !isFinished && (
+                <WorkOrderEditModal
+                    isOpen={showEditModal}
+                    onClose={() => setShowEditModal(false)}
+                    workOrder={workOrder}
+                    onSaved={invalidate}
+                />
+            )}
+
             {/* Cancel Confirm — cancelling is terminal (UX-04) */}
             <ConfirmDialog
                 isOpen={showCancelConfirm}
@@ -821,7 +1041,9 @@ export default function WorkOrderDetail() {
                     await handleStatusChange('CANCELLED');
                 }}
                 title={i18t('workOrders.cancelConfirmTitle')}
-                message={i18t('workOrders.cancelConfirmMessage')}
+                message={workOrder.stockMovements?.length
+                    ? `${i18t('workOrders.cancelConfirmMessage')} ${i18t('workOrders.cancelMaterialsNote')}`
+                    : i18t('workOrders.cancelConfirmMessage')}
                 confirmText={i18t('workOrders.cancelConfirmAction')}
                 cancelText={i18t('workOrders.cancelKeep')}
                 isDestructive

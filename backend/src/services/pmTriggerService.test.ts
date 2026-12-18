@@ -92,6 +92,7 @@ function createDb() {
         facilityAssignment: { findFirst: vi.fn().mockResolvedValue({ id: 'assignment-1' }) },
         workOrder: {
             create: vi.fn().mockImplementation(async ({ data }: any) => ({ id: 'wo-1', ...data })),
+            findFirst: vi.fn().mockResolvedValue(null),
         },
         $transaction: vi.fn(),
     };
@@ -382,6 +383,92 @@ describe('PM trigger atomicity and idempotency', () => {
         expect(db.$transaction).toHaveBeenCalledTimes(2);
         expect(db.workOrder.create).toHaveBeenCalledTimes(2);
         expect(result.triggered[0]).toMatchObject({ id: 'wo-2', workOrderNumber: 'WO-2026-NEW123' });
+    });
+
+    it('opens one planned order per part even when several thresholds are breached', async () => {
+        db.pMThreshold.findMany.mockResolvedValue([threshold, { ...threshold, id: 'threshold-2' }]);
+
+        const result = await checkAndTriggerPM(technician, PART_ID, 5000);
+
+        expect(result.breached).toBe(1);
+        expect(db.pMThreshold.updateMany).toHaveBeenCalledTimes(1);
+        expect(db.workOrder.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('skips without claiming when an open or awaiting-approval planned order covers the part', async () => {
+        db.workOrder.findFirst.mockResolvedValue({ id: 'scheduler-wo' });
+
+        const result = await checkAndTriggerPM(technician, PART_ID, 5000);
+
+        expect(result).toEqual({ breached: 0, triggered: [] });
+        expect(db.workOrder.findFirst).toHaveBeenCalledWith({
+            where: {
+                companyId: COMPANY_ID,
+                partId: PART_ID,
+                deletedAt: null,
+                type: 'PLANNED',
+                OR: [
+                    { status: { in: ['DRAFT', 'OPEN', 'IN_PROGRESS', 'ON_HOLD'] } },
+                    { status: 'COMPLETED', maintenanceRecord: { companyId: COMPANY_ID, status: 'PENDING' } },
+                ],
+            },
+            select: { id: true },
+        });
+        expect(db.pMThreshold.updateMany).not.toHaveBeenCalled();
+        expect(db.workOrder.create).not.toHaveBeenCalled();
+    });
+
+    describe('with row locks', () => {
+        let locks: string[];
+        const sqlOf = (strings: TemplateStringsArray) => strings.join('?').replace(/\s+/g, ' ').trim();
+
+        beforeEach(() => {
+            locks = [];
+            db.$executeRaw = vi.fn(async (strings: TemplateStringsArray) => { locks.push(sqlOf(strings)); return 1; });
+            db.$queryRaw = vi.fn(async (strings: TemplateStringsArray) => { locks.push(sqlOf(strings)); return []; });
+            db.workOrder.findFirst.mockImplementation(async () => { locks.push('covering-order check'); return null; });
+        });
+
+        it('takes the scheduler advisory lock first, then user, facility, assignment, system and part last', async () => {
+            await checkAndTriggerPM(technician, PART_ID, 5000);
+
+            expect(locks).toEqual([
+                'SELECT pg_advisory_xact_lock(hashtextextended(?, 0))',
+                'SELECT "id" FROM "users" WHERE "id" = ? AND "companyId" = ? FOR UPDATE',
+                'SELECT "id" FROM "ranks" WHERE "id" = ? AND "companyId" = ? FOR UPDATE',
+                'SELECT "id" FROM "facilities" WHERE "id" = ? AND "companyId" = ? FOR UPDATE',
+                'SELECT "id" FROM "facility_assignments" WHERE "userId" = ? AND "facilityId" = ? AND "companyId" = ? FOR UPDATE',
+                'SELECT "id" FROM "systems" WHERE "id" = ? AND "companyId" = ? FOR UPDATE',
+                'SELECT "id" FROM "parts" WHERE "id" = ? AND "companyId" = ? FOR NO KEY UPDATE',
+                'covering-order check',
+            ]);
+            expect(db.$executeRaw.mock.calls[0][1]).toBe(`planned-work-order:${COMPANY_ID}:${PART_ID}`);
+            expect(db.workOrder.create).toHaveBeenCalledTimes(1);
+        });
+
+        it('fails closed when the part moved to another facility before its lock was taken', async () => {
+            db.part.findFirst
+                .mockResolvedValueOnce(part)
+                .mockResolvedValueOnce({ ...part, system: { ...part.system, facilityId: FOREIGN_FACILITY_ID } });
+
+            await expect(checkAndTriggerPM(technician, PART_ID, 5000))
+                .rejects.toMatchObject({ status: 404, code: 'PART_NOT_FOUND' });
+
+            expect(db.pMThreshold.updateMany).not.toHaveBeenCalled();
+            expect(db.workOrder.create).not.toHaveBeenCalled();
+        });
+
+        it('locks a new threshold in the same top-down order without the scheduler lock', async () => {
+            await createPMThreshold(manager, { partId: PART_ID, name: 'Oil', triggerValue: 10 });
+
+            expect(db.$executeRaw).not.toHaveBeenCalled();
+            expect(locks.slice(-4)).toEqual([
+                'SELECT "id" FROM "facilities" WHERE "id" = ? AND "companyId" = ? FOR UPDATE',
+                'SELECT "id" FROM "facility_assignments" WHERE "userId" = ? AND "facilityId" = ? AND "companyId" = ? FOR UPDATE',
+                'SELECT "id" FROM "systems" WHERE "id" = ? AND "companyId" = ? FOR UPDATE',
+                'SELECT "id" FROM "parts" WHERE "id" = ? AND "companyId" = ? FOR NO KEY UPDATE',
+            ]);
+        });
     });
 
     it('fails closed for corrupt legacy threshold facility data', async () => {

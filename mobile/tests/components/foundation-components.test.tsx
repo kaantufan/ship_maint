@@ -1,7 +1,7 @@
 import { act, fireEvent, render, waitFor, within } from '@testing-library/react-native';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import * as Linking from 'expo-linking';
-import { Dimensions, Linking as NativeLinking, ScrollView, StyleSheet, Text } from 'react-native';
+import { Dimensions, Linking as NativeLinking, ScrollView, Share, StyleSheet, Text } from 'react-native';
 
 import AssetsRoute from '@/app/(tabs)/assets';
 import { AssetDetail } from '@/components/AssetsBoard';
@@ -49,6 +49,7 @@ const mockRuntime = {
     ? [mockFieldContext.facility, ...(mockSecondFacility ? [{ ...mockFieldContext.facility, id: '00000000-0000-4000-8000-0000000000f2', name: 'Vessel B' }] : [])]
     : []),
   logout: jest.fn(async () => undefined),
+  listUnsentWork: jest.fn(async (): Promise<readonly any[]> => []),
   requestAccountDeletion: jest.fn(async () => undefined),
   resumeOnline: jest.fn(async () => undefined),
   recoverSyncAttention: jest.fn(),
@@ -199,6 +200,7 @@ beforeEach(async () => {
     replayed: false,
   });
   mockRuntime.logout.mockReset().mockResolvedValue(undefined);
+  mockRuntime.listUnsentWork.mockReset().mockResolvedValue([]);
   mockRuntime.requestAccountDeletion.mockReset().mockResolvedValue(undefined);
   mockRuntime.resumeOnline.mockReset().mockResolvedValue(undefined);
   mockRuntime.recoverSyncAttention.mockReset().mockResolvedValue({
@@ -714,6 +716,75 @@ test('sign-out rejection records a fixed event and preserves the existing action
   expect(view.getByTestId('more-action-error')).not.toHaveTextContent('private runtime detail');
   diagnostic.mockRestore();
   enabled.mockRestore();
+  view.unmount();
+});
+
+test('sign-out with unsent work names the jobs and signs out only after an explicit confirmation', async () => {
+  const unsent = (localId: string, title: string, reason: string) => ({
+    localId, facilityId, workOrderId: null, title, assetName: null, status: 'QUEUED', reason,
+    completedAt: null, checklist: [], meterValue: null, comment: '', evidenceCount: 1,
+  });
+  mockRuntime.logout.mockClear();
+  mockRuntime.listUnsentWork.mockResolvedValue([
+    unsent('local-a', 'Bilge pump check', 'WAITING'),
+    unsent('local-b', 'Old frozen job', 'FROZEN'),
+  ]);
+  const view = renderWithQuery(<MorePanel />);
+  fireEvent.press(view.getByTestId('sign-out'));
+  await waitFor(() => expect(view.getByTestId('sign-out-unsent')).toBeOnTheScreen());
+  expect(view.getByTestId('sign-out-unsent-body')).toHaveTextContent(/Bilge pump check/);
+  expect(view.getByTestId('sign-out-unsent-body')).not.toHaveTextContent(/Old frozen job/);
+  expect(mockRuntime.logout).not.toHaveBeenCalled();
+  fireEvent.press(view.getByTestId('sign-out-unsent-cancel'));
+  await waitFor(() => expect(view.getByTestId('sign-out')).toBeOnTheScreen());
+  fireEvent.press(view.getByTestId('sign-out'));
+  await waitFor(() => expect(view.getByTestId('sign-out-confirm')).toBeOnTheScreen());
+  fireEvent.press(view.getByTestId('sign-out-confirm'));
+  await waitFor(() => expect(mockRuntime.logout).toHaveBeenCalledTimes(1));
+  // Frozen work cannot be lost by signing out, so it alone never asks.
+  mockRuntime.listUnsentWork.mockResolvedValue([unsent('local-b', 'Old frozen job', 'FROZEN')]);
+  view.unmount();
+  const frozenOnly = renderWithQuery(<MorePanel />);
+  await waitFor(() => expect(within(frozenOnly.getByTestId('unsent-work')).getByText('Old frozen job')).toBeOnTheScreen());
+  fireEvent.press(frozenOnly.getByTestId('sign-out'));
+  await waitFor(() => expect(mockRuntime.logout).toHaveBeenCalledTimes(2));
+  frozenOnly.unmount();
+});
+
+test('sign-out warns when unsent work cannot be checked, and sharing a frozen job asks first', async () => {
+  mockRuntime.logout.mockClear();
+  mockRuntime.listUnsentWork.mockRejectedValue(new Error('MOBILE_UNSENT_WORK_UNAVAILABLE'));
+  const unchecked = renderWithQuery(<MorePanel />);
+  fireEvent.press(unchecked.getByTestId('sign-out'));
+  await waitFor(() => expect(unchecked.getByTestId('sign-out-unsent-body'))
+    .toHaveTextContent(i18n.t('field.more.signOutCheckFailed')));
+  expect(mockRuntime.logout).not.toHaveBeenCalled();
+  unchecked.unmount();
+
+  const share = jest.spyOn(Share, 'share').mockResolvedValue({ action: 'sharedAction' } as never);
+  mockRuntime.listUnsentWork.mockResolvedValue([
+    {
+      localId: 'local-f', facilityId, workOrderId: null, title: 'Frozen pump job', assetName: null, status: 'QUEUED',
+      reason: 'FROZEN', completedAt: null, checklist: [], meterValue: null, comment: '', evidenceCount: 2,
+    },
+    {
+      localId: 'local-w', facilityId, workOrderId: null, title: 'Still sending', assetName: null, status: 'QUEUED',
+      reason: 'WAITING', completedAt: null, checklist: [], meterValue: null, comment: '', evidenceCount: 1,
+    },
+  ]);
+  const view = renderWithQuery(<MorePanel />);
+  await waitFor(() => expect(view.getByTestId('unsent-work-share-local-f')).toBeOnTheScreen());
+  // Work that can still be sent is never offered for sharing.
+  expect(view.queryByTestId('unsent-work-share-local-w')).toBeNull();
+  fireEvent.press(view.getByTestId('unsent-work-share-local-f'));
+  await waitFor(() => expect(view.getByTestId('unsent-work-share-notice-local-f'))
+    .toHaveTextContent(i18n.t('unsentWork.shareLeavesApp')));
+  expect(share).not.toHaveBeenCalled();
+  fireEvent.press(view.getByTestId('unsent-work-share-confirm-local-f'));
+  await waitFor(() => expect(share).toHaveBeenCalledWith(expect.objectContaining({
+    title: 'Frozen pump job', message: expect.stringContaining('Frozen pump job'),
+  })));
+  share.mockRestore();
   view.unmount();
 });
 

@@ -2,8 +2,9 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 
 const PUBLIC_ROUTES = [
-  '/tr/', '/tr/urun/', '/tr/cozumler/', '/tr/fiyatlandirma/', '/tr/kaynaklar/', '/tr/hakkimizda/', '/tr/iletisim/', '/tr/mobil/',
-  '/en/', '/en/product/', '/en/solutions/', '/en/pricing/', '/en/resources/', '/en/about/', '/en/contact/', '/en/mobile/',
+  // the two home pages are the 3D opening experience (experience.spec.ts)
+  '/tr/urun/', '/tr/cozumler/', '/tr/fiyatlandirma/', '/tr/kaynaklar/', '/tr/hakkimizda/', '/tr/iletisim/', '/tr/mobil/',
+  '/en/product/', '/en/solutions/', '/en/pricing/', '/en/resources/', '/en/about/', '/en/contact/', '/en/mobile/',
 ] as const;
 
 test('gateways retain named 44px locale controls and visible keyboard focus', async ({ browser }) => {
@@ -56,7 +57,7 @@ test('documents expose one H1, a focusable main target, and no data-entry forms'
 });
 
 test('inactive authored panels are hidden from focus after enhancement', async ({ page }) => {
-  for (const route of ['/tr/', '/tr/urun/']) {
+  for (const route of ['/tr/urun/', '/tr/cozumler/']) {
     await page.goto(route);
     const result = await page.evaluate(() => [...document.querySelectorAll('[hidden]')].map((panel) => ({
       hidden: (panel as HTMLElement).hidden,
@@ -92,7 +93,7 @@ test('the primary call to action keeps AA contrast, resting and hovered', async 
   const parse = (css: string) => (css.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number);
   const ratio = (a: number[], b: number[]) => { const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05); };
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.goto('/en/', { waitUntil: 'networkidle' });
+  await page.goto('/en/product/', { waitUntil: 'networkidle' });
   const button = page.locator('main .hero a.btn-accent').first();
   await expect(button).toBeVisible();
   const read = async () => button.evaluate((node) => ({ color: getComputedStyle(node).color, background: getComputedStyle(node).backgroundColor }));

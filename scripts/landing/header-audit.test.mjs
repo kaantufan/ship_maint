@@ -3,7 +3,8 @@ import test from 'node:test';
 import { auditLandingHeaders, inspectLandingHeaders } from './header-audit.mjs';
 
 const secureHeaders = new globalThis.Headers({
-  'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; manifest-src 'self'",
+  'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; frame-src 'self'; form-action 'none'; manifest-src 'self'",
+  'x-frame-options': 'SAMEORIGIN',
   'x-content-type-options': 'nosniff',
   'referrer-policy': 'no-referrer',
   'permissions-policy': 'accelerometer=(), autoplay=(), camera=(), display-capture=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()',
@@ -29,7 +30,7 @@ test('header audit rejects duplicate directives and script-src override directiv
   const duplicate = new globalThis.Headers(secureHeaders);
   duplicate.set(
     'content-security-policy',
-    "default-src 'none'; script-src * 'unsafe-inline'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; object-src *; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; manifest-src 'self'",
+    "default-src 'none'; script-src * 'unsafe-inline'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; object-src *; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; frame-src 'self'; form-action 'none'; manifest-src 'self'",
   );
   const duplicateFindings = inspectLandingHeaders(duplicate);
   assert.ok(duplicateFindings.some(({ detail }) => /script-src must be declared exactly once/.test(detail)));
@@ -106,4 +107,24 @@ test('header audit records a network failure as a release HOLD report', async ()
   assert.equal(result.result, 'HOLD');
   assert.equal(result.status, null);
   assert.match(result.findings[0].detail, /network unavailable/);
+});
+
+test('header audit allows framing only by the same origin', () => {
+  for (const [from, to, pattern] of [
+    ["frame-ancestors 'self'", "frame-ancestors 'none'", /frame-ancestors must be exactly 'self'/],
+    ["frame-ancestors 'self'", "frame-ancestors *", /frame-ancestors must be exactly 'self'/],
+    ["frame-src 'self'", "frame-src https://evil.example", /frame-src must be exactly 'self'/],
+  ]) {
+    const headers = new globalThis.Headers(secureHeaders);
+    headers.set('content-security-policy', secureHeaders.get('content-security-policy').replace(from, to));
+    assert.ok(inspectLandingHeaders(headers).some(({ detail }) => pattern.test(detail)), to);
+  }
+});
+
+test('header audit requires X-Frame-Options SAMEORIGIN, not DENY and not missing', () => {
+  for (const value of ['DENY', undefined]) {
+    const headers = new globalThis.Headers(secureHeaders);
+    if (value) headers.set('x-frame-options', value); else headers.delete('x-frame-options');
+    assert.ok(inspectLandingHeaders(headers).some(({ header }) => header === 'x-frame-options'), String(value));
+  }
 });

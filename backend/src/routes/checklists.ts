@@ -1,11 +1,13 @@
 import { Router, Request, Response } from 'express';
 import { authenticate, requireRole } from '../middleware';
 import * as checklistService from '../services/checklistService';
+import { FacilityScopeError } from '../services/facilityScopeService';
 
 const router = Router();
 
 function sendChecklistError(res: Response, error: unknown, fallback: string): void {
-    if (error instanceof checklistService.ChecklistContractError) {
+    // A scope refusal (e.g. a work order outside the actor's facilities) keeps its own status and code.
+    if (error instanceof checklistService.ChecklistContractError || error instanceof FacilityScopeError) {
         res.status(error.status).json({ error: { code: error.code, message: error.message } });
         return;
     }

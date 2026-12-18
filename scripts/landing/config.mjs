@@ -30,6 +30,16 @@ export const ROUTES = Object.freeze([
   Object.freeze({ id: 'mobile', tr: '/tr/mobil/', en: '/en/mobile/' }),
 ]);
 
+// Pages that only the prebuilt opening experience (scripts/landing/experience/) provides: the three sector pages. They are public,
+// indexable pages like the ROUTES above (sitemap, hreflang, SEO check), but their bytes come from the pinned package, not from v61-source.
+// The home pages (ROUTES 'home') are provided by the same package. Its screen document is noindex and in no route table.
+export const EXPERIENCE_ROUTES = Object.freeze([
+  Object.freeze({ id: 'sector-manufacturing', tr: '/tr/sektorler/uretim/', en: '/en/sectors/manufacturing/' }),
+  Object.freeze({ id: 'sector-water', tr: '/tr/sektorler/su/', en: '/en/sectors/water/' }),
+  Object.freeze({ id: 'sector-energy', tr: '/tr/sektorler/enerji/', en: '/en/sectors/energy/' }),
+]);
+export const EXPERIENCE_SCREEN_DOCUMENT = '/tr/ekran/';
+
 // Chrome-less copies of three legal documents for the mobile apps: the same text without
 // site navigation, product or pricing links. They are noindex, canonical to the normal page
 // and absent from the sitemap, so they are not part of ROUTES.
@@ -61,7 +71,7 @@ export const LEGACY_REDIRECTS = Object.freeze([
 
 export const AVAILABILITY_CONTRACT = Object.freeze({
   stage: 'open-free-plan',
-  pricing: 'announced-later',
+  pricing: 'list-prices-published',
   selfServeSignup: true,
 });
 
@@ -81,52 +91,77 @@ const page = ({ source, styles, scripts = [], titleTr, titleEn, descriptionTr, d
 export const V61_PAGES = Object.freeze({
   home: page({
     source: 'pages/home.html', styles: ['css/v6.css', 'css/motion.css'],
-    titleTr: 'Neryth | Gemiler için planlı bakım yazılımı',
-    titleEn: 'Neryth | Planned maintenance software for ships',
-    descriptionTr: 'Bakımı takvime ve çalışma saatine göre planlayın; klas sörveylerini, sertifikaları ve yedek parçayı gemi bazında yönetin. Ücretsiz başlayın.',
-    descriptionEn: 'Plan maintenance by calendar and running hours, track class surveys and certificates, and manage spares per vessel. Start free.',
+    titleTr: 'Neryth | Planlı bakım yönetimi yazılımı',
+    titleEn: 'Neryth | Planned maintenance management software',
+    descriptionTr: 'Planlı bakımı takvime ve çalışma saatine göre yönetin. İş emirleri, yedek parça ve sertifika kayıtları tek çalışma alanında; gemiler ve tesisler için.',
+    descriptionEn: 'Manage planned maintenance by calendar and running hours. Work orders, spare parts and certificate records in one workspace, for vessels and facilities.',
   }),
   product: page({
     source: 'pages/product.html', styles: ['css/v6.css', 'css/pages.css', 'css/motion.css'],
-    titleTr: 'Gemi bakım yazılımı özellikleri | Neryth', titleEn: 'Ship maintenance software features | Neryth',
+    titleTr: 'Planlı bakım ve iş emirleri | Neryth', titleEn: 'Planned maintenance and work orders | Neryth',
     descriptionTr: 'İş emirleri, planlı bakım, kontrol listeleri, yedek parça, sertifika ve klas sörvey takibi; gemideki ve ofisteki teknik ekip için tek çalışma alanında.',
     descriptionEn: 'Jobs, planned maintenance, checklists, spares, certificates and class surveys in one workspace for technical teams on board and ashore.',
   }),
   solutions: page({
-    source: 'pages/solutions.html', styles: ['css/v6.css', 'css/motion.css'],
-    titleTr: 'Denizcilik ve diğer sektörler | Neryth', titleEn: 'Maritime and other sectors | Neryth',
-    descriptionTr: 'Neryth önce denizcilik için geliştirildi. Gemilerin ve diğer endüstriyel tesislerin planlı bakımı tek çalışma alanında.',
-    descriptionEn: 'Neryth is built maritime first. See how vessels and other industrial sites run planned maintenance in one workspace.',
+    source: 'pages/solutions.html', styles: ['css/v6.css', 'css/pages.css', 'css/motion.css'],
+    titleTr: 'Gemi tiplerine göre çözümler | Neryth', titleEn: 'Solutions by vessel type | Neryth',
+    descriptionTr: 'Koster, römorkör, feribot ve yat filoları için gemi bazında planlı bakım, sertifika ve yedek parça.',
+    descriptionEn: 'Per-vessel planned maintenance, certificates and spares for coaster, tug, ferry and yacht fleets.',
   }),
   pricing: page({
     source: 'pages/pricing.html', styles: ['css/v6.css', 'css/pages.css', 'css/motion.css'],
-    titleTr: 'Fiyatlandırma ve ücretsiz paket | Neryth', titleEn: 'Pricing and Free plan | Neryth',
-    descriptionTr: 'Gemi veya tesis için kartsız ve süre sınırı olmayan Free paketle başlayın. Ücretli paketler henüz açık değil; planlanan paketlerin limitlerini karşılaştırın.',
-    descriptionEn: 'Start on the Free plan for a vessel or site, with no card and no time limit. Paid plans are not open yet; compare the limits of each planned tier.',
+    titleTr: 'Fiyatlandırma | Neryth', titleEn: 'Pricing | Neryth',
+    descriptionTr: 'Ekibinize göre aylık paketler: Starter ve Professional; gemi sayısı fiyatı değiştirmez. Bir gemi için kartsız Free paket ya da 30 günlük ücretsiz pilot.',
+    descriptionEn: 'Monthly plans by team size: Starter and Professional; vessel count does not change the price. A cardless Free plan for one vessel, or a free 30-day pilot.',
   }),
   resources: page({
     source: 'pages/resources.html', styles: ['css/v6.css', 'css/pages.css', 'css/motion.css'],
-    titleTr: 'Gemi bakım ekipleri için yanıtlar | Neryth', titleEn: 'Answers for ship maintenance teams | Neryth',
+    titleTr: 'Kaynaklar ve sık sorulan sorular | Neryth', titleEn: 'Resources and FAQ | Neryth',
     descriptionTr: 'Planlı bakım, klas sörveyi, sertifika, yedek parça ve Free paket hakkında gemi işletmecileri ve teknik ekipler için yanıtlar.',
     descriptionEn: 'Answers on planned maintenance, class surveys, certificates, spare parts and the Free plan, for ship managers and technical teams.',
   }),
   about: page({
     source: 'pages/about.html', styles: ['css/v6.css', 'css/pages.css', 'css/motion.css'],
-    titleTr: 'Hakkımızda | Neryth bakım yazılımı ekibi', titleEn: 'About Neryth | Maintenance software team',
-    descriptionTr: 'Neryth, Türkiye’de küçük bir ekip tarafından, teknik ekiplere gemide ve karada yapılan bakım işlerinin net bir kaydını sunmak için geliştiriliyor.',
-    descriptionEn: 'Neryth is built by a small team in Türkiye to give technical teams a clearer record of maintenance work on vessels and ashore.',
+    titleTr: 'Hakkımızda | Neryth', titleEn: 'About | Neryth',
+    descriptionTr: 'Neryth, Türkiye’de küçük bir ekip tarafından, gemideki ve ofisteki teknik ekibe bakım işlerinin net bir kaydını sunmak için geliştiriliyor.',
+    descriptionEn: 'Neryth is built by a small team in Türkiye to give the technical team on board and in the office a clearer record of maintenance work.',
   }),
   contact: page({
     source: 'pages/contact.html', styles: ['css/v6.css', 'css/pages.css', 'css/motion.css'],
-    titleTr: 'İletişim | Tanıtım görüşmesi isteyin | Neryth', titleEn: 'Contact | Request a walkthrough | Neryth',
-    descriptionTr: 'Filonuzu ve mevcut bakım sürecinizi anlatın. Size uygun olana göre bir tanıtım görüşmesi ya da Free paketle başlama önerisiyle dönelim.',
-    descriptionEn: 'Tell us about your fleet and current maintenance process. We reply with a walkthrough or a suggestion to start on the Free plan, whichever fits.',
+    titleTr: 'İletişim | Neryth', titleEn: 'Contact | Neryth',
+    descriptionTr: 'Filonuzu ve mevcut bakım sürecinizi anlatın. Tanıtım görüşmesiyle başlayalım; isterseniz tüm filonuzda 30 günlük ücretsiz pilotla deneyin.',
+    descriptionEn: 'Tell us about your fleet and current maintenance process. We start with a walkthrough, and you can try Neryth free for 30 days on your whole fleet.',
   }),
   mobile: page({
     source: 'pages/mobile.html', styles: ['css/v6.css', 'css/pages.css', 'css/motion.css'],
-    titleTr: 'Mobil uygulama | Android ve iPhone | Neryth', titleEn: 'Mobile app | Android and iPhone | Neryth',
+    titleTr: 'Mobil uygulama | Neryth', titleEn: 'Mobile app | Neryth',
     descriptionTr: 'Gemideki ekip için Neryth mobil uygulaması. Android pilot sürümünü doğrudan indirin; iPhone için Apple TestFlight davetini isteyin.',
     descriptionEn: 'The Neryth mobile app for the crew on board. Download the Android pilot build directly, or ask for an Apple TestFlight invitation for iPhone.',
+  }),
+});
+
+// Title and description of the experience's sector pages. The pinned HTML must carry exactly these (seo-check).
+const experiencePage = ({ titleTr, titleEn, descriptionTr, descriptionEn }) => Object.freeze({
+  metadata: Object.freeze({
+    tr: Object.freeze({ title: titleTr, description: descriptionTr }),
+    en: Object.freeze({ title: titleEn, description: descriptionEn }),
+  }),
+});
+export const EXPERIENCE_PAGES = Object.freeze({
+  'sector-manufacturing': experiencePage({
+    titleTr: 'Fabrikalar için bakım yazılımı | Neryth', titleEn: 'Maintenance software for factories | Neryth',
+    descriptionTr: 'Makine bakımını takvime ve çalışma saatine göre planlayın. İş emirleri, kontrol listeleri ve yedek parça, fabrika bazında tek sistemde.',
+    descriptionEn: 'Plan machine maintenance by calendar and running hours. Work orders, checklists and spare parts for each plant in one system.',
+  }),
+  'sector-water': experiencePage({
+    titleTr: 'Su ve atık su tesisleri için bakım yazılımı | Neryth', titleEn: 'Maintenance software for water utilities | Neryth',
+    descriptionTr: 'Pompa istasyonu ve arıtma tesisi bakımını takvime ve çalışma saatine göre planlayın. İş emirleri, kontrol listeleri ve yedek parça tek sistemde.',
+    descriptionEn: 'Plan pump station and treatment plant maintenance by calendar and running hours. Work orders, checklists and spare parts in one system.',
+  }),
+  'sector-energy': experiencePage({
+    titleTr: 'Enerji santralleri için bakım yazılımı | Neryth', titleEn: 'Maintenance software for power plants | Neryth',
+    descriptionTr: 'Türbin ve jeneratör bakımını takvime ve çalışma saatine göre planlayın. İş emirleri, kontrol listeleri ve yedek parça, santral bazında tek sistemde.',
+    descriptionEn: 'Plan turbine and generator maintenance by calendar and running hours. Work orders, checklists and spare parts for each plant in one system.',
   }),
 });
 
@@ -135,14 +170,17 @@ export const V61_PAGES = Object.freeze({
 // reproducible; bump the entry when the page copy changes. Legal pages use the
 // effectiveDate of their own document instead.
 export const PAGE_LASTMOD = Object.freeze({
-  home: '2026-11-14',
-  product: '2026-11-14',
-  solutions: '2026-11-14',
-  pricing: '2026-11-14',
-  resources: '2026-11-14',
-  about: '2026-11-14',
-  contact: '2026-11-14',
+  home: '2026-12-18',
+  product: '2026-12-01',
+  solutions: '2026-12-01',
+  pricing: '2026-12-17',
+  resources: '2026-12-17',
+  about: '2026-12-01',
+  contact: '2026-12-01',
   mobile: '2026-11-14',
+  'sector-manufacturing': '2026-12-18',
+  'sector-water': '2026-12-18',
+  'sector-energy': '2026-12-18',
 });
 
 // The one place that describes the downloadable Android pilot build. The mobile
@@ -162,38 +200,16 @@ export const MOBILE_APP = Object.freeze({
   }),
 });
 
-// English fragment ids for the Turkish sector anchors (SEO-21). Turkish pages keep the Turkish ids.
+// English fragment ids for the Turkish fleet-type anchors on the solutions page (SEO-21). Turkish pages keep the Turkish ids.
 export const SECTOR_ANCHORS_EN = Object.freeze({
-  denizcilik: 'maritime',
-  havacilik: 'aviation',
-  uretim: 'manufacturing',
-  tesis: 'facility-management',
-  lojistik: 'transportation',
-  enerji: 'energy',
-  telekom: 'telecommunications',
-  tarim: 'agriculture',
-  insaat: 'construction',
-  'su-atik': 'water-wastewater',
-  genel: 'general',
+  'kuru-yuk': 'dry-cargo',
+  romorkor: 'tugs',
+  yolcu: 'passenger',
+  yat: 'yachts',
 });
 
 export const APPROVED_V61_IMAGES = Object.freeze({
   'hero.jpg': '31c818210fa772b6064e5526442e300e56743fcd21e02234d1f217b66ca8f6b1',
-  'manifesto.jpg': 'a9b4733caab474558727fd4cd7568eb886e4b1228053f8eedc73733adc41deea',
-  'end-frame.jpg': 'ca4f464721da387d89bc24cce5dfaa785dfee0c2a53f37115c8b6f9997425c36',
-  'roles/product-engineering.jpg': '46d434c851f940da550fb3f033922f5a3251b6e27a95ed61989935e547ec45aa',
-  'roles/product-strategy.jpg': '2b32af7fcb121a443f2cc093aefe2e8dc186ae9dcdeff4789a0cf9f18cebac90',
-  'sectors/denizcilik.jpg': 'c3336b4294d2df13421d068344d976b557b97c6629e3aa2edf752184afae2399',
-  'sectors/enerji.jpg': 'b34114e15dea3988bcd57ea0e8e2a1030a4f3b428633b95a5f0bcfea483d5e2b',
-  'sectors/genel.jpg': '2f3649f03f156331dd0bcc60845a823799f162312aab36bcd0b53a169fac18cc',
-  'sectors/havacilik.jpg': 'd287689d92a162544d55d50975cf0461ee072c22ee208ef2bada9ea51e05aa55',
-  'sectors/insaat.jpg': '2e004b3d021241ed480fe9b484e2ea0a66c0fce9a9e3eaa798384f5af8d812f2',
-  'sectors/lojistik.jpg': 'aa5ebb6a0164edc32b49c401d44a9f32d88c6efa1d744d1db4e4a404289a8298',
-  'sectors/su-atik.jpg': 'c433680710904af4c5db20073da641a2a62176c82637c138c0ca6ff28c9370ff',
-  'sectors/tarim.jpg': '585c3255bde09127dd462c498a9f1ec94e56d159738c04ab9c2f9f569d98f4a2',
-  'sectors/telekom.jpg': '5bf9cd0688b67bd9b8ff96d2e0426316d8b65672a3672308720daaf6633301ac',
-  'sectors/tesis.jpg': 'eaeef4e7062419f06d7a32876c2deec9654925f8fb759fe21900a0bdc92ff1cc',
-  'sectors/uretim.jpg': '45cdc0ee1049d11556218ebead4af61615b9b1285e0a57981acefd95d07b7932',
 });
 
 // Pixel size of the approved hero photograph used as the share image (verified in build.test.mjs).

@@ -246,4 +246,23 @@ describe('WorkOrderMaterials inventory state handling', () => {
         );
         expect(screen.queryByRole('button', { name: 'common.add' })).not.toBeInTheDocument();
     });
+
+    it('offers return but not consume on a cancelled order', async () => {
+        mocks.materialsGet.mockResolvedValue({ data: {
+            lines: [{
+                id: 'line-1', inventoryItemId: 'item-1', itemNameSnapshot: 'Filter', unitSnapshot: 'pcs',
+                issuedQuantity: '2', returnedQuantity: '0', version: 1,
+                inventoryItem: { id: 'item-1', name: 'Filter', unit: 'pcs', version: 5 },
+            }],
+            movements: [], bomApplied: false, bomAppliedAt: null,
+        } });
+        render(
+            <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+                <WorkOrderMaterials workOrderId="work-order-cancelled" facilityId="facility-1" canEdit isFinished canReturn />
+            </QueryClientProvider>,
+        );
+        expect(await screen.findByRole('button', { name: 'common.update' })).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'common.add' })).not.toBeInTheDocument();
+        expect(mocks.inventoryGetAll).not.toHaveBeenCalled();
+    });
 });

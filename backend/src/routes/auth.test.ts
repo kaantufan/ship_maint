@@ -4,7 +4,7 @@ import { createMockReq, createMockRes, createMockUser, createMockPersonnel } fro
 // ============================================
 // Hoisted mocks — available inside vi.mock factories
 // ============================================
-const { mockPrisma, mockGetTenantPrisma, mockAuthService, mockWorkspaceLoginService, mockBcrypt, mockJwt, mockLogger, mockEmailService, mockPasswordUtil, mockDisconnectPersonnelSockets, mockInvalidateUserCache, MockDeviceLimitReachedError, MockRefreshAlreadyRotatedError, MockRevocationStoreUnavailableError } = vi.hoisted(() => {
+const { mockPrisma, mockGetTenantPrisma, mockAuthService, mockWorkspaceLoginService, mockBcrypt, mockJwt, mockLogger, mockPasswordUtil, mockDisconnectPersonnelSockets, mockInvalidateUserCache, MockDeviceLimitReachedError, MockRefreshAlreadyRotatedError, MockRevocationStoreUnavailableError } = vi.hoisted(() => {
     class MockDeviceLimitReachedError extends Error {
         readonly code = 'DEVICE_LIMIT_REACHED';
         constructor(readonly maxDevices: number) {
@@ -60,6 +60,8 @@ const { mockPrisma, mockGetTenantPrisma, mockAuthService, mockWorkspaceLoginServ
             findFirst: vi.fn().mockResolvedValue(null),
             create: vi.fn().mockResolvedValue({ id: 'security-outbox-1' }),
             updateMany: vi.fn().mockResolvedValue({ count: 1 })},
+        activityLog: {
+            create: vi.fn().mockResolvedValue({})},
         $queryRaw: vi.fn().mockResolvedValue([]),
         $transaction: vi.fn(),
     };
@@ -105,13 +107,6 @@ const { mockPrisma, mockGetTenantPrisma, mockAuthService, mockWorkspaceLoginServ
         error: vi.fn(),
         debug: vi.fn()};
 
-    const mockEmailService = {
-        sendNewDeviceAlert: vi.fn().mockResolvedValue(true),
-        sendVerificationEmail: vi.fn().mockResolvedValue(true),
-        sendPasswordEmail: vi.fn().mockResolvedValue(true),
-        sendPasswordResetEmail: vi.fn().mockResolvedValue(true),
-        sendWelcomeEmailWithDetails: vi.fn().mockResolvedValue(true)};
-
     const mockPasswordUtil = {
         generateSecurePassword: vi.fn().mockReturnValue('SecureP@ss123')};
 
@@ -123,7 +118,6 @@ const { mockPrisma, mockGetTenantPrisma, mockAuthService, mockWorkspaceLoginServ
         mockBcrypt,
         mockJwt,
         mockLogger,
-        mockEmailService,
         mockPasswordUtil,
         mockDisconnectPersonnelSockets: vi.fn(),
         mockInvalidateUserCache: vi.fn(),
@@ -184,18 +178,10 @@ vi.mock('../middleware/auth', () => ({
     authenticate: vi.fn(),
     authenticateAdmin: vi.fn(),
     authorize: vi.fn(),
-    checkFacilityAccess: vi.fn(),
     checkPartAccess: vi.fn(),
     hasPermission: vi.fn(),
     requireAdminStepUp: vi.fn((_req: any, _res: any, next: any) => next()),
 }));
-
-vi.mock('../services/emailService', () => ({
-    sendNewDeviceAlert: mockEmailService.sendNewDeviceAlert,
-    sendVerificationEmail: mockEmailService.sendVerificationEmail,
-    sendPasswordEmail: mockEmailService.sendPasswordEmail,
-    sendPasswordResetEmail: mockEmailService.sendPasswordResetEmail,
-    sendWelcomeEmailWithDetails: mockEmailService.sendWelcomeEmailWithDetails}));
 
 const { mockCheckEmailDeliverability } = vi.hoisted(() => ({ mockCheckEmailDeliverability: vi.fn() }));
 vi.mock('../utils/emailDeliverability', () => ({ checkEmailDeliverability: mockCheckEmailDeliverability }));
@@ -359,6 +345,11 @@ function buildMockDbUser(overrides: Record<string, any> = {}) {
         ...overrides};
 }
 
+/** Item 4: the security rows written to the tenant activity log, newest last. */
+function activityRows(): Array<Record<string, unknown>> {
+    return mockPrisma.activityLog.create.mock.calls.map(([args]) => args.data);
+}
+
 function buildMockLoginSession(overrides: Record<string, any> = {}) {
     const user = buildMockDbUser();
     return {
@@ -502,6 +493,9 @@ describe('Auth Routes', () => {
             expect(res.body.error.code).toBe('ACCOUNT_LOCKED');
             // N-4: the lockout is evaluated for the caller's own network.
             expect(mockAuthService.checkAccountLock).toHaveBeenCalledWith('test@example.com', 'company-1', '203.0.113.9');
+            // The lockout bounds the failure rows: a locked account writes neither an attempt nor an activity row.
+            expect(mockAuthService.recordLoginAttempt).not.toHaveBeenCalled();
+            expect(activityRows()).toEqual([]);
         });
 
         it('requires an organization before any shared-host user lookup', async () => {
@@ -704,6 +698,44 @@ describe('Auth Routes', () => {
             });
         });
 
+        it('records a wrong password against the known tenant user without the password', async () => {
+            mockPrisma.user.findUnique.mockResolvedValue(buildMockDbUser());
+            mockBcrypt.compare.mockResolvedValue(false);
+
+            const req = createMockReq({
+                method: 'POST',
+                body: { identifier: 'test@example.com', password: 'wrongpassword' },
+                tenantId: 'company-1',
+                headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' }});
+            const res = buildRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(401);
+            expect(res.body.error.message).toBe('Invalid credentials');
+            expect(activityRows()).toEqual([expect.objectContaining({
+                userId: 'user-1', companyId: 'company-1', eventCode: 'USER_LOGIN', outcome: 'FAILURE',
+                metadata: expect.objectContaining({ reason: 'INVALID_PASSWORD' }),
+            })]);
+            expect(JSON.stringify(activityRows())).not.toContain('wrongpassword');
+        });
+
+        it('writes no activity row for an unknown account (nothing to attribute it to)', async () => {
+            mockPrisma.user.findUnique.mockResolvedValue(null);
+
+            const req = createMockReq({
+                method: 'POST',
+                body: { identifier: 'nobody@example.com', password: 'wrongpassword' },
+                tenantId: 'company-1',
+                headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' }});
+            const res = buildRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(401);
+            expect(mockPrisma.activityLog.create).not.toHaveBeenCalled();
+        });
+
         it('should return 401 for wrong password', async () => {
             mockPrisma.user.findFirst.mockResolvedValue(buildMockDbUser());
             mockBcrypt.compare.mockResolvedValue(false);
@@ -795,6 +827,11 @@ describe('Auth Routes', () => {
             expect(mockAuthService.recordLoginAttempt).toHaveBeenCalledWith(
                 'test@example.com', '127.0.0.1', true, 'company-1', expect.any(String)
             );
+            expect(activityRows()).toEqual([expect.objectContaining({
+                userId: 'user-1', companyId: 'company-1', action: 'LOGIN', eventCode: 'USER_LOGIN',
+                category: 'USER_SESSION', entityType: 'User', entityId: 'user-1', outcome: 'SUCCESS',
+            })]);
+            expect(JSON.stringify(activityRows())).not.toMatch(/mock-access-token|mock-refresh-token|password123/);
             expect(mockPrisma.user.findUnique).toHaveBeenCalledWith(expect.objectContaining({
                 include: expect.objectContaining({
                     rank: {
@@ -936,7 +973,6 @@ describe('Auth Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(200);
-            expect(mockEmailService.sendNewDeviceAlert).not.toHaveBeenCalled();
         });
 
         it('should update existing device session on same device login', async () => {
@@ -961,8 +997,24 @@ describe('Auth Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(200);
-            // No new device alert
-            expect(mockEmailService.sendNewDeviceAlert).not.toHaveBeenCalled();
+        });
+
+        it('drops the user sockets and cached authorization when the login invalidated the access of a retired session', async () => {
+            mockPrisma.user.findUnique.mockResolvedValue(buildMockDbUser());
+            mockBcrypt.compare.mockResolvedValue(true);
+            mockAuthService.generateLoginSession.mockResolvedValue(buildMockLoginSession({ staleDeviceAccessRevoked: true }));
+            const req = createMockReq({
+                method: 'POST',
+                body: { identifier: 'test@example.com', password: 'password123' },
+                tenantId: 'company-1',
+                headers: { 'user-agent': 'Chrome/120', 'content-type': 'application/json' }});
+            const res = buildRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(200);
+            expect(mockInvalidateUserCache).toHaveBeenCalledWith('user-1');
+            expect(mockDisconnectPersonnelSockets).toHaveBeenCalledWith('company-1', ['user-1'], 'device-session-removed');
         });
 
         it('returns the canonical device-limit contract without evicting a session', async () => {
@@ -1213,6 +1265,7 @@ describe('Auth Routes', () => {
             expect(res.statusCode).toBe(200);
             expect(mockAuthService.revokeAccessToken).not.toHaveBeenCalled();
             expect(mockDisconnectPersonnelSockets).not.toHaveBeenCalled();
+            expect(mockPrisma.activityLog.create).not.toHaveBeenCalled();
         });
 
         it('revokes a valid access token and disconnects its open sockets', async () => {
@@ -1236,6 +1289,10 @@ describe('Auth Routes', () => {
                 ['user-1'],
                 'session-logged-out',
             );
+            expect(activityRows()).toEqual([expect.objectContaining({
+                userId: 'user-1', companyId: 'company-1', action: 'LOGOUT', eventCode: 'USER_LOGOUT', outcome: 'SUCCESS',
+            })]);
+            expect(JSON.stringify(activityRows())).not.toContain('valid-access-token');
         });
 
         it('fails logout closed when durable access-token revocation is unavailable', async () => {
@@ -1372,6 +1429,11 @@ describe('Auth Routes', () => {
                 'all-sessions-logged-out',
             );
             expect((res as any).clearCookie).toHaveBeenCalled();
+            // Authenticated route: the audit middleware writes this context after res.json.
+            expect(req.activityContext).toMatchObject({
+                eventCode: 'SESSION_REVOKED', category: 'USER_SESSION', entityType: 'User', entityId: 'user-1',
+                safeMetadata: { scope: 'all-sessions' },
+            });
         });
 
         it('should return 500 if the atomic logout transaction fails', async () => {
@@ -2007,6 +2069,10 @@ describe('Auth Routes', () => {
             expect(mockDisconnectPersonnelSockets).toHaveBeenCalledWith(
                 'company-1', ['user-1'], 'password-changed',
             );
+            expect(req.activityContext).toMatchObject({
+                eventCode: 'PASSWORD_CHANGED', category: 'USER_SESSION', entityType: 'User', entityId: 'user-1',
+            });
+            expect(JSON.stringify(req.activityContext)).not.toMatch(/oldpass123|NewPass123/);
         });
 
         it('should handle internal error in change-password', async () => {
@@ -2337,7 +2403,6 @@ describe('Auth Routes', () => {
             expect(res.body.expiresIn).toBe(1800);
             // No password generated and no credential email sent anymore
             expect(mockPasswordUtil.generateSecurePassword).not.toHaveBeenCalled();
-            expect(mockEmailService.sendWelcomeEmailWithDetails).not.toHaveBeenCalled();
             // User updated: emailVerified true, verification token cleared, NO passwordHash
             expect(mockPrisma.user.updateMany).toHaveBeenCalledWith(
                 expect.objectContaining({
@@ -2353,6 +2418,8 @@ describe('Auth Routes', () => {
             );
             const updateArg = mockPrisma.user.updateMany.mock.calls[0][0];
             expect(updateArg.data.passwordHash).toBeUndefined();
+            // Invited users have no password yet; only self-registered owners are reset.
+            expect(mockPrisma.user.update).not.toHaveBeenCalled();
             expect(mockPrisma.$queryRaw).toHaveBeenCalledTimes(1);
             expect(mockJwt.sign).toHaveBeenCalledWith(
                 expect.objectContaining({
@@ -2364,9 +2431,11 @@ describe('Auth Routes', () => {
                 expect.any(String),
                 { algorithm: 'HS256', expiresIn: '30m' },
             );
+            // An invited user's token never carries the owner claim (D-4).
+            expect(mockJwt.sign.mock.calls[0][0]).not.toHaveProperty('flow');
         });
 
-        it('keeps a self-registered owner pending and returns the manual approval contract', async () => {
+        it('keeps a self-registered owner pending, discards the sign-up password and issues a setup token', async () => {
             const now = Date.now();
             const verificationToken = 'self-registration-verification-token-1234';
             const current = buildMockDbUser({
@@ -2447,6 +2516,8 @@ describe('Auth Routes', () => {
                 id: current.id,
                 companyId: current.companyId,
             });
+            mockBcrypt.hash.mockResolvedValueOnce('unusable-after-verification');
+            mockJwt.sign.mockReturnValueOnce('evaluation-setup-token');
 
             const res = buildRes();
             await handler(createMockReq({
@@ -2461,14 +2532,24 @@ describe('Auth Routes', () => {
                 status: 'PENDING_ADMIN_APPROVAL',
                 registrationOutcome: 'PENDING_ADMIN_APPROVAL',
                 message: 'Email verified. Your 30-day evaluation request is awaiting administrator approval.',
+                setupToken: 'evaluation-setup-token',
+                expiresIn: 1800,
             });
-            expect(res.body).not.toHaveProperty('setupToken');
             expect(tenantDb.user.updateMany.mock.calls[0][0].data.status).toBeUndefined();
             expect(tenantDb.company.updateMany).not.toHaveBeenCalled();
-            expect(mockJwt.sign).not.toHaveBeenCalled();
+            // AUTHN-16: the sign-up password never survives verification.
+            expect(tenantDb.user.update).toHaveBeenCalledWith({
+                where: { id: 'self-owner-1' },
+                data: { passwordHash: 'unusable-after-verification' },
+            });
+            expect(mockJwt.sign).toHaveBeenCalledWith(
+                expect.objectContaining({ userId: 'self-owner-1', scope: 'set-password', flow: 'self-registration' }),
+                expect.any(String),
+                { algorithm: 'HS256', expiresIn: '30m' },
+            );
         });
 
-        it('activates an open sign-up Free owner on verification and reports registrationOutcome ACTIVE', async () => {
+        it('activates an open sign-up Free owner but makes the mailbox owner choose the password (AUTHN-16)', async () => {
             const now = Date.now();
             const verificationToken = 'open-signup-verification-token-1234';
             const current = buildMockDbUser({
@@ -2547,6 +2628,8 @@ describe('Auth Routes', () => {
             tenantDb.$transaction = vi.fn((callback: (tx: typeof tenantDb) => unknown) => callback(tenantDb));
             mockGetTenantPrisma.mockReturnValueOnce(tenantDb);
             mockPrisma.user.findFirst.mockResolvedValueOnce({ id: current.id, companyId: current.companyId });
+            mockBcrypt.hash.mockResolvedValueOnce('unusable-after-verification');
+            mockJwt.sign.mockReturnValueOnce('free-owner-setup-token');
 
             const res = buildRes();
             await handler(createMockReq({ method: 'POST', body: { token: verificationToken } }), res);
@@ -2554,9 +2637,18 @@ describe('Auth Routes', () => {
             expect(res.statusCode).toBe(200);
             expect(res.body).toEqual({
                 success: true,
-                message: 'Email verified. Your account is now active; please sign in.',
-                active: true,
-                registrationOutcome: 'ACTIVE',
+                message: 'Email verified. Please set your password to complete registration.',
+                setupToken: 'free-owner-setup-token',
+                expiresIn: 1800,
+            });
+            expect(res.body).not.toHaveProperty('registrationOutcome');
+            expect(res.body).not.toHaveProperty('active');
+            // The password chosen at sign-up (possibly by someone else) is replaced by a
+            // hash of 32 random bytes inside the verification transaction.
+            expect(mockBcrypt.hash).toHaveBeenCalledWith(expect.stringMatching(/^[A-Za-z0-9_-]{43}$/), 12);
+            expect(tenantDb.user.update).toHaveBeenCalledWith({
+                where: { id: 'free-owner-1' },
+                data: { passwordHash: 'unusable-after-verification' },
             });
             expect(tenantDb.company.updateMany).toHaveBeenCalledWith(expect.objectContaining({
                 data: expect.objectContaining({
@@ -2567,7 +2659,11 @@ describe('Auth Routes', () => {
                 data: expect.objectContaining({ status: 'ACTIVE', trialEndsAt: null, currentPeriodEnd: null }),
             }));
             expect(tenantDb.notificationOutbox.create).not.toHaveBeenCalled();
-            expect(mockJwt.sign).not.toHaveBeenCalled();
+            expect(mockJwt.sign).toHaveBeenCalledWith(
+                expect.objectContaining({ userId: 'free-owner-1', scope: 'set-password', authzVersion: expect.any(String), flow: 'self-registration' }),
+                expect.any(String),
+                { algorithm: 'HS256', expiresIn: '30m' },
+            );
         });
 
         it.each([
@@ -2927,6 +3023,205 @@ describe('Auth Routes', () => {
             expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalled();
             expect(mockPrisma.deviceSession.updateMany).toHaveBeenCalled();
         });
+
+        // AUTHN-16: after verification a self-registered owner holds an unusable hash.
+        function verifiedSelfRegisteredOwner(overrides: Record<string, unknown>) {
+            return buildMockDbUser({
+                id: 'self-owner-setup',
+                companyId: 'company-1',
+                role: 'ADMIN',
+                invitedById: null,
+                passwordHash: '$2a$12$unusable-after-verification',
+                emailVerified: true,
+                updatedAt: new Date('2026-07-14T00:00:00.005Z'),
+                ...overrides,
+            });
+        }
+
+        it('lets the verified mailbox owner of an open sign-up set the password without touching activation', async () => {
+            const current = verifiedSelfRegisteredOwner({ status: 'APPROVED', isActive: true });
+            mockJwt.verify.mockReturnValue({
+                userId: current.id,
+                companyId: current.companyId,
+                scope: 'set-password',
+                authzVersion: buildUserAuthorizationVersion(current),
+                flow: 'self-registration',
+            });
+            mockPrisma.user.findUnique.mockResolvedValue(current);
+            mockPrisma.user.findFirst.mockResolvedValue(current);
+
+            const res = buildRes();
+            await handler(createMockReq({
+                method: 'POST',
+                body: { setupToken: 'self-owner-setup-token-value-long', password: 'StrongPassword1' },
+            }), res);
+
+            expect(res.statusCode).toBe(200);
+            expect(mockPrisma.user.update).toHaveBeenCalledWith({
+                where: { id: current.id },
+                data: { passwordHash: 'hashed-password' },
+            });
+            expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalled();
+            expect(activityRows()).toEqual([expect.objectContaining({
+                userId: 'self-owner-setup', eventCode: 'PASSWORD_CHANGED', outcome: 'SUCCESS',
+                metadata: expect.objectContaining({ flow: 'initial-setup' }),
+            })]);
+        });
+
+        it('Y-3: writes the proof row inside the password transaction and fails the request if it cannot', async () => {
+            const current = verifiedSelfRegisteredOwner({ status: 'APPROVED', isActive: true });
+            mockJwt.verify.mockReturnValue({
+                userId: current.id,
+                companyId: current.companyId,
+                scope: 'set-password',
+                authzVersion: buildUserAuthorizationVersion(current),
+                flow: 'self-registration',
+            });
+            mockPrisma.user.findUnique.mockResolvedValue(current);
+            mockPrisma.user.findFirst.mockResolvedValue(current);
+            const txClient = { ...mockPrisma, activityLog: { create: vi.fn().mockRejectedValue(new Error('pool exhausted')) } };
+            mockPrisma.$transaction.mockImplementationOnce((callback: (tx: typeof txClient) => unknown) => callback(txClient));
+
+            const res = buildRes();
+            await handler(createMockReq({
+                method: 'POST',
+                body: { setupToken: 'self-owner-setup-token-value-long', password: 'StrongPassword1' },
+            }), res);
+
+            // A real transaction rolls the hash back with the row; the owner is told it failed and can retry.
+            expect(res.statusCode).toBe(500);
+            expect(txClient.activityLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+                companyId: 'company-1', entityId: current.id, eventCode: 'PASSWORD_CHANGED', outcome: 'SUCCESS',
+                metadata: expect.objectContaining({ flow: 'initial-setup' }),
+            }) });
+            // Not written outside the transaction either.
+            expect(mockPrisma.activityLog.create).not.toHaveBeenCalled();
+        });
+
+        it('lets a verified evaluation owner set the password while approval is pending, without approving', async () => {
+            const current = verifiedSelfRegisteredOwner({ status: 'PENDING', isActive: false });
+            mockJwt.verify.mockReturnValue({
+                userId: current.id,
+                companyId: current.companyId,
+                scope: 'set-password',
+                authzVersion: buildUserAuthorizationVersion(current),
+                flow: 'self-registration',
+            });
+            mockPrisma.user.findUnique.mockResolvedValue(current);
+            mockPrisma.user.findFirst.mockResolvedValue(current);
+
+            const res = buildRes();
+            await handler(createMockReq({
+                method: 'POST',
+                body: { setupToken: 'evaluation-owner-setup-token-long', password: 'StrongPassword1' },
+            }), res);
+
+            expect(res.statusCode).toBe(200);
+            expect(mockPrisma.user.update).toHaveBeenCalledWith({
+                where: { id: current.id },
+                data: { passwordHash: 'hashed-password' },
+            });
+        });
+
+        it('rejects a replayed owner setup token once the password has been chosen', async () => {
+            const beforeSetup = verifiedSelfRegisteredOwner({ status: 'APPROVED', isActive: true });
+            const afterSetup = { ...beforeSetup, passwordHash: '$2a$12$owner-chosen-after-verification' };
+            mockJwt.verify.mockReturnValue({
+                userId: beforeSetup.id,
+                companyId: beforeSetup.companyId,
+                scope: 'set-password',
+                authzVersion: buildUserAuthorizationVersion(beforeSetup),
+                flow: 'self-registration',
+            });
+            mockPrisma.user.findUnique.mockResolvedValue(afterSetup);
+            mockPrisma.user.findFirst.mockResolvedValue(afterSetup);
+
+            const res = buildRes();
+            await handler(createMockReq({
+                method: 'POST',
+                body: { setupToken: 'replayed-owner-setup-token-value', password: 'StrongPassword2' },
+            }), res);
+
+            expect(res.statusCode).toBe(409);
+            expect(res.body.error.code).toBe('SETUP_CHALLENGE_STALE');
+            expect(mockPrisma.user.update).not.toHaveBeenCalled();
+        });
+
+        it('still refuses an inactive invited user', async () => {
+            const current = buildMockDbUser({
+                id: 'invited-inactive',
+                companyId: 'company-1',
+                status: 'PENDING',
+                isActive: false,
+                invitedById: 'admin-2',
+                passwordHash: '',
+                emailVerified: true,
+            });
+            mockJwt.verify.mockReturnValue({
+                userId: current.id,
+                companyId: current.companyId,
+                scope: 'set-password',
+                authzVersion: buildUserAuthorizationVersion(current),
+            });
+            mockPrisma.user.findUnique.mockResolvedValue(current);
+            mockPrisma.user.findFirst.mockResolvedValue(current);
+
+            const res = buildRes();
+            await handler(createMockReq({
+                method: 'POST',
+                body: { setupToken: 'inactive-invited-setup-token-long', password: 'StrongPassword1' },
+            }), res);
+
+            expect(res.statusCode).toBe(409);
+            // Ineligible is not "already set": the page must not show it as success.
+            expect(res.body.error.code).toBe('SETUP_NOT_AVAILABLE');
+            expect(mockPrisma.user.update).not.toHaveBeenCalled();
+        });
+
+        // D-4: without the claim only verify-email writes, the owner-shaped exception does not apply.
+        it('does not overwrite an active admin without an inviter when the token lacks the self-registration claim', async () => {
+            const current = verifiedSelfRegisteredOwner({ status: 'APPROVED', isActive: true });
+            mockJwt.verify.mockReturnValue({
+                userId: current.id,
+                companyId: current.companyId,
+                scope: 'set-password',
+                authzVersion: buildUserAuthorizationVersion(current),
+            });
+            mockPrisma.user.findUnique.mockResolvedValue(current);
+            mockPrisma.user.findFirst.mockResolvedValue(current);
+
+            const res = buildRes();
+            await handler(createMockReq({
+                method: 'POST',
+                body: { setupToken: 'operator-created-admin-setup-token', password: 'StrongPassword1' },
+            }), res);
+
+            expect(res.statusCode).toBe(409);
+            expect(res.body.error.code).toBe('ALREADY_SET');
+            expect(mockPrisma.user.update).not.toHaveBeenCalled();
+        });
+
+        it('does not let a pending admin without the claim pass the inactive-account check', async () => {
+            const current = verifiedSelfRegisteredOwner({ status: 'PENDING', isActive: false });
+            mockJwt.verify.mockReturnValue({
+                userId: current.id,
+                companyId: current.companyId,
+                scope: 'set-password',
+                authzVersion: buildUserAuthorizationVersion(current),
+            });
+            mockPrisma.user.findUnique.mockResolvedValue(current);
+            mockPrisma.user.findFirst.mockResolvedValue(current);
+
+            const res = buildRes();
+            await handler(createMockReq({
+                method: 'POST',
+                body: { setupToken: 'pending-admin-without-claim-token', password: 'StrongPassword1' },
+            }), res);
+
+            expect(res.statusCode).toBe(409);
+            expect(res.body.error.code).toBe('SETUP_NOT_AVAILABLE');
+            expect(mockPrisma.user.update).not.toHaveBeenCalled();
+        });
     });
 
     // ==========================================
@@ -2971,7 +3266,6 @@ describe('Auth Routes', () => {
             expect(res.body.success).toBe(true);
             expect(res.body.message).toContain('If an account exists');
             // No reset email sent
-            expect(mockEmailService.sendPasswordResetEmail).not.toHaveBeenCalled();
         });
 
         it('should return success for inactive user without sending email', async () => {
@@ -2986,7 +3280,6 @@ describe('Auth Routes', () => {
 
             expect(res.statusCode).toBe(200);
             expect(res.body.success).toBe(true);
-            expect(mockEmailService.sendPasswordResetEmail).not.toHaveBeenCalled();
         });
 
         it('atomically stores a reset digest and queues the durable security event', async () => {
@@ -3034,7 +3327,6 @@ describe('Auth Routes', () => {
                     payload: expect.anything(),
                 }),
             }));
-            expect(mockEmailService.sendPasswordResetEmail).not.toHaveBeenCalled();
         });
 
         it('reuses one still-valid durable reset intent without mutating or duplicating outbox state', async () => {
@@ -3096,7 +3388,6 @@ describe('Auth Routes', () => {
             expect(mockPrisma.user.updateMany).not.toHaveBeenCalled();
             expect(mockPrisma.notificationOutbox.updateMany).not.toHaveBeenCalled();
             expect(mockPrisma.notificationOutbox.create).not.toHaveBeenCalled();
-            expect(mockEmailService.sendPasswordResetEmail).not.toHaveBeenCalled();
         });
 
         it('should use tenant-scoped lookup when tenantId present', async () => {
@@ -3237,6 +3528,7 @@ describe('Auth Routes', () => {
             expect(mockPrisma.user.update).not.toHaveBeenCalled();
             expect(mockInvalidateUserCache).not.toHaveBeenCalled();
             expect(mockDisconnectPersonnelSockets).not.toHaveBeenCalled();
+            expect(mockPrisma.activityLog.create).not.toHaveBeenCalled();
         });
 
         it('should return 400 for invalid reset token (not found in database)', async () => {
@@ -3379,6 +3671,11 @@ describe('Auth Routes', () => {
                     where: { userId: 'user-1', companyId: 'company-1', isActive: true },
                     data: { isActive: false }})
             );
+            expect(activityRows()).toEqual([expect.objectContaining({
+                userId: 'user-1', userNameSnapshot: 'Test User', companyId: 'company-1',
+                eventCode: 'PASSWORD_RESET', category: 'USER_SESSION', entityId: 'user-1', outcome: 'SUCCESS',
+            })]);
+            expect(JSON.stringify(activityRows())).not.toContain(token);
         });
 
         it('should handle internal error in reset-password', async () => {
@@ -3557,7 +3854,6 @@ describe('Auth Routes', () => {
             expect(res.body.success).toBe(true);
             expect(res.body.setupToken).toBeTruthy();
             // No credential email sent regardless of username being null
-            expect(mockEmailService.sendWelcomeEmailWithDetails).not.toHaveBeenCalled();
         });
         it('keeps the pre-cutover verified-state compatibility marker in a legacy login response', async () => {
             const user = buildMockDbUser({ emailVerified: false });
@@ -3663,6 +3959,49 @@ describe('Auth Routes', () => {
             expect(mockAuthService.generateWorkspaceSelectionLoginSession).not.toHaveBeenCalled();
         });
 
+        it('tells a password holder whose company is not active, with nothing else in the body', async () => {
+            mockWorkspaceLoginService.prepare.mockResolvedValue({ kind: 'company_inactive' });
+
+            const res = buildRes();
+            await callLogin(sharedLoginReq(), res);
+
+            expect(res.statusCode).toBe(401);
+            expect(res.body).toEqual({ success: false, error: { code: 'COMPANY_INACTIVE', message: 'Company account is inactive' } });
+            // Counted like any failure, on the same shared key; no session, token or cookie.
+            expect(mockAuthService.recordLoginAttempt).toHaveBeenCalledTimes(1);
+            expect(mockAuthService.recordLoginAttempt).toHaveBeenCalledWith(
+                'shared:duplicate@example.com', '127.0.0.1', false, null, 'vitest/1.0',
+            );
+            expect(mockAuthService.generateWorkspaceSelectionLoginSession).not.toHaveBeenCalled();
+            expect(mockAuthService.generateLoginSession).not.toHaveBeenCalled();
+            expect(res.cookie).not.toHaveBeenCalled();
+        });
+
+        it('answers an unknown e-mail or a wrong password exactly as before', async () => {
+            mockWorkspaceLoginService.prepare.mockResolvedValue({ kind: 'invalid' });
+
+            const res = buildRes();
+            await callLogin(sharedLoginReq('nobody@example.com'), res);
+
+            expect(res.statusCode).toBe(401);
+            expect(res.body).toEqual({ success: false, error: { code: 'INVALID_CREDENTIALS', message: 'Invalid credentials' } });
+            expect(mockAuthService.recordLoginAttempt).toHaveBeenCalledWith(
+                'shared:nobody@example.com', '127.0.0.1', false, null, 'vitest/1.0',
+            );
+        });
+
+        it('keeps the lockout answer for a locked key even when the password would reveal an inactive company', async () => {
+            mockAuthService.checkAccountLock.mockResolvedValue({ locked: true, retryAfterMs: 900000, scope: 'account' });
+            mockWorkspaceLoginService.prepare.mockResolvedValue({ kind: 'company_inactive' });
+
+            const res = buildRes();
+            await callLogin(sharedLoginReq(), res);
+
+            expect(mockWorkspaceLoginService.prepare).not.toHaveBeenCalled();
+            expect(res.statusCode).toBe(401);
+            expect(res.body.error).toEqual({ code: 'INVALID_CREDENTIALS', message: 'Invalid credentials' });
+        });
+
         it('refuses a locked shared identity before any password work, with the same generic 401', async () => {
             mockAuthService.checkAccountLock.mockResolvedValue({ locked: true, retryAfterMs: 900000, scope: 'source' });
 
@@ -3699,6 +4038,39 @@ describe('Auth Routes', () => {
             // Attempts 6 and 7 never reached the password check.
             expect(mockWorkspaceLoginService.prepare).toHaveBeenCalledTimes(5);
             expect(mockAuthService.recordLoginAttempt).toHaveBeenCalledTimes(5);
+        });
+
+        it('locks a key that keeps getting the inactive-company answer, then answers generically without prepare()', async () => {
+            mockWorkspaceLoginService.prepare.mockResolvedValue({ kind: 'company_inactive' });
+            let failures = 0;
+            mockAuthService.recordLoginAttempt.mockImplementation(async (
+                _identifier: string, _ip: string, success: boolean, companyId: string | null,
+            ) => {
+                if (!success && companyId === null) failures += 1;
+            });
+            mockAuthService.checkAccountLock.mockImplementation(async (_identifier: string, companyId: string | null) => ({
+                locked: companyId === null && failures >= 5,
+                retryAfterMs: 900000,
+            }));
+
+            const codes: string[] = [];
+            for (let attempt = 0; attempt < 7; attempt += 1) {
+                const res = buildRes();
+                await callLogin(sharedLoginReq(), res);
+                expect(res.statusCode).toBe(401);
+                codes.push(res.body.error.code);
+            }
+
+            expect(codes).toEqual([
+                'COMPANY_INACTIVE', 'COMPANY_INACTIVE', 'COMPANY_INACTIVE', 'COMPANY_INACTIVE', 'COMPANY_INACTIVE',
+                'INVALID_CREDENTIALS', 'INVALID_CREDENTIALS',
+            ]);
+            // Each inactive-company answer counted as a failure on the shared key; the locked ones never compared.
+            expect(mockAuthService.recordLoginAttempt).toHaveBeenCalledTimes(5);
+            expect(mockAuthService.recordLoginAttempt).toHaveBeenCalledWith(
+                'shared:duplicate@example.com', '127.0.0.1', false, null, 'vitest/1.0',
+            );
+            expect(mockWorkspaceLoginService.prepare).toHaveBeenCalledTimes(5);
         });
 
         it('does not record attempts for identifiers that are not a valid email (no attacker-keyed rows)', async () => {
@@ -4283,6 +4655,15 @@ describe('Auth Routes', () => {
             const { at, res } = await resolveTimeMs();
 
             expect(res.statusCode).toBe(401);
+            expect(at).toBe(FLOOR_MS);
+        });
+
+        it.each([1, 8])('delays a company-inactive answer with %i candidate compares to the same floor', async (compares) => {
+            prepareAfterCompares(compares, { kind: 'company_inactive' });
+            const { at, res } = await resolveTimeMs();
+
+            expect(res.statusCode).toBe(401);
+            expect(res.body.error.code).toBe('COMPANY_INACTIVE');
             expect(at).toBe(FLOOR_MS);
         });
 

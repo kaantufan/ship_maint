@@ -21,7 +21,7 @@ describe('TrialBanner copy contract', () => {
         expect(tr.trial.daysLeft).toContain('{{count}}');
     });
 
-    it('routes plan changes to the dedicated subscription management page', async () => {
+    it('routes plan changes to the subscription page that lists the packages', async () => {
         asRole('ADMIN');
         render(
             <MemoryRouter>
@@ -29,7 +29,7 @@ describe('TrialBanner copy contract', () => {
             </MemoryRouter>,
         );
 
-        expect(await screen.findByRole('link')).toHaveAttribute('href', '/settings/subscription/unavailable');
+        expect(await screen.findByRole('link')).toHaveAttribute('href', '/settings/subscription');
     });
 
     it('hides the ADMIN-only subscription link from other roles', () => {
@@ -55,7 +55,7 @@ describe('TrialBanner copy contract', () => {
         expect(container).toBeEmptyDOMElement();
     });
 
-    it('still counts down for the evaluation plan', () => {
+    it('counts down the Fleet Pilot (evaluation plan) in its own words', () => {
         asRole('ADMIN');
         render(
             <MemoryRouter>
@@ -63,6 +63,20 @@ describe('TrialBanner copy contract', () => {
             </MemoryRouter>,
         );
 
-        expect(screen.getByText('trial.daysLeft')).toBeInTheDocument();
+        expect(screen.getByText('trial.pilotDaysLeft')).toBeInTheDocument();
+        expect(en.trial.pilotDaysLeft).toContain('pilot');
+        expect(tr.trial.pilotDaysLeft).toContain('Pilotunuzda');
+        expect(tr.trial.pilotDaysLeft).toContain('{{count}}');
+    });
+
+    it('names the Fleet Pilot when it has ended', () => {
+        asRole('ADMIN');
+        render(
+            <MemoryRouter>
+                <TrialBanner trialEndsAt="2000-01-01T00:00:00.000Z" plan="evaluation" status="trial" />
+            </MemoryRouter>,
+        );
+
+        expect(screen.getByText('trial.pilotExpired')).toBeInTheDocument();
     });
 });

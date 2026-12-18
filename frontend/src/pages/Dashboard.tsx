@@ -21,13 +21,11 @@ import {
     Plus,
     Wrench,
     Pulse as Activity,
-    Lightning as Zap,
     Calendar,
     ShieldCheck,
 } from '@phosphor-icons/react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useCapabilities } from '../hooks/useCapabilities';
-import { useFacilityFeatures } from '../hooks/useFacilityFeatures';
 import { resolveIdentityLabel } from '../config/routeLabelRegistry';
 
 // Neryth 4.0 UI Components
@@ -37,7 +35,6 @@ import {
     CardHeader,
     CardContent,
     StatCard,
-    SpotlightCard,
 } from '../components/ui';
 
 // Legacy Components
@@ -46,6 +43,9 @@ import LastActions from '../components/LastActions';
 import QuickActionsBar from "../components/QuickActionsBar";
 import SetupChecklist from "../components/SetupChecklist";
 import DashboardToday from '../components/dashboard/DashboardToday';
+import DashboardRoom from '../components/dashboard/DashboardRoom';
+import WaitingList from '../components/dashboard/WaitingList';
+import ErrorState, { RefreshFailedNotice } from '../components/ui/ErrorState';
 import { getWidgetsForSector } from "../config/dashboardWidgetRegistry";
 import { formatDateTime } from '../lib/format';
 
@@ -55,47 +55,23 @@ const PredictiveWidgets = lazy(() => import('../components/dashboard/PredictiveW
 // DASHBOARD V7.4 — Sector-Aware Premium Layout
 // ============================================
 
-// Sektörel KPI #4 (sağ üst KPI kartı) etiketi/değer kaynağı
-function getHealthKpi(sector: Sector | undefined, t: (k: string) => string, stats: any) {
-    switch (sector) {
-        case 'MANUFACTURING':
-            return { label: t('dashboard.oeeScore'), value: stats.oee != null ? `${stats.oee}%` : '—', icon: <Activity size={18} /> };
-        case 'ENERGY':
-            return { label: t('dashboard.gridUptime'), value: stats.gridUptime != null ? `${stats.gridUptime}%` : '—', icon: <Zap size={18} /> };
-        case 'TELECOMMUNICATIONS':
-            return { label: t('dashboard.networkUptime'), value: stats.networkUptime != null ? `${stats.networkUptime}%` : '—', icon: <Activity size={18} /> };
-        case 'WATER_WASTEWATER':
-            return { label: t('dashboard.processUptime'), value: stats.processUptime != null ? `${stats.processUptime}%` : '—', icon: <Activity size={18} /> };
-        case 'TRANSPORTATION':
-            return { label: t('dashboard.fleetReadiness'), value: stats.fleetReadiness != null ? `${stats.fleetReadiness}%` : '—', icon: <Activity size={18} /> };
-        case 'AGRICULTURE':
-        case 'CONSTRUCTION':
-            return { label: t('dashboard.equipmentReadiness'), value: stats.equipmentReadiness != null ? `${stats.equipmentReadiness}%` : '—', icon: <Activity size={18} /> };
-        case 'MARITIME':
-        case 'AVIATION':
-        default:
-            return { label: t('dashboard.healthScore'), value: stats.healthScore != null ? `${stats.healthScore}%` : '—', icon: <Activity size={18} /> };
-    }
+// KPI #4 (sağ üst kart). Sector variants (OEE, grid/network/process uptime,
+// fleet/equipment readiness) are hidden until the API has a source for them;
+// the overdue-based health score is computed for every sector.
+function getHealthKpi(t: (k: string) => string, stats: Record<string, number | null | undefined>) {
+    return { label: t('dashboard.healthScore'), value: stats.healthScore != null ? `${stats.healthScore}%` : '—', icon: <Activity size={18} /> };
 }
 
-// Sektörel KPI #3 (kritik) etiketi/değer kaynağı
-function getCriticalKpi(sector: Sector | undefined, t: (k: string) => string, stats: any, overdueLen: number, slaEnabled: boolean) {
+// Sektörel KPI #3 (kritik) etiketi/değer kaynağı. SLA breach risk, regulatory
+// due, seasonal tasks and site risks have no source yet, so those sectors use
+// the default critical-alerts count.
+function getCriticalKpi(sector: Sector | undefined, t: (k: string) => string, stats: Record<string, number | null | undefined>, overdueLen: number) {
     switch (sector) {
         case 'MARITIME':
         case 'AVIATION':
             return { label: t('dashboard.expiringCerts'), value: stats.expiringCerts ?? 0, icon: <ShieldCheck size={18} /> };
-        case 'TELECOMMUNICATIONS':
-            return slaEnabled
-                ? { label: t('dashboard.slaBreachRisk'), value: stats.slaBreachRisk ?? '—', icon: <AlertTriangle size={18} /> }
-                : { label: t('dashboard.criticalAlerts'), value: stats.criticalAlerts ?? overdueLen, icon: <AlertTriangle size={18} /> };
         case 'ENERGY':
             return { label: t('dashboard.criticalAlarms'), value: stats.criticalAlarms ?? overdueLen, icon: <AlertTriangle size={18} /> };
-        case 'WATER_WASTEWATER':
-            return { label: t('dashboard.regulatoryDue'), value: stats.regulatoryDue ?? '—', icon: <ShieldCheck size={18} /> };
-        case 'AGRICULTURE':
-            return { label: t('dashboard.seasonalTasks'), value: stats.seasonalTasks ?? '—', icon: <Calendar size={18} /> };
-        case 'CONSTRUCTION':
-            return { label: t('dashboard.siteRisks'), value: stats.siteRisks ?? '—', icon: <AlertTriangle size={18} /> };
         case 'TRANSPORTATION':
             return { label: t('dashboard.overdueServices'), value: stats.overdueServices ?? overdueLen, icon: <AlertTriangle size={18} /> };
         case 'FACILITY_MANAGEMENT':
@@ -139,35 +115,45 @@ export default function Dashboard() {
     const actorId = user?.id ?? null;
     const authzEpoch = user?.authzEpoch ?? null;
     const { can: canCapability } = useCapabilities(null);
-    const {
-        features: facilityFeatures,
-        hasAuthoritativeSnapshot: hasAuthoritativeFacilityFeatures,
-    } = useFacilityFeatures();
 
-    const { data: statsData, isLoading: statsLoading } = useQuery({
+    const statsQuery = useQuery({
         queryKey: queryKeys.dashboard.stats(facilityId),
         queryFn: () => dashboardAPI.getStats(facilityId),
     });
-    const { data: upcomingData } = useQuery({
+    const upcomingQuery = useQuery({
         queryKey: queryKeys.dashboard.upcoming(facilityId),
         queryFn: () => dashboardAPI.getUpcoming(365, facilityId),
     });
-    const { data: overdueData } = useQuery({
+    const overdueQuery = useQuery({
         queryKey: queryKeys.dashboard.overdue(facilityId),
         queryFn: () => dashboardAPI.getOverdue(facilityId),
     });
-    const { data: overdueWorkOrdersData } = useQuery({
+    const overdueWorkOrdersQuery = useQuery({
         queryKey: queryKeys.dashboard.overdueWorkOrders(facilityId),
         queryFn: () => dashboardAPI.getOverdueWorkOrders(5, facilityId),
     });
-    const { data: activityData } = useQuery({
+    const activityQuery = useQuery({
         queryKey: queryKeys.dashboard.activity(facilityId),
         queryFn: () => dashboardAPI.getActivity(10, facilityId),
     });
-    const { data: recentActionsData } = useQuery({
+    const recentActionsQuery = useQuery({
         queryKey: queryKeys.dashboard.recentActions(facilityId),
         queryFn: () => dashboardAPI.getRecentActions(facilityId),
     });
+    const { data: statsData, isLoading: statsLoading } = statsQuery;
+    const { data: upcomingData } = upcomingQuery;
+    const { data: overdueData } = overdueQuery;
+    const { data: overdueWorkOrdersData } = overdueWorkOrdersQuery;
+    const { data: activityData } = activityQuery;
+    const { data: recentActionsData } = recentActionsQuery;
+    // A first load that failed (no data) replaces its block with a retry; a failed background refresh
+    // keeps the data on screen and says once, at the top, that it may be out of date.
+    const statsFailed = statsQuery.isLoadingError;
+    const upcomingFailed = upcomingQuery.isLoadingError;
+    const overdueFailed = overdueQuery.isLoadingError;
+    const recentActionsFailed = recentActionsQuery.isLoadingError;
+    const dashboardReads = [statsQuery, upcomingQuery, overdueQuery, overdueWorkOrdersQuery, activityQuery, recentActionsQuery];
+    const refreshFailed = dashboardReads.some((query) => query.isRefetchError);
     const { data: procurementCountData } = useQuery({
         queryKey: queryKeys.procurementInbox.count(facilityId, actorId, authzEpoch),
         queryFn: () => procurementInboxAPI.count(facilityId),
@@ -182,17 +168,21 @@ export default function Dashboard() {
     const activities = useMemo(() => activityData?.data || [], [activityData?.data]);
     const stats = statsData?.data || {};
     const procurementApprovalCount = procurementCountData?.data?.count ?? 0;
+    // A failed read must never look like an all-clear: its block says so with a retry, its numbers read "—".
+    const retryFailedReads = () => {
+        for (const query of dashboardReads) if (query.isError) void query.refetch();
+    };
+    const loadFailedText = t('dashboard.loadFailed');
+    // Until a read answers, its block shows a placeholder, never an empty calendar or "no actions yet".
+    const calendarLoading = upcomingQuery.isPending || overdueQuery.isPending;
+    const recentActionsLoading = recentActionsQuery.isPending;
+    const loadingPlaceholder = <div className="h-full min-h-[240px] skeleton rounded-lg" aria-hidden="true" data-testid="block-loading" />;
 
     // V7.4: Sektörel KPI çözümleyiciler
-    const healthKpi = getHealthKpi(sector, t, stats);
-    // The persisted facility object is display metadata and can be stale after
-    // an admin changes the module toggle or the selected facility is revoked.
-    // A dashboard KPI must never disclose SLA state until the current server
-    // snapshot is fresh, active, and facility-scoped.  The backend `slas`
-    // aggregate remains untouched; this gate only controls its SLA-specific
-    // presentation path.
-    const dashboardSlaEnabled = hasAuthoritativeFacilityFeatures && facilityFeatures.SLA === true;
-    const criticalKpi = getCriticalKpi(sector, t, stats, overdue.length, dashboardSlaEnabled);
+    const healthKpi = getHealthKpi(t, statsFailed ? {} : stats);
+    const criticalKpi = statsFailed || overdueFailed || overdueQuery.isPending
+        ? { ...getCriticalKpi(sector, t, stats, overdue.length), value: '—' }
+        : getCriticalKpi(sector, t, stats, overdue.length);
     const criticalValue = Number(criticalKpi.value);
     const hasCriticalValue = Number.isFinite(criticalValue);
     const activeWorkKpi = getActiveWorkKpi(sector, t, stats);
@@ -203,16 +193,18 @@ export default function Dashboard() {
         : t('sectors.DEFAULT');
 
     const calendarUpcoming = useMemo(() => upcoming.map((item: any) => ({
-        id: item.id, title: item.title || item.name, date: item.date,
+        id: item.id,
+        title: item.name ? t('dashboard.activityMaintenance', { part: item.name }) : item.title, date: item.date,
         facility: item.facility, system: item.system, type: 'upcoming' as const,
         daysRemaining: item.daysRemaining,
-    })), [upcoming]);
+    // The calendar places items on their date; parts due only by running hours have none there.
+    })).filter((event: { daysRemaining?: number | null }) => event.daysRemaining != null), [upcoming, t]);
 
     const calendarOverdue = useMemo(() => overdue.map((item: any) => ({
         id: item.id, title: item.name, date: item.dueDate,
         facility: item.facility, system: item.system, type: 'overdue' as const,
         daysOverdue: item.daysOverdue,
-    })), [overdue]);
+    })).filter((event: { daysOverdue?: number | null }) => event.daysOverdue != null), [overdue]);
 
     const showActionQueue = isRoleAtLeast(user, 'TECHNICIAN');
     const actionableActivities = useMemo(() => {
@@ -236,7 +228,8 @@ export default function Dashboard() {
     const setupComplete = isAdmin(user) && (stats.facilities ?? 0) > 0 && (stats.parts ?? 0) > 0;
     const approaching = useMemo(
         () => upcoming.filter((item: any) =>
-            typeof item.daysRemaining === 'number' && item.daysRemaining >= 0 && item.daysRemaining <= 30
+            item.dueByHours === true
+            || (typeof item.daysRemaining === 'number' && item.daysRemaining >= 0 && item.daysRemaining <= 30)
         ),
         [upcoming]
     );
@@ -252,9 +245,9 @@ export default function Dashboard() {
                 <p className="text-sm text-[rgb(var(--n-muted))] flex items-center gap-3 flex-wrap">
                     {currentFacility && (
                         <>
-                            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[rgb(var(--n-accent)/0.1)] text-[rgb(var(--n-accent))] text-xs font-medium">
+                            <span className="badge-info">
                                 {currentFacility.name}
-                                <span className="text-[10px] text-[rgb(var(--n-text-1))]">
+                                <span className="text-[rgb(var(--n-text-1))]">
                                     {sectorLabel}
                                 </span>
                             </span>
@@ -299,7 +292,7 @@ export default function Dashboard() {
                     aria-busy="true"
                     aria-label={`${pageHeading}: ${t('common.loading')}`}
                 >
-                    <div className="h-8 w-48 skeleton rounded-lg" aria-hidden="true" />
+                    <div className="h-8 w-48 skeleton" aria-hidden="true" />
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
                         {[...Array(4)].map((_, i) => (
                             <div key={i} className="h-28 skeleton rounded-card" aria-hidden="true" />
@@ -318,10 +311,16 @@ export default function Dashboard() {
         <div className="dashboard-page space-y-8 animate-fade-in">
             {dashboardHeader}
 
+            {refreshFailed && <RefreshFailedNotice onRetry={retryFailedReads} />}
+
             {/* V6: Personal Assistant Greeting (first visit of session) */}
             <PersonalAssistant />
 
             {!setupComplete && <QuickActionsBar />}
+
+            <DashboardRoom facility={currentFacility} />
+
+            <WaitingList facilityId={facilityId} />
 
             <DashboardToday
                 overdue={overdue}
@@ -330,16 +329,21 @@ export default function Dashboard() {
                 actionItems={actionableActivities}
                 upcoming={approaching}
                 showActionQueue={showActionQueue}
+                failed={{ critical: overdueFailed || overdueWorkOrdersQuery.isLoadingError, actions: activityQuery.isLoadingError, upcoming: upcomingFailed }}
+                loading={{ critical: overdueQuery.isPending || overdueWorkOrdersQuery.isPending, actions: activityQuery.isPending, upcoming: upcomingQuery.isPending }}
+                onRetry={retryFailedReads}
             />
 
             {/* Real counts only; the guide exposes one next-best action at a time. */}
-            <SetupChecklist
-                facilityCount={stats.facilities ?? 0}
-                personnelCount={stats.personnel ?? 0}
-                partsCount={stats.parts ?? 0}
-                workOrderCount={stats.openWorkOrders ?? 0}
-                slaCount={stats.slas ?? 0}
-            />
+            {!statsFailed && (
+                <SetupChecklist
+                    facilityCount={stats.facilities ?? 0}
+                    personnelCount={stats.personnel ?? 0}
+                    partsCount={stats.parts ?? 0}
+                    workOrderCount={stats.openWorkOrders ?? 0}
+                    slaCount={stats.slas ?? 0}
+                />
+            )}
 
             {/* ==========================================
                KPI STATS ROW — Sector-aware, facility-scoped (v7.4 A6)
@@ -353,14 +357,14 @@ export default function Dashboard() {
                 />
                 <StatCard
                     title={activeWorkKpi.label}
-                    value={activeWorkKpi.value}
+                    value={statsFailed ? '—' : activeWorkKpi.value}
                     trend={stats.activeWorkOrdersTrend ? { value: stats.activeWorkOrdersTrend, label: t('dashboard.vsLastWeek') } : undefined}
                     icon={<Wrench size={18} />}
                     iconColor="warning"
                 />
                 <StatCard
                     title={t('dashboard.upcomingIn30d')}
-                    value={approaching.length}
+                    value={upcomingFailed || upcomingQuery.isPending ? '—' : approaching.length}
                     icon={<Calendar size={18} />}
                     iconColor="default"
                 />
@@ -374,7 +378,7 @@ export default function Dashboard() {
             </div>
 
             {canCapability('procurement.approve') && procurementApprovalCount > 0 && (
-                <Card variant="elevated" className="border-n-warn/30">
+                <Card className="border-n-warn/40">
                     <CardContent className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
                         <div>
                             <p className="text-sm font-semibold text-n-text">{t('procurement.pendingApprovals', 'Pending approvals')}</p>
@@ -391,7 +395,7 @@ export default function Dashboard() {
                MAIN CONTENT GRID (BENTO LAYOUT)
                ========================================== */}
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 auto-rows-fr">
-                <SpotlightCard className="lg:col-span-2 flex flex-col">
+                <Card className="lg:col-span-2 flex flex-col">
                     <CardHeader
                         title={t('calendar.title', 'Calendar')}
                         icon={<Calendar size={18} className="text-[rgb(var(--n-accent))]" />}
@@ -408,18 +412,26 @@ export default function Dashboard() {
                             </Link>
                         }
                     />
-                    <CardContent className="flex-1 min-h-[280px]">
-                        <DashboardCalendar upcoming={calendarUpcoming} overdue={calendarOverdue} />
+                    <CardContent className="flex-1 min-h-[280px]" aria-busy={calendarLoading}>
+                        {upcomingFailed || overdueFailed
+                            ? <ErrorState message={loadFailedText} onRetry={retryFailedReads} />
+                            : calendarLoading
+                                ? loadingPlaceholder
+                                : <DashboardCalendar upcoming={calendarUpcoming} overdue={calendarOverdue} />}
                     </CardContent>
-                </SpotlightCard>
+                </Card>
 
-                <Card variant="elevated" className="flex flex-col">
+                <Card className="flex flex-col">
                     <CardHeader
                         title={t('dashboard.recentActivity')}
                         icon={<Clock size={16} className="text-[rgb(var(--n-muted))]" />}
                     />
-                    <CardContent className="flex-1 overflow-y-auto max-h-[400px] p-3">
-                        <LastActions actions={recentActions} />
+                    <CardContent className="flex-1 overflow-y-auto max-h-[400px] p-3" aria-busy={recentActionsLoading}>
+                        {recentActionsFailed
+                            ? <ErrorState message={loadFailedText} onRetry={retryFailedReads} />
+                            : recentActionsLoading
+                                ? loadingPlaceholder
+                                : <LastActions actions={recentActions} />}
                     </CardContent>
                 </Card>
             </div>
@@ -432,7 +444,7 @@ export default function Dashboard() {
                     {(() => {
                         // Real data wiring — widgets without props render an empty state
                         const widgetProps: Record<string, object> = {
-                            'certs-expiring': { count: stats.expiringCerts ?? 0 },
+                            'certs-expiring': { count: stats.expiringCerts ?? 0, expiredCount: stats.expiredCerts ?? 0 },
                         };
                         return sectorWidgets.map((W) => {
                             const Comp = W.component;

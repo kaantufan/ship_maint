@@ -58,7 +58,9 @@ export function renderFeedbackNotificationEmail(
         title: escapeHtml(input.title),
         description: escapeHtml(input.description),
         appName: escapeHtml(appName),
-        actionUrl: actionUrl ? escapeHtml(actionUrl) : null,
+        // URL() already percent-encodes quotes and angle brackets; entity-encoding the slashes too
+        // would make the link look obfuscated to spam filters.
+        actionUrl: actionUrl ? actionUrl.replace(/&/g, '&amp;') : null,
     };
     const action = safe.actionUrl
         ? `<p style="text-align: center; margin: 20px 0 0;"><a href="${safe.actionUrl}" style="display: inline-block; background: #0f766e; color: #fff; text-decoration: none; padding: 10px 24px; border-radius: 8px; font-weight: 600; font-size: 14px;">View Feedback</a></p>`
@@ -66,7 +68,10 @@ export function renderFeedbackNotificationEmail(
 
     return {
         subject: `${appName} — New Feedback: ${title}`.slice(0, 240),
-        html: `
+        html: `<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /></head>
+<body style="margin: 0; padding: 0; background: #f5f5f4;">
             <div style="font-family: -apple-system, sans-serif; max-width: 560px; margin: 20px auto; background: #fff; border-radius: 12px; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,0.1);">
                 <div style="background: #0f766e; padding: 20px 28px;">
                     <h1 style="color: #fff; font-size: 18px; margin: 0;">${safe.appName} — New Feedback</h1>
@@ -85,7 +90,8 @@ export function renderFeedbackNotificationEmail(
                     ${action}
                 </div>
             </div>
-        `,
+</body>
+</html>`,
         text: [
             `${appName} — New Feedback`,
             `Admin: ${headerText(input.adminName)}`,

@@ -13,6 +13,8 @@ module.exports = [
             'dist/**',
             'build/**',
             'coverage/**',
+            // vendored, minified third-party bundle (see its THIRD_PARTY.md)
+            'src/features/room3d/vendor/**',
             '**/*.test.ts',
             '**/*.test.tsx',
         ],

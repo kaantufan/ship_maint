@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ChatText as MessageSquarePlus, X, Bug, Lightbulb, TrendUp as TrendingUp, Question as HelpCircle, CircleNotch as Loader2, CheckCircle } from '@phosphor-icons/react';
@@ -219,6 +220,10 @@ export default function FeedbackWidget({ hideTrigger = false }: { hideTrigger?: 
                                             )}
                                         </button>
                                     </form>
+                                    {/* The customer's line to Neryth (operator inbox); every tenant user has this panel. */}
+                                    <div className="border-t border-n-border px-5 py-3 text-center">
+                                        <Link to="/support" onClick={handleClose} className="text-sm font-medium text-n-accent hover:underline">{t('feedback.contactSupport')}</Link>
+                                    </div>
                                 </>
                             )}
                         </motion.div>

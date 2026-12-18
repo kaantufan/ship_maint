@@ -11,7 +11,7 @@ if (!Number.isSafeInteger(configuredPort) || configuredPort < 1 || configuredPor
 export const PORT = configuredPort;
 export const LANDING_ROOT = path.resolve(fileURLToPath(new URL('../../landing_page/', import.meta.url)));
 
-export const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; manifest-src 'self'";
+export const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; frame-src 'self'; form-action 'none'; manifest-src 'self'";
 export const PERMISSIONS_POLICY = 'accelerometer=(), autoplay=(), camera=(), display-capture=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()';
 
 const CONTENT_TYPES = Object.freeze({
@@ -43,7 +43,7 @@ function send(response, status, body, contentType = 'text/plain; charset=utf-8',
     'Permissions-Policy': PERMISSIONS_POLICY,
     'Referrer-Policy': 'no-referrer',
     'X-Content-Type-Options': 'nosniff',
-    'X-Frame-Options': 'DENY',
+    'X-Frame-Options': 'SAMEORIGIN',
   });
   if (method !== 'HEAD') response.end(payload);
   else response.end();
@@ -141,7 +141,7 @@ export function createLandingServer({ root = LANDING_ROOT } = {}) {
 
     const extension = path.extname(file.realCandidate).toLowerCase();
     const publicPath = path.relative(LANDING_ROOT, file.realCandidate).replaceAll(path.sep, '/');
-    const cacheControl = /^assets\/.+\.[a-f0-9]{10}\.[a-z0-9]+$/i.test(publicPath)
+    const cacheControl = /^assets\/.+(?:\.[a-f0-9]{10}|-[\w-]{8})\.[a-z0-9]+$/i.test(publicPath)   // both hash forms, as the production rule serves every existing /assets/ file
       ? 'public, max-age=31536000, immutable'
       : 'no-store';
     send(response, 200, file.body, CONTENT_TYPES[extension] ?? 'application/octet-stream', method, cacheControl);

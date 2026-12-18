@@ -116,10 +116,72 @@ describe('POST /systems active facility guard', () => {
             data: {
                 name: 'Main engine',
                 description: 'Propulsion',
+                kind: null,
                 facilityId: 'facility-active',
                 companyId: 'company-1',
             },
             include: { facility: true },
         });
+    });
+
+    it('stores the chosen kind, and null for an empty one', async () => {
+        db.$queryRaw.mockResolvedValue([{ id: 'facility-active', isActive: true }]);
+        db.system.create.mockResolvedValue({ id: 'system-1' });
+
+        for (const [kind, stored] of [['dizel', 'dizel'], ['', null]] as const) {
+            db.system.create.mockClear();
+            const res = createMockRes();
+            await getRouteHandler('post', '/')(
+                createMockReq({
+                    user: createMockPersonnel({ companyId: 'company-1' }),
+                    body: { name: 'Main engine', facilityId: 'facility-active', kind },
+                }),
+                res,
+            );
+            expect(res.statusCode).toBe(201);
+            expect(db.system.create.mock.calls[0][0].data.kind).toBe(stored);
+        }
+    });
+});
+
+describe('PUT /systems/:id kind', () => {
+    const update = async (body: Record<string, unknown>) => {
+        db.system.findFirst.mockResolvedValue({ id: 'system-1' });
+        db.system.update.mockResolvedValue({ id: 'system-1' });
+        const res = createMockRes();
+        await getRouteHandler('put', '/:id')(
+            createMockReq({ user: createMockPersonnel({ companyId: 'company-1' }), params: { id: 'system-1' }, body }),
+            res,
+        );
+        expect(res.statusCode).toBe(200);
+        return db.system.update.mock.calls[0][0];
+    };
+
+    it('sets a kind', async () => {
+        expect((await update({ kind: 'pompa' })).data.kind).toBe('pompa');
+    });
+
+    it.each(['', null])('clears the kind for %j', async (kind) => {
+        expect((await update({ kind })).data.kind).toBeNull();
+    });
+
+    it('leaves the kind alone when the body does not mention it', async () => {
+        expect((await update({ name: 'Renamed' })).data).toEqual({ name: 'Renamed', description: undefined, kind: undefined });
+    });
+});
+
+describe('system not found refusals', () => {
+    it.each(['put', 'delete'])('answers %s on a missing system with 404 SYSTEM_NOT_FOUND', async (method) => {
+        db.system.findFirst.mockResolvedValue(null);
+        const res = createMockRes();
+
+        await getRouteHandler(method, '/:id')(
+            createMockReq({ user: createMockPersonnel({ companyId: 'company-1' }), params: { id: 'system-x' }, body: { name: 'X' } }),
+            res,
+        );
+
+        expect(res.statusCode).toBe(404);
+        expect(res.body.error).toEqual({ code: 'SYSTEM_NOT_FOUND', message: 'System not found' });
+        expect(db.system.update).not.toHaveBeenCalled();
     });
 });

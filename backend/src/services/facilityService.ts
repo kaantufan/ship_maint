@@ -90,9 +90,14 @@ function getDefaultRanksForSector(sector: Sector) {
     'WORK_ORDER_VIEW', 'WORK_ORDER_CREATE',
     'INVENTORY_VIEW',
   ];
+  // The senior rank manages certificates where the sector has them; deleting one stays an explicit grant.
+  const certificatePerms = (sectorPresets[sector] || sectorPresets[Sector.DEFAULT]).features.includes('CERTIFICATES')
+    ? ['CERTIFICATE_CREATE', 'CERTIFICATE_UPDATE']
+    : [];
   const managerPerms = [
     ...basePerms, 'MAINTENANCE_APPROVE',
     'WORK_ORDER_MANAGE', 'INVENTORY_MANAGE', 'DOCUMENT_MANAGE',
+    ...certificatePerms,
   ];
 
   switch (sector) {

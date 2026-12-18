@@ -8,9 +8,12 @@ import {
     ADMIN_LOGIN_WINDOW_MS,
     ADMIN_MFA_MAX_FAILURES_PER_ADMIN,
     ADMIN_MFA_MAX_FAILURES_PER_CHALLENGE,
+    ADMIN_MFA_MAX_ATTEMPTS_PER_SESSION,
+    ADMIN_MFA_MAX_SESSION_FAILURES_PER_DAY,
     AdminAuthAttemptStoreUnavailableError,
     INCREMENT_WITH_TTL_SCRIPT,
     READ_COUNTERS_SCRIPT,
+    RELEASE_ONE_SCRIPT,
     createAdminAttemptStoreResolver,
     createAdminRateLimitService,
     createMemoryAdminAttemptStore,
@@ -28,7 +31,7 @@ function memoryService() {
     };
 }
 
-/** Minimal Redis double that understands the two Lua scripts the store sends. */
+/** Minimal Redis double that understands the Lua scripts the store sends. */
 function fakeRedis(status = 'ready') {
     const values = new Map<string, { value: string; expiresAt: number | null }>();
     const client = {
@@ -46,6 +49,11 @@ function fakeRedis(status = 'ready') {
                     const entry = values.get(key);
                     return entry ? [Number(entry.value), entry.expiresAt ?? -1] : [0, -2];
                 });
+            }
+            if (script === RELEASE_ONE_SCRIPT) {
+                const existing = values.get(keys[0]);
+                if (existing && Number(existing.value) > 0) existing.value = String(Number(existing.value) - 1);
+                return 0;
             }
             throw new Error('unexpected script');
         }),
@@ -162,6 +170,175 @@ describe('admin MFA attempt limits', () => {
         const { service } = memoryService();
         await expect(service.checkAdminMfaAttempt({ adminId: 'admin-1', jti: 'bad key*' }))
             .rejects.toBeInstanceOf(AdminAuthAttemptStoreUnavailableError);
+    });
+});
+
+describe('admin MFA attempt reservation (count first, then decide)', () => {
+    const challenge = (jti: string, adminId = 'admin-1') => ({ adminId, jti, expiresAtMs: 1_000_000 + 5 * 60_000 });
+
+    it('lets exactly the budget through when 30 attempts arrive at once', async () => {
+        const { service } = memoryService();
+        const decisions = await Promise.all(Array.from({ length: 30 }, () => service.reserveAdminMfaAttempt({ adminId: 'admin-1' })));
+        expect(decisions.filter((decision) => decision.allowed)).toHaveLength(ADMIN_MFA_MAX_FAILURES_PER_ADMIN);
+        expect(decisions.find((decision) => !decision.allowed)).toMatchObject({ reason: 'ADMIN_LOCKED' });
+        expect(decisions.find((decision) => !decision.allowed)!.retryAfterMs).toBeGreaterThan(0);
+
+        const inSession = await Promise.all(Array.from({ length: 30 }, () => service.reserveAdminMfaSessionAttempt('admin-1', 'session-a')));
+        expect(inSession.filter((decision) => decision.allowed)).toHaveLength(ADMIN_MFA_MAX_ATTEMPTS_PER_SESSION);
+        expect(inSession.find((decision) => !decision.allowed)).toMatchObject({ reason: 'SESSION_EXHAUSTED' });
+    });
+
+    it('does the same through the shared Redis store', async () => {
+        const { client } = fakeRedis();
+        const service = createAdminRateLimitService(() => createRedisAdminAttemptStore(client as unknown as RedisAttemptClient));
+        const decisions = await Promise.all(Array.from({ length: 30 }, () => service.reserveAdminMfaAttempt({ adminId: 'admin-1' })));
+        expect(decisions.filter((decision) => decision.allowed)).toHaveLength(ADMIN_MFA_MAX_FAILURES_PER_ADMIN);
+    });
+
+    it('keeps the in-session budget apart from the sign-in budget, both ways', async () => {
+        const { service } = memoryService();
+        for (let attempt = 0; attempt < ADMIN_MFA_MAX_ATTEMPTS_PER_SESSION; attempt += 1) {
+            await service.reserveAdminMfaSessionAttempt('admin-1', 'session-a');
+        }
+        expect((await service.reserveAdminMfaSessionAttempt('admin-1', 'session-a')).allowed).toBe(false);
+        // A stolen session spending its guesses does not lock the real administrator's TOTP sign-in.
+        expect((await service.reserveAdminMfaAttempt(challenge('challenge-a'))).allowed).toBe(true);
+        expect((await service.checkAdminMfaAttempt({ adminId: 'admin-1' })).allowed).toBe(true);
+
+        for (let attempt = 0; attempt < ADMIN_MFA_MAX_FAILURES_PER_ADMIN; attempt += 1) {
+            await service.reserveAdminMfaAttempt({ adminId: 'admin-2' });
+        }
+        expect((await service.reserveAdminMfaSessionAttempt('admin-2', 'session-b')).allowed).toBe(true);
+    });
+
+    it('Y-4: a stolen session cannot block another session, nor regain guesses from its successes', async () => {
+        const { service } = memoryService();
+        for (let attempt = 0; attempt < ADMIN_MFA_MAX_ATTEMPTS_PER_SESSION; attempt += 1) {
+            await service.reserveAdminMfaSessionAttempt('admin-1', 'stolen');
+        }
+        expect(await service.reserveAdminMfaSessionAttempt('admin-1', 'stolen')).toEqual({ allowed: false, reason: 'SESSION_EXHAUSTED', retryAfterMs: 0 });
+        expect((await service.reserveAdminMfaSessionAttempt('admin-1', 'real')).allowed).toBe(true);
+
+        // The real session's success frees only itself.
+        await service.releaseAdminMfaSessionAttempt('admin-1', 'real');
+        expect(await service.reserveAdminMfaSessionAttempt('admin-1', 'stolen')).toMatchObject({ reason: 'SESSION_EXHAUSTED' });
+    });
+
+    it('Y-4: wrong codes across sessions hit a 24-hour cap that no success resets', async () => {
+        const { service } = memoryService();
+        for (let failure = 0; failure < ADMIN_MFA_MAX_SESSION_FAILURES_PER_DAY; failure += 1) {
+            expect((await service.reserveAdminMfaSessionAttempt('admin-1', `session-${failure % 3}`)).allowed).toBe(true);
+        }
+        // Clearing the sign-in budget (a TOTP sign-in) does not touch the cap.
+        await service.clearAdminMfaFailures('admin-1');
+        const refused = await service.reserveAdminMfaSessionAttempt('admin-1', 'fresh');
+        expect(refused).toMatchObject({ allowed: false, reason: 'ADMIN_LOCKED' });
+        expect(refused.retryAfterMs).toBeGreaterThan(15 * 60_000);
+        // Another administrator, and this administrator's sign-in, are untouched.
+        expect((await service.reserveAdminMfaSessionAttempt('admin-2', 'other')).allowed).toBe(true);
+        expect((await service.reserveAdminMfaAttempt(challenge('challenge-c'))).allowed).toBe(true);
+    });
+
+    it('spends a challenge after its own budget and refuses a completed one without counting', async () => {
+        const { service } = memoryService();
+        const context = challenge('challenge-a');
+        for (let attempt = 0; attempt < ADMIN_MFA_MAX_FAILURES_PER_CHALLENGE; attempt += 1) {
+            expect((await service.reserveAdminMfaAttempt(context)).allowed).toBe(true);
+        }
+        expect(await service.reserveAdminMfaAttempt(context)).toEqual({ allowed: false, reason: 'CHALLENGE_SPENT', retryAfterMs: 0 });
+
+        const completed = challenge('challenge-b');
+        expect(await service.consumeAdminMfaChallenge(completed, 1_000_000)).toBe(true);
+        expect(await service.reserveAdminMfaAttempt(completed)).toMatchObject({ allowed: false, reason: 'CHALLENGE_SPENT' });
+    });
+
+    it('a success clears only the budget it used', async () => {
+        const { service } = memoryService();
+        for (let attempt = 0; attempt < ADMIN_MFA_MAX_FAILURES_PER_ADMIN; attempt += 1) {
+            await service.reserveAdminMfaAttempt({ adminId: 'admin-1' });
+            await service.reserveAdminMfaSessionAttempt('admin-1', 'session-a');
+        }
+        await service.clearAdminMfaFailures('admin-1');
+        expect((await service.reserveAdminMfaAttempt({ adminId: 'admin-1' })).allowed).toBe(true);
+        expect((await service.reserveAdminMfaSessionAttempt('admin-1', 'session-a')).allowed).toBe(false);
+        await service.releaseAdminMfaSessionAttempt('admin-1', 'session-a');
+        expect((await service.reserveAdminMfaSessionAttempt('admin-1', 'session-a')).allowed).toBe(true);
+    });
+
+    it.each([
+        ['memory', () => memoryService().service],
+        ['Redis', () => {
+            const { client } = fakeRedis();
+            return createAdminRateLimitService(() => createRedisAdminAttemptStore(client as unknown as RedisAttemptClient));
+        }],
+    ])('Y-7: the 24-hour cap holds when codes arrive at once across sessions (%s store)', async (_store, make) => {
+        const service = make();
+        // Five sessions fire their whole budget at once: 50 codes in flight, none checked yet.
+        const decisions = await Promise.all(Array.from({ length: 5 * ADMIN_MFA_MAX_ATTEMPTS_PER_SESSION }, (_, index) => (
+            service.reserveAdminMfaSessionAttempt('admin-1', `session-${index % 5}`)
+        )));
+        expect(decisions.filter((decision) => decision.allowed)).toHaveLength(ADMIN_MFA_MAX_SESSION_FAILURES_PER_DAY);
+        expect(decisions.filter((decision) => !decision.allowed).every((decision) => !decision.allowed && decision.reason === 'ADMIN_LOCKED')).toBe(true);
+    });
+
+    it('Y-7: one session bursting past its budget spends only its own budget of the cap', async () => {
+        const { service } = memoryService();
+        await Promise.all(Array.from({ length: 50 }, () => service.reserveAdminMfaSessionAttempt('admin-1', 'stolen')));
+        const allowedElsewhere = await Promise.all(Array.from({ length: 50 }, (_, index) => (
+            service.reserveAdminMfaSessionAttempt('admin-1', `other-${index % 5}`)
+        )));
+        expect(allowedElsewhere.filter((decision) => decision.allowed)).toHaveLength(ADMIN_MFA_MAX_SESSION_FAILURES_PER_DAY - ADMIN_MFA_MAX_ATTEMPTS_PER_SESSION);
+    });
+
+    it('Y-7: a success gives its cap slot back, a wrong code does not', async () => {
+        const { service } = memoryService();
+        for (let attempt = 0; attempt < ADMIN_MFA_MAX_SESSION_FAILURES_PER_DAY - 1; attempt += 1) {
+            await service.reserveAdminMfaSessionAttempt('admin-1', `wrong-${attempt % 3}`);
+        }
+        // Many real step-ups in one day: each reserves and then returns its slot.
+        for (let success = 0; success < 3 * ADMIN_MFA_MAX_SESSION_FAILURES_PER_DAY; success += 1) {
+            expect((await service.reserveAdminMfaSessionAttempt('admin-1', 'real')).allowed).toBe(true);
+            await service.releaseAdminMfaSessionAttempt('admin-1', 'real');
+        }
+        expect((await service.reserveAdminMfaSessionAttempt('admin-1', 'real')).allowed).toBe(true);
+        expect(await service.reserveAdminMfaSessionAttempt('admin-1', 'next')).toMatchObject({ allowed: false, reason: 'ADMIN_LOCKED' });
+    });
+
+    it('Y-10: retrying after the cap refuses keeps the session open and its counter unchanged', async () => {
+        const store = createMemoryAdminAttemptStore(() => 1_000_000);
+        const service = createAdminRateLimitService(() => store);
+        // The real session made one wrong attempt; others then filled the cap.
+        await service.reserveAdminMfaSessionAttempt('admin-1', 'real');
+        for (let attempt = 1; attempt < ADMIN_MFA_MAX_SESSION_FAILURES_PER_DAY; attempt += 1) {
+            await service.reserveAdminMfaSessionAttempt('admin-1', `spent-${attempt % 3}`);
+        }
+        const sessionKey = 'admin:auth:mfa:session:real:attempts';
+        const [before] = await store.read([sessionKey]);
+        const retries = [];
+        for (let retry = 0; retry < 15; retry += 1) retries.push(await service.reserveAdminMfaSessionAttempt('admin-1', 'real'));
+
+        expect(retries.every((decision) => !decision.allowed && decision.reason === 'ADMIN_LOCKED')).toBe(true);
+        expect(before.count).toBe(1);
+        expect(await store.read([sessionKey])).toEqual([before]);
+    });
+
+    it('Y-7: releasing a slot keeps the window and never goes below zero', async () => {
+        const { client, values } = fakeRedis();
+        const store = createRedisAdminAttemptStore(client as unknown as RedisAttemptClient);
+        await store.release('admin:auth:missing');
+        expect(values.has('admin:auth:missing')).toBe(false);
+        await store.increment('admin:auth:day', 86_400_000);
+        await store.release('admin:auth:day');
+        await store.release('admin:auth:day');
+        expect(await store.read(['admin:auth:day'])).toEqual([{ count: 0, ttlMs: 86_400_000 }]);
+
+        let now = 0;
+        const memory = createMemoryAdminAttemptStore(() => now);
+        await memory.increment('k', 1_000);
+        now = 400;
+        await memory.release('k');
+        await memory.release('k');
+        expect(await memory.read(['k'])).toEqual([{ count: 0, ttlMs: 600 }]);
     });
 });
 

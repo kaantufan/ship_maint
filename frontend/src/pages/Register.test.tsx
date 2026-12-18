@@ -44,8 +44,6 @@ async function completeForm(options: { marketing?: boolean; challenge?: boolean 
     await user.type(screen.getByLabelText('register.subdomain'), 'pilot-co');
     await user.type(screen.getByLabelText('register.fullName'), 'Pilot Admin');
     await user.type(screen.getByLabelText('register.email'), 'pilot@example.com');
-    await user.type(screen.getByLabelText('register.password'), 'StrongPass123');
-    await user.type(screen.getByLabelText('register.confirmPassword'), 'StrongPass123');
     await user.click(screen.getByRole('checkbox', { name: LEGAL_CONSENT_NAME }));
     if (options.marketing) await user.click(screen.getByRole('checkbox', { name: 'register.marketingConsent' }));
     if (options.challenge !== false) await user.click(screen.getByTestId('turnstile'));
@@ -86,7 +84,7 @@ describe('Register public evaluation surface', () => {
         expect(screen.getByText('register.evaluationSummary')).toBeInTheDocument();
     });
 
-    it('uses password-manager semantics, explicit labels, logical layout, and keyboard order', async () => {
+    it('uses autofill semantics, explicit labels, logical layout, and keyboard order', async () => {
         await renderPage();
         const form = screen.getByRole('form', { name: 'register.formLabel' });
         const fields = within(form).getAllByRole('textbox').map((node) => node.id);
@@ -97,18 +95,13 @@ describe('Register public evaluation surface', () => {
         expect(screen.getByLabelText('register.companyName')).toHaveAttribute('autocomplete', 'organization');
         expect(screen.getByLabelText('register.fullName')).toHaveAttribute('autocomplete', 'name');
         expect(screen.getByLabelText('register.email')).toHaveAttribute('autocomplete', 'email');
-        expect(screen.getByLabelText('register.password')).toHaveAttribute('autocomplete', 'new-password');
-        expect(screen.getByLabelText('register.confirmPassword')).toHaveAttribute('autocomplete', 'new-password');
         expect(screen.getByLabelText('register.companyName')).toHaveAttribute('placeholder', 'register.companyName');
         expect(screen.getByLabelText('register.subdomain')).toHaveAttribute('placeholder', 'register.subdomain');
         expect(screen.getByLabelText('register.fullName')).toHaveAttribute('placeholder', 'register.fullName');
         expect(screen.getByLabelText('register.email')).toHaveAttribute('placeholder', 'register.email');
-        expect(screen.getByLabelText('register.password')).toHaveAttribute('placeholder', 'register.password');
-        expect(screen.getByLabelText('register.confirmPassword')).toHaveAttribute('placeholder', 'register.confirmPassword');
-        expect(screen.getAllByText('*', { selector: '[aria-hidden="true"]' })).toHaveLength(7);
+        expect(screen.getAllByText('*', { selector: '[aria-hidden="true"]' })).toHaveLength(5);
         for (const field of [
-            'register.companyName', 'register.subdomain', 'register.fullName',
-            'register.email', 'register.password', 'register.confirmPassword',
+            'register.companyName', 'register.subdomain', 'register.fullName', 'register.email',
         ]) expect(screen.getByLabelText(field)).toBeRequired();
         expect(screen.getByRole('checkbox', { name: LEGAL_CONSENT_NAME })).toBeRequired();
         expect(form).toHaveAttribute('dir', 'auto');
@@ -125,17 +118,40 @@ describe('Register public evaluation surface', () => {
             subdomain: 'pilot-co',
             name: 'Pilot Admin',
             email: 'pilot@example.com',
-            password: 'StrongPass123',
             turnstileToken: 'turnstile-token',
             acceptedTerms: true,
-            termsVersion: '2026-11-14',
+            termsVersion: '2026-12-17',
             acceptedPrivacy: true,
-            privacyVersion: '2026-11-14',
+            privacyVersion: '2026-12-17',
             marketingConsent: true,
         }));
         expect(screen.getByRole('heading', { name: 'register.pendingTitle' })).toBeInTheDocument();
         expect(screen.getByText('register.queuedTruth')).toBeInTheDocument();
         expect(screen.getByText('register.inboxGuidance')).toBeInTheDocument();
+        expect(screen.getByText('register.passwordAfterVerification')).toBeInTheDocument();
+    });
+
+    it('asks for no password at sign-up and says it is set after verifying the e-mail', async () => {
+        await renderPage();
+
+        expect(document.querySelector('input[type="password"]')).toBeNull();
+        expect(screen.queryByLabelText('register.password')).not.toBeInTheDocument();
+        expect(screen.queryByLabelText('register.confirmPassword')).not.toBeInTheDocument();
+        expect(screen.getByText('register.passwordAfterVerification')).toBeInTheDocument();
+    });
+
+    it('names both silent causes after the generic 202 and returns to the form to change the code', async () => {
+        await renderPage();
+        const user = await completeForm();
+        await user.click(screen.getByRole('button', { name: 'register.createAccount' }));
+
+        expect(await screen.findByText('register.noEmailHint')).toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: 'register.tryDifferentCode' }));
+
+        const subdomain = await screen.findByLabelText('register.subdomain');
+        expect(subdomain).toHaveValue('pilot-co');
+        await waitFor(() => expect(subdomain).toHaveFocus());
+        expect(screen.getByLabelText('register.email')).toHaveValue('pilot@example.com');
     });
 
     it('requires legal consent and restores focus to the error summary', async () => {
@@ -240,7 +256,7 @@ describe('Register public evaluation surface', () => {
             mockAuthAPI.registerConfig.mockResolvedValue({ mode: 'open', plan: 'free' });
             await renderPage();
 
-            expect(tCalls).toContainEqual(['register.openSummary', { users: 3, facilities: 1, storageMiB: 250, aiAssists: 10 }]);
+            expect(tCalls).toContainEqual(['register.openSummary', { users: 3, sites: 1, equipment: 100, storageMiB: 250, aiAssists: 20 }]);
         });
 
         it('open: the generic 202 still ends on the unchanged check-your-inbox screen', async () => {
@@ -305,7 +321,6 @@ describe('Register public evaluation surface', () => {
             expect(email).toHaveValue('pilot@example.com');
             expect(screen.getByLabelText('register.companyName')).toHaveValue('Pilot Co');
             expect(screen.getByLabelText('register.subdomain')).toHaveValue('pilot-co');
-            expect(screen.getByLabelText('register.password')).toHaveValue('StrongPass123');
             expect(screen.getByRole('checkbox', { name: LEGAL_CONSENT_NAME })).toBeChecked();
             expect(screen.getByRole('checkbox', { name: 'register.marketingConsent' })).toBeChecked();
             expect(screen.getByTestId('turnstile')).toHaveAttribute('data-reset-key', '1');
@@ -363,7 +378,6 @@ describe('Register public evaluation surface', () => {
 
         it.each([
             ['INVALID_ORGANIZATION_CODE', 'register-subdomain', 'register.subdomainRejected'],
-            ['INVALID_PASSWORD_POLICY', 'register-password', 'auth.passwordPolicy'],
         ])('%s is shown on its own field', async (code, fieldId, copy) => {
             fail(code);
             await renderPage();

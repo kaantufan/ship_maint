@@ -25,6 +25,9 @@ import { foldForSearch } from '../lib/format';
 // v7.4 A24: CommandItem + buildPaletteCommands moved to lib/paletteCommands
 // (own module so test mocks of CommandPalette don't break ShortcutHelpModal).
 
+/** Wait this long after the last keystroke before asking the server (one request per word, not per key). */
+export const RECORD_SEARCH_DEBOUNCE_MS = 250;
+
 export default function CommandPalette({ capabilities }: { capabilities?: CapabilityMap }) {
     const [isOpen, setIsOpen] = useState(false);
     const [search, setSearch] = useState('');
@@ -41,15 +44,23 @@ export default function CommandPalette({ capabilities }: { capabilities?: Capabi
         [terminology, currentSector, t, capabilities, currentFacilityId]
     );
 
-    // v7.4 A12 — global record search (debounced via React state + staleTime)
+    // v7.4 A12 — global record search. The query key follows the debounced text, so a slow answer for an
+    // older text can never replace the result of the current one (each text is its own cache entry).
     const trimmed = search.trim();
-    const { data: recordData, isFetching: recordsLoading } = useQuery({
-        queryKey: ['global-search', trimmed],
-        queryFn: ({ signal }) => searchAPI.global(trimmed, signal),
-        enabled: isOpen && trimmed.length >= 2,
+    const [debouncedQuery, setDebouncedQuery] = useState('');
+    useEffect(() => {
+        const timer = setTimeout(() => setDebouncedQuery(trimmed), RECORD_SEARCH_DEBOUNCE_MS);
+        return () => clearTimeout(timer);
+    }, [trimmed]);
+    const { data: recordData, isFetching: fetching } = useQuery({
+        queryKey: ['global-search', debouncedQuery],
+        queryFn: ({ signal }) => searchAPI.global(debouncedQuery, signal),
+        enabled: isOpen && debouncedQuery.length >= 2,
         staleTime: 15_000,
         placeholderData: (prev) => prev,
     });
+
+    const recordsLoading = fetching || trimmed !== debouncedQuery;
 
     const recordItems = useMemo<CommandItem[]>(() => {
         if (trimmed.length < 2 || !recordData?.data) return [];
@@ -222,19 +233,21 @@ export default function CommandPalette({ capabilities }: { capabilities?: Capabi
                         animate={{ opacity: 1 }}
                         exit={{ opacity: 0 }}
                         transition={{ duration: 0.15 }}
-                        className="fixed inset-0 z-[100] bg-n-bg-0/60 backdrop-blur-sm"
+                        className="fixed inset-0 z-[100] bg-[rgb(var(--n-scrim)/0.46)]"
                         onClick={() => setIsOpen(false)}
                     />
 
-                    {/* Modal */}
+                    {/* Modal. Centred by a full-width flex wrapper: motion's scale/y write a transform that would
+                        overwrite a -translate-x-1/2 class on the same element. */}
+                    <div className="pointer-events-none fixed inset-x-0 top-[20%] z-[101] flex justify-center px-4">
                     <motion.div
                         initial={{ opacity: 0, scale: 0.96, y: -10 }}
                         animate={{ opacity: 1, scale: 1, y: 0 }}
                         exit={{ opacity: 0, scale: 0.96, y: -10 }}
                         transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-                        className="fixed top-[20%] left-1/2 -translate-x-1/2 z-[101] w-full max-w-lg mx-4"
+                        className="pointer-events-auto w-full max-w-lg"
                     >
-                        <div className="bg-n-panel/95 dark:bg-n-panel/98 backdrop-blur-xl rounded-2xl shadow-2xl border border-n-border overflow-hidden">
+                        <div className="bg-n-panel rounded-container shadow-elevated border border-n-hairline overflow-hidden">
                             {/* Search Header */}
                             <div className="flex items-center gap-3 px-4 py-3.5 border-b border-n-border/50">
                                 <Search className="w-5 h-5 text-n-muted flex-shrink-0" />
@@ -268,7 +281,7 @@ export default function CommandPalette({ capabilities }: { capabilities?: Capabi
                                         {/* Navigation Section */}
                                         {navigationItems.length > 0 && (
                                             <div className="space-y-0.5">
-                                                <p className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-n-muted/60">
+                                                <p className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-n-muted">
                                                     {t('commandPalette.navigation', 'Navigation')}
                                                 </p>
                                                 {navigationItems.map((cmd) =>
@@ -283,7 +296,7 @@ export default function CommandPalette({ capabilities }: { capabilities?: Capabi
                                         {/* Quick Actions Section */}
                                         {quickActionItems.length > 0 && (
                                             <div className="space-y-0.5 pt-2 border-t border-n-border/30">
-                                                <p className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-n-muted/60">
+                                                <p className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-n-muted">
                                                     {t('commandPalette.quickActions', 'Quick Actions')}
                                                 </p>
                                                 {quickActionItems.map((cmd) =>
@@ -298,7 +311,7 @@ export default function CommandPalette({ capabilities }: { capabilities?: Capabi
                                         {/* Records Section (v7.4 A12) */}
                                         {trimmed.length >= 2 && (
                                             <div className="space-y-0.5 pt-2 border-t border-n-border/30">
-                                                <p className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-n-muted/60">
+                                                <p className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-n-muted">
                                                     {t('commandPalette.records', 'Records')}
                                                     {recordsLoading && <span className="ml-2 normal-case font-normal">{t('commandPalette.searching', 'searching…')}</span>}
                                                 </p>
@@ -339,6 +352,7 @@ export default function CommandPalette({ capabilities }: { capabilities?: Capabi
                             </div>
                         </div>
                     </motion.div>
+                    </div>
                 </>
             )}
         </AnimatePresence>

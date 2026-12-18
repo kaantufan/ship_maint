@@ -83,35 +83,35 @@ export async function saveAiQuota(input: AiQuotaInput, db: AiUsageAnalyticsDb = 
 
 export async function deleteAiQuota(id: string, companyId: string, db: AiUsageAnalyticsDb = prisma): Promise<void> {
     const row = await db.aiUsageQuota.findFirst({ where: { id, companyId } });
-    // The company row also carries the per-seat allowance overrides; removing the token/USD ceiling must not drop them.
-    if (row && row.userId === null && (row.aiAssistsPerUserOverride !== null || row.aiAssistsCompanyCap !== null)) {
+    // The company row also carries the AI-assist pool overrides; removing the token/USD ceiling must not drop them.
+    if (row && row.userId === null && (row.aiAssistsMonthlyPool !== null || row.aiAssistsCompanyCap !== null)) {
         await db.aiUsageQuota.update({ where: { id, companyId }, data: { monthlyTokenLimit: null, monthlyCostLimitUsd: null } });
         return;
     }
     await db.aiUsageQuota.delete({ where: { id, companyId } });
 }
 
-export interface AiAssistAllowanceInput { companyId: string; aiAssistsPerUserOverride: number | null; aiAssistsCompanyCap: number | null; createdByAdminId?: string; }
+export interface AiAssistAllowanceInput { companyId: string; aiAssistsMonthlyPool: number | null; aiAssistsCompanyCap: number | null; createdByAdminId?: string; }
 
-/** Upsert the two per-seat allowance overrides on the company-level quota row; null clears one. Token/USD fields are untouched. */
+/** Upsert the pool override and cap on the company-level quota row; null clears one. Token/USD fields are untouched. */
 export async function saveAiAssistAllowance(input: AiAssistAllowanceInput, db: AiUsageAnalyticsDb = prisma) {
-    for (const value of [input.aiAssistsPerUserOverride, input.aiAssistsCompanyCap]) {
+    for (const value of [input.aiAssistsMonthlyPool, input.aiAssistsCompanyCap]) {
         if (value !== null && (!Number.isInteger(value) || value < 0 || value > AI_ASSIST_SETTING_MAX)) throw new Error('INVALID_AI_ALLOWANCE');
     }
     const company = await db.company.findUnique({ where: { id: input.companyId }, select: { id: true } });
     if (!company) throw new Error('COMPANY_NOT_FOUND');
     const existing = await db.aiUsageQuota.findFirst({ where: { companyId: input.companyId, userId: null } });
-    const data = { aiAssistsPerUserOverride: input.aiAssistsPerUserOverride, aiAssistsCompanyCap: input.aiAssistsCompanyCap };
+    const data = { aiAssistsMonthlyPool: input.aiAssistsMonthlyPool, aiAssistsCompanyCap: input.aiAssistsCompanyCap };
     return existing
         ? db.aiUsageQuota.update({ where: { id: existing.id, companyId: input.companyId }, data })
         : db.aiUsageQuota.create({ data: { companyId: input.companyId, createdByAdminId: input.createdByAdminId, ...data } });
 }
 
-/** Admin view of one company's per-seat AI-assist allowance and rolling-month usage. Throws 'Company not found'. */
+/** Admin view of one company's AI-assist pool and rolling-month usage. Throws 'Company not found'. */
 export async function getAiAssistAllowanceOverview(companyId: string, db: AiUsageAnalyticsDb = prisma, now = new Date()) {
     const limits = await planService.getEffectiveLimits(companyId, db);
     const [resolved, usedThisMonth] = await Promise.all([
-        resolveAiAssistAllowance(companyId, limits.maxAiAssistsPerUser, db),
+        resolveAiAssistAllowance(companyId, limits.aiAssistsPerMonth, db),
         db.subscriptionEvent.count({
             where: {
                 companyId,

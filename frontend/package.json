@@ -56,7 +56,8 @@
         "undici@7": "7.30.1",
         "fast-uri": "3.1.9",
         "postcss-selector-parser": "6.1.5",
-        "zod": "4.6.7"
+        "zod": "4.6.7",
+        "ws": "8.23.1"
     },
     "devDependencies": {
         "@eslint/js": "^9.39.5",

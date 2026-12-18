@@ -9,6 +9,7 @@ import { useAuthStore } from '../store/authStore';
 import { facilitiesAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import { foldForSearch } from '../lib/format';
+import { menuMotion, useReducedMotion } from '../lib/motion';
 
 function SectorBadge({ sector }: { sector: Sector }) {
   const { t } = useTranslation();
@@ -31,6 +32,7 @@ export default function FacilitySwitcher() {
   const searchRef = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
   const { t: i18t } = useTranslation();
+  const reduceMotion = useReducedMotion();
   const { currentFacility, setCurrentFacility } = useFacilityStore();
   const principalCompanyId = useAuthStore((state) => (
     state.isAuthenticated ? state.user?.companyId ?? null : null
@@ -149,7 +151,7 @@ export default function FacilitySwitcher() {
         aria-haspopup="listbox"
         aria-busy={isPending || (hasAuthorizationBoundary && !selectorReady)}
         disabled={!selectorReady}
-        className="min-h-11 flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-sm transition-all duration-200 hover:bg-n-panel-alt/50"
+        className="min-h-11 w-full flex items-center gap-2 px-2 lg:px-2.5 py-1.5 rounded-xl text-sm transition-all duration-200 hover:bg-n-panel-alt/50"
         style={{ background: open ? 'rgb(var(--n-accent) / 0.12)' : 'transparent' }}
       >
         <Buildings className="w-4 h-4 text-n-muted flex-shrink-0" />
@@ -158,7 +160,9 @@ export default function FacilitySwitcher() {
             <span className="text-n-text font-medium truncate max-w-[140px]">
               {currentFacility.name}
             </span>
-            <SectorBadge sector={currentFacility.sector} />
+            <span className="hidden lg:inline-flex">
+              <SectorBadge sector={currentFacility.sector} />
+            </span>
           </div>
         ) : (
           <span className="text-n-muted font-medium">{i18t('facilities.selectFacility')}</span>
@@ -173,10 +177,7 @@ export default function FacilitySwitcher() {
       <AnimatePresence>
         {open && (
           <motion.div
-            initial={{ opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 6 }}
-            transition={{ duration: 0.16, ease: [0.4, 0, 0.2, 1] }}
+            {...menuMotion(reduceMotion, 'top left')}
             className="absolute left-0 top-full mt-2 w-72 rounded-xl overflow-hidden shadow-dropdown dropdown-glass z-50"
           >
             {/* Search (v7.4 A23 — only for longer lists) */}
@@ -239,7 +240,7 @@ export default function FacilitySwitcher() {
               <button
                 onClick={() => {
                   setOpen(false);
-                  navigate('/my-facilities');
+                  navigate('/facilities');
                 }}
                 className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm text-n-accent hover:bg-n-panel-alt/50 transition-colors duration-150"
               >

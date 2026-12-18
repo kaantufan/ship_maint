@@ -1,17 +1,18 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { buildLanding } from './build.mjs';
-import { checkSeo } from './seo-check.mjs';
+import { loadExperience } from './experience.mjs';
+import { assertExperienceDocuments, checkSeo } from './seo-check.mjs';
 
 test('SEO checker accepts a freshly generated bilingual public site', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'neryth-landing-seo-'));
   await buildLanding({ outDir: root, publish: false });
   const result = await checkSeo(root);
-  assert.equal(result.pages, 30);
-  assert.equal(result.sitemapUrls, 30);
+  assert.equal(result.pages, 36);
+  assert.equal(result.sitemapUrls, 36);
   assert.equal(result.appLegalPages, 6);
 });
 
@@ -69,4 +70,26 @@ test('SEO checker rejects an indexable or inline-script locale gateway', async (
   await assert.rejects(() => checkSeo(root), /gateway must be noindex/);
   await writeFile(gatewayPath, gateway.replace('</body>', '<script>alert(1)</script></body>'));
   await assert.rejects(() => checkSeo(root), /inline executable script|one external hashed script/);
+});
+
+test('experience documents: an unexpected HTML file, a screen document that is indexable or carries a canonical, and a missing page are rejected', async () => {
+  const real = await loadExperience();
+  const routePaths = new Set([...real.pins.keys()].filter((file) => file.endsWith('index.html') && file !== 'tr/ekran/index.html').map((file) => `/${file.replace(/index\.html$/, '')}`));
+  const root = await mkdtemp(path.join(tmpdir(), 'neryth-landing-seo-experience-'));
+  const screen = path.join(root, 'tr', 'ekran', 'index.html');
+  await mkdir(path.dirname(screen), { recursive: true });
+  const document = (head) => `<!doctype html><html lang="tr"><head><meta charset="utf-8">${head}</head><body></body></html>`;
+
+  await writeFile(screen, document('<meta name="robots" content="noindex">'));
+  assert.equal(await assertExperienceDocuments(root, routePaths, real), real.pins.size - [...real.pins.keys()].filter((file) => !file.endsWith('.html')).length);
+  await assert.rejects(() => assertExperienceDocuments(root, routePaths, { pins: new Map([...real.pins, ['tr/zzz/index.html', '0']]) }), /unexpected HTML document: tr\/zzz\/index\.html/);
+  await writeFile(screen, document(''));
+  await assert.rejects(() => assertExperienceDocuments(root, routePaths, real), /screen document must be noindex/);
+  await writeFile(screen, document('<meta name="robots" content="index,follow">'));
+  await assert.rejects(() => assertExperienceDocuments(root, routePaths, real), /screen document must be noindex/);
+  await writeFile(screen, document('<meta name="robots" content="noindex"><link rel="canonical" href="https://neryth.com/tr/ekran/">'));
+  await assert.rejects(() => assertExperienceDocuments(root, routePaths, real), /must not declare a canonical/);
+  await writeFile(screen, document('<meta name="robots" content="noindex">'));
+  const withoutSector = new Map([...real.pins].filter(([file]) => file !== 'tr/sektorler/su/index.html'));
+  await assert.rejects(() => assertExperienceDocuments(root, routePaths, { pins: withoutSector }), /is not provided by the experience/);
 });

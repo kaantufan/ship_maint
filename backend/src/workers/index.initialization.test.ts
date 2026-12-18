@@ -11,7 +11,6 @@ const mocks = vi.hoisted(() => ({
     },
     createDocumentWorker: vi.fn(),
     createDocumentMalwareScanWorker: vi.fn(),
-    createPredictionWorker: vi.fn(),
     createPDFWorker: vi.fn(),
     startReconciliation: vi.fn(),
     stopReconciliation: vi.fn().mockResolvedValue(undefined),
@@ -26,14 +25,12 @@ vi.mock('../queues', () => ({
     QUEUE_NAMES: {
         DOCUMENT_PROCESSING: 'document-processing',
         DOCUMENT_MALWARE_SCAN: 'document-malware-scan',
-        PREDICTION_CALCULATION: 'prediction-calculation',
         PDF_GENERATION: 'pdf-generation',
     },
 }));
 vi.mock('../config/logger', () => ({ default: mocks.logger }));
 vi.mock('./documentWorker', () => ({ createDocumentWorker: mocks.createDocumentWorker }));
 vi.mock('./documentMalwareScanWorker', () => ({ createDocumentMalwareScanWorker: mocks.createDocumentMalwareScanWorker }));
-vi.mock('./predictionWorker', () => ({ createPredictionWorker: mocks.createPredictionWorker }));
 vi.mock('./pdfWorker', () => ({ createPDFWorker: mocks.createPDFWorker }));
 vi.mock('./documentMalwareReconciliationRuntime', () => ({
     assertDocumentMalwareReconciliationHealthy: vi.fn(),
@@ -64,11 +61,10 @@ describe('worker registry initialization', () => {
         await expect(initializeWorkers()).resolves.toBeUndefined();
 
         expect(mocks.logger.warn).toHaveBeenCalledWith(
-            '⚠ Redis not available — BullMQ workers will NOT be started. Malware scanning, async PDF, document processing, and predictions are disabled. The API will still serve requests.',
+            '⚠ Redis not available — BullMQ workers will NOT be started. Malware scanning, async PDF and document processing are disabled. The API will still serve requests.',
         );
         expect(mocks.createDocumentWorker).not.toHaveBeenCalled();
         expect(mocks.createDocumentMalwareScanWorker).not.toHaveBeenCalled();
-        expect(mocks.createPredictionWorker).not.toHaveBeenCalled();
         expect(mocks.createPDFWorker).not.toHaveBeenCalled();
         expect(mocks.logger.info).not.toHaveBeenCalled();
     });
@@ -104,12 +100,10 @@ describe('worker registry initialization', () => {
         });
         const documentWorker = worker();
         const malwareWorker = worker();
-        const predictionWorker = worker();
         const pdfWorker = worker();
         mocks.redisAvailable.mockReturnValue(true);
         mocks.createDocumentWorker.mockReturnValue(documentWorker);
         mocks.createDocumentMalwareScanWorker.mockReturnValue(malwareWorker);
-        mocks.createPredictionWorker.mockReturnValue(predictionWorker);
         mocks.createPDFWorker.mockReturnValue(pdfWorker);
 
         await initializeWorkers();
@@ -117,16 +111,13 @@ describe('worker registry initialization', () => {
         expect(ACTIVE_WORKER_QUEUE_NAMES).toEqual([
             actualQueues.QUEUE_NAMES.DOCUMENT_PROCESSING,
             actualQueues.QUEUE_NAMES.DOCUMENT_MALWARE_SCAN,
-            actualQueues.QUEUE_NAMES.PREDICTION_CALCULATION,
             actualQueues.QUEUE_NAMES.PDF_GENERATION,
         ]);
         expect(mocks.createDocumentWorker).toHaveBeenCalledTimes(1);
         expect(mocks.createDocumentMalwareScanWorker).toHaveBeenCalledTimes(1);
-        expect(mocks.createPredictionWorker).toHaveBeenCalledTimes(1);
         expect(mocks.createPDFWorker).toHaveBeenCalledTimes(1);
         expect(documentWorker.run).toHaveBeenCalledTimes(1);
         expect(malwareWorker.run).toHaveBeenCalledTimes(1);
-        expect(predictionWorker.run).toHaveBeenCalledTimes(1);
         expect(pdfWorker.run).toHaveBeenCalledTimes(1);
         expect(mocks.startReconciliation).toHaveBeenCalledOnce();
         expect(areWorkersInitialized()).toBe(true);
@@ -141,7 +132,7 @@ describe('worker registry initialization', () => {
         })));
         await pauseAllWorkers();
         await resumeAllWorkers();
-        for (const activeWorker of [documentWorker, malwareWorker, predictionWorker, pdfWorker]) {
+        for (const activeWorker of [documentWorker, malwareWorker, pdfWorker]) {
             expect(activeWorker.pause).toHaveBeenCalledOnce();
             expect(activeWorker.resume).toHaveBeenCalledOnce();
         }
@@ -151,7 +142,6 @@ describe('worker registry initialization', () => {
         expect(mocks.stopReconciliation).toHaveBeenCalledOnce();
         expect(documentWorker.close).toHaveBeenCalledTimes(1);
         expect(malwareWorker.close).toHaveBeenCalledTimes(1);
-        expect(predictionWorker.close).toHaveBeenCalledTimes(1);
         expect(pdfWorker.close).toHaveBeenCalledTimes(1);
         expect(areWorkersInitialized()).toBe(false);
     });
@@ -171,7 +161,6 @@ describe('worker registry initialization', () => {
         mocks.redisAvailable.mockReturnValue(true);
         mocks.createDocumentWorker.mockReturnValue(healthy);
         mocks.createDocumentMalwareScanWorker.mockReturnValue(degraded);
-        mocks.createPredictionWorker.mockReturnValue(healthy);
         mocks.createPDFWorker.mockReturnValue(healthy);
 
         await initializeWorkers();

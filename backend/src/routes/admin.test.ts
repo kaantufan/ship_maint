@@ -3,6 +3,7 @@ import { AdminRole } from '@prisma/client';
 import { validationResult } from 'express-validator';
 import { createMockReq, createMockRes } from '../__tests__/helpers';
 import { digestOwnershipChallenge } from '../services/customDomainService';
+import { taxIdDigest } from '../utils/taxId';
 import { PlanService, PLAN_DEFINITIONS } from '../services/planService';
 
 // ============================================
@@ -12,6 +13,7 @@ const {
     mockPrisma, mockBcrypt, mockJwt, mockLogger, mockResolveCname, mockResolveTxt, guardBindings,
     approveEvaluationMock, rejectEvaluationMock, setRemainingDaysMock,
     listTenantUsersMock, changeTenantUserAccessMock, applyPlanChangeMock, invalidateUserCacheMock,
+    startFleetPilotMock, SubscriptionLifecycleError,
 } = vi.hoisted(() => {
     const mockPrisma = {
         company: {
@@ -29,6 +31,8 @@ const {
         selfServiceEnrollment: {
             count: vi.fn().mockResolvedValue(0),
             findMany: vi.fn().mockResolvedValue([])},
+        subscription: {
+            findFirst: vi.fn().mockResolvedValue(null)},
         mobileDeletionRequest: {
             count: vi.fn().mockResolvedValue(0),
             findMany: vi.fn().mockResolvedValue([])},
@@ -51,6 +55,8 @@ const {
         adminSession: {
             updateMany: vi.fn().mockResolvedValue({ count: 0 })},
         godAuditLog: {
+            create: vi.fn().mockResolvedValue({})},
+        activityLog: {
             create: vi.fn().mockResolvedValue({})},
         rank: {
             createMany: vi.fn().mockResolvedValue({ count: 3 })},
@@ -87,6 +93,12 @@ const {
         approveEvaluationMock: vi.fn(), rejectEvaluationMock: vi.fn(), setRemainingDaysMock: vi.fn(),
         listTenantUsersMock: vi.fn(), changeTenantUserAccessMock: vi.fn(),
         applyPlanChangeMock: vi.fn(), invalidateUserCacheMock: vi.fn(),
+        startFleetPilotMock: vi.fn(),
+        SubscriptionLifecycleError: class SubscriptionLifecycleError extends Error {
+            constructor(public readonly code: string) {
+                super(code);
+            }
+        },
     };
 });
 
@@ -158,6 +170,8 @@ vi.mock('../services/subscriptionLifecycleService', () => ({
     approveEvaluationRequest: approveEvaluationMock,
     rejectEvaluationRequest: rejectEvaluationMock,
     setEvaluationRemainingDays: setRemainingDaysMock,
+    startFleetPilot: startFleetPilotMock,
+    SubscriptionLifecycleError,
 }));
 
 vi.mock('../services/adminTenantUserService', () => ({
@@ -232,6 +246,16 @@ const MOCK_ADMIN_USER = {
     name: 'Platform Admin',
     role: AdminRole.SUPER_ADMIN};
 
+/** A failure audit row for this action carries this refusal code. */
+function expectFailureAudit(action: string, code: string) {
+    expect(mockPrisma.adminAuditLog.create).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({ action }),
+    }));
+    const audit = JSON.stringify(mockPrisma.adminAuditLog.create.mock.calls);
+    expect(audit).toContain('"outcome":"failure"');
+    expect(audit).toContain(`"code":"${code}"`);
+}
+
 function buildAdminReq(overrides: Record<string, any> = {}) {
     return createMockReq({
         adminUser: MOCK_ADMIN_USER,
@@ -294,7 +318,7 @@ describe('Admin Routes', () => {
         const expected = [
             'EVALUATION_APPROVE', 'EVALUATION_REJECT', 'EVALUATION_REMAINING_DAYS',
             'TENANT_USER_ACCESS',
-            'TENANT_CREATE', 'TENANT_UPDATE', 'TENANT_SUSPEND', 'TENANT_ACTIVATE', 'IMPERSONATE',
+            'TENANT_CREATE', 'TENANT_UPDATE', 'FLEET_PILOT_START', 'TENANT_SUSPEND', 'TENANT_ACTIVATE', 'IMPERSONATE',
             'DOMAIN_ADD', 'DOMAIN_VERIFY', 'DOMAIN_DELETE',
             'ADMIN_USER_CREATE', 'ADMIN_USER_UPDATE', 'ADMIN_USER_PASSWORD_RESET', 'ADMIN_USER_DELETE',
         ];
@@ -718,6 +742,10 @@ describe('Admin Routes', () => {
             expect(res.body.data.name).toBe('Acme Corp');
             expect(res.body.data.users).toHaveLength(1);
             expect(res.body.data.tenantDomains).toHaveLength(1);
+            // The seat card compares _count.users with maxUsers, so it counts active operation users only.
+            expect(mockPrisma.company.findUnique.mock.calls[0][0].include._count.select.users).toEqual({
+                where: { isActive: true, role: { in: ['ADMIN', 'MANAGER', 'TECHNICIAN'] }, deletedAt: null },
+            });
         });
 
         it('should return 404 when tenant not found', async () => {
@@ -802,8 +830,11 @@ describe('Admin Routes', () => {
             expect(createCompany).toHaveBeenCalledWith({
                 data: expect.objectContaining({
                     plan: 'pro',
-                    maxUsers: 11,
-                    maxFacilities: 3,
+                    maxUsers: PLAN_DEFINITIONS.pro.maxUsers,
+                    maxFacilities: PLAN_DEFINITIONS.pro.maxFacilities,
+                    maxEquipment: null,
+                    maxStorageMB: null,
+                    taxId: null,
                 }),
             });
             expect(mockPrisma.adminAuditLog.create).toHaveBeenCalledWith(
@@ -855,8 +886,8 @@ describe('Admin Routes', () => {
             expect(createCompany).toHaveBeenCalledWith({
                 data: expect.objectContaining({
                     plan: 'basic',
-                    maxUsers: 2,
-                    maxFacilities: 1,
+                    maxUsers: PLAN_DEFINITIONS.basic.maxUsers,
+                    maxFacilities: PLAN_DEFINITIONS.basic.maxFacilities,
                 }),
             });
         });
@@ -1176,7 +1207,10 @@ describe('Admin Routes', () => {
             }));
             expect(mockPrisma.company.update).toHaveBeenCalledWith({
                 where: { id: 't-1' },
-                data: { plan: 'team', maxUsers: PLAN_DEFINITIONS.team.maxUsers, maxFacilities: PLAN_DEFINITIONS.team.maxFacilities },
+                data: {
+                    plan: 'team', maxUsers: PLAN_DEFINITIONS.team.maxUsers, maxFacilities: PLAN_DEFINITIONS.team.maxFacilities,
+                    maxEquipment: null, maxStorageMB: null,
+                },
             });
             expect(mockPrisma.adminAuditLog.create).toHaveBeenCalledWith(expect.objectContaining({
                 data: expect.objectContaining({
@@ -1206,8 +1240,41 @@ describe('Admin Routes', () => {
 
             expect(mockPrisma.company.update).toHaveBeenCalledWith({
                 where: { id: 't-1' },
-                data: { plan: 'pro', maxUsers: 40, maxFacilities: PLAN_DEFINITIONS.pro.maxFacilities },
+                data: { plan: 'pro', maxUsers: 40, maxFacilities: PLAN_DEFINITIONS.pro.maxFacilities, maxEquipment: null, maxStorageMB: null },
             });
+        });
+
+        it('a plan change resets equipment and storage overrides to the plan default unless the request sets them', async () => {
+            mockPrisma.company.findUnique.mockResolvedValue({ plan: 'basic', maxEquipment: 5000, maxStorageMB: 20480, taxId: null });
+            mockPrisma.company.update.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({
+                id: 't-1', status: 'active', isActive: true, taxId: null, ...data,
+            }));
+            const res = createMockRes();
+            await handler(buildAdminReq({ method: 'PATCH', params: { id: 't-1' }, body: { plan: 'pro', maxStorageMB: 60000 } }), res);
+
+            expect(res.statusCode).toBe(200);
+            expect(mockPrisma.company.update).toHaveBeenCalledWith({
+                where: { id: 't-1' },
+                data: expect.objectContaining({ plan: 'pro', maxEquipment: null, maxStorageMB: 60000 }),
+            });
+            expect(mockPrisma.adminAuditLog.create).toHaveBeenCalledWith(expect.objectContaining({
+                data: expect.objectContaining({
+                    beforeAfter: {
+                        // Tax numbers never reach the audit row (item 5), even when empty.
+                        before: { plan: 'basic', maxEquipment: 5000, maxStorageMB: 20480, taxId: '[REDACTED]', taxNumberDigest: null },
+                        after: expect.objectContaining({ plan: 'pro', maxEquipment: null, maxStorageMB: 60000, taxId: '[REDACTED]' }),
+                    },
+                }),
+            }));
+        });
+
+        it('keeps equipment and storage overrides when the plan does not change', async () => {
+            mockPrisma.company.findUnique.mockResolvedValue({ plan: 'pro', maxEquipment: 5000, maxStorageMB: 20480, taxId: null });
+            mockPrisma.company.update.mockResolvedValue({ id: 't-1', plan: 'pro' });
+            const res = createMockRes();
+            await handler(buildAdminReq({ method: 'PATCH', params: { id: 't-1' }, body: { plan: 'pro', name: 'Renamed' } }), res);
+
+            expect(mockPrisma.company.update).toHaveBeenCalledWith({ where: { id: 't-1' }, data: { plan: 'pro', name: 'Renamed' } });
         });
 
         it.each([
@@ -1228,7 +1295,7 @@ describe('Admin Routes', () => {
             expect(applyPlanChangeMock).toHaveBeenCalledWith(mockPrisma, expect.objectContaining({ fromPlan: 'enterprise', toPlan: 'free' }));
             expect(mockPrisma.company.update).toHaveBeenCalledWith({
                 where: { id: 't-1' },
-                data: { plan: 'free', maxUsers: 3, maxFacilities: 1 },
+                data: { plan: 'free', maxUsers: 3, maxFacilities: 1, maxEquipment: null, maxStorageMB: null },
             });
         });
 
@@ -1239,6 +1306,427 @@ describe('Admin Routes', () => {
 
             expect(res.statusCode).toBe(500);
             expect(mockPrisma.company.update).not.toHaveBeenCalled();
+            expect(invalidateUserCacheMock).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('tenant equipment, storage and tax number overrides', () => {
+        it('logs only the error name and code when a tax number write fails (D-10)', async () => {
+            mockPrisma.company.findUnique.mockResolvedValue({ plan: 'pro', maxEquipment: null, maxStorageMB: null, taxId: null });
+            mockPrisma.company.update.mockRejectedValue(Object.assign(new Error('Invalid value 1234567890 for taxId'), { code: 'P2000' }));
+            const res = createMockRes();
+
+            await runRoute('patch', '/tenants/:id', buildAdminReq({
+                method: 'PATCH', params: { id: 't-1' }, body: { taxId: '1234567890' },
+            }), res);
+
+            expect(res.statusCode).toBe(500);
+            expect(mockLogger.error).toHaveBeenCalledWith('Update tenant error', { errorName: 'Error', errorCode: 'P2000' });
+            expect(JSON.stringify(mockLogger.error.mock.calls)).not.toContain('1234567890');
+        });
+
+        it('PATCH stores normalized overrides, clears with null/empty and audits before/after', async () => {
+            mockPrisma.company.findUnique.mockResolvedValue({ plan: 'pro', maxEquipment: null, maxStorageMB: null, taxId: 'OLD12345' });
+            mockPrisma.company.update.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({
+                id: 't-1', plan: 'pro', status: 'active', isActive: true, maxStorageMB: null, ...data,
+            }));
+            const res = createMockRes();
+
+            await runRoute('patch', '/tenants/:id', buildAdminReq({
+                method: 'PATCH', params: { id: 't-1' }, body: { maxEquipment: 12000, taxId: ' tr-123.456 78/90 ' },
+            }), res);
+
+            expect(res.statusCode).toBe(200);
+            expect(mockPrisma.company.update).toHaveBeenCalledWith({
+                where: { id: 't-1' }, data: { maxEquipment: 12000, taxId: '1234567890' },
+            });
+            expect(mockPrisma.adminAuditLog.create).toHaveBeenCalledWith(expect.objectContaining({
+                data: expect.objectContaining({
+                    beforeAfter: {
+                        // D-11: the value stays out, but a change of number leaves a trace.
+                        before: { plan: 'pro', maxEquipment: null, maxStorageMB: null, taxId: '[REDACTED]', taxNumberDigest: taxIdDigest('OLD12345') },
+                        after: expect.objectContaining({
+                            maxEquipment: 12000, maxStorageMB: null, taxId: '[REDACTED]', taxNumberDigest: taxIdDigest('1234567890'),
+                        }),
+                    },
+                }),
+            }));
+            expect(taxIdDigest('OLD12345')).not.toBe(taxIdDigest('1234567890'));
+            expect(JSON.stringify(mockPrisma.adminAuditLog.create.mock.calls)).not.toMatch(/OLD12345|1234567890|tr-123/);
+
+            vi.mocked(mockPrisma.company.update).mockClear();
+            await runRoute('patch', '/tenants/:id', buildAdminReq({
+                method: 'PATCH', params: { id: 't-1' }, body: { maxEquipment: null, maxStorageMB: null, taxId: '' },
+            }), createMockRes());
+            expect(mockPrisma.company.update).toHaveBeenCalledWith({
+                where: { id: 't-1' }, data: { maxEquipment: null, maxStorageMB: null, taxId: null },
+            });
+        });
+
+        it.each([
+            [{ maxEquipment: 0 }],
+            [{ maxEquipment: 1_000_001 }],
+            [{ maxEquipment: 2.5 }],
+            [{ maxEquipment: '100' }],
+            [{ maxStorageMB: 0 }],
+            [{ maxStorageMB: 10_485_761 }],
+            [{ taxId: '1234' }],
+            [{ taxId: '12345_678' }],
+            [{ taxId: 'A'.repeat(21) }],
+            [{ taxId: 1234567890 }],
+        ])('PATCH refuses %j with INVALID_TENANT_UPDATE and writes nothing', async (body) => {
+            const res = createMockRes();
+
+            await runRoute('patch', '/tenants/:id', buildAdminReq({ method: 'PATCH', params: { id: 't-1' }, body }), res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error.code).toBe('INVALID_TENANT_UPDATE');
+            expect(mockPrisma.company.update).not.toHaveBeenCalled();
+            expectFailureAudit('TENANT_UPDATE', 'INVALID_TENANT_UPDATE');
+        });
+
+        it('PATCH accepts the range limits 1 and 1,000,000 / 10,485,760', async () => {
+            mockPrisma.company.findUnique.mockResolvedValue({ plan: 'pro', maxEquipment: null, maxStorageMB: null, taxId: null });
+            mockPrisma.company.update.mockResolvedValue({ id: 't-1', plan: 'pro' });
+            for (const body of [{ maxEquipment: 1, maxStorageMB: 1 }, { maxEquipment: 1_000_000, maxStorageMB: 10_485_760 }]) {
+                const res = createMockRes();
+                await runRoute('patch', '/tenants/:id', buildAdminReq({ method: 'PATCH', params: { id: 't-1' }, body }), res);
+                expect(res.statusCode).toBe(200);
+            }
+        });
+
+        it('POST /tenants stores the overrides and the normalized tax number, and refuses invalid ones', async () => {
+            mockPrisma.company.findUnique.mockResolvedValue(null);
+            const createCompany = vi.fn().mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({ id: 'c-1', ...data }));
+            mockPrisma.$transaction.mockImplementation(async (fn: Function) => fn({
+                company: { create: createCompany },
+                rank: { createMany: vi.fn() },
+                facilityType: { createMany: vi.fn() },
+                maintenanceType: { createMany: vi.fn() },
+                user: { create: vi.fn() },
+                adminAuditLog: { create: mockPrisma.adminAuditLog.create },
+            }));
+            const handler = getHandler('post', '/tenants');
+
+            const res = createMockRes();
+            await handler(buildAdminReq({
+                method: 'POST',
+                body: { name: 'Fleet Corp', subdomain: 'fleet-corp', plan: 'pro', maxEquipment: 15000, maxStorageMB: 81920, taxId: '123 456 7890' },
+            }), res);
+
+            expect(res.statusCode).toBe(201);
+            expect(createCompany).toHaveBeenCalledWith({
+                data: expect.objectContaining({ maxEquipment: 15000, maxStorageMB: 81920, taxId: '1234567890' }),
+            });
+            expect(mockPrisma.adminAuditLog.create).toHaveBeenCalledWith(expect.objectContaining({
+                data: expect.objectContaining({
+                    beforeAfter: expect.objectContaining({
+                        after: expect.objectContaining({ maxEquipment: 15000, maxStorageMB: 81920, taxId: '[REDACTED]' }),
+                    }),
+                }),
+            }));
+
+            createCompany.mockClear();
+            for (const body of [{ maxEquipment: 0 }, { maxStorageMB: 10_485_761 }, { taxId: 'x' }]) {
+                const refused = createMockRes();
+                await handler(buildAdminReq({ method: 'POST', body: { name: 'Fleet Corp', subdomain: 'fleet-corp', ...body } }), refused);
+                expect(refused.statusCode).toBe(400);
+            }
+            expect(createCompany).not.toHaveBeenCalled();
+        });
+
+        it('GET /tenants and /tenants/:id return the effective limits and the live equipment count', async () => {
+            const row = {
+                id: 't-1', plan: 'pro', maxUsers: 30, maxFacilities: 3, maxEquipment: null, maxStorageMB: 80000, taxId: '1234567890',
+                _count: { users: 4, facilities: 2, workOrders: 0, parts: 321 }, tenantDomains: [],
+            };
+            mockPrisma.company.findMany.mockResolvedValue([row]);
+            mockPrisma.company.findUnique.mockResolvedValue(row);
+            const expected = {
+                taxId: '1234567890', maxEquipment: null, maxStorageMB: 80000, _count: expect.objectContaining({ parts: 321 }),
+                effectiveLimits: {
+                    maxUsers: 30, maxFacilities: 999, maxEquipment: PLAN_DEFINITIONS.pro.maxEquipment, maxStorageMB: 80000,
+                },
+            };
+
+            const list = createMockRes();
+            await getHandler('get', '/tenants')(buildAdminReq({ method: 'GET', query: {} }), list);
+            expect(list.body.data[0]).toMatchObject(expected);
+            expect(mockPrisma.company.findMany.mock.calls[0][0].include._count.select.parts).toEqual({ where: { deletedAt: null, system: { deletedAt: null, facility: { deletedAt: null } } } });
+
+            const detail = createMockRes();
+            await getHandler('get', '/tenants/:id')(buildAdminReq({ method: 'GET', params: { id: 't-1' } }), detail);
+            expect(detail.body.data).toMatchObject(expected);
+            expect(mockPrisma.company.findUnique.mock.calls[0][0].include._count.select.parts).toEqual({ where: { deletedAt: null, system: { deletedAt: null, facility: { deletedAt: null } } } });
+        });
+    });
+
+    describe('evaluation plan code is reserved for the Fleet Pilot action', () => {
+        it('PATCH refuses to move a tenant onto evaluation and changes nothing', async () => {
+            mockPrisma.company.findUnique.mockResolvedValue({ plan: 'free' });
+            const res = createMockRes();
+
+            await getHandler('patch', '/tenants/:id')(
+                buildAdminReq({ method: 'PATCH', params: { id: 't-1' }, body: { plan: 'evaluation' } }),
+                res,
+            );
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body).toEqual({ success: false, error: expect.objectContaining({ code: 'FLEET_PILOT_PLAN_NOT_ALLOWED' }) });
+            expect(applyPlanChangeMock).not.toHaveBeenCalled();
+            expect(mockPrisma.company.update).not.toHaveBeenCalled();
+            expect(invalidateUserCacheMock).not.toHaveBeenCalled();
+            expectFailureAudit('TENANT_UPDATE', 'FLEET_PILOT_PLAN_NOT_ALLOWED');
+        });
+
+        it.each([
+            [{ plan: 'Evaluation' }],
+            [{ plan: 'evaluation ' }],
+            [{ maxUsers: 0 }],
+            [{ status: 'expired' }],
+        ])('PATCH validates the body %j and audits the refusal', async (body) => {
+            const res = createMockRes();
+
+            await runRoute('patch', '/tenants/:id', buildAdminReq({ method: 'PATCH', params: { id: 't-1' }, body }), res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body).toEqual({ success: false, error: { code: 'INVALID_TENANT_UPDATE', message: expect.any(String) } });
+            expect(mockPrisma.company.findUnique).not.toHaveBeenCalled();
+            expect(mockPrisma.company.update).not.toHaveBeenCalled();
+            expectFailureAudit('TENANT_UPDATE', 'INVALID_TENANT_UPDATE');
+        });
+
+        it.each([
+            [{ trialEndsAt: '2099-01-01T00:00:00.000Z' }],
+            [{ subscriptionEndDate: '2099-01-01T00:00:00.000Z' }],
+            [{ status: 'active' }],
+            [{ plan: 'pro', status: 'active' }],
+        ])('PATCH refuses %j on a Fleet Pilot workspace and audits it', async (body) => {
+            mockPrisma.company.findUnique.mockResolvedValue({ plan: 'evaluation' });
+            const res = createMockRes();
+
+            await runRoute('patch', '/tenants/:id', buildAdminReq({ method: 'PATCH', params: { id: 't-1' }, body }), res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error.code).toBe('FLEET_PILOT_DATES_LOCKED');
+            expect(applyPlanChangeMock).not.toHaveBeenCalled();
+            expect(mockPrisma.company.update).not.toHaveBeenCalled();
+            expectFailureAudit('TENANT_UPDATE', 'FLEET_PILOT_DATES_LOCKED');
+        });
+
+        it('PATCH still edits status and dates of a tenant that is not on the Fleet Pilot', async () => {
+            mockPrisma.company.findUnique.mockResolvedValue({ plan: 'basic' });
+            mockPrisma.company.update.mockResolvedValue({ id: 't-1', plan: 'basic', status: 'active', isActive: true });
+            const res = createMockRes();
+
+            await runRoute('patch', '/tenants/:id', buildAdminReq({
+                method: 'PATCH', params: { id: 't-1' }, body: { status: 'active', subscriptionEndDate: '2099-01-01T00:00:00.000Z' },
+            }), res);
+
+            expect(res.statusCode).toBe(200);
+            expect(mockPrisma.company.update).toHaveBeenCalledWith(expect.objectContaining({
+                data: { status: 'active', subscriptionEndDate: '2099-01-01T00:00:00.000Z' },
+            }));
+        });
+
+        it('PATCH answers 409 TENANT_SUSPENDED when a plan change would lift a suspension', async () => {
+            mockPrisma.company.findUnique.mockResolvedValue({ plan: 'evaluation' });
+            applyPlanChangeMock.mockRejectedValue(new SubscriptionLifecycleError('TENANT_SUSPENDED'));
+            const res = createMockRes();
+
+            await getHandler('patch', '/tenants/:id')(
+                buildAdminReq({ method: 'PATCH', params: { id: 't-1' }, body: { plan: 'pro' } }),
+                res,
+            );
+
+            expect(res.statusCode).toBe(409);
+            expect(res.body).toEqual({ success: false, error: { code: 'TENANT_SUSPENDED', message: expect.any(String) } });
+            expect(mockPrisma.company.update).not.toHaveBeenCalled();
+            expect(invalidateUserCacheMock).not.toHaveBeenCalled();
+            expectFailureAudit('TENANT_UPDATE', 'TENANT_SUSPENDED');
+        });
+
+        it('PATCH fails closed when the refusal cannot be audited', async () => {
+            mockPrisma.company.findUnique.mockResolvedValue({ plan: 'free' });
+            mockPrisma.adminAuditLog.create.mockRejectedValue(new Error('audit down'));
+            const res = createMockRes();
+
+            await getHandler('patch', '/tenants/:id')(
+                buildAdminReq({ method: 'PATCH', params: { id: 't-1' }, body: { plan: 'evaluation' } }),
+                res,
+            );
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body.error.code).toBe('ADMIN_AUDIT_FAILED');
+        });
+
+        it('PATCH still edits a tenant that is already on evaluation', async () => {
+            mockPrisma.company.findUnique.mockResolvedValue({ plan: 'evaluation' });
+            mockPrisma.company.update.mockResolvedValue({ id: 't-1', plan: 'evaluation', status: 'trial', isActive: true });
+            const res = createMockRes();
+
+            await getHandler('patch', '/tenants/:id')(
+                buildAdminReq({ method: 'PATCH', params: { id: 't-1' }, body: { plan: 'evaluation', name: 'Renamed' } }),
+                res,
+            );
+
+            expect(res.statusCode).toBe(200);
+            expect(applyPlanChangeMock).not.toHaveBeenCalled();
+        });
+
+        it('POST /tenants refuses to create a tenant on evaluation', async () => {
+            const res = createMockRes();
+
+            await getHandler('post', '/tenants')(
+                buildAdminReq({ method: 'POST', body: { name: 'Pilot Corp', plan: 'evaluation' } }),
+                res,
+            );
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error.code).toBe('FLEET_PILOT_PLAN_NOT_ALLOWED');
+            expect(mockPrisma.company.create).not.toHaveBeenCalled();
+            expectFailureAudit('TENANT_CREATE', 'FLEET_PILOT_PLAN_NOT_ALLOWED');
+        });
+    });
+
+    describe('POST /tenants/:id/fleet-pilot', () => {
+        const companyId = '11111111-1111-4111-8111-111111111111';
+        const trialStartedAt = new Date('2026-12-05T10:00:00.000Z');
+        const trialEndsAt = new Date('2027-01-04T10:00:00.000Z');
+
+        async function startPilot(body: unknown, adminUser: Record<string, unknown> = MOCK_ADMIN_USER) {
+            const req = buildAdminReq({ method: 'POST', params: { id: companyId }, body, adminUser });
+            const res = createMockRes();
+            await runRoute('post', '/tenants/:id/fleet-pilot', req, res);
+            return res;
+        }
+
+        beforeEach(() => {
+            startFleetPilotMock.mockResolvedValue({
+                subscription: { id: 'subscription-1', status: 'TRIALING', trialStartedAt, trialEndsAt },
+                company: {
+                    id: companyId, plan: 'evaluation', status: 'trial', maxFacilities: 999, maxUsers: 25,
+                    maxEquipment: null, maxStorageMB: null, taxId: '1234567890',
+                },
+            });
+        });
+
+        it('starts the pilot in one transaction, audits before/after and refreshes cached sessions', async () => {
+            mockPrisma.user.findMany.mockResolvedValue([{ id: 'u-1' }]);
+
+            const res = await startPilot({ taxId: ' 123.456-78/90 ' });
+
+            expect(res.statusCode).toBe(200);
+            expect(res.body).toEqual({
+                success: true,
+                data: {
+                    id: companyId, plan: 'evaluation', status: 'trial', maxFacilities: 999, maxUsers: 25,
+                    maxEquipment: null, maxStorageMB: null, taxId: '1234567890',
+                    trialStartedAt: trialStartedAt.toISOString(), trialEndsAt: trialEndsAt.toISOString(),
+                },
+            });
+            expect(startFleetPilotMock).toHaveBeenCalledWith(mockPrisma, {
+                companyId, adminId: 'admin-1', taxId: '1234567890', now: expect.any(Date),
+            });
+            expect(mockPrisma.adminAuditLog.create).toHaveBeenCalledWith(expect.objectContaining({
+                data: expect.objectContaining({
+                    action: 'FLEET_PILOT_START',
+                    beforeAfter: expect.objectContaining({
+                        before: { plan: 'free', status: 'active' },
+                        after: expect.objectContaining({
+                            plan: 'evaluation', status: 'trial', maxFacilities: 999, maxUsers: 25,
+                            maxEquipment: null, maxStorageMB: null, taxId: '[REDACTED]',
+                        }),
+                    }),
+                    metadata: expect.objectContaining({
+                        target: expect.objectContaining({ metadata: { taxNumberDigest: taxIdDigest('1234567890') } }),
+                    }),
+                }),
+            }));
+            expect(mockPrisma.user.findMany).toHaveBeenCalledWith({ where: { companyId }, select: { id: true } });
+            expect(invalidateUserCacheMock.mock.calls.map(([id]) => id)).toEqual(['u-1']);
+        });
+
+        it.each([
+            [{ taxId: '1234' }],
+            [{ taxId: 'A'.repeat(21) }],
+            [{ taxId: '12345_678' }],
+            [{ taxId: '' }],
+            [{ taxId: null }],
+            [{ taxId: 1234567890 }],
+            [{ taxId: '1234567890', vesselCount: 4 }],
+            [{ vesselCount: 4 }],
+            [{}],
+            [['1234567890']],
+        ])('rejects the body %j before any lifecycle call', async (body) => {
+            const res = await startPilot(body);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body).toEqual({ success: false, error: expect.objectContaining({ code: 'INVALID_FLEET_PILOT_REQUEST' }) });
+            expect(startFleetPilotMock).not.toHaveBeenCalled();
+            expectFailureAudit('FLEET_PILOT_START', 'INVALID_FLEET_PILOT_REQUEST');
+        });
+
+        it('rejects a non-UUID tenant id', async () => {
+            const req = buildAdminReq({ method: 'POST', params: { id: 'not-a-uuid' }, body: { taxId: '1234567890' } });
+            const res = createMockRes();
+            await runRoute('post', '/tenants/:id/fleet-pilot', req, res);
+            expect(res.statusCode).toBe(400);
+            expect(startFleetPilotMock).not.toHaveBeenCalled();
+        });
+
+        it.each([AdminRole.PLATFORM_ADMIN, AdminRole.PLATFORM_SUPPORT])('is super-admin only: %s gets an audited 403', async (role) => {
+            const res = await startPilot({ taxId: '1234567890' }, { ...MOCK_ADMIN_USER, role });
+
+            expect(res.statusCode).toBe(403);
+            expect(res.body.error.code).toBe('ADMIN_PERMISSION_DENIED');
+            expect(startFleetPilotMock).not.toHaveBeenCalled();
+            expect(mockPrisma.adminAuditLog.create).toHaveBeenCalledWith(expect.objectContaining({
+                data: expect.objectContaining({ action: 'FLEET_PILOT_START' }),
+            }));
+        });
+
+        it.each([
+            ['FLEET_PILOT_ALREADY_USED', 409],
+            ['FLEET_PILOT_TAX_ID_USED', 409],
+            ['FLEET_PILOT_TAX_ID_MISMATCH', 409],
+            ['FLEET_PILOT_NOT_ELIGIBLE', 409],
+            ['FLEET_PILOT_STATE_CONFLICT', 409],
+            ['SUBSCRIPTION_NOT_FOUND', 409],
+            ['COMPANY_NOT_FOUND', 404],
+            ['INVALID_FLEET_PILOT_INPUT', 400],
+            ['FLEET_PILOT_LOCK_UNAVAILABLE', 500],
+        ])('maps lifecycle error %s to HTTP %i with the error contract and a failure audit', async (code, status) => {
+            startFleetPilotMock.mockRejectedValue(new SubscriptionLifecycleError(code));
+
+            const res = await startPilot({ taxId: '1234567890' });
+
+            expect(res.statusCode).toBe(status);
+            expect(res.body).toEqual({ success: false, error: { code, message: expect.any(String) } });
+            expect(invalidateUserCacheMock).not.toHaveBeenCalled();
+            expect(mockPrisma.adminAuditLog.create).toHaveBeenCalled();
+        });
+
+        it('treats a unique-marker race as already used and hides unknown errors', async () => {
+            const { Prisma } = await import('@prisma/client');
+            startFleetPilotMock.mockRejectedValue(new Prisma.PrismaClientKnownRequestError('unique', { code: 'P2002', clientVersion: 'test' }));
+            const raced = await startPilot({ taxId: '1234567890' });
+            expect(raced.statusCode).toBe(409);
+            expect(raced.body.error.code).toBe('FLEET_PILOT_ALREADY_USED');
+
+            startFleetPilotMock.mockRejectedValue(new Error('boom'));
+            const failed = await startPilot({ taxId: '1234567890' });
+            expect(failed.statusCode).toBe(500);
+            expect(failed.body.error).toEqual({ code: 'FLEET_PILOT_START_FAILED', message: 'The Fleet Pilot could not be started.' });
+        });
+
+        it('fails closed when the audit row cannot be written', async () => {
+            mockPrisma.adminAuditLog.create.mockRejectedValue(new Error('audit down'));
+
+            const res = await startPilot({ taxId: '1234567890' });
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body.error.code).toBe('ADMIN_AUDIT_FAILED');
             expect(invalidateUserCacheMock).not.toHaveBeenCalled();
         });
     });
@@ -1334,6 +1822,22 @@ describe('Admin Routes', () => {
     describe('POST /tenants/:id/activate', () => {
         const handler = getHandler('post', '/tenants/:id/activate');
 
+        it('resumes a suspended running Fleet Pilot as a trial, not as active', async () => {
+            mockPrisma.subscription.findFirst.mockResolvedValueOnce({ status: 'TRIALING' });
+            mockPrisma.company.update.mockResolvedValueOnce({ id: 't-1', status: 'trial', isActive: true });
+            const res = createMockRes();
+
+            await handler(buildAdminReq({ method: 'POST', params: { id: 't-1' }, body: {} }), res);
+
+            expect(res.statusCode).toBe(200);
+            expect(mockPrisma.subscription.findFirst).toHaveBeenCalledWith({ where: { companyId: 't-1' }, select: { status: true } });
+            expect(mockPrisma.company.update).toHaveBeenCalledWith({
+                where: { id: 't-1' },
+                data: { status: 'trial', isActive: true, suspendedAt: null, suspendedReason: null },
+            });
+            expect(JSON.stringify(mockPrisma.adminAuditLog.create.mock.calls)).toContain('"after":{"status":"trial","isActive":true}');
+        });
+
         it('should activate a suspended tenant', async () => {
             const activatedTenant = {
                 id: 't-1',
@@ -1399,7 +1903,7 @@ describe('Admin Routes', () => {
             return buildAdminReq({
                 method: 'POST',
                 adminUser: { ...MOCK_ADMIN_USER, role: 'PLATFORM_ADMIN' },
-                body: { confirmPassword: 'admin-password' },
+                body: { confirmPassword: 'admin-password', reason: 'Ticket 42: pump alarm' },
                 ...overrides});
         }
 
@@ -1446,8 +1950,24 @@ describe('Admin Routes', () => {
                 expect.objectContaining({
                     data: expect.objectContaining({
                         action: 'IMPERSONATE',
-                        targetUserId: 'tenant-admin-1'})})
+                        targetUserId: 'tenant-admin-1',
+                        description: expect.stringContaining('Reason: Ticket 42: pump alarm'),
+                        metadata: expect.objectContaining({ reason: 'Ticket 42: pump alarm' })})})
             );
+            // D-9: issuing a code is not access; the tenant row is written when the code is exchanged.
+            expect(mockPrisma.activityLog.create).not.toHaveBeenCalled();
+        });
+
+        it.each([undefined, '', '  ab ', 'x'.repeat(501), 42])('requires a 3-500 character reason (%s) before checking the password', async (reason) => {
+            const req = buildImpersonateReq({ params: { id: 't-1' }, body: { confirmPassword: 'admin-password', reason } });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error.code).toBe('IMPERSONATE_REASON_REQUIRED');
+            expect(mockBcrypt.compare).not.toHaveBeenCalled();
+            expect(handoffMocks.issueImpersonationHandoff).not.toHaveBeenCalled();
         });
 
         it('lets any role holding tenant.impersonate (SUPER_ADMIN) impersonate', async () => {
@@ -1457,7 +1977,7 @@ describe('Admin Routes', () => {
             mockPrisma.user.findFirst.mockResolvedValue(targetUser);
 
             // Default MOCK_ADMIN_USER is SUPER_ADMIN; the route gate is the permission matrix.
-            const req = buildAdminReq({ method: 'POST', params: { id: 't-1' }, body: { confirmPassword: 'pw' } });
+            const req = buildAdminReq({ method: 'POST', params: { id: 't-1' }, body: { confirmPassword: 'pw', reason: 'Ticket 42' } });
             const res = createMockRes();
 
             await handler(req, res);
@@ -1513,6 +2033,8 @@ describe('Admin Routes', () => {
                     data: expect.objectContaining({
                         action: 'IMPERSONATE_FAILED'})})
             );
+            // No access happened, so the tenant log records none.
+            expect(mockPrisma.activityLog.create).not.toHaveBeenCalled();
         });
 
         it('should return 404 when company not found', async () => {

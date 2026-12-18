@@ -2,7 +2,8 @@ import { AdminAuditLog, AdminAuthLevel, AdminRole, Prisma } from '@prisma/client
 import { prisma } from '../config/database';
 
 const REDACTED_VALUE = '[REDACTED]';
-const FORBIDDEN_KEY = /(secret|token|password|prompt|stack)/i;
+// Tax numbers identify a company outside Neryth; the audit keeps that one changed, not the value.
+const FORBIDDEN_KEY = /(secret|token|password|prompt|stack|tax[-_]?id)/i;
 type MutableJsonObject = Record<string, Prisma.InputJsonValue | null>;
 
 export interface AdminAuditActor {

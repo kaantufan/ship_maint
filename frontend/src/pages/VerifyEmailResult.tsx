@@ -11,7 +11,7 @@ import type { VerifyEmailResponse } from '../services/api/auth';
 import { apiErrorCode } from '../lib/apiError';
 import { satisfiesPasswordPolicy } from '../lib/passwordPolicy';
 
-type ResultState = 'verifying' | 'success' | 'workspace-ready' | 'pending-approval' | 'expired' | 'already-used' | 'link-used-or-expired' | 'unavailable' | 'setup' | 'saving';
+type ResultState = 'verifying' | 'success' | 'workspace-ready' | 'pending-approval' | 'expired' | 'already-used' | 'link-used-or-expired' | 'unavailable' | 'setup' | 'saving' | 'setup-closed';
 type ResendStatus = 'idle' | 'sending' | 'queued' | 'failed';
 const DEFAULT_SETUP_EXPIRY_SECONDS = 30 * 60;
 
@@ -21,6 +21,13 @@ const DEFAULT_SETUP_EXPIRY_SECONDS = 30 * 60;
  * owner can never activate the workspace and login stays closed.
  */
 const RESENDABLE_STATES: ReadonlySet<ResultState> = new Set(['expired', 'link-used-or-expired', 'unavailable']);
+
+/**
+ * The email is verified but this setup token can no longer set the password
+ * (expired, used, superseded, or the account changed). A new verification link
+ * cannot help; the way forward is sign-in or forgot-password.
+ */
+const SETUP_CLOSED_CODES: ReadonlySet<string> = new Set(['INVALID_TOKEN', 'SETUP_CHALLENGE_STALE', 'ALREADY_SET', 'SETUP_NOT_AVAILABLE']);
 
 function errorState(error: unknown): ResultState {
     const code = apiErrorCode(error);
@@ -51,6 +58,7 @@ export default function VerifyEmailResult() {
     const [state, setState] = useState<ResultState>('verifying');
     const [setupToken, setSetupToken] = useState('');
     const [setupExpiresAt, setSetupExpiresAt] = useState<number | null>(null);
+    const [awaitingApproval, setAwaitingApproval] = useState(false);
     const [password, setPassword] = useState('');
     const [confirmPassword, setConfirmPassword] = useState('');
     const [formError, setFormError] = useState('');
@@ -91,16 +99,10 @@ export default function VerifyEmailResult() {
                     return;
                 }
                 const verification = response as VerifyEmailResponse;
-                // registrationOutcome decides first; message text is never inspected.
-                if (verification.registrationOutcome === 'ACTIVE') {
-                    setState('workspace-ready');
-                    return;
-                }
-                if (verification.registrationOutcome === 'PENDING_ADMIN_APPROVAL' || verification.status === 'PENDING_ADMIN_APPROVAL') {
-                    setState('pending-approval');
-                    return;
-                }
-                if (verification.active === true) {
+                // Structured fields decide; message text is never inspected.
+                const pendingApproval = verification.registrationOutcome === 'PENDING_ADMIN_APPROVAL'
+                    || verification.status === 'PENDING_ADMIN_APPROVAL';
+                if (verification.active === true && !pendingApproval) {
                     setState('success');
                     return;
                 }
@@ -108,9 +110,11 @@ export default function VerifyEmailResult() {
                     ? verification.setupToken.trim()
                     : '';
                 if (nextSetupToken.length < 20) {
-                    setState('unavailable');
+                    setState(pendingApproval ? 'pending-approval' : 'unavailable');
                     return;
                 }
+                // Self-registered owners (open and evaluation) set their password here, like invited users.
+                setAwaitingApproval(pendingApproval);
                 const expiresInSeconds = typeof verification.expiresIn === 'number'
                     && Number.isFinite(verification.expiresIn)
                     && verification.expiresIn > 0
@@ -136,7 +140,7 @@ export default function VerifyEmailResult() {
             setPassword('');
             setConfirmPassword('');
             setFormError('');
-            setState('expired');
+            setState('setup-closed');
         };
         if (remainingMs <= 0) {
             expire();
@@ -204,7 +208,7 @@ export default function VerifyEmailResult() {
             setSetupExpiresAt(null);
             setPassword('');
             setConfirmPassword('');
-            setState('expired');
+            setState('setup-closed');
             return;
         }
         setState('saving');
@@ -219,23 +223,15 @@ export default function VerifyEmailResult() {
             setSetupExpiresAt(null);
             setPassword('');
             setConfirmPassword('');
-            setState('success');
+            setState(awaitingApproval ? 'pending-approval' : 'workspace-ready');
         } catch (error) {
             const code = apiErrorCode(error);
-            if (code === 'ALREADY_SET') {
+            if (code && (SETUP_CLOSED_CODES.has(code) || code === 'NOT_VERIFIED')) {
                 setSetupToken('');
                 setSetupExpiresAt(null);
                 setPassword('');
                 setConfirmPassword('');
-                setState('success');
-                return;
-            }
-            if (code === 'INVALID_TOKEN' || code === 'NOT_VERIFIED') {
-                setSetupToken('');
-                setSetupExpiresAt(null);
-                setPassword('');
-                setConfirmPassword('');
-                setState('expired');
+                setState(code === 'NOT_VERIFIED' ? 'expired' : 'setup-closed');
                 return;
             }
             setState('setup');
@@ -278,6 +274,7 @@ export default function VerifyEmailResult() {
             'workspace-ready': { icon: CheckCircle, color: 'text-n-ok', title: 'verifyEmailResult.readyTitle', body: 'verifyEmailResult.readyBody' },
             'pending-approval': { icon: Clock, color: 'text-n-warn', title: 'verifyEmailResult.pendingApprovalTitle', body: 'verifyEmailResult.pendingApprovalBody' },
             expired: { icon: Clock, color: 'text-n-warn', title: 'verifyEmailResult.expiredTitle', body: 'verifyEmailResult.expiredBody' },
+            'setup-closed': { icon: Info, color: 'text-n-warn', title: 'verifyEmailResult.setupClosedTitle', body: 'verifyEmailResult.setupClosedBody' },
             'already-used': { icon: Info, color: 'text-n-accent', title: 'verifyEmailResult.alreadyUsedTitle', body: 'verifyEmailResult.alreadyUsedBody' },
             'link-used-or-expired': { icon: Info, color: 'text-n-warn', title: 'verifyEmailResult.linkUsedOrExpiredTitle', body: 'verifyEmailResult.linkUsedOrExpiredBody' },
             unavailable: { icon: WarningCircle, color: 'text-n-crit', title: 'verifyEmailResult.unavailableTitle', body: 'verifyEmailResult.unavailableBody' },
@@ -293,6 +290,15 @@ export default function VerifyEmailResult() {
                         <Link to="/login" className="btn-accent mt-6 inline-flex min-h-11 items-center justify-center px-6 text-sm font-medium">
                             {t('verifyEmailResult.readyAction')}
                         </Link>
+                    ) : state === 'setup-closed' ? (
+                        <div className="mt-6 flex flex-col items-center gap-2">
+                            <Link to="/forgot-password" className="btn-accent inline-flex min-h-11 items-center justify-center px-6 text-sm font-medium">
+                                {t('auth.forgotPassword')}
+                            </Link>
+                            <Link to="/login" className="inline-flex min-h-11 items-center text-sm font-medium text-n-accent hover:underline">
+                                {t('auth.verifyEmail.goToLogin')}
+                            </Link>
+                        </div>
                     ) : (
                         <Link to="/login" className="mt-6 inline-flex min-h-11 items-center text-sm font-medium text-n-accent hover:underline">
                             {t('auth.verifyEmail.goToLogin')}
@@ -377,7 +383,7 @@ export default function VerifyEmailResult() {
         <main className="auth-light min-h-screen bg-n-bg px-4 py-12">
             <div className="fixed top-4 end-4 sm:top-6 sm:end-6"><LanguageSelector /></div>
             <div className="mx-auto w-full max-w-md">
-                <div className="mb-7 flex justify-center"><NerythLogo size={56} /></div>
+                <div className="mb-7 flex justify-center"><NerythLogo size={56} className="text-n-accent" /></div>
                 <section className="rounded-card border border-n-border bg-n-panel p-6 shadow-subtle sm:p-8">
                     {content}
                 </section>

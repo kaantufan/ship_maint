@@ -21,6 +21,7 @@ import { motion } from 'framer-motion';
 import ConfirmDialog from '../components/ConfirmDialog';
 import { cn } from '../lib/utils';
 import { formatDateTime } from '../lib/format';
+import { apiErrorMessage } from '../lib/apiError';
 import {
     CLASS_SOCIETY_DEFINITIONS,
     SURVEY_STATUS_DEFINITIONS,
@@ -57,7 +58,7 @@ export default function Surveys() {
             setDeleteId(null);
         },
         onError: (error: any) => {
-            toast.error(error.response?.data?.error?.message || i18t('surveys.deleteFailed'));
+            toast.error(apiErrorMessage(error, i18t('surveys.deleteFailed')));
         },
     });
 
@@ -69,7 +70,7 @@ export default function Surveys() {
             toast.success(i18t('surveys.statusUpdated'));
         },
         onError: (error: any) => {
-            toast.error(error.response?.data?.error?.message || i18t('surveys.statusUpdateFailed'));
+            toast.error(apiErrorMessage(error, i18t('surveys.statusUpdateFailed')));
         },
     });
 

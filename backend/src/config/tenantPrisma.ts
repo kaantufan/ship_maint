@@ -4,7 +4,7 @@ import { prisma } from './database';
  * Models that are scoped to a tenant (have companyId field).
  * These get automatic where filtering and create injection.
  */
-const TENANT_SCOPED_MODELS = new Set([
+export const TENANT_SCOPED_MODELS = new Set([
     'user',
     'rank',
     'facility',
@@ -49,6 +49,8 @@ const TENANT_SCOPED_MODELS = new Set([
     'apiKey',
     'webhookSubscription',
     'feedback',
+    // No companyId column: listed on purpose so a tenant client can never read or write the
+    // platform audit log (Prisma rejects the injected companyId). Platform code uses the base client.
     'godAuditLog',
     'errorTrackingLog',
     'externalIntegration',
@@ -92,8 +94,17 @@ const TENANT_SCOPED_MODELS = new Set([
     'aiUsageQuota',
     'supportThread',
     'supportMessage',
-    // PurchaseOrderItem has no companyId and is scoped through its parent PurchaseOrder.
-    // LoginAttempt.companyId is nullable, so it cannot be safely auto-scoped here.
+    // Commercial and usage records. Platform jobs and the operator plane read them across
+    // tenants through the base client; tenant-client callers already filter by companyId.
+    'subscription',
+    'subscriptionEvent',
+    'subscriptionUsageSnapshot',
+    'selfServiceEnrollment',
+    'inventoryBalanceCheckpoint',
+    'usageThreshold',
+    'usageAlert',
+    // LoginAttempt.companyId is nullable (unknown-tenant attempts), so it cannot be auto-scoped;
+    // it is only ever queried through the base client. Keep in sync with tenantPrisma.schemaSync.test.ts.
 ].map((name) => name.toLowerCase()));
 
 /**
@@ -171,6 +182,14 @@ export function getTenantPrisma(companyId: string) {
         }
     };
 
+    /** Add the tenant (and soft-delete) predicate next to a unique selector. */
+    const scopeUniqueWhere = (key: string, args: { where?: unknown }): void => {
+        if (!TENANT_SCOPED_MODELS.has(key)) return;
+        const where: Record<string, unknown> = { ...(args.where as Record<string, unknown>), companyId };
+        if (SOFT_DELETE_MODELS.has(key)) where.deletedAt = null;
+        args.where = where;
+    };
+
     return prisma.$extends({
         query: {
             $allModels: {
@@ -188,21 +207,17 @@ export function getTenantPrisma(companyId: string) {
                     scopeReadWhere(modelKey(model), args);
                     return query(args);
                 },
+                // Prisma >=5 accepts extra scalar filters beside the unique field, so the
+                // tenant predicate rides in the same SQL statement and the call stays on the
+                // caller's transaction connection.
                 async findUniqueOrThrow({ model, args, query }) {
-                    const key = modelKey(model);
-                    if (TENANT_SCOPED_MODELS.has(key)) {
-                        // Prisma >=5 accepts extra scalar filters beside the unique field,
-                        // so the tenant predicate rides in the same SQL statement and the
-                        // call stays on the caller's transaction connection.
-                        const where: Record<string, unknown> = { ...args.where, companyId };
-                        if (SOFT_DELETE_MODELS.has(key)) where.deletedAt = null;
-                        args.where = where as typeof args.where;
-                    }
+                    scopeUniqueWhere(modelKey(model), args);
                     return query(args);
                 },
                 async findUnique({ model, args, query }) {
                     const key = modelKey(model);
                     if (TENANT_SCOPED_MODELS.has(key)) {
+                        // shortcut: runs outside the caller's transaction (findFirst on the base client); switch to scoped findUnique once the batched-lookup Postgres test in tenant-prisma-operations.postgres.test.ts passes on a real database
                         // Execute as findFirst on the base client so tenant ownership is
                         // part of the SQL predicate. Post-query checks are unsafe when a
                         // caller's `select` omits companyId/deletedAt.
@@ -228,26 +243,17 @@ export function getTenantPrisma(companyId: string) {
                     }
                     return query(args);
                 },
+                // Totals hide soft-deleted rows exactly like the list reads do.
                 async count({ model, args, query }) {
-                    const key = modelKey(model);
-                    if (TENANT_SCOPED_MODELS.has(key)) {
-                        args.where = { ...args.where, companyId };
-                    }
-                    if (SOFT_DELETE_MODELS.has(key)) {
-                        args.where = { ...args.where, deletedAt: null } as any;
-                    }
+                    scopeReadWhere(modelKey(model), args);
                     return query(args);
                 },
                 async aggregate({ model, args, query }) {
-                    if (TENANT_SCOPED_MODELS.has(modelKey(model))) {
-                        args.where = { ...args.where, companyId };
-                    }
+                    scopeReadWhere(modelKey(model), args);
                     return query(args);
                 },
                 async groupBy({ model, args, query }) {
-                    if (TENANT_SCOPED_MODELS.has(modelKey(model))) {
-                        args.where = { ...args.where, companyId };
-                    }
+                    scopeReadWhere(modelKey(model), args);
                     return query(args);
                 },
                 async update({ model, args, query }) {

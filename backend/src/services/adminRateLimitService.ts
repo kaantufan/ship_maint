@@ -17,6 +17,12 @@ import { getRedisConnection } from '../queues';
  *   unauthenticated caller who cannot pass bot verification cannot lock the
  *   administrator out)
  * - MFA, per challenge token (jti) and per administrator across challenges
+ * - in-session codes (step-up, recovery-code regeneration, authenticator
+ *   enrolment): per session, so a stolen session cannot spend the real
+ *   administrator's budget nor regain guesses from the administrator's own
+ *   successes; plus a 24-hour cap per administrator, reserved before the code
+ *   check, from which a success takes back only its own slot. Neither touches
+ *   the sign-in budget.
  * - MFA challenge completion marker, making each challenge single-use
  */
 
@@ -26,6 +32,11 @@ export const ADMIN_LOGIN_MAX_FAILURES_PER_EMAIL = 10;
 export const ADMIN_MFA_WINDOW_MS = 15 * 60_000;
 export const ADMIN_MFA_MAX_FAILURES_PER_CHALLENGE = 5;
 export const ADMIN_MFA_MAX_FAILURES_PER_ADMIN = 10;
+/** In-session code attempts a session may make without a success; the next one ends the session. */
+export const ADMIN_MFA_MAX_ATTEMPTS_PER_SESSION = 10;
+export const ADMIN_MFA_DAY_WINDOW_MS = 24 * 60 * 60_000;
+/** Wrong in-session codes per administrator per 24 h, across sessions; a typo-prone day stays far below it. */
+export const ADMIN_MFA_MAX_SESSION_FAILURES_PER_DAY = 30;
 
 const KEY_PREFIX = 'admin:auth:';
 const REDIS_COMMAND_TIMEOUT_MS = 1_000;
@@ -52,6 +63,12 @@ export const READ_COUNTERS_SCRIPT = [
     'return out',
 ].join('\n');
 
+// Gives back one unit of a live counter; DECR keeps the expiry, and a missing or zero key is left alone.
+export const RELEASE_ONE_SCRIPT = [
+    "if (tonumber(redis.call('GET', KEYS[1]) or '0') or 0) > 0 then redis.call('DECR', KEYS[1]) end",
+    'return 0',
+].join('\n');
+
 export class AdminAuthAttemptStoreUnavailableError extends Error {
     constructor() {
         super('Administrator authentication attempt store is unavailable');
@@ -68,6 +85,8 @@ export interface AdminAttemptStore {
     /** Atomically create the key; false when it already exists. */
     claim(key: string, ttlMs: number): Promise<boolean>;
     clear(keys: string[]): Promise<void>;
+    /** Atomically lower a live counter by one, keeping its window. */
+    release(key: string): Promise<void>;
 }
 
 export type RedisAttemptClient = {
@@ -129,6 +148,9 @@ export function createRedisAdminAttemptStore(client: RedisAttemptClient): AdminA
             if (keys.length === 0) return;
             await redisCall(() => client.del(...keys));
         },
+        async release(key) {
+            await redisCall(() => client.eval(RELEASE_ONE_SCRIPT, 1, key));
+        },
     };
 }
 
@@ -167,6 +189,10 @@ export function createMemoryAdminAttemptStore(clock: () => number = Date.now): A
         },
         async clear(keys) {
             keys.forEach((key) => entries.delete(key));
+        },
+        async release(key) {
+            const entry = live(key);
+            if (entry && entry.count > 0) entry.count -= 1;
         },
         reset() {
             entries.clear();
@@ -220,6 +246,8 @@ function safeIdentifier(value: string): string {
 const loginPairKey = (email: string, ip: string) => `${KEY_PREFIX}login:pair:${digest(`${normalizeEmail(email)}|${ip}`)}`;
 const loginEmailKey = (email: string) => `${KEY_PREFIX}login:email:${digest(normalizeEmail(email))}`;
 const mfaAdminKey = (adminId: string) => `${KEY_PREFIX}mfa:admin:${safeIdentifier(adminId)}:failures`;
+const mfaSessionKey = (sessionId: string) => `${KEY_PREFIX}mfa:session:${safeIdentifier(sessionId)}:attempts`;
+const mfaAdminDayKey = (adminId: string) => `${KEY_PREFIX}mfa:admin:${safeIdentifier(adminId)}:session-failures-24h`;
 const mfaChallengeFailuresKey = (jti: string) => `${KEY_PREFIX}mfa:challenge:${safeIdentifier(jti)}:failures`;
 const mfaChallengeUsedKey = (jti: string) => `${KEY_PREFIX}mfa:challenge:${safeIdentifier(jti)}:used`;
 
@@ -236,7 +264,7 @@ export interface AdminMfaAttemptContext {
 
 export type AdminMfaDecision =
     | { allowed: true; retryAfterMs: 0 }
-    | { allowed: false; reason: 'CHALLENGE_SPENT' | 'ADMIN_LOCKED'; retryAfterMs: number };
+    | { allowed: false; reason: 'CHALLENGE_SPENT' | 'ADMIN_LOCKED' | 'SESSION_EXHAUSTED'; retryAfterMs: number };
 
 function challengeTtlMs(context: AdminMfaAttemptContext, now: number): number {
     const remaining = (context.expiresAtMs ?? now) - now;
@@ -285,6 +313,63 @@ export function createAdminRateLimitService(resolveStore: () => AdminAttemptStor
             return { allowed: true, retryAfterMs: 0 };
         },
 
+        /**
+         * Counts the attempt before the code is checked: the atomic INCR decides,
+         * so parallel requests cannot all pass a read taken before any failure was
+         * written. Every attempt counts until a success clears the sign-in budget.
+         */
+        async reserveAdminMfaAttempt(
+            context: AdminMfaAttemptContext,
+            now = Date.now(),
+        ): Promise<AdminMfaDecision> {
+            const store = resolveStore();
+            if (context.jti) {
+                const [used] = await store.read([mfaChallengeUsedKey(context.jti)]);
+                const challengeAttempts = used.count > 0
+                    ? Infinity
+                    : await store.increment(mfaChallengeFailuresKey(context.jti), challengeTtlMs(context, now));
+                if (challengeAttempts > ADMIN_MFA_MAX_FAILURES_PER_CHALLENGE) {
+                    return { allowed: false, reason: 'CHALLENGE_SPENT', retryAfterMs: 0 };
+                }
+            }
+            const key = mfaAdminKey(context.adminId);
+            if (await store.increment(key, ADMIN_MFA_WINDOW_MS) > ADMIN_MFA_MAX_FAILURES_PER_ADMIN) {
+                const [counter] = await store.read([key]);
+                return { allowed: false, reason: 'ADMIN_LOCKED', retryAfterMs: counter.ttlMs };
+            }
+            return { allowed: true, retryAfterMs: 0 };
+        },
+
+        /**
+         * In-session code attempt, reserved before the code is checked: first
+         * against the session's own budget, then against the administrator's
+         * 24-hour cap, each an atomic INCR. Parallel requests therefore cannot
+         * pass either limit. Session first, so one session's burst spends at most
+         * its own budget of the cap. A failure keeps its reservation; only a
+         * success gives its slot back (`releaseAdminMfaSessionAttempt`).
+         */
+        async reserveAdminMfaSessionAttempt(adminId: string, sessionId: string): Promise<AdminMfaDecision> {
+            const store = resolveStore();
+            if (await store.increment(mfaSessionKey(sessionId), ADMIN_MFA_DAY_WINDOW_MS) > ADMIN_MFA_MAX_ATTEMPTS_PER_SESSION) {
+                return { allowed: false, reason: 'SESSION_EXHAUSTED', retryAfterMs: 0 };
+            }
+            const dayKey = mfaAdminDayKey(adminId);
+            if (await store.increment(dayKey, ADMIN_MFA_DAY_WINDOW_MS) > ADMIN_MFA_MAX_SESSION_FAILURES_PER_DAY) {
+                // No code is checked, so the session keeps its slot: retrying after a 429 must not end it.
+                await store.release(mfaSessionKey(sessionId));
+                const [day] = await store.read([dayKey]);
+                return { allowed: false, reason: 'ADMIN_LOCKED', retryAfterMs: day.ttlMs };
+            }
+            return { allowed: true, retryAfterMs: 0 };
+        },
+
+        /** A success frees the session that earned it and returns its one slot of the 24-hour cap; wrong codes stay counted. */
+        async releaseAdminMfaSessionAttempt(adminId: string, sessionId: string): Promise<void> {
+            const store = resolveStore();
+            await store.clear([mfaSessionKey(sessionId)]);
+            await store.release(mfaAdminDayKey(adminId));
+        },
+
         async recordAdminMfaFailure(context: AdminMfaAttemptContext, now = Date.now()): Promise<void> {
             const store = resolveStore();
             await store.increment(mfaAdminKey(context.adminId), ADMIN_MFA_WINDOW_MS);
@@ -315,6 +400,9 @@ export const {
     recordAdminLoginFailure,
     clearAdminLoginFailures,
     checkAdminMfaAttempt,
+    reserveAdminMfaAttempt,
+    reserveAdminMfaSessionAttempt,
+    releaseAdminMfaSessionAttempt,
     recordAdminMfaFailure,
     consumeAdminMfaChallenge,
     clearAdminMfaFailures,

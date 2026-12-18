@@ -60,7 +60,7 @@ export default function LastActions({ actions }: LastActionsProps) {
 
     const handleClick = (action: RecentAction) => {
         if (action.type === 'maintenance') {
-            navigate('/maintenance');
+            navigate(`/maintenance?view=records&record=${encodeURIComponent(action.id)}`);
         } else {
             navigate(`/work-orders/${action.id}`);
         }

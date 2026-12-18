@@ -37,14 +37,14 @@ export default function UpdatePrompt() {
                     <CheckCircle2 className="w-6 h-6 flex-shrink-0" />
                     <div className="flex-1 min-w-0">
                         <p className="font-semibold text-sm">{t('updatePrompt.offlineTitle')}</p>
-                        <p className="text-xs text-white/70 mt-0.5">
+                        <p className="text-xs text-[rgb(var(--n-on-ok)/0.9)] mt-0.5">
                             {t('updatePrompt.offlineBody')}
                         </p>
                     </div>
                     <button
                         onClick={dismissOfflineReady}
                         aria-label={t('common.close')}
-                        className="min-h-11 min-w-11 flex items-center justify-center text-white/70 hover:text-white transition-colors duration-200"
+                        className="min-h-11 min-w-11 flex items-center justify-center text-[rgb(var(--n-on-ok)/0.9)] hover:text-[rgb(var(--n-on-ok))] transition-colors duration-200"
                     >
                         <X className="w-4 h-4" />
                     </button>

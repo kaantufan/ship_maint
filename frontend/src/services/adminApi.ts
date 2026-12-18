@@ -168,6 +168,18 @@ const ADMIN_ERROR_MESSAGE_KEYS: Record<string, string> = {
     ADMIN_LOGIN_RATE_LIMITED: 'admin.errors.loginRateLimited',
     ADMIN_AUTH_UNAVAILABLE: 'admin.errors.authUnavailable',
     ADMIN_PERMISSION_DENIED: 'admin.errors.permissionDenied',
+    FLEET_PILOT_ALREADY_USED: 'admin.errors.fleetPilotAlreadyUsed',
+    FLEET_PILOT_TAX_ID_USED: 'admin.errors.fleetPilotTaxIdUsed',
+    FLEET_PILOT_TAX_ID_MISMATCH: 'admin.errors.fleetPilotTaxIdMismatch',
+    FLEET_PILOT_NOT_ELIGIBLE: 'admin.errors.fleetPilotNotEligible',
+    FLEET_PILOT_PLAN_NOT_ALLOWED: 'admin.errors.fleetPilotPlanNotAllowed',
+    // Only the fleet pilot start surfaces SUBSCRIPTION_NOT_FOUND (console-created workspaces have no row).
+    SUBSCRIPTION_NOT_FOUND: 'admin.errors.fleetPilotNoSubscription',
+    FLEET_PILOT_STATE_CONFLICT: 'admin.errors.fleetPilotStateConflict',
+    INVALID_FLEET_PILOT_REQUEST: 'admin.errors.fleetPilotInvalidRequest',
+    FLEET_PILOT_DATES_LOCKED: 'admin.errors.fleetPilotDatesLocked',
+    TENANT_SUSPENDED: 'admin.errors.tenantSuspended',
+    INVALID_TENANT_UPDATE: 'admin.errors.invalidTenantUpdate',
     LAST_ACTIVE_ADMIN_REQUIRED: 'admin.errors.lastActiveAdminRequired',
     OWNERSHIP_CHALLENGE_FAILED: 'admin.errors.ownershipChallengeFailed',
     OWNERSHIP_CHALLENGE_EXPIRED: 'admin.errors.ownershipChallengeExpired',
@@ -195,7 +207,7 @@ export function safeAdminReturnPath(path: string | null): string | null {
     return path && /^\/admin(\/|$)/.test(path) && !path.startsWith('/admin/login') ? path : null;
 }
 
-function redirectToAdminLogin(reason?: 'step-up') {
+function redirectToAdminLogin(reason?: 'step-up' | 'mfa-session-ended') {
     if (typeof window === 'undefined') return;
     const { pathname } = window.location;
     if (!pathname.startsWith('/admin')) return;
@@ -217,6 +229,31 @@ export function isAdminBootstrapRoute(url?: string) {
         '/auth/admin/session/step-up/verify',
         '/auth/admin/me',
     ].some((route) => url.includes(route)));
+}
+
+/**
+ * Resolves true once the server accepted a fresh authenticator code (and the
+ * store holds the token it returned), false when the admin cancels. The
+ * server stays the authority: the blocked request is simply sent again.
+ */
+type AdminStepUpPrompt = () => Promise<boolean>;
+let stepUpPrompt: AdminStepUpPrompt | null = null;
+let stepUpPromise: Promise<boolean> | null = null;
+
+/** Registers the in-place step-up dialog; returns the unregister function. */
+export function registerAdminStepUpPrompt(prompt: AdminStepUpPrompt): () => void {
+    stepUpPrompt = prompt;
+    return () => {
+        if (stepUpPrompt === prompt) stepUpPrompt = null;
+    };
+}
+
+function requestStepUp(prompt: AdminStepUpPrompt): Promise<boolean> {
+    // Concurrent blocked requests share one prompt.
+    if (!stepUpPromise) {
+        stepUpPromise = prompt().catch(() => false).finally(() => { stepUpPromise = null; });
+    }
+    return stepUpPromise;
 }
 
 let refreshPromise: Promise<string | null> | null = null;
@@ -279,9 +316,25 @@ adminApi.interceptors.response.use(
     (response) => response,
     async (error) => {
         const status = error.response?.status;
-        const originalRequest = error.config as (typeof error.config & { _retry?: boolean }) | undefined;
+        const originalRequest = error.config as (typeof error.config & { _retry?: boolean; _stepUpRetry?: boolean }) | undefined;
+        // A wrong step-up code (401 with a coded error) belongs to the prompt; an expired token
+        // on that call (plain-string error) still refreshes like any other request.
+        const stepUpCodeRejected = status === 401
+            && Boolean(originalRequest?.url?.includes('/auth/admin/totp/step-up'))
+            && typeof error.response?.data?.error === 'object';
+        const errorCode = typeof error.response?.data?.error === 'object'
+            ? error.response.data.error.code
+            : undefined;
 
-        if (status === 401 && originalRequest && !originalRequest._retry && !isAdminBootstrapRoute(originalRequest.url)) {
+        // The server revoked this session after too many wrong in-session codes: a refresh
+        // or a retry cannot succeed, so sign out and say why on the login page.
+        if (status === 401 && errorCode === 'ADMIN_MFA_SESSION_ENDED') {
+            useAdminStore.getState().adminLogout();
+            redirectToAdminLogin('mfa-session-ended');
+            return Promise.reject(error);
+        }
+
+        if (status === 401 && originalRequest && !originalRequest._retry && !stepUpCodeRejected && !isAdminBootstrapRoute(originalRequest.url)) {
             originalRequest._retry = true;
             const hasAdminSession = useAdminStore.getState().isAdminAuthenticated || Boolean(originalRequest.headers?.Authorization);
             if (hasAdminSession) {
@@ -294,10 +347,24 @@ adminApi.interceptors.response.use(
             }
         }
 
-        const errorCode = typeof error.response?.data?.error === 'object'
-            ? error.response.data.error.code
-            : undefined;
         if (status === 403 && errorCode === 'ADMIN_STEP_UP_REQUIRED') {
+            // An authenticator session can confirm in place; signing in again could reuse a
+            // trusted device and come back without a fresh code, so it would loop.
+            const prompt = stepUpPrompt;
+            if (prompt
+                && originalRequest
+                && !originalRequest._stepUpRetry
+                && !originalRequest.url?.includes('/auth/admin/totp/step-up')
+                && useAdminStore.getState().adminAuthLevel === 'PASSWORD_TOTP') {
+                originalRequest._stepUpRetry = true;
+                if (await requestStepUp(prompt)) {
+                    const token = useAdminStore.getState().adminToken;
+                    originalRequest.headers = originalRequest.headers ?? {};
+                    if (token) originalRequest.headers.Authorization = `Bearer ${token}`;
+                    return adminApi(originalRequest);
+                }
+                return Promise.reject(error);
+            }
             useAdminStore.getState().adminLogout();
             redirectToAdminLogin('step-up');
         }
@@ -310,7 +377,7 @@ adminApi.interceptors.response.use(
         // Bootstrap probes must be handled by their owning state machine. A
         // generic interceptor redirect here turns an expired `/auth/admin/me`
         // probe into a refresh/login loop and hides the actual failure.
-        if (status === 401 && !isAdminBootstrapRoute(originalRequest?.url)) {
+        if (status === 401 && !stepUpCodeRejected && !isAdminBootstrapRoute(originalRequest?.url)) {
             useAdminStore.getState().adminLogout();
             redirectToAdminLogin();
         }
@@ -488,8 +555,8 @@ export const analyticsAPI = {
     },
 
     // Feedback data
-    getFeedback: async (page: number = 1, limit: number = 50) => {
-        const { data } = await adminApi.get('/admin/analytics/feedback', { params: { page, limit } });
+    getFeedback: async (page: number = 1, limit: number = 50, filters: { companyId?: string; status?: AdminFeedbackStatus } = {}): Promise<AdminFeedbackPage> => {
+        const { data } = await adminApi.get('/admin/analytics/feedback', { params: { page, limit, ...filters } });
         return data?.data ?? data;
     },
 
@@ -588,21 +655,135 @@ export interface AdminAiUsageOverview {
 
 export interface AdminAiUsageQuota { id: string; companyId: string; userId?: string | null; monthlyTokenLimit?: number | null; monthlyCostLimitUsd?: number | null; hardStop: boolean; enabled: boolean; }
 
-export interface AdminAiAllowance { plan: string; activeUsers: number; perUserDefault: number; perUserOverride: number | null; companyCap: number | null; allowance: number; usedThisMonth: number; }
+/** Workspace AI-assist pool: the plan's monthly pool, an optional pool override and an optional cap. */
+export interface AdminAiAllowance { plan: string; planPool: number; poolOverride: number | null; companyCap: number | null; allowance: number; usedThisMonth: number; }
+
+export interface AdminAiAllowanceSettings { aiAssistsMonthlyPool: number | null; aiAssistsCompanyCap: number | null }
 
 export const adminAiUsageAPI = {
     overview: async (params: { companyId?: string; userId?: string; startDate?: string; endDate?: string } = {}) => extractAdminData<AdminAiUsageOverview>((await adminApi.get('/admin/ai-usage/overview', { params })).data),
     quotas: async (companyId?: string) => extractAdminData<AdminAiUsageQuota[]>((await adminApi.get('/admin/ai-usage/quotas', { params: companyId ? { companyId } : undefined })).data),
     saveQuota: async (data: Record<string, unknown>) => extractAdminData<AdminAiUsageQuota>((await adminApi.post('/admin/ai-usage/quotas', data)).data),
     allowance: async (companyId: string) => extractAdminData<AdminAiAllowance>((await adminApi.get('/admin/ai-usage/allowance', { params: { companyId } })).data),
-    saveAllowance: async (data: { companyId: string; aiAssistsPerUserOverride: number | null; aiAssistsCompanyCap: number | null }) => extractAdminData<{ aiAssistsPerUserOverride: number | null; aiAssistsCompanyCap: number | null }>((await adminApi.post('/admin/ai-usage/allowance', data)).data),
+    saveAllowance: async (data: AdminAiAllowanceSettings & { companyId: string }) => extractAdminData<AdminAiAllowanceSettings>((await adminApi.post('/admin/ai-usage/allowance', data)).data),
 };
 
 export const adminSupportAPI = {
-    list: async (params: { companyId?: string; status?: string } = {}) => extractAdminData<Array<{ id: string; subject: string; status: string; lastMessageAt: string; company: { id: string; name: string }; createdByUser: { id: string; name: string; email: string }; messages: Array<{ body: string; createdAt: string }> }>>((await adminApi.get('/admin/support/threads', { params })).data),
+    list: async (params: { companyId?: string; status?: string; page?: number } = {}) => {
+        const body = (await adminApi.get('/admin/support/threads', { params })).data;
+        return {
+            threads: extractAdminData<Array<{ id: string; subject: string; status: string; lastMessageAt: string; company: { id: string; name: string }; createdByUser: { id: string; name: string; email: string }; messages: Array<{ body: string; createdAt: string }>; _count?: { messages: number } }>>(body),
+            hasMore: body?.pagination?.hasMore === true,
+        };
+    },
+    summary: async () => extractAdminData<AdminSupportSummary>((await adminApi.get('/admin/support/summary')).data),
+    updateFeedbackStatus: async (id: string, status: AdminFeedbackStatus) => { await adminApi.patch(`/admin/support/feedback/${id}`, { status }); },
     get: async (id: string) => extractAdminData<any>((await adminApi.get(`/admin/support/threads/${id}`)).data),
     reply: async (id: string, body: string) => extractAdminData<any>((await adminApi.post(`/admin/support/threads/${id}/reply`, { body })).data),
     updateStatus: async (id: string, status: string) => { await adminApi.patch(`/admin/support/threads/${id}`, { status }); },
+};
+
+export interface AdminSupportSummary { openThreads: number; unreadThreads: number; newFeedback: number | null }
+export const ADMIN_FEEDBACK_STATUSES = ['NEW', 'REVIEWED', 'IN_PROGRESS', 'RESOLVED', 'DISMISSED'] as const;
+export type AdminFeedbackStatus = typeof ADMIN_FEEDBACK_STATUSES[number];
+export interface AdminFeedbackItem {
+    id: string;
+    type: string;
+    title: string;
+    description: string;
+    status: AdminFeedbackStatus;
+    createdAt: string;
+    user: { id: string; name: string } | null;
+    company: { id: string; name: string } | null;
+}
+export interface AdminFeedbackPage { feedbacks: AdminFeedbackItem[]; totalCount: number; page: number; totalPages: number }
+
+export type AdminErrorSource = 'server' | 'browser';
+export interface AdminErrorGroup {
+    id: string | null;
+    type: string | null;
+    severity: string | null;
+    message: string | null;
+    count: number;
+    firstSeen: string;
+    lastSeen: string;
+    source: AdminErrorSource;
+    release: string | null;
+    releaseSource: 'server' | 'client';
+    tenantCount: number;
+    tenants: Array<{ id: string; name: string | null }>;
+    userCount: number;
+}
+export interface AdminErrorDetail {
+    id: string;
+    type: string | null;
+    severity: string;
+    message: string | null;
+    stackTrace: string | null;
+    endpoint: string | null;
+    method: string | null;
+    statusCode: number | null;
+    createdAt: string;
+    userAgent: string | null;
+    source: AdminErrorSource;
+    release: string | null;
+    releaseSource: 'server' | 'client';
+    context: { url: string | null; componentStack: string | null; errorCode: string | null; requestId: string | null };
+    company: { id: string; name: string | null } | null;
+    user: { id: string; name: string } | null;
+    stats: { count: number; firstSeen: string | null; lastSeen: string | null };
+    occurrences: Array<{ id: string; createdAt: string; company: { id: string; name: string | null } | null; endpoint: string | null; statusCode: number | null; release: string | null }>;
+}
+export interface AdminErrorSummary { serverGroups24h: number; capped: boolean }
+
+export const adminErrorsAPI = {
+    summary: async () => extractAdminData<AdminErrorSummary>((await adminApi.get('/admin/errors/summary')).data),
+    groups: async (params: { source?: AdminErrorSource; days?: number; limit?: number } = {}) => extractAdminData<AdminErrorGroup[]>((await adminApi.get('/admin/errors/groups', { params })).data),
+    get: async (id: string) => extractAdminData<AdminErrorDetail>((await adminApi.get(`/admin/errors/${id}`)).data),
+};
+
+export type AdminSystemStatusLevel = 'OK' | 'WARN' | 'FAIL';
+export interface AdminSystemStatusCheck {
+    key: string;
+    group: string;
+    status: AdminSystemStatusLevel | 'UNCHECKED';
+    stale: boolean;
+    parts: Record<string, AdminSystemStatusLevel>;
+    values: Record<string, number>;
+    openedAt: string | null;
+    lastSeenAt: string | null;
+    lastOkAt: string | null;
+    lastCheckedAt: string | null;
+    occurrences: number;
+    reopenCount: number;
+    seenAt: string | null;
+    resolvedAt: string | null;
+}
+export interface AdminSystemStatus {
+    overall: AdminSystemStatusLevel;
+    monitorStale: boolean;
+    lastCheckedAt: string | null;
+    unseen: number;
+    checks: AdminSystemStatusCheck[];
+}
+
+// Shared by the page, the menu badge and the dashboard card, so one request serves all three.
+export const ADMIN_SYSTEM_STATUS_KEY = ['admin', 'system-status'] as const;
+
+export const adminSystemStatusAPI = {
+    get: async () => extractAdminData<AdminSystemStatus>((await adminApi.get('/admin/system-status')).data),
+    // No keys marks every unseen entry.
+    markSeen: async (keys?: string[]) => { await adminApi.post('/admin/system-status/seen', keys ? { keys } : {}); },
+};
+
+export interface AdminReleaseIdentity { sha: string | null; builtAt: string | null }
+
+export const adminReleaseAPI = {
+    // /health/detailed answers 503 while degraded but still carries the release.
+    backend: async (): Promise<AdminReleaseIdentity> => {
+        const { data } = await adminApi.get('/health/detailed', { validateStatus: (status) => status === 200 || status === 503 });
+        return { sha: data?.release?.sha ?? null, builtAt: data?.release?.builtAt ?? null };
+    },
 };
 
 // ============================================
@@ -623,6 +804,10 @@ export const tenantsAPI = {
         plan?: string;
         maxUsers?: number;
         maxFacilities?: number;
+        /** Omitted = plan default. */
+        maxEquipment?: number;
+        maxStorageMB?: number;
+        taxId?: string;
         billingEmail?: string;
         trialDays?: number;
         adminEmail?: string;
@@ -651,7 +836,11 @@ export const tenantsAPI = {
         const { data } = await adminApi.post(`/admin/tenants/${id}/activate`);
         return data;
     },
-    impersonate: async (id: string, payload: { confirmPassword: string; targetUserId?: string }) => {
+    startFleetPilot: async (id: string, taxId: string) => {
+        const { data } = await adminApi.post(`/admin/tenants/${id}/fleet-pilot`, { taxId });
+        return data;
+    },
+    impersonate: async (id: string, payload: { confirmPassword: string; reason: string; targetUserId?: string }) => {
         const { data } = await adminApi.post(`/admin/tenants/${id}/impersonate`, payload);
         return data;
     },

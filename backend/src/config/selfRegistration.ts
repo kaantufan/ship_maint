@@ -1,9 +1,9 @@
 import crypto from 'node:crypto';
-import { canonicalizeEmail } from '../utils/emailCanonicalization';
+import { canonicalizeEmail, registrationMailboxKey } from '../utils/emailCanonicalization';
 
 export const SELF_REGISTRATION_LEGAL_VERSIONS = Object.freeze({
-    terms: '2026-11-14',
-    privacy: '2026-11-14',
+    terms: '2026-12-17',
+    privacy: '2026-12-17',
 });
 
 export type SelfRegistrationMode = 'disabled' | 'evaluation' | 'open';
@@ -96,16 +96,28 @@ export function validateSelfRegistrationConsent(value: {
     };
 }
 
-export function canonicalRegistrationEmailDigest(email: string, secret: string): string {
+function registrationEmailDigest(email: string, secret: string, mailbox: boolean): string {
     if (secret.length < 32) {
         throw new Error('SELF_REGISTRATION_HMAC_SECRET is not configured.');
     }
     const canonicalEmail = canonicalizeEmail(email);
     if (!canonicalEmail) throw new Error('Registration email is invalid.');
+    const key = mailbox ? registrationMailboxKey(canonicalEmail) : canonicalEmail;
+    // Same v1 label as before: plain addresses keep the digest of existing rows.
     return crypto
         .createHmac('sha256', secret)
-        .update(`neryth:self-registration-email:v1\0${canonicalEmail}`, 'utf8')
+        .update(`neryth:self-registration-email:v1\0${key}`, 'utf8')
         .digest('hex');
+}
+
+/** Digest of the mailbox (+tag and Gmail dots folded): one free workspace per mailbox. */
+export function canonicalRegistrationEmailDigest(email: string, secret: string): string {
+    return registrationEmailDigest(email, secret, true);
+}
+
+/** Digest of the exact canonical address, as stored before mailbox folding. */
+export function exactRegistrationEmailDigest(email: string, secret: string): string {
+    return registrationEmailDigest(email, secret, false);
 }
 
 export function canonicalRegistrationWorkspaceDigest(workspace: string, secret: string): string {

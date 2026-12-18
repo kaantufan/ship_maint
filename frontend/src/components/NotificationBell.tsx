@@ -2,6 +2,7 @@ import { useState, useRef, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import { useNavigate } from 'react-router-dom';
 import { notificationsAPI, procurementInboxAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
@@ -11,6 +12,8 @@ import { Bell, Check, Checks as CheckCheck, Trash, Warning as AlertTriangle, Clo
 import { formatDistanceToNow } from 'date-fns';
 import { getDateLocale } from '../lib/dateLocale';
 import { safeNavigationPath } from '../lib/safeNavigation';
+import { formatDate, formatNumber } from '../lib/format';
+import { resolveSurveyTypeLabel } from '../lib/surveyLabels';
 
 export { safeNavigationPath as safeNotificationPath } from '../lib/safeNavigation';
 
@@ -43,6 +46,10 @@ const CRITICAL_TYPES = new Set([
 const NOTIFICATION_ICONS: Record<string, typeof Bell> = {
     MAINTENANCE_DUE: Clock,
     MAINTENANCE_OVERDUE: AlertTriangle,
+    CERTIFICATE_EXPIRING: Clock,
+    CERTIFICATE_EXPIRED: AlertTriangle,
+    SURVEY_DUE: Clock,
+    SURVEY_OVERDUE: AlertTriangle,
     MAINTENANCE_APPROVED: CheckCircle,
     MAINTENANCE_REJECTED: XCircle,
     RUNNING_HOURS_DUE: Clock,
@@ -65,6 +72,10 @@ const NOTIFICATION_ICONS: Record<string, typeof Bell> = {
 const SEVERITY: Record<string, { icon: string; bar: string; dot: string }> = {
     MAINTENANCE_DUE:        { icon: 'text-n-warn',  bar: 'bg-n-warn',  dot: 'bg-n-warn' },
     MAINTENANCE_OVERDUE:    { icon: 'text-n-crit',  bar: 'bg-n-crit',  dot: 'bg-n-crit' },
+    CERTIFICATE_EXPIRING:   { icon: 'text-n-warn',  bar: 'bg-n-warn',  dot: 'bg-n-warn' },
+    CERTIFICATE_EXPIRED:    { icon: 'text-n-crit',  bar: 'bg-n-crit',  dot: 'bg-n-crit' },
+    SURVEY_DUE:             { icon: 'text-n-warn',  bar: 'bg-n-warn',  dot: 'bg-n-warn' },
+    SURVEY_OVERDUE:         { icon: 'text-n-crit',  bar: 'bg-n-crit',  dot: 'bg-n-crit' },
     MAINTENANCE_APPROVED:   { icon: 'text-n-ok',    bar: 'bg-n-ok',    dot: 'bg-n-ok' },
     MAINTENANCE_REJECTED:   { icon: 'text-n-crit',  bar: 'bg-n-crit',  dot: 'bg-n-crit' },
     RUNNING_HOURS_DUE:      { icon: 'text-n-warn',  bar: 'bg-n-warn',  dot: 'bg-n-warn' },
@@ -84,8 +95,54 @@ const SEVERITY: Record<string, { icon: string; bar: string; dot: string }> = {
 };
 const DEFAULT_SEVERITY = { icon: 'text-n-muted', bar: 'bg-n-muted', dot: 'bg-n-muted' };
 
+/** Only these translation subtrees may be named by a stored notification. */
+const NOTIFICATION_KEY_PREFIXES = ['notifications.reminders.', 'notifications.events.'];
+
+/**
+ * The server stores English text. Reminders and the common events also carry a translation
+ * key and its values, so they are shown in the reader's language; anything else keeps the
+ * stored text. A key without a `.message` keeps the stored message (it holds only names).
+ */
+function notificationText(
+    notification: { title: string; message: string; metadata?: unknown },
+    t: TFunction,
+    exists: (key: string) => boolean,
+): { title: string; message: string } {
+    const metadata = notification.metadata && typeof notification.metadata === 'object'
+        ? notification.metadata as { i18nKey?: unknown; i18nParams?: unknown }
+        : {};
+    const key = metadata.i18nKey;
+    if (
+        typeof key !== 'string'
+        || !NOTIFICATION_KEY_PREFIXES.some((prefix) => key.startsWith(prefix))
+        || !exists(`${key}.title`)
+    ) {
+        return { title: notification.title, message: notification.message };
+    }
+    const params = (metadata.i18nParams && typeof metadata.i18nParams === 'object' ? metadata.i18nParams : {}) as Record<string, unknown>;
+    // Names stay text, numbers use the reader's number format; anything else is dropped.
+    const textParams = Object.fromEntries(Object.entries(params).flatMap(([name, value]) => (
+        typeof value === 'string' ? [[name, value]]
+            : typeof value === 'number' && Number.isFinite(value) ? [[name, formatNumber(value)]]
+                : []
+    )));
+    const values = {
+        ...textParams,
+        date: formatDate(typeof params.date === 'string' ? params.date : null),
+        // A survey without its own description is named by its type, in the reader's language.
+        ...(params.surveyType && params.name === params.surveyType ? { name: resolveSurveyTypeLabel(params.surveyType, t) } : {}),
+    };
+    const title = t(`${key}.title`, values);
+    const message = exists(`${key}.message`) ? t(`${key}.message`, values) : notification.message;
+    // A value the row did not store (or a dropped non-text one) would leave "{{name}}" on screen.
+    if (/\{\{\s*[\w.]+\s*\}\}/.test(`${title}\n${message}`)) {
+        return { title: notification.title, message: notification.message };
+    }
+    return { title, message };
+}
+
 export default function NotificationBell() {
-    const { t } = useTranslation();
+    const { t, i18n } = useTranslation();
     const [isOpen, setIsOpen] = useState(false);
     const [filter, setFilter] = useState<NotificationFilter>('ALL');
     const dropdownRef = useRef<HTMLDivElement>(null);
@@ -251,7 +308,7 @@ export default function NotificationBell() {
                 )}
                 {pendingApprovalCount > 0 && (
                     <span
-                        className="absolute -bottom-1 -right-1 min-w-[16px] min-h-[16px] rounded-full bg-n-warn px-1 text-[9px] font-bold text-n-bg-0"
+                        className="absolute -bottom-1 -right-1 min-w-[16px] min-h-[16px] rounded-full bg-n-warn px-1 text-[9px] font-bold text-[rgb(var(--n-on-warn))]"
                         title={`${pendingApprovalCount} ${t('notifications.title')}`}
                     >
                         {pendingApprovalCount > 9 ? '\u0039\u002b' : pendingApprovalCount}
@@ -331,6 +388,7 @@ export default function NotificationBell() {
                                 const IconComponent = NOTIFICATION_ICONS[notif.type] || Bell;
                                 const sev = SEVERITY[notif.type] || DEFAULT_SEVERITY;
                                 const isLast = idx === notifications.length - 1;
+                                const text = notificationText(notif, t, (key) => i18n.exists(key));
 
                                 return (
                                     <div
@@ -359,10 +417,10 @@ export default function NotificationBell() {
                                         {/* Content */}
                                         <button type="button" className="min-w-0 flex-1 px-3 py-3 text-left" onClick={() => openNotification(notif)}>
                                             <p className={`text-sm leading-snug ${!notif.isRead ? 'font-semibold text-n-text' : 'font-medium text-n-text-sub'}`}>
-                                                {notif.title}
+                                                {text.title}
                                             </p>
                                             <p className="text-xs text-n-muted mt-0.5 line-clamp-2 leading-relaxed">
-                                                {notif.message}
+                                                {text.message}
                                             </p>
                                             <p className="text-[11px] mt-1.5 text-n-muted">
                                                 {formatDistanceToNow(new Date(notif.createdAt), { addSuffix: true, locale: getDateLocale() })}

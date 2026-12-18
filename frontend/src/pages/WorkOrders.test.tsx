@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import WorkOrders from './WorkOrders';
 import { useAuthStore, type User, type UserRole } from '../store/authStore';
 import { useFacilityStore } from '../store/facilityStore';
@@ -11,26 +12,40 @@ const queryState = vi.hoisted(() => ({
     personnel: undefined as any,
     board: undefined as Record<string, { items: unknown[]; total: number }> | undefined,
     workOrdersKey: undefined as readonly unknown[] | undefined,
+    /** The list request fails (network). */
+    listFails: false,
+    /** Kanban columns whose request fails, and columns the page had no data for yet. */
+    boardFails: [] as string[],
+    boardUnseeded: [] as string[],
 }));
 
 vi.mock('@tanstack/react-query', async (importOriginal) => {
     const actual = await importOriginal<typeof import('@tanstack/react-query')>();
     return {
         ...actual,
-        useQueries: ({ queries }: { queries: { queryKey: readonly unknown[] }[] }) =>
-            queries.map(({ queryKey }) => ({
-                data: queryState.board?.[(queryKey[2] as { status: string }).status],
-                isLoading: false,
-                isError: false,
-            })),
-        useQuery: ({ queryKey }: { queryKey: readonly unknown[] }) => {
+        // The board columns also run through the real hook; `initialData` is what each column already had.
+        useQueries: ({ queries }: { queries: Array<{ queryKey: readonly unknown[] }> }) => actual.useQueries({
+            queries: queries.map((options) => {
+                const status = (options.queryKey[2] as { status: string }).status;
+                return {
+                    ...options,
+                    initialData: queryState.boardUnseeded.includes(status) ? undefined : queryState.board?.[status] ?? { items: [], total: 0 },
+                    staleTime: Infinity,
+                    retry: false,
+                };
+            }),
+        }),
+        useQuery: (options: { queryKey: readonly unknown[] }) => {
+            const { queryKey } = options;
             const root = queryKey[0];
             if (root === 'workOrders' && queryKey[1] === 'stats') {
                 return { data: queryState.workOrders?.stats ?? null, isLoading: false };
             }
             if (root === 'workOrders') {
                 queryState.workOrdersKey = queryKey;
-                return { data: queryState.workOrders, isLoading: false };
+                // The list runs through the real useQuery so its error states are TanStack's own;
+                // `initialData` is what the page already had before (none: a first load).
+                return actual.useQuery({ ...options, initialData: queryState.workOrders, staleTime: Infinity, retry: false });
             }
             if (root === 'facilities') return { data: queryState.facilities, isLoading: false };
             if (root === 'personnel') return { data: queryState.personnel, isLoading: false };
@@ -44,7 +59,15 @@ vi.mock('react-i18next', () => ({
 }));
 
 vi.mock('../services/api', () => ({
-    workOrdersAPI: { getAll: vi.fn(), getStats: vi.fn() },
+    workOrdersAPI: {
+        getAll: vi.fn((params?: { status?: string }) => (queryState.listFails || queryState.boardFails.includes(params?.status ?? '')
+            ? Promise.reject(Object.assign(new Error('Network Error'), { code: 'ERR_NETWORK' }))
+            : Promise.resolve({
+                data: (queryState.workOrders?.workOrders ?? []).filter((row: { status: string }) => !params?.status || row.status === params.status),
+                pagination: queryState.workOrders?.pagination,
+            }))),
+        getStats: vi.fn(),
+    },
     facilitiesAPI: { getAll: vi.fn() },
     personnelAPI: { getAll: vi.fn() },
 }));
@@ -85,20 +108,28 @@ function LocationProbe() {
 
 function renderFor(user: User, path = '/work-orders?create=true') {
     useAuthStore.setState({ user, isAuthenticated: true });
-    return render(
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+    const view = render(
+        <QueryClientProvider client={client}>
         <MemoryRouter
             initialEntries={[path]}
         >
             <Routes>
                 <Route path="/work-orders" element={<><WorkOrders /><LocationProbe /></>} />
             </Routes>
-        </MemoryRouter>,
+        </MemoryRouter>
+        </QueryClientProvider>,
     );
+    return { ...view, client };
 }
 
 beforeEach(() => {
-    queryState.workOrders = undefined;
+    // An empty list the page already had; set to undefined for a first load.
+    queryState.workOrders = { workOrders: [] };
     queryState.board = undefined;
+    queryState.listFails = false;
+    queryState.boardFails = [];
+    queryState.boardUnseeded = [];
     queryState.facilities = { data: [{ id: 'facility-1', name: 'North Plant' }] };
     queryState.personnel = { data: [] };
     useAuthStore.setState({ user: null, isAuthenticated: false, token: null, refreshToken: null });
@@ -120,6 +151,67 @@ describe('WorkOrders premium task surface', () => {
             .toBeInTheDocument();
         expect(screen.queryByRole('heading', { level: 3, name: 'workOrders.noWorkOrders' }))
             .not.toBeInTheDocument();
+    });
+
+    it('says the list failed to load, with a retry, instead of "no work orders"', async () => {
+        queryState.workOrders = undefined;
+        queryState.listFails = true;
+        renderFor(makeUser('VIEWER'), '/work-orders');
+
+        const alert = await screen.findByRole('alert');
+        expect(alert).toHaveTextContent('workOrders.loadFailed');
+        expect(screen.queryByText('workOrders.noWorkOrders')).not.toBeInTheDocument();
+
+        queryState.listFails = false;
+        fireEvent.click(within(alert).getByRole('button', { name: 'common.retry' }));
+        expect(await screen.findByText('workOrders.noWorkOrders')).toBeInTheDocument();
+    });
+
+    it('keeps the listed work orders when a background refresh fails, and says they may be out of date', async () => {
+        queryState.workOrders = {
+            workOrders: [{ id: 'wo-1', workOrderNumber: 'WO-1', title: 'Pump seal', status: 'OPEN', priority: 'HIGH', type: 'CORRECTIVE', checklist: [] }],
+            pagination: { page: 1, limit: 20, total: 1, pages: 1 },
+        };
+        const { client } = renderFor(makeUser('VIEWER'), '/work-orders');
+        expect(screen.getByText('Pump seal')).toBeInTheDocument();
+
+        queryState.listFails = true;
+        await act(async () => {
+            await client.refetchQueries({ queryKey: ['workOrders'] });
+        });
+
+        const notice = await screen.findByRole('alert');
+        expect(notice).toHaveTextContent('common.refreshFailed');
+        expect(screen.getByText('Pump seal')).toBeInTheDocument();
+        expect(screen.queryByText('workOrders.loadFailed')).not.toBeInTheDocument();
+
+        queryState.listFails = false;
+        fireEvent.click(within(notice).getByRole('button', { name: 'common.retry' }));
+        await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+    });
+
+    it('keeps kanban cards on a failed background refresh; only a column that never loaded shows its own retry', async () => {
+        const row = { id: 'wo-1', workOrderNumber: 'WO-1', title: 'Pump seal', status: 'OPEN', priority: 'HIGH', type: 'CORRECTIVE', checklist: [] };
+        queryState.workOrders = { workOrders: [row], stats: null };
+        queryState.board = { OPEN: { items: [row], total: 1 } };
+        queryState.boardUnseeded = ['IN_PROGRESS'];
+        queryState.boardFails = ['OPEN', 'IN_PROGRESS'];
+        const { client } = renderFor(makeUser('ADMIN'), '/work-orders');
+        fireEvent.click(screen.getByRole('button', { name: 'workOrders.kanbanView' }));
+        expect(await screen.findByText('workOrders.columnLoadFailed')).toBeInTheDocument();
+
+        await act(async () => {
+            await client.refetchQueries({ queryKey: ['workOrders'] });
+        });
+
+        const notice = (await screen.findByText('common.refreshFailed')).closest('[role="alert"]') as HTMLElement;
+        expect(screen.getByRole('link', { name: /Pump seal/ })).toBeInTheDocument();
+        expect(screen.getAllByText('workOrders.columnLoadFailed')).toHaveLength(1);
+
+        queryState.boardFails = [];
+        fireEvent.click(within(notice).getByRole('button', { name: 'common.retry' }));
+        await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+        expect(screen.getByRole('link', { name: /Pump seal/ })).toBeInTheDocument();
     });
 
     it('renders list and kanban work-order cards as real links', () => {

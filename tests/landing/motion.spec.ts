@@ -1,8 +1,9 @@
 import { expect, test } from '@playwright/test';
 
 const PUBLIC_ROUTES = [
-  '/tr/', '/tr/urun/', '/tr/cozumler/', '/tr/fiyatlandirma/', '/tr/kaynaklar/', '/tr/hakkimizda/', '/tr/iletisim/', '/tr/mobil/',
-  '/en/', '/en/product/', '/en/solutions/', '/en/pricing/', '/en/resources/', '/en/about/', '/en/contact/', '/en/mobile/',
+  // the two home pages are the 3D opening experience (experience.spec.ts)
+  '/tr/urun/', '/tr/cozumler/', '/tr/fiyatlandirma/', '/tr/kaynaklar/', '/tr/hakkimizda/', '/tr/iletisim/', '/tr/mobil/',
+  '/en/product/', '/en/solutions/', '/en/pricing/', '/en/resources/', '/en/about/', '/en/contact/', '/en/mobile/',
 ] as const;
 
 test('reduced motion reveals content and disables long-running transforms across all routes', async ({ page }) => {
@@ -27,8 +28,6 @@ test('reduced motion reveals content and disables long-running transforms across
 });
 
 test('static product areas stay visible without scenario playback', async ({ page }) => {
-  await page.goto('/tr/');
-  await expect(page.locator('[data-product-area]')).toHaveCount(3);
   await expect(page.locator('[data-scenario-phase], [data-auto-advance]')).toHaveCount(0);
   await page.goto('/tr/urun/');
   await expect(page.locator('[data-product-area]')).toHaveCount(4);

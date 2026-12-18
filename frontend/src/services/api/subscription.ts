@@ -40,9 +40,11 @@ export interface SubscriptionUsage {
     planCode: string;
     status: SubscriptionLifecycleState;
     usage: {
+        /** Active operation users (admins, managers, technicians); requesters and viewers are free. */
         activeUsers: number;
         facilities: number;
         systems: number;
+        equipment: number;
         protectedStorageBytes: string;
         aiAssistsRollingMonth: number;
         apiRequestsRollingMonth: number;
@@ -50,17 +52,18 @@ export interface SubscriptionUsage {
         lastActivityAt: string | null;
     };
     limits: {
+        /** 999 or more means "no limit" for users and sites. */
         maxUsers: number;
         maxFacilities: number;
+        maxEquipment: number;
         maxStorageBytes: string;
+        /** Monthly AI-assist pool for the whole workspace. */
         maxAiAssists: number | null;
-        aiAssistsPerUser: number;
-        aiAssistsActiveUsers: number;
-        aiAssistsCompanyCap: number | null;
     };
     percentages: {
         users: number;
         facilities: number;
+        equipment: number;
         storage: number;
         ai: number | null;
     };

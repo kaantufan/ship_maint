@@ -154,6 +154,26 @@ describe('writeAdminAudit', () => {
         });
     });
 
+    it('redacts tax id numbers in before/after, metadata and the request body', async () => {
+        await writeAdminAudit({
+            actor: { id: 'admin-1' },
+            action: 'FLEET_PILOT_START',
+            request: { method: 'POST', path: '/api/admin/tenants/company-1/fleet-pilot', body: { taxId: '1234567890' } },
+            target: { companyId: 'company-1', metadata: { taxId: '1234567890', plan: 'evaluation' } },
+            before: { plan: 'free', taxId: null },
+            after: { plan: 'evaluation', taxId: '1234567890', tax_id: '1234567890' },
+        });
+
+        const data = mockPrisma.adminAuditLog.create.mock.calls[0][0].data;
+        expect(JSON.stringify(data)).not.toContain('1234567890');
+        expect(data.beforeAfter).toEqual({
+            before: { plan: 'free', taxId: '[REDACTED]' },
+            after: { plan: 'evaluation', taxId: '[REDACTED]', tax_id: '[REDACTED]' },
+        });
+        expect(data.metadata.target.metadata).toEqual({ taxId: '[REDACTED]', plan: 'evaluation' });
+        expect(data.metadata.request.body).toEqual({ taxId: '[REDACTED]' });
+    });
+
     it('falls back to the action name when the target description is missing', async () => {
         await writeAdminAudit({
             actor: {

@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueries } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import {
@@ -12,13 +12,14 @@ import {
 import SearchInput from '../components/SearchInput';
 import { workOrdersAPI, facilitiesAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
-import { useAuthStore, isAdmin, canWriteWithPermission } from '../store/authStore';
+import { useAuthStore, isAdmin, canWriteWithPermission, hasPermission } from '../store/authStore';
 import { useFacilityStore } from '../store/facilityStore';
 import { useTerminology } from '../hooks/useTerminology';
 import { usePageClamp } from '../hooks/usePageClamp';
 import { resolveIdentityLabel } from '../config/routeLabelRegistry';
 import WorkOrderCreateModal from '../components/WorkOrderCreateModal';
 import EmptyState from '../components/EmptyState';
+import ErrorState, { RefreshFailedNotice } from '../components/ui/ErrorState';
 import HintButton from '../components/HintButton';
 import StatusBadge from '../components/StatusBadge';
 import { Button } from '../components/ui';
@@ -97,6 +98,7 @@ export default function WorkOrders() {
         i18t,
     ) || t.workOrders;
     const [searchParams, setSearchParams] = useSearchParams();
+    const navigate = useNavigate();
     const [viewMode, setViewMode] = useState<'list' | 'kanban'>('list');
     const [filtersOpen, setFiltersOpen] = useState(false);
     const [searchQuery, setSearchQuery] = useState('');
@@ -104,7 +106,12 @@ export default function WorkOrders() {
     const [typeFilter, setTypeFilter] = useState('');
     const [priorityFilter, setPriorityFilter] = useState('');
     const [facilityFilter, setFacilityFilter] = useState(currentFacility?.id || '');
+    // Quick filters, applied server-side: "mine" combines with either due window.
+    const [mineOnly, setMineOnly] = useState(false);
+    const [dueFilter, setDueFilter] = useState<'' | 'overdue' | 'week'>('');
     const [page, setPage] = useState(1);
+    // Only technicians can be assignees (backend assignee rule).
+    const canBeAssigned = user?.role === 'TECHNICIAN';
     const canCreate = canWriteWithPermission(user, 'WORK_ORDER_CREATE');
     // Open create modal immediately when URL has ?create=true (e.g. dashboard quick-action)
     const [showCreateModal, setShowCreateModal] = useState(
@@ -146,6 +153,8 @@ export default function WorkOrders() {
         ...(priorityFilter && { priority: priorityFilter }),
         ...(facilityFilter && { facilityId: facilityFilter }),
         ...(searchQuery && { search: searchQuery }),
+        ...(mineOnly && canBeAssigned && user?.id && { assignedToId: user.id }),
+        ...(dueFilter && { due: dueFilter }),
     };
     const workOrderParams = {
         ...(statusFilter && { status: statusFilter }),
@@ -156,14 +165,14 @@ export default function WorkOrders() {
     // A new filter set starts from its first page.
     useEffect(() => {
         setPage(1);
-    }, [statusFilter, typeFilter, priorityFilter, facilityFilter, searchQuery]);
+    }, [statusFilter, typeFilter, priorityFilter, facilityFilter, searchQuery, mineOnly, dueFilter]);
 
     const isKanban = viewMode === 'kanban';
 
     // Only the active view's queries run. Everything shares the ['workOrders'] root, so a
     // mutation elsewhere that invalidates it refreshes the active view now and the other
     // one on its next mount.
-    const { data: workOrdersData, isLoading: loading } = useQuery({
+    const { data: workOrdersData, isLoading: loading, isLoadingError: listFailed, isRefetchError: listRefreshFailed, refetch: refetchList } = useQuery({
         queryKey: queryKeys.workOrders.list(workOrderParams),
         enabled: !isKanban,
         queryFn: async () => {
@@ -199,6 +208,12 @@ export default function WorkOrders() {
     const boardLoading = boardQueries.some((q) => q.isLoading) && boardQueries.every((q) => !q.data && !q.isError);
     // "No work orders" is only true when every column loaded and all are empty.
     const boardIsEmpty = boardQueries.every((q) => !q.isError && !q.isLoading && !q.data?.total);
+    // As in the list: a column whose first load failed shows its own retry; a failed background refresh keeps
+    // the cards and the count, and one notice at the top says they may be out of date.
+    const boardRefreshFailed = boardQueries.some((q) => q.isRefetchError);
+    const retryBoard = () => {
+        for (const q of boardQueries) if (q.isError) void q.refetch();
+    };
     const workOrders: WorkOrder[] = workOrdersData?.workOrders || [];
     const pagination = workOrdersData?.pagination as { limit: number; total: number } | undefined;
     usePageClamp(page, setPage, pagination?.total, pagination?.limit ?? 20);
@@ -216,6 +231,8 @@ export default function WorkOrders() {
         typeFilter,
         priorityFilter,
         facilityFilter !== defaultFacilityFilter ? facilityFilter : '',
+        mineOnly && canBeAssigned,
+        dueFilter,
     ].filter(Boolean).length;
 
     const clearFilters = () => {
@@ -223,7 +240,15 @@ export default function WorkOrders() {
         setTypeFilter('');
         setPriorityFilter('');
         setFacilityFilter(defaultFacilityFilter);
+        setMineOnly(false);
+        setDueFilter('');
     };
+
+    const quickFilters = [
+        ...(canBeAssigned ? [{ key: 'mine', label: i18t('workOrders.quickFilters.mine'), active: mineOnly, toggle: () => setMineOnly((on) => !on) }] : []),
+        { key: 'overdue', label: i18t('workOrders.quickFilters.overdue'), active: dueFilter === 'overdue', toggle: () => setDueFilter((d) => (d === 'overdue' ? '' : 'overdue')) },
+        { key: 'week', label: i18t('workOrders.quickFilters.week'), active: dueFilter === 'week', toggle: () => setDueFilter((d) => (d === 'week' ? '' : 'week')) },
+    ];
 
     const isOverdue = (wo: WorkOrder) => {
         if (!wo.dueDate) return false;
@@ -316,7 +341,20 @@ export default function WorkOrders() {
 
             {/* Filters */}
             <div className="space-y-3">
-                <SearchInput value={searchQuery} onChange={setSearchQuery} placeholder={i18t('workOrders.searchPlaceholder')} className="w-full" />
+                <SearchInput value={searchQuery} onChange={setSearchQuery} placeholder={i18t('workOrders.searchPlaceholder')} className="w-full" debounceMs={300} />
+                <div role="group" aria-label={i18t('workOrders.quickFilters.label')} className="flex flex-wrap gap-2">
+                    {quickFilters.map((f) => (
+                        <button
+                            key={f.key}
+                            type="button"
+                            onClick={f.toggle}
+                            aria-pressed={f.active}
+                            className={`min-h-11 rounded-lg border px-3 text-sm transition-colors duration-120 ${f.active ? 'border-n-accent text-n-accent bg-n-accent/10' : 'border-n-border text-n-text-sub'}`}
+                        >
+                            {f.label}
+                        </button>
+                    ))}
+                </div>
                 <div className="flex items-center justify-between gap-3 sm:hidden">
                     <button
                         type="button"
@@ -379,10 +417,15 @@ export default function WorkOrders() {
             </div>
 
             {/* Content */}
+            {!isKanban && listRefreshFailed && <RefreshFailedNotice onRetry={() => void refetchList()} />}
+            {isKanban && boardRefreshFailed && <RefreshFailedNotice onRetry={retryBoard} />}
             {(isKanban ? boardLoading : loading) ? (
                 <div className="flex justify-center py-16">
                     <div className="w-8 h-8 border-2 border-n-accent border-t-transparent rounded-full animate-spin" />
                 </div>
+            ) : !isKanban && listFailed ? (
+                // A failed first load is not an empty list (the kanban columns report their own failures).
+                <ErrorState message={i18t('workOrders.loadFailed')} onRetry={() => void refetchList()} />
             ) : (isKanban ? boardIsEmpty : workOrders.length === 0) ? (
                 <EmptyState
                     icon={ClipboardList}
@@ -485,7 +528,7 @@ export default function WorkOrders() {
                             <div key={colStatus} className="space-y-3">
                                 <div className="flex items-center justify-between px-3 py-2 rounded-md" style={{ background: 'rgb(var(--n-bg-deep))' }}>
                                     <StatusBadge status={colStatus} size="sm" />
-                                    <span className="text-xs font-medium text-n-muted">{colQuery?.isError ? '–' : colTotal}</span>
+                                    <span className="text-xs font-medium text-n-muted">{colQuery?.isLoadingError ? '–' : colTotal}</span>
                                 </div>
                                 {colTotal > colWOs.length && (
                                     <p className="px-1 text-xs text-n-muted">
@@ -532,7 +575,7 @@ export default function WorkOrders() {
                                             </Link>
                                         );
                                     })}
-                                    {colQuery?.isError ? (
+                                    {colQuery?.isLoadingError ? (
                                         <div role="alert" className="text-center py-6 text-xs text-n-crit space-y-2">
                                             <p>{i18t('workOrders.columnLoadFailed')}</p>
                                             <Button variant="secondary" size="sm" onClick={() => colQuery.refetch()}>
@@ -576,9 +619,11 @@ export default function WorkOrders() {
                 isOpen={canCreate && showCreateModal}
                 onClose={closeCreateModal}
                 facilities={facilities}
-                canAssign={isAdmin(user)}
+                canAssign={hasPermission(user, 'WORK_ORDER_MANAGE')}
+                selfAssignId={user?.role === 'TECHNICIAN' ? user.id : undefined}
                 currentFacilityId={currentFacility?.id || null}
                 defaultFacilityId={(user as any)?.primaryFacilityId}
+                onCreated={(id) => navigate(`/work-orders/${id}`)}
             />
         </div>
     );

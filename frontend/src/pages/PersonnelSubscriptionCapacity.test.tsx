@@ -114,6 +114,23 @@ describe('Personnel subscription capacity', () => {
         expect(mockUseSubscription).toHaveBeenCalledWith({ enabled: true });
     });
 
+    it('shows "no user limit" for an Enterprise tenant instead of 999 and the places left', async () => {
+        mockUseSubscription.mockReturnValue({
+            summary: { planCode: 'pro' },
+            usage: { usage: { activeUsers: 3 }, limits: { maxUsers: 999 }, percentages: { users: 0.3 } },
+            isLoading: false,
+            isError: false,
+            refetch: vi.fn(),
+        });
+        setUser('ADMIN');
+        renderPage();
+
+        const capacity = await screen.findByRole('region', { name: 'Personnel capacity' });
+        expect(capacity).toHaveTextContent('3 · subscription.noUserLimit');
+        expect(capacity).not.toHaveTextContent(/999|996|place available/);
+        expect(screen.queryByRole('progressbar', { name: 'Personnel capacity' })).not.toBeInTheDocument();
+    });
+
     it('does not request or expose company-wide subscription capacity to a personnel manager', async () => {
         setUser('MANAGER');
         renderPage();

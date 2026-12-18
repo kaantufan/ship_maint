@@ -37,14 +37,13 @@ export interface ForgotPasswordRequest {
     organization?: string;
 }
 
-export const SELF_REGISTRATION_LEGAL_VERSION = '2026-11-14' as const;
+export const SELF_REGISTRATION_LEGAL_VERSION = '2026-12-17' as const;
 
 export interface RegistrationRequest {
     companyName: string;
     subdomain: string;
     name: string;
     email: string;
-    password: string;
     turnstileToken: string;
     acceptedTerms: true;
     termsVersion: typeof SELF_REGISTRATION_LEGAL_VERSION;
@@ -98,7 +97,7 @@ export interface VerifyEmailResponse {
     expiresIn?: number;
     active?: boolean;
     status?: 'PENDING_ADMIN_APPROVAL';
-    /** `ACTIVE` or `PENDING_ADMIN_APPROVAL` for self-registered owners; unknown values fall back to the legacy fields. */
+    /** `PENDING_ADMIN_APPROVAL` for a self-registered evaluation owner; that answer still carries `setupToken`. */
     registrationOutcome?: string;
 }
 
@@ -106,6 +105,8 @@ export interface SetPasswordResponse {
     success: boolean;
     message?: string;
 }
+
+let meInFlight: Promise<any> | null = null;
 
 export const authAPI = {
     login: async (
@@ -161,9 +162,12 @@ export const authAPI = {
         const { data } = await api.post('/auth/logout-all');
         return data;
     },
-    me: async () => {
-        const { data } = await api.get('/auth/me');
-        return data;
+    // The shell and the capability hook ask for the profile on the same page load: share one request.
+    me: () => {
+        meInFlight ??= api.get('/auth/me')
+            .then(({ data }) => data)
+            .finally(() => { meInFlight = null; });
+        return meInFlight;
     },
     getMyMaintenance: async (params?: Record<string, unknown>) => {
         const stringParams = params ? Object.fromEntries(

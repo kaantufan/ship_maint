@@ -107,17 +107,36 @@ export const validateFacilityUpdate = [
         .withMessage('isActive must be a boolean')
 ];
 
+// Runtime copy of SYSTEM_KINDS from shared/types: the backend cannot resolve the shared source at
+// runtime (only its built dist), and shared/dist is stale in some trees. systemKind.test.ts keeps them equal.
+export const SYSTEM_KINDS: readonly string[] = [
+    'dizel', 'jenset', 'motor', 'disli', 'pompa', 'yangin', 'kompresor', 'separator', 'dtank', 'ytank',
+    'esanjor', 'kazan', 'chiller', 'ahu', 'pano', 'trafo', 'nasel', 'konveyor', 'palanga',
+];
+
+// Only null, undefined and '' mean "no kind" (the routes store them as null); 0 or false must not clear it.
+const validateSystemKind = () => body('kind')
+    .optional({ values: 'null' })
+    .custom((value) => value === '' || (typeof value === 'string' && SYSTEM_KINDS.includes(value)))
+    .withMessage('kind must be one of the known system kinds');
+
 // System validations
 export const validateSystemCreate = [
     validateRequiredString('name'),
     validateOptionalString('description', 1000),
-    validateUUID('facilityId', 'body')
+    validateUUID('facilityId', 'body'),
+    validateSystemKind()
 ];
 
 export const validateSystemUpdate = [
     validateOptionalString('name'),
-    validateOptionalString('description', 1000)
+    validateOptionalString('description', 1000),
+    validateSystemKind()
 ];
+
+// 100 years: a larger interval makes the next due date unrepresentable (Invalid Date).
+export const MAX_INTERVAL_DAYS = 36_500;
+export const MAX_INTERVAL_HOURS = 876_000;
 
 // Part validations (artÄ±k systemId'ye baÄŸlÄ±)
 export const validatePartCreate = [
@@ -132,6 +151,9 @@ export const validatePartCreate = [
         .optional({ values: 'falsy' })
         .isInt({ min: 1 })
         .withMessage('maintenanceIntervalDays must be a positive integer')
+        .bail()
+        .isInt({ max: MAX_INTERVAL_DAYS })
+        .withMessage(`maintenanceIntervalDays must be ${MAX_INTERVAL_DAYS} or less`)
         .toInt(),
     body('warningDaysBefore')
         .optional({ values: 'falsy' })
@@ -153,7 +175,10 @@ export const validatePartCreate = [
         .optional({ values: 'falsy' })
         .isFloat({ min: 1 })
         .toFloat()
-        .withMessage('maintenanceIntervalHours must be a positive number'),
+        .withMessage('maintenanceIntervalHours must be a positive number')
+        .bail()
+        .isFloat({ max: MAX_INTERVAL_HOURS })
+        .withMessage(`maintenanceIntervalHours must be ${MAX_INTERVAL_HOURS} or less`),
     body('warningHoursBefore')
         .optional({ values: 'falsy' })
         .isFloat({ min: 0 })
@@ -162,8 +187,27 @@ export const validatePartCreate = [
     // Substitute Part fields
     validateOptionalString('substitutePartNumber', 100),
     validateOptionalString('substitutePartNote', 1000),
+    ...validatePartLastMaintenance(),
     validateUUID('systemId', 'body')
 ];
+
+// Existing equipment is entered with its real maintenance state; a day of slack covers client time zones.
+function validatePartLastMaintenance() {
+    return [
+        body('lastMaintenanceDate')
+            .optional({ values: 'falsy' })
+            .isISO8601()
+            .withMessage('lastMaintenanceDate must be a valid date')
+            .bail()
+            .custom((value: string) => new Date(value).getTime() <= Date.now() + 24 * 60 * 60 * 1000)
+            .withMessage('lastMaintenanceDate cannot be in the future'),
+        body('lastMaintenanceHours')
+            .optional({ values: 'null' })
+            .isFloat({ min: 0 })
+            .withMessage('lastMaintenanceHours must be a non-negative number')
+            .toFloat(),
+    ];
+}
 
 export const validatePartUpdate = [
     validateOptionalString('name'),
@@ -177,6 +221,9 @@ export const validatePartUpdate = [
         .optional({ values: 'falsy' })
         .isInt({ min: 1 })
         .withMessage('maintenanceIntervalDays must be a positive integer')
+        .bail()
+        .isInt({ max: MAX_INTERVAL_DAYS })
+        .withMessage(`maintenanceIntervalDays must be ${MAX_INTERVAL_DAYS} or less`)
         .toInt(),
     body('warningDaysBefore')
         .optional({ values: 'falsy' })
@@ -195,7 +242,10 @@ export const validatePartUpdate = [
     body('maintenanceIntervalHours')
         .optional({ values: 'falsy' })
         .isFloat({ min: 1 })
-        .withMessage('maintenanceIntervalHours must be a positive number'),
+        .withMessage('maintenanceIntervalHours must be a positive number')
+        .bail()
+        .isFloat({ max: MAX_INTERVAL_HOURS })
+        .withMessage(`maintenanceIntervalHours must be ${MAX_INTERVAL_HOURS} or less`),
     body('warningHoursBefore')
         .optional({ values: 'falsy' })
         .isFloat({ min: 0 })
@@ -203,6 +253,7 @@ export const validatePartUpdate = [
     // Substitute Part fields
     validateOptionalString('substitutePartNumber', 100),
     validateOptionalString('substitutePartNote', 1000),
+    ...validatePartLastMaintenance(),
     body('expectedVersion')
         .isInt({ min: 1, max: 2_147_483_646 })
         .withMessage('expectedVersion must be a positive integer')
@@ -539,7 +590,12 @@ export const validateWorkOrderComplete = [
         .withMessage('version must be a non-negative integer')
         .toInt(),
     validateOptionalString('workDescription', 5000),
-    validateOptionalString('notes', 2000)
+    validateOptionalString('notes', 2000),
+    body('runningHoursReading')
+        .optional()
+        .isFloat({ min: 0 })
+        .withMessage('runningHoursReading must be a non-negative number')
+        .toFloat()
 ];
 
 // Work Order Assign validations
@@ -605,7 +661,16 @@ export const validateRunningHoursLog = [
         .withMessage('reading is required')
         .isFloat({ min: 0 })
         .withMessage('reading must be a non-negative number'),
-    validateOptionalString('notes', 1000)
+    validateOptionalString('notes', 1000),
+    body('correction')
+        .optional()
+        .isBoolean({ strict: true })
+        .withMessage('correction must be a boolean'),
+    body('expectedCurrent')
+        .optional()
+        .isFloat({ min: 0 })
+        .withMessage('expectedCurrent must be a non-negative number')
+        .toFloat(),
 ];
 
 // BOM (Bill of Materials) validations

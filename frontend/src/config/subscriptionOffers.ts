@@ -1,5 +1,6 @@
 import {
     COMMERCIAL_OFFERS,
+    NO_USER_LIMIT_MIN_USERS,
     type CommercialOffer,
     type CommercialOfferId,
     type InternalPlanCode,
@@ -17,16 +18,43 @@ export function planNameKey(planCode: string): string {
 export function availableUpgradeOffers(planCode: string): readonly CommercialOffer[] {
     const currentIndex = OFFER_INDEX.get(planCode as InternalPlanCode) ?? -1;
     return COMMERCIAL_OFFERS.filter((offer, index) => (
-        offer.id !== 'evaluation'
-        // `free` is the entry plan, never an upgrade target (an unknown code has currentIndex -1).
-        && offer.id !== 'free'
+        // Only tiers sold today: free/evaluation are entry plans and the legacy Team tier is not offered
+        // (an unknown code has currentIndex -1).
+        (offer.pricingAvailability === 'list_price' || offer.pricingAvailability === 'contract_only')
         && index > currentIndex
     ));
 }
 
-export function totalOperationalUsers(offer: CommercialOffer): number | 'contract' {
-    const users = offer.entitlements.operationalUsersPerActiveFacility;
-    return typeof users === 'number' ? users : 'contract';
+/** True when a tenant's user limit is the catalog's "no user limit" (999 or more). */
+export function hasNoUserLimit(maxUsers: number): boolean {
+    return maxUsers >= NO_USER_LIMIT_MIN_USERS;
+}
+
+/** True when a tenant's site limit means "unlimited sites" (999 or more, as on every paid package). */
+export function hasNoSiteLimit(maxFacilities: number): boolean {
+    return maxFacilities >= NO_USER_LIMIT_MIN_USERS;
+}
+
+function offerForPlan(planCode: string): CommercialOffer | undefined {
+    const code = planCode === 'professional' ? 'pro' : planCode;
+    return COMMERCIAL_OFFERS.find((candidate) => candidate.internalPlanCode === code);
+}
+
+/** True when the plan's package includes unlimited sites (every paid package and the pilot). */
+export function planHasUnlimitedSites(planCode: string): boolean {
+    return offerForPlan(planCode)?.entitlements.sites === 'no_limit';
+}
+
+/**
+ * Starting user and site limits for a tenant on a plan, as the backend's plan defaults:
+ * 999 stands for "by agreement" users and "no limit" sites.
+ */
+export function defaultTenantLimits(planCode: InternalPlanCode): { maxUsers: number; maxFacilities: number } {
+    const { operationalUsers, sites } = offerForPlan(planCode)!.entitlements;
+    return {
+        maxUsers: typeof operationalUsers === 'number' ? operationalUsers : NO_USER_LIMIT_MIN_USERS,
+        maxFacilities: typeof sites === 'number' ? sites : NO_USER_LIMIT_MIN_USERS,
+    };
 }
 
 export function planNameKeyForOffer(offerId: CommercialOfferId): string {
@@ -44,11 +72,17 @@ export function adminPlanLabel(plan: string, t: (key: string) => string): string
 
 /** Limits of the permanent Free plan, read from the commercial catalog. */
 export function freePlanLimits() {
-    const entitlements = COMMERCIAL_OFFERS.find((offer) => offer.id === 'free')?.entitlements;
-    return {
-        users: entitlements?.operationalUsersPerActiveFacility ?? 3,
-        facilities: entitlements?.activeFacilities ?? 1,
-        storageMiB: entitlements?.protectedStorageMiB ?? 250,
-        aiAssists: entitlements?.aiAssistsPerUserPerMonth ?? 10,
-    };
+    const { operationalUsers, sites, equipment, protectedStorageMiB, aiAssistsPerMonth } = offerForPlan('free')!.entitlements;
+    return { users: operationalUsers, sites, equipment, storageMiB: protectedStorageMiB, aiAssists: aiAssistsPerMonth };
+}
+
+/** Upper bounds the admin API accepts for the equipment and storage overrides. */
+export const MAX_EQUIPMENT_OVERRIDE = 1_000_000;
+export const MAX_STORAGE_MB_OVERRIDE = 10_485_760;
+
+/** Admin form value for an optional limit: '' is the plan default (null); otherwise an integer in [1, max]. `undefined` = invalid. */
+export function parseOptionalLimit(raw: string, max: number): number | null | undefined {
+    if (raw.trim() === '') return null;
+    const value = Number(raw);
+    return Number.isInteger(value) && value >= 1 && value <= max ? value : undefined;
 }

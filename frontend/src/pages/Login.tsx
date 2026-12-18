@@ -4,7 +4,7 @@ import { useForm } from 'react-hook-form';
 import { motion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 import { authAPI } from '../services/api';
-import { localizeApiErrorMessage } from '../lib/apiError';
+import { apiErrorCode, localizeApiErrorMessage } from '../lib/apiError';
 import { useAuthStore } from '../store/authStore';
 import { usePublicBranding } from '../hooks/useBranding';
 import { Eye, EyeSlash as EyeOff, CircleNotch as Loader2, ArrowRight } from '@phosphor-icons/react';
@@ -15,6 +15,8 @@ import toast from 'react-hot-toast';
 import { Link } from 'react-router-dom';
 import { createTurnstileOptions, USER_TURNSTILE_ACTION } from '../lib/turnstile';
 import { getTenantBrandingSubdomain, isSharedApplicationHost } from '../lib/authHost';
+import { safeNavigationPath } from '../lib/safeNavigation';
+import { createSupportMailto } from '../config/contact';
 
 // Cloudflare Turnstile global type
 declare global {
@@ -35,7 +37,7 @@ interface LoginForm {
     password: string;
 }
 
-type LoginSubmissionError = { key: 'register.captchaRequired' | 'auth.loginFailed' } | { message: string };
+type LoginSubmissionError = { key: 'register.captchaRequired' | 'auth.loginFailed' } | { message: string; deviceLimit?: boolean; companyInactive?: boolean };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null;
@@ -70,6 +72,16 @@ export default function Login() {
     const submissionInFlightRef = useRef(false);
     const { branding } = usePublicBranding(getTenantBrandingSubdomain());
     const isSharedHost = isSharedApplicationHost();
+    // reason/next come from the session refresh code (endExpiredSession); state.from/reason from ProtectedRoute.
+    const loginParams = new URLSearchParams(location.search);
+    const routeState = location.state as { from?: { pathname: string; search?: string; hash?: string }; reason?: string } | null;
+    const sessionExpired = loginParams.get('reason') === 'expired' || routeState?.reason === 'expired';
+    const returnTo = routeState?.from
+        ? `${routeState.from.pathname}${routeState.from.search ?? ''}${routeState.from.hash ?? ''}`
+        : safeNavigationPath(loginParams.get('next'));
+    // Filled after the first paint: a live region that is already full when the page loads is not announced.
+    const [showExpiredNotice, setShowExpiredNotice] = useState(false);
+    useEffect(() => setShowExpiredNotice(sessionExpired), [sessionExpired]);
 
     const appTitle = branding.appTitle || 'Neryth';
     const logoUrl = branding.logoUrl;
@@ -156,13 +168,12 @@ export default function Login() {
                         response.data.workspaces,
                         response.data.expiresInSeconds,
                     );
-                    navigate('/select-workspace', { replace: true });
+                    navigate('/select-workspace', { replace: true, state: { returnTo } });
                 } else {
                     login(response.data.accessToken, response.data.user);
                     toast.success(t('auth.welcomeMessage'));
-                    // Return to the protected deep link (QR scan, notification) that sent us here.
-                    const from = (location.state as { from?: { pathname: string; search?: string; hash?: string } } | null)?.from;
-                    navigate(from ? `${from.pathname}${from.search ?? ''}${from.hash ?? ''}` : '/');
+                    // Return to the protected deep link (QR scan, notification) or the page the session ended on.
+                    navigate(returnTo ?? '/');
                 }
             } else {
                 const message = t('auth.loginFailed');
@@ -172,7 +183,9 @@ export default function Login() {
         } catch (error: unknown) {
             const serverMessage = readLoginErrorMessage(error, '');
             const message = serverMessage || t('auth.loginFailed');
-            setSubmissionError(serverMessage ? { message: serverMessage } : { key: 'auth.loginFailed' });
+            setSubmissionError(serverMessage
+                ? { message: serverMessage, deviceLimit: apiErrorCode(error) === 'DEVICE_LIMIT_REACHED', companyInactive: apiErrorCode(error) === 'COMPANY_INACTIVE' }
+                : { key: 'auth.loginFailed' });
             toast.error(message);
             // Reset Turnstile on auth error to prevent token reuse
             if (window.turnstile) window.turnstile.reset(turnstileWidgetIdRef.current);
@@ -183,10 +196,13 @@ export default function Login() {
         }
     };
 
-    const Brand = ({ size = 40, text = true }: { size?: number; text?: boolean }) => (
+    // Called as a function (not <Brand/>) so the intro lockup keeps its identity across re-renders and plays once.
+    const Brand = ({ size = 40, text = true }: { size?: number; text?: boolean }) => (!logoUrl && appTitle === 'Neryth') ? (
+        <NerythLogo state="intro" size={size} className="text-n-accent" />
+    ) : (
         <div className="flex items-center gap-3">
             <div
-                className="rounded-card flex items-center justify-center bg-n-accent flex-shrink-0"
+                className="rounded-card flex items-center justify-center bg-n-accent flex-shrink-0 text-[rgb(var(--n-on-accent))]"
                 style={{ width: size, height: size }}
             >
                 {logoUrl ? (
@@ -213,7 +229,7 @@ export default function Login() {
                 {loginBgImage && <div className="absolute inset-0 bg-n-bg-deep/70" />}
 
                 <div className="relative z-10">
-                    <Brand size={40} />
+                    {Brand({ size: 40 })}
                 </div>
 
                 <div className="relative z-10 flex-1 flex items-center">
@@ -236,7 +252,7 @@ export default function Login() {
                     {/* Header */}
                     <div className="mb-8 grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-6">
                         <div className="col-start-1 row-start-1 lg:hidden">
-                            <Brand size={32} text={false} />
+                            {Brand({ size: 32, text: false })}
                         </div>
                         <div className="col-span-2 row-start-2 min-w-0 lg:col-span-1 lg:row-start-1">
                             <h1 className="text-2xl font-bold text-n-text tracking-tight">{t('auth.welcome')}</h1>
@@ -249,6 +265,15 @@ export default function Login() {
 
                     {/* Form Card */}
                     <div className="card p-5 sm:p-7">
+                        {sessionExpired && (
+                            <div role="status">
+                                {showExpiredNotice && (
+                                    <p className="mb-5 rounded-lg border border-n-warn/40 bg-n-warn/10 p-3 text-sm text-n-text">
+                                        {t('auth.sessionExpired')}
+                                    </p>
+                                )}
+                            </div>
+                        )}
                         <form onSubmit={handleSubmit(onSubmit)} className="space-y-5" autoComplete="on">
                             <div>
                                 <label className="label" htmlFor="login-identifier">
@@ -333,6 +358,16 @@ export default function Login() {
                             {submissionError && (
                                 <p role="alert" className="text-sm text-n-crit font-medium break-words">
                                     {'key' in submissionError ? t(submissionError.key) : submissionError.message}
+                                    {'deviceLimit' in submissionError && submissionError.deviceLimit && (
+                                        <Link to="/forgot-password" className="mt-2 block text-n-accent hover:text-n-accent-strong underline">
+                                            {t('auth.resetPasswordEverywhere')}
+                                        </Link>
+                                    )}
+                                    {'companyInactive' in submissionError && submissionError.companyInactive && (
+                                        <a href={createSupportMailto(t('auth.requestPackageSubject'))} className="mt-2 block text-n-accent hover:text-n-accent-strong underline">
+                                            {t('auth.requestPackage')}
+                                        </a>
+                                    )}
                                 </p>
                             )}
                             {isLoading && (

@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import type { Icon as LucideIcon } from '@phosphor-icons/react';
 import { useQuery } from '@tanstack/react-query';
 import { facilitiesAPI } from '../../services/api';
+import { isModuleHidden } from '../../config/capabilityRegistry';
 import {
   Check,
   File as FileCheck,
@@ -37,6 +38,10 @@ const FEATURE_ICONS: Record<string, LucideIcon> = {
   COMPLIANCE: ShieldCheck,
 };
 
+/** Preset feature codes whose module may be hidden; a hidden module is not advertised. */
+const FEATURE_MODULES: Record<string, string> = { CHECKLIST: 'checklists', SLA: 'sla', COMPLIANCE: 'compliance' };
+const isAdvertised = (feature: string) => !isModuleHidden(FEATURE_MODULES[feature] ?? feature);
+
 interface SectorPresetPreviewProps {
   sector: string | null;
   variant?: 'compact' | 'full';
@@ -65,8 +70,8 @@ export default function SectorPresetPreview({ sector, variant = 'full' }: Sector
     );
   }
 
-  const universalFeatures: string[] = preset.universalFeatures ?? [];
-  const sectorSpecificFeatures: string[] = preset.sectorFeatures ?? [];
+  const universalFeatures: string[] = (preset.universalFeatures ?? []).filter(isAdvertised);
+  const sectorSpecificFeatures: string[] = (preset.sectorFeatures ?? []).filter(isAdvertised);
 
   if (variant === 'compact') {
     return (

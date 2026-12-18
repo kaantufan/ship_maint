@@ -1,8 +1,13 @@
 import { expect, test } from '@playwright/test';
+import { COMMERCIAL_OFFERS as CATALOG_OFFERS } from '../../shared/commercial/catalog.mjs';
+
+type Offer = { publicName: string; pricingAvailability: string; price: { monthly: number; monthlyAnnual: number } | null };
+const COMMERCIAL_OFFERS = CATALOG_OFFERS as readonly unknown[] as readonly Offer[];
 
 const PUBLIC_ROUTES = [
-  '/tr/', '/tr/urun/', '/tr/cozumler/', '/tr/fiyatlandirma/', '/tr/kaynaklar/', '/tr/hakkimizda/', '/tr/iletisim/', '/tr/mobil/',
-  '/en/', '/en/product/', '/en/solutions/', '/en/pricing/', '/en/resources/', '/en/about/', '/en/contact/', '/en/mobile/',
+  // the two home pages are the 3D opening experience (experience.spec.ts)
+  '/tr/urun/', '/tr/cozumler/', '/tr/fiyatlandirma/', '/tr/kaynaklar/', '/tr/hakkimizda/', '/tr/iletisim/', '/tr/mobil/',
+  '/en/product/', '/en/solutions/', '/en/pricing/', '/en/resources/', '/en/about/', '/en/contact/', '/en/mobile/',
 ] as const;
 
 const LEGACY_REDIRECTS = [
@@ -26,7 +31,7 @@ const APP_LEGAL_ROUTES = [
 
 const CANONICAL_ROUTES = [...PUBLIC_ROUTES, ...LEGAL_ROUTES] as const;
 
-test('all 16 canonical routes render one H1 without overflow, browser errors, or external requests', async ({ page }) => {
+test('all 14 regular canonical routes render one H1 without overflow, browser errors, or external requests', async ({ page, baseURL }) => {
   const failures: string[] = [];
   const external: string[] = [];
   page.on('console', (message) => {
@@ -35,7 +40,7 @@ test('all 16 canonical routes render one H1 without overflow, browser errors, or
   page.on('pageerror', (error) => failures.push(error.message));
   page.on('requestfailed', (request) => failures.push(`${request.url()} ${request.failure()?.errorText ?? ''}`));
   page.on('request', (request) => {
-    if (new URL(request.url()).origin !== 'http://127.0.0.1:4176') external.push(request.url());
+    if (new URL(request.url()).origin !== new URL(baseURL!).origin) external.push(request.url());
   });
 
   for (const route of PUBLIC_ROUTES) {
@@ -54,7 +59,7 @@ test('all 16 canonical routes render one H1 without overflow, browser errors, or
 test('strict CSP, methods, traversal, and cache policy match production boundaries', async ({ request }) => {
   const root = await request.get('/');
   expect(root.status()).toBe(200);
-  expect(root.headers()['content-security-policy']).toBe("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; manifest-src 'self'");
+  expect(root.headers()['content-security-policy']).toBe("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; frame-src 'self'; form-action 'none'; manifest-src 'self'");
   expect(root.headers()['permissions-policy']).toContain('camera=()');
   expect(root.headers()['referrer-policy']).toBe('no-referrer');
   expect(root.headers()['x-content-type-options']).toBe('nosniff');
@@ -68,7 +73,7 @@ test('strict CSP, methods, traversal, and cache policy match production boundari
   expect((await request.get('/%2e%2e%2fpackage.json')).status()).toBe(403);
 
   const html = await (await request.get('/tr/')).text();
-  const asset = html.match(/(?:src|href)="(\/assets\/[^"]+\.[a-f0-9]{10}\.(?:css|js|jpg|woff2))"/)?.[1];
+  const asset = html.match(/(?:src|href)="(\/assets\/[^"]+(?:\.[a-f0-9]{10}|-[\w-]{8})\.(?:css|js|jpg|woff2))"/)?.[1];   // pipeline assets carry a 10-hex hash, the opening experience's bundles an 8-character one
   expect(asset).toBeTruthy();
   const assetResponse = await request.get(asset!);
   expect(assetResponse.status()).toBe(200);
@@ -97,9 +102,9 @@ test('canonical HTML is compatible with the self-hosted CSP and contains no PII 
   }
 });
 
-test('home and product expose concise static product areas without invented operational detail', async ({ page }) => {
-  await page.goto('/tr/');
-  await expect(page.locator('[data-product-area]')).toHaveCount(3);
+test('product exposes concise static product areas without invented operational detail', async ({ page }) => {
+  await page.goto('/tr/urun/');
+  await expect(page.locator('[data-product-area]')).toHaveCount(4);
   await expect(page.locator('main a[href="https://app.neryth.com/register"]').first()).toContainText('Ücretsiz başlayın');
   await expect(page.locator('main [role="tabpanel"]')).toHaveCount(0);
 
@@ -127,20 +132,36 @@ test('every canonical page identifies both founders while legal pages keep one c
   await expect(page.locator('main')).toContainText('does not make him a seller, contracting party, or data controller');
 });
 
-test('pricing publishes deferred paid offers while solutions remain navigable', async ({ page }) => {
+test('pricing publishes the package list prices from the catalog while solutions remain navigable', async ({ page }) => {
   for (const route of ['/tr/fiyatlandirma/', '/en/pricing/']) {
+    const isTurkish = route.startsWith('/tr/');
+    const usd = (amount: number) => (isTurkish ? `${new Intl.NumberFormat('tr-TR').format(amount)} USD` : `USD ${new Intl.NumberFormat('en-US').format(amount)}`);
     await page.goto(route);
-    await expect(page.locator('main > section')).toHaveCount(4);
+    await expect(page.locator('main > section')).toHaveCount(5);
     await expect(page.locator('main .hero h1')).toBeVisible();
-    await expect(page.locator('main .pricing-table')).toHaveCount(1);
-    await expect(page.locator('main .pricing-table th.pricing-table__plan[scope="col"]')).toHaveCount(5);
+    await expect(page.locator('main .pricing-table')).toHaveCount(2);
+    await expect(page.locator('main .pricing-table th.pricing-table__plan[scope="col"]')).toHaveCount(4);
     await expect(page.locator('main .pricing-table th.pricing-table__plan').first()).toContainText('Free');
     await expect(page.locator('main .pricing-table th.pricing-table__plan').first()).toContainText(/süre sınırı yok|no time limit/);
     await expect(page.locator('main .pricing-table__actions a[href="https://app.neryth.com/register"]')).toContainText(/Ücretsiz başlayın|Start free/);
     await expect(page.locator('main')).not.toContainText(/yönetici onayı bekler|awaits administrator approval|30 günlük değerlendirme|30-day evaluation/i);
-    await expect(page.locator('main')).toContainText(/Daha sonra duyurulacaktır|To be announced/);
-    await expect(page.locator('main')).toContainText(/Ücretli abonelikler henüz aktif değildir|Paid subscriptions are not active yet/);
-    await expect(page.locator('main')).not.toContainText(/\$(?:45|100|180|15)\b|USD\s*(?:45|100|180|15)\b|EUR\s*(?:149|179|249|299)\b/i);
+    await expect(page.locator('main')).not.toContainText(/Daha sonra duyurulacaktır|To be announced|ödeme kapalı|payment unavailable/);
+    for (const offer of COMMERCIAL_OFFERS.filter(({ pricingAvailability }) => pricingAvailability === 'list_price')) {
+      const column = page.locator('main .pricing-table th.pricing-table__plan')
+        .filter({ has: page.locator('strong', { hasText: new RegExp(`^${offer.publicName}$`) }) });
+      await expect(column.locator('.pricing-table__price')).toHaveText(usd(offer.price!.monthly));
+      await expect(column.locator('.pricing-table__term')).toHaveText(isTurkish
+        ? `aylık · yıllık ödemede ayda ${usd(offer.price!.monthlyAnnual)}`
+        : `per month · ${usd(offer.price!.monthlyAnnual)} per month when paid annually`);
+    }
+    await expect(page.locator('main #examples tbody tr')).toHaveCount(4);
+    // On narrow screens the amounts sit off to the right; the same swipe hint as the plan table says so.
+    await expect(page.locator('main #examples .pricing-table__hint')).toHaveCount(1);
+    await expect(page.locator('main')).toContainText(isTurkish ? 'Fiyatlara vergiler dahil değildir.' : 'Prices exclude taxes.');
+    await expect(page.locator('main')).toContainText(isTurkish ? 'çevrimiçi kartla ödeme henüz açık değil' : 'online card payment is not open yet');
+    await expect(page.locator('main .pricing-table__actions a[href$="/iletisim/"], main .pricing-table__actions a[href$="/contact/"]')).toHaveCount(3);
+    await expect(page.locator('main')).not.toContainText(/EUR\s*(?:149|179|249|299)\b|\b(?:149|179|249|299)\s*EUR\b|€|USD\s*(?:45|100|180)\b/i);
+    await expect(page.locator('main a[href*="paddle"], main [data-price-id]')).toHaveCount(0);
     await expect(page.locator('main .pricing-comparison')).toHaveCount(0);
     await expect(page.locator('main .outro h2')).toBeVisible();
     await expect(page.locator('.road-grid, .road-card')).toHaveCount(0);
@@ -148,15 +169,18 @@ test('pricing publishes deferred paid offers while solutions remain navigable', 
 
   for (const route of ['/tr/cozumler/', '/en/solutions/']) {
     await page.goto(route);
-    await expect(page.locator('main .sector')).toHaveCount(11);
-    await expect(page.locator('main .sector h2')).toHaveCount(11);
-    await expect(page.locator('main .sector img').first()).toBeVisible();
+    // Four fleet types as text cards: no ship drawing or photo that fits only one of them.
+    await expect(page.locator('main .mod-cell')).toHaveCount(4);
+    await expect(page.locator('main .mod-cell h3')).toHaveCount(4);
+    await expect(page.locator('main .sector, main .bp')).toHaveCount(0);
+    // One sector on the site: no sector menu in the header or the drawer.
+    await expect(page.locator('.nav .dd, .drawer .acc')).toHaveCount(0);
   }
 });
 
 test('mobile drawer and skip link preserve focus', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/tr/');
+  await page.goto('/tr/urun/');
   await page.keyboard.press('Tab');
   await expect(page.locator('.skip-link')).toBeFocused();
   await page.keyboard.press('Enter');
@@ -236,7 +260,7 @@ test('legacy routes remain noindex while legal routes and sitemap are public', a
     expect((await request.get(route)).status()).toBe(200);
   }
   const sitemap = await (await request.get('/sitemap.xml')).text();
-  expect((sitemap.match(/<loc>/g) ?? []).length).toBe(30);
+  expect((sitemap.match(/<loc>/g) ?? []).length).toBe(36);
 });
 
 test('in-app legal copies carry the document without site navigation, pricing links or indexing', async ({ page, request }) => {
@@ -275,12 +299,15 @@ test('gateways ignore untrusted input and retain fixed links without JavaScript'
 });
 
 test('all local resources resolve with exact image and font MIME types', async ({ page, request }) => {
-  await page.goto('/tr/');
+  await page.goto('/tr/urun/');
   const resources = await page.locator('script[src], img[src], link[href^="/assets/"]').evaluateAll((nodes) => nodes.map((node) => node.getAttribute('src') || node.getAttribute('href')).filter(Boolean));
   expect(resources.length).toBeGreaterThan(5);
   for (const resource of resources) expect((await request.get(resource!)).status(), resource!).toBe(200);
-  const jpeg = resources.find((resource) => resource?.endsWith('.jpg'));
+  // no page shows a photograph any more; the share image is the one jpeg that stays published
+  expect(resources.filter((resource) => resource?.endsWith('.jpg'))).toEqual([]);
+  const shareImage = await page.locator('meta[property="og:image"]').getAttribute('content');
+  const jpeg = new URL(shareImage!).pathname;
   const font = resources.find((resource) => resource?.endsWith('.woff2'));
-  expect((await request.get(jpeg!)).headers()['content-type']).toContain('image/jpeg');
+  expect((await request.get(jpeg)).headers()['content-type']).toContain('image/jpeg');
   expect((await request.get(font!)).headers()['content-type']).toContain('font/woff2');
 });

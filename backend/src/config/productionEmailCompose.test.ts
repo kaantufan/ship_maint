@@ -25,7 +25,7 @@ describe('production email Compose wiring', () => {
         SMTP_USER: '${SMTP_USER:?Set SMTP_USER in .env}',
         SMTP_PASS: '${SMTP_PASS:?Set SMTP_PASS in .env}',
         EMAIL_FROM: '${EMAIL_FROM:?Set EMAIL_FROM in .env}',
-        EMAIL_FROM_NAME: '${EMAIL_FROM_NAME:-Neryth CMMS}',
+        EMAIL_FROM_NAME: '${EMAIL_FROM_NAME:-Neryth}',
         EMAIL_REPLY_TO: '${EMAIL_REPLY_TO:-}',
         EMAIL_ENVELOPE_FROM: '${EMAIL_ENVELOPE_FROM:-}',
     };

@@ -40,10 +40,17 @@ describe('zero-cost customer pilot production composition', () => {
         expect(service).toContain('S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}');
     });
 
-    it('documents Gmail as the free mail path while keeping both SendGrid paths disabled', () => {
-        expect(productionExample).toContain('SMTP_HOST=smtp.gmail.com');
+    it('documents own-domain sending through Resend SMTP while keeping both SendGrid paths disabled', () => {
+        const lines = productionExample.split(/\r?\n/);
+        for (const setting of ['SMTP_HOST=', 'SMTP_PORT=', 'SMTP_SECURE=', 'SMTP_USER=', 'SMTP_PASS=', 'EMAIL_ENVELOPE_FROM=']) {
+            expect(lines).toContain(setting);
+        }
+        expect(lines).toContain('EMAIL_FROM=Neryth <noreply@neryth.com>');
+        expect(lines).toContain('EMAIL_FROM_NAME=Neryth');
+        expect(lines).toContain('EMAIL_REPLY_TO=support.neryth@gmail.com');
+        expect(productionExample).toContain('Resend dashboard');
+        expect(productionExample).not.toMatch(/^(SMTP_HOST=smtp\.gmail\.com|SMTP_USER=.*@gmail\.com|EMAIL_FROM=.*@gmail\.com)/m);
         expect(productionExample).toContain('TENANT_ACCESS_INVITATION_TRANSPORT_PROFILE=default');
-        expect(productionExample).toContain('SMTP_USER=your-account@gmail.com');
         expect(productionExample).toContain('SENDGRID_INVITATION_SMTP_ENABLED=false');
         expect(productionExample).toContain('SENDGRID_EVENT_WEBHOOK_ENABLED=false');
         expect(productionExample).toContain('STORAGE_PROVIDER=local');

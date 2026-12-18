@@ -16,7 +16,9 @@ import {
     validateInventoryFacilityAssignment,
     validateBomCreate,
     validateBomUpdate,
+    validatePartCreate,
     validatePartUpdate,
+    validateRunningHoursLog,
 } from './validators';
 
 /**
@@ -99,6 +101,11 @@ describe('validateWorkOrderComplete', () => {
         });
         expect(result.isEmpty()).toBe(false);
     });
+
+    it('accepts a counter reading and rejects a negative one', async () => {
+        expect((await runValidation(validateWorkOrderComplete, { version: 1, runningHoursReading: 1520.5 })).isEmpty()).toBe(true);
+        expect((await runValidation(validateWorkOrderComplete, { version: 1, runningHoursReading: -1 })).isEmpty()).toBe(false);
+    });
 });
 
 describe('validateWorkOrderAssign', () => {
@@ -135,6 +142,44 @@ describe('validatePartUpdate', () => {
             });
             expect(result.isEmpty()).toBe(false);
         }
+    });
+
+    it('accepts a past last maintenance date and a zero counter reading, rejects a future date', async () => {
+        const body = { expectedVersion: 1, lastMaintenanceDate: '2026-09-10', lastMaintenanceHours: 0 };
+        expect((await runValidation(validatePartUpdate, body)).isEmpty()).toBe(true);
+        expect(body.lastMaintenanceHours).toBe(0);
+
+        const future = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
+        for (const bad of [{ lastMaintenanceDate: future }, { lastMaintenanceDate: 'yesterday' }, { lastMaintenanceHours: -1 }, { lastMaintenanceHours: '' }]) {
+            expect((await runValidation(validatePartUpdate, { expectedVersion: 1, ...bad })).isEmpty()).toBe(false);
+        }
+    });
+});
+
+describe('part interval bounds', () => {
+    const systemId = '00000000-0000-4000-8000-000000000000';
+
+    it.each([
+        ['create', validatePartCreate, { name: 'Pump', systemId }],
+        ['update', validatePartUpdate, { expectedVersion: 1 }],
+    ])('accepts 100 years and refuses more on %s, so next-due stays a valid date', async (_label, chains, base) => {
+        expect((await runValidation(chains, { ...base, maintenanceIntervalDays: 36_500, maintenanceIntervalHours: 876_000 })).isEmpty()).toBe(true);
+        const days = (await runValidation(chains, { ...base, maintenanceIntervalDays: 99_980_000 })).array();
+        expect(days).toEqual([expect.objectContaining({ path: 'maintenanceIntervalDays', msg: 'maintenanceIntervalDays must be 36500 or less' })]);
+        const hours = (await runValidation(chains, { ...base, maintenanceIntervalHours: 876_001 })).array();
+        expect(hours).toEqual([expect.objectContaining({ path: 'maintenanceIntervalHours', msg: 'maintenanceIntervalHours must be 876000 or less' })]);
+    });
+});
+
+describe('validateRunningHoursLog', () => {
+    it('accepts an explicit boolean correction flag only', async () => {
+        expect((await runValidation(validateRunningHoursLog, { reading: 10, correction: true })).isEmpty()).toBe(true);
+        expect((await runValidation(validateRunningHoursLog, { reading: 10 })).isEmpty()).toBe(true);
+        expect((await runValidation(validateRunningHoursLog, { reading: 10, correction: 'yes' })).isEmpty()).toBe(false);
+        const shown = { reading: 10, correction: true, expectedCurrent: '1250.5' as unknown as number };
+        expect((await runValidation(validateRunningHoursLog, shown)).isEmpty()).toBe(true);
+        expect(shown.expectedCurrent).toBe(1250.5);
+        expect((await runValidation(validateRunningHoursLog, { reading: 10, expectedCurrent: -1 })).isEmpty()).toBe(false);
     });
 });
 

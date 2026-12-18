@@ -108,6 +108,28 @@ describe('POST /demo/seed', () => {
         await handler(createMockReq({ method: 'POST', body: {}, user: ADMIN }), res);
 
         expect(res.statusCode).toBe(409);
+        expect(res.body.error.code).toBe('DEMO_ALREADY_SEEDED');
+    });
+
+    it('answers 409 DEMO_ALREADY_SEEDED without seeding when the workspace already has facilities', async () => {
+        mocks.getTenantPrisma.mockReturnValue({ facility: { count: vi.fn().mockResolvedValue(2) } });
+        const res = createMockRes();
+
+        await handler(createMockReq({ method: 'POST', body: {}, user: ADMIN }), res);
+
+        expect(res.statusCode).toBe(409);
+        expect(res.body.error).toEqual({ code: 'DEMO_ALREADY_SEEDED', message: 'Demo data already loaded. Clear existing data first.' });
+        expect(mocks.seedDemoData).not.toHaveBeenCalled();
+    });
+
+    it.each(['EQUIPMENT_LIMIT_REACHED', 'FACILITY_LIMIT_REACHED'])('answers 403 %s when the demo data does not fit the package', async (code) => {
+        mocks.seedDemoData.mockRejectedValue(Object.assign(new Error('limit'), { code }));
+        const res = createMockRes();
+
+        await handler(createMockReq({ method: 'POST', body: {}, user: ADMIN }), res);
+
+        expect(res.statusCode).toBe(403);
+        expect(res.body.error.code).toBe(code);
     });
 
     it('keeps unexpected seed failures as 500', async () => {
@@ -198,9 +220,37 @@ describe('DELETE /demo/clear (N-7 step-up)', () => {
         await handler(clearRequest({ currentPassword: 'StrongPass123' }), res);
 
         expect(res.statusCode).toBe(403);
-        expect(res.body.error).toBe('Demo clear is only allowed on trial tenants');
+        expect(res.body.error.code).toBe('DEMO_CLEAR_NOT_ALLOWED');
         expect(mocks.bcryptCompare).not.toHaveBeenCalled();
         expect(mocks.clearDemoData).not.toHaveBeenCalled();
+    });
+
+    it('answers 403 when the trial tenant also holds non-demo facilities', async () => {
+        mocks.clearDemoData.mockRejectedValue(Object.assign(new Error('not demo'), { code: 'DEMO_CLEAR_NOT_ALLOWED' }));
+        const res = createMockRes();
+
+        await handler(clearRequest({ currentPassword: 'StrongPass123' }), res);
+
+        expect(res.statusCode).toBe(403);
+        expect(res.body.error.code).toBe('DEMO_CLEAR_NOT_ALLOWED');
+        expect(mocks.clearDemoData).toHaveBeenCalledWith(ADMIN.companyId, expect.any(Object), { allowNonDemoData: false });
+        expect(mocks.invalidateUserCache).not.toHaveBeenCalled();
+    });
+
+    it('lets the operator override clear a non-trial tenant without the demo-only check', async () => {
+        db = createDb('active');
+        mocks.getTenantPrisma.mockReturnValue(db);
+        vi.stubEnv('ALLOW_DEMO_CLEAR', 'true');
+        const res = createMockRes();
+
+        try {
+            await handler(clearRequest({ currentPassword: 'StrongPass123' }), res);
+        } finally {
+            vi.unstubAllEnvs();
+        }
+
+        expect(res.statusCode).toBe(200);
+        expect(mocks.clearDemoData).toHaveBeenCalledWith(ADMIN.companyId, expect.any(Object), { allowNonDemoData: true });
     });
 
     it('clears demo data after a successful re-authentication and attributes the audit entry', async () => {
@@ -219,7 +269,7 @@ describe('DELETE /demo/clear (N-7 step-up)', () => {
             userNameSnapshot: ADMIN.name,
             ipAddress: '203.0.113.5',
             isGodSession: false,
-        });
+        }, { allowNonDemoData: false });
         expect(mocks.recordLoginAttempt).not.toHaveBeenCalled();
         expect(mocks.invalidateUserCache).toHaveBeenCalledWith('tech-1');
         expect(mocks.disconnectPersonnelSockets).toHaveBeenCalledWith(

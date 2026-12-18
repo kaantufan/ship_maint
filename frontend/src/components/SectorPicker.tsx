@@ -131,7 +131,7 @@ function formatSectorName(key: unknown): string {
 
 export default function SectorPicker({ selectedSector, onSelect }: SectorPickerProps) {
   const { t } = useTranslation();
-  const { data, isLoading, isError } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: queryKeys.facilities.sectors(),
     queryFn: () => facilitiesAPI.getSectors(),
   });
@@ -148,6 +148,10 @@ export default function SectorPicker({ selectedSector, onSelect }: SectorPickerP
     return (
       <div className="text-center py-12">
         <p className="text-n-crit text-sm">{t('facilitySetup.sectorPickerError')}</p>
+        {/* Without the list no facility can be created, so let the user retry in place. */}
+        <button type="button" className="btn-secondary btn-sm mt-3" onClick={() => refetch()}>
+          {t('common.retry')}
+        </button>
       </div>
     );
   }

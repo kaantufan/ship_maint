@@ -3,6 +3,7 @@ import { query, param, body, validationResult } from 'express-validator';
 import rateLimit from 'express-rate-limit';
 import { createRateLimitStore } from '../middleware/redisRateLimitStore';
 import { prisma } from '../config/database';
+import { ACTOR_ACTIVITY_WHERE } from '../config/activityEventRegistry';
 import logger from '../config/logger';
 import { requireAuditedAdminStepUp } from '../middleware/adminAuthorization';
 import os from 'os';
@@ -278,7 +279,8 @@ router.get('/company/:id/activity', async (req: Request, res: Response) => {
 
         const [recentActivity, recentErrors, loginAttempts] = await Promise.all([
             prisma.activityLog.findMany({
-                where: { companyId },
+                // Failed sign-ins are listed beside this, from loginAttempt, and in the outcome-aware activity feed.
+                where: { companyId, AND: [ACTOR_ACTIVITY_WHERE] },
                 orderBy: { createdAt: 'desc' },
                 take: 50,
                 select: {
@@ -507,7 +509,7 @@ router.get('/system-health', async (req: Request, res: Response) => {
 
         // Estimate total requests from activity logs
         const totalActions24h = await prisma.activityLog.count({
-            where: { createdAt: { gte: last24h } }
+            where: { createdAt: { gte: last24h }, AND: [ACTOR_ACTIVITY_WHERE] }
         });
         const totalRequests24h = totalActions24h + totalErrors24h;
 
@@ -630,6 +632,7 @@ router.get('/users/activity-hours',
             const since = new Date(Date.now() - periodDays * 24 * 60 * 60 * 1000);
 
             const where: any = { createdAt: { gte: since } };
+            where.AND = [ACTOR_ACTIVITY_WHERE];
             if (req.query.companyId) where.companyId = req.query.companyId;
 
             const activities = await prisma.activityLog.findMany({
@@ -957,6 +960,7 @@ router.get('/activity-logs',
 
             const page = Math.max(1, parseInt(req.query.page as string) || 1);
             const limit = Math.max(1, Math.min(100, parseInt(req.query.limit as string) || 25));
+            // An operator reading the log sees failed sign-ins too, marked by their outcome (review Y-6).
             const where: any = {};
 
             if (req.query.companyId) where.companyId = req.query.companyId;
@@ -983,6 +987,7 @@ router.get('/activity-logs',
                         entityId: true,
                         description: true,
                         metadata: true,
+                        outcome: true,
                         createdAt: true,
                         user: { select: { id: true, name: true, email: true } },
                         company: { select: { id: true, name: true } }
@@ -1003,6 +1008,7 @@ router.get('/activity-logs',
                     entityId: l.entityId,
                     description: l.description,
                     metadata: l.metadata,
+                    outcome: l.outcome,
                     createdAt: l.createdAt,
                     userName: l.user?.name || 'System',
                     userEmail: l.user?.email || null,

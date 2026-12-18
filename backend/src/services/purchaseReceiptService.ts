@@ -255,7 +255,7 @@ export async function receivePurchaseOrder(
     if (statusUpdated.count !== 1) throw new ConflictError('Purchase order changed during receipt; retry', 'PROCUREMENT_RECEIPT_VERSION_CONFLICT');
     await writeProcurementAudit(tx, actor, { companyId: actor.companyId, facilityId: currentOrder.facilityId, purchaseOrderId, action: ProcurementAuditAction.RECEIVE, fromState: currentOrder.status, toState: status, metadata: { commandId, receiptId, lineCount: resultLines.length } });
     const requester = currentOrder.materialRequest?.requestedById;
-    if (requester) await writeProcurementOutbox(tx, actor, actor.companyId, currentOrder.facilityId, commandId, [{ userId: requester, actionUrl: `/purchase-orders/${purchaseOrderId}`, title: allReceived ? 'Purchase order received' : 'Purchase order partially received', message: allReceived ? 'All ordered material was received' : 'A partial purchase receipt was recorded', eventType: allReceived ? 'PURCHASE_ORDER_RECEIVED' : 'PURCHASE_ORDER_PARTIALLY_RECEIVED' }]);
+    if (requester) await writeProcurementOutbox(tx, actor, actor.companyId, currentOrder.facilityId, commandId, [{ userId: requester, actionUrl: `/purchase-orders/${purchaseOrderId}`, title: allReceived ? 'Purchase order received' : 'Purchase order partially received', message: allReceived ? 'All ordered material was received' : 'A partial purchase receipt was recorded', eventType: allReceived ? 'PURCHASE_ORDER_RECEIVED' : 'PURCHASE_ORDER_PARTIALLY_RECEIVED', payload: { i18nKey: allReceived ? 'notifications.events.purchaseOrderReceived' : 'notifications.events.purchaseOrderPartiallyReceived' } }]);
     return { receiptId, purchaseOrderId, status, lines: resultLines };
   }, { lockIdempotencyKey: true });
 }

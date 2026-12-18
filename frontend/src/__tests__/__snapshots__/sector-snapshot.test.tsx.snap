@@ -1,61 +1,40 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`Dashboard widgets — sector-aware composition > sector AGRICULTURE: widget ids in order 1`] = `
-[
-  "seasonal-tasks",
-]
-`;
+exports[`Dashboard widgets — sector-aware composition > sector AGRICULTURE: widget ids in order 1`] = `[]`;
 
 exports[`Dashboard widgets — sector-aware composition > sector AVIATION: widget ids in order 1`] = `
 [
   "certs-expiring",
-  "compliance-status",
 ]
 `;
 
-exports[`Dashboard widgets — sector-aware composition > sector CONSTRUCTION: widget ids in order 1`] = `
-[
-  "project-milestones",
-]
-`;
+exports[`Dashboard widgets — sector-aware composition > sector CONSTRUCTION: widget ids in order 1`] = `[]`;
 
 exports[`Dashboard widgets — sector-aware composition > sector DEFAULT: widget ids in order 1`] = `[]`;
 
 exports[`Dashboard widgets — sector-aware composition > sector ENERGY: widget ids in order 1`] = `
 [
   "certs-expiring",
-  "network-uptime",
-  "compliance-status",
 ]
 `;
 
 exports[`Dashboard widgets — sector-aware composition > sector FACILITY_MANAGEMENT: widget ids in order 1`] = `[]`;
 
-exports[`Dashboard widgets — sector-aware composition > sector MANUFACTURING: widget ids in order 1`] = `
-[
-  "oee",
-]
-`;
+exports[`Dashboard widgets — sector-aware composition > sector MANUFACTURING: widget ids in order 1`] = `[]`;
 
 exports[`Dashboard widgets — sector-aware composition > sector MARITIME: widget ids in order 1`] = `
 [
   "certs-expiring",
-  "compliance-status",
 ]
 `;
 
-exports[`Dashboard widgets — sector-aware composition > sector TELECOMMUNICATIONS: widget ids in order 1`] = `
-[
-  "network-uptime",
-]
-`;
+exports[`Dashboard widgets — sector-aware composition > sector TELECOMMUNICATIONS: widget ids in order 1`] = `[]`;
 
 exports[`Dashboard widgets — sector-aware composition > sector TRANSPORTATION: widget ids in order 1`] = `[]`;
 
 exports[`Dashboard widgets — sector-aware composition > sector WATER_WASTEWATER: widget ids in order 1`] = `
 [
   "certs-expiring",
-  "compliance-status",
 ]
 `;
 

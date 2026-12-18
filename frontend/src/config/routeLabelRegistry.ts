@@ -42,6 +42,7 @@ export const SUPPLEMENTAL_AUTHENTICATED_IDENTITY_IDS = [
     'scan-redirect',
     'shift-handover',
     'subscription',
+    'running-hours-entry',
 ] as const;
 
 export type RequiredAuthenticatedIdentityId =
@@ -66,6 +67,7 @@ export type AuthenticatedPageComponent =
     | 'Dashboard'
     | 'Facilities'
     | 'FacilityDetail'
+    | 'RunningHoursEntry'
     | 'Maintenance'
     | 'Personnel'
     | 'AccessManagement'
@@ -236,6 +238,16 @@ export const AUTHENTICATED_PAGE_IDENTITIES = [
         routes: [{ pattern: '/facilities/:id', kind: 'detail' }],
         labels: detailLabels(term('facilities')),
         parentId: 'facilities',
+        semanticPrimaryActionIds: [],
+    },
+    {
+        id: 'running-hours-entry',
+        auditScope: 'supplemental',
+        ownerComponent: 'RunningHoursEntry',
+        primaryPath: '/facilities/:id/running-hours',
+        routes: [{ pattern: '/facilities/:id/running-hours', kind: 'edit' }],
+        labels: sharedLabels(i18n('runningHours.bulkTitle')),
+        parentId: 'facility-detail',
         semanticPrimaryActionIds: [],
     },
     {

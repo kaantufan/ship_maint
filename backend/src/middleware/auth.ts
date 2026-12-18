@@ -527,12 +527,22 @@ export const hasPermission = (...requiredPermissions: string[]) => {
             return;
         }
 
-        // Check if user's rank has any of the required permissions
-        const userPermissions = req.user.rank?.permissions || [];
+        // TECHNICIAN/MANAGER permissions come only from the rank; say which part is missing.
+        if (!req.user.rank) {
+            res.status(403).json(buildErrorResponse(
+                'NO_OPERATIONAL_RANK',
+                'No personnel duty (rank) is assigned to your account. Ask an administrator to assign one.',
+            ));
+            return;
+        }
+        const userPermissions = req.user.rank.permissions || [];
         const hasAny = requiredPermissions.some(p => userPermissions.includes(p));
 
         if (!hasAny) {
-            res.status(403).json({ success: false, error: 'Insufficient permissions' });
+            res.status(403).json(buildErrorResponse(
+                'INSUFFICIENT_PERMISSION',
+                'Your personnel duty (rank) does not include permission for this action.',
+            ));
             return;
         }
 
@@ -562,64 +572,6 @@ export const canManagePersonnelMiddleware = (
     }
 
     res.status(403).json({ success: false, error: 'Insufficient permissions' });
-};
-
-// Check facility access middleware
-export const checkFacilityAccess = async (
-    req: Request,
-    res: Response,
-    next: NextFunction
-): Promise<void> => {
-    try {
-        if (!req.user) {
-            res.status(401).json({ success: false, error: 'Not authenticated' });
-            return;
-        }
-
-        const facilityId = req.params.facilityId || req.body.facilityId || (req.query.facilityId as string | undefined);
-
-        if (!facilityId) {
-            next();
-            return;
-        }
-
-        // Admin has access to all facilities within their company
-        if (isAdminRole(req.user.role)) {
-            const facility = await prisma.facility.findFirst({
-                where: {
-                    id: facilityId,
-                    companyId: req.user.companyId
-                }
-            });
-
-            if (!facility) {
-                res.status(403).json({ success: false, error: 'Facility not in your company' });
-                return;
-            }
-
-            next();
-            return;
-        }
-
-        // Personnel need explicit facility assignment
-        const access = await prisma.facilityAssignment.findUnique({
-            where: {
-                userId_facilityId: {
-                    userId: req.user.id,
-                    facilityId: facilityId
-                }
-            }
-        });
-
-        if (!access) {
-            res.status(403).json({ success: false, error: 'No access to this facility' });
-            return;
-        }
-
-        next();
-    } catch {
-        res.status(500).json({ success: false, error: 'Access check failed' });
-    }
 };
 
 // Check part access middleware

@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { validationResult } from 'express-validator';
 import { getTenantPrisma } from '../config/tenantPrisma';
+import { isAdminRole } from '../config/rbac';
 import {authenticate, requireRole, validateFacilityTypeCreate, validateFacilityTypeUpdate} from '../middleware';
 
 const router = Router();
@@ -11,9 +12,8 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
         const db = getTenantPrisma(req.user!.companyId);
         const types = await db.facilityType.findMany({
             where: {},
-            include: {
-                _count: { select: { facilities: true } }
-            },
+            // The counts span every facility of the tenant, so only tenant admins get them.
+            ...(isAdminRole(req.user!.role) ? { include: { _count: { select: { facilities: true } } } } : {}),
             orderBy: { name: 'asc' }
         });
         res.json({ success: true, data: types });
@@ -39,7 +39,7 @@ router.post('/', authenticate, requireRole('ADMIN'), validateFacilityTypeCreate,
             res.status(201).json({ success: true, data: type });
         } catch (error: any) {
             if (error.code === 'P2002') {
-                res.status(400).json({ success: false, error: 'Facility type name already exists' });
+                res.status(400).json({ success: false, error: { code: 'NAME_ALREADY_EXISTS', message: 'Facility type name already exists' } });
                 return;
             }
             res.status(500).json({ success: false, error: 'Failed to create facility type' });
@@ -73,7 +73,7 @@ router.put('/:id', authenticate, requireRole('ADMIN'), validateFacilityTypeUpdat
             res.json({ success: true, data: type });
         } catch (error: any) {
             if (error.code === 'P2002') {
-                res.status(400).json({ success: false, error: 'Facility type name already exists' });
+                res.status(400).json({ success: false, error: { code: 'NAME_ALREADY_EXISTS', message: 'Facility type name already exists' } });
                 return;
             }
             res.status(500).json({ success: false, error: 'Failed to update facility type' });
@@ -95,7 +95,7 @@ router.delete('/:id', authenticate, requireRole('ADMIN'),
                 return;
             }
             if (existing._count.facilities > 0) {
-                res.status(400).json({ success: false, error: 'Cannot delete: facility type is in use' });
+                res.status(400).json({ success: false, error: { code: 'FACILITY_TYPE_IN_USE', message: 'Cannot delete: facility type is in use' } });
                 return;
             }
             await db.facilityType.delete({ where: { id: req.params.id } });

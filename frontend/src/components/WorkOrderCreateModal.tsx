@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Plus, Warning as AlertTriangle, XCircle } from '@phosphor-icons/react';
 import toast from 'react-hot-toast';
+import { apiErrorMessage } from '../lib/apiError';
 import Modal from './Modal';
 import { workOrdersAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
@@ -45,8 +46,14 @@ interface WorkOrderCreateModalProps {
     onClose: () => void;
     facilities: Array<{ id: string; name: string }>;
     canAssign: boolean;
+    /** Without canAssign, a technician who may create can still assign the new order to themselves. */
+    selfAssignId?: string;
     currentFacilityId: string | null;
     defaultFacilityId?: string;
+    /** Prefill for a work order opened from an equipment item (maintenance plan). */
+    defaults?: { systemId: string; partId: string; title: string };
+    /** Called with the new work order id, e.g. to open it. */
+    onCreated?: (id: string) => void;
 }
 
 interface CreateForm {
@@ -70,8 +77,11 @@ function WorkOrderCreateModal({
     onClose,
     facilities,
     canAssign,
+    selfAssignId,
     currentFacilityId,
     defaultFacilityId,
+    defaults,
+    onCreated,
 }: WorkOrderCreateModalProps) {
     const { t: i18t } = useTranslation();
     const t = useTerminology();
@@ -80,13 +90,13 @@ function WorkOrderCreateModal({
     const fid = (name: string) => `${uid}-${name}`;
 
     const buildInitialForm = (): CreateForm => ({
-        title: '', description: '', type: 'PLANNED', priority: 'MEDIUM',
+        title: defaults?.title ?? '', description: '', type: 'PLANNED', priority: 'MEDIUM',
         scheduledDate: '', dueDate: '', estimatedHours: '',
         // B3: prefer the active facility context, then user defaults
         // Facility defaults come only from the authenticated scope or the
         // caller-provided default. Never read an ownerless legacy key here.
         facilityId: currentFacilityId || defaultFacilityId || '',
-        systemId: '', partId: '', assignedToId: '',
+        systemId: defaults?.systemId ?? '', partId: defaults?.partId ?? '', assignedToId: '',
         notes: '', checklist: [],
     });
 
@@ -164,7 +174,7 @@ function WorkOrderCreateModal({
             setAccessChangedLevel(null);
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [isOpen, currentFacilityId, defaultFacilityId]);
+    }, [isOpen, currentFacilityId, defaultFacilityId, defaults?.partId]);
 
     useEffect(() => {
         if (systemsQuery.isError && (systemsQuery.error as any)?.response?.status === 403) {
@@ -239,7 +249,8 @@ function WorkOrderCreateModal({
     const assignablePersonnelIds = new Set(personnel.map((person) => person.id));
     const scopedTechSuggestions = techSuggestions.filter((tech) => assignablePersonnelIds.has(tech.id));
 
-    const handleCreate = async () => {
+    // Open by default so the job can be started at once; a draft is an explicit choice.
+    const handleCreate = async (asDraft = false) => {
         if (!form.title.trim()) return;
         if (cascadeSubmissionBlocked) return;
         // B3: facility is mandatory — otherwise the WO is invisible in facility-filtered lists
@@ -254,6 +265,7 @@ function WorkOrderCreateModal({
                 type: form.type,
                 priority: form.priority,
                 facilityId: form.facilityId,
+                status: asDraft ? 'DRAFT' : 'OPEN',
             };
             if (form.description) payload.description = form.description;
             if (form.scheduledDate) payload.scheduledDate = form.scheduledDate;
@@ -274,10 +286,11 @@ function WorkOrderCreateModal({
                 toast(`Repeat issue: this part had ${result.repeatIssueAlert.count} similar issue(s) in the last 90 days`, { icon: '⚠️', duration: 6000 });
             }
             queryClient.invalidateQueries({ queryKey: ['workOrders'] });
+            if (result?.data?.id) onCreated?.(result.data.id);
         } catch (error: any) {
             console.error('Failed to create work order:', error);
             const offlineMessage = offlineMutationMessage(error, (key, defaultValue) => i18t(key, defaultValue));
-            toast.error(offlineMessage || error.response?.data?.error?.message || error.response?.data?.error || i18t('workOrders.createFailed', 'Could not create work order'));
+            toast.error(offlineMessage || apiErrorMessage(error, i18t('workOrders.createFailed', 'Could not create work order')));
         } finally {
             setSubmitting(false);
         }
@@ -290,7 +303,7 @@ function WorkOrderCreateModal({
             title={i18t('workOrders.create')}
             size="lg"
         >
-            <div className="space-y-4 max-h-[70vh] overflow-y-auto pr-1">
+            <div className="space-y-4 max-h-[calc(100vh-22rem)] overflow-y-auto pr-1">
                 {/* Title */}
                 <div>
                     <label className="label" htmlFor={fid('title')}>{i18t('workOrders.workOrderTitle')} <span aria-hidden="true">*</span></label>
@@ -352,8 +365,8 @@ function WorkOrderCreateModal({
                     </div>
                 )}
 
-                {/* Facility -> System -> Part cascade */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                {/* Facility -> System -> Part cascade: two columns, then Part full width (three 147 px columns clipped the values) */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                         <label className="label" htmlFor="work-order-facility">{t.facility} <span aria-hidden="true">*</span></label>
                         <select
@@ -408,7 +421,7 @@ function WorkOrderCreateModal({
                             </div>
                         )}
                     </div>
-                    <div>
+                    <div className="sm:col-span-2">
                         <label className="label" htmlFor="work-order-part">{t.part}</label>
                         <select
                             id="work-order-part"
@@ -439,8 +452,8 @@ function WorkOrderCreateModal({
                     </div>
                 </div>
 
-                {/* Dates + Hours */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                {/* Dates + Hours: items-end keeps the three fields on one line when the hours label wraps */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 items-end gap-3">
                     <div>
                         <label className="label" htmlFor={fid('scheduled')}>{i18t('workOrders.scheduledDate')}</label>
                         <input id={fid('scheduled')} type="date" value={form.scheduledDate} onChange={(e) => setForm({ ...form, scheduledDate: e.target.value })} className="input w-full" />
@@ -480,6 +493,17 @@ function WorkOrderCreateModal({
                             ))}
                         </select>
                     </div>
+                )}
+
+                {!canAssign && selfAssignId && (
+                    <label className="flex min-h-11 items-center gap-2 text-sm text-n-text-sub">
+                        <input
+                            type="checkbox"
+                            checked={form.assignedToId === selfAssignId}
+                            onChange={(e) => setForm({ ...form, assignedToId: e.target.checked ? selfAssignId : '' })}
+                        />
+                        {i18t('workOrders.assignToMe')}
+                    </label>
                 )}
 
                 {/* Technician Suggestions */}
@@ -583,7 +607,15 @@ function WorkOrderCreateModal({
                 <button type="button" onClick={onClose} className="btn-secondary">{i18t('common.cancel')}</button>
                 <button
                     type="button"
-                    onClick={handleCreate}
+                    onClick={() => handleCreate(true)}
+                    disabled={submitting || cascadeSubmissionBlocked || !form.title.trim() || !form.facilityId}
+                    className="btn-secondary"
+                >
+                    {i18t('workOrders.saveAsDraft')}
+                </button>
+                <button
+                    type="button"
+                    onClick={() => handleCreate()}
                     disabled={submitting || cascadeSubmissionBlocked || !form.title.trim() || !form.facilityId}
                     aria-describedby={!form.title.trim() || !form.facilityId ? fid('required-hint') : undefined}
                     className="btn-primary"

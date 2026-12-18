@@ -13,15 +13,15 @@
  *   ✗ A route file with `console.log` left in (logger noise)
  *   ✗ A route file with TODO/XXX markers (incomplete work)
  *
- * This is a SAFETY NET test — fast (no runtime), broad (38 routes), and
+ * This is a SAFETY NET test — fast (no runtime), broad (37 routes), and
  * catches the most damaging regressions without requiring every route to
  * have its own test file.
  *
- * Routes covered (38 — admin/personnel/auth/etc. have dedicated tests):
+ * Routes covered (37 — admin/personnel/auth/etc. have dedicated tests):
  *   ai, apiKeys, bom, branding, certificates, checklists, compliance,
  *   dashboard, demo, devices, externalApi, facilityTypes,
  *   feedback, fleet, godDashboard, integrations, inventory, maintenanceTypes,
- *   manuals, notificationPreferences, notificationStream, notifications,
+ *   manuals, notificationPreferences, notifications,
  *   parts, pmThresholds, predictions, purchaseOrders,
  *   qrCodes, ranks, reports, runningHours, scan, sla, suppliers, surveys,
  *   systems, timeEntries, webhooks, workOrderComments
@@ -38,7 +38,7 @@ const ROUTERS_TO_TEST: string[] = [
     'compliance', 'dashboard', 'demo', 'devices',
     'externalApi', 'facilityTypes', 'feedback', 'fleet', 'godDashboard',
     'integrations', 'inventory', 'maintenanceTypes', 'manuals',
-    'notificationPreferences', 'notificationStream', 'notifications',
+    'notificationPreferences', 'notifications',
     'parts', 'pmThresholds', 'predictions',
     'purchaseOrders', 'qrCodes', 'ranks', 'reports', 'runningHours',
     'scan', 'sla', 'suppliers', 'surveys', 'systems', 'timeEntries',
@@ -59,7 +59,6 @@ const NO_TENANT_PRISMA_OK = new Set([
     'godDashboard',  // platform admin — operates across tenants
     'demo',          // seed-time only
     'externalApi',   // tenant context derived from API key auth
-    'notificationStream', // SSE stream — tenant scoping done in service
     'scan',          // public scanner
     'devices',       // device session table not tenant-scoped
     'integrations',  // platform-level webhook config (uses prisma directly)

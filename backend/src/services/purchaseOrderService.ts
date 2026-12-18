@@ -555,7 +555,10 @@ export const purchaseOrderService = {
             type: NotificationType.PURCHASE_ORDER_APPROVED,
             title: 'Purchase order approved',
             message: `Purchase order ${updated.poNumber} was approved`,
-            metadata: { purchaseOrderId: id, materialRequestId: po.materialRequest.id, facilityId: po.materialRequest.facilityId },
+            metadata: {
+              purchaseOrderId: id, materialRequestId: po.materialRequest.id, facilityId: po.materialRequest.facilityId,
+              i18nKey: 'notifications.events.purchaseOrderApproved', i18nParams: { number: updated.poNumber },
+            },
             userId: po.materialRequest.requestedById,
             companyId,
           },

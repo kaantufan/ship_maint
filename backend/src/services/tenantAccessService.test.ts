@@ -41,10 +41,8 @@ vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma }));
 vi.mock('../utils/emailDeliverability', () => ({ checkEmailDeliverability }));
 vi.mock('./tenantQuotaService', () => ({ lockAndCheckTenantQuota: lockTenantQuota }));
 vi.mock('../utils/usernameGenerator', () => ({ generateUsername: vi.fn().mockResolvedValue('new.user') }));
-vi.mock('./emailService', () => ({
-    sendPasswordResetEmail: vi.fn().mockResolvedValue(undefined),
-    sendVerificationEmail: vi.fn().mockResolvedValue(undefined),
-}));
+const { baseUserLookup } = vi.hoisted(() => ({ baseUserLookup: vi.fn() }));
+vi.mock('../config/database', () => ({ prisma: { user: { findUnique: baseUserLookup } } }));
 vi.mock('../config/logger', () => ({ default: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 
 import {
@@ -579,6 +577,77 @@ describe('tenant access role mutations', () => {
     });
 });
 
+describe('operation seats (only ADMIN, MANAGER, TECHNICIAN use one)', () => {
+    const full = { allowed: false, max: 3, current: 3 };
+
+    it('refuses a viewer or requester becoming an operation role when the seats are full', async () => {
+        for (const from of [UserRole.VIEWER, UserRole.REQUESTER]) {
+            const db = dbWith();
+            lockFor(target({ role: from }));
+            lockTenantQuota.mockResolvedValueOnce(full);
+
+            await expect(changeTenantAccessRole(db, actor, 'user-2', updatedAt.toISOString(), UserRole.TECHNICIAN))
+                .rejects.toMatchObject({ statusCode: 403, code: 'USER_LIMIT_REACHED' });
+            expect(lockTenantQuota).toHaveBeenLastCalledWith(db, actor.companyId, 'user');
+            expect(lockTenantQuota.mock.invocationCallOrder.at(-1)).toBeLessThan(lockContext.mock.invocationCallOrder.at(-1)!);
+            expect(db.user.updateMany).not.toHaveBeenCalled();
+        }
+    });
+
+    it('lets an operation role change, a move to a free role, and an inactive viewer promotion through a full quota', async () => {
+        for (const [row, role] of [
+            [target({ role: UserRole.TECHNICIAN }), UserRole.MANAGER],
+            [target({ role: UserRole.TECHNICIAN }), UserRole.VIEWER],
+            [target({ role: UserRole.VIEWER, isActive: false }), UserRole.TECHNICIAN],
+        ] as const) {
+            const db = dbWith();
+            lockFor(row);
+            lockTenantQuota.mockResolvedValue(full);
+            await expect(changeTenantAccessRole(db, actor, 'user-2', updatedAt.toISOString(), role))
+                .resolves.toMatchObject({ id: 'user-2' });
+            expect(db.user.updateMany).toHaveBeenCalledOnce();
+        }
+    });
+
+    it('activates a viewer without a seat but refuses a technician when the seats are full', async () => {
+        const viewerDb = dbWith();
+        lockFor(target({ role: UserRole.VIEWER, isActive: false }));
+        lockTenantQuota.mockResolvedValueOnce(full);
+        await changeTenantAccessState(viewerDb, actor, 'user-2', updatedAt.toISOString(), { action: 'ACTIVATE' });
+        expect(viewerDb.user.updateMany).toHaveBeenCalledOnce();
+
+        const technicianDb = dbWith();
+        lockFor(target({ role: UserRole.TECHNICIAN, isActive: false }));
+        lockTenantQuota.mockResolvedValueOnce(full);
+        await expect(changeTenantAccessState(technicianDb, actor, 'user-2', updatedAt.toISOString(), { action: 'ACTIVATE' }))
+            .rejects.toMatchObject({ code: 'USER_LIMIT_REACHED' });
+        expect(technicianDb.user.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('creates a viewer or requester at a full seat limit but not a technician', async () => {
+        for (const accessRole of [UserRole.VIEWER, UserRole.REQUESTER]) {
+            const db = dbWith();
+            const newUser = target({ id: 'new-user', role: accessRole, status: UserStatus.PENDING, emailVerified: false });
+            db.user.findFirst.mockReset();
+            db.user.findFirst.mockResolvedValueOnce(null).mockResolvedValue(newUser);
+            db.user.create.mockResolvedValue(newUser);
+            lockForCreate();
+            lockTenantQuota.mockResolvedValueOnce(full);
+            await createTenantAccess(db, actor, { name: 'Free Seat', email: 'free@example.com', accessRole });
+            expect(db.user.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ role: accessRole }) }));
+        }
+
+        const db = dbWith();
+        db.user.findFirst.mockResolvedValueOnce(null);
+        lockForCreate();
+        lockTenantQuota.mockResolvedValueOnce(full);
+        await expect(createTenantAccess(db, actor, {
+            name: 'Paid Seat', email: 'paid@example.com', accessRole: UserRole.TECHNICIAN, operationalRankId: 'rank-1',
+        })).rejects.toMatchObject({ code: 'USER_LIMIT_REACHED' });
+        expect(db.user.create).not.toHaveBeenCalled();
+    });
+});
+
 describe('tenant access state, scope, and rank mutations', () => {
     it('supports only named activate, deactivate, approve, and restore actions', async () => {
         const cases: Array<{ action: 'ACTIVATE' | 'DEACTIVATE' | 'APPROVE' | 'RESTORE'; row: any; queued: boolean }> = [
@@ -1057,6 +1126,86 @@ describe('tenant access email and account lifecycle mutations', () => {
         expect(writePersonnelAudit).not.toHaveBeenCalled();
     });
 
+    it('skips a username still held by a soft-deleted user instead of failing on the unique index', async () => {
+        const { generateUsername } = await import('../utils/usernameGenerator');
+        const actual = await vi.importActual<typeof import('../utils/usernameGenerator')>('../utils/usernameGenerator');
+        const run = async (taken: string[]) => {
+            vi.mocked(generateUsername).mockImplementationOnce(actual.generateUsername);
+            baseUserLookup.mockReset();
+            // The base client sees deleted rows; the tenant client would have hidden this one.
+            baseUserLookup.mockImplementation(async ({ where }: { where: { username_companyId: { username: string; companyId: string } } }) => (
+                taken.includes(where.username_companyId.username) ? { id: 'deleted-user', deletedAt: new Date('2026-10-01') } : null
+            ));
+            const db = dbWith();
+            const newUser = target({ id: 'new-user', status: UserStatus.PENDING, emailVerified: false });
+            db.user.findFirst.mockReset();
+            db.user.findFirst.mockResolvedValueOnce(null).mockResolvedValue(newUser);
+            db.user.create.mockResolvedValue(newUser);
+            lockForCreate();
+            await createTenantAccess(db, actor, { name: 'Mehmet Yılmaz', email: 'mehmet2@example.com', operationalRankId: 'rank-1' });
+            expect(baseUserLookup).toHaveBeenCalledWith({
+                where: { username_companyId: { username: 'mehmet.yilmaz', companyId: actor.companyId } },
+                // Existence only: a base-client lookup never loads the password hash.
+                select: { id: true },
+            });
+            return db.user.create.mock.calls[0][0].data.username;
+        };
+
+        expect(await run(['mehmet.yilmaz'])).toBe('mehmet.yilmaz2');
+        // Non-colliding names are unchanged.
+        expect(await run([])).toBe('mehmet.yilmaz');
+    });
+
+    describe('when a concurrent invite takes the username first', () => {
+        const usernameTaken = Object.assign(new Error('Unique constraint failed'), {
+            code: 'P2002', meta: { target: ['username', 'companyId'] },
+        });
+
+        async function invite(createResults: unknown[], usernames: string[]) {
+            const { generateUsername } = await import('../utils/usernameGenerator');
+            for (const name of usernames) vi.mocked(generateUsername).mockResolvedValueOnce(name);
+            const db = dbWith();
+            const newUser = target({ id: 'new-user', status: UserStatus.PENDING, emailVerified: false });
+            db.user.findFirst.mockReset();
+            // One email-existence check per attempt, then the created account is read back.
+            createResults.forEach(() => db.user.findFirst.mockResolvedValueOnce(null));
+            db.user.findFirst.mockResolvedValue(newUser);
+            for (const result of createResults) {
+                if (result instanceof Error) db.user.create.mockRejectedValueOnce(result);
+                else db.user.create.mockResolvedValueOnce(result);
+            }
+            lockForCreate();
+            const outcome = createTenantAccess(db, actor, { name: 'Ada Lovelace', email: 'ada@example.com', operationalRankId: 'rank-1' });
+            return { db, outcome, newUser };
+        }
+
+        it('retries once in a new transaction with a regenerated username', async () => {
+            const { db, outcome, newUser } = await invite([usernameTaken, target({ id: 'new-user', status: UserStatus.PENDING, emailVerified: false })], ['ada.lovelace', 'ada.lovelace2']);
+
+            await expect(outcome).resolves.toMatchObject({ id: newUser.id });
+            expect(db.$transaction).toHaveBeenCalledTimes(2);
+            expect(db.user.create.mock.calls.map((call: Array<{ data: { username: string } }>) => call[0].data.username))
+                .toEqual(['ada.lovelace', 'ada.lovelace2']);
+        });
+
+        it('answers a coded 409 when the regenerated username is taken too', async () => {
+            const { db, outcome } = await invite([usernameTaken, usernameTaken], ['ada.lovelace', 'ada.lovelace2']);
+
+            await expect(outcome).rejects.toMatchObject({ statusCode: 409, code: 'TENANT_ACCESS_USERNAME_CONFLICT' });
+            expect(db.$transaction).toHaveBeenCalledTimes(2);
+        });
+
+        it('does not retry another unique violation', async () => {
+            const emailTaken = Object.assign(new Error('Unique constraint failed'), {
+                code: 'P2002', meta: { target: ['email', 'companyId'] },
+            });
+            const { db, outcome } = await invite([emailTaken], ['ada.lovelace']);
+
+            await expect(outcome).rejects.toBe(emailTaken);
+            expect(db.$transaction).toHaveBeenCalledTimes(1);
+        });
+    });
+
     it('creates a pending account with assignments and handles quota, email, and rank guards', async () => {
         const db = dbWith();
         const newUser = target({ id: 'new-user', status: UserStatus.PENDING, emailVerified: false });
@@ -1096,14 +1245,14 @@ describe('tenant access email and account lifecycle mutations', () => {
         );
 
         const duplicate = dbWith();
-        await expect(createTenantAccess(duplicate, actor, { name: 'Existing', email: 'existing@example.com' }))
+        await expect(createTenantAccess(duplicate, actor, { name: 'Existing', email: 'existing@example.com', operationalRankId: 'rank-1' }))
             .rejects.toMatchObject({ code: 'EMAIL_ALREADY_IN_USE' });
 
         const quotaDb = dbWith();
         quotaDb.user.findFirst.mockResolvedValueOnce(null);
         lockForCreate();
         lockTenantQuota.mockResolvedValueOnce({ allowed: false, max: 1, current: 1 });
-        await expect(createTenantAccess(quotaDb, actor, { name: 'Quota User', email: 'quota@example.com' }))
+        await expect(createTenantAccess(quotaDb, actor, { name: 'Quota User', email: 'quota@example.com', operationalRankId: 'rank-1' }))
             .rejects.toMatchObject({ code: 'USER_LIMIT_REACHED' });
         expect(quotaDb.user.create).not.toHaveBeenCalled();
 
@@ -1113,6 +1262,10 @@ describe('tenant access email and account lifecycle mutations', () => {
             .rejects.toMatchObject({ code: 'DUPLICATE_ASSIGNMENT' });
         await expect(createTenantAccess(db, actor, { name: 'Valid', email: 'valid@example.com', operationalRankId: 5 as any }))
             .rejects.toMatchObject({ code: 'INVALID_OPERATIONAL_RANK' });
+        for (const accessRole of ['TECHNICIAN', 'MANAGER', undefined]) {
+            await expect(createTenantAccess(db, actor, { name: 'No Duty', email: 'noduty@example.com', accessRole, operationalRankId: null }))
+                .rejects.toMatchObject({ statusCode: 400, code: 'OPERATIONAL_RANK_REQUIRED' });
+        }
     });
 
     it('preserves a plus tag while canonicalizing Unicode and surrounding whitespace', async () => {
@@ -1126,6 +1279,7 @@ describe('tenant access email and account lifecycle mutations', () => {
         await createTenantAccess(db, actor, {
             name: 'Unicode Technician',
             email: '  Üser+Ops@Example.COM  ',
+            operationalRankId: 'rank-1',
         });
 
         expect(db.user.create).toHaveBeenCalledWith(expect.objectContaining({
@@ -1141,7 +1295,7 @@ describe('tenant access email and account lifecycle mutations', () => {
         db.user.create.mockResolvedValue(newUser);
         lockForCreate();
 
-        await createTenantAccess(db, actor, { name: 'Checked User', email: '  Checked@Example.COM ' });
+        await createTenantAccess(db, actor, { name: 'Checked User', email: '  Checked@Example.COM ', operationalRankId: 'rank-1' });
 
         expect(checkEmailDeliverability).toHaveBeenCalledTimes(1);
         expect(checkEmailDeliverability).toHaveBeenCalledWith('checked@example.com');
@@ -1181,6 +1335,7 @@ describe('tenant access email and account lifecycle mutations', () => {
         await expect(createTenantAccess(db, actor, {
             name: 'New Technician',
             email: 'new@example.com',
+            operationalRankId: 'rank-1',
         })).rejects.toThrow('outbox unavailable');
         expect(db.$transaction).toHaveBeenCalledTimes(1);
     });

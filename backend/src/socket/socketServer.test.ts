@@ -25,7 +25,6 @@ const socketMocks = vi.hoisted(() => ({
     legacyCreateComment: vi.fn(),
     publish: vi.fn().mockResolvedValue(true),
     registerRemoteRevocation: vi.fn(),
-    closeSSEForUser: vi.fn(),
 }));
 
 vi.mock('socket.io', () => ({
@@ -55,10 +54,6 @@ vi.mock('../services/workOrderCommentService', () => ({
 vi.mock('../services/cacheInvalidator', () => ({
     publishUserSocketRevocation: socketMocks.publish,
     onRemoteSocketRevocation: socketMocks.registerRemoteRevocation,
-}));
-
-vi.mock('../routes/notificationStream', () => ({
-    closeSSEForUser: socketMocks.closeSSEForUser,
 }));
 
 vi.mock('./mobileRealtime', () => ({
@@ -238,17 +233,6 @@ describe('disconnectPersonnelSockets', () => {
         // @ts-expect-error A comment cannot be both an update and a deletion.
         const dual: WorkOrderCommentRealtimeEvent = { id: 'comment-dual', isDeleted: true, isUpdate: true };
         expect([bare, dual]).toHaveLength(2);
-    });
-
-    it('ends the user\'s SSE notification streams on local and remote revocation', () => {
-        // Revocation tombstones outlive the test; own user ids keep them from disconnecting later tests.
-        disconnectPersonnelSockets('company-1', ['user-sse-1', 'user-sse-2'], 'session-logged-out');
-        expect(socketMocks.closeSSEForUser).toHaveBeenCalledWith('user-sse-1');
-        expect(socketMocks.closeSSEForUser).toHaveBeenCalledWith('user-sse-2');
-
-        socketMocks.closeSSEForUser.mockClear();
-        remoteRevocationHandler({ companyId: 'company-1', userId: 'user-sse-3', reason: 'session-logged-out' });
-        expect(socketMocks.closeSSEForUser).toHaveBeenCalledWith('user-sse-3');
     });
 
     it('disconnects only the tenant/user-scoped sockets and publishes the revocation', async () => {
@@ -584,10 +568,14 @@ describe('disconnectPersonnelSockets', () => {
                 attachments: [],
             },
             include: {
-                user: { select: { id: true, name: true, email: true } },
+                user: { select: { id: true, name: true } },
             },
         });
         expect(socketMocks.legacyCreateComment).not.toHaveBeenCalled();
+        // The room may hold a REQUESTER: the payload carries the author's name, never an e-mail.
+        const [event, payload] = socketMocks.io.to.mock.results.at(-1)?.value.emit.mock.calls[0] ?? [];
+        expect(event).toBe('comment:new');
+        expect(payload.user).toEqual({ id: 'user-room', name: 'user-room' });
     });
 
     it('preserves exact comment and deletion discriminants for REST broadcasts', () => {
@@ -602,7 +590,7 @@ describe('disconnectPersonnelSockets', () => {
             createdAt: new Date(),
             updatedAt: new Date(),
             isUpdate: true,
-            user: { id: 'user-comment', name: 'Commenter', email: 'commenter@test.com' },
+            user: { id: 'user-comment', name: 'Commenter' },
         };
 
         broadcastComment('company-1', 'facility-1', updated.workOrderId, updated);
@@ -632,5 +620,27 @@ describe('disconnectPersonnelSockets', () => {
             message: 'Invalid comment payload',
         });
         expect(socketMocks.withLockedWorkOrderAccess).not.toHaveBeenCalled();
+    });
+
+    it('rejects well-formed client-supplied attachments; photos go through the document upload', async () => {
+        const user = authData('user-socket-attachment');
+        const socket = createSocket('socket-attachment');
+        await authenticateAndConnect(socket, user);
+        const workOrderId = '66666666-6666-4666-8666-666666666666';
+        await socket.handlers.get('join:workorder')!(workOrderId);
+
+        await socket.handlers.get('comment:send')!({
+            workOrderId,
+            content: 'see link',
+            attachments: [{ url: 'https://tracker.example/pixel.png', type: 'image/png', name: 'pixel.png' }],
+        });
+
+        expect(socket.emit).toHaveBeenCalledWith('error', { code: 'INVALID_PAYLOAD', message: 'Invalid comment payload' });
+        expect(socketMocks.withLockedWorkOrderAccess).not.toHaveBeenCalled();
+
+        await socket.handlers.get('comment:send')!({ workOrderId, content: 'text only', attachments: [] });
+        expect(socketMocks.commentCreate).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({ content: 'text only', attachments: [] }),
+        }));
     });
 });

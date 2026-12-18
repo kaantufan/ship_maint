@@ -1,4 +1,4 @@
-import { UserRole } from '@prisma/client';
+import { UserRole, UserStatus } from '@prisma/client';
 
 // Role hierarchy — higher index = higher authority
 // SUPER_ADMIN > ADMIN > MANAGER > TECHNICIAN > VIEWER > REQUESTER
@@ -30,6 +30,25 @@ export function canAssignRole(assignerRole: UserRole, targetRole: UserRole): boo
 // Check if this is an admin-level role (ADMIN or SUPER_ADMIN)
 export function isAdminRole(role: UserRole): boolean {
   return role === UserRole.SUPER_ADMIN || role === UserRole.ADMIN;
+}
+
+/**
+ * Who a work order can be assigned to in a facility: active, approved ADMIN, MANAGER and
+ * TECHNICIAN users (an invited user who has not accepted yet is PENDING and cannot sign in).
+ * ADMIN reaches every facility without an assignment row (RBAC rule 9 only restricts
+ * non-admins), so a single-admin tenant can still assign work to itself.
+ */
+export function assignableUserWhere(facilityId: string, companyId: string) {
+  return {
+    role: { in: [UserRole.ADMIN, UserRole.MANAGER, UserRole.TECHNICIAN] },
+    deletedAt: null,
+    isActive: true,
+    status: UserStatus.APPROVED,
+    OR: [
+      { role: UserRole.ADMIN },
+      { facilityAssignments: { some: { facilityId, companyId } } },
+    ],
+  };
 }
 
 // Deny-by-default permission matrix per role

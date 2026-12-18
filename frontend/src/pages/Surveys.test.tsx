@@ -17,7 +17,10 @@ const mocks = vi.hoisted(() => ({
     useMutation: vi.fn(),
     deleteMutate: vi.fn(),
     statusMutate: vi.fn(),
+    toastError: vi.fn(),
 }));
+
+vi.mock('react-hot-toast', () => ({ default: { success: vi.fn(), error: mocks.toastError } }));
 
 vi.mock('@tanstack/react-query', () => ({
     useQuery: mocks.useQuery,
@@ -110,6 +113,17 @@ describe('Surveys canonical workflow', () => {
             isLoading: false,
             isError: false,
         });
+    });
+
+    it('shows the translated API refusal for a failed delete or status change, else the page fallback', () => {
+        renderPage();
+        const [deleteOptions, statusOptions] = mocks.useMutation.mock.calls.map(([options]) => options as { onError: (e: unknown) => void });
+
+        deleteOptions.onError({ response: { status: 409, data: { error: 'Tamamlanmış bir sörvey yeniden açılamaz.' } } });
+        statusOptions.onError({ response: { status: 500 } });
+
+        expect(mocks.toastError).toHaveBeenNthCalledWith(1, 'Tamamlanmış bir sörvey yeniden açılamaz.');
+        expect(mocks.toastError).toHaveBeenNthCalledWith(2, 'surveys.statusUpdateFailed');
     });
 
     it('navigates the list create action exactly to the dedicated route form', () => {

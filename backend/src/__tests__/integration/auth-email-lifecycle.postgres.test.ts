@@ -111,8 +111,8 @@ integrationDescribe('auth/email lifecycle PostgreSQL contract (opt-in)', () => {
         companyId,
         ownerUserId: userId,
         emailHash: crypto.createHash('sha256').update(email).digest('hex'),
-        termsVersion: '2026-11-14',
-        privacyVersion: '2026-11-14',
+        termsVersion: '2026-12-17',
+        privacyVersion: '2026-12-17',
         marketingConsent: false,
         now,
         enrollmentExpiresAt: invitation.expiresAt,
@@ -272,6 +272,9 @@ integrationDescribe('auth/email lifecycle PostgreSQL contract (opt-in)', () => {
     expect(await client.user.findUnique({
       where: { id: userId }, select: { status: true, isActive: true, emailVerified: true },
     })).toEqual({ status: 'APPROVED', isActive: true, emailVerified: true });
+    // AUTHN-16: no set-password or reset evidence, so approval retired the sign-up hash.
+    const approvedOwner = await client.user.findUnique({ where: { id: userId }, select: { passwordHash: true } });
+    expect(approvedOwner?.passwordHash).not.toBe('self-registration-hash');
     expect(await client.company.findUnique({
       where: { id: companyId },
       select: {
@@ -363,8 +366,8 @@ integrationDescribe('auth/email lifecycle PostgreSQL contract (opt-in)', () => {
         companyId: freeCompanyId,
         ownerUserId: freeUserId,
         emailHash: crypto.createHash('sha256').update(freeEmail).digest('hex'),
-        termsVersion: '2026-11-14',
-        privacyVersion: '2026-11-14',
+        termsVersion: '2026-12-17',
+        privacyVersion: '2026-12-17',
         marketingConsent: false,
         now,
         enrollmentExpiresAt: invitation.expiresAt,

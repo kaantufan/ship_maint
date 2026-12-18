@@ -199,7 +199,9 @@ export default function AdminRegistrations() {
         && registration.subscription.status === 'PENDING_ADMIN_APPROVAL';
     const canAdjustDays = (registration: AdminRegistrationRecord) =>
         canManage &&
-        registration.status === 'APPROVED' && registration.subscription.status === 'TRIALING';
+        registration.status === 'APPROVED' && registration.subscription.status === 'TRIALING'
+        // Only reviewed evaluations; a started Fleet Pilot has no approved trial days and a fixed length.
+        && typeof registration.approvedTrialDays === 'number';
 
     const renderActions = (registration: AdminRegistrationRecord, mobile = false) => (
         <div className={`flex flex-wrap items-center gap-2 ${mobile ? 'justify-between' : 'justify-end'}`}>

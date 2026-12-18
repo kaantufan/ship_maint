@@ -14,6 +14,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act, waitFor, cleanup } from '@testing-library/react';
 import { useSocket } from './useSocket';
 import { useAuthStore } from '../store/authStore';
+import { _resetSessionRefreshForTesting, _setSessionRefreshAdapterForTesting } from '../services/sessionRefresh';
+import { AxiosError } from 'axios';
+import type { InternalAxiosRequestConfig } from 'axios';
 
 // ─── Mock socket.io-client ────────────────────────────────────────────────────
 
@@ -32,6 +35,7 @@ function createMockSocket() {
             listeners['disconnect']?.forEach((cb) => cb('transport close'));
         }),
         emit: vi.fn(),
+        connect: vi.fn(),
         _listeners: listeners,
         // Test helper: simulate an event
         _trigger(event: string, ...args: any[]) {
@@ -253,5 +257,89 @@ describe('useSocket — unmount cleanup', () => {
         const { unmount } = renderHook(() => useSocket());
         unmount();
         expect(mockSocketInstance.disconnect).toHaveBeenCalled();
+    });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Expired token: the shared refresh code decides, the socket never logs out
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('useSocket — expired token while the link is poor', () => {
+    const realLocation = window.location;
+    let restoreAdapter: () => void = () => undefined;
+
+    /** The real refresh code answers /auth/refresh with `refresh`; the server refused the socket's token. */
+    const expireToken = (refresh: (config: InternalAxiosRequestConfig) => never) => {
+        vi.useFakeTimers();
+        Object.defineProperty(window, 'location', {
+            value: { pathname: '/work-orders/wo-1', search: '', hash: '', href: 'http://localhost/work-orders/wo-1', origin: 'http://localhost' },
+            configurable: true,
+            writable: true,
+        });
+        document.cookie = 'csrf-token=t; path=/';
+        restoreAdapter = _setSessionRefreshAdapterForTesting(async (config) => refresh(config));
+        _resetSessionRefreshForTesting();
+        useAuthStore.getState().login('test-token', 'r', { id: 'u1', email: 'u@example.com', name: 'U', role: 'TECHNICIAN', companyId: 'c1', companyName: 'C' });
+        renderHook(() => useSocket());
+        act(() => { mockSocketInstance._trigger('connect_error', new Error('Authentication error: Invalid token')); });
+    };
+
+    afterEach(() => {
+        _resetSessionRefreshForTesting();
+        restoreAdapter();
+        vi.useRealTimers();
+        Object.defineProperty(window, 'location', { value: realLocation, configurable: true, writable: true });
+        document.cookie = 'csrf-token=; Max-Age=0; path=/';
+    });
+
+    it('a refresh timeout keeps the session and reconnects later, backing off', async () => {
+        expireToken((config) => { throw new AxiosError('timeout of 30000ms exceeded', AxiosError.ECONNABORTED, config); });
+        // The refresh fails a few ms in (cross-tab coordination), then the socket waits 5 s.
+        await act(async () => { await vi.advanceTimersByTimeAsync(4_900); });
+
+        expect(useAuthStore.getState()).toMatchObject({ isAuthenticated: true, token: 'test-token' });
+        expect(mockSocketInstance.connect).not.toHaveBeenCalled();
+
+        await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+        expect(mockSocketInstance.connect).toHaveBeenCalledTimes(1);
+
+        // Refused again: the next try waits twice as long.
+        act(() => { mockSocketInstance._trigger('connect_error', new Error('Authentication error: Invalid token')); });
+        await act(async () => { await vi.advanceTimersByTimeAsync(9_800); });
+        expect(mockSocketInstance.connect).toHaveBeenCalledTimes(1);
+        await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+        expect(mockSocketInstance.connect).toHaveBeenCalledTimes(2);
+        expect(useAuthStore.getState().isAuthenticated).toBe(true);
+    });
+
+    it('a 401 ends the session through the shared refresh code, with the notice, and stops reconnecting', async () => {
+        expireToken((config) => {
+            throw new AxiosError('Unauthorized', AxiosError.ERR_BAD_REQUEST, config, undefined, {
+                config, data: { error: { code: 'REFRESH_TOKEN_INVALID' } }, headers: {}, status: 401, statusText: 'Unauthorized',
+            });
+        });
+        await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+
+        expect(useAuthStore.getState().isAuthenticated).toBe(false);
+        expect(window.location.href).toBe('/login?reason=expired&next=%2Fwork-orders%2Fwo-1');
+        expect(mockSocketInstance.connect).not.toHaveBeenCalled();
+    });
+});
+
+describe('useSocket — realtime temporarily unavailable', () => {
+    afterEach(() => { vi.useRealTimers(); });
+
+    it.each([
+        ['reconnects the same socket after 10 s', false, 1],
+        ['never reconnects a socket whose page is gone', true, 0],
+    ])('%s', async (_label, unmountFirst, connects) => {
+        vi.useFakeTimers();
+        const { unmount } = renderHook(() => useSocket());
+        act(() => { mockSocketInstance._trigger('auth:revoked', { reason: 'realtime-unavailable' }); });
+        if (unmountFirst) unmount();
+
+        await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+
+        expect(mockSocketInstance.connect).toHaveBeenCalledTimes(connects);
     });
 });

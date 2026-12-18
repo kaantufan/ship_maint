@@ -295,7 +295,7 @@ describe('Modal — focus and interaction (B6)', () => {
         expect(document.activeElement).toBe(trigger);
     });
 
-    it('localizes the close name and exposes a 44px minimum hit target', async () => {
+    it('localizes the close name and uses the shared icon-button target (32px, 44px on touch)', async () => {
         await renderAndFlush(
             <Modal isOpen title="Accessible close" onClose={() => {}}>
                 <p>Content</p>
@@ -303,7 +303,7 @@ describe('Modal — focus and interaction (B6)', () => {
         );
 
         const closeButton = screen.getByRole('button', { name: 'common.close' });
-        expect(closeButton).toHaveClass('min-h-[45px]', 'min-w-[45px]');
+        expect(closeButton).toHaveClass('icon-button');
         expect(closeButton).not.toHaveAttribute('aria-label', 'Close dialog');
     });
 

@@ -81,8 +81,16 @@ const userFixture = {
 };
 
 describe('session refresh coordination', () => {
+    const realLocation = window.location;
+
     beforeEach(() => {
         vi.clearAllMocks();
+        // Ending a signed-in session sends the browser to the login page.
+        Object.defineProperty(window, 'location', {
+            value: { pathname: '/work-orders/wo-1', search: '', hash: '', href: 'http://localhost/work-orders/wo-1' },
+            configurable: true,
+            writable: true,
+        });
         localStorage.clear();
         document.cookie = 'csrf-token=unit-csrf-token; Path=/';
         removeOriginLockManager();
@@ -90,6 +98,8 @@ describe('session refresh coordination', () => {
 
     afterEach(() => {
         vi.useRealTimers();
+        Object.defineProperty(window, 'location', { value: realLocation, configurable: true, writable: true });
+        Object.defineProperty(navigator, 'onLine', { value: true, configurable: true });
         removeOriginLockManager();
         localStorage.clear();
         document.cookie = 'csrf-token=; Max-Age=0; Path=/';
@@ -227,6 +237,8 @@ describe('session refresh coordination', () => {
             token: 'access-2',
             refreshToken: null,
         });
+        // Two answered refreshes leave no "outcome unknown" record behind.
+        expect(localStorage.getItem('neryth-auth-refresh-outcome-unknown')).toBeNull();
     });
 
     it('hydrates the access token and current user from a cookie-only refresh response', async () => {
@@ -321,7 +333,7 @@ describe('session refresh coordination', () => {
         });
     });
 
-    it('stops inside the server grace window without clearing the existing session', async () => {
+    it('ends the session with the notice and drops the cookie when a rotation stays pending inside the grace window', async () => {
         vi.useFakeTimers();
         vi.spyOn(Math, 'random').mockReturnValue(0);
         installOriginLockManager();
@@ -331,7 +343,10 @@ describe('session refresh coordination', () => {
                 data: { error: { code: 'REFRESH_ALREADY_ROTATED' } },
             },
         };
-        refreshClient.post.mockRejectedValue(rotationConflict);
+        refreshClient.post.mockImplementation(async (url: string) => {
+            if (url === '/auth/logout') return { data: { success: true } };
+            throw rotationConflict;
+        });
         const tab = await loadTabContext();
         tab.authStore.useAuthStore.getState().login('existing-access', 'existing-refresh', userFixture);
 
@@ -342,12 +357,10 @@ describe('session refresh coordination', () => {
         await expect(observed).resolves.toBeInstanceOf(
             tab.sessionRefresh.ConcurrentRotationPendingError,
         );
-        expect(tab.authStore.useAuthStore.getState()).toMatchObject({
-            isAuthenticated: true,
-            token: 'existing-access',
-            refreshToken: null,
-            user: { id: 'user-1' },
-        });
+        // Logout revokes this browser's token chain and clears the cookie, so it never reaches the stolen-token check.
+        expect(refreshClient.post.mock.calls[refreshClient.post.mock.calls.length - 1]?.[0]).toBe('/auth/logout');
+        expect(tab.authStore.useAuthStore.getState()).toMatchObject({ isAuthenticated: false, token: null, user: null });
+        expect(window.location.href).toBe('/login?reason=expired&next=%2Fwork-orders%2Fwo-1');
         expect(refreshClient.get).not.toHaveBeenCalled();
     });
 
@@ -441,10 +454,10 @@ describe('session refresh coordination', () => {
         });
     });
 
-    it('logs out on refresh failure and releases the coordinator for a later retry', async () => {
+    it('logs out when the server refuses the refresh and releases the coordinator for a later retry', async () => {
         installOriginLockManager();
         refreshClient.post
-            .mockRejectedValueOnce(new Error('refresh rejected'))
+            .mockRejectedValueOnce(Object.assign(new Error('refresh rejected'), { response: { status: 401 } }))
             .mockResolvedValueOnce({
                 data: { data: { accessToken: 'recovered-access' } },
             });
@@ -465,6 +478,231 @@ describe('session refresh coordination', () => {
         tab.authStore.useAuthStore.getState().login('retry-access', 'retry-refresh', userFixture);
         await expect(tab.sessionRefresh.refreshAndHydrateSession()).resolves.toBe('recovered-access');
         expect(refreshClient.post).toHaveBeenCalledTimes(2);
+    });
+
+    it.each([
+        ['a lost connection', Object.assign(new Error('Network Error'), { code: 'ERR_NETWORK' })],
+        ['a timeout', Object.assign(new Error('timeout of 30000ms exceeded'), { code: 'ECONNABORTED' })],
+        ['a server error', Object.assign(new Error('Request failed with status code 503'), { response: { status: 503 } })],
+    ])('keeps the session when the refresh fails with %s', async (_label, failure) => {
+        installOriginLockManager();
+        refreshClient.post.mockRejectedValueOnce(failure);
+        const tab = await loadTabContext();
+        tab.authStore.useAuthStore.getState().login('old-access', 'old-refresh', userFixture);
+
+        await expect(tab.sessionRefresh.refreshAndHydrateSession()).rejects.toBe(failure);
+        expect(tab.authStore.useAuthStore.getState()).toMatchObject({
+            token: 'old-access',
+            user: { id: 'user-1' },
+            isAuthenticated: true,
+        });
+        tab.sessionRefresh._resetSessionRefreshForTesting();
+    });
+
+    describe('after a refresh that got no answer (the server may have replaced the cookie)', () => {
+        const timeout = () => Object.assign(new Error('timeout of 20000ms exceeded'), { code: 'ECONNABORTED' });
+        const rotationConflict = { response: { status: 409, data: { error: { code: 'REFRESH_ALREADY_ROTATED' } } } };
+        /** Records when each /auth/refresh and /auth/logout was sent; the first refresh times out after 20 s. */
+        const answer = (later: (url: string) => Promise<unknown>) => {
+            const sent: Array<{ url: string; at: number }> = [];
+            let first = true;
+            refreshClient.post.mockImplementation((url: string) => {
+                sent.push({ url, at: Date.now() });
+                if (url === '/auth/refresh' && first) {
+                    first = false;
+                    return new Promise((_resolve, reject) => window.setTimeout(() => reject(timeout()), 20_000));
+                }
+                return later(url);
+            });
+            return sent;
+        };
+        const start = async () => {
+            vi.useFakeTimers();
+            vi.spyOn(Math, 'random').mockReturnValue(0);
+            installOriginLockManager();
+            refreshClient.get.mockResolvedValue({ data: { data: { ...userFixture, company: { name: 'Company' } } } });
+            const tab = await loadTabContext();
+            tab.authStore.useAuthStore.getState().login('old-access', 'old-refresh', userFixture);
+            const startedAt = Date.now();
+            const first = tab.sessionRefresh.refreshAndHydrateSession().catch((error: unknown) => error);
+            await vi.advanceTimersByTimeAsync(20_000);
+            await expect(first).resolves.toMatchObject({ code: 'ECONNABORTED' });
+            return { tab, startedAt };
+        };
+
+        it('the request never rotated the cookie: asks once more and the session goes on unnoticed', async () => {
+            const sent = answer(async () => ({ data: { data: { accessToken: 'new-access' } } }));
+            const { tab } = await start();
+            expect(tab.authStore.useAuthStore.getState()).toMatchObject({ isAuthenticated: true, token: 'old-access' });
+
+            await vi.advanceTimersByTimeAsync(2_000);
+
+            expect(sent.map((call) => call.url)).toEqual(['/auth/refresh', '/auth/refresh']);
+            expect(tab.authStore.useAuthStore.getState()).toMatchObject({ isAuthenticated: true, token: 'new-access' });
+            expect(window.location.href).toBe('http://localhost/work-orders/wo-1');
+        });
+
+        it('the answer was lost after the server rotated: ends the session with the notice inside the grace window', async () => {
+            const sent = answer(async (url) => {
+                if (url === '/auth/logout') return { data: { success: true } };
+                throw rotationConflict;
+            });
+            const { tab, startedAt } = await start();
+
+            await vi.advanceTimersByTimeAsync(15_000);
+
+            const refreshes = sent.filter((call) => call.url === '/auth/refresh');
+            expect(refreshes.length).toBeGreaterThan(2);
+            // The server forgives the old cookie for 45 s; nothing is sent to /auth/refresh 30 s after the lost one.
+            expect(Math.max(...refreshes.map((call) => call.at)) - startedAt).toBeLessThan(30_000);
+            expect(sent[sent.length - 1]?.url).toBe('/auth/logout');
+            expect(tab.authStore.useAuthStore.getState()).toMatchObject({ isAuthenticated: false, token: null });
+            expect(window.location.href).toBe('/login?reason=expired&next=%2Fwork-orders%2Fwo-1');
+        });
+
+        it('asks once more only: a second unanswered refresh is not followed up again', async () => {
+            const sent = answer(async () => { throw timeout(); });
+            const { tab } = await start();
+
+            await vi.advanceTimersByTimeAsync(60_000);
+
+            expect(sent.map((call) => call.url)).toEqual(['/auth/refresh', '/auth/refresh']);
+            expect(tab.authStore.useAuthStore.getState()).toMatchObject({ isAuthenticated: true, token: 'old-access' });
+        });
+
+        it.each([
+            ['the logout is answered', async () => ({ data: { success: true } }), false],
+            ['the link is still down', async () => { throw timeout(); }, true],
+        ])('too late to ask, the next refresh never sends the cookie and drops it instead: %s', async (_label, logout, keepsSession) => {
+            Object.defineProperty(navigator, 'onLine', { value: false, configurable: true });
+            const sent = answer(async (url) => (url === '/auth/logout' ? logout() : { data: { data: { accessToken: 'never' } } }));
+            const { tab } = await start();
+            await vi.advanceTimersByTimeAsync(15_000);
+            expect(sent.map((call) => call.url)).toEqual(['/auth/refresh']);
+
+            Object.defineProperty(navigator, 'onLine', { value: true, configurable: true });
+            await tab.sessionRefresh.refreshAndHydrateSession().catch(() => undefined);
+
+            expect(sent.map((call) => call.url)).toEqual(['/auth/refresh', '/auth/logout']);
+            expect(tab.authStore.useAuthStore.getState().isAuthenticated).toBe(keepsSession);
+            expect(window.location.href).toBe(keepsSession
+                ? 'http://localhost/work-orders/wo-1'
+                : '/login?reason=expired&next=%2Fwork-orders%2Fwo-1');
+        });
+
+        it.each([
+            ['the start comes after the server\'s 45 s: it drops the cookie through logout, never /auth/refresh', 45_000, ['/auth/refresh', '/auth/logout'], false],
+            ['the start comes inside the window: it asks once and goes on', 10_000, ['/auth/refresh', '/auth/refresh'], true],
+        ])('a tab closed while its refresh was on the way leaves the record; %s', async (_label, later, urls, signedIn) => {
+            vi.useFakeTimers();
+            installOriginLockManager();
+            const sent: string[] = [];
+            refreshClient.post.mockImplementation((url: string) => {
+                sent.push(url);
+                return new Promise(() => undefined); // The tab is gone before any answer.
+            });
+            const closing = await loadTabContext();
+            closing.authStore.useAuthStore.getState().login('old-access', 'old-refresh', userFixture);
+            const remembered = localStorage.getItem('auth-storage');
+            void closing.sessionRefresh.refreshAndHydrateSession();
+            await vi.advanceTimersByTimeAsync(0);
+            expect(sent).toEqual(['/auth/refresh']);
+            expect(localStorage.getItem('neryth-auth-refresh-outcome-unknown')).not.toBeNull();
+
+            // Next start: the remembered identity is back, without a token; the closed tab's lock went with it.
+            await vi.advanceTimersByTimeAsync(later);
+            installOriginLockManager();
+            refreshClient.post.mockImplementation(async (url: string) => {
+                sent.push(url);
+                return url === '/auth/logout' ? { data: { success: true } } : { data: { data: { accessToken: 'new-access' } } };
+            });
+            refreshClient.get.mockResolvedValue({ data: { data: { ...userFixture, company: { name: 'Company' } } } });
+            // Tabs left over from earlier tests react to sign-in broadcasts; restore this browser's own snapshot.
+            localStorage.setItem('auth-storage', remembered ?? '');
+            const next = await loadTabContext();
+            expect(next.authStore.useAuthStore.getState()).toMatchObject({ isAuthenticated: true, token: null });
+            await next.sessionRefresh.refreshAndHydrateSession().catch(() => undefined);
+
+            expect(sent).toEqual(urls);
+            expect(next.authStore.useAuthStore.getState().isAuthenticated).toBe(signedIn);
+            expect(localStorage.getItem('neryth-auth-refresh-outcome-unknown')).toBeNull();
+        });
+
+        it.each([
+            ['a 401 (the server cleared the cookie)', { response: { status: 401 } }, false],
+            ['a 403 (CSRF: turned away before any rotation)', { response: { status: 403 } }, false],
+            ['a 429 (rate limit)', { response: { status: 429 } }, false],
+            ['a 502 from a proxy', { response: { status: 502 } }, true],
+            ['no answer', { code: 'ERR_NETWORK' }, true],
+            ['a 2xx without a token (not the server\'s answer)', 'no-token', true],
+        ])('after %s the record is kept only if the cookie may have been replaced', async (_label, outcome, kept) => {
+            installOriginLockManager();
+            refreshClient.post.mockImplementation(async () => {
+                if (outcome === 'no-token') return { data: '<html>captive portal</html>' };
+                throw Object.assign(new Error('failed'), outcome);
+            });
+            const tab = await loadTabContext();
+            tab.authStore.useAuthStore.getState().login('old-access', 'old-refresh', userFixture);
+
+            await tab.sessionRefresh.refreshAndHydrateSession().catch(() => undefined);
+
+            expect(localStorage.getItem('neryth-auth-refresh-outcome-unknown') !== null).toBe(kept);
+            tab.sessionRefresh._resetSessionRefreshForTesting();
+        });
+
+        it('a 403 after an earlier unanswered refresh keeps the earlier record', async () => {
+            installOriginLockManager();
+            refreshClient.post
+                .mockRejectedValueOnce(Object.assign(new Error('Network Error'), { code: 'ERR_NETWORK' }))
+                .mockRejectedValueOnce(Object.assign(new Error('forbidden'), { response: { status: 403 } }));
+            const tab = await loadTabContext();
+            tab.authStore.useAuthStore.getState().login('old-access', 'old-refresh', userFixture);
+            await tab.sessionRefresh.refreshAndHydrateSession().catch(() => undefined);
+            const first = localStorage.getItem('neryth-auth-refresh-outcome-unknown');
+
+            tab.authStore.useAuthStore.setState({ isAuthenticated: true, user: userFixture, token: 'old-access' });
+            await tab.sessionRefresh.refreshAndHydrateSession().catch(() => undefined);
+
+            expect(first).not.toBeNull();
+            expect(localStorage.getItem('neryth-auth-refresh-outcome-unknown')).toBe(first);
+            tab.sessionRefresh._resetSessionRefreshForTesting();
+        });
+
+        it('a clock that moved back inside the window counts as too late', async () => {
+            vi.useFakeTimers();
+            const sent = answer(async (url) => (url === '/auth/logout' ? { data: { success: true } } : { data: { data: { accessToken: 'never' } } }));
+            Object.defineProperty(navigator, 'onLine', { value: false, configurable: true });
+            const { tab, startedAt } = await start();
+
+            vi.setSystemTime(startedAt - 60_000); // the ship's clock is corrected backwards
+            Object.defineProperty(navigator, 'onLine', { value: true, configurable: true });
+            await tab.sessionRefresh.refreshAndHydrateSession().catch(() => undefined);
+
+            expect(sent.map((call) => call.url)).toEqual(['/auth/refresh', '/auth/logout']);
+        });
+
+        it('a new sign-in sets a new cookie, so the old unknown outcome is forgotten', async () => {
+            const sent = answer(async () => ({ data: { data: { accessToken: 'fresh-access' } } }));
+            Object.defineProperty(navigator, 'onLine', { value: false, configurable: true });
+            const { tab } = await start();
+            await vi.advanceTimersByTimeAsync(15_000);
+
+            tab.authStore.useAuthStore.getState().login('signed-in-again', 'r', userFixture);
+            await expect(tab.sessionRefresh.refreshAndHydrateSession()).resolves.toBe('fresh-access');
+
+            expect(sent.map((call) => call.url)).toEqual(['/auth/refresh', '/auth/refresh']);
+        });
+    });
+
+    it('logs out when the profile read after a refresh is refused', async () => {
+        installOriginLockManager();
+        refreshClient.post.mockResolvedValueOnce({ data: { data: { accessToken: 'new-access' } } });
+        refreshClient.get.mockRejectedValueOnce(Object.assign(new Error('forbidden'), { response: { status: 403 } }));
+        const tab = await loadTabContext();
+        tab.authStore.useAuthStore.getState().login('old-access', 'old-refresh', userFixture);
+
+        await expect(tab.sessionRefresh.refreshAndHydrateSession()).rejects.toThrow('forbidden');
+        expect(tab.authStore.useAuthStore.getState().isAuthenticated).toBe(false);
     });
 
     it('keeps module-local singleflight as the fallback when Web Locks is unavailable', async () => {

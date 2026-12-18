@@ -7,11 +7,13 @@ import adminAnalyticsRoutes from './adminAnalytics';
 import godDashboardRoutes from './godDashboard';
 import impersonationHandoffRoutes from './impersonationHandoff';
 import facilityRoutes from './facilities';
+import equipmentImportRoutes from './equipmentImport';
 import facilityTypeRoutes from './facilityTypes';
 import systemRoutes from './systems';
 import partRoutes from './parts';
 import maintenanceRoutes from './maintenance';
 import maintenanceTypeRoutes from './maintenanceTypes';
+import maintenancePlanRoutes from './maintenancePlan';
 import dashboardRoutes from './dashboard';
 import searchRoutes from './search';
 import documentRoutes from './documents';
@@ -43,7 +45,6 @@ import slaRoutes from './sla';
 import pmThresholdRoutes from './pmThresholds';
 import integrationRoutes from './integrations';
 import notificationPrefRoutes from './notificationPreferences';
-import notificationStreamRoutes from './notificationStream';
 import aiRoutes from './ai';
 import predictionRoutes from './predictions';
 import measurementRoutes from './measurements';
@@ -66,11 +67,15 @@ import supportRoutes from './support';
 import mobileRoutes from './mobile';
 import adminSupportRoutes from './adminSupport';
 import adminProviderIncidentRoutes from './adminProviderIncidents';
+import adminErrorRoutes from './adminErrors';
+import adminSystemStatusRoutes from './adminSystemStatus';
 import { authenticateAdmin, requireNonRecoveryAdminSession, authenticate, facilityResolver, checkFacilityFeature } from '../middleware';
 import { requireRole } from '../middleware/requireRole';
+import { requireAdminPermission } from '../middleware/adminAuthorization';
 import { UserRole } from '@prisma/client';
 import { prisma } from '../config/database';
 import { isCoreRequestPlaneReady } from '../services/coreReadiness';
+import { getJobQueueHealth } from '../services/jobQueue';
 
 const router = Router();
 const startTime = Date.now();
@@ -87,12 +92,30 @@ router.get('/health', async (req, res) => {
     }
 });
 
-// Admin-only detailed health: full metrics for ops dashboards.
-router.get('/health/detailed', authenticateAdmin, async (req, res) => {
+const RELEASE_SHA = /^[0-9a-f]{40}$/;
+
+/**
+ * Build identity for the operator console: commit SHA and build time only, each
+ * null unless well formed. deploy.sh exports NERYTH_RELEASE_SHA (compose passes it
+ * to the backend); nothing sets NERYTH_RELEASE_BUILT_AT yet, so it reads null.
+ */
+export function releaseIdentity(env: NodeJS.ProcessEnv = process.env): { sha: string | null; builtAt: string | null } {
+    const sha = env.NERYTH_RELEASE_SHA;
+    const builtAt = env.NERYTH_RELEASE_BUILT_AT ? new Date(env.NERYTH_RELEASE_BUILT_AT) : null;
+    return {
+        sha: sha && RELEASE_SHA.test(sha) ? sha : null,
+        builtAt: builtAt && Number.isFinite(builtAt.getTime()) ? builtAt.toISOString() : null,
+    };
+}
+
+// Operator-only detailed health (release, memory, queue state): the same guards as the other operator
+// reads, and security.read like the error summary beside it. Its only caller is the operator landing page.
+router.get('/health/detailed', authenticateAdmin, requireNonRecoveryAdminSession, requireAdminBootstrapEnrollment, requireAdminPermission('security.read'), async (req, res) => {
     const pkg = require('../../package.json');
     const checks: Record<string, any> = {
         status: 'ok',
         version: pkg.version,
+        release: releaseIdentity(),
         uptime: Math.floor((Date.now() - startTime) / 1000),
         timestamp: new Date().toISOString(),
         memory: {
@@ -109,6 +132,11 @@ router.get('/health/detailed', authenticateAdmin, async (req, res) => {
         checks.database = { status: 'error' };
         checks.status = 'degraded';
     }
+
+    // Admin-only on purpose: /health, /health/ready and /health/live ignore the
+    // scheduler so a failed queue never fails liveness or restart-loops the API.
+    checks.jobQueue = await getJobQueueHealth();
+    if (checks.jobQueue.state === 'failed') checks.status = 'degraded';
 
     const statusCode = checks.status === 'ok' ? 200 : 503;
     res.status(statusCode).json(checks);
@@ -161,15 +189,19 @@ v1.use('/admin/usage', authenticateAdmin, requireNonRecoveryAdminSession, requir
 v1.use('/admin/ai-usage', authenticateAdmin, requireNonRecoveryAdminSession, requireAdminBootstrapEnrollment, adminAiUsageRoutes);
 v1.use('/admin/support', authenticateAdmin, requireNonRecoveryAdminSession, requireAdminBootstrapEnrollment, adminSupportRoutes);
 v1.use('/admin/provider-incidents', authenticateAdmin, requireNonRecoveryAdminSession, requireAdminBootstrapEnrollment, adminProviderIncidentRoutes);
+v1.use('/admin/errors', authenticateAdmin, requireNonRecoveryAdminSession, requireAdminBootstrapEnrollment, adminErrorRoutes);
+v1.use('/admin/system-status', authenticateAdmin, requireNonRecoveryAdminSession, requireAdminBootstrapEnrollment, adminSystemStatusRoutes);
 v1.use('/admin/analytics', authenticateAdmin, requireNonRecoveryAdminSession, requireAdminBootstrapEnrollment, adminAnalyticsRoutes);
 v1.use('/admin/god', authenticateAdmin, requireNonRecoveryAdminSession, requireAdminBootstrapEnrollment, godDashboardRoutes);
 v1.use('/admin', authenticateAdmin, requireNonRecoveryAdminSession, requireAdminBootstrapEnrollment, adminRoutes);
 v1.use('/facilities', facilityRoutes);
+v1.use('/facilities', equipmentImportRoutes); // /facilities/:facilityId/equipment-import|equipment-copy
 v1.use('/facility-types', facilityTypeRoutes);
 v1.use('/systems', systemRoutes);
 v1.use('/parts', partRoutes);
 v1.use('/maintenance', maintenanceRoutes);
 v1.use('/maintenance-types', maintenanceTypeRoutes);
+v1.use('/maintenance-plan', maintenancePlanRoutes);
 v1.use('/dashboard', dashboardRoutes);
 v1.use('/search', searchRoutes); // v7.4 A12 — global record search (command palette)
 v1.use('/documents', documentRoutes);
@@ -180,7 +212,6 @@ v1.use('/ranks', rankRoutes);
 v1.use('/inventory', inventoryRoutes);
 v1.use('/suppliers', supplierRoutes);
 v1.use('/notifications', notificationRoutes);
-v1.use('/notifications', notificationStreamRoutes);
 v1.use('/work-orders', workOrderRoutes);
 v1.use('/work-orders', workOrderMaterialRoutes);
 v1.use('/work-orders', workOrderCommentRoutes);

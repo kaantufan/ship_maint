@@ -4,6 +4,8 @@
  * No external dependencies — uses regex-based parsing.
  */
 
+import net from 'node:net';
+
 export interface DeviceInfo {
     browser: string;
     os: string;
@@ -75,4 +77,16 @@ export function isSameDevice(ua1: string, ua2: string): boolean {
     const os1 = d1.os.split(' ')[0];
     const os2 = d2.os.split(' ')[0];
     return browser1 === browser2 && os1 === os2;
+}
+
+/** The network part of an address: IPv4 /24, IPv6 /48. Undefined for anything that is not an IP. */
+export function ipNetwork(address: string | null | undefined): string | undefined {
+    const ip = (address ?? '').trim().replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/i, '');
+    if (net.isIPv4(ip)) return ip.split('.').slice(0, 3).join('.');
+    if (!net.isIPv6(ip)) return undefined;
+    const [head, tail = ''] = ip.toLowerCase().split('::');
+    const left = head ? head.split(':') : [];
+    const right = ip.includes('::') && tail ? tail.split(':') : [];
+    const groups = ip.includes('::') ? [...left, ...Array(8 - left.length - right.length).fill('0'), ...right] : left;
+    return groups.slice(0, 3).map((group) => Number.parseInt(group, 16).toString(16)).join(':');
 }

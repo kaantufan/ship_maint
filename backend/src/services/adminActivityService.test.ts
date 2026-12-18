@@ -62,6 +62,21 @@ describe('adminActivityService', () => {
         expect(page.items[0]).toMatchObject({ eventCode: 'GENERIC_MUTATION', outcome: 'SUCCESS', variables: {} });
     });
 
+    it('names a facility only from the row\'s own tenant (D-7)', async () => {
+        const row = (id: string, companyId: string) => ({
+            id, eventCode: 'WORK_ORDER_COMPLETED', category: 'WORK_ORDER', createdAt: new Date('2026-07-15T12:00:00.000Z'),
+            outcome: 'SUCCESS', userId: 'user-1', userNameSnapshot: 'Ada', entityType: 'WorkOrder', entityId: 'wo-1', entityLabel: 'WO-1',
+            metadata: null, user: { name: 'Ada', role: 'ADMIN' }, company: { id: companyId, name: companyId }, facilityId: 'facility-a',
+        });
+        mockPrisma.activityLog.findMany.mockResolvedValue([row('own', 'company-1'), row('foreign', 'company-2')]);
+        mockPrisma.facility.findMany.mockResolvedValue([{ id: 'facility-a', name: 'Vessel A', companyId: 'company-1' }]);
+
+        const page = await listAdminActivity({});
+
+        expect(page.items.find((item) => item.id === 'own')?.facility).toEqual({ id: 'facility-a', name: 'Vessel A' });
+        expect(page.items.find((item) => item.id === 'foreign')?.facility).toBeNull();
+    });
+
     it('rejects malformed cursors before querying the database', async () => {
         await expect(listAdminActivity({ cursor: 'not-a-cursor' })).rejects.toThrow('INVALID_CURSOR');
         expect(mockPrisma.activityLog.findMany).not.toHaveBeenCalled();

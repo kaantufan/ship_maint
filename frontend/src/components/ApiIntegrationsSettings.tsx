@@ -27,6 +27,7 @@ import toast from 'react-hot-toast';
 import Modal from './Modal';
 import ConfirmDialog from './ConfirmDialog';
 import { formatDate } from '../lib/format';
+import { isModuleHidden } from '../config/capabilityRegistry';
 
 // ─── Available permissions ────────────────────────────────────────
 const PERMISSION_GROUPS = [
@@ -104,11 +105,11 @@ export default function ApiIntegrationsSettings() {
             <div>
                 <h3 className="text-lg font-semibold text-n-text flex items-center gap-2">
                     <Zap size={18} className="text-n-accent" />{t('settings.apiTitle')}</h3>
-                <p className="text-sm text-n-muted mt-0.5">{t('settings.apiSubtitle')}</p>
+                <p className="text-sm text-n-muted mt-0.5">{t(isModuleHidden('webhooks') ? 'settings.apiKeysOnlySubtitle' : 'settings.apiSubtitle')}</p>
             </div>
 
             {/* Section toggle */}
-            <div className="flex gap-1 bg-n-panel-alt rounded-lg p-1 border border-n-border">
+            {!isModuleHidden('webhooks') && <div className="flex gap-1 bg-n-panel-alt rounded-lg p-1 border border-n-border">
                 <button
                     onClick={() => setSection('api-keys')}
                     className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-all flex-1 justify-center ${
@@ -131,7 +132,7 @@ export default function ApiIntegrationsSettings() {
                     <Webhook size={16} />
                     {t('settings.webhooks')}
                 </button>
-            </div>
+            </div>}
 
             {section === 'api-keys' && <ApiKeysSection />}
             {section === 'webhooks' && <WebhooksSection />}

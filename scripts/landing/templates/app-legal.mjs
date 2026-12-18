@@ -33,7 +33,8 @@ export function renderAppLegalPage({ locale, route, document, claims, assetMap }
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#FBF8F1">
+  <meta name="theme-color" content="#1E2532">
+  <meta name="color-scheme" content="dark">
   <meta name="robots" content="noindex,follow">
   <title>${escapeHtml(title)}</title>
   <meta name="description" content="${escapeHtml(document.description)}">

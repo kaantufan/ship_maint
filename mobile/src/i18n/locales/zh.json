@@ -184,7 +184,7 @@
     },
     "partialUpload": {
       "title": "上传未完成",
-      "description": "本地证据安全；其余上传需要连接。"
+      "description": "本地证据安全；其余部分仅在 Neryth 打开且有网络连接时上传。"
     },
     "conflict": {
       "title": "需要检查",
@@ -228,7 +228,8 @@
       "tileLabel": "{{label}}: {{count}}",
       "filterHint": "仅显示这些工作。再次点按可显示全部。",
       "clearHint": "筛选已开启。点按可显示所有工作。"
-    }
+    },
+    "syncWhileOpen": "工作仅在 Neryth 打开且已解锁时发送。恢复连接后请保持应用打开。"
   },
   "workExecution": {
     "unlock": {
@@ -378,6 +379,18 @@
         "DEFERRED": "已延后",
         "CORRECTION_REQUIRED": "修正内容可编辑",
         "OMITTED": "已省略"
+      },
+      "unknownJob": "已不在此手机上的工作",
+      "reasons": {
+        "RETRY": "发送未完成。Neryth 打开期间会自动重试。",
+        "CHANGED": "此手机读取后，办公室修改了该工作。请点按“修正本地更改”按当前工作重新发送。",
+        "INCOMPLETE": "办公室仍看到此工作有未完成的检查项或正在运行的计时器。",
+        "TIME_OVERLAP": "记录的时间与您已登记的时间重叠。",
+        "NOT_FOUND": "该工作或项目已不再分配给您，或已不存在。",
+        "DEPENDENCY": "此工作的前一步未被接受，因此此步骤未应用。",
+        "ACCESS": "您的权限已变更、账户为只读，或您在发送前已退出登录。",
+        "EVIDENCE": "照片或文件尚未通过服务器检查。",
+        "OTHER": "服务器未接受此步骤。如果它一直留在这里，请告知办公室。"
       }
     },
     "receipts": {
@@ -387,11 +400,11 @@
       },
       "PENDING_EVIDENCE": {
         "label": "等待上传证据",
-        "description": "已保存到设备；服务器操作前必须上传证据。"
+        "description": "已保存到此设备。证据仅在 Neryth 打开、已解锁且有网络连接时上传。"
       },
       "QUEUED": {
         "label": "等待发送",
-        "description": "已持久保存到设备，服务器尚未收到。"
+        "description": "已保存到此设备。仅在 Neryth 打开、已解锁且有网络连接时发送。"
       },
       "SYNCING": {
         "label": "正在发送",
@@ -407,7 +420,7 @@
       },
       "RETRYABLE": {
         "label": "已安排重试",
-        "description": "本地数据安全，将自动重试。"
+        "description": "本地数据安全。仅在 Neryth 打开、已解锁且有网络连接时重试。"
       },
       "CONFLICT": {
         "label": "冲突",
@@ -419,7 +432,7 @@
       },
       "QUARANTINED": {
         "label": "已隔离",
-        "description": "同步因完整性或权限检查而停止。"
+        "description": "此项目无法发送。原因和可分享的摘要显示在您的工作列表和“同步”部分。"
       }
     },
     "preview": {
@@ -477,6 +490,7 @@
       "hidePassword": "隐藏密码",
       "connectionFailed": "无法连接。请检查网络连接后重试。",
       "rateLimited": "尝试次数过多。请等待几分钟后重试。",
+      "deviceLimit": "您已在 2 台设备上登录。请在其中一台上退出登录，或在网页应用的“活跃会话”中移除一个浏览器会话。如果无法访问任何设备，请重置密码：这会让所有设备退出登录。然后重试。",
       "tagline": "维护工作尽在掌握，离线也能用。",
       "forgotPassword": "忘记密码？",
       "organisationAccount": "您的账户由所在组织提供。",
@@ -623,7 +637,8 @@
       "checkOpen": "未完成",
       "commentsValue": "评论：{{count}}",
       "facilityEmptyTitle": "暂无工单",
-      "reviewReceived": "你的决定已由服务器接收。"
+      "reviewReceived": "你的决定已由服务器接收。",
+      "executionForbidden": "只有被分配人员、工单管理者或管理员可以更改此工作。"
     },
     "approvals": {
       "pending": "待审核",
@@ -719,7 +734,11 @@
         "appearance": "外观和语言",
         "security": "安全和设备",
         "privacy": "隐私和账户删除"
-      }
+      },
+      "signOutUnsentTitle": "有尚未发送的工作",
+      "signOutUnsentBody": "尚未送达办公室（{{count}}）：{{names}}。如果现在退出登录，这些工作可能永远无法发送。",
+      "signOutCheckFailed": "此手机无法检查是否有未发送的工作。如果现在退出登录，未发送的工作可能永远无法发送。",
+      "signOutAnyway": "仍然退出登录"
     },
     "delivery": {
       "disabled": "已停用",
@@ -940,5 +959,27 @@
         "description": "Neryth 无法安全确认账户状态。作业访问将保持锁定。"
       }
     }
+  },
+  "unsentWork": {
+    "title": "未发送到办公室的工作",
+    "count": "未发送：{{count}}",
+    "share": "分享摘要",
+    "reasons": {
+      "FROZEN": "在发送之前，您的权限已变更或您已退出登录。该工作保存在此手机上，但已无法发送。请将摘要分享给办公室。",
+      "REMOVED": "在此手机确认发送之前，办公室已重新分配、取消或关闭此工作。请向办公室确认是否已收到，并分享摘要。",
+      "FAILED": "服务器未接受此工作。请打开同步中心进行修正，或将摘要分享给办公室。",
+      "WAITING": "等待发送。仅在 Neryth 打开、已解锁且有网络连接时发送。",
+      "NOT_SUBMITTED": "已在此手机上开始，但尚未完成。"
+    },
+    "summary": {
+      "finished": "完成时间：{{time}}",
+      "notFinished": "未完成",
+      "checklist": "检查清单：",
+      "unanswered": "未回答",
+      "meter": "仪表读数：{{value}}",
+      "comment": "备注：{{comment}}",
+      "evidence": "保存在此手机上的照片和文件：{{count}}"
+    },
+    "shareLeavesApp": "摘要将离开 Neryth：您发送给的任何人都可以阅读。"
   }
 }

@@ -307,6 +307,59 @@ const operationsAuthorizationRaceTests = () => {
             expect.objectContaining({ name: 'Active part', woCount: 1 }),
         ]);
     });
+
+    it('leaves a completion dated before creation out of the average resolution time', async () => {
+        const reportCompany = await db.company.create({
+            data: {
+                name: 'Operations resolution time',
+                subdomain: `operations-resolution-${randomUUID()}`,
+            },
+        });
+        const reportFacility = await db.facility.create({
+            data: { companyId: reportCompany.id, name: 'Resolution facility' },
+        });
+        const [steady, skewed] = await Promise.all(['Steady', 'Skewed'].map((label) => db.user.create({
+            data: {
+                companyId: reportCompany.id,
+                email: `operations-resolution-${randomUUID()}@example.test`,
+                passwordHash: 'not-used',
+                name: `${label} resolution technician`,
+                role: UserRole.TECHNICIAN,
+                status: 'APPROVED',
+            },
+        })));
+        const createdAt = new Date('2026-01-10T08:00:00.000Z');
+        const hoursAfter = (hours: number) => new Date(createdAt.getTime() + hours * 3_600_000);
+        const completions: Array<[string, string, number]> = [
+            ['STEADY-4H', steady.id, 4],
+            ['STEADY-8H', steady.id, 8],
+            ['STEADY-BEFORE', steady.id, -10],
+            ['SKEWED-BEFORE', skewed.id, -10],
+        ];
+        await Promise.all(completions.map(([label, assignedToId, hours]) => db.workOrder.create({
+            data: {
+                companyId: reportCompany.id,
+                facilityId: reportFacility.id,
+                workOrderNumber: `WO-${label}-${randomUUID()}`,
+                title: `${label} work order`,
+                status: 'COMPLETED',
+                assignedToId,
+                createdAt,
+                completedDate: hoursAfter(hours),
+            },
+        })));
+
+        const all = await generateReport('WO_SUMMARY', { companyId: reportCompany.id });
+        const onlySkewed = await generateReport('WO_SUMMARY', { companyId: reportCompany.id, technicianId: skewed.id });
+
+        expect(all.summary.completedCount).toBe(4);
+        expect(all.summary.avgResolutionHours).toBe(6);
+        expect(all.data.byTechnician).toEqual(expect.arrayContaining([
+            expect.objectContaining({ name: steady.name, completed: 3, avgHours: 6 }),
+            expect.objectContaining({ name: skewed.name, completed: 1, avgHours: 0 }),
+        ]));
+        expect(onlySkewed.summary.avgResolutionHours).toBe(0);
+    });
 };
 
 if (runPostgresIntegration === '1' && hasIntegrationUrl) {

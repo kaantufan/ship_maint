@@ -11,6 +11,7 @@ import {
     getFacilityCapabilities,
 } from '../services/capabilityService';
 import { seedFacilityDefaults } from '../services/facilityService';
+import { getAccessibleFacilityIds } from '../services/facilityScopeService';
 import logger from '../config/logger';
 import {
     COMPANY_AUTHENTICATION_STATE_SELECT,
@@ -101,7 +102,8 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
                     select: {
                         systems: { where: { deletedAt: null } },
                         assignments: true,
-                        workOrders: true}
+                        // Nested counts bypass the tenant client's soft-delete filter.
+                        workOrders: { where: { deletedAt: null } }}
                 }
             },
             orderBy: { name: 'asc' }
@@ -120,7 +122,11 @@ router.get('/:id/features', authenticate, async (req: Request, res: Response) =>
         const user = req.user!;
         const db = getTenantPrisma(user.companyId);
 
-        const facility = await db.facility.findFirst({
+        // run-2 #17/#20 — facility isolation: non-admins may only read features for an active
+        // facility they are assigned to, and an unassigned one answers like a missing one.
+        const accessibleIds = await getAccessibleFacilityIds(db, user);
+        const hidden = accessibleIds !== null && !accessibleIds.includes(req.params.id);
+        const facility = hidden ? null : await db.facility.findFirst({
             // Capability discovery is a security boundary.  An inactive
             // facility must be indistinguishable from a deleted one here;
             // otherwise a stale client can retain its SLA/module navigation
@@ -136,21 +142,6 @@ router.get('/:id/features', authenticate, async (req: Request, res: Response) =>
                 error: { code: 'FACILITY_NOT_FOUND', message: 'Facility not found' },
             });
             return;
-        }
-
-        // run-2 #17/#20 — facility isolation: non-admins may only read features for a
-        // facility they are assigned to (mirrors the list-endpoint scoping).
-        if (!isAdminRole(user.role)) {
-            const hasAccess = await db.facilityAssignment.findFirst({
-                where: { facilityId: req.params.id, userId: user.id },
-                select: { id: true }
-            });
-            if (!hasAccess) {
-                res.status(403).json({
-                    error: { code: 'FACILITY_ACCESS_DENIED', message: 'No access to this facility' },
-                });
-                return;
-            }
         }
 
         const features = [
@@ -263,7 +254,10 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
         const user = req.user!;
         const db = getTenantPrisma(user.companyId);
 
-        const facility = await db.facility.findFirst({
+        // Non-admins: only an active facility they are assigned to, and the same 404 as a missing one.
+        const accessibleIds = await getAccessibleFacilityIds(db, user);
+        const hidden = accessibleIds !== null && !accessibleIds.includes(req.params.id);
+        const facility = hidden ? null : await db.facility.findFirst({
             where: {
                 id: req.params.id,
                 companyId: user.companyId,
@@ -277,6 +271,8 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
                         facilityId: req.params.id,
                         deletedAt: null,
                     },
+                    // Stable order: the list must not reshuffle after an edit (the edit pencil is row-bound).
+                    orderBy: [{ name: 'asc' }, { id: 'asc' }],
                     include: {
                         parts: {
                             where: {
@@ -294,6 +290,23 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
                                 partNumber: true,
                                 companyId: true,
                                 systemId: true,
+                                // The part edit form round-trips these; without them it reset them on save.
+                                description: true,
+                                lastMaintenanceDate: true,
+                                runningHoursEnabled: true,
+                                currentRunningHours: true,
+                                maintenanceIntervalHours: true,
+                                warningHoursBefore: true,
+                                lastMaintenanceHours: true,
+                                nextMaintenanceHours: true,
+                                substitutePartNumber: true,
+                                substitutePartNote: true,
+                                // Presence only: once a part has an approved record, its last maintenance is read-only.
+                                maintenanceRecords: {
+                                    where: { companyId: user.companyId, status: 'APPROVED' },
+                                    select: { id: true },
+                                    take: 1,
+                                },
                             }
                         }
                     }
@@ -306,25 +319,6 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
                 error: { code: 'FACILITY_NOT_FOUND', message: 'Facility not found' },
             });
             return;
-        }
-
-        // Non-admin must be assigned to this facility
-        if (!isAdminRole(user.role)) {
-            const hasAccess = await db.facilityAssignment.findFirst({
-                where: {
-                    userId: user.id,
-                    facilityId: facility.id
-                }
-            });
-            if (!hasAccess) {
-                res.status(403).json({
-                    error: {
-                        code: 'FACILITY_ACCESS_DENIED',
-                        message: 'No access to this facility',
-                    },
-                });
-                return;
-            }
         }
 
         res.json({ success: true, data: facility });
@@ -496,7 +490,7 @@ router.post('/',
                 return;
             }
             if (error.code === 'P2002') {
-                res.status(400).json({ success: false, error: 'Identifier already exists' });
+                res.status(400).json({ success: false, error: { code: 'FACILITY_IDENTIFIER_EXISTS', message: 'Identifier already exists' } });
                 return;
             }
             logger.error('Error creating facility', { error });
@@ -534,6 +528,7 @@ router.put('/:id',
                 updateData.sector = sector;
             }
 
+            let previousSector: Sector | undefined;
             const facility = await db.$transaction(async (tx) => {
                 const quota = isActive === true
                     ? await lockAndCheckTenantQuota(tx, req.user!.companyId, 'facility')
@@ -542,6 +537,7 @@ router.put('/:id',
                     where: { id: req.params.id, deletedAt: null },
                 });
                 if (!existing) return null;
+                previousSector = existing.sector;
                 await assertFacilityTypeInTenant(tx, facilityTypeId);
                 if (isActive === true && existing.isActive === false && quota && !quota.allowed) {
                     const limitError = new Error('FACILITY_LIMIT_REACHED') as Error & {
@@ -560,8 +556,19 @@ router.put('/:id',
             });
 
             if (!facility) {
-                res.status(404).json({ success: false, error: 'Facility not found' });
+                res.status(404).json({ success: false, error: { code: 'FACILITY_NOT_FOUND', message: 'Facility not found' } });
                 return;
+            }
+
+            // Same company-level, add-only seeding as create; nothing existing is removed.
+            if (updateData.sector && updateData.sector !== previousSector) {
+                try {
+                    await seedFacilityDefaults(req.user!.companyId, updateData.sector);
+                } catch (seedError) {
+                    logger.warn('Facility defaults seeding failed after sector change (non-critical)', {
+                        facilityId: facility.id,
+                        error: seedError});
+                }
             }
 
             res.json({ success: true, data: facility });
@@ -580,7 +587,7 @@ router.put('/:id',
                 return;
             }
             if (error.code === 'P2002') {
-                res.status(400).json({ success: false, error: 'Identifier already exists' });
+                res.status(400).json({ success: false, error: { code: 'FACILITY_IDENTIFIER_EXISTS', message: 'Identifier already exists' } });
                 return;
             }
             res.status(500).json({ success: false, error: 'Failed to update facility' });
@@ -603,7 +610,7 @@ router.delete('/:id',
                 }
             });
             if (!existing) {
-                res.status(404).json({ success: false, error: 'Facility not found' });
+                res.status(404).json({ success: false, error: { code: 'FACILITY_NOT_FOUND', message: 'Facility not found' } });
                 return;
             }
 

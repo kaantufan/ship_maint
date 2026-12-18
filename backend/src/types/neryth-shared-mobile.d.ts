@@ -121,6 +121,8 @@ declare module '@neryth/shared/mobile' {
         typeof import('../../../shared/dist/types/mobile/index').MobileWorkOrderCommandSchema;
     export const MobileWorkOrderCommandResponseSchema:
         typeof import('../../../shared/dist/types/mobile/index').MobileWorkOrderCommandResponseSchema;
+    export const MobileWorkOrderDetailResponseSchema:
+        typeof import('../../../shared/dist/types/mobile/index').MobileWorkOrderDetailResponseSchema;
     export const MobileDeepLinkAuthorizationRequestSchema:
         typeof import('../../../shared/dist/types/mobile/index').MobileDeepLinkAuthorizationRequestSchema;
     export const MobilePushPayloadSchema:

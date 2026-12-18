@@ -8,6 +8,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import { Badge, Card, CardContent, CardHeader } from '../ui';
 import StatusBadge, { DaysBadge } from '../StatusBadge';
+import ErrorState from '../ui/ErrorState';
 
 export interface TodayMaintenanceItem {
   id: string;
@@ -18,6 +19,10 @@ export interface TodayMaintenanceItem {
   daysOverdue?: number | null;
   daysRemaining?: number | null;
   criticality?: string | null;
+  /** Due by running hours: hours past the threshold (overdue list) or hours left (upcoming list). */
+  dueByHours?: boolean;
+  hoursOverdue?: number | null;
+  hoursRemaining?: number | null;
 }
 
 export interface TodayWorkOrderItem {
@@ -44,6 +49,11 @@ interface DashboardTodayProps {
   actionItems: TodayActionItem[];
   upcoming: TodayMaintenanceItem[];
   showActionQueue: boolean;
+  /** Cards whose source failed to load: they show the failure and a retry, never an all-clear. */
+  failed?: { critical?: boolean; actions?: boolean; upcoming?: boolean };
+  /** Cards whose source has not answered yet: no badge and no all-clear until it does. */
+  loading?: { critical?: boolean; actions?: boolean; upcoming?: boolean };
+  onRetry?: () => void;
 }
 
 const criticalityRank: Record<string, number> = {
@@ -62,8 +72,8 @@ function EmptyState({ kind }: { kind: 'critical' | 'actions' | 'upcoming' }) {
   }[kind];
 
   return (
-    <div className="flex min-h-28 items-center gap-3 rounded-lg border border-n-border bg-n-bg px-4 py-5">
-      <CheckCircle size={20} className="shrink-0 text-n-ok" aria-hidden="true" />
+    <div className="flex min-h-28 items-center gap-3 px-3 py-5">
+      <CheckCircle size={20} className="shrink-0 text-n-ok-strong" aria-hidden="true" />
       <p className="text-sm text-n-muted">{copy}</p>
     </div>
   );
@@ -76,8 +86,14 @@ export default function DashboardToday({
   actionItems,
   upcoming,
   showActionQueue,
+  failed = {},
+  loading = {},
+  onRetry,
 }: DashboardTodayProps) {
   const { t } = useTranslation();
+  const loadFailed = <ErrorState message={t('dashboard.loadFailed')} onRetry={onRetry} />;
+  const loadingPlaceholder = <div className="h-28 skeleton" aria-hidden="true" />;
+  const settled = (kind: 'critical' | 'actions' | 'upcoming') => !failed[kind] && !loading[kind];
   // Overdue parts and overdue work orders share one "needs attention" list.
   const criticalItems = [
     ...overdue.map((item) => ({
@@ -87,6 +103,7 @@ export default function DashboardToday({
       subtitle: [item.facility, item.system].filter(Boolean).join(' · '),
       rank: criticalityRank[item.criticality ?? ''] ?? 4,
       daysOverdue: item.daysOverdue ?? null,
+      hoursOverdue: item.dueByHours ? item.hoursOverdue ?? null : null,
     })),
     ...overdueWorkOrders.map((wo) => ({
       key: `wo-${wo.id}`,
@@ -95,6 +112,7 @@ export default function DashboardToday({
       subtitle: [wo.workOrderNumber, wo.facility].filter(Boolean).join(' · '),
       rank: criticalityRank[wo.priority ?? ''] ?? 4,
       daysOverdue: wo.daysOverdue ?? null,
+      hoursOverdue: null,
     })),
   ];
   const criticalTotal = overdue.length + (overdueWorkOrderTotal ?? overdueWorkOrders.length);
@@ -105,61 +123,66 @@ export default function DashboardToday({
     .sort((a, b) => (a.status === 'PENDING' ? 0 : 1) - (b.status === 'PENDING' ? 0 : 1))
     .slice(0, 3);
   const prioritizedUpcoming = [...upcoming]
-    .sort((a, b) => (a.daysRemaining ?? Number.MAX_SAFE_INTEGER) - (b.daysRemaining ?? Number.MAX_SAFE_INTEGER))
+    // Due by hours means already inside its warning window: list it with the most urgent.
+    .sort((a, b) => (a.daysRemaining ?? (a.dueByHours ? 0 : Number.MAX_SAFE_INTEGER)) - (b.daysRemaining ?? (b.dueByHours ? 0 : Number.MAX_SAFE_INTEGER)))
     .slice(0, 3);
 
   return (
     <section aria-labelledby="dashboard-today-title" className="space-y-3">
       <div className="flex items-center justify-between gap-3">
-        <h2 id="dashboard-today-title" className="text-lg font-semibold text-n-text">
+        <h2 id="dashboard-today-title" className="text-n-text">
           {t('dashboard.today')}
         </h2>
         <span className="text-xs text-n-muted">{t('dashboard.scopeThisFacility')}</span>
       </div>
-      <div className={`grid grid-cols-1 gap-4 ${showActionQueue ? 'lg:grid-cols-3' : 'lg:grid-cols-2'}`}>
-        <Card variant="alert" accent={prioritizedOverdue.length > 0 ? 'danger' : 'success'}>
+      {/* One outlined container, three sections split by hairlines (no per-card alert edges, no inner row borders). */}
+      <Card className={`grid grid-cols-1 divide-y divide-n-hairline lg:divide-y-0 lg:divide-x ${showActionQueue ? 'lg:grid-cols-3' : 'lg:grid-cols-2'}`}>
+        <div className="min-w-0 pb-5">
           <CardHeader
             title={t('dashboard.criticalAttention')}
-            icon={<AlertTriangle size={17} className="text-n-crit" />}
-            action={prioritizedOverdue.length > 0 ? <Badge variant="danger">{criticalTotal}</Badge> : undefined}
+            icon={<AlertTriangle size={17} className="text-n-crit-text" />}
+            action={settled('critical') && prioritizedOverdue.length > 0 ? <Badge variant="danger">{criticalTotal}</Badge> : undefined}
           />
-          <CardContent>
-            {prioritizedOverdue.length === 0 ? <EmptyState kind="critical" /> : (
-              <ul className="space-y-2">
+          <CardContent aria-busy={loading.critical || undefined}>
+            {failed.critical ? loadFailed : loading.critical ? loadingPlaceholder : prioritizedOverdue.length === 0 ? <EmptyState kind="critical" /> : (
+              <ul className="space-y-1">
                 {prioritizedOverdue.map((item) => (
                   <li key={item.key}>
                     <Link
                       to={item.to}
-                      className="flex min-h-[52px] items-center justify-between gap-3 rounded-lg border border-n-crit/15 bg-n-crit/5 px-3 py-2 transition-colors hover:bg-n-crit/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-n-accent"
+                      className="flex min-h-[52px] items-center justify-between gap-3 rounded-control px-3 py-2 transition-colors hover:bg-n-hover"
                     >
                       <span className="min-w-0">
                         <span className="block truncate text-sm font-medium text-n-text">{item.title}</span>
                         <span className="block truncate text-xs text-n-muted">{item.subtitle}</span>
                       </span>
                       {item.daysOverdue != null && <DaysBadge days={-item.daysOverdue} />}
+                      {item.daysOverdue == null && item.hoursOverdue != null && (
+                        <span className="whitespace-nowrap text-xs font-semibold text-n-crit-text">{t('runningHours.hoursOverdue', { hours: item.hoursOverdue })}</span>
+                      )}
                     </Link>
                   </li>
                 ))}
               </ul>
             )}
           </CardContent>
-        </Card>
+        </div>
 
         {showActionQueue && (
-          <Card variant="alert" accent="info">
+          <div className="min-w-0 pb-5">
             <CardHeader
               title={t('dashboard.actionCenter')}
               icon={<Inbox size={17} className="text-n-accent" />}
-              action={prioritizedActions.length > 0 ? <Badge variant="default">{actionItems.length}</Badge> : undefined}
+              action={settled('actions') && prioritizedActions.length > 0 ? <Badge variant="default">{actionItems.length}</Badge> : undefined}
             />
-            <CardContent>
-              {prioritizedActions.length === 0 ? <EmptyState kind="actions" /> : (
-                <ul className="space-y-2">
+            <CardContent aria-busy={loading.actions || undefined}>
+              {failed.actions ? loadFailed : loading.actions ? loadingPlaceholder : prioritizedActions.length === 0 ? <EmptyState kind="actions" /> : (
+                <ul className="space-y-1">
                   {prioritizedActions.map((item) => (
                     <li key={item.id}>
                       <Link
                         to={`/maintenance?record=${encodeURIComponent(item.id)}`}
-                        className="flex min-h-[52px] items-center justify-between gap-3 rounded-lg border border-n-border bg-n-bg px-3 py-2 transition-colors hover:bg-n-panel-alt focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-n-accent"
+                        className="flex min-h-[52px] items-center justify-between gap-3 rounded-control px-3 py-2 transition-colors hover:bg-n-hover"
                       >
                         <span className="min-w-0">
                           <span className="block truncate text-sm font-medium text-n-text">{item.description}</span>
@@ -172,37 +195,40 @@ export default function DashboardToday({
                 </ul>
               )}
             </CardContent>
-          </Card>
+          </div>
         )}
 
-        <Card variant="alert" accent="default">
+        <div className="min-w-0 pb-5">
           <CardHeader
             title={t('dashboard.upcomingTasks')}
             icon={<Clock size={17} className="text-n-accent" />}
-            action={prioritizedUpcoming.length > 0 ? <Badge variant="default">{upcoming.length}</Badge> : undefined}
+            action={settled('upcoming') && prioritizedUpcoming.length > 0 ? <Badge variant="default">{upcoming.length}</Badge> : undefined}
           />
-          <CardContent>
-            {prioritizedUpcoming.length === 0 ? <EmptyState kind="upcoming" /> : (
-              <ul className="space-y-2">
+          <CardContent aria-busy={loading.upcoming || undefined}>
+            {failed.upcoming ? loadFailed : loading.upcoming ? loadingPlaceholder : prioritizedUpcoming.length === 0 ? <EmptyState kind="upcoming" /> : (
+              <ul className="space-y-1">
                 {prioritizedUpcoming.map((item) => (
                   <li key={item.id}>
                     <Link
                       to="/maintenance"
-                      className="flex min-h-[52px] items-center justify-between gap-3 rounded-lg border border-n-border bg-n-bg px-3 py-2 transition-colors hover:bg-n-panel-alt focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-n-accent"
+                      className="flex min-h-[52px] items-center justify-between gap-3 rounded-control px-3 py-2 transition-colors hover:bg-n-hover"
                     >
                       <span className="min-w-0">
-                        <span className="block truncate text-sm font-medium text-n-text">{item.name ?? item.title}</span>
+                        <span className="block truncate text-sm font-medium text-n-text">{item.name ? t('dashboard.activityMaintenance', { part: item.name }) : item.title}</span>
                         <span className="block truncate text-xs text-n-muted">{[item.facility, item.system].filter(Boolean).join(' · ')}</span>
                       </span>
                       {item.daysRemaining != null && <DaysBadge days={item.daysRemaining} />}
+                      {item.daysRemaining == null && item.dueByHours && item.hoursRemaining != null && (
+                        <span className="whitespace-nowrap text-xs font-semibold text-n-warn">{t('runningHours.hoursLeft', { hours: item.hoursRemaining })}</span>
+                      )}
                     </Link>
                   </li>
                 ))}
               </ul>
             )}
           </CardContent>
-        </Card>
-      </div>
+        </div>
+      </Card>
     </section>
   );
 }

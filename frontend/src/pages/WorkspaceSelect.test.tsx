@@ -45,10 +45,10 @@ function LocationProbe() {
     return <output data-testid="location">{useLocation().pathname}</output>;
 }
 
-function renderPage() {
+function renderPage(returnTo?: string) {
     render(
         <MemoryRouter
-            initialEntries={['/select-workspace']}
+            initialEntries={[{ pathname: '/select-workspace', state: returnTo === undefined ? null : { returnTo } }]}
         >
             <WorkspaceSelect /><LocationProbe />
         </MemoryRouter>,
@@ -126,6 +126,33 @@ describe('WorkspaceSelect', () => {
         await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/'));
         expect(mockLogin).toHaveBeenCalledWith('access-token', { id: 'user-1' });
         expect(mockToast.success).toHaveBeenCalledWith('Welcome!');
+    });
+
+    it.each([
+        ['the page Login was asked to return to', '/work-orders/wo-1?tab=checklist', '/work-orders/wo-1'],
+        ['the dashboard instead of an address on another site', '//evil.example/phish', '/'],
+    ])('after choosing a workspace goes to %s', async (_label, returnTo, expectedPath) => {
+        mockAuthAPI.selectWorkspace.mockResolvedValue({
+            success: true,
+            data: { status: 'authenticated', accessToken: 'access-token', user: { id: 'user-1' } },
+        });
+        renderPage(returnTo);
+        fireEvent.click(screen.getByRole('button', { name: 'Fleet One' }));
+
+        await waitFor(() => expect(mockLogin).toHaveBeenCalled());
+        await waitFor(() => expect(screen.getByTestId('location').textContent).toBe(expectedPath));
+    });
+
+    it('explains a device-limit rejection instead of calling it an expired selection', async () => {
+        mockAuthAPI.selectWorkspace.mockRejectedValue({
+            response: { status: 409, data: { error: 'limit', errorCode: 'DEVICE_LIMIT_REACHED' } },
+        });
+        renderPage();
+
+        fireEvent.click(screen.getByRole('button', { name: 'Fleet One' }));
+
+        await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith('errors.DEVICE_LIMIT_REACHED'));
+        expect(screen.getByTestId('location')).toHaveTextContent('/login');
     });
 
     it('clears the challenge when the user chooses a different email', async () => {

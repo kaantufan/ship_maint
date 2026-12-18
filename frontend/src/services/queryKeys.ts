@@ -23,6 +23,7 @@ export const queryKeys = {
         overdueWorkOrders: (facilityId?: string) => ['dashboard', 'overdue-work-orders', facilityId] as const,
         activity: (facilityId?: string) => ['dashboard', 'activity', facilityId] as const,
         recentActions: (facilityId?: string) => ['dashboard', 'recent-actions', facilityId] as const,
+        room: (facilityId: string) => ['dashboard', 'room', facilityId] as const,
     },
 
     // Facilities
@@ -36,6 +37,7 @@ export const queryKeys = {
                 : ['facility-features', id] as const
         ),
         sectors: () => ['facility-sectors'] as const,
+        runningHours: (id: string) => ['facility-running-hours', id] as const,
     },
 
     // Systems

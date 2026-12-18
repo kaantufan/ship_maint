@@ -30,6 +30,9 @@ const mocks = vi.hoisted(() => {
         recordLoginFailure: vi.fn(),
         clearLoginFailures: vi.fn(),
         checkMfaAttempt: vi.fn(),
+        reserveMfaAttempt: vi.fn(),
+        reserveSessionAttempt: vi.fn(),
+        releaseSessionAttempt: vi.fn(),
         recordMfaFailure: vi.fn(),
         consumeMfaChallenge: vi.fn(),
         clearMfaFailures: vi.fn(),
@@ -81,9 +84,12 @@ vi.mock('../services/adminRateLimitService', async () => {
         checkAdminLoginLimit: mocks.checkLoginLimit,
         clearAdminLoginFailures: mocks.clearLoginFailures, recordAdminLoginFailure: mocks.recordLoginFailure,
         checkAdminMfaAttempt: mocks.checkMfaAttempt,
+        reserveAdminMfaAttempt: mocks.reserveMfaAttempt,
         recordAdminMfaFailure: mocks.recordMfaFailure,
         consumeAdminMfaChallenge: mocks.consumeMfaChallenge,
         clearAdminMfaFailures: mocks.clearMfaFailures,
+        reserveAdminMfaSessionAttempt: mocks.reserveSessionAttempt,
+        releaseAdminMfaSessionAttempt: mocks.releaseSessionAttempt,
     };
 });
 vi.mock('../services/turnstileService', () => ({ verifyTurnstile: mocks.verifyTurnstile }));
@@ -103,6 +109,9 @@ vi.mock('qrcode', () => ({
 }));
 
 import router, { issueAdminMfaChallenge } from './adminAuth';
+import { requireAuditedAdminStepUp } from '../middleware/adminAuthorization';
+import { __adminTrustedDeviceInternals } from '../services/adminTrustedDeviceService';
+import { AdminAuthAttemptStoreUnavailableError } from '../services/adminRateLimitService';
 
 function stack(method: string, path: string): any[] {
     const layer = (router as any).stack.find((entry: any) => entry.route?.path === path && entry.route.methods[method]);
@@ -196,9 +205,12 @@ describe('admin auth security mutation audit', () => {
         mocks.recordLoginFailure.mockResolvedValue(undefined);
         mocks.clearLoginFailures.mockResolvedValue(undefined);
         mocks.checkMfaAttempt.mockResolvedValue({ allowed: true, retryAfterMs: 0 });
+        mocks.reserveMfaAttempt.mockResolvedValue({ allowed: true, retryAfterMs: 0 });
         mocks.recordMfaFailure.mockResolvedValue(undefined);
         mocks.consumeMfaChallenge.mockResolvedValue(true);
         mocks.clearMfaFailures.mockResolvedValue(undefined);
+        mocks.reserveSessionAttempt.mockResolvedValue({ allowed: true, retryAfterMs: 0 });
+        mocks.releaseSessionAttempt.mockResolvedValue(undefined);
     });
 
     it('completes platform admin login with email and password without a passkey challenge', async () => {
@@ -439,6 +451,53 @@ describe('admin auth security mutation audit', () => {
         expect(res.body.data).toMatchObject({ authLevel: AdminAuthLevel.PASSWORD_TOTP, trustedDevice: true });
     });
 
+    it('AUTHN-11: a trusted-device sign-in skips the code but leaves step-up-gated actions locked', async () => {
+        const password = 'StrongPassword123!';
+        const trustedToken = 'T'.repeat(43);
+        mocks.tx.adminUser.findUnique.mockResolvedValueOnce({
+            id: 'admin-1', email: 'admin@example.invalid', name: 'Admin', role: 'SUPER_ADMIN',
+            securityVersion: 4, isActive: true, totpEnabled: true, totpSecret: 'encrypted-secret',
+            passwordHash: await bcrypt.hash(password, 4),
+        });
+        mocks.tx.adminTrustedDevice.findUnique.mockResolvedValueOnce({
+            id: 'trusted-device-1', adminUserId: 'admin-1',
+            tokenHash: __adminTrustedDeviceInternals.hashToken(trustedToken),
+            securityVersionAtIssue: 4, userAgent: null, userAgentHash: null,
+            lastUsedAt: new Date(), expiresAt: new Date(Date.now() + 60_000),
+            revokedAt: null, revokeReason: null, createdAt: new Date(), updatedAt: new Date(),
+        });
+        mocks.tx.adminTrustedDevice.updateMany.mockResolvedValueOnce({ count: 1 });
+        mocks.createAdminSession.mockResolvedValueOnce({
+            session: { id: 'trusted-session', authLevel: AdminAuthLevel.PASSWORD_TOTP, stepUpAt: null },
+            refreshToken: 'refresh-token',
+        });
+        const res = response();
+
+        await handler('post', '/admin/login')(request({
+            body: { email: 'admin@example.invalid', password, turnstileToken: 'turnstile-token' },
+            cookies: { admin_trusted_device: trustedToken },
+        }), res);
+
+        expect(res.statusCode).toBe(200);
+        expect(res.body.data).toMatchObject({ authLevel: AdminAuthLevel.PASSWORD_TOTP, trustedDevice: true });
+        expect(mocks.verifyTotp).not.toHaveBeenCalled();
+        const sessionInput = mocks.createAdminSession.mock.calls[0][0];
+        expect(sessionInput).toMatchObject({ adminUserId: 'admin-1', authLevel: AdminAuthLevel.PASSWORD_TOTP });
+        expect(sessionInput.stepUpAt).toBeUndefined();
+
+        // Such a session reaches the step-up gate with no step-up time and is refused.
+        const gateRes = response();
+        const next = vi.fn();
+        await requireAuditedAdminStepUp('IMPERSONATE')(request({
+            adminSessionId: 'trusted-session',
+            adminAuthLevel: AdminAuthLevel.PASSWORD_TOTP,
+            adminStepUpAt: null,
+        }), gateRes, next);
+        expect(next).not.toHaveBeenCalled();
+        expect(gateRes.statusCode).toBe(403);
+        expect(gateRes.body.error.code).toBe('ADMIN_STEP_UP_REQUIRED');
+    });
+
     it('reports authenticator enrollment, recovery inventory, and trusted devices without secret material', async () => {
         mocks.tx.adminUser.findUnique.mockResolvedValueOnce({
             id: 'admin-1', totpEnabled: true, totpSecret: 'encrypted-secret', totpPendingSecret: null,
@@ -539,6 +598,174 @@ describe('admin auth security mutation audit', () => {
             data: { totpLastUsedStep: 101 },
         }));
         expect(res.body.data).toMatchObject({ accessToken: expect.any(String), stepUpAt: expect.any(Date) });
+    });
+
+    it('rejects a wrong step-up code without marking the session and counts it against the MFA budget', async () => {
+        mocks.tx.adminUser.findFirst.mockResolvedValueOnce({
+            id: 'admin-1', isActive: true, securityVersion: 1, totpEnabled: true,
+            totpSecret: 'enc:v1:secret', totpLastUsedStep: 100,
+        });
+        mocks.verifyTotp.mockReturnValueOnce({ valid: false });
+        const res = response();
+
+        await handler('post', '/admin/totp/step-up')(request({
+            adminAuthLevel: AdminAuthLevel.PASSWORD_TOTP,
+            body: { totpCode: '000000' },
+        }), res);
+
+        expect(res.statusCode).toBe(401);
+        expect(res.body.error.code).toBe('ADMIN_TOTP_INVALID');
+        expect(res.body.data).toBeUndefined();
+        expect(mocks.tx.adminSession.updateMany).not.toHaveBeenCalled();
+        // Reserved against this session's budget and the 24-hour cap before the check, never the sign-in budget; a wrong code keeps both.
+        expect(mocks.reserveSessionAttempt).toHaveBeenCalledWith('admin-1', 'session-current');
+        expect(mocks.reserveMfaAttempt).not.toHaveBeenCalled();
+        expect(mocks.checkMfaAttempt).not.toHaveBeenCalled();
+        expect(mocks.clearMfaFailures).not.toHaveBeenCalled();
+        expect(mocks.releaseSessionAttempt).not.toHaveBeenCalled();
+        expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({
+            action: 'ADMIN_SESSION_TOTP_STEP_UP',
+            result: { outcome: 'failure', code: 'ADMIN_TOTP_INVALID' },
+        }), undefined);
+        expect(JSON.stringify(mocks.audit.mock.calls)).not.toContain('000000');
+    });
+
+    it('after a successful step-up frees only the in-session budget and its cap slot', async () => {
+        mocks.tx.adminUser.findFirst.mockResolvedValueOnce({
+            id: 'admin-1', isActive: true, securityVersion: 1, totpEnabled: true,
+            totpSecret: 'enc:v1:secret', totpLastUsedStep: 100,
+        });
+        mocks.tx.adminSession.findUnique.mockResolvedValueOnce({ id: 'session-current', adminUserId: 'admin-1' });
+        const res = response();
+
+        await handler('post', '/admin/totp/step-up')(request({
+            adminAuthLevel: AdminAuthLevel.PASSWORD_TOTP,
+            body: { totpCode: '123456' },
+        }), res);
+
+        expect(res.statusCode).toBe(200);
+        expect(mocks.releaseSessionAttempt).toHaveBeenCalledWith('admin-1', 'session-current');
+        expect(mocks.clearMfaFailures).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['/admin/totp/step-up', 'ADMIN_SESSION_TOTP_STEP_UP'],
+        ['/admin/recovery-codes/regenerate', 'ADMIN_RECOVERY_CODES_REGENERATE'],
+        ['/admin/totp/enable', 'ADMIN_TOTP_ENABLED'],
+    ])('Y-4: %s ends a session that spent its budget, audits it and checks no code', async (path, action) => {
+        mocks.reserveSessionAttempt.mockResolvedValueOnce({ allowed: false, reason: 'SESSION_EXHAUSTED', retryAfterMs: 0 });
+        const res = response();
+
+        await handler('post', path)(request({ adminAuthLevel: AdminAuthLevel.PASSWORD_TOTP, body: { totpCode: '123456' } }), res);
+
+        expect(res.statusCode).toBe(401);
+        expect(res.body.error.code).toBe('ADMIN_MFA_SESSION_ENDED');
+        expect(mocks.verifyTotp).not.toHaveBeenCalled();
+        expect(mocks.tx.adminSession.updateMany).toHaveBeenCalledWith({
+            where: { id: 'session-current', adminUserId: 'admin-1', revokedAt: null },
+            data: { revokedAt: expect.any(Date), revokeReason: 'mfa_attempts_exhausted' },
+        });
+        expect(res.clearCookie).toHaveBeenCalledTimes(3);
+        expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({
+            action, result: { outcome: 'failure', code: 'ADMIN_MFA_SESSION_ENDED' },
+        }), undefined);
+    });
+
+    it('Y-7: any failure after the reservation keeps its 24-hour cap slot', async () => {
+        mocks.tx.adminUser.findFirst.mockResolvedValueOnce(null);
+        const res = response();
+
+        await handler('post', '/admin/totp/enable')(request({ adminAuthLevel: AdminAuthLevel.PASSWORD_TOTP, body: { totpCode: '123456' } }), res);
+
+        expect(res.body.error.code).toBe('ADMIN_TOTP_SETUP_REQUIRED');
+        expect(mocks.reserveSessionAttempt).toHaveBeenCalledWith('admin-1', 'session-current');
+        expect(mocks.releaseSessionAttempt).not.toHaveBeenCalled();
+    });
+
+    it('refuses step-up once the 24-hour cap is reached, before checking the code, without ending the session', async () => {
+        mocks.reserveSessionAttempt.mockResolvedValueOnce({ allowed: false, reason: 'ADMIN_LOCKED', retryAfterMs: 60_000 });
+        const res = response();
+
+        await handler('post', '/admin/totp/step-up')(request({
+            adminAuthLevel: AdminAuthLevel.PASSWORD_TOTP,
+            body: { totpCode: '123456' },
+        }), res);
+
+        expect(res.statusCode).toBe(429);
+        expect(res.body.error.code).toBe('ADMIN_MFA_RATE_LIMITED');
+        expect(mocks.verifyTotp).not.toHaveBeenCalled();
+        expect(mocks.tx.adminSession.updateMany).not.toHaveBeenCalled();
+        expect(res.clearCookie).not.toHaveBeenCalled();
+        expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({
+            action: 'ADMIN_SESSION_TOTP_STEP_UP',
+            result: { outcome: 'failure', code: 'ADMIN_MFA_RATE_LIMITED' },
+        }), undefined);
+    });
+
+    it.each([
+        ['/admin/recovery-codes/regenerate', 'ADMIN_RECOVERY_CODES_REGENERATE'],
+        ['/admin/totp/enable', 'ADMIN_TOTP_ENABLED'],
+    ])('%s draws on the same in-session budget: refused when spent, before any code check', async (path, action) => {
+        mocks.reserveSessionAttempt.mockResolvedValueOnce({ allowed: false, reason: 'ADMIN_LOCKED', retryAfterMs: 60_000 });
+        const res = response();
+
+        await handler('post', path)(request({ adminAuthLevel: AdminAuthLevel.PASSWORD_TOTP, body: { totpCode: '123456' } }), res);
+
+        expect(res.statusCode).toBe(429);
+        expect(res.body.error.code).toBe('ADMIN_MFA_RATE_LIMITED');
+        expect(mocks.reserveSessionAttempt).toHaveBeenCalledWith('admin-1', 'session-current');
+        expect(mocks.verifyTotp).not.toHaveBeenCalled();
+        expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({
+            action, result: { outcome: 'failure', code: 'ADMIN_MFA_RATE_LIMITED' },
+        }), undefined);
+    });
+
+    it('audits a wrong code on recovery-code regeneration and issues no codes', async () => {
+        mocks.verifyTotp.mockReturnValueOnce({ valid: false });
+        const res = response();
+
+        await handler('post', '/admin/recovery-codes/regenerate')(request({
+            adminAuthLevel: AdminAuthLevel.PASSWORD_TOTP,
+            body: { totpCode: '000000' },
+        }), res);
+
+        expect(res.statusCode).toBe(401);
+        expect(res.body.error.code).toBe('ADMIN_TOTP_INVALID');
+        expect(res.body.data).toBeUndefined();
+        expect(mocks.tx.adminRecoveryCode.createMany).not.toHaveBeenCalled();
+        expect(mocks.clearMfaFailures).not.toHaveBeenCalled();
+        expect(mocks.releaseSessionAttempt).not.toHaveBeenCalled();
+        expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({
+            action: 'ADMIN_RECOVERY_CODES_REGENERATE',
+            result: { outcome: 'failure', code: 'ADMIN_TOTP_INVALID' },
+        }), undefined);
+    });
+
+    it('fails closed on regeneration when the MFA attempt store is unavailable', async () => {
+        mocks.reserveSessionAttempt.mockRejectedValueOnce(new AdminAuthAttemptStoreUnavailableError());
+        const res = response();
+
+        await handler('post', '/admin/recovery-codes/regenerate')(request({
+            adminAuthLevel: AdminAuthLevel.PASSWORD_TOTP,
+            body: { totpCode: '123456' },
+        }), res);
+
+        expect(res.statusCode).toBe(503);
+        expect(mocks.verifyTotp).not.toHaveBeenCalled();
+    });
+
+    it('fails closed on step-up when the MFA attempt store is unavailable', async () => {
+        mocks.reserveSessionAttempt.mockRejectedValueOnce(new AdminAuthAttemptStoreUnavailableError());
+        const res = response();
+
+        await handler('post', '/admin/totp/step-up')(request({
+            adminAuthLevel: AdminAuthLevel.PASSWORD_TOTP,
+            body: { totpCode: '123456' },
+        }), res);
+
+        expect(res.statusCode).toBe(503);
+        expect(res.body.error.code).toBe('ADMIN_AUTH_UNAVAILABLE');
+        expect(mocks.verifyTotp).not.toHaveBeenCalled();
     });
 
     it('consumes a recovery code once before creating a restricted recovery session', async () => {

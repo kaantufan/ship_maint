@@ -1,82 +1,66 @@
 /**
- * StatusBadge — Neryth v7.5 Nordic (A-language) status system.
- * Sans 11px, 5px radius, 1px semantic border + soft fill.
- * Token-driven (accent / ok / warn / crit / muted) so light = Nordic,
- * dark = ocean automatically — no hardcoded hex.
+ * StatusBadge — status pills for the interface language.
+ * Five tones (accent / ok / warn / crit / muted) map to the shared .badge-* classes in index.css:
+ * one 6px dot, 12px/500 text, 6% tone over the canvas. Text colours come from the -strong / -text
+ * tokens there (A11Y-05), so light and dark both clear 4.5:1.
  */
 import { useTranslation } from 'react-i18next';
-import type { Icon as IconType } from '@phosphor-icons/react';
-import {
-    Warning as AlertTriangle, Clock, CheckCircle as CheckCircle2, XCircle,
-    Circle, FileText, Prohibit as Ban, CircleNotch as Loader2, CalendarBlank as CalendarDays,
-    PauseCircle, CaretUp as ChevronUp, Minus, CaretDown as ChevronDown, Wrench,
-    ShieldWarning as ShieldAlert, Checks as CheckCheck, Timer as CalendarClock,
-} from '@phosphor-icons/react';
 
-/* ── Semantic tone → CSS var ──────────────────────────────── */
 type Tone = 'accent' | 'ok' | 'warn' | 'crit' | 'muted';
-const TONE_VAR: Record<Tone, string> = {
-    accent: '--n-accent',
-    ok: '--n-ok',
-    warn: '--n-warn',
-    crit: '--n-crit',
-    muted: '--n-muted',
+const TONE_CLASS: Record<Tone, string> = {
+    accent: 'badge-info',
+    ok: 'badge-success',
+    warn: 'badge-warning',
+    crit: 'badge-danger',
+    muted: 'badge-neutral',
 };
-/* Text colour per tone: the ok/crit fills fail 4.5:1 as small text on their own 10% tint in light
-   (ok 3.09, crit 4.13); text uses the -strong / -text tokens (ok 4.89, crit 5.54). Dark tokens are unchanged. */
-const TEXT_VAR: Record<Tone, string> = {
-    accent: '--n-accent',
-    ok: '--n-ok-strong',
-    warn: '--n-warn',
-    crit: '--n-crit-text',
-    muted: '--n-muted',
-};
+
+/* Priority statuses show four bars filled up to their level, next to the words. */
+const PRIORITY_LEVEL: Record<string, number> = { CRITICAL: 4, HIGH: 3, MEDIUM: 2, LOW: 1 };
 
 /* ── Status type registry ─────────────────────────────────── */
 interface BadgeSpec {
     label: string;
-    icon: IconType;
     tone: Tone;
-    bar?: boolean;     /* left bar (urgent types) */
-    pulse?: boolean;   /* animated ring for critical */
 }
 
 const STATUS_MAP: Record<string, BadgeSpec> = {
     /* ── Urgency / alert ── */
-    OVERDUE:  { label: 'Overdue',  icon: AlertTriangle, tone: 'crit', bar: true },
-    DUE_SOON: { label: 'Due Soon', icon: CalendarClock, tone: 'warn', bar: true },
-    UPCOMING: { label: 'Upcoming', icon: CalendarDays,  tone: 'accent' },
+    OVERDUE:  { label: 'Overdue',  tone: 'crit' },
+    DUE_SOON: { label: 'Due Soon', tone: 'warn' },
+    UPCOMING: { label: 'Upcoming', tone: 'accent' },
 
     /* ── Maintenance record ── */
-    PENDING:  { label: 'Pending',  icon: Clock,        tone: 'warn' },
-    APPROVED: { label: 'Approved', icon: CheckCircle2, tone: 'ok' },
-    REJECTED: { label: 'Rejected', icon: XCircle,      tone: 'crit' },
+    PENDING:  { label: 'Pending',  tone: 'warn' },
+    APPROVED: { label: 'Approved', tone: 'ok' },
+    REJECTED: { label: 'Rejected', tone: 'crit' },
 
     /* ── Work order status ── */
-    DRAFT:       { label: 'Draft',       icon: FileText, tone: 'muted' },
-    OPEN:        { label: 'Open',        icon: Circle,   tone: 'accent' },
-    IN_PROGRESS: { label: 'In Progress', icon: Loader2,  tone: 'accent' },
-    ON_HOLD:     { label: 'On Hold',     icon: PauseCircle, tone: 'warn' },
-    COMPLETED:   { label: 'Completed',   icon: CheckCheck, tone: 'ok' },
-    CANCELLED:   { label: 'Cancelled',   icon: Ban,      tone: 'muted' },
+    DRAFT:       { label: 'Draft',       tone: 'muted' },
+    OPEN:        { label: 'Open',        tone: 'accent' },
+    IN_PROGRESS: { label: 'In Progress', tone: 'accent' },
+    ON_HOLD:     { label: 'On Hold',     tone: 'warn' },
+    COMPLETED:   { label: 'Completed',   tone: 'ok' },
+    CANCELLED:   { label: 'Cancelled',   tone: 'muted' },
 
     /* ── Priority ── */
-    CRITICAL: { label: 'Critical', icon: ShieldAlert, tone: 'crit', bar: true, pulse: true },
-    HIGH:     { label: 'High',     icon: ChevronUp,   tone: 'warn', bar: true },
-    MEDIUM:   { label: 'Medium',   icon: Minus,       tone: 'accent' },
-    LOW:      { label: 'Low',      icon: ChevronDown, tone: 'muted' },
+    CRITICAL: { label: 'Critical', tone: 'crit' },
+    HIGH:     { label: 'High',     tone: 'warn' },
+    MEDIUM:   { label: 'Medium',   tone: 'accent' },
+    LOW:      { label: 'Low',      tone: 'muted' },
 
     /* ── Wait states ── */
-    WAITING_PART:              { label: 'Waiting Part',      icon: PauseCircle, tone: 'warn' },
-    WAITING_CUSTOMER_APPROVAL: { label: 'Awaiting Approval', icon: PauseCircle, tone: 'warn' },
-    WAITING_EXTERNAL_SERVICE:  { label: 'External Service',  icon: Wrench,      tone: 'accent' },
-    WAITING_CAPACITY:          { label: 'Waiting Capacity',  icon: PauseCircle, tone: 'warn' },
-    WAITING_OTHER:             { label: 'Waiting',           icon: PauseCircle, tone: 'muted' },
+    WAITING_PART:              { label: 'Waiting Part',      tone: 'warn' },
+    WAITING_CUSTOMER_APPROVAL: { label: 'Awaiting Approval', tone: 'warn' },
+    WAITING_EXTERNAL_SERVICE:  { label: 'External Service',  tone: 'accent' },
+    WAITING_CAPACITY:          { label: 'Waiting Capacity',  tone: 'warn' },
+    WAITING_OTHER:             { label: 'Waiting',           tone: 'muted' },
 };
 
 /* ── Component props ─────────────────────────────────────── */
 interface StatusBadgeProps {
     status: string;
+    /** kept for callers; every badge now has one size */
     size?: 'sm' | 'md';
     /** override the resolved label */
     label?: string;
@@ -85,40 +69,24 @@ interface StatusBadgeProps {
 
 export default function StatusBadge({
     status,
-    size = 'sm',
     label,
     className = '',
 }: StatusBadgeProps) {
     const { t } = useTranslation();
-    const spec = STATUS_MAP[status] ?? { label: status, icon: Circle, tone: 'muted' as Tone };
+    const spec = STATUS_MAP[status] ?? { label: status, tone: 'muted' as Tone };
 
-    const Icon = spec.icon;
     // v7.4 A4: badge labels go through i18n (status.OPEN, status.PENDING, ...)
     const displayLabel = label ?? t(`status.${status}`, spec.label);
 
-    const isSmall = size === 'sm';
-    const v = TONE_VAR[spec.tone];
+    const level = PRIORITY_LEVEL[status];
 
     return (
-        <span
-            className={`inline-flex items-center gap-1.5 font-semibold select-none whitespace-nowrap ${className}`}
-            style={{
-                paddingInline: isSmall ? '8px' : '10px',
-                paddingBlock: isSmall ? '4px' : '5px',
-                borderRadius: '5px',
-                fontSize: isSmall ? '11px' : '12px',
-                letterSpacing: '0.02em',
-                color: `rgb(var(${TEXT_VAR[spec.tone]}))`,
-                background: `rgb(var(${v}) / 0.1)`,
-                border: `1px solid rgb(var(${v}) / 0.4)`,
-                boxShadow: spec.bar ? `inset 2.5px 0 0 rgb(var(${v}))` : undefined,
-            }}
-        >
-            <Icon
-                style={{ width: isSmall ? 11 : 13, height: isSmall ? 11 : 13, flexShrink: 0 }}
-                weight="fill"
-                className={spec.pulse ? 'animate-pulse-slow' : undefined}
-            />
+        <span className={`${TONE_CLASS[spec.tone]} select-none ${className}`.trim()}>
+            {level && (
+                <span className="prio-bars" aria-hidden="true">
+                    {[1, 2, 3, 4].map((step) => <i key={step} className={step <= level ? 'on' : undefined} />)}
+                </span>
+            )}
             {displayLabel}
         </span>
     );
@@ -136,42 +104,28 @@ export function DaysBadge({ days, unit = 'days', className = '' }: DaysBadgeProp
     const isOverdue = days < 0;
     const isSoon    = days >= 0 && days <= 7;
     const abs = Math.abs(Math.round(days));
-    const unitLabel = unit === 'hours' ? 'h' : 'd';
+    // Same translated wording as the maintenance plan ("27 gün gecikmiş", "3 sa kaldı").
+    const wording = unit === 'hours'
+        ? { overdue: 'maintenancePlan.overdueHours', left: 'maintenancePlan.hoursLeft', plain: 'maintenancePlan.hours' }
+        : { overdue: 'maintenancePlan.overdueDays', left: 'maintenancePlan.daysLeft', plain: 'maintenancePlan.days' };
 
     let tone: Tone;
-    let bar = false;
     let text: string;
 
     if (isOverdue) {
-        tone = 'crit'; bar = true;
-        text = `${abs}${unitLabel} ${t('common.overdue')}`;
+        tone = 'crit';
+        text = t(wording.overdue, { value: abs });
     } else if (isSoon) {
-        tone = 'warn'; bar = true;
-        text = `${abs}${unitLabel} ${t('common.left')}`;
+        tone = 'warn';
+        // Due today is not overdue yet (utils/maintenanceDue.ts): the plan's wording, not "0d left".
+        text = abs === 0 && unit === 'days' ? t('maintenancePlan.dueToday') : t(wording.left, { value: abs });
     } else {
         tone = 'accent';
-        text = `${abs}${unitLabel}`;
+        text = t(wording.plain, { value: abs });
     }
 
-    const v = TONE_VAR[tone];
-    const Icon = isOverdue ? AlertTriangle : isSoon ? Clock : CalendarDays;
-
     return (
-        <span
-            className={`inline-flex items-center gap-1 font-semibold select-none whitespace-nowrap ${className}`}
-            style={{
-                paddingInline: '7px',
-                paddingBlock: '3px',
-                borderRadius: '5px',
-                fontSize: '11px',
-                letterSpacing: '0.02em',
-                color: `rgb(var(${TEXT_VAR[tone]}))`,
-                background: `rgb(var(${v}) / 0.1)`,
-                border: `1px solid rgb(var(${v}) / 0.4)`,
-                boxShadow: bar ? `inset 2.5px 0 0 rgb(var(${v}))` : undefined,
-            }}
-        >
-            <Icon style={{ width: 11, height: 11, flexShrink: 0 }} weight="fill" />
+        <span className={`${TONE_CLASS[tone]} select-none ${className}`.trim()}>
             {text}
         </span>
     );

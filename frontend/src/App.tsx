@@ -2,6 +2,7 @@ import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-route
 // motion import removed — page transition disabled
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import NerythLogo from './components/NerythLogo';
 import { isRoleAtLeast, useAuthStore } from './store/authStore';
 import { useNetworkStore } from './store/networkStore';
 import ErrorBoundary from './components/ErrorBoundary';
@@ -9,9 +10,10 @@ import Layout from './components/Layout';
 import RequireFeature from './components/RequireFeature';
 import RequireCapability, { RequireNavigation } from './components/RequireCapability';
 import AccessDenied from './components/AccessDenied';
-import { CAPABILITY_KEYS } from './config/capabilityRegistry';
+import { CAPABILITY_KEYS, isModuleHidden } from './config/capabilityRegistry';
 import {
     bootstrapSessionFromCookies,
+    isSessionRefusal,
     refreshAndHydrateSession,
 } from './services/sessionRefresh';
 
@@ -25,6 +27,7 @@ import NotFound from './pages/NotFound';
 const Dashboard = lazy(() => import('./pages/Dashboard'));
 const Facilities = lazy(() => import('./pages/Facilities'));
 const FacilityDetail = lazy(() => import('./pages/FacilityDetail'));
+const RunningHoursEntry = lazy(() => import('./pages/RunningHoursEntry'));
 const Maintenance = lazy(() => import('./pages/Maintenance'));
 const Personnel = lazy(() => import('./pages/Personnel'));
 const AccessManagement = lazy(() => import('./pages/AccessManagement'));
@@ -82,6 +85,8 @@ const AdminUsage = lazy(() => import('./pages/admin/AdminUsage'));
 const AdminAiUsage = lazy(() => import('./pages/admin/AdminAiUsage'));
 const Support = lazy(() => import('./pages/Support'));
 const AdminSupport = lazy(() => import('./pages/admin/AdminSupport'));
+const AdminErrors = lazy(() => import('./pages/admin/AdminErrors'));
+const AdminSystemStatus = lazy(() => import('./pages/admin/AdminSystemStatus'));
 
 // Host classification — used to split SPA into Tenant/Admin/Full surfaces.
 // - admin.<APP_DOMAIN>     → admin SPA only (god dashboard, tenant management)
@@ -110,15 +115,8 @@ export function PageLoader() {
         >
             <h1 id="app-loading-title" className="sr-only">{loadingLabel}</h1>
             <div role="status" aria-label={loadingLabel} aria-live="polite">
-                <div aria-hidden="true" style={{
-                    width: 36, height: 36,
-                    border: '3px solid rgb(var(--n-accent) / 0.2)',
-                    borderTopColor: 'rgb(var(--n-accent))',
-                    borderRadius: '50%',
-                    animation: 'spin 0.8s linear infinite',
-                }} />
+                <NerythLogo state="loading" size={40} className="text-n-accent" />
             </div>
-            <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
         </main>
     );
 }
@@ -156,11 +154,14 @@ export function ProtectedRoute({ children }: { children: React.ReactNode }) {
     const token = useAuthStore((state) => state.token);
     const anonymousBootstrapStarted = useRef(false);
     const [anonymousBootstrapFailed, setAnonymousBootstrapFailed] = useState(false);
+    // A remembered sign-in that the server refused on reload or in a new tab: Login says the session ended.
+    const persistedSessionRefused = useRef(false);
     const location = useLocation();
 
     useEffect(() => {
         if (!persistenceHydrated || !isAuthenticated || !user || token) return;
-        void refreshAndHydrateSession().catch(() => {
+        void refreshAndHydrateSession().catch((error: unknown) => {
+            if (isSessionRefusal(error)) persistedSessionRefused.current = true;
             const current = useAuthStore.getState();
             if (
                 current.isAuthenticated
@@ -200,7 +201,7 @@ export function ProtectedRoute({ children }: { children: React.ReactNode }) {
 
     if (!isAuthenticated || !user) {
         return anonymousBootstrapFailed
-            ? <Navigate to="/login" replace state={{ from: location }} />
+            ? <Navigate to="/login" replace state={{ from: location, reason: persistedSessionRefused.current ? 'expired' : undefined }} />
             : <PageLoader />;
     }
 
@@ -304,9 +305,10 @@ export function TenantRoutes() {
                 <Route path="fleet" element={<LegacyFleetRedirect />} />
                 <Route path="facilities" element={<RequireNavigation navigationId="facilities"><AnimatedPage><Facilities /></AnimatedPage></RequireNavigation>} />
                 <Route path="facilities/:id" element={<RequireNavigation navigationId="facilities"><AnimatedPage><FacilityDetail /></AnimatedPage></RequireNavigation>} />
+                <Route path="facilities/:id/running-hours" element={<RequireNavigation navigationId="facilities"><AnimatedPage><RunningHoursEntry /></AnimatedPage></RequireNavigation>} />
                 <Route path="work-orders" element={<RequireNavigation navigationId="work-orders"><AnimatedPage><WorkOrders /></AnimatedPage></RequireNavigation>} />
                 <Route path="work-orders/:id" element={<RequireNavigation navigationId="work-orders"><AnimatedPage><WorkOrderDetail /></AnimatedPage></RequireNavigation>} />
-                <Route path="shift-handover" element={<ShiftHandoverRoute><AnimatedPage><ShiftHandover /></AnimatedPage></ShiftHandoverRoute>} />
+                {!isModuleHidden('shift-handover') && <Route path="shift-handover" element={<ShiftHandoverRoute><AnimatedPage><ShiftHandover /></AnimatedPage></ShiftHandoverRoute>} />}
                 <Route path="certificates" element={<RequireFeature feature="CERTIFICATES"><AnimatedPage><Certificates /></AnimatedPage></RequireFeature>} />
                 <Route path="certificates/new" element={<RequireFeature feature="CERTIFICATES"><AnimatedPage><CertificateCreate /></AnimatedPage></RequireFeature>} />
                 <Route path="certificates/:id" element={<RequireFeature feature="CERTIFICATES"><AnimatedPage><CertificateDetail /></AnimatedPage></RequireFeature>} />
@@ -332,8 +334,8 @@ export function TenantRoutes() {
                 <Route path="surveys/new" element={<RequireFeature feature="SURVEYS"><AnimatedPage><SurveyCreate /></AnimatedPage></RequireFeature>} />
                 <Route path="surveys/:id" element={<RequireFeature feature="SURVEYS"><AnimatedPage><SurveyDetail /></AnimatedPage></RequireFeature>} />
                 <Route path="surveys/:id/edit" element={<RequireFeature feature="SURVEYS"><AnimatedPage><SurveyCreate /></AnimatedPage></RequireFeature>} />
-                <Route path="compliance" element={<RequireFeature feature="COMPLIANCE"><AnimatedPage><Compliance /></AnimatedPage></RequireFeature>} />
-                <Route path="compliance/:id" element={<RequireFeature feature="COMPLIANCE"><AnimatedPage><ComplianceDetail /></AnimatedPage></RequireFeature>} />
+                {!isModuleHidden('compliance') && <Route path="compliance" element={<RequireFeature feature="COMPLIANCE"><AnimatedPage><Compliance /></AnimatedPage></RequireFeature>} />}
+                {!isModuleHidden('compliance') && <Route path="compliance/:id" element={<RequireFeature feature="COMPLIANCE"><AnimatedPage><ComplianceDetail /></AnimatedPage></RequireFeature>} />}
                 <Route path="purchase-orders" element={<RequireNavigation navigationId="purchase-orders"><AnimatedPage><PurchaseOrders /></AnimatedPage></RequireNavigation>} />
                 <Route path="material-requests" element={<RequireNavigation navigationId="material-requests"><AnimatedPage><MaterialRequests /></AnimatedPage></RequireNavigation>} />
                 <Route path="material-requests/:id" element={<RequireNavigation navigationId="material-requests"><AnimatedPage><MaterialRequestDetail /></AnimatedPage></RequireNavigation>} />
@@ -342,11 +344,11 @@ export function TenantRoutes() {
                 <Route path="purchase-orders/create" element={<Navigate to="/purchase-orders/new" replace />} />
                 <Route path="purchase-orders/:id" element={<RequireNavigation navigationId="purchase-orders"><AnimatedPage><PurchaseOrderDetail /></AnimatedPage></RequireNavigation>} />
                 {/* Faz 3 — A-07 SLAs, A-08 Checklists (admin-only write, read for all) */}
-                <Route path="sla" element={<Navigate to="/slas" replace />} />
+                {!isModuleHidden('sla') && <Route path="sla" element={<Navigate to="/slas" replace />} />}
                 {/* SLA status is readable by assigned managers; configuration
                     affordances stay exact-ADMIN inside the page. */}
-                <Route path="slas" element={<RequireFeature feature="SLA"><AnimatedPage><SLAs /></AnimatedPage></RequireFeature>} />
-                <Route path="checklists" element={<RequireNavigation navigationId="checklists"><AnimatedPage><Checklists /></AnimatedPage></RequireNavigation>} />
+                {!isModuleHidden('sla') && <Route path="slas" element={<RequireFeature feature="SLA"><AnimatedPage><SLAs /></AnimatedPage></RequireFeature>} />}
+                {!isModuleHidden('checklists') && <Route path="checklists" element={<RequireNavigation navigationId="checklists"><AnimatedPage><Checklists /></AnimatedPage></RequireNavigation>} />}
             </Route>
 
             {/* On tenant host, /admin/* falls through to 404 (sızıntı kapalı) */}
@@ -372,6 +374,8 @@ function AdminRoutes() {
                 <Route path="usage" element={<AdminUsage />} />
                 <Route path="ai-usage" element={<AdminAiUsage />} />
                 <Route path="support" element={<AdminSupport />} />
+                <Route path="errors" element={<AdminErrors />} />
+                <Route path="system" element={<AdminSystemStatus />} />
                 <Route path="tenants" element={<TenantList />} />
                 <Route path="tenants/new" element={<TenantCreate />} />
                 <Route path="users" element={<AdminUsers />} />
@@ -415,9 +419,10 @@ export function FullRoutes() {
                 <Route path="fleet" element={<LegacyFleetRedirect />} />
                 <Route path="facilities" element={<RequireNavigation navigationId="facilities"><AnimatedPage><Facilities /></AnimatedPage></RequireNavigation>} />
                 <Route path="facilities/:id" element={<RequireNavigation navigationId="facilities"><AnimatedPage><FacilityDetail /></AnimatedPage></RequireNavigation>} />
+                <Route path="facilities/:id/running-hours" element={<RequireNavigation navigationId="facilities"><AnimatedPage><RunningHoursEntry /></AnimatedPage></RequireNavigation>} />
                 <Route path="work-orders" element={<RequireNavigation navigationId="work-orders"><AnimatedPage><WorkOrders /></AnimatedPage></RequireNavigation>} />
                 <Route path="work-orders/:id" element={<RequireNavigation navigationId="work-orders"><AnimatedPage><WorkOrderDetail /></AnimatedPage></RequireNavigation>} />
-                <Route path="shift-handover" element={<ShiftHandoverRoute><AnimatedPage><ShiftHandover /></AnimatedPage></ShiftHandoverRoute>} />
+                {!isModuleHidden('shift-handover') && <Route path="shift-handover" element={<ShiftHandoverRoute><AnimatedPage><ShiftHandover /></AnimatedPage></ShiftHandoverRoute>} />}
                 <Route path="certificates" element={<RequireFeature feature="CERTIFICATES"><AnimatedPage><Certificates /></AnimatedPage></RequireFeature>} />
                 <Route path="certificates/new" element={<RequireFeature feature="CERTIFICATES"><AnimatedPage><CertificateCreate /></AnimatedPage></RequireFeature>} />
                 <Route path="certificates/:id" element={<RequireFeature feature="CERTIFICATES"><AnimatedPage><CertificateDetail /></AnimatedPage></RequireFeature>} />
@@ -443,8 +448,8 @@ export function FullRoutes() {
                 <Route path="surveys/new" element={<RequireFeature feature="SURVEYS"><AnimatedPage><SurveyCreate /></AnimatedPage></RequireFeature>} />
                 <Route path="surveys/:id" element={<RequireFeature feature="SURVEYS"><AnimatedPage><SurveyDetail /></AnimatedPage></RequireFeature>} />
                 <Route path="surveys/:id/edit" element={<RequireFeature feature="SURVEYS"><AnimatedPage><SurveyCreate /></AnimatedPage></RequireFeature>} />
-                <Route path="compliance" element={<RequireFeature feature="COMPLIANCE"><AnimatedPage><Compliance /></AnimatedPage></RequireFeature>} />
-                <Route path="compliance/:id" element={<RequireFeature feature="COMPLIANCE"><AnimatedPage><ComplianceDetail /></AnimatedPage></RequireFeature>} />
+                {!isModuleHidden('compliance') && <Route path="compliance" element={<RequireFeature feature="COMPLIANCE"><AnimatedPage><Compliance /></AnimatedPage></RequireFeature>} />}
+                {!isModuleHidden('compliance') && <Route path="compliance/:id" element={<RequireFeature feature="COMPLIANCE"><AnimatedPage><ComplianceDetail /></AnimatedPage></RequireFeature>} />}
                 <Route path="purchase-orders" element={<RequireNavigation navigationId="purchase-orders"><AnimatedPage><PurchaseOrders /></AnimatedPage></RequireNavigation>} />
                 <Route path="material-requests" element={<RequireNavigation navigationId="material-requests"><AnimatedPage><MaterialRequests /></AnimatedPage></RequireNavigation>} />
                 <Route path="material-requests/:id" element={<RequireNavigation navigationId="material-requests"><AnimatedPage><MaterialRequestDetail /></AnimatedPage></RequireNavigation>} />
@@ -452,9 +457,9 @@ export function FullRoutes() {
                 {/* v7.3 B4: '/create' used to fall through to ':id' → GET /api/purchase-orders/create → 500 + infinite spinner */}
                 <Route path="purchase-orders/create" element={<Navigate to="/purchase-orders/new" replace />} />
                 <Route path="purchase-orders/:id" element={<RequireNavigation navigationId="purchase-orders"><AnimatedPage><PurchaseOrderDetail /></AnimatedPage></RequireNavigation>} />
-                <Route path="sla" element={<Navigate to="/slas" replace />} />
-                <Route path="slas" element={<RequireFeature feature="SLA"><AnimatedPage><SLAs /></AnimatedPage></RequireFeature>} />
-                <Route path="checklists" element={<RequireNavigation navigationId="checklists"><AnimatedPage><Checklists /></AnimatedPage></RequireNavigation>} />
+                {!isModuleHidden('sla') && <Route path="sla" element={<Navigate to="/slas" replace />} />}
+                {!isModuleHidden('sla') && <Route path="slas" element={<RequireFeature feature="SLA"><AnimatedPage><SLAs /></AnimatedPage></RequireFeature>} />}
+                {!isModuleHidden('checklists') && <Route path="checklists" element={<RequireNavigation navigationId="checklists"><AnimatedPage><Checklists /></AnimatedPage></RequireNavigation>} />}
             </Route>
 
             <Route path="/admin/login" element={<AnimatedPage><AdminLogin /></AnimatedPage>} />
@@ -465,6 +470,8 @@ export function FullRoutes() {
                 <Route path="usage" element={<AdminUsage />} />
                 <Route path="ai-usage" element={<AdminAiUsage />} />
                 <Route path="support" element={<AdminSupport />} />
+                <Route path="errors" element={<AdminErrors />} />
+                <Route path="system" element={<AdminSystemStatus />} />
                 <Route path="tenants" element={<TenantList />} />
                 <Route path="tenants/new" element={<TenantCreate />} />
                 <Route path="users" element={<AdminUsers />} />

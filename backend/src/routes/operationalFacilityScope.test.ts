@@ -43,7 +43,6 @@ function enforceRole(minimumRole: string) {
 
 vi.mock('../middleware', () => ({
     authenticate: passThrough,
-    checkFacilityAccess: passThrough,
     requireRole: enforceRole,
     validateBomCreate: passThrough,
     validateBomUpdate: passThrough,
@@ -571,6 +570,23 @@ describe('operational facility scope', () => {
         })]);
     });
 
+    it('counts whole days overdue for a work order due part of a day ago', async () => {
+        vi.useFakeTimers({ now: new Date('2026-12-17T12:00:00.000Z'), toFake: ['Date'] });
+        // Due 21 Nov 00:00 is 26.5 days before the frozen clock: 26 days late, not 27.
+        db.workOrder.findMany.mockResolvedValueOnce([
+            { id: 'wo-2', workOrderNumber: 'WO-2', title: 'Late', priority: 'HIGH', dueDate: new Date('2026-11-21T00:00:00.000Z'), facility: { name: 'Dock' } },
+        ]);
+        const res = makeResponse();
+
+        try {
+            await getRouteHandler(dashboardRouter, 'get', '/overdue-work-orders')({ user: manager, query: {} } as any, res);
+        } finally {
+            vi.useRealTimers();
+        }
+
+        expect(res.body.data).toEqual([expect.objectContaining({ id: 'wo-2', daysOverdue: 26 })]);
+    });
+
     it('rejects overdue work orders for an unassigned facility before querying', async () => {
         const res = makeResponse();
 
@@ -688,7 +704,14 @@ describe('operational facility scope', () => {
         expect(db.certificate.count).toHaveBeenCalledWith({
             where: expect.objectContaining({
                 facilityId: { in: ['facility-1'] },
-                status: { in: ['ACTIVE', 'EXPIRING_SOON'] },
+                status: { in: ['ACTIVE', 'EXPIRING_SOON', 'EXPIRED'] },
+                expiryDate: { lte: expect.any(Date) },
+            }),
+        });
+        expect(db.certificate.count).toHaveBeenCalledWith({
+            where: expect.objectContaining({
+                facilityId: { in: ['facility-1'] },
+                expiryDate: { gt: expect.any(Date), lte: expect.any(Date) },
             }),
         });
         expect(db.$queryRaw).toHaveBeenCalledTimes(1);

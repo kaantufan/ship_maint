@@ -8,19 +8,19 @@ export const PUBLIC_ARTIFACT_EXTENSIONS = Object.freeze(new Set([
 const PUBLIC_TEXT_EXTENSIONS = new Set([
   '.html', '.css', '.js', '.svg', '.webmanifest', '.xml', '.txt',
 ]);
+// Extra public types, allowed only for files the opening-experience manifest pins by sha256 (scripts/landing/experience.mjs).
+const PINNED_ONLY_EXTENSIONS = new Set(['.hdr']);
 const AUTHORING_EXTENSIONS = new Set([...PUBLIC_ARTIFACT_EXTENSIONS, '.mjs', '.json']);
 const AUTHORING_TEXT_EXTENSIONS = new Set([...PUBLIC_TEXT_EXTENSIONS, '.mjs', '.json']);
 const PRIVATE_PUBLIC_SOURCE_FILES = new Set();
 const APPROVED_PUBLIC_DOT_PATHS = new Set(['.well-known/security.txt']);
 const BINARY_EXTENSIONS = new Set(['.avif', '.webp', '.jpg', '.png', '.woff2', '.ico']);
 const SOURCE_BINARY_PATTERNS = Object.freeze([
-  /(?:^|\/)img\/(?:hero|manifesto|end-frame)\.jpg$/,
-  /(?:^|\/)img\/roles\/(?:product-engineering|product-strategy)\.jpg$/,
-  /(?:^|\/)img\/sectors\/(?:denizcilik|enerji|genel|havacilik|insaat|lojistik|su-atik|tarim|telekom|tesis|uretim)\.jpg$/,
+  /(?:^|\/)img\/hero\.jpg$/,
   /(?:^|\/)fonts\/neryth-(?:display|mono|sans)-latin-ext\.woff2$/,
 ]);
 const PUBLIC_BINARY_PATTERNS = Object.freeze([
-  /^assets\/(?:hero|manifesto|end-frame|product-engineering|product-strategy|denizcilik|enerji|genel|havacilik|insaat|lojistik|su-atik|tarim|telekom|tesis|uretim)\.[a-f0-9]{10}\.jpg$/,
+  /^assets\/hero\.[a-f0-9]{10}\.jpg$/,
   /^assets\/neryth-(?:display|mono|sans)-latin-ext\.[a-f0-9]{10}\.woff2$/,
   /^assets\/favicon-(?:192|512)\.[a-f0-9]{10}\.png$/,
   /^assets\/favicon\.[a-f0-9]{10}\.ico$/,
@@ -55,14 +55,15 @@ function assertApprovedBinary(normalized, patterns, context) {
   }
 }
 
-export function assertPublicArtifactPath(file) {
+export function assertPublicArtifactPath(file, { pinned = false } = {}) {
   const normalized = normalizedPath(file);
   assertNoDotfile(normalized);
   const extension = path.posix.extname(normalized).toLowerCase();
-  if (!PUBLIC_ARTIFACT_EXTENSIONS.has(extension)) {
+  if (!PUBLIC_ARTIFACT_EXTENSIONS.has(extension) && !(pinned && PINNED_ONLY_EXTENSIONS.has(extension))) {
     throw new Error(`forbidden extension: public artifact ${normalized}`);
   }
-  assertApprovedBinary(normalized, PUBLIC_BINARY_PATTERNS, 'public');
+  // A pinned file's bytes are fixed by its sha256, so the name patterns for approved binaries do not apply to it.
+  if (!pinned) assertApprovedBinary(normalized, PUBLIC_BINARY_PATTERNS, 'public');
   return normalized;
 }
 

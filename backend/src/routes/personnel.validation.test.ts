@@ -34,11 +34,6 @@ vi.mock('../middleware/auth', () => ({
     invalidateUserCache: vi.fn(),
 }));
 
-vi.mock('../services/emailService', () => ({
-    sendPasswordResetEmail: vi.fn(),
-    sendVerificationEmail: vi.fn(),
-}));
-
 vi.mock('../socket/socketServer', () => ({
     disconnectPersonnelSockets: vi.fn(),
 }));

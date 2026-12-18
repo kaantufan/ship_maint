@@ -127,6 +127,24 @@ vi.mock('../pages/Register', () => ({ default: () => <div data-testid="register-
 vi.mock('../pages/NotFound', () => ({ default: () => <div data-testid="not-found-page">not found</div> }));
 
 import App, { FullRoutes, LegacyFleetRedirect, TenantRoutes } from '../App';
+import { CAPABILITY_KEYS, getNavigationItemForPath, isModuleHidden } from './capabilityRegistry';
+
+/** Routes that are not navigation items but belong to a hideable module. */
+const routeModules: Record<string, string> = { '/sla': 'sla', '/shift-handover': 'shift-handover' };
+function isHiddenRoute(path: string): boolean {
+    const id = routeModules[path] ?? getNavigationItemForPath(path)?.id;
+    return id !== undefined && isModuleHidden(id);
+}
+
+/** A hidden module's route is not registered, so App answers with its normal 404. */
+async function expectHiddenOrRendered(path: string, rendered: () => Promise<unknown>) {
+    if (isHiddenRoute(path)) {
+        expect(await screen.findByTestId('not-found-page')).toBeInTheDocument();
+        expect(screen.queryByTestId('authorized-feature-page')).not.toBeInTheDocument();
+        return;
+    }
+    await rendered();
+}
 
 /**
  * These are the tenant route-tree entry points that must never render a
@@ -258,7 +276,7 @@ describe('App route-tree capability fidelity', () => {
         expect(await screen.findByTestId('not-found-page')).toBeInTheDocument();
     });
 
-    it.each(protectedRoutePaths)(
+    it.each(protectedRoutePaths.filter((path) => !isHiddenRoute(path)))(
         'renders the accessible denial state instead of the protected page for %s',
         async (path) => {
             window.history.pushState({}, '', path);
@@ -269,7 +287,24 @@ describe('App route-tree capability fidelity', () => {
         },
     );
 
-    it.each(featureRouteCases)(
+    it.each([...protectedRoutePaths, '/sla', '/shift-handover'].filter(isHiddenRoute))(
+        'answers %s like a page that does not exist while its module is hidden, even with every capability',
+        async (path) => {
+            capabilityState.capabilities = Object.fromEntries(
+                Object.values(CAPABILITY_KEYS).map((key) => [key, true]),
+            );
+            capabilityState.hasAuthoritativeSnapshot = true;
+            featureState.features = { FLEET: true, CERTIFICATES: true, SURVEYS: true, COMPLIANCE: true, SLA: true };
+            useAuthStore.setState((state) => ({ user: { ...state.user!, role: 'ADMIN' } }));
+            window.history.pushState({}, '', path);
+            render(<App />);
+
+            expect(await screen.findByTestId('not-found-page')).toBeInTheDocument();
+            expect(screen.queryByTestId('authorized-feature-page')).not.toBeInTheDocument();
+        },
+    );
+
+    it.each(featureRouteCases.filter(({ path }) => !isHiddenRoute(path)))(
         'allows only the matching canonical feature/capability pair at %s',
         async ({ path, feature, capability, sector }) => {
             capabilityState.capabilities = { [capability]: true };
@@ -414,8 +449,10 @@ describe('App route-tree capability fidelity', () => {
         window.history.pushState({}, '', '/shift-handover');
         render(<App />);
 
-        expect(await screen.findByRole('alert')).toBeInTheDocument();
-        expect(screen.queryByTestId('authorized-feature-page')).not.toBeInTheDocument();
+        await expectHiddenOrRendered('/shift-handover', async () => {
+            expect(await screen.findByRole('alert')).toBeInTheDocument();
+            expect(screen.queryByTestId('authorized-feature-page')).not.toBeInTheDocument();
+        });
     });
 
     it('opens /shift-handover for VIEWER', async () => {
@@ -425,7 +462,9 @@ describe('App route-tree capability fidelity', () => {
         window.history.pushState({}, '', '/shift-handover');
         render(<App />);
 
-        expect(await screen.findByTestId('authorized-feature-page')).toHaveTextContent('shift-handover');
+        await expectHiddenOrRendered('/shift-handover', async () => {
+            expect(await screen.findByTestId('authorized-feature-page')).toHaveTextContent('shift-handover');
+        });
     });
 
     it('requires a selected facility before entering the canonical /assets route', async () => {

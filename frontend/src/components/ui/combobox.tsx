@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { cn } from '../../lib/utils';
 import { CaretDown as ChevronDown, X, MagnifyingGlass as Search } from '@phosphor-icons/react';
 import { foldForSearch } from '../../lib/format';
+import { useExitPresence } from '../../lib/motion';
 
 /**
  * Neryth 4.0 Combobox Component
@@ -42,6 +43,7 @@ export function Combobox({
 }: ComboboxProps) {
     const { t } = useTranslation();
     const [isOpen, setIsOpen] = React.useState(false);
+    const { mounted: listMounted, closing: listClosing } = useExitPresence(isOpen);
     const [search, setSearch] = React.useState('');
     const containerRef = React.useRef<HTMLDivElement>(null);
     const inputRef = React.useRef<HTMLInputElement>(null);
@@ -187,15 +189,16 @@ export function Combobox({
             </div>
 
             {/* Dropdown */}
-            {isOpen && (
+            {listMounted && (
                 <div
+                    data-closing={listClosing || undefined}
                     className={cn(
                         'absolute z-50 w-full mt-1',
                         'rounded-xl',
                         'bg-[rgb(var(--n-panel))]',
                         'border border-[rgb(var(--n-border))]/50',
                         'shadow-dropdown',
-                        'animate-slide-down'
+                        'menu-surface origin-top'
                     )}
                 >
                     {/* Search input */}
@@ -378,7 +381,7 @@ export function TagInput({
                         'bg-[rgb(var(--n-panel))]',
                         'border border-[rgb(var(--n-border))]/50',
                         'shadow-dropdown',
-                        'animate-slide-down'
+                        'menu-surface origin-top'
                     )}
                 >
                     <div className="p-1">

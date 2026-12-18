@@ -347,6 +347,38 @@ dbDescribe('planned work order generation on real PostgreSQL', () => {
             expect(ids).not.toContain(deleted.id);
         });
 
+        it('does not notify an assignee who is no longer assigned to the order facility', async () => {
+            vi.useRealTimers();
+            const t = await tenant({ withTechnician: true });
+            await prisma.workOrder.create({
+                data: {
+                    workOrderNumber: `WO-${suffix}-lost`, title: 'lost access', type: 'CORRECTIVE', status: 'OPEN', companyId: t.companyId,
+                    facilityId: t.facilityId, assignedToId: t.technicianId, createdById: t.adminId, dueDate: new Date(Date.now() - DAY),
+                },
+            });
+            await prisma.facilityAssignment.deleteMany({ where: { userId: t.technicianId!, facilityId: t.facilityId } });
+
+            await generatePlannedWorkOrders();
+
+            expect(await prisma.notification.count({ where: { companyId: t.companyId, type: 'WORK_ORDER_OVERDUE' } })).toBe(0);
+        });
+
+        it('does not notify a deactivated assignee', async () => {
+            vi.useRealTimers();
+            const t = await tenant({ withTechnician: true });
+            await prisma.workOrder.create({
+                data: {
+                    workOrderNumber: `WO-${suffix}-inactive`, title: 'inactive assignee', type: 'CORRECTIVE', status: 'OPEN', companyId: t.companyId,
+                    facilityId: t.facilityId, assignedToId: t.technicianId, createdById: t.adminId, dueDate: new Date(Date.now() - DAY),
+                },
+            });
+            await prisma.user.update({ where: { id: t.technicianId! }, data: { isActive: false } });
+
+            await generatePlannedWorkOrders();
+
+            expect(await prisma.notification.count({ where: { companyId: t.companyId, type: 'WORK_ORDER_OVERDUE' } })).toBe(0);
+        });
+
         it('does not generate work or overdue notifications for an archived (inactive) facility', async () => {
             vi.useRealTimers();
             const overdueIn = (t: { companyId: string; facilityId: string; technicianId: string | null; adminId: string }, tag: string) =>
@@ -378,14 +410,14 @@ dbDescribe('planned work order generation on real PostgreSQL', () => {
             expect(await workOrdersFor(t.partId)).toHaveLength(0);
         });
 
-        it('leaves a deactivated assignee out and keeps the order unassigned (DRAFT)', async () => {
+        it('leaves a deactivated assignee out and opens the order unassigned (OPEN)', async () => {
             const t = await tenant({ withTechnician: true });
             await prisma.user.update({ where: { id: t.technicianId! }, data: { isActive: false } });
 
             await generatePlannedWorkOrders();
 
             const [wo] = await workOrdersFor(t.partId);
-            expect(wo).toMatchObject({ assignedToId: null, status: 'DRAFT' });
+            expect(wo).toMatchObject({ assignedToId: null, status: 'OPEN' });
         });
     });
 

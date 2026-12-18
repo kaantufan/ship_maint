@@ -42,6 +42,8 @@ function db(row: unknown = notification()) {
     notification: { findFirst: vi.fn().mockResolvedValue(row) },
     materialRequest: { findFirst: vi.fn() },
     purchaseOrder: { findFirst: vi.fn() },
+    certificate: { findFirst: vi.fn() },
+    survey: { findFirst: vi.fn() },
   };
   return fake as typeof fake & TenantPrismaClient;
 }
@@ -55,6 +57,18 @@ describe('notification action-time authorization', () => {
       assignedToId: actor.id,
     });
     scope.assertEntityFacilityAccess.mockResolvedValue(undefined);
+  });
+
+  it('opens the Support page for a support reply without any facility check', async () => {
+    const tenant = db(notification({ type: 'SYSTEM_ALERT', metadata: { source: 'SUPPORT_THREAD', threadId: 'thread-1', actionUrl: '/support' } }));
+
+    await expect(authorizeNotificationAction(tenant, { ...actor, role: UserRole.REQUESTER }, 'notification-1')).resolves.toEqual({
+      actionUrl: '/support',
+      notificationId: 'notification-1',
+    });
+    expect(scope.assertEntityFacilityAccess).not.toHaveBeenCalled();
+    // Only the exact path: anything appended is still refused.
+    await expect(authorizeNotificationAction(db(notification({ metadata: { actionUrl: '/support/../admin' } })), actor, 'notification-1')).rejects.toBeInstanceOf(NotificationActionAuthorizationError);
   });
 
   it('returns a work-order deep link only after current tenant, user and facility revalidation', async () => {
@@ -158,6 +172,34 @@ describe('notification action-time authorization', () => {
       notificationId: 'notification-1',
       actionUrl: '/material-requests/33333333-3333-4333-8333-333333333333',
     });
+  });
+
+  it.each([
+    ['certificate', '/certificates/44444444-4444-4444-8444-444444444444'],
+    ['survey', '/surveys/44444444-4444-4444-8444-444444444444'],
+  ] as const)('opens a %s reminder only while the vessel is still visible to the reader', async (model, actionUrl) => {
+    const tenant = db(notification({ type: 'CERTIFICATE_EXPIRING', metadata: { actionUrl, facilityId: 'facility-1' } }));
+    tenant[model].findFirst.mockResolvedValue({ id: '44444444-4444-4444-8444-444444444444', facilityId: 'facility-1' });
+
+    await expect(authorizeNotificationAction(tenant, actor, 'notification-1'))
+      .resolves.toEqual({ notificationId: 'notification-1', actionUrl });
+    expect(tenant[model].findFirst).toHaveBeenCalledWith({
+      where: { id: '44444444-4444-4444-8444-444444444444', companyId: 'company-1' },
+      select: { id: true, facilityId: true },
+    });
+    expect(scope.assertEntityFacilityAccess).toHaveBeenCalledWith(tenant, actor, 'facility-1');
+
+    scope.assertEntityFacilityAccess.mockRejectedValueOnce(new Error('unassigned'));
+    await expect(authorizeNotificationAction(tenant, actor, 'notification-1'))
+      .rejects.toMatchObject({ code: 'NOTIFICATION_ACTION_FORBIDDEN' });
+
+    tenant[model].findFirst.mockResolvedValueOnce({ id: '44444444-4444-4444-8444-444444444444', facilityId: 'facility-2' });
+    await expect(authorizeNotificationAction(tenant, actor, 'notification-1'))
+      .rejects.toMatchObject({ code: 'NOTIFICATION_ACTION_SCOPE_CHANGED' });
+
+    tenant[model].findFirst.mockResolvedValueOnce(null);
+    await expect(authorizeNotificationAction(tenant, actor, 'notification-1'))
+      .rejects.toMatchObject({ code: 'NOTIFICATION_ACTION_FORBIDDEN' });
   });
 
   it.each([

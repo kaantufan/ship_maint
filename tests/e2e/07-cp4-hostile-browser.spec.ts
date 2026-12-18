@@ -388,24 +388,19 @@ test.describe('CP4-F hostile browser, authorization and accessibility', () => {
         await inventoryRequest;
     });
 
-    test('SLA disabled/enabled facilities expose an explicit A/B contract', async ({ page }, testInfo) => {
+    // SLA is listed in HIDDEN_MODULES (frontend/src/config/capabilityRegistry.ts).
+    // When it comes back, restore the disabled/enabled A/B checks from git history.
+    test('SLA stays hidden on SLA-disabled and SLA-enabled facilities', async ({ page }, testInfo) => {
         requireHostileFixture(testInfo, Boolean(managerUser && process.env.E2E_CP4_SLA_DISABLED_ID && process.env.E2E_CP4_SLA_ENABLED_ID), 'Requires manager credentials and two disposable facilities with SLA disabled/enabled.');
         await login(page, managerUser!);
-        await page.goto('/dashboard');
-        await selectFacility(page, process.env.E2E_CP4_SLA_DISABLED_ID!);
-        await page.goto('/slas');
-        await expect(page.getByRole('button', { name: /new sla|yeni sla/i })).toHaveCount(0);
-        await expect(page.locator('[data-testid="sla-disabled-state"], [role="alert"]')).toBeVisible();
-
-        await page.goto('/dashboard');
-        await selectFacility(page, process.env.E2E_CP4_SLA_ENABLED_ID!);
-        await page.goto('/slas');
-        await expect(page.getByRole('heading', { name: /sla configurations|sla yapılandırmaları/i })).toBeVisible();
-        // MANAGER is a status/breach reader, not a tenant SLA configurator.
-        // The page must be reachable without PersonnelManagerRoute, while
-        // create/edit/setup affordances remain exact-ADMIN only.
-        await expect(page.getByTestId('sla-create-btn')).toHaveCount(0);
-        await expect(page.getByRole('button', { name: /edit|düzenle/i })).toHaveCount(0);
+        for (const facilityId of [process.env.E2E_CP4_SLA_DISABLED_ID!, process.env.E2E_CP4_SLA_ENABLED_ID!]) {
+            await page.goto('/dashboard');
+            await selectFacility(page, facilityId);
+            await expect(page.locator('a[href="/slas"]')).toHaveCount(0);
+            await page.goto('/slas');
+            await expect(page.getByText('404', { exact: true })).toBeVisible();
+            await expect(page.getByTestId('sla-create-btn')).toHaveCount(0);
+        }
     });
 
     test('offline mutation remains rejected and an injected Electron bridge is ignored', async ({ page, context }, testInfo) => {

@@ -115,15 +115,28 @@ async function externalApiKeyAuth(req: Request, res: Response, next: NextFunctio
   if (typeof xApiKey === 'string' && xApiKey && !req.headers.authorization) {
     req.headers.authorization = `Bearer ${xApiKey}`;
   }
-  await authenticateApiKey(req, res, () => {
+  let authenticated = false;
+  await authenticateApiKey(req, res, () => { authenticated = true; });
+  if (!authenticated) return;
+  try {
+    // A key may name only active facilities when it is saved; one deactivated or deleted since then leaves its scope.
+    const companyId = req.user!.companyId;
+    const scoped = req.apiKeyFacilityIds || [];
+    const live = await getTenantPrisma(companyId).facility.findMany({
+      where: { id: { in: scoped }, isActive: true, deletedAt: null },
+      select: { id: true }});
+    const liveIds = new Set(live.map((facility) => facility.id));
     res.locals.apiKeyCtx = {
-      companyId: req.user!.companyId,
+      companyId,
       permissions: req.apiKeyPermissions || [],
-      facilityIds: req.apiKeyFacilityIds || [],
+      facilityIds: scoped.filter((id) => liveIds.has(id)),
       keyId: req.apiKeyId!,
       keyName: req.apiKeyName || 'API key'} satisfies ApiKeyContext;
-    next();
-  });
+  } catch (error) {
+    next(error);
+    return;
+  }
+  next();
 }
 
 // Apply unified API key auth (includes per-key rate limiting) to all routes

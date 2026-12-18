@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import logger from '../config/logger';
 import { buildErrorResponse } from '../utils/errors';
+import { setActivityContext, writeActivityEvent } from '../services/activityEventService';
 import {
     IMPERSONATION_TOKEN_TTL,
     ImpersonationHandoffUnavailableError,
@@ -29,6 +30,14 @@ router.post('/exchange', async (req: Request, res: Response) => {
             res.status(403).json(buildErrorResponse('IMPERSONATION_TENANT_MISMATCH', 'This impersonation link belongs to another tenant.'));
             return;
         }
+        // Support access starts here, when the one-time code is spent. The tenant sees that Neryth support
+        // entered, as whom and when; the operator's identity, address and stated reason stay in the god log.
+        setActivityContext(req, {
+            eventCode: 'SUPPORT_ACCESS_STARTED', category: 'USER_SESSION', entityType: 'User',
+            entityId: grant.user.id, entityLabel: grant.user.name,
+            safeMetadata: { targetRole: grant.user.role },
+        });
+        void writeActivityEvent(req, 'SUCCESS', { id: null, name: 'Neryth support', companyId: grant.companyId });
         res.json({
             success: true,
             data: {

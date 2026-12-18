@@ -124,7 +124,7 @@ Rate-limited per user: 5 req/min (anti-burst) + 100/day (anti-abuse).
 
 **AI** — LangChain (OpenAI provider, Anthropic + Ollama factories available), pgvector embeddings (text-embedding-3-small)
 
-**Infra** — Docker Compose, Caddy 2.10+, current DataHost origin, Hostinger cutover candidate, Cloudflare DNS + proxy
+**Infra** — Docker Compose, Caddy 2.10+, Hostinger VPS origin in Germany (DataHost retired), Cloudflare DNS + proxy
 
 ---
 
@@ -328,7 +328,7 @@ node scripts/check-i18n-parity.js --strict
 
 ## Deployment
 
-### Production (DataHost + Cloudflare)
+### Production (Hostinger VPS, Germany + Cloudflare)
 
 ```bash
 # Deploy only an exact commit that passed the release gates

@@ -96,7 +96,7 @@ test('the approved public source contains all seven bilingual policy pairs', () 
   assert.deepEqual(gate.missingDocuments, []);
 });
 
-test('public terms and refund policies keep evaluation approval, describe the open Free plan, and defer paid pricing', () => {
+test('public terms and refund policies keep evaluation approval, describe the open Free plan, and point to the published list prices', () => {
   for (const locale of ['tr', 'en']) {
     const terms = LEGAL_DOCUMENTS.find((entry) => entry.id === 'terms' && entry.locale === locale);
     const refunds = LEGAL_DOCUMENTS.find((entry) => entry.id === 'refunds' && entry.locale === locale);
@@ -108,9 +108,22 @@ test('public terms and refund policies keep evaluation approval, describe the op
     assert.match(termsText, locale === 'tr' ? /onay tarihinden itibaren 30 gün/i : /30 days from administrator approval/i);
     assert.match(termsText, locale === 'tr' ? /Free paketle açık kayıt/ : /open sign-up on the Free plan/);
     assert.match(termsText, locale === 'tr' ? /Free paket geçerlidir: kart istemez, süre sınırı yoktur/ : /Free plan applies: it requires no card, has no time limit/);
-    assert.match(termsText, locale === 'tr' ? /toplam üç kullanıcı, 250 MiB/ : /three total users, 250 MiB/);
+    assert.match(termsText, locale === 'tr' ? /üç operasyon kullanıcısı ve 100 ekipman kaydı içerir; depolama ve AI Assist kullanım sınırları hesabın “Abonelik” sayfasında/ : /three operation users, and 100 equipment records; storage and AI Assist usage limits are the values shown on the Subscription page/);
+    // Pilot: started by Neryth on a Free workspace, once per workspace and per tax number, with the Professional limits; data kept at the end.
+    assert.match(termsText, locale === 'tr' ? /başlattığı günden itibaren 30 gün/ : /30 days from the day Neryth starts it/);
+    assert.match(termsText, locale === 'tr' ? /yalnızca bir kez/ : /only once/);
+    assert.match(termsText, locale === 'tr' ? /vergi numarasıyla tanınan her şirket/ : /each company identified by its tax number/);
+    assert.match(termsText, locale === 'tr' ? /Professional paketin sınırlarıyla çalışır/ : /limits of the Professional package/);
+    assert.match(termsText, locale === 'tr' ? /25 operasyon kullanıcısı ve 10\.000 ekipman kaydı\. Pilot süresince Professional paketinin özellikleri açılır; depolama ve AI Assist kullanım sınırları hesabın “Abonelik” sayfasında gösterilen değerlerdir ve pilot boyunca adil kullanım kapsamında uygulanır/ : /25 operation users, and 10,000 equipment records\. The Professional package features are open for the duration of the pilot; storage and AI Assist usage limits are the values shown on the Subscription page of the account and apply during the pilot under fair use/);
+    // The site never promises a storage or AI Assist quantity: production has one shared storage ceiling, and the in-app Subscription page is authoritative.
+    assert.doesNotMatch(termsText, /\b\d[\d.,]*\s?(?:GB|GiB|MiB)\b|\b\d[\d.,]*\s+AI Assist/);
+    assert.doesNotMatch(termsText, locale === 'tr' ? /en fazla 15 gemi|beş kullanıcı|gemi başına/ : /up to 15 vessels|five users per site|per-vessel/);
+    assert.doesNotMatch(`${termsText} ${refundsText}`, /Fleet Pro|Fleet Pilot|Filo pilotu/);
+    assert.match(`${termsText} ${refundsText}`, locale === 'tr' ? /veriler silinmez/ : /not deleted/);
+    assert.doesNotMatch(termsText, locale === 'tr' ? /toplam iki kullanıcı/ : /two total users/);
     assert.doesNotMatch(termsText, locale === 'tr' ? /E-posta doğrulaması talebi manuel yönetici onayına iletir;/ : /E-mail verification submits the Evaluation request for manual administrator approval;/);
-    assert.match(`${termsText} ${refundsText}`, locale === 'tr' ? /daha sonra duyurulacaktır/i : /announced later/i);
+    assert.match(`${termsText} ${refundsText}`, locale === 'tr' ? /liste fiyatları fiyatlandırma sayfasında yayımlanır/i : /list prices are published on the pricing page/i);
+    assert.doesNotMatch(`${termsText} ${refundsText}`, locale === 'tr' ? /daha sonra duyurulacaktır|Team, Pro/i : /announced later|Team, Pro/i);
     assert.doesNotMatch(`${termsText} ${refundsText}`, /\bCore\b|\bComplete\b|verified activation|doğrulanmış aktivasyon/i);
   }
 });

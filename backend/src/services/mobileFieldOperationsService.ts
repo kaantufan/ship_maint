@@ -33,6 +33,7 @@ import {
     assertMobileWorkReviewRole,
     assertMobileWorkReadRole,
     MOBILE_FIELD_CAPABILITIES,
+    mobileExecutesAnyWorkOrder,
     mobileRequestScope,
     mobileWorkOrderScope,
     requireMobileCapability,
@@ -182,7 +183,8 @@ function publicWorkOrder(row: MobileWorkOrderRow, role: UserRole) {
         })),
         comments: (row.comments ?? []).slice(0, 50).map((comment) => ({
             id: comment.id,
-            content: comment.content,
+            // A web photo-only comment has no text; installed apps require non-empty content.
+            content: comment.content.trim() ? comment.content : 'Photo attached',
             authorName: comment.userNameSnapshot ?? null,
             createdAt: asIso(comment.createdAt),
         })),
@@ -855,6 +857,13 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
                 await assertCurrentFieldDevice(tx, currentAuth, authority.databaseNow);
                 assertMobileWorkReviewRole(currentAuth);
                 const resolvedFacility = await resolveFacility(tx, currentAuth, command.facilityId);
+                // The web review's order: user, then facility and assignment. The account lock above
+                // holds the user row only when the company has a subscription, so lock it here too.
+                await tx.$queryRaw(Prisma.sql`
+                    SELECT "id" FROM "users"
+                    WHERE "id" = ${currentAuth.user.id} AND "companyId" = ${currentAuth.user.companyId}
+                    FOR UPDATE
+                `);
                 const facility = await lockCurrentFieldFacility(tx, currentAuth, resolvedFacility);
                 requireMobileCapability(facility, MOBILE_FIELD_CAPABILITIES.WORK_WRITE);
 
@@ -1046,6 +1055,10 @@ export function createMobileFieldOperationsService(dependencies: DomainDependenc
                     throw new MobileApiError(409, 'MOBILE_VERSION_CONFLICT', 'Work order changed before the command was submitted');
                 }
                 if (command.command === 'DEFER' || command.command === 'RESUME') {
+                    // Pausing and resuming is execution: the web rule (assignee, WORK_ORDER_MANAGE, admin).
+                    if (!mobileExecutesAnyWorkOrder(currentAuth.user) && loaded.row.assignedToId !== currentAuth.user.id) {
+                        throw new MobileApiError(403, 'MOBILE_WORK_EXECUTION_FORBIDDEN', 'Only the assignee or a work-order manager can change this work order');
+                    }
                     const updated = await tx.workOrder.updateMany({
                         where: {
                             ...mobileWorkOrderScope(currentAuth, command.facilityId, workOrderId),

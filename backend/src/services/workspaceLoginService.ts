@@ -39,6 +39,7 @@ export interface WorkspaceLoginCandidate {
 export type WorkspaceLoginPreparation =
     | { kind: 'direct'; candidate: WorkspaceLoginCandidate }
     | { kind: 'invalid' }
+    | { kind: 'company_inactive' }
     | {
         kind: 'selection_required';
         workspaceSelectionToken: string;
@@ -120,12 +121,12 @@ export class WorkspaceLoginService {
         const overflow = discovered.length > MAX_PASSWORD_COMPARISONS;
         const candidates = discovered.slice(0, MAX_PASSWORD_COMPARISONS);
         // One compare per candidate, at least one (dummy hash) so an unknown
-        // email costs the same as a single-membership email.
-        const passwordMatches = await Promise.all(
-            Array.from({ length: Math.max(1, candidates.length) }, (_, index) => (
-                bcrypt.compare(password, candidates[index]?.passwordHash ?? DUMMY_BCRYPT_HASH)
-            )),
-        );
+        // email costs the same as a single-membership email. One after another, never stopping
+        // early: bcryptjs blocks the event loop ~100 ms per chunk, and in parallel all 8 chunks ran back to back.
+        const passwordMatches: boolean[] = [];
+        for (let index = 0; index < Math.max(1, candidates.length); index += 1) {
+            passwordMatches.push(await bcrypt.compare(password, candidates[index]?.passwordHash ?? DUMMY_BCRYPT_HASH));
+        }
 
         // Do not allow an overflow condition to reveal that the account has
         // more memberships than the supported bounded authentication window.
@@ -151,7 +152,17 @@ export class WorkspaceLoginService {
         });
 
         if (valid.length === 0) {
-            return { kind: 'invalid' };
+            // Only a caller who knows the password can reach this distinction, after the same
+            // compares: a matched, live, eligible user whose company is not active is told so.
+            // A deactivated, deleted or otherwise ineligible user stays `invalid`.
+            const companyInactive = candidates.some((candidate, index) => (
+                passwordMatches[index]
+                && candidate.isActive
+                && candidate.deletedAt === null
+                && isUserAuthenticationEligible(candidate)
+                && !isCompanyAuthenticationEligible(candidate.company)
+            ));
+            return { kind: companyInactive ? 'company_inactive' : 'invalid' };
         }
         if (valid.length === 1) {
             const [{ userId, companyId, passwordHashDigest }] = valid;

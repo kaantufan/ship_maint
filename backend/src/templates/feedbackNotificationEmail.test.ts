@@ -22,6 +22,7 @@ describe('renderFeedbackNotificationEmail', () => {
         expect(result.html).toContain('&lt;img src=x onerror=alert(1)&gt;');
         expect(result.html).toContain('&lt;a href=&quot;javascript:alert(5)&quot;&gt;');
         expect(result.html).not.toContain('View Feedback</a>');
+        expect(result.html).toMatch(/^<!DOCTYPE html>\n<html lang="en">\n<head><meta charset="utf-8" \/>/);
     });
 
     it('allows only HTTPS or loopback HTTP application links and rewrites the path', () => {
@@ -53,7 +54,7 @@ describe('renderFeedbackNotificationEmail', () => {
             appUrl: 'http://evil.example/anything',
         });
 
-        expect(production.html).toContain('https:&#x2F;&#x2F;app.neryth.com&#x2F;settings?tab=feedback');
+        expect(production.html).toContain('href="https://app.neryth.com/settings?tab=feedback"');
         expect(production.text).toContain('https://app.neryth.com/settings?tab=feedback');
         expect(loopback.text).toContain('http://localhost:5173/settings?tab=feedback');
         expect(remoteHttp.html).not.toContain('View Feedback</a>');

@@ -268,10 +268,19 @@ export interface Facility extends BaseEntity {
   slaEnabled: boolean;
 }
 
+// Machine templates a system can be drawn as in the dashboard room (registry keys of the 3D library).
+// backend/src/middleware/validators.ts keeps a copy for the runtime check; a test keeps the two equal.
+export const SYSTEM_KINDS = [
+  'dizel', 'jenset', 'motor', 'disli', 'pompa', 'yangin', 'kompresor', 'separator', 'dtank', 'ytank',
+  'esanjor', 'kazan', 'chiller', 'ahu', 'pano', 'trafo', 'nasel', 'konveyor', 'palanga',
+] as const;
+export type SystemKind = (typeof SYSTEM_KINDS)[number];
+
 // System (sub-system of a facility)
 export interface System extends BaseEntity {
   name: string;
   description?: string;
+  kind?: SystemKind | null;
   facilityId: string;
   companyId: string;
 }

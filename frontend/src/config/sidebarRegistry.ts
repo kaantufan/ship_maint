@@ -18,7 +18,9 @@ import {
     FileText,
     Buildings as Building2,
     TreeStructure,
+    ListPlus,
     Package,
+    ShoppingCart,
     Truck,
     ChartBar as BarChart3,
     Users,
@@ -31,7 +33,9 @@ import {
     type UserRole,
 } from '../store/authStore';
 import {
+    CAPABILITY_KEYS,
     hasCapability,
+    isModuleHidden,
     isNavigationItemVisibleForSector,
     projectNavigationItem,
     type CapabilityKey,
@@ -73,6 +77,8 @@ export interface SidebarItemDef {
     requiresTenantAdmin?: boolean;
     /** Facility-scoped opt-in module; hidden unless explicitly enabled. */
     requiresSlaModule?: boolean;
+    /** Not listed for an actor who holds this capability (the route stays open). */
+    hiddenWhenCapability?: CapabilityKey;
     dataTour?: string;
 }
 
@@ -134,13 +140,13 @@ const SIDEBAR_ITEM_METADATA: SidebarItemPresentationDef[] = [
     },
     {
         id: 'purchase-orders',
-        icon: ClipboardList,
+        icon: ShoppingCart,
         group: 'ASSETS',
         minimumRole: 'VIEWER',
     },
     {
         id: 'material-requests',
-        icon: Package,
+        icon: ListPlus,
         group: 'ASSETS',
     },
 
@@ -190,6 +196,9 @@ const SIDEBAR_ITEM_METADATA: SidebarItemPresentationDef[] = [
         id: 'personnel',
         icon: Users,
         group: 'MANAGEMENT',
+        // One menu entry for people: a tenant admin starts at Access
+        // Management, whose header links to Personnel (duties, devices).
+        hiddenWhenCapability: CAPABILITY_KEYS.TENANT_ACCESS_MANAGE,
     },
     {
         id: 'access-management',
@@ -253,7 +262,9 @@ export function getSidebarItemsForSector(
     if (!modules?.capabilities) return [];
     const items = SIDEBAR_ITEMS.filter((it) => {
         if (it.group !== group) return false;
+        if (isModuleHidden(it.id)) return false;
         if (!hasCapability(modules.capabilities, it.capability)) return false;
+        if (it.hiddenWhenCapability && hasCapability(modules.capabilities, it.hiddenWhenCapability)) return false;
         if (it.facilityContext === 'required' && !modules.facilityId) {
             return false;
         }

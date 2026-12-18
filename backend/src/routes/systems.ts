@@ -20,6 +20,7 @@ type SystemCreateTransaction = {
             data: {
                 name: string;
                 description: string | null;
+                kind: string | null;
                 facilityId: string;
                 companyId: string;
             };
@@ -35,6 +36,7 @@ type SystemCreateDatabase = {
 type SystemCreateInput = {
     name: string;
     description: string | null;
+    kind?: string | null;
     facilityId: string;
 };
 
@@ -74,6 +76,7 @@ export async function createSystemInActiveFacility(
             data: {
                 name: input.name,
                 description: input.description,
+                kind: input.kind ?? null,
                 facilityId: input.facilityId,
                 companyId,
             },
@@ -184,10 +187,11 @@ router.post('/',
 
             const companyId = req.user!.companyId;
             const db = getTenantPrisma(companyId);
-            const { name, description: rawDesc, facilityId } = req.body;
+            const { name, description: rawDesc, facilityId, kind } = req.body;
             const result = await createSystemInActiveFacility(db, companyId, {
                 name,
                 description: rawDesc?.trim() || null,
+                kind: kind || null,
                 facilityId,
             });
             if (result.outcome === 'not_found') {
@@ -228,16 +232,17 @@ router.put('/:id',
                 where: { id: req.params.id, deletedAt: null }
             });
             if (!existing) {
-                res.status(404).json({ success: false, error: 'System not found' });
+                res.status(404).json({ success: false, error: { code: 'SYSTEM_NOT_FOUND', message: 'System not found' } });
                 return;
             }
 
-            const { name, description: rawDesc } = req.body;
+            const { name, description: rawDesc, kind: rawKind } = req.body;
             const description = rawDesc !== undefined ? (rawDesc?.trim() || null) : undefined;
+            const kind = rawKind !== undefined ? (rawKind || null) : undefined;
 
             const system = await db.system.update({
                 where: { id: req.params.id },
-                data: { name, description }
+                data: { name, description, kind }
             });
 
             res.json({ success: true, data: system });
@@ -259,7 +264,7 @@ router.delete('/:id',
                 where: { id: req.params.id, deletedAt: null }
             });
             if (!existing) {
-                res.status(404).json({ success: false, error: 'System not found' });
+                res.status(404).json({ success: false, error: { code: 'SYSTEM_NOT_FOUND', message: 'System not found' } });
                 return;
             }
 

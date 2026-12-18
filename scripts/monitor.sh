@@ -11,6 +11,8 @@ LOG_FILE="${PROJECT_DIR}/logs/monitor.log"
 
 # shellcheck source=scripts/lib/monitor-status.sh
 source "${SCRIPT_DIR}/lib/monitor-status.sh"
+# shellcheck source=scripts/lib/monitor-report.sh
+source "${SCRIPT_DIR}/lib/monitor-report.sh"
 # shellcheck source=scripts/lib/tls-certificate-probe.sh
 source "${SCRIPT_DIR}/lib/tls-certificate-probe.sh"
 # shellcheck source=scripts/lib/load-env-file-without-eval.sh
@@ -20,9 +22,18 @@ source "${SCRIPT_DIR}/lib/backup-manifest.sh"
 
 mkdir -p "$(dirname "$LOG_FILE")"
 
+# Snapshot the caller's deploy/rollback signals before .env loads: only deploy.sh
+# may make the scheduler result log-only (.env may still set CHECK_RELEASE_IDENTITY
+# for its other uses). The snapshot name itself is protected from .env below.
+if [ -n "${MONITOR_EXPECTED_RELEASE_SHA:-}" ] || [ "${CHECK_RELEASE_IDENTITY:-true}" != true ]; then
+    MONITOR_SCHEDULER_LOG_ONLY=true
+else
+    MONITOR_SCHEDULER_LOG_ONLY=false
+fi
+
 if [ -f "${PROJECT_DIR}/.env" ]; then
     load_env_file_without_eval "${PROJECT_DIR}/.env" \
-        'LOG_FILE MONITOR_EXPECTED_RELEASE_SHA MONITOR_EXPECTED_BACKEND_IMAGE_ID MONITOR_EXPECTED_WORKER_IMAGE_ID MONITOR_EXPECTED_FRONTEND_IMAGE_ID'
+        'LOG_FILE MONITOR_EXPECTED_RELEASE_SHA MONITOR_EXPECTED_BACKEND_IMAGE_ID MONITOR_EXPECTED_WORKER_IMAGE_ID MONITOR_EXPECTED_FRONTEND_IMAGE_ID MONITOR_SCHEDULER_LOG_ONLY'
 fi
 
 APP_DOMAIN="${APP_DOMAIN:-localhost}"
@@ -52,6 +63,7 @@ TLS_MIN_VALID_SECONDS="${TLS_MIN_VALID_SECONDS:-604800}"
 TLS_CONNECT_TIMEOUT_SECONDS="${TLS_CONNECT_TIMEOUT_SECONDS:-12}"
 MONITOR_LOCAL_PROBE_TIMEOUT_SECONDS="${MONITOR_LOCAL_PROBE_TIMEOUT_SECONDS:-15}"
 ALERT_EMAIL_TO="${ALERT_EMAIL_TO:-}"
+ALERT_REPEAT_INTERVAL_SECONDS="${ALERT_REPEAT_INTERVAL_SECONDS:-7200}"
 if [ "$NODE_ENV" = production ]; then
     ALERT_EMAIL_REQUIRED="${ALERT_EMAIL_REQUIRED:-true}"
     SENTRY_PROBE_REQUIRED="${SENTRY_PROBE_REQUIRED:-true}"
@@ -67,7 +79,14 @@ command -v flock >/dev/null 2>&1 || { echo 'flock is required for monitor serial
 exec 9>"${PROJECT_DIR}/logs/.monitor.lock"
 flock -n 9 || { echo 'Another production monitor run is active.' >&2; exit 75; }
 
+# Failed-check lines of this run (also written from check subshells); they form
+# the alert signature, so a repeat of the same outage is not mailed every run.
+# If mktemp fails the file stays empty: no signature, so every failure is mailed as before.
+FAILED_CHECKS_FILE=$(mktemp "${TMPDIR:-/tmp}/neryth-monitor-failed.XXXXXX" 2>/dev/null) || FAILED_CHECKS_FILE=""
+trap '[ -z "$FAILED_CHECKS_FILE" ] || rm -f -- "$FAILED_CHECKS_FILE"' EXIT
+
 log() {
+    case "$1" in "❌"*) [ -z "$FAILED_CHECKS_FILE" ] || printf '%s\n' "$1" >> "$FAILED_CHECKS_FILE" ;; esac
     echo "[${TIMESTAMP}] $1" | tee -a "$LOG_FILE"
 }
 
@@ -452,7 +471,7 @@ check_numeric_configuration() {
     local name
     for name in BACKUP_MAX_AGE_SECONDS WAL_ARCHIVE_MAX_AGE_SECONDS \
         PITR_LOCAL_MAX_AGE_SECONDS WAL_SPOOL_MAX_BYTES QUEUE_WAITING_MAX \
-        QUEUE_FAILED_MAX QUEUE_OLDEST_MAX_AGE_SECONDS CLAMAV_MAX_SIGNATURE_AGE_HOURS SENDGRID_MONITOR_MAX_AGE_SECONDS TLS_MIN_VALID_SECONDS TLS_CONNECT_TIMEOUT_SECONDS MONITOR_LOCAL_PROBE_TIMEOUT_SECONDS; do
+        QUEUE_FAILED_MAX QUEUE_OLDEST_MAX_AGE_SECONDS CLAMAV_MAX_SIGNATURE_AGE_HOURS SENDGRID_MONITOR_MAX_AGE_SECONDS ALERT_REPEAT_INTERVAL_SECONDS TLS_MIN_VALID_SECONDS TLS_CONNECT_TIMEOUT_SECONDS MONITOR_LOCAL_PROBE_TIMEOUT_SECONDS; do
         if ! is_positive_integer "${!name}"; then
             log "❌ Monitor configuration: ${name} must be a positive integer"
             return 1
@@ -700,7 +719,7 @@ redis_command() {
 check_queue_lag() {
     local queue waiting failed first_id last_id first_ts last_ts oldest_ts now_ms age_seconds
     now_ms=$(($(date -u +%s) * 1000))
-    for queue in document-processing document-malware-scan prediction-calculation pdf-generation; do
+    for queue in document-processing document-malware-scan pdf-generation; do
         waiting=$(redis_command LLEN "bull:${queue}:wait" || true)
         failed=$(redis_command ZCARD "bull:${queue}:failed" || true)
         [[ "$waiting" =~ ^[0-9]+$ && "$failed" =~ ^[0-9]+$ ]] || {
@@ -779,6 +798,78 @@ check_sendgrid_monitor_freshness() {
     log "✅ SendGrid monitor: fresh (${age}s)"
 }
 
+# A refused or ambiguous submission ends DEAD_LETTER or QUARANTINED and nobody is told (a password
+# reset answers "queued" either way), so any such e-mail row of the last 24 hours is a failure:
+# - QUARANTINED: the submission result is unknown (includes the recipient-lock timeout);
+# - DEAD_LETTER on a submission failure (EMAIL_*, *SUBMISSION_FAILED, *INTERNAL_FAILURE), a missing
+#   secret (JWT_SECRET_REQUIRED*) or a row the sender refused as malformed (INVALID_*, *_INVALID: e.g.
+#   an operator notice whose admin origin drifted, so that notice is lost);
+# - a mail that never left because its transport is off (SENDGRID_INVITATION_SENDER_DISABLED and the
+#   other transport-unavailable codes): those stay PENDING and are retried, never dead-lettered.
+# Not counted: the recipient-lock codes (the row stays PENDING and is sent on a later drain), an
+# expired, superseded or already-confirmed action, a recipient who left or lost access, a missing
+# address, the deliberate EMAIL_COMPLAINT_SUPPRESSED and SECURITY_ACTION_SUPERSEDED_OR_INVALID (a newer
+# action replaced this one).
+check_email_delivery_failures() {
+    local count
+    count=$(run_monitor_local_probe docker compose -f "$COMPOSE_FILE" exec -T db \
+        psql -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-neryth}" -At -c \
+        "SELECT count(*) FROM \"notification_outbox\" WHERE \"channel\" = 'EMAIL' AND \"createdAt\" >= CURRENT_TIMESTAMP - INTERVAL '24 hours' AND (\"status\" = 'QUARANTINED' OR (\"status\" = 'DEAD_LETTER' AND \"lastError\" ~ '^(EMAIL_|INVALID_|JWT_SECRET_REQUIRED)|(SUBMISSION_FAILED|INTERNAL_FAILURE|_INVALID)\$' AND \"lastError\" NOT IN ('EMAIL_COMPLAINT_SUPPRESSED', 'SECURITY_ACTION_SUPERSEDED_OR_INVALID')) OR (\"status\" IN ('PENDING', 'DEAD_LETTER') AND \"lastError\" IN ('SENDGRID_INVITATION_SENDER_DISABLED', 'SENDGRID_INVITATION_SMTP_UNAVAILABLE', 'INVITATION_SMTP_UNAVAILABLE', 'SENDGRID_INVITATION_CORRELATION_INVALID')));" \
+        2>/dev/null) || { log "❌ E-mail delivery: outbox counts unavailable"; return 1; }
+    [[ "$count" =~ ^[0-9]+$ ]] || { log "❌ E-mail delivery: outbox counts unavailable"; return 1; }
+    if [ "$count" -gt 0 ]; then
+        log "❌ E-mail delivery: ${count} e-mail(s) of the last 24 hours not delivered (dead-lettered, quarantined or held by a disabled transport)"
+        return 1
+    fi
+    log "✅ E-mail delivery: every e-mail of the last 24 hours was delivered or is still being retried"
+}
+
+# pg-boss runs inside the API process and a failed start is only logged, so judge
+# the scheduler by its own history: every scheduled job needs a completed run
+# within its cron period plus slack. pg-boss rewrites pgboss.schedule.updated_on
+# on every successful start, so a job registered inside its window counts as
+# fresh (first enablement, writes re-enabled, a newly added job). Keep the list
+# in step with JOBS in backend/src/services/jobQueue.ts (monitor-status.test.cjs
+# enforces it).
+check_job_scheduler() {
+    local result name max_age row age last stale=0
+    if [ "${CUTOVER_WRITE_MODE:-blocked}" != enabled ]; then
+        log "ℹ️  Job scheduler: quiesced while CUTOVER_WRITE_MODE=${CUTOVER_WRITE_MODE:-blocked}"
+        return 0
+    fi
+    result=$(run_monitor_local_probe docker compose -f "$COMPOSE_FILE" exec -T db \
+        psql -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-neryth}" -AtF '|' -c \
+        "SELECT s.name, EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - GREATEST(s.updated_on, c.last_ok)))::bigint, COALESCE(f.state::text, 'none') FROM pgboss.schedule s LEFT JOIN LATERAL (SELECT max(completed_on) AS last_ok FROM pgboss.job WHERE name = s.name AND state = 'completed') c ON true LEFT JOIN LATERAL (SELECT state FROM pgboss.job WHERE name = s.name AND state IN ('completed', 'failed') ORDER BY completed_on DESC LIMIT 1) f ON true;" \
+        2>/dev/null) || { log "❌ Job scheduler: pg-boss job history unavailable"; return 1; }
+    while read -r name max_age; do
+        row=$(awk -F'|' -v job="$name" '$1 == job { print $2 "|" $3 }' <<< "$result")
+        age="${row%%|*}"
+        last="${row#*|}"
+        # A terminal failure (pg-boss sets completed_on, keeps it 7 days) is never
+        # excused by the registration grace: restarts must not hide a nightly failure.
+        if [ "$last" = failed ]; then
+            log "❌ Job scheduler: ${name} failed on its latest finished run"
+            stale=1
+        elif [[ ! "$age" =~ ^[0-9]+$ ]] || [ "$age" -gt "$max_age" ]; then
+            log "❌ Job scheduler: ${name} has no successful run or fresh registration in the last ${max_age}s"
+            stale=1
+        fi
+    done <<'JOBS'
+maintenance-notifications 25200
+work-order-generation 93600
+procurement-outbox-drain 900
+sendgrid-deliverability-monitor 900
+sendgrid-daily-escalation 93600
+storage-deletion-reconcile 900
+subscription-lifecycle-reconcile 7200
+self-service-verification-commands 900
+error-tracking-retention 93600
+certificate-survey-expiry 93600
+JOBS
+    [ "$stale" -eq 0 ] || return 1
+    log "✅ Job scheduler: every scheduled job ran within its window"
+}
+
 # Probe URLs can carry provider secrets. Put them in a short-lived owner-only
 # curl config so they never appear in the process argument list or monitor log.
 curl_secret_url() {
@@ -814,8 +905,51 @@ check_sentry_probe() {
     log "✅ Sentry probe: OK"
 }
 
+# Alert throttling: the same failure signature is mailed at most once per
+# ALERT_REPEAT_INTERVAL_SECONDS; a changed signature is mailed at once and the
+# state is cleared when every check is green. Any doubt about the state file
+# (missing, unsafe, unreadable, unwritable) means the alert is sent.
+alert_state_file() {
+    printf '%s\n' "${STATE_DIR}/last-failure-alert"
+}
+
+# Digits are masked so ages, counters and ports do not change the signature.
+alert_signature() {
+    sed -E 's/[0-9]+/N/g' "$FAILED_CHECKS_FILE" | LC_ALL=C sort -u | sha256sum | cut -d' ' -f1
+}
+
+alert_is_suppressed() {
+    local signature="$1" file last_epoch last_signature age
+    file=$(alert_state_file)
+    [ -d "$STATE_DIR" ] && [ ! -L "$STATE_DIR" ] || return 1
+    [ -f "$file" ] && [ ! -L "$file" ] || return 1
+    [ "$(stat -c '%u' "$file" 2>/dev/null || true)" = "$(id -u)" ] || return 1
+    [ "$(stat -c '%a' "$file" 2>/dev/null || true)" = 600 ] || return 1
+    [ "$(stat -c '%h' "$file" 2>/dev/null || true)" = 1 ] || return 1
+    { read -r last_epoch && read -r last_signature; } < "$file" || return 1
+    [[ "$last_epoch" =~ ^[0-9]+$ ]] || return 1
+    [ "$last_signature" = "$signature" ] || return 1
+    age=$(($(date -u +%s) - last_epoch))
+    [ "$age" -ge 0 ] && [ "$age" -lt "$ALERT_REPEAT_INTERVAL_SECONDS" ]
+}
+
+alert_record_sent() {
+    local signature="$1" temp
+    [ -d "$STATE_DIR" ] && [ ! -L "$STATE_DIR" ] || return 1
+    temp=$(mktemp "${STATE_DIR}/.last-failure-alert.XXXXXX") || return 1
+    printf '%s\n%s\n' "$(date -u +%s)" "$signature" > "$temp" || { rm -f -- "$temp"; return 1; }
+    chmod 600 "$temp" || { rm -f -- "$temp"; return 1; }
+    mv -f -- "$temp" "$(alert_state_file)" || { rm -f -- "$temp"; return 1; }
+}
+
+alert_state_clear() {
+    rm -f -- "$(alert_state_file)"
+}
+
 send_failure_alert() {
-    local issue_count="$1" subject="Neryth production monitor failure"
+    local issue_count="$1" new_failures="${2:-}" subject="Neryth production monitor failure" signature extra=""
+    # Registry keys only (checked by monitor-report.sh); the details live behind the admin sign-in.
+    [ -z "$new_failures" ] || extra=" New failure: ${new_failures//,/, }. Details: https://admin.${APP_DOMAIN}/admin/system"
     if [ -z "$ALERT_EMAIL_TO" ]; then
         [ "$ALERT_EMAIL_REQUIRED" != true ] || log "❌ Alert delivery: ALERT_EMAIL_TO is required"
         return 1
@@ -824,17 +958,26 @@ send_failure_alert() {
         log "❌ Alert delivery: configured address is invalid"
         return 1
     fi
+    signature=""
+    if [ -n "$FAILED_CHECKS_FILE" ]; then
+        signature=$(alert_signature)
+        if alert_is_suppressed "$signature"; then
+            log "ℹ️  Alert delivery: same failure signature already mailed within ${ALERT_REPEAT_INTERVAL_SECONDS}s; not repeated"
+            return 0
+        fi
+    fi
     if command -v mail >/dev/null 2>&1; then
-        printf 'Neryth monitor detected %s issue(s) at %s. Review the owner-only monitor log.\n' \
-            "$issue_count" "$TIMESTAMP" | mail -s "$subject" "$ALERT_EMAIL_TO"
+        printf 'Neryth monitor detected %s issue(s) at %s. Review the owner-only monitor log.%s\n' \
+            "$issue_count" "$TIMESTAMP" "$extra" | mail -s "$subject" "$ALERT_EMAIL_TO"
     elif command -v sendmail >/dev/null 2>&1; then
-        printf 'To: %s\nSubject: %s\n\nNeryth monitor detected %s issue(s) at %s. Review the owner-only monitor log.\n' \
-            "$ALERT_EMAIL_TO" "$subject" "$issue_count" "$TIMESTAMP" | sendmail -t
+        printf 'To: %s\nSubject: %s\n\nNeryth monitor detected %s issue(s) at %s. Review the owner-only monitor log.%s\n' \
+            "$ALERT_EMAIL_TO" "$subject" "$issue_count" "$TIMESTAMP" "$extra" | sendmail -t
     else
         log "❌ Alert delivery: no local mail transport is installed"
         return 1
     fi
     log "✅ Alert delivery: failure notification accepted by local mail transport"
+    [ -z "$signature" ] || alert_record_sent "$signature" || log "⚠️  Alert delivery: throttle state could not be written; next run will alert again"
 }
 
 send_uptime_heartbeat() {
@@ -887,6 +1030,15 @@ check_tls_certificate || monitor_record_availability_failure
 check_queue_lag || monitor_record_readiness_failure
 check_clamav_signatures || monitor_record_readiness_failure
 check_sendgrid_monitor_freshness || monitor_record_readiness_failure
+check_email_delivery_failures || monitor_record_readiness_failure
+# Deploy gates (expected SHA) and the rollback gate (no release identity) must
+# not roll back or block on a scheduler the previous release already left stale.
+# Decided by the pre-.env snapshot, never by values .env can set.
+if [ "$MONITOR_SCHEDULER_LOG_ONLY" = false ]; then
+    check_job_scheduler || monitor_record_readiness_failure
+else
+    check_job_scheduler || log "ℹ️  Job scheduler: reported only during deploy transition or rollback"
+fi
 if [ "${BACKUP_OFFSITE_MODE:-b2}" = owner-mac-pull ]; then
     check_owner_mac_backup_freshness || monitor_record_readiness_failure
     log "ℹ️  WAL provider archive: disabled by zero-cost owner-Mac recovery policy"
@@ -912,12 +1064,21 @@ else
     log "APPLICATION_DOWN: ${availability_errors} public availability check(s) failed"
 fi
 
+monitor_report_to_panel
+
 if [ "$readiness_errors" -gt 0 ]; then
     if [ "$availability_errors" -eq 0 ]; then
         log "DATA_PROTECTION_DEGRADED: application is up; ${readiness_errors} readiness check(s) failed"
     fi
     log "⚠️  ${readiness_errors} issue(s) detected!"
-    send_failure_alert "$readiness_errors" || true
+    # The panel holds this run's result: mail only a failure that is new. Without it, mail as before.
+    if [ "$PANEL_INGEST" != ok ]; then
+        send_failure_alert "$readiness_errors" || true
+    elif [ -n "$PANEL_NEW_FAILURES" ]; then
+        send_failure_alert "$readiness_errors" "$PANEL_NEW_FAILURES" || true
+    else
+        log "ℹ️  System status: no new failure; the panel shows it, no mail"
+    fi
     exit 1
 else
     if [ -n "$MONITOR_EXPECTED_RELEASE_SHA" ]; then
@@ -925,10 +1086,12 @@ else
     else
         if ! write_monitor_success_marker; then
             log "⚠️  Monitor success evidence could not be committed"
+            [ -z "$FAILED_CHECKS_FILE" ] || printf '%s\n' "❌ Monitor success evidence could not be committed" >> "$FAILED_CHECKS_FILE"
             send_failure_alert 1 || true
             exit 1
         fi
     fi
+    alert_state_clear
     log "✅ All checks passed"
     exit 0
 fi

@@ -77,8 +77,9 @@ export async function listAdminActivity(filters: AdminActivityFilters, options?:
     const hasMore = rows.length > pageSize;
     const pageRows = hasMore ? rows.slice(0, pageSize) : rows;
     const facilityIds = [...new Set(pageRows.map((row) => row.facilityId).filter((id): id is string => Boolean(id)))];
-    const facilities = facilityIds.length ? await prisma.facility.findMany({ where: { id: { in: facilityIds } }, select: { id: true, name: true } }) : [];
-    const facilityMap = new Map(facilities.map((facility) => [facility.id, facility]));
+    // A row's facility name is only ever its own tenant's facility.
+    const facilities = facilityIds.length ? await prisma.facility.findMany({ where: { id: { in: facilityIds } }, select: { id: true, name: true, companyId: true } }) : [];
+    const facilityMap = new Map(facilities.map((facility) => [`${facility.companyId}:${facility.id}`, { id: facility.id, name: facility.name }]));
     const privileged = options?.privileged !== false;
 
     const items: AdminActivityEvent[] = pageRows.map((row) => ({
@@ -89,7 +90,7 @@ export async function listAdminActivity(filters: AdminActivityFilters, options?:
         outcome: row.outcome === 'FAILURE' ? 'FAILURE' : 'SUCCESS',
         actor: { id: row.userId, name: row.userNameSnapshot || row.user?.name || 'A user', role: row.user?.role || null },
         company: row.company,
-        facility: row.facilityId ? facilityMap.get(row.facilityId) || null : null,
+        facility: row.facilityId ? facilityMap.get(`${row.company.id}:${row.facilityId}`) || null : null,
         entity: { type: row.entityType, id: row.entityId, label: row.entityLabel },
         variables: safeVariables(row.metadata, privileged),
     }));

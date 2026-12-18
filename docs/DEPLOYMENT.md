@@ -36,7 +36,7 @@ npm run dev
 
 ---
 
-## Production Deployment (DataHost)
+## Production Deployment (Hostinger VPS, Germany)
 
 ### 1. Server Setup
 
@@ -117,7 +117,7 @@ docker compose -f docker-compose.prod.yml down
 ### Backups
 ```bash
 ./scripts/backup.sh             # Manual backup
-# Auto: daily at 03:00 via cron (set up by deploy.sh)
+# Auto: every 6 hours at :15 via cron (15 */6 * * *, set up by deploy.sh)
 ```
 
 ### Restore
@@ -159,4 +159,4 @@ Custom domains are also supported — set `customDomain` in the company record.
 | Database | PostgreSQL 16 |
 | Reverse Proxy | Caddy 2 (auto HTTPS, wildcard subdomain) |
 | Container | Docker, Docker Compose |
-| Server | DataHost VPS (`86.105.4.3`, Ubuntu) |
+| Server | Hostinger VPS in Germany (Ubuntu); the earlier DataHost VPS is retired |

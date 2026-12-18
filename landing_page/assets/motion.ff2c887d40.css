@@ -1,0 +1,167 @@
+/* ============================================================
+   Neryth landing, scroll driven motion layer
+   Tek sürücü deseni: --p (sahne 0 to 1), --c (kart 0 to 1).
+   Native CSS scroll timeline varsa onunla, yoksa v6.js aynı
+   değişkenleri yazar. Görsel matematik tek yerde durur.
+   ============================================================ */
+
+@property --p { syntax:'<number>'; inherits:true; initial-value:0 }
+@property --c { syntax:'<number>'; inherits:true; initial-value:0 }
+@property --sd { syntax:'<number>'; inherits:true; initial-value:0 }
+@property --nav-now { syntax:'<length>'; inherits:true; initial-value:56px }
+
+@supports (animation-timeline: view()) { :root { --sd:1; } }
+html.js { --sd:1; }
+
+@keyframes sd-p { from { --p:0 } to { --p:1 } }
+@keyframes sd-c { from { --c:0 } to { --c:1 } }
+
+:root { --nav-now:var(--nav-h); }
+
+@supports (animation-timeline: view()) {
+  [data-drive] { animation:sd-p linear both; animation-duration:auto; }
+  [data-drive="contain"] { animation-timeline:view(); animation-range:contain 0% contain 100%; }
+  [data-drive="cover"]   { animation-timeline:view(); animation-range:cover 0% cover 100%; }
+  [data-drive="root"]    { animation-timeline:scroll(root block); }
+  [data-card] { animation:sd-c linear both; animation-duration:auto; animation-timeline:view(); animation-range:entry 0% cover 38%; }
+  [data-card][data-stagger="1"] { animation-range:entry 0% cover 48%; }
+  [data-card][data-stagger="2"] { animation-range:entry 0% cover 58%; }
+  [data-card][data-stagger="3"] { animation-range:entry 0% cover 68%; }
+}
+
+/* Motion kapalı ya da azaltılmış hareket: her sahne dinlenme
+   durumuna sabitlenir. */
+:root[data-anim="off"] [data-drive],
+:root[data-anim="off"] [data-card] { animation:none !important; }
+:root[data-anim="off"] [data-drive] { --p:1; }
+:root[data-anim="off"] [data-card] { --c:1; }
+
+@media (prefers-reduced-motion: reduce) {
+  [data-drive], [data-card] { animation:none !important; }
+  [data-drive] { --p:1; }
+  [data-card] { --c:1; }
+}
+
+/* ============================================================
+   SUBGRID — satırlar kartlar arasında hizada
+   ============================================================ */
+@supports (grid-template-rows: subgrid) {
+  .sd-wall { align-items:start; }
+  .sd-wall > .sd-cell { display:grid; grid-template-rows:subgrid; }
+  .sd-wall--3 > .sd-cell { grid-row:span 3; }
+  .sd-wall--4 > .sd-cell { grid-row:span 4; }
+  .sd-wall--2 > .sd-cell { grid-row:span 2; }
+  .sd-wall--3 { grid-auto-rows:auto; }
+}
+.sd-cell {
+  opacity:calc(1 - var(--sd) * (1 - var(--c)) * .92);
+  transform:translateY(calc(var(--sd) * (1 - var(--c)) * 30px));
+}
+.sd-cell > * { min-width:0; }
+.value .grid.sd-wall { row-gap:clamp(12px, 1.8vh, 22px); }
+
+/* ============================================================
+   SLIDER TRANSITIONS — dikey scroll yatay turu surukler
+   Varsayilan yerlesim: dikey yigin (JS kapali, mobil, reduced-motion).
+   Yatay sticky tur yalnizca surucu varken ve genis ekranda acilir.
+   ============================================================ */
+.sd-slider { position:relative; background:var(--bg-3); color:var(--ink); border-block:1px solid var(--ink-12); padding-block:clamp(60px, 9vh, 110px); }
+.sd-stage { display:grid; }
+.sd-track { display:flex; flex-direction:column; gap:clamp(30px, 6vh, 60px); }
+.sd-slide { position:relative; display:grid; align-content:center; justify-items:start; gap:clamp(12px, 2vh, 22px); padding-inline:var(--gut); --i:0; --f:1; --o:0; }
+.sd-track > .sd-slide:nth-child(2) { --i:1; }
+.sd-track > .sd-slide:nth-child(3) { --i:2; }
+.sd-track > .sd-slide:nth-child(4) { --i:3; }
+.sd-slide__in { max-width:min(560px, 100%); }
+.sd-slide h3 { font-size:clamp(1.6rem, 3.2vw, 2.7rem); line-height:1.08; margin:12px 0; }
+.sd-slide p { color:var(--ink-65); max-width:46ch; font-size:15.5px; }
+.sd-slide__no { font-family:var(--display); font-weight:600; font-size:clamp(38px, 7vw, 96px); line-height:1; letter-spacing:-.04em; color:var(--ink-45); }
+.sd-slide__stack { display:grid; gap:12px; width:100%; max-width:440px; }
+.sd-slide__dash { width:100%; }
+.sd-slider__hud { display:flex; align-items:center; gap:14px; margin:26px var(--gut) 0; }
+.sd-slider__hud span { font-family:var(--mono); font-size:11px; font-weight:600; letter-spacing:.14em; text-transform:uppercase; color:var(--ink-65); }
+.sd-slider__bar { position:relative; display:block; width:clamp(90px, 15vw, 220px); height:1px; background:var(--ink-25); }
+.sd-slider__bar i { position:absolute; inset:0; background:var(--ink); transform-origin:0 50%; transform:scaleX(var(--p)); }
+
+@media (min-width:861px) and (prefers-reduced-motion: no-preference) {
+  html.js .sd-slider { height:330svh; padding-block:0; }
+  html.js .sd-slider .sd-stage { position:sticky; top:0; height:100svh; overflow:hidden; contain:layout paint; }
+  html.js .sd-slider .sd-track {
+    position:absolute; inset:0; flex-direction:row; gap:0; width:400%;
+    transform:translate3d(calc(var(--p) * -75%), 0, 0); will-change:transform;
+  }
+  html.js .sd-slider .sd-slide {
+    width:25%; flex:0 0 25%;
+    grid-template-columns:minmax(0, 1fr) minmax(0, .78fr); align-items:center; column-gap:clamp(22px, 4vw, 64px);
+    padding:calc(var(--nav-now) + clamp(40px, 8vh, 90px)) clamp(24px, 6vw, 96px) clamp(70px, 12vh, 130px);
+    --f:clamp(0, 1.85 - 1.85 * max((var(--p) * 3 - var(--i)), (var(--i) - var(--p) * 3)), 1);
+    --o:calc(var(--p) * 3 - var(--i));
+  }
+  html.js .sd-slider .sd-slide__in { grid-column:1; grid-row:1; opacity:var(--f); transform:translate3d(calc(var(--o) * 22px), calc((1 - var(--f)) * 10px), 0); }
+  html.js .sd-slider .sd-slide__stack { grid-column:2; grid-row:1; opacity:calc(.4 + var(--f) * .6); transform:translate3d(calc(var(--o) * -18px), 0, 0); }
+  html.js .sd-slider .sd-slide__no { position:absolute; left:clamp(24px, 6vw, 96px); bottom:clamp(26px, 5vh, 56px); }
+  html.js .sd-slider__hud { position:absolute; inset:auto clamp(24px, 6vw, 96px) clamp(26px, 5vh, 46px) auto; z-index:3; margin:0; }
+}
+
+/* ============================================================
+   PANO WIDGET'LARI — şematik, veri taklidi yok, sayı yok
+   Hepsi --c ile sürülür; sonsuz animasyon yoktur.
+   ============================================================ */
+.dash { border:1px solid var(--ink-12); border-radius:2px; background:var(--bg-2); padding:14px; display:grid; gap:12px; contain:content; overflow:hidden; }
+.dash__head { display:flex; align-items:center; gap:8px; }
+.dash__dot { width:7px; height:7px; background:var(--ink-25); }
+.dash__dot:first-child { background:var(--accent); }
+.dash__title { font-family:var(--mono); font-size:11px; font-weight:600; letter-spacing:.14em; text-transform:uppercase; color:var(--ink-65); margin-inline-start:4px; }
+.dash__body { display:block; position:relative; pointer-events:none; }
+.dash--flat { background:none; border:0; border-radius:0; padding:0; margin-top:14px; max-width:270px; align-self:start; }
+
+/* plan ızgarası: sütun sütun dolar */
+.dash-grid { display:grid; grid-template-columns:repeat(7, 1fr); gap:4px; }
+.dash-grid i { display:block; aspect-ratio:1; border-radius:1px; background:var(--ink-07); }
+.dash-grid i { --d:0; background-color:color-mix(in oklab, var(--ink-07) 100%, var(--accent) calc(clamp(0, (var(--c) - var(--d)) / .22, 1) * 100%)); transform:scale(calc(.86 + clamp(0, (var(--c) - var(--d)) / .22, 1) * .14)); }
+.dash-grid i:nth-child(3n) { opacity:.45; }
+.dash-grid i:nth-child(11n+4) { opacity:.2; }
+.dash-grid i:nth-child(7n+2) { --d:.06; }
+.dash-grid i:nth-child(7n+3) { --d:.12; }
+.dash-grid i:nth-child(7n+4) { --d:.18; }
+.dash-grid i:nth-child(7n+5) { --d:.24; }
+.dash-grid i:nth-child(7n+6) { --d:.3; }
+.dash-grid i:nth-child(7n+7) { --d:.36; }
+
+/* kontrol listesi: satırlar sırayla işaretlenir */
+.dash-list { display:grid; gap:8px; }
+.dash-row { display:grid; grid-template-columns:16px 1fr; gap:10px; align-items:center; padding-bottom:8px; border-bottom:1px solid var(--ink-07); --d:0; --rc:clamp(0, (var(--c) - var(--d)) / .26, 1); }
+.dash-row:nth-child(2) { --d:.14; }
+.dash-row:nth-child(3) { --d:.28; }
+.dash-row:nth-child(4) { --d:.42; }
+.dash-row:last-child { border-bottom:0; padding-bottom:0; }
+.dash-row b { position:relative; display:block; width:16px; height:16px; border:1px solid var(--ink-25); border-radius:1px; background-color:color-mix(in oklab, rgba(0,0,0,0) 100%, var(--accent) calc(var(--rc) * 100%)); border-color:color-mix(in oklab, var(--ink-25) 100%, var(--accent) calc(var(--rc) * 100%)); }
+.dash-row b::after { content:""; position:absolute; left:3px; top:4px; width:8px; height:5px; border-inline-start:1.6px solid var(--bg); border-block-end:1.6px solid var(--bg); transform:rotate(-45deg) scale(var(--rc)); transform-origin:50% 50%; }
+.dash-row s { display:block; height:5px; background:var(--ink-07); text-decoration:none; }
+.dash-row s::before { content:""; display:block; height:100%; background:var(--ink-25); transform-origin:0 50%; transform:scaleX(calc(.35 + var(--rc) * .6)); }
+
+/* yük çubukları */
+.dash-bars { display:flex; align-items:flex-end; gap:7px; height:74px; padding-bottom:9px; border-bottom:1px solid var(--ink-12); }
+.dash-bars i { display:block; flex:1; border-radius:0; background:var(--ink-07); --h:.5; transform-origin:50% 100%; transform:scaleY(calc(var(--c) * var(--h))); background-color:color-mix(in oklab, var(--ink-12) 100%, var(--accent) calc(var(--h) * 62%)); height:100%; }
+.dash-bars i:nth-child(1) { --h:.42; }
+.dash-bars i:nth-child(2) { --h:.68; }
+.dash-bars i:nth-child(3) { --h:.34; }
+.dash-bars i:nth-child(4) { --h:.86; }
+.dash-bars i:nth-child(5) { --h:.56; }
+.dash-bars i:nth-child(6) { --h:.72; }
+
+/* akış rayı */
+.dash-flow { position:relative; display:grid; grid-template-columns:repeat(3, 1fr); align-items:center; gap:0; padding-block:10px; }
+.dash-flow__line { position:absolute; left:8%; right:8%; top:50%; height:1px; background:var(--ink-12); }
+.dash-flow__line i { display:block; height:100%; background:var(--accent); transform-origin:0 50%; transform:scaleX(var(--c)); }
+.dash-flow__node { position:relative; justify-self:center; width:13px; height:13px; border:1px solid var(--ink-25); background:var(--bg-2); --d:0; --nc:clamp(0, (var(--c) - var(--d)) / .12, 1); }
+.dash-flow__node:nth-child(3) { --d:.42; }
+.dash-flow__node:nth-child(4) { --d:.82; }
+.dash-flow__node::after { content:""; position:absolute; inset:3px; background:var(--accent); transform:scale(var(--nc)); }
+
+/* ============================================================
+   SECTOR LISTS (solutions)
+   ============================================================ */
+.sol-list { list-style:none; display:grid; gap:10px; margin-top:20px; max-width:46ch; }
+.sol-list li { display:grid; grid-template-columns:auto 1fr; gap:10px; align-items:start; font-size:15px; color:var(--ink-65); }
+.sol-list li::before { content:""; width:6px; height:6px; margin-top:8px; background:var(--accent); }

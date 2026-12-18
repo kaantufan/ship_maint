@@ -58,9 +58,9 @@ const validBody = {
     password: 'Str0ng!Password',
     turnstileToken: 'turnstile-token',
     acceptedTerms: true,
-    termsVersion: '2026-11-14',
+    termsVersion: '2026-12-17',
     acceptedPrivacy: true,
-    privacyVersion: '2026-11-14',
+    privacyVersion: '2026-12-17',
     marketingConsent: false,
 };
 
@@ -141,7 +141,7 @@ describe('open-mode registration', () => {
 
         expect(res.statusCode).toBe(202);
         expect(tx.company.create).toHaveBeenCalledWith({ data: expect.objectContaining({
-            plan: 'evaluation', maxUsers: 2, maxFacilities: 1,
+            plan: 'evaluation', maxUsers: 25, maxFacilities: 999,
         }) });
         expect(createPendingEvaluationMock).toHaveBeenCalledWith(tx, expect.objectContaining({ planCode: 'evaluation' }));
     });

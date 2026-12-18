@@ -10,6 +10,10 @@ const viewports = [
   ['desktop-1920', 1920, 1080],
 ] as const;
 
+// experience-live.spec.ts draws the 3D world with live WebGL. Software GL on a CI runner cannot do that at every width in time,
+// so it runs once in its own phone-size project and the width projects leave it out.
+const LIVE_WEBGL = /experience-live\.spec\.ts$/;
+
 export default defineConfig({
   testDir: '.',
   timeout: 30_000,
@@ -29,10 +33,14 @@ export default defineConfig({
     screenshot: 'only-on-failure',
     video: 'off',
   },
-  projects: viewports.map(([name, width, height]) => ({
-    name,
-    use: { viewport: { width, height } },
-  })),
+  projects: [
+    ...viewports.map(([name, width, height]) => ({
+      name,
+      testIgnore: LIVE_WEBGL,
+      use: { viewport: { width, height } },
+    })),
+    { name: 'live-webgl-360', testMatch: LIVE_WEBGL, use: { viewport: { width: 360, height: 800 } } },
+  ],
   webServer: {
     command: 'node server.mjs',
     url: `${baseURL}/tr/`,

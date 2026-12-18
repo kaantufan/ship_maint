@@ -14,7 +14,7 @@ import {
     CaretDoubleRight as ChevronsRight,
     CaretDown as ChevronDown,
     Shield,
-    Command,
+    MagnifyingGlass,
     CreditCard,
 } from '@phosphor-icons/react';
 import { useState, useEffect, useRef } from 'react';
@@ -29,6 +29,7 @@ import Breadcrumbs from './Breadcrumbs';
 import TrialBanner from './TrialBanner';
 import BottomNav from './BottomNav';
 import OfflineBanner from './OfflineBanner';
+import SyncIndicator, { useSyncStatus } from './SyncIndicator';
 import UpdatePrompt from './UpdatePrompt';
 import InstallPrompt from './InstallPrompt';
 import CommandPalette from './CommandPalette';
@@ -46,6 +47,7 @@ import HelpButton from './onboarding/HelpButton';
 import QRScanButton from "./QRScanButton";
 import { getSidebarItemsForSector, type SidebarItemDef } from "../config/sidebarRegistry";
 import { useCapabilities } from '../hooks/useCapabilities';
+import { seat, instant, menuMotion, useReducedMotion } from '../lib/motion';
 
 const DESKTOP_MEDIA_QUERY = '(min-width: 768px)';
 const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform);
@@ -60,6 +62,8 @@ export default function Layout() {
     const navigate = useNavigate();
     const currentFacility = useFacilityStore((s) => s.currentFacility);
     const capabilitySnapshot = useCapabilities();
+    const reduceMotion = useReducedMotion();
+    const sync = useSyncStatus();
 
     // V7.1 — Sidebar registry-driven (config/sidebarRegistry.ts)
     // Sektör görünürlüğü ve sıralaması registry'den gelir.
@@ -252,31 +256,40 @@ export default function Layout() {
         return getRankDisplayName(user.rank) || t.personnel;
     };
 
-    const sidebarWidth = collapsed ? 'w-[72px]' : 'w-[256px]';
-    const contentMargin = collapsed ? 'md:ml-[72px]' : 'md:ml-[256px]';
+    const sidebarWidth = collapsed ? 'w-[76px]' : 'w-[248px]';
+    const contentMargin = collapsed ? 'md:ml-[76px]' : 'md:ml-[248px]';
 
-    /* ── Sidebar nav item renderer — Glow Pill Active State ── */
+    /* ── Sidebar nav item renderer — neutral row, accent icon when active ── */
     interface NavItemType { name: string; href: string; icon: any; dataTour?: string }
-    const NavItem = ({ item }: { item: NavItemType }) => (
+    // Called as a function (not mounted as a component) so the shared active fill survives re-renders.
+    // The icon lane is the same width folded or open (!ps-[20px] centres the icon in the 76px rail);
+    // the label fades instead of unmounting, so the destination keeps its name.
+    const renderNavItem = (item: NavItemType) => (
         <NavLink
-            key={item.name}
+            key={item.href}
             to={item.href}
-            end={item.href === '/'}
+            // '/settings' must not stay active on '/settings/subscription' (its own row): two shared fills would fight.
+            end={item.href === '/' || item.href === '/settings'}
             data-tour={item.dataTour}
-            className={({ isActive }) =>
-                `nav-item ${isActive ? 'is-active' : ''} ${collapsed ? 'justify-center !px-2 !rounded-btn' : ''}`
-            }
+            className={({ isActive }) => `nav-item !ps-[20px] ${isActive ? 'is-active' : ''}`}
             onClick={() => setSidebarOpen(false)}
             title={collapsed ? item.name : undefined}
         >
             {({ isActive }) => (
                 <>
+                    {isActive && (
+                        <motion.span
+                            layoutId="nav-fill"
+                            transition={reduceMotion ? instant : seat}
+                            className="nav-fill"
+                            aria-hidden="true"
+                        />
+                    )}
                     <item.icon
                         className="w-[18px] h-[18px] flex-shrink-0"
-                        style={{ color: isActive ? 'rgb(var(--n-accent))' : 'rgb(var(--n-muted))' }}
-                        weight="duotone"
+                        weight="regular"
                     />
-                    {!collapsed && <span className="truncate">{item.name}</span>}
+                    <span className="nav-label truncate" data-folded={collapsed || undefined}>{item.name}</span>
                 </>
             )}
         </NavLink>
@@ -284,7 +297,7 @@ export default function Layout() {
 
     /* ── Section label ── */
     const SectionLabel = ({ label }: { label: string }) => {
-        if (collapsed) return <div className="pt-3 mt-3" style={{ borderTop: '1px solid rgb(var(--n-border) / 0.24)' }} />;
+        if (collapsed) return <div className="mt-3 border-t border-n-hairline pt-3" />;
         return <p className="nav-section px-3 pt-4 pb-1.5">{label}</p>;
     };
 
@@ -292,7 +305,7 @@ export default function Layout() {
         <div className="min-h-[100dvh] overflow-x-hidden relative">
             <a
                 href="#main-content"
-                className="sr-only focus:not-sr-only focus:fixed focus:start-4 focus:top-4 focus:z-[100] focus:rounded-lg focus:bg-n-accent focus:px-4 focus:py-3 focus:text-[rgb(var(--n-on-accent))]"
+                className="sr-only focus:not-sr-only focus:fixed focus:start-4 focus:top-4 focus:z-[100] focus:rounded-control focus:bg-n-accent focus:px-4 focus:py-3 focus:text-[rgb(var(--n-on-accent))]"
             >
                 {i18t('common.skipToContent')}
             </a>
@@ -323,8 +336,7 @@ export default function Layout() {
                         animate={{ opacity: 1 }}
                         exit={{ opacity: 0 }}
                         transition={{ duration: 0.22 }}
-                        className="fixed inset-0 z-40 md:hidden"
-                        style={{ background: 'rgb(var(--n-bg-0) / 0.80)' }}
+                        className="fixed inset-0 z-40 bg-[rgb(var(--n-scrim)/0.46)] md:hidden"
                         onClick={() => setSidebarOpen(false)}
                         aria-hidden="true"
                     />
@@ -337,8 +349,7 @@ export default function Layout() {
                 id="primary-navigation-drawer"
                 aria-hidden={isDesktop ? undefined : !sidebarOpen}
                 className={`
-                    fixed top-0 left-0 z-50 h-full flex flex-col
-                    bg-n-panel/95 dark:bg-n-panel/96
+                    rail fixed top-0 left-0 z-50 h-full flex flex-col
                     transition-[width,transform] duration-280 ease-cinematic
                     sidebar-border-r overflow-hidden
                     ${collapsed ? 'sidebar-collapsed' : 'sidebar-expanded'}
@@ -350,12 +361,11 @@ export default function Layout() {
                 {/* Wave layer removed for video background */}
                 {/* Logo */}
                 <div
-                    className={`relative z-10 flex items-center h-14 flex-shrink-0 ${collapsed ? 'justify-center px-2' : 'px-4'}`}
-                    style={{ borderBottom: '1px solid rgb(var(--n-border) / 0.28)' }}
+                    className={`relative z-10 flex items-center h-16 flex-shrink-0 border-b border-n-hairline ${collapsed ? 'justify-center px-2' : 'px-5'}`}
                 >
                     {!collapsed ? (
                         <div className="flex items-center gap-3 flex-1 min-w-0">
-                            <div className="w-8 h-8 rounded-xl flex items-center justify-center flex-shrink-0"
+                            <div className="w-8 h-8 rounded-control flex items-center justify-center flex-shrink-0 text-[rgb(var(--n-on-accent))]"
                                 style={{ background: 'rgb(var(--n-accent))' }}>
                                 {branding.logoUrl ? (
                                     <img src={branding.logoUrl} alt={branding.appTitle} className="w-5 h-5 object-contain" />
@@ -364,12 +374,13 @@ export default function Layout() {
                                 )}
                             </div>
                             <div className="min-w-0">
-                                <span className="text-sm font-semibold text-n-text tracking-tight block">{branding.appTitle}</span>
-                                <span className="text-[10px] block -mt-0.5 truncate text-n-muted">{t.maintenanceSystem}</span>
+                                <span className="font-display text-[17px] leading-none font-semibold text-n-text uppercase tracking-[0.16em] block truncate">{branding.appTitle}</span>
+                                {/* Wraps onto a second line (never a half sentence); the folded rail shows only the mark. */}
+                                <span className="mt-1 block text-xs leading-4 text-n-muted line-clamp-2 break-words">{t.maintenanceSystem}</span>
                             </div>
                         </div>
                     ) : (
-                        <div className="w-9 h-9 rounded-xl flex items-center justify-center"
+                        <div className="w-9 h-9 rounded-control flex items-center justify-center text-[rgb(var(--n-on-accent))]"
                             style={{ background: 'rgb(var(--n-accent))' }}>
                             {branding.logoUrl ? (
                                 <img src={branding.logoUrl} alt={branding.appTitle} className="w-5 h-5 object-contain" />
@@ -380,7 +391,7 @@ export default function Layout() {
                     )}
                     <button
                         ref={sidebarCloseRef}
-                        className="min-h-11 min-w-11 flex items-center justify-center text-n-muted p-1.5 rounded-lg md:hidden ml-2 hover:text-n-accent hover:bg-n-panel-alt/50 transition-colors"
+                        className="min-h-11 min-w-11 flex items-center justify-center text-n-muted p-1.5 rounded-control md:hidden ml-2 hover:text-n-text hover:bg-n-hover transition-colors"
                         onClick={() => setSidebarOpen(false)}
                         aria-label={i18t('common.close')}
                     >
@@ -389,39 +400,39 @@ export default function Layout() {
                 </div>
 
                 {/* Navigation */}
-                <nav aria-label={i18t('nav.primary')} className="relative z-10 flex-1 min-h-0 overflow-y-auto sidebar-scroll sidebar-scroll-fade p-2 pb-7 space-y-0.5 mt-1">
+                <nav aria-label={i18t('nav.primary')} className="relative z-10 flex-1 min-h-0 overflow-y-auto sidebar-scroll sidebar-scroll-fade p-2 pb-7 space-y-1 mt-1">
                     {/* Operations */}
                     {!collapsed && (
                         <p className="nav-section px-3 pt-1 pb-1.5">{t.mainMenu}</p>
                     )}
-                    {operationsNav.map(item => <NavItem key={item.href} item={item} />)}
+                    {operationsNav.map(renderNavItem)}
 
                     {/* Assets */}
                     <SectionLabel label={i18t('nav.assets')} />
-                    {assetsNav.map(item => <NavItem key={item.href} item={item} />)}
+                    {assetsNav.map(renderNavItem)}
 
                     {/* Reference */}
                     <SectionLabel label={i18t('nav.reference')} />
-                    {referenceNav.map(item => <NavItem key={item.href} item={item} />)}
+                    {referenceNav.map(renderNavItem)}
 
                     <SectionLabel label={i18t('nav.insights')} />
-                    {insightsNav.map(item => <NavItem key={item.href} item={item} />)}
+                    {insightsNav.map(renderNavItem)}
 
                     {/* Management — projected from the same capability registry as every other surface. */}
                     {(managementNav.length > 0 || canViewSubscription) && (
                         <>
                             <SectionLabel label={t.management} />
-                            {managementNav.map(item => <NavItem key={item.href} item={item} />)}
-                            {canViewSubscription && <NavItem item={subscriptionNav} />}
+                            {managementNav.map(renderNavItem)}
+                            {canViewSubscription && renderNavItem(subscriptionNav)}
                         </>
                     )}
                 </nav>
 
                 {/* Collapse toggle — desktop only */}
-                <div className="relative z-10 hidden md:block flex-shrink-0" style={{ borderTop: '1px solid rgb(var(--n-border) / 0.24)' }}>
+                <div className="relative z-10 hidden md:block flex-shrink-0 border-t border-n-hairline">
                         <button
                             onClick={() => setCollapsed(!collapsed)}
-                            className={`min-h-11 w-full flex items-center gap-3 px-3 py-3 text-n-muted hover:text-n-text transition-all duration-200 hover:bg-n-panel-alt/50 ${collapsed ? 'justify-center' : ''}`}
+                            className={`min-h-11 w-full flex items-center gap-3 px-3 py-3 text-n-muted hover:text-n-text transition-all duration-200 hover:bg-n-hover ${collapsed ? 'justify-center' : ''}`}
                             title={collapsed ? t.expandMenu : t.collapseMenu}
                             aria-label={collapsed ? t.expandMenu : t.collapseMenu}
                         >
@@ -437,28 +448,27 @@ export default function Layout() {
                 </div>
 
                 {/* User section — logout sits in the same row to keep the footer short */}
-                <div className={`relative z-10 flex-shrink-0 p-2 flex ${collapsed ? 'flex-col items-center' : 'items-center gap-1'}`}
-                    style={{ borderTop: '1px solid rgb(var(--n-border) / 0.24)' }}>
+                <div className={`relative z-10 flex-shrink-0 p-2 flex border-t border-n-hairline ${collapsed ? 'flex-col items-center' : 'items-center gap-1'}`}>
                     <Link
                         to="/account"
-                        className={`flex min-w-0 items-center gap-3 rounded-xl hover:bg-white/5 transition-all duration-200 ${collapsed ? 'justify-center p-2' : 'flex-1 px-3 py-2'}`}
+                        className={`flex min-w-0 items-center gap-3 rounded-control hover:bg-n-hover transition-all duration-200 ${collapsed ? 'justify-center p-2' : 'flex-1 px-3 py-2'}`}
                         onClick={() => setSidebarOpen(false)}
                         title={collapsed ? user?.name : undefined}
                     >
-                        <div className="w-8 h-8 rounded-xl flex items-center justify-center flex-shrink-0 text-[rgb(var(--n-on-accent))] text-xs font-bold"
+                        <div className="w-8 h-8 rounded-control flex items-center justify-center flex-shrink-0 text-[rgb(var(--n-on-accent))] text-xs font-bold"
                             style={{ background: 'rgb(var(--n-accent))' }}>
                             {user?.name?.charAt(0)?.toUpperCase() || 'U'}
                         </div>
                         {!collapsed && (
                             <div className="flex-1 min-w-0">
                                 <p className="text-sm font-medium text-n-text truncate">{user?.name}</p>
-                                <p className="text-[11px] text-n-muted truncate">{getRoleDisplay()}</p>
+                                <p className="text-xs text-n-muted truncate">{getRoleDisplay()}</p>
                             </div>
                         )}
                     </Link>
                     <button
                         onClick={handleLogout}
-                        className="min-h-11 min-w-11 flex flex-shrink-0 items-center justify-center text-n-muted hover:bg-n-crit/10 hover:text-n-crit rounded-xl transition-all duration-200"
+                        className="min-h-11 min-w-11 flex flex-shrink-0 items-center justify-center text-n-muted hover:bg-n-crit/10 hover:text-n-crit rounded-control transition-all duration-200"
                         title={i18t('nav.logOut')}
                         aria-label={i18t('nav.logOut')}
                     >
@@ -477,12 +487,12 @@ export default function Layout() {
                 />
 
                 {/* ── Top header bar — Glass (theme-aware) ── */}
-                <header className="sticky top-0 z-30 h-14 header-glass">
-                    <div className="h-full flex items-center px-4 lg:px-6 gap-4">
+                <header className="sticky top-0 z-30 h-16 header-glass">
+                    <div className="h-full flex items-center px-4 md:px-3 lg:px-6 gap-2 md:gap-1 lg:gap-4">
                         {/* Mobile menu */}
                         <button
                             ref={sidebarTriggerRef}
-                            className="min-h-11 min-w-11 flex items-center justify-center p-2 -ml-1 text-n-muted hover:text-n-text hover:bg-n-panel/50 rounded-xl md:hidden transition-all duration-200"
+                            className="min-h-11 min-w-11 flex items-center justify-center p-2 -ml-1 text-n-muted hover:text-n-text hover:bg-n-hover rounded-control md:hidden transition-all duration-200"
                             onClick={() => setSidebarOpen(true)}
                             aria-label={i18t('nav.operations')}
                             aria-controls="primary-navigation-drawer"
@@ -492,49 +502,62 @@ export default function Layout() {
                         </button>
 
                         {/* Breadcrumbs */}
-                        <div className="hidden sm:block">
+                        {/* Never squeezed: it is whole or absent. From 1440 px up; while the sync words show (offline, syncing, not saved)
+                            only from 1536 px, where the bar has the room for both. */}
+                        <div className={`hidden flex-shrink-0 whitespace-nowrap min-[1440px]:block${sync.active ? ' max-[1535px]:hidden' : ''}`}>
                             <Breadcrumbs />
                         </div>
 
                         {/* Facility Switcher */}
-                        <div className="hidden md:block">
+                        {/* min-w-0: when the bar is tight the facility name gives way (ellipsis) before anything overflows. */}
+                        <div className="hidden min-w-0 md:block">
                             <FacilitySwitcher />
                         </div>
                         {/* Phones: compact current-facility chip that opens the facility picker page */}
                         {currentFacility && (
                             <Link
                                 to="/my-facilities"
-                                className="md:hidden flex min-h-11 min-w-0 max-w-[9rem] items-center rounded-lg px-2 text-xs font-medium text-n-text-sub hover:bg-n-panel-alt/50"
+                                className="md:hidden flex min-h-11 min-w-0 max-w-[9rem] items-center rounded-control px-2 text-xs font-medium text-n-text-sub hover:bg-n-hover"
                                 title={currentFacility.name}
                             >
                                 <span className="truncate">{currentFacility.name}</span>
                             </Link>
                         )}
 
+                        {/* Search: the command palette, as a wide field (Ctrl/Cmd K) */}
+                        <button
+                            type="button"
+                            onClick={() => {
+                                // Dispatch custom event to open command palette
+                                const event = new KeyboardEvent('keydown', {
+                                    ctrlKey: true,
+                                    key: 'k',
+                                });
+                                window.dispatchEvent(event);
+                            }}
+                            className="searchbar hidden md:flex"
+                            title={i18t('layout.commandPaletteTitle')}
+                            aria-label={i18t('commandPalette.placeholder')}
+                        >
+                            <MagnifyingGlass className="h-[18px] w-[18px] flex-shrink-0" aria-hidden="true" />
+                            {/* Below 1280 px only the icon button shows (44 px target); field text and key hint need the room. */}
+                            <span className="hidden min-w-0 flex-1 truncate text-start text-sm xl:block">{i18t('commandPalette.placeholder')}</span>
+                            <kbd className="kbd">{IS_MAC ? '\u2318K' : 'Ctrl K'}</kbd>
+                        </button>
+
                         <div className="flex-1" />
 
                         {/* Right section */}
-                        <div className="flex items-center gap-2">
-                            <HelpButton variant="header" />
+                        <div className="flex flex-shrink-0 items-center gap-1 lg:gap-2">
+                            {/* Icon only below 1280 px (its word shows from xl). Below xl it steps aside while the sync words
+                                (offline, syncing, not saved) need the room. */}
+                            <div className={sync.active ? 'max-xl:hidden' : undefined}>
+                                <HelpButton variant="header" />
+                            </div>
+
+                            <SyncIndicator />
 
                             <ThemeToggle collapsed />
-
-                            {/* Command Palette Trigger */}
-                            <button
-                                onClick={() => {
-                                    // Dispatch custom event to open command palette
-                                    const event = new KeyboardEvent('keydown', {
-                                        ctrlKey: true,
-                                        key: 'k',
-                                    });
-                                    window.dispatchEvent(event);
-                                }}
-                                className="hidden md:flex min-h-11 items-center gap-1.5 px-2 py-1.5 rounded-lg text-n-muted hover:text-n-text hover:bg-n-panel-alt/50 transition-all duration-200"
-                                title={i18t('layout.commandPaletteTitle')}
-                            >
-                                <Command className="w-4 h-4" />
-                                <span className="text-xs font-medium">{IS_MAC ? '⌘K' : 'Ctrl K'}</span>
-                            </button>
 
                             <QRScanButton onScan={handleQrScan} />
                             <NotificationBell />
@@ -547,35 +570,29 @@ export default function Layout() {
                                     aria-haspopup="true"
                                     aria-expanded={profileOpen}
                                     aria-label={user?.name ? `${i18t('nav.myAccount')}: ${user.name}` : i18t('nav.myAccount')}
-                                    className="min-h-11 flex items-center gap-2.5 pl-3 pr-2 py-1.5 rounded-xl transition-all duration-200"
-                                    style={{ background: profileOpen ? 'rgb(var(--n-accent) / 0.12)' : 'transparent' }}
-                                    onMouseEnter={e => { if (!profileOpen) (e.currentTarget as HTMLButtonElement).style.background = 'rgb(var(--n-panel-alt) / 0.45)'; }}
-                                    onMouseLeave={e => { if (!profileOpen) (e.currentTarget as HTMLButtonElement).style.background = 'transparent'; }}
+                                    className={`min-h-11 flex items-center gap-2.5 pl-3 pr-2 py-1.5 max-lg:min-w-11 max-lg:gap-0 max-lg:px-2 rounded-control transition-all duration-200 hover:bg-n-hover ${profileOpen ? 'bg-n-control' : ''}`}
                                 >
-                                    <div className="w-7 h-7 rounded-xl flex items-center justify-center text-[rgb(var(--n-on-accent))] text-xs font-bold flex-shrink-0"
+                                    <div className="w-7 h-7 rounded-control flex items-center justify-center text-[rgb(var(--n-on-accent))] text-xs font-bold flex-shrink-0"
                                         style={{ background: 'rgb(var(--n-accent))' }}>
                                         {user?.name?.charAt(0)?.toUpperCase() || 'U'}
                                     </div>
-                                    <ChevronDown size={14} className={`text-n-muted transition-transform duration-200 ${profileOpen ? 'rotate-180' : ''}`} />
+                                    <ChevronDown size={14} className={`text-n-muted max-lg:hidden transition-transform duration-200 ${profileOpen ? 'rotate-180' : ''}`} />
                                 </button>
 
                                 <AnimatePresence>
                                     {profileOpen && (
                                         <motion.div
-                                            initial={{ opacity: 0, y: 6 }}
-                                            animate={{ opacity: 1, y: 0 }}
-                                            exit={{ opacity: 0, y: 6 }}
-                                            transition={{ duration: 0.16, ease: [0.4, 0, 0.2, 1] }}
-                                            className="absolute right-0 top-full mt-2 w-56 max-w-[calc(100vw-2rem)] rounded-xl overflow-hidden shadow-dropdown dropdown-glass"
+                                            {...menuMotion(reduceMotion, 'top right')}
+                                            className="absolute right-0 top-full mt-2 w-56 max-w-[calc(100vw-2rem)] rounded-container overflow-hidden dropdown-glass"
                                         >
-                                            <div className="p-3 divider">
+                                            <div className="border-b border-n-hairline p-3">
                                                 <p className="text-sm font-medium text-n-text">{user?.name}</p>
                                                 <p className="text-xs text-n-muted">{getRoleDisplay()}</p>
                                             </div>
                                             <div className="p-1.5">
                                                 <Link
                                                     to="/account"
-                                                    className="flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm text-n-text-sub hover:bg-n-panel-alt/70 hover:text-n-text transition-colors duration-180"
+                                                    className="flex items-center gap-2.5 px-3 py-2 rounded-control text-sm text-n-text-sub hover:bg-n-hover hover:text-n-text transition-colors duration-180"
                                                     onClick={() => setProfileOpen(false)}
                                                 >
                                                     <User size={15} />
@@ -583,7 +600,7 @@ export default function Layout() {
                                                 </Link>
                                                 <Link
                                                     to="/devices"
-                                                    className="flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm text-n-text-sub hover:bg-n-panel-alt/70 hover:text-n-text transition-colors duration-180"
+                                                    className="flex items-center gap-2.5 px-3 py-2 rounded-control text-sm text-n-text-sub hover:bg-n-hover hover:text-n-text transition-colors duration-180"
                                                     onClick={() => setProfileOpen(false)}
                                                 >
                                                     <Shield size={15} />
@@ -591,7 +608,7 @@ export default function Layout() {
                                                 </Link>
                                                 <button
                                                     onClick={handleLogout}
-                                                    className="flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm text-n-crit hover:bg-n-crit/10 w-full transition-colors duration-180"
+                                                    className="flex items-center gap-2.5 px-3 py-2 rounded-control text-sm text-n-crit hover:bg-n-crit/10 w-full transition-colors duration-180"
                                                 >
                                                     <LogOut size={15} />
                                                     {i18t('nav.logOut')}

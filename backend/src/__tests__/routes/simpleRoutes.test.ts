@@ -11,6 +11,11 @@ vi.mock('../../config/tenantPrisma', () => ({
 vi.mock('../../config/logger', () => ({
     default: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() }}));
 
+// POST /parts re-checks the equipment limit under the company lock (tested in routes/parts.test.ts).
+vi.mock('../../services/tenantQuotaService', () => ({
+    lockAndCheckTenantQuota: vi.fn(async () => ({ allowed: true, current: 0, max: 100 })),
+}));
+
 vi.mock('../../middleware', () => ({
     authenticate: vi.fn((_req: any, _res: any, next: any) => next()),
     authorize: vi.fn(() => (_req: any, _res: any, next: any) => next()),
@@ -46,7 +51,9 @@ vi.mock('express-validator', () => ({
         isUUID: vi.fn().mockReturnThis(),
         withMessage: vi.fn().mockReturnThis()}))}));
 
-vi.mock('@prisma/client', () => ({
+// Spread the real enums: parts.ts reaches sectorPresets (Sector) through maintenanceService's due-date helper.
+vi.mock('@prisma/client', async () => ({
+    ...(await vi.importActual<typeof import('@prisma/client')>('@prisma/client')),
     Prisma: {
         sql: vi.fn((strings: TemplateStringsArray, ...values: unknown[]) => ({ strings, values })),
         join: vi.fn((values: unknown[]) => values),
@@ -679,7 +686,7 @@ describe('Parts Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Part not found');
+            expect(res.body.error).toEqual({ code: 'PART_NOT_FOUND', message: 'Part not found' });
         });
 
         it('returns 500 on unexpected delete error', async () => {
@@ -1038,7 +1045,7 @@ describe('Systems Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('System not found');
+            expect(res.body.error).toEqual({ code: 'SYSTEM_NOT_FOUND', message: 'System not found' });
         });
 
         it('returns 400 when validation fails on update', async () => {
@@ -1114,7 +1121,7 @@ describe('Systems Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('System not found');
+            expect(res.body.error).toEqual({ code: 'SYSTEM_NOT_FOUND', message: 'System not found' });
         });
 
         it('returns 500 on unexpected delete error', async () => {
@@ -1287,7 +1294,7 @@ describe('Ranks Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(400);
-            expect(res.body.error).toBe('Rank name already exists');
+            expect(res.body.error).toEqual({ code: 'NAME_ALREADY_EXISTS', message: 'Rank name already exists' });
         });
 
         it('returns 500 on general creation error', async () => {
@@ -1346,6 +1353,7 @@ describe('Ranks Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
+            // The update path still answers a bare string; the global normalizer gives it NOT_FOUND.
             expect(res.body.error).toBe('Rank not found');
         });
 
@@ -1383,7 +1391,7 @@ describe('Ranks Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(400);
-            expect(res.body.error).toBe('Rank name already exists');
+            expect(res.body.error).toEqual({ code: 'NAME_ALREADY_EXISTS', message: 'Rank name already exists' });
         });
 
         it('returns 500 on general update error', async () => {
@@ -1444,7 +1452,7 @@ describe('Ranks Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(400);
-            expect(res.body.error).toBe('Cannot delete: rank is assigned to users');
+            expect(res.body.error).toEqual({ code: 'RANK_IN_USE', message: 'Cannot delete: rank is assigned to users' });
             expect(mockPrisma.rank.delete).not.toHaveBeenCalled();
         });
 
@@ -1460,7 +1468,7 @@ describe('Ranks Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Rank not found');
+            expect(res.body.error).toEqual({ code: 'NOT_FOUND', message: 'Rank not found' });
         });
 
         it('returns 500 on unexpected delete error', async () => {
@@ -1511,6 +1519,16 @@ describe('FacilityTypes Routes', () => {
                     include: { _count: { select: { facilities: true } } },
                     orderBy: { name: 'asc' }})
             );
+        });
+
+        it('lists the types without tenant-wide counts for non-admins', async () => {
+            mockPrisma.facilityType.findMany.mockResolvedValue([{ id: 't1', name: 'Type' }]);
+
+            const res = createMockRes();
+            await handler(createMockReq({ user: createMockPersonnel(), params: {}, query: {} }), res);
+
+            expect(res.body.success).toBe(true);
+            expect(mockPrisma.facilityType.findMany).toHaveBeenCalledWith({ where: {}, orderBy: { name: 'asc' } });
         });
 
         it('returns 500 when database throws', async () => {
@@ -1589,7 +1607,7 @@ describe('FacilityTypes Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(400);
-            expect(res.body.error).toBe('Facility type name already exists');
+            expect(res.body.error).toEqual({ code: 'NAME_ALREADY_EXISTS', message: 'Facility type name already exists' });
         });
 
         it('returns 500 on general creation error', async () => {
@@ -1685,7 +1703,7 @@ describe('FacilityTypes Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(400);
-            expect(res.body.error).toBe('Facility type name already exists');
+            expect(res.body.error).toEqual({ code: 'NAME_ALREADY_EXISTS', message: 'Facility type name already exists' });
         });
 
         it('returns 500 on general update error', async () => {
@@ -1746,7 +1764,7 @@ describe('FacilityTypes Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(400);
-            expect(res.body.error).toBe('Cannot delete: facility type is in use');
+            expect(res.body.error).toEqual({ code: 'FACILITY_TYPE_IN_USE', message: 'Cannot delete: facility type is in use' });
             expect(mockPrisma.facilityType.delete).not.toHaveBeenCalled();
         });
 
@@ -1813,6 +1831,16 @@ describe('MaintenanceTypes Routes', () => {
                     include: { _count: { select: { maintenanceRecords: true } } },
                     orderBy: { name: 'asc' }})
             );
+        });
+
+        it('lists the types without tenant-wide counts for non-admins', async () => {
+            mockPrisma.maintenanceType.findMany.mockResolvedValue([{ id: 't1', name: 'Type' }]);
+
+            const res = createMockRes();
+            await handler(createMockReq({ user: createMockPersonnel(), params: {}, query: {} }), res);
+
+            expect(res.body.success).toBe(true);
+            expect(mockPrisma.maintenanceType.findMany).toHaveBeenCalledWith({ where: {}, orderBy: { name: 'asc' } });
         });
 
         it('returns 500 when database throws', async () => {
@@ -1897,7 +1925,7 @@ describe('MaintenanceTypes Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(400);
-            expect(res.body.error).toBe('Maintenance type name already exists');
+            expect(res.body.error).toEqual({ code: 'NAME_ALREADY_EXISTS', message: 'Maintenance type name already exists' });
         });
 
         it('returns 500 on general creation error', async () => {
@@ -2000,7 +2028,7 @@ describe('MaintenanceTypes Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(400);
-            expect(res.body.error).toBe('Maintenance type name already exists');
+            expect(res.body.error).toEqual({ code: 'NAME_ALREADY_EXISTS', message: 'Maintenance type name already exists' });
         });
 
         it('returns 500 on general update error', async () => {
@@ -2061,7 +2089,7 @@ describe('MaintenanceTypes Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(400);
-            expect(res.body.error).toBe('Cannot delete: maintenance type is in use');
+            expect(res.body.error).toEqual({ code: 'MAINTENANCE_TYPE_IN_USE', message: 'Cannot delete: maintenance type is in use' });
             expect(mockPrisma.maintenanceType.delete).not.toHaveBeenCalled();
         });
 

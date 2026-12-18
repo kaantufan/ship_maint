@@ -184,7 +184,7 @@
     },
     "partialUpload": {
       "title": "Envoi incomplet",
-      "description": "La preuve locale est sûre ; la suite nécessite une connexion."
+      "description": "La preuve locale est sûre ; la suite est transférée uniquement lorsque Neryth est ouverte et connectée."
     },
     "conflict": {
       "title": "Examen requis",
@@ -228,7 +228,8 @@
       "tileLabel": "{{label}}: {{count}}",
       "filterHint": "Affiche uniquement ces tâches. Touchez à nouveau pour tout afficher.",
       "clearHint": "Le filtre est actif. Touchez pour afficher toutes les tâches."
-    }
+    },
+    "syncWhileOpen": "Le travail n’est envoyé que lorsque Neryth est ouverte et déverrouillée. Laissez-la ouverte une fois la connexion revenue."
   },
   "workExecution": {
     "unlock": {
@@ -378,6 +379,18 @@
         "DEFERRED": "Reporté",
         "CORRECTION_REQUIRED": "Correction prête à modifier",
         "OMITTED": "Omis"
+      },
+      "unknownJob": "Une intervention qui n’est plus sur ce téléphone",
+      "reasons": {
+        "RETRY": "L’envoi n’a pas abouti. Il sera relancé automatiquement tant que Neryth est ouverte.",
+        "CHANGED": "L’intervention a été modifiée au bureau après sa lecture par ce téléphone. Touchez « Corriger la modification locale » pour la renvoyer sur la version actuelle.",
+        "INCOMPLETE": "Le bureau voit encore des points de contrôle ouverts ou un minuteur en cours sur cette intervention.",
+        "TIME_OVERLAP": "Le temps enregistré chevauche du temps déjà saisi pour vous.",
+        "NOT_FOUND": "L’intervention ou l’élément ne vous est plus attribué ou n’existe plus.",
+        "DEPENDENCY": "Une étape précédente de cette intervention n’a pas été acceptée ; cette étape n’a donc pas été appliquée.",
+        "ACCESS": "Votre accès a changé, le compte est en lecture seule ou vous vous êtes déconnecté avant l’envoi.",
+        "EVIDENCE": "Une photo ou un fichier n’a pas encore passé les contrôles du serveur.",
+        "OTHER": "Le serveur n’a pas accepté cette étape. Prévenez le bureau si elle reste ici."
       }
     },
     "receipts": {
@@ -387,11 +400,11 @@
       },
       "PENDING_EVIDENCE": {
         "label": "Envoi de la preuve en attente",
-        "description": "Enregistré sur l’appareil; la preuve doit être transférée avant l’envoi au serveur."
+        "description": "Enregistré sur cet appareil. Les preuves sont transférées uniquement lorsque Neryth est ouverte, déverrouillée et connectée."
       },
       "QUEUED": {
         "label": "En attente d’envoi",
-        "description": "Enregistré localement ; pas encore reçu par le serveur."
+        "description": "Enregistré sur cet appareil. L’envoi se fait uniquement lorsque Neryth est ouverte, déverrouillée et connectée."
       },
       "SYNCING": {
         "label": "Envoi en cours",
@@ -407,7 +420,7 @@
       },
       "RETRYABLE": {
         "label": "Nouvelle tentative prévue",
-        "description": "Les données locales sont sûres et seront renvoyées."
+        "description": "Les données locales sont sûres. Une nouvelle tentative a lieu uniquement lorsque Neryth est ouverte, déverrouillée et connectée."
       },
       "CONFLICT": {
         "label": "Conflit",
@@ -419,7 +432,7 @@
       },
       "QUARANTINED": {
         "label": "En quarantaine",
-        "description": "La synchronisation attend un contrôle d’intégrité ou d’autorisation."
+        "description": "Cet élément n’a pas pu être envoyé. La raison et un résumé à partager figurent dans votre liste d’interventions et sous Synchronisation."
       }
     },
     "preview": {
@@ -477,6 +490,7 @@
       "hidePassword": "Masquer le mot de passe",
       "connectionFailed": "Connexion impossible. Vérifiez votre connexion internet et réessayez.",
       "rateLimited": "Trop de tentatives. Patientez quelques minutes, puis réessayez.",
+      "deviceLimit": "Vous êtes déjà connecté sur 2 appareils. Déconnectez-vous de l’un d’eux ou supprimez une session de navigateur dans Sessions actives de l’application web. Si vous n’avez accès à aucun d’eux, réinitialisez votre mot de passe : cela vous déconnecte de tous les appareils. Puis réessayez.",
       "tagline": "Vos travaux de maintenance à portée de main, même hors ligne.",
       "forgotPassword": "Mot de passe oublié ?",
       "organisationAccount": "Votre organisation fournit votre compte.",
@@ -623,7 +637,8 @@
       "checkOpen": "Non fait",
       "commentsValue": "Commentaires : {{count}}",
       "facilityEmptyTitle": "Aucun ordre de travail",
-      "reviewReceived": "Votre décision a été reçue par le serveur."
+      "reviewReceived": "Votre décision a été reçue par le serveur.",
+      "executionForbidden": "Seuls la personne assignée, un gestionnaire des ordres de travail ou un administrateur peuvent modifier cette intervention."
     },
     "approvals": {
       "pending": "En attente de vérification",
@@ -719,7 +734,11 @@
         "appearance": "Apparence et langue",
         "security": "Sécurité et appareils",
         "privacy": "Confidentialité et suppression du compte"
-      }
+      },
+      "signOutUnsentTitle": "Travail pas encore envoyé",
+      "signOutUnsentBody": "Pas encore envoyé au bureau ({{count}}) : {{names}}. Si vous vous déconnectez maintenant, ce travail risque de ne jamais être envoyé.",
+      "signOutCheckFailed": "Ce téléphone n’a pas pu vérifier s’il reste du travail non envoyé. Si vous vous déconnectez maintenant, ce travail risque de ne jamais être envoyé.",
+      "signOutAnyway": "Se déconnecter quand même"
     },
     "delivery": {
       "disabled": "Désactivé",
@@ -940,5 +959,27 @@
         "description": "Neryth n’a pas pu confirmer l’état du compte en toute sécurité. L’accès opérationnel reste verrouillé."
       }
     }
+  },
+  "unsentWork": {
+    "title": "Travail non envoyé au bureau",
+    "count": "Non envoyé : {{count}}",
+    "share": "Partager le résumé",
+    "reasons": {
+      "FROZEN": "Votre accès a changé ou vous vous êtes déconnecté avant l’envoi. Ce travail reste sur ce téléphone mais ne peut plus être envoyé. Partagez le résumé avec le bureau.",
+      "REMOVED": "Le bureau a réattribué, annulé ou clôturé cette intervention avant que ce téléphone confirme l’envoi. Demandez au bureau si elle est arrivée et partagez le résumé.",
+      "FAILED": "Le serveur ne l’a pas accepté. Ouvrez le Centre de synchronisation pour corriger, ou partagez le résumé avec le bureau.",
+      "WAITING": "En attente d’envoi. L’envoi se fait lorsque Neryth est ouverte, déverrouillée et connectée.",
+      "NOT_SUBMITTED": "Commencé sur ce téléphone mais pas terminé."
+    },
+    "summary": {
+      "finished": "Terminé : {{time}}",
+      "notFinished": "Non terminé",
+      "checklist": "Liste de contrôle :",
+      "unanswered": "sans réponse",
+      "meter": "Relevé du compteur : {{value}}",
+      "comment": "Commentaire : {{comment}}",
+      "evidence": "Photos et fichiers conservés sur ce téléphone : {{count}}"
+    },
+    "shareLeavesApp": "Le résumé va quitter Neryth : toute personne à qui vous l’envoyez pourra le lire."
   }
 }

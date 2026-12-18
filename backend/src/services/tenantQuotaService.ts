@@ -1,8 +1,8 @@
 import { Prisma } from '@prisma/client';
-import { planService } from './planService';
+import { ACTIVE_EQUIPMENT_WHERE, OPERATION_USER_WHERE, planService } from './planService';
 import type { EffectiveLimitDb } from './planService';
 
-export type TenantQuotaResource = 'user' | 'facility';
+export type TenantQuotaResource = 'user' | 'facility' | 'equipment';
 
 export interface TenantQuotaCheck {
     allowed: boolean;
@@ -32,6 +32,10 @@ interface UserQuotaDb extends QuotaBoundaryDb, EffectiveLimitDb {
 
 interface FacilityQuotaDb extends QuotaBoundaryDb, EffectiveLimitDb {
     facility: { count(args: Prisma.FacilityCountArgs): Promise<number> };
+}
+
+interface EquipmentQuotaDb extends QuotaBoundaryDb, EffectiveLimitDb {
+    part: { count(args: Prisma.PartCountArgs): Promise<number> };
 }
 
 export interface StorageQuotaDb extends QuotaBoundaryDb, EffectiveLimitDb {
@@ -93,37 +97,49 @@ export async function lockTenantQuotaBoundary(tx: QuotaBoundaryDb, companyId: st
 /**
  * Serialize quota-increasing writes on the tenant row and re-check usage in
  * the caller's transaction. Middleware checks remain a fast UX guard, but
- * this is the authoritative commit-time invariant.
+ * this is the authoritative commit-time invariant. `requested` is how many
+ * records the write adds (bulk equipment import); users count operation roles only.
  */
 export function lockAndCheckTenantQuota(
-    tx: UserQuotaDb, companyId: string, resource: 'user',
+    tx: UserQuotaDb, companyId: string, resource: 'user', requested?: number,
 ): Promise<TenantQuotaCheck>;
 export function lockAndCheckTenantQuota(
-    tx: FacilityQuotaDb, companyId: string, resource: 'facility',
+    tx: FacilityQuotaDb, companyId: string, resource: 'facility', requested?: number,
 ): Promise<TenantQuotaCheck>;
 export function lockAndCheckTenantQuota(
-    tx: UserQuotaDb & FacilityQuotaDb, companyId: string, resource: TenantQuotaResource,
+    tx: EquipmentQuotaDb, companyId: string, resource: 'equipment', requested?: number,
+): Promise<TenantQuotaCheck>;
+export function lockAndCheckTenantQuota(
+    tx: UserQuotaDb & FacilityQuotaDb & EquipmentQuotaDb, companyId: string, resource: TenantQuotaResource, requested?: number,
 ): Promise<TenantQuotaCheck>;
 export async function lockAndCheckTenantQuota(
-    tx: UserQuotaDb | FacilityQuotaDb,
+    tx: UserQuotaDb | FacilityQuotaDb | EquipmentQuotaDb,
     companyId: string,
     resource: TenantQuotaResource,
+    requested = 1,
 ): Promise<TenantQuotaCheck> {
+    if (!Number.isSafeInteger(requested) || requested < 1) throw new Error('INVALID_QUOTA_REQUEST');
     await lockTenantQuotaBoundary(tx, companyId);
     const limits = await planService.getEffectiveLimits(companyId, tx);
+    let max: number;
+    let current: number;
     if (resource === 'user') {
-        const max = limits.maxUsers;
-        const current = await (tx as UserQuotaDb).user.count({
+        max = limits.maxUsers;
+        current = await (tx as UserQuotaDb).user.count({
+            where: { companyId, ...OPERATION_USER_WHERE, deletedAt: null },
+        });
+    } else if (resource === 'equipment') {
+        max = limits.maxEquipment;
+        current = await (tx as EquipmentQuotaDb).part.count({
+            where: { companyId, ...ACTIVE_EQUIPMENT_WHERE },
+        });
+    } else {
+        max = limits.maxFacilities;
+        current = await (tx as FacilityQuotaDb).facility.count({
             where: { companyId, isActive: true, deletedAt: null },
         });
-        return { allowed: current < max, current, max };
     }
-
-    const max = limits.maxFacilities;
-    const current = await (tx as FacilityQuotaDb).facility.count({
-        where: { companyId, isActive: true, deletedAt: null },
-    });
-    return { allowed: current < max, current, max };
+    return { allowed: current + requested <= max, current, max };
 }
 
 /**

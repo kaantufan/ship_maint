@@ -7,6 +7,7 @@ import { requireRole } from '../middleware/requireRole';
 import { Prisma, UserRole, MaintenanceStatus } from '@prisma/client';
 import logger from '../config/logger';
 import { parsePositiveInteger } from '../utils/queryParams';
+import { overdueCutoff } from '../utils/maintenanceDue';
 import {
     createMaintenanceRecord,
     updateMaintenanceRecord,
@@ -153,7 +154,7 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
         if (status === 'OVERDUE') {
             whereClause.part = {
                 ...whereClause.part,
-                nextMaintenanceDate: { lt: new Date() }
+                nextMaintenanceDate: { lte: overdueCutoff(new Date()) }
             };
         }
 
@@ -302,6 +303,20 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
     }
 });
 
+// shortcut: keyed by the maintenance service's English BusinessRuleError text, so a reworded message
+// falls back to the generic code; move the codes onto the service errors when it is next changed.
+const MAINTENANCE_RULE_CODES: Record<string, string> = {
+    'Record not found': 'MAINTENANCE_NOT_FOUND',
+    'No access to this facility': 'FACILITY_ACCESS_DENIED',
+    'Cannot edit this record': 'MAINTENANCE_NOT_OWN_RECORD',
+    'Cannot delete this record': 'MAINTENANCE_NOT_OWN_RECORD',
+    'Cannot edit a reviewed record': 'MAINTENANCE_ALREADY_REVIEWED',
+    'Edit window has expired (24 hours)': 'MAINTENANCE_EDIT_WINDOW_EXPIRED',
+    'Cannot delete approved record': 'MAINTENANCE_IMMUTABLE',
+};
+
+const maintenanceRuleCode = (message: string, fallback: string): string => MAINTENANCE_RULE_CODES[message] ?? fallback;
+
 // Create maintenance record
 router.post('/',
     authenticate,
@@ -333,9 +348,9 @@ router.post('/',
                         error: { code: 'PART_NOT_FOUND', message: 'Part not found' },
                     });
                 } else if (msg.includes('No access')) {
-                    res.status(403).json({ success: false, error: msg });
+                    res.status(403).json({ success: false, error: { code: maintenanceRuleCode(msg, 'FORBIDDEN'), message: msg } });
                 } else {
-                    res.status(400).json({ success: false, error: msg });
+                    res.status(400).json({ success: false, error: { code: maintenanceRuleCode(msg, 'BUSINESS_RULE'), message: msg } });
                 }
                 return;
             }
@@ -368,11 +383,11 @@ router.put('/:id', authenticate, requireRole('TECHNICIAN'), validateMaintenanceU
         if (error instanceof BusinessRuleError) {
             const msg = error.message;
             if (msg.includes('not found')) {
-                res.status(404).json({ success: false, error: msg });
+                res.status(404).json({ success: false, error: { code: maintenanceRuleCode(msg, 'NOT_FOUND'), message: msg } });
             } else if (msg.includes('Cannot edit') || msg.includes('No access')) {
-                res.status(403).json({ success: false, error: msg });
+                res.status(403).json({ success: false, error: { code: maintenanceRuleCode(msg, 'FORBIDDEN'), message: msg } });
             } else {
-                res.status(400).json({ success: false, error: msg });
+                res.status(400).json({ success: false, error: { code: maintenanceRuleCode(msg, 'BUSINESS_RULE'), message: msg } });
             }
             return;
         }
@@ -456,9 +471,9 @@ router.delete('/:id', authenticate, requireRole('TECHNICIAN'), async (req: Reque
         if (error instanceof BusinessRuleError) {
             const msg = error.message;
             if (msg.includes('not found')) {
-                res.status(404).json({ success: false, error: msg });
+                res.status(404).json({ success: false, error: { code: maintenanceRuleCode(msg, 'NOT_FOUND'), message: msg } });
             } else {
-                res.status(403).json({ success: false, error: msg });
+                res.status(403).json({ success: false, error: { code: maintenanceRuleCode(msg, 'FORBIDDEN'), message: msg } });
             }
             return;
         }

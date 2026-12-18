@@ -111,6 +111,26 @@ export const FEATURE_NAVIGATION_IDS = {
 
 export type NavigationItemId = typeof NAVIGATION_ITEMS[number]['id'];
 
+/**
+ * Modules hidden from every tenant because they do nothing real yet
+ * (code audit, 29 Nov 2026). A hidden module has no sidebar, mobile, command
+ * palette, dashboard or setup-guide entry, and App does not register its
+ * routes, so a direct URL gets the normal "page not found". Backend routes are
+ * unchanged. To bring a module back, delete its line.
+ */
+export const HIDDEN_MODULES: readonly string[] = [
+    'sla',                 // no work order ever gets an SLA; nobody is warned of a breach
+    'checklists',          // templates cannot be applied to or filled in on a work order
+    'compliance',          // no framework is ever created; the page is empty for every tenant
+    'shift-handover',      // a shift or handover note cannot be written
+    'webhooks',            // outgoing webhooks: no event ever fires
+    'manual-measurements', // readings are stored but nothing ever shows or uses them
+];
+
+export function isModuleHidden(id: string): boolean {
+    return HIDDEN_MODULES.includes(id);
+}
+
 const BY_ID = new Map(NAVIGATION_ITEMS.map((item) => [item.id, item]));
 
 export const ACTION_ITEMS: readonly ActionItemDef[] = [
@@ -192,6 +212,7 @@ export function canUseNavigationItem(
     capabilities: CapabilityMap | null | undefined,
     facilityId?: string | null,
 ): boolean {
+    if (isModuleHidden(item.id)) return false;
     if (item.facilityContext === 'required' && !facilityId) return false;
     return hasCapability(capabilities, item.capability);
 }

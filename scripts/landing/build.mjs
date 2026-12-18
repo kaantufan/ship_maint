@@ -4,13 +4,14 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
-import { COMMERCIAL_OFFERS, PAID_CHECKOUT_ENABLED } from '../../shared/commercial/catalog.mjs';
+import { COMMERCIAL_ADD_ONS, COMMERCIAL_OFFERS, PAID_CHECKOUT_ENABLED } from '../../shared/commercial/catalog.mjs';
 import { assertPublicSourceAssetPath } from './artifact-policy.mjs';
 import { approvedLegalRoutes, legalReleaseGate } from './claims-check.mjs';
 import { LEGAL_DOCUMENTS, PUBLIC_CLAIMS } from './content/claims.mjs';
+import { loadExperience } from './experience.mjs';
 import { checkRelease } from './release-check.mjs';
 import { renderAppLegalPage } from './templates/app-legal.mjs';
-import { APP_LEGAL_ROUTES, APPROVED_V61_IMAGES, FOUNDING_TEAM, GATEWAY_ROUTES, LEGACY_REDIRECTS, PAGE_LASTMOD, ROUTES, SALES_EMAIL, SITE_ORIGIN, V61_PAGES } from './config.mjs';
+import { APP_LEGAL_ROUTES, APPROVED_V61_IMAGES, EXPERIENCE_ROUTES, EXPERIENCE_SCREEN_DOCUMENT, FOUNDING_TEAM, GATEWAY_ROUTES, LEGACY_REDIRECTS, PAGE_LASTMOD, ROUTES, SALES_EMAIL, SITE_ORIGIN, V61_PAGES } from './config.mjs';
 import { validateLandingContract } from './contract.mjs';
 import { applyMobileApp, assertMobilePage } from './mobile-app.mjs';
 import { escapeHtml } from './escape-html.mjs';
@@ -169,8 +170,8 @@ async function writeGeneratedMetaFiles(outDir, fsOps, routes, documents, assetMa
     start_url: '/en/',
     scope: '/',
     display: 'browser',
-    theme_color: '#FBF8F1',
-    background_color: '#FBF8F1',
+    theme_color: '#1E2532',
+    background_color: '#1E2532',
     icons: [
       { src: `/${assetMap['generated/favicon-192.png']}`, sizes: '192x192', type: 'image/png', purpose: 'any' },
       { src: `/${assetMap['generated/favicon-512.png']}`, sizes: '512x512', type: 'image/png', purpose: 'any' },
@@ -335,35 +336,110 @@ function commercialOffer(id) {
   return offer;
 }
 
-function applyCommercialCatalog(body) {
+function commercialAddOn(id) {
+  const addOn = COMMERCIAL_ADD_ONS.find((candidate) => candidate.id === id);
+  if (!addOn) throw new Error(`Missing commercial add-on: ${id}`);
+  return addOn;
+}
+
+// Team sizes (operation users, equipment records) in the worked example on the pricing page.
+// Extra users and extra equipment blocks are derived from the catalog, never typed here.
+export const PRICING_EXAMPLES = Object.freeze([
+  Object.freeze({ offerId: 'starter', users: 6, equipment: 1500 }),
+  Object.freeze({ offerId: 'starter', users: 10, equipment: 1800 }),
+  Object.freeze({ offerId: 'starter', users: 8, equipment: 3500 }),
+  Object.freeze({ offerId: 'pro', users: 20, equipment: 9000 }),
+]);
+
+function formatNumber(amount, locale) {
+  return new Intl.NumberFormat(locale === 'tr' ? 'tr-TR' : 'en-US').format(amount);
+}
+
+function formatUsd(amount, locale) {
+  const value = formatNumber(amount, locale);
+  return locale === 'tr' ? `${value} USD` : `USD ${value}`;
+}
+
+// What a team pays on a package: the package price plus the add-ons its users and equipment need.
+export function priceExample({ offerId, users, equipment }) {
+  const offer = commercialOffer(offerId);
+  const userAddOn = commercialAddOn('extra_user');
+  const equipmentAddOn = commercialAddOn('extra_equipment');
+  for (const addOn of [userAddOn, equipmentAddOn]) {
+    if (!addOn.availableOn.includes(offer.id)) throw new Error(`Add-on ${addOn.id} is not offered on ${offer.id}`);
+  }
+  const extraUsers = Math.max(0, users - offer.entitlements.operationalUsers) / userAddOn.unitSize;
+  const extraEquipmentBlocks = Math.ceil(Math.max(0, equipment - offer.entitlements.equipment) / equipmentAddOn.unitSize);
+  if (!Number.isInteger(extraUsers)) throw new Error(`Pricing example needs a whole number of extra users: ${offerId}`);
+  const total = (field) => offer.price[field] + extraUsers * userAddOn.price[field] + extraEquipmentBlocks * equipmentAddOn.price[field];
+  return { offer, extraUsers, extraEquipmentBlocks, monthly: total('monthly'), annualPerMonth: total('monthlyAnnual') };
+}
+
+function renderExampleRows(locale) {
+  const tr = locale === 'tr';
+  const equipmentUnit = formatNumber(commercialAddOn('extra_equipment').unitSize, locale);
+  return PRICING_EXAMPLES.map((example) => {
+    const { offer, extraUsers, extraEquipmentBlocks, monthly, annualPerMonth } = priceExample(example);
+    const extras = [
+      ...(extraUsers ? [tr ? `${extraUsers} ek kullanıcı` : `${extraUsers} extra ${extraUsers === 1 ? 'user' : 'users'}`] : []),
+      ...(extraEquipmentBlocks ? [tr ? `${extraEquipmentBlocks} ek ${equipmentUnit} ekipman` : `${extraEquipmentBlocks} extra ${equipmentUnit} equipment`] : []),
+    ];
+    const cells = [
+      tr ? `${example.users} kullanıcı, ${formatNumber(example.equipment, locale)} ekipman` : `${example.users} users, ${formatNumber(example.equipment, locale)} equipment`,
+      escapeHtml([offer.publicName, ...extras].join(' + ')),
+      tr ? `Ayda ${formatUsd(monthly, locale)}` : `${formatUsd(monthly, locale)} per month`,
+      tr ? `Ayda ${formatUsd(annualPerMonth, locale)}; yılda ${formatUsd(annualPerMonth * 12, locale)}` : `${formatUsd(annualPerMonth, locale)} per month; ${formatUsd(annualPerMonth * 12, locale)} per year`,
+    ];
+    return `<tr><th scope="row">${cells[0]}</th><td>${cells[1]}</td><td>${cells[2]}</td><td>${cells[3]}</td></tr>`;
+  }).join('\n            ');
+}
+
+function applyCommercialCatalog(body, locale) {
   if (PAID_CHECKOUT_ENABLED) throw new Error('Landing paid checkout must remain disabled in this release');
   const free = commercialOffer('free');
   if (free.durationDays !== null || free.cardRequired !== false) throw new Error('Landing Free plan must be cardless and without a time limit');
+  const pilot = commercialOffer('evaluation');
   const starter = commercialOffer('starter');
-  const team = commercialOffer('team');
   const pro = commercialOffer('pro');
   const enterprise = commercialOffer('enterprise');
+  for (const offer of [starter, pro]) {
+    if (offer.pricingAvailability !== 'list_price' || !offer.price) throw new Error(`Landing offer needs a published package price: ${offer.id}`);
+  }
+  if (enterprise.pricingAvailability !== 'contract_only' || enterprise.price !== null) throw new Error('Landing Enterprise must stay priced by agreement');
+  // The page states these in words, so the catalog must still say the same.
+  if (free.entitlements.sites !== 1) throw new Error('Landing Free plan must cover exactly one site');
+  for (const offer of [starter, pro, enterprise]) {
+    if (offer.entitlements.sites !== 'no_limit') throw new Error(`Landing paid package must have unlimited sites: ${offer.id}`);
+  }
+  for (const offer of [free, starter, pro]) {
+    for (const field of ['operationalUsers', 'equipment']) {
+      if (typeof offer.entitlements[field] !== 'number') throw new Error(`Landing ${offer.id} needs a numeric ${field} limit`);
+    }
+  }
+  if (pilot.durationDays !== 30 || pilot.cardRequired !== false || pilot.entitlements.operationalUsers !== pro.entitlements.operationalUsers || pilot.entitlements.equipment !== pro.entitlements.equipment) {
+    throw new Error('Landing pilot must be a cardless 30 days with the Professional limits');
+  }
+  const userAddOn = commercialAddOn('extra_user');
+  const equipmentAddOn = commercialAddOn('extra_equipment');
   const replacements = Object.freeze({
-    '{{FREE_TOTAL_USERS}}': free.entitlements.operationalUsersPerActiveFacility,
-    '{{FREE_FACILITIES}}': free.entitlements.activeFacilities,
-    '{{FREE_STORAGE_MIB}}': free.entitlements.protectedStorageMiB,
-    '{{FREE_AI_ASSISTS}}': free.entitlements.aiAssistsPerUserPerMonth,
-    '{{STARTER_TOTAL_USERS}}': starter.entitlements.operationalUsersPerActiveFacility,
-    '{{STARTER_FACILITIES}}': starter.entitlements.activeFacilities,
-    '{{STARTER_STORAGE_MIB}}': starter.entitlements.protectedStorageMiB,
-    '{{STARTER_AI_ASSISTS}}': starter.entitlements.aiAssistsPerUserPerMonth,
-    '{{STARTER_EXTRA_USERS}}': starter.extraUsers.maximum,
-    '{{TEAM_TOTAL_USERS}}': team.entitlements.operationalUsersPerActiveFacility,
-    '{{TEAM_FACILITIES}}': team.entitlements.activeFacilities,
-    '{{TEAM_STORAGE_MIB}}': team.entitlements.protectedStorageMiB,
-    '{{TEAM_AI_ASSISTS}}': team.entitlements.aiAssistsPerUserPerMonth,
-    '{{TEAM_EXTRA_USERS}}': team.extraUsers.maximum,
-    '{{PRO_TOTAL_USERS}}': pro.entitlements.operationalUsersPerActiveFacility,
-    '{{PRO_FACILITIES}}': pro.entitlements.activeFacilities,
-    '{{PRO_STORAGE_MIB}}': pro.entitlements.protectedStorageMiB,
-    '{{PRO_AI_ASSISTS}}': pro.entitlements.aiAssistsPerUserPerMonth,
-    '{{PRO_EXTRA_USERS}}': pro.extraUsers.maximum,
-    '{{ENTERPRISE_AI_ASSISTS}}': enterprise.entitlements.aiAssistsPerUserPerMonth,
+    '{{FREE_USERS}}': free.entitlements.operationalUsers,
+    '{{FREE_EQUIPMENT}}': formatNumber(free.entitlements.equipment, locale),
+    '{{STARTER_NAME}}': starter.publicName,
+    '{{STARTER_USERS}}': starter.entitlements.operationalUsers,
+    '{{STARTER_EQUIPMENT}}': formatNumber(starter.entitlements.equipment, locale),
+    '{{STARTER_MONTHLY}}': formatUsd(starter.price.monthly, locale),
+    '{{STARTER_ANNUAL}}': formatUsd(starter.price.monthlyAnnual, locale),
+    '{{PRO_NAME}}': pro.publicName,
+    '{{PRO_USERS}}': pro.entitlements.operationalUsers,
+    '{{PRO_EQUIPMENT}}': formatNumber(pro.entitlements.equipment, locale),
+    '{{PRO_MONTHLY}}': formatUsd(pro.price.monthly, locale),
+    '{{PRO_ANNUAL}}': formatUsd(pro.price.monthlyAnnual, locale),
+    '{{ADDON_USER_MONTHLY}}': formatUsd(userAddOn.price.monthly, locale),
+    '{{ADDON_USER_ANNUAL}}': formatUsd(userAddOn.price.monthlyAnnual, locale),
+    '{{ADDON_EQUIPMENT_UNIT}}': formatNumber(equipmentAddOn.unitSize, locale),
+    '{{ADDON_EQUIPMENT_MONTHLY}}': formatUsd(equipmentAddOn.price.monthly, locale),
+    '{{ADDON_EQUIPMENT_ANNUAL}}': formatUsd(equipmentAddOn.price.monthlyAnnual, locale),
+    '{{EXAMPLE_ROWS}}': renderExampleRows(locale),
   });
   let rendered = body;
   for (const [token, value] of Object.entries(replacements)) rendered = rendered.replaceAll(token, String(value));
@@ -405,7 +481,7 @@ function adaptV61Body(source, { assetMap, locale, routeId }) {
   if (/(?:alt|aria-label)="[^"]*\|\|/.test(body)) throw new Error('Malformed bilingual attribute in V6.1 page source');
   if (!body.includes('id="main-content"')) throw new Error('V6.1 page source must contain one main element');
   if (/\.\/assets\//.test(body) || /\.\/[a-z-]+\.html/.test(body)) throw new Error('Unresolved V6.1 page reference');
-  if (routeId === 'pricing') body = applyCommercialCatalog(body);
+  if (routeId === 'pricing') body = applyCommercialCatalog(body, locale);
   if (routeId === 'about') body = applyFoundingTeam(body);
   if (routeId === 'mobile') body = applyMobileApp(body, locale);
   return body;
@@ -450,7 +526,8 @@ async function renderFiles(outDir, fsOps) {
     throw new Error(`Landing legal release gate is HOLD: ${releaseGate.missingDocuments.join(', ')}`);
   }
   const legalRoutes = approvedLegalRoutes(releaseGate.approvedDocuments);
-  const routes = Object.freeze([...ROUTES, ...legalRoutes]);
+  const routes = Object.freeze([...ROUTES, ...EXPERIENCE_ROUTES, ...legalRoutes]);
+  const experience = await loadExperience();
   await checkLandingSources();
   for (const [relative, expected] of Object.entries(APPROVED_V61_IMAGES)) {
     const absolute = path.join(publicSourceDir, 'img', relative);
@@ -499,6 +576,7 @@ async function renderFiles(outDir, fsOps) {
   const htmlFiles = [];
   for (const locale of ['tr', 'en']) {
     for (const route of ROUTES) {
+      if (route.id === 'home') continue; // the pinned opening experience provides the home pages
       const outputPath = outputPathForRoute(route, locale);
       const absoluteOutputPath = path.join(outDir, outputPath);
       await fsOps.mkdir(path.dirname(absoluteOutputPath), { recursive: true });
@@ -549,7 +627,26 @@ async function renderFiles(outDir, fsOps) {
     await fsOps.writeFile(absoluteOutputPath, renderCompatibilityRedirect(redirect));
     htmlFiles.push(outputPath);
   }
-  return { files: [...generatedMetaFiles, ...htmlFiles, ...assets], assetMap, releaseGate, contract };
+  const emitted = new Set([...generatedMetaFiles, ...htmlFiles, ...assets]);
+  for (const required of experience.required) {
+    if (!emitted.has(required.path)) throw new Error(`Experience needs a file the regular build does not emit: ${required.path}`);
+    const digest = createHash('sha256').update(await readFile(path.join(outDir, required.path))).digest('hex');
+    if (digest !== required.sha256) throw new Error(`Experience needs a different file than the regular build emits: ${required.path}`);
+  }
+  const provided = [ROUTES.find((route) => route.id === 'home'), ...EXPERIENCE_ROUTES]
+    .flatMap((route) => [route.tr, route.en]).concat(EXPERIENCE_SCREEN_DOCUMENT).map(outputPathForUrl);
+  for (const file of provided) {
+    if (!experience.pins.has(file)) throw new Error(`Experience does not provide a declared page: ${file}`);
+  }
+  const experienceFiles = [];
+  for (const file of experience.files) {
+    if (emitted.has(file.path)) throw new Error(`Experience file collides with the regular build: ${file.path}`);
+    const absoluteOutputPath = path.join(outDir, file.path);
+    await fsOps.mkdir(path.dirname(absoluteOutputPath), { recursive: true });
+    await fsOps.writeFile(absoluteOutputPath, file.bytes);
+    experienceFiles.push(file.path);
+  }
+  return { files: [...generatedMetaFiles, ...htmlFiles, ...assets, ...experienceFiles], assetMap, releaseGate, contract };
 }
 
 export async function buildLanding(options = {}) {
@@ -575,7 +672,7 @@ export async function buildLanding(options = {}) {
   try {
     const { files, assetMap, releaseGate } = await renderFiles(staging, fsOps);
     await checkPaddleDomainReadiness(staging);
-    await checkRelease(staging, files);
+    await checkRelease(staging, files, { pinned: (await loadExperience()).pins });
     await setPublicModes(staging, files, fsOps);
     if (!publish) {
       await fsOps.rm(target, { recursive: true, force: true });
@@ -585,7 +682,7 @@ export async function buildLanding(options = {}) {
         await fsOps.writeFile(path.join(target, file), await fsOps.readFile(path.join(staging, file)));
       }
       await setPublicModes(target, files, fsOps);
-      await checkRelease(target, files);
+      await checkRelease(target, files, { pinned: (await loadExperience()).pins });
       result = { files, assetMap, releaseGate };
     } else {
       const backup = path.join(parent, `.${targetName}.backup-${randomUUID()}`);
@@ -683,7 +780,7 @@ export async function verifyPublishedLanding() {
       const publishedHash = await hashFile(path.join(defaultOut, file));
       if (freshHash !== publishedHash) throw new Error(`published landing changed file: ${file}`);
     }
-    await checkRelease(defaultOut, actual);
+    await checkRelease(defaultOut, actual, { pinned: (await loadExperience()).pins });
     return { files: expected, releaseGate: fresh.releaseGate };
   } finally {
     await rm(verifyDir, { recursive: true, force: true });

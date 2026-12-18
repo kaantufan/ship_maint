@@ -36,6 +36,7 @@ import {
     satisfiesPasswordPolicy,
 } from '../utils/passwordPolicy';
 import { buildErrorResponse } from '../utils/errors';
+import { ActivityActor, ActivityOutcome, buildActivityEventData, setActivityContext, writeActivityEvent } from '../services/activityEventService';
 import { parseOrganizationCode } from '../utils/organizationCode';
 import { canonicalizeEmail } from '../utils/emailCanonicalization';
 import { FORGOT_PASSWORD_GENERIC_MESSAGE } from '../middleware/rateLimitHelpers';
@@ -210,9 +211,35 @@ function clearWorkspaceLoginNonceCookie(res: Response) {
     });
 }
 
-function sendAuthenticatedLoginResponse(res: Response, tokens: Awaited<ReturnType<typeof authService.generateLoginSession>>) {
+/**
+ * Security event for the tenant activity log, written for an explicit actor
+ * because most of these routes run before `req.user` exists. Fire-and-forget:
+ * writeActivityEvent logs its own failure and never throws.
+ */
+function recordAuthActivity(
+    req: Request,
+    eventCode: 'USER_LOGIN' | 'USER_LOGOUT' | 'SESSION_REVOKED' | 'PASSWORD_CHANGED' | 'PASSWORD_RESET',
+    actor: ActivityActor,
+    outcome: ActivityOutcome = 'SUCCESS',
+    safeMetadata?: Record<string, unknown>,
+) {
+    setActivityContext(req, { eventCode, category: 'USER_SESSION', entityType: 'User', entityId: actor.id, safeMetadata });
+    void writeActivityEvent(req, outcome, actor);
+}
+
+function sendAuthenticatedLoginResponse(
+    req: Request,
+    res: Response,
+    tokens: Awaited<ReturnType<typeof authService.generateLoginSession>>,
+) {
     if (!tokens) return;
     const { isNewDevice, user: currentUser } = tokens;
+    recordAuthActivity(req, 'USER_LOGIN', currentUser, 'SUCCESS', { isNewDevice });
+    if (tokens.staleDeviceAccessRevoked) {
+        // Same follow-up as an explicit device removal (routes/devices.ts): the login bumped the user's authorization.
+        invalidateUserCache(currentUser.id);
+        disconnectPersonnelSockets(currentUser.companyId, [currentUser.id], 'device-session-removed');
+    }
     setAuthCookies(res, tokens.accessToken, tokens.refreshToken);
     logger.info('User logged in', {
         userId: currentUser.id,
@@ -292,10 +319,14 @@ router.post('/login',
                 // Every failed response (wrong password, locked, malformed) leaves at the
                 // same fixed floor from request start, so timing reveals neither the lock
                 // state nor the number of workspaces behind the e-mail (REV-S-02).
-                const rejectSharedLogin = async () => {
+                const rejectSharedLogin = async (
+                    code: 'INVALID_CREDENTIALS' | 'COMPANY_INACTIVE' = 'INVALID_CREDENTIALS',
+                ) => {
                     const remainingMs = SHARED_LOGIN_FAILURE_FLOOR_MS - (Date.now() - requestStartedAt);
                     if (remainingMs > 0) await new Promise((resolve) => setTimeout(resolve, remainingMs));
-                    res.status(401).json(buildErrorResponse('INVALID_CREDENTIALS', 'Invalid credentials'));
+                    res.status(401).json(code === 'COMPANY_INACTIVE'
+                        ? buildErrorResponse('COMPANY_INACTIVE', 'Company account is inactive')
+                        : buildErrorResponse('INVALID_CREDENTIALS', 'Invalid credentials'));
                 };
                 if (!isEmail || !identifier || (typeof organization === 'string' && organization.trim().length > 0)) {
                     await bcrypt.compare(password, DUMMY_BCRYPT_HASH);
@@ -316,9 +347,11 @@ router.post('/login',
                 }
                 const workspaceNonce = crypto.randomBytes(32).toString('base64url');
                 const workspaceLogin = await workspaceLoginService.prepare(identifier, password, workspaceNonce);
-                if (!workspaceLogin || workspaceLogin.kind === 'invalid') {
+                if (!workspaceLogin || workspaceLogin.kind === 'invalid' || workspaceLogin.kind === 'company_inactive') {
+                    // Same attempt record and floor either way; only a password holder can get the
+                    // company code, and a locked key was already answered above.
                     await authService.recordLoginAttempt(sharedKey, ipAddress, false, null, userAgent);
-                    await rejectSharedLogin();
+                    await rejectSharedLogin(workspaceLogin?.kind === 'company_inactive' ? 'COMPANY_INACTIVE' : 'INVALID_CREDENTIALS');
                     return;
                 }
                 if (workspaceLogin.kind === 'selection_required') {
@@ -357,7 +390,7 @@ router.post('/login',
                 }
                 await authService.recordLoginAttempt(sharedKey, ipAddress, true, null, userAgent);
                 await authService.recordLoginAttempt(identifier, ipAddress, true, tokens.user.companyId, userAgent);
-                sendAuthenticatedLoginResponse(res, tokens);
+                sendAuthenticatedLoginResponse(req, res, tokens);
                 return;
             }
 
@@ -472,6 +505,7 @@ router.post('/login',
             const isPasswordValid = await bcrypt.compare(password, user.passwordHash);
             if (!isPasswordValid) {
                 await authService.recordLoginAttempt(identifier, ipAddress, false, user.companyId, userAgent);
+                recordAuthActivity(req, 'USER_LOGIN', user, 'FAILURE', { reason: 'INVALID_PASSWORD' });
                 trackError({
                     type: 'LOGIN_FAILED',
                     severity: 'warning',
@@ -491,6 +525,7 @@ router.post('/login',
 
             if (!isCompanyAuthenticationEligible(user.company)) {
                 await authService.recordLoginAttempt(identifier, ipAddress, false, user.companyId, userAgent);
+                recordAuthActivity(req, 'USER_LOGIN', user, 'FAILURE', { reason: 'COMPANY_INACTIVE' });
                 res.status(401).json(buildErrorResponse('COMPANY_INACTIVE', 'Company account is inactive'));
                 return;
             }
@@ -506,6 +541,7 @@ router.post('/login',
             // as a 500 after mutating device state.
             if (user.status === UserStatus.REJECTED) {
                 await authService.recordLoginAttempt(identifier, ipAddress, false, user.companyId, userAgent);
+                recordAuthActivity(req, 'USER_LOGIN', user, 'FAILURE', { reason: 'ACCOUNT_REJECTED' });
                 res.status(401).json(buildErrorResponse(
                     'ACCOUNT_REJECTED',
                     'Account has been rejected. Contact your administrator.',
@@ -515,6 +551,7 @@ router.post('/login',
 
             if (!isUserAuthenticationEligible(user)) {
                 await authService.recordLoginAttempt(identifier, ipAddress, false, user.companyId, userAgent);
+                recordAuthActivity(req, 'USER_LOGIN', user, 'FAILURE', { reason: 'ACCOUNT_PENDING' });
                 res.status(401).json(buildErrorResponse(
                     'ACCOUNT_PENDING',
                     'Account pending approval. Please verify your email first.',
@@ -545,7 +582,7 @@ router.post('/login',
             }
             // Record successful login
             await authService.recordLoginAttempt(identifier, ipAddress, true, user.companyId, userAgent);
-            sendAuthenticatedLoginResponse(res, tokens);
+            sendAuthenticatedLoginResponse(req, res, tokens);
         } catch (error) {
             if (error instanceof DeviceLimitReachedError) {
                 res.status(409).json({
@@ -603,7 +640,7 @@ router.post('/select-workspace',
             }
             await authService.recordLoginAttempt(tokens.user.email, ipAddress, true, tokens.user.companyId, userAgent);
             clearWorkspaceLoginNonceCookie(res);
-            sendAuthenticatedLoginResponse(res, tokens);
+            sendAuthenticatedLoginResponse(req, res, tokens);
         } catch (error) {
             if (error instanceof DeviceLimitReachedError) {
                 clearWorkspaceLoginNonceCookie(res);
@@ -730,6 +767,7 @@ router.post('/logout', async (req: Request, res: Response) => {
                 // fail-closed handler; they are not malformed-token failures.
                 await authService.revokeAccessToken(accessToken);
                 if (decoded.type === 'user') {
+                    recordAuthActivity(req, 'USER_LOGOUT', { id: decoded.userId, companyId: decoded.companyId });
                     invalidateUserCache(decoded.userId);
                     disconnectPersonnelSockets(
                         decoded.companyId,
@@ -797,6 +835,10 @@ router.post('/logout-all', authenticate, async (req: Request, res: Response) => 
         );
         clearAuthCookies(res);
         logger.info('User logged out from all devices', { userId: req.user!.id });
+        setActivityContext(req, {
+            eventCode: 'SESSION_REVOKED', category: 'USER_SESSION', entityType: 'User', entityId: req.user!.id,
+            safeMetadata: { scope: 'all-sessions' },
+        });
         res.json({ success: true, message: 'Logged out from all devices' });
     } catch {
         res.status(500).json({ success: false, error: 'Failed to logout from all devices' });
@@ -1158,6 +1200,7 @@ router.post('/change-password',
                 'password-changed',
             );
 
+            setActivityContext(req, { eventCode: 'PASSWORD_CHANGED', category: 'USER_SESSION', entityType: 'User', entityId: user.id });
             res.json({ success: true, message: 'Password changed successfully' });
         } catch (error: unknown) {
             if (hasErrorCode(error, 'CURRENT_PASSWORD_INVALID')) {
@@ -1531,6 +1574,11 @@ router.post('/verify-email',
                 return;
             }
 
+            // AUTHN-16: whoever signed up need not own the mailbox, so a self-registered
+            // owner's sign-up password is replaced by an unknowable one when the mailbox
+            // owner verifies; the owner then chooses the credential via /set-password.
+            // Hashed before the row lock; costs the same as a real hash at login.
+            const unusablePasswordHash = await bcrypt.hash(crypto.randomBytes(32).toString('base64url'), 12);
             const db = getTenantPrisma(user.companyId);
             const verifiedState = await db.$transaction(async (tx: any) => {
                 await tx.$queryRaw(Prisma.sql`
@@ -1578,6 +1626,12 @@ router.post('/verify-email',
                 ) return null;
 
                 if (!(await confirmInvitationInTransaction(tx, current as any, token, lockedAt))) return null;
+                if (isSelfRegistrationLifecycleUser(current)) {
+                    await tx.user.update({
+                        where: { id: current.id },
+                        data: { passwordHash: unusablePasswordHash },
+                    });
+                }
 
                 return tx.user.findFirst({
                     where: { id: current.id, _includeDeleted: true },
@@ -1591,29 +1645,12 @@ router.post('/verify-email',
             invalidateUserCache(verifiedState.id);
 
             const isSelfRegistration = isSelfRegistrationLifecycleUser(verifiedState);
-            if (isSelfRegistration && verifiedState.status === UserStatus.PENDING) {
-                logger.info('Email verified, self-registration awaiting administrator approval', {
-                    userId: verifiedState.id,
-                });
-                res.json({
-                    success: true,
-                    active: false,
-                    status: 'PENDING_ADMIN_APPROVAL',
-                    // Explicit self-registration outcome: ACTIVE (open sign-up, sign in now)
-                    // or PENDING_ADMIN_APPROVAL (evaluation). Absent for invited users.
-                    registrationOutcome: 'PENDING_ADMIN_APPROVAL',
-                    message: 'Email verified. Your 30-day evaluation request is awaiting administrator approval.',
-                });
-                return;
-            }
-
-            if (verifiedState.status === UserStatus.APPROVED) {
-                logger.info('Email verified, self-registration activated', { userId: verifiedState.id });
+            if (!isSelfRegistration && verifiedState.status === UserStatus.APPROVED) {
+                logger.info('Email verified, account activated', { userId: verifiedState.id });
                 res.json({
                     success: true,
                     message: 'Email verified. Your account is now active; please sign in.',
                     active: true,
-                    ...(isSelfRegistration ? { registrationOutcome: 'ACTIVE' } : {}),
                 });
                 return;
             }
@@ -1624,12 +1661,29 @@ router.post('/verify-email',
                     companyId: verifiedState.companyId,
                     scope: 'set-password',
                     authzVersion: buildUserAuthorizationVersion(verifiedState as any),
+                    // Only this claim lets /set-password overwrite the (unusable) hash of an owner without an inviter.
+                    ...(isSelfRegistration ? { flow: 'self-registration' } : {}),
                 },
                 config.jwtSecret,
                 { algorithm: 'HS256', expiresIn: '30m' }
             );
 
             logger.info('Email verified, setup token issued', { userId: verifiedState.id });
+
+            if (isSelfRegistration && verifiedState.status === UserStatus.PENDING) {
+                res.json({
+                    success: true,
+                    active: false,
+                    status: 'PENDING_ADMIN_APPROVAL',
+                    // Self-registered evaluation owner: approval is still pending, and the
+                    // owner sets the password now with the setup token. Absent for invited users.
+                    registrationOutcome: 'PENDING_ADMIN_APPROVAL',
+                    message: 'Email verified. Your 30-day evaluation request is awaiting administrator approval.',
+                    setupToken,
+                    expiresIn: 1800,
+                });
+                return;
+            }
 
             res.json({
                 success: true,
@@ -1690,12 +1744,18 @@ router.post('/set-password',
                 return;
             }
 
+            const selfRegistrationFlow = payload.flow === 'self-registration';
+            const isSelfRegistrationSetup = (candidate: Parameters<typeof isSelfRegistrationLifecycleUser>[0]) => (
+                selfRegistrationFlow && isSelfRegistrationLifecycleUser(candidate)
+            );
             const user = await prisma.user.findUnique({ where: { id: payload.userId } });
             if (!user || !user.emailVerified) {
                 res.status(400).json({ success: false, error: { code: 'NOT_VERIFIED', message: 'User not found or email not verified' } });
                 return;
             }
-            if (user.status === UserStatus.APPROVED && user.passwordHash) {
+            // A self-registered owner holds an unusable hash from verification; the
+            // setup token's authzVersion (which covers the hash) makes it single-use.
+            if (user.status === UserStatus.APPROVED && user.passwordHash && !isSelfRegistrationSetup(user)) {
                 res.status(409).json({ success: false, error: { code: 'ALREADY_SET', message: 'Password already set; use /reset-password to change it' } });
                 return;
             }
@@ -1722,7 +1782,7 @@ router.post('/set-password',
                     !current
                     || current.companyId !== payload.companyId
                     || !current.emailVerified
-                    || !current.isActive
+                    || (!current.isActive && !isSelfRegistrationSetup(current))
                     || current.deletedAt
                 ) {
                     return 'INELIGIBLE' as const;
@@ -1730,12 +1790,14 @@ router.post('/set-password',
                 if (buildUserAuthorizationVersion(current as any) !== payload.authzVersion) {
                     return 'STALE' as const;
                 }
-                if (current.status === UserStatus.APPROVED && current.passwordHash) {
+                const selfRegistrationOwner = isSelfRegistrationSetup(current);
+                if (current.status === UserStatus.APPROVED && current.passwordHash && !selfRegistrationOwner) {
                     return 'ALREADY_SET' as const;
                 }
                 await tx.user.update({
                     where: { id: user.id },
-                    data: { status: UserStatus.APPROVED, passwordHash },
+                    // A self-registered owner's activation stays with the evaluation/free lifecycle.
+                    data: selfRegistrationOwner ? { passwordHash } : { status: UserStatus.APPROVED, passwordHash },
                 });
                 await tx.refreshToken.updateMany({
                     where: { userId: user.id, companyId: user.companyId, revokedAt: null },
@@ -1745,6 +1807,13 @@ router.post('/set-password',
                     where: { userId: user.id, companyId: user.companyId, isActive: true },
                     data: { isActive: false },
                 });
+                // Proof that the mailbox owner chose this password (ownerPasswordChoiceProof): committed with
+                // the hash or not at all, so a lost row cannot let approval retire a password the owner set.
+                setActivityContext(req, {
+                    eventCode: 'PASSWORD_CHANGED', category: 'USER_SESSION', entityType: 'User', entityId: user.id,
+                    safeMetadata: { flow: 'initial-setup' },
+                });
+                await tx.activityLog.create({ data: buildActivityEventData(req, 'SUCCESS', user) });
                 return 'SET' as const;
             });
             if (passwordSetupResult === 'STALE') {
@@ -1757,8 +1826,13 @@ router.post('/set-password',
                 });
                 return;
             }
+            if (passwordSetupResult === 'INELIGIBLE') {
+                // Not "already set": the account was disabled or removed, so the page must not report success.
+                res.status(409).json({ success: false, error: { code: 'SETUP_NOT_AVAILABLE', message: 'This setup link can no longer be used' } });
+                return;
+            }
             if (passwordSetupResult !== 'SET') {
-                res.status(409).json({ success: false, error: { code: 'ALREADY_SET', message: 'Password already set or account is no longer eligible' } });
+                res.status(409).json({ success: false, error: { code: 'ALREADY_SET', message: 'Password already set; use /reset-password to change it' } });
                 return;
             }
             invalidateUserCache(user.id);
@@ -2065,6 +2139,7 @@ router.post('/reset-password',
             disconnectPersonnelSockets(user.companyId, [user.id], 'password-reset');
 
             logger.info('Password reset completed', { userId: user.id });
+            recordAuthActivity(req, 'PASSWORD_RESET', user);
             res.json({ success: true, message: 'Password reset successfully. Please login with your new password.' });
         } catch (error) {
             logger.error('Reset password error', { error });

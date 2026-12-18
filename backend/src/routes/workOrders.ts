@@ -5,8 +5,8 @@ import { authenticate, hasPermission } from '../middleware';
 import { requireRole } from '../middleware/requireRole';
 import { assertFacilityAccess, assertWorkOrderAccess, getAccessiblePartFacilityId, getAssignedFacilityIds } from '../middleware/facilityAccess';
 import { getAccessibleFacilityIds } from '../services/facilityScopeService';
-import { isAdminRole } from '../config/rbac';
-import { UserRole } from '@prisma/client';
+import { isAdminRole, assignableUserWhere } from '../config/rbac';
+import { UserRole, WorkOrderPriority, WorkOrderStatus, WorkOrderType } from '@prisma/client';
 import logger from '../config/logger';
 import { parsePositiveInteger } from '../utils/queryParams';
 import {
@@ -23,6 +23,11 @@ import {
     InvalidStatusTransitionError,
     BusinessRuleError,
     WorkOrderAuthorizationError,
+    WorkOrderMaterialsNotReturnedError,
+    WorkOrderPlannedEquipmentLockedError,
+    WorkOrderClaimError,
+    WorkOrderCompletionRequiredError,
+    assertNoUnreturnedMaterials,
     addWorkOrderChecklistItem,
     toggleWorkOrderChecklistItem,
     deleteWorkOrderChecklistItem,
@@ -79,28 +84,74 @@ function serializeWorkOrderForRole<T extends Record<string, unknown>>(workOrder:
 
 // ─── Error helper ──────────────────────────────────────────────────────
 
+// shortcut: keyed by the service's English BusinessRuleError text, so a reworded message falls back
+// to the generic code; move the codes onto the service errors when that service is next changed.
+const WORK_ORDER_RULE_CODES: Record<string, string> = {
+    'Work order not found': 'WORK_ORDER_NOT_FOUND',
+    'Facility not found': 'FACILITY_NOT_FOUND',
+    'System not found': 'SYSTEM_NOT_FOUND',
+    'Part not found': 'PART_NOT_FOUND',
+    'Facility access denied': 'FACILITY_ACCESS_DENIED',
+    'Select a facility before assigning a technician': 'FACILITY_REQUIRED',
+    'System must belong to the selected facility': 'WORK_ORDER_EQUIPMENT_MISMATCH',
+    'Part must belong to the selected facility': 'WORK_ORDER_EQUIPMENT_MISMATCH',
+    'Part must belong to the selected system': 'WORK_ORDER_EQUIPMENT_MISMATCH',
+    'Assignee must be active and assigned to the selected facility': 'WORK_ORDER_ASSIGNEE_INVALID',
+    'Assignee must be active and assigned to the work order facility': 'WORK_ORDER_ASSIGNEE_INVALID',
+    'Cannot modify checklist on completed or cancelled work order': 'WORK_ORDER_CLOSED',
+    'Cannot edit completed or cancelled work order': 'WORK_ORDER_CLOSED',
+    'Cannot assign completed or cancelled work order': 'WORK_ORDER_CLOSED',
+    'Cannot set waiting reason on completed or cancelled work order': 'WORK_ORDER_CLOSED',
+    'Work order must be IN_PROGRESS to complete': 'WORK_ORDER_NOT_IN_PROGRESS',
+    'status must be DRAFT or OPEN': 'VALIDATION_ERROR',
+};
+
+function workOrderRuleCode(message: string, fallback: string): string {
+    if (message.startsWith('Cannot record a running-hours reading')) return 'RUNNING_HOURS_BELOW_CURRENT';
+    return WORK_ORDER_RULE_CODES[message] ?? fallback;
+}
+
 function handleServiceError(res: Response, error: unknown, fallbackMessage: string) {
     if (error instanceof WorkOrderAuthorizationError) {
         res.status(403).json({ error: { code: error.code, message: error.message } });
+    } else if (error instanceof WorkOrderMaterialsNotReturnedError) {
+        res.status(422).json({ success: false, error: { code: error.code, message: error.message } });
+    } else if (error instanceof WorkOrderClaimError) {
+        res.status(409).json({ success: false, error: { code: error.code, message: error.message } });
+    } else if (error instanceof WorkOrderPlannedEquipmentLockedError) {
+        res.status(400).json({ success: false, error: { code: error.code, message: error.message } });
+    } else if (error instanceof WorkOrderCompletionRequiredError) {
+        // Its own code, not one read from the message: the web shows the translated reason (open checklist item, running timer).
+        res.status(422).json({ success: false, error: { code: error.code, message: error.message } });
     } else if (error instanceof OptimisticLockError) {
-        res.status(409).json({ success: false, error: error.message });
+        res.status(409).json({ success: false, error: { code: 'OPTIMISTIC_LOCK', message: error.message } });
     } else if (error instanceof InvalidStatusTransitionError) {
-        res.status(400).json({ success: false, error: error.message });
+        res.status(400).json({ success: false, error: { code: 'INVALID_STATUS_TRANSITION', message: error.message } });
     } else if (error instanceof BusinessRuleError) {
         // Map business errors to appropriate HTTP status
         const msg = error.message;
         if (msg.includes('not found')) {
-            res.status(404).json({ success: false, error: msg });
+            res.status(404).json({ success: false, error: { code: workOrderRuleCode(msg, 'NOT_FOUND'), message: msg } });
         } else if (msg.includes('Cannot') || msg.includes('must be')) {
-            res.status(400).json({ success: false, error: msg });
+            res.status(400).json({ success: false, error: { code: workOrderRuleCode(msg, 'BUSINESS_RULE'), message: msg } });
         } else {
-            res.status(422).json({ success: false, error: msg });
+            res.status(422).json({ success: false, error: { code: workOrderRuleCode(msg, 'BUSINESS_RULE'), message: msg } });
         }
     } else {
         logger.error(fallbackMessage, { error });
         res.status(500).json({ success: false, error: fallbackMessage });
     }
 }
+
+/** Same rule as the service and the web UI: admins and ranks with WORK_ORDER_MANAGE act on every order in scope. */
+function canManageWorkOrders(user: NonNullable<Request['user']>): boolean {
+    return isAdminRole(user.role) || Boolean(user.rank?.permissions?.includes('WORK_ORDER_MANAGE'));
+}
+
+const ASSIGN_FORBIDDEN = {
+    code: 'WORK_ORDER_ASSIGN_FORBIDDEN',
+    message: 'Assigning a work order needs the WORK_ORDER_MANAGE permission',
+} as const;
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -160,8 +211,30 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
             assignedToId,
             page: rawPage,
             limit: rawLimit,
-            search
+            search,
+            due
         } = req.query;
+
+        if (due !== undefined && due !== 'overdue' && due !== 'week') {
+            res.status(400).json({ success: false, error: { code: 'INVALID_DUE_FILTER', message: 'due must be overdue or week' } });
+            return;
+        }
+        // These values go straight into the Prisma filter: an unknown enum value or a repeated
+        // parameter (an array) must be a 400, not a 500.
+        const enumFilters = { status: WorkOrderStatus, type: WorkOrderType, priority: WorkOrderPriority };
+        for (const [name, values] of Object.entries(enumFilters)) {
+            const value = req.query[name];
+            if (value !== undefined && value !== '' && !(typeof value === 'string' && Object.values<string>(values).includes(value))) {
+                res.status(400).json({ success: false, error: { code: 'INVALID_WORK_ORDER_FILTER', message: `${name} must be one of ${Object.values(values).join(', ')}` } });
+                return;
+            }
+        }
+        for (const name of ['facilityId', 'assignedToId', 'search']) {
+            if (req.query[name] !== undefined && typeof req.query[name] !== 'string') {
+                res.status(400).json({ success: false, error: { code: 'INVALID_WORK_ORDER_FILTER', message: `${name} must be a single value` } });
+                return;
+            }
+        }
 
         const whereClause: any = { deletedAt: null };
 
@@ -222,6 +295,19 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
             } else {
                 whereClause.OR = personnelFilter;
             }
+        }
+
+        // Quick filters. Overdue matches the overdue stat (drafts and paused orders are not overdue);
+        // "week" is still-open work due within the next 7 days. AND keeps status/search/scope intact.
+        if (due) {
+            const now = new Date();
+            const dueFilter = due === 'overdue'
+                ? { status: { in: ['OPEN', 'IN_PROGRESS'] }, dueDate: { lt: now } }
+                : {
+                    status: { notIn: ['COMPLETED', 'CANCELLED'] },
+                    dueDate: { gte: now, lte: new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000) },
+                };
+            whereClause.AND = [...(whereClause.AND ?? []), dueFilter];
         }
 
         const page = parsePositiveInteger(rawPage, 1, 1_000_000);
@@ -343,12 +429,7 @@ router.get('/assignable-personnel',
 
             const db = getTenantPrisma(user.companyId);
             const personnel = await db.user.findMany({
-                where: {
-                    role: UserRole.TECHNICIAN,
-                    isActive: true,
-                    deletedAt: null,
-                    facilityAssignments: { some: { facilityId } }
-                },
+                where: assignableUserWhere(facilityId, user.companyId),
                 select: {
                     id: true,
                     name: true,
@@ -428,7 +509,9 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
                 part: {
                     select: {
                         id: true, name: true, partNumber: true, criticality: true,
-                        maintenanceIntervalDays: true, lastMaintenanceDate: true, nextMaintenanceDate: true
+                        maintenanceIntervalDays: true, lastMaintenanceDate: true, nextMaintenanceDate: true,
+                        // The completion dialog asks for the counter, prefilled with the current one.
+                        runningHoursEnabled: true, currentRunningHours: true
                     }
                 },
                 assignedTo: { select: { id: true, name: true, email: true, rank: { select: { name: true } } } },
@@ -518,6 +601,11 @@ router.post('/',
             }
 
             const user = req.user!;
+            // WORK_ORDER_CREATE may assign a new order to oneself; anyone else is a WORK_ORDER_MANAGE action.
+            if (req.body.assignedToId && req.body.assignedToId !== user.id && !canManageWorkOrders(user)) {
+                res.status(403).json({ success: false, error: ASSIGN_FORBIDDEN });
+                return;
+            }
             const db = getTenantPrisma(user.companyId);
             const workOrder = await createWorkOrder(db, req.body, user);
 
@@ -561,15 +649,14 @@ router.put('/:id',
             }
 
             const user = req.user!;
+            const canManage = canManageWorkOrders(user);
             // Reassigning is a WORK_ORDER_MANAGE action (PATCH /:id/assign); CREATE alone must not reach it through PUT.
-            if (req.body.assignedToId !== undefined
-                && !isAdminRole(user.role)
-                && !user.rank?.permissions?.includes('WORK_ORDER_MANAGE')) {
-                res.status(403).json({ success: false, error: 'Insufficient permissions' });
+            if (req.body.assignedToId !== undefined && !canManage) {
+                res.status(403).json({ success: false, error: ASSIGN_FORBIDDEN });
                 return;
             }
             const db = getTenantPrisma(user.companyId);
-            const updated = await updateWorkOrder(db, req.params.id, req.body, user);
+            const updated = await updateWorkOrder(db, req.params.id, req.body, user, { ownOnly: !canManage });
             res.json({ success: true, data: updated });
         } catch (error) {
             handleServiceError(res, error, 'Failed to update work order');
@@ -637,7 +724,6 @@ router.patch('/:id/assign',
     authenticate,
     requireRole('TECHNICIAN'),
     requireWorkOrderFacilityAccess,
-    hasPermission('WORK_ORDER_MANAGE'),
     validateWorkOrderAssign,
     async (req: Request, res: Response) => {
         try {
@@ -650,7 +736,21 @@ router.patch('/:id/assign',
             const user = req.user!;
             const db = getTenantPrisma(user.companyId);
             const { assignedToId, version } = req.body;
-            const updated = await assignWorkOrder(db, req.params.id, assignedToId, version || 0, user);
+            // Without WORK_ORDER_MANAGE the only assignment is "take this job": yourself, needing WORK_ORDER_CREATE.
+            const selfClaim = !canManageWorkOrders(user);
+            if (selfClaim && !user.rank) {
+                res.status(403).json({ error: { code: 'NO_OPERATIONAL_RANK', message: 'No personnel duty (rank) is assigned to your account. Ask an administrator to assign one.' } });
+                return;
+            }
+            if (selfClaim && !user.rank!.permissions.includes('WORK_ORDER_CREATE')) {
+                res.status(403).json({ error: { code: 'INSUFFICIENT_PERMISSION', message: 'Your personnel duty (rank) does not include permission for this action.' } });
+                return;
+            }
+            if (selfClaim && assignedToId !== user.id) {
+                res.status(403).json({ success: false, error: ASSIGN_FORBIDDEN });
+                return;
+            }
+            const updated = await assignWorkOrder(db, req.params.id, assignedToId, version || 0, user, { selfClaim });
             res.json({ success: true, data: updated });
         } catch (error) {
             handleServiceError(res, error, 'Failed to assign work order');
@@ -677,7 +777,7 @@ router.patch('/:id/waiting-reason',
             const user = req.user!;
             const db = getTenantPrisma(user.companyId);
 
-            // Check permission: assignee or manager
+            // Same rule as carrying out the work: the assignee, WORK_ORDER_MANAGE or an admin (super admin too).
             const workOrder = await db.workOrder.findFirst({
                 where: { id: req.params.id, deletedAt: null }
             });
@@ -686,10 +786,8 @@ router.patch('/:id/waiting-reason',
                 return;
             }
 
-            const isAssignee = workOrder.assignedToId === user.id;
-            const isAdmin = user.role === UserRole.ADMIN;
-            if (!isAssignee && !isAdmin) {
-                res.status(403).json({ error: { code: 'WORK_ORDER_WAITING_FORBIDDEN', message: 'Only assignee or admin can set waiting reason' } });
+            if (workOrder.assignedToId !== user.id && !canManageWorkOrders(user)) {
+                res.status(403).json({ error: { code: 'WORK_ORDER_WAITING_FORBIDDEN', message: 'Only the assignee or a work-order manager can set the waiting reason' } });
                 return;
             }
 
@@ -792,26 +890,31 @@ router.delete('/:id',
             });
 
             if (!workOrder) {
-                res.status(404).json({ success: false, error: 'Work order not found' });
+                res.status(404).json({ success: false, error: { code: 'WORK_ORDER_NOT_FOUND', message: 'Work order not found' } });
                 return;
             }
 
             if (workOrder.status === 'COMPLETED') {
-                res.status(400).json({ success: false, error: 'Cannot delete completed work order' });
+                res.status(400).json({ success: false, error: { code: 'WORK_ORDER_COMPLETED_LOCKED', message: 'Cannot delete completed work order' } });
                 return;
             }
 
-            // Delete checklist items first (cascade should handle, but being explicit)
-            await db.workOrderChecklist.deleteMany({
-                where: { workOrderId: req.params.id }
-            });
-
-            await db.workOrder.update({
-                where: { id: req.params.id },
-                data: { deletedAt: new Date() }
+            // Soft delete only: the checklist stays with the row as part of its history.
+            // Claim and stock check share one transaction, so issued stock blocks the delete.
+            await db.$transaction(async (tx) => {
+                const claimed = await tx.workOrder.updateMany({
+                    where: { id: req.params.id, companyId: user.companyId, deletedAt: null, status: { not: 'COMPLETED' } },
+                    data: { deletedAt: new Date() }
+                });
+                if (claimed.count !== 1) throw new OptimisticLockError();
+                await assertNoUnreturnedMaterials(tx, req.params.id);
             });
             res.json({ success: true, message: 'Work order deleted' });
-        } catch {
+        } catch (error) {
+            if (error instanceof WorkOrderMaterialsNotReturnedError || error instanceof OptimisticLockError) {
+                handleServiceError(res, error, 'Failed to delete work order');
+                return;
+            }
             res.status(500).json({ success: false, error: 'Failed to delete work order' });
         }
     }

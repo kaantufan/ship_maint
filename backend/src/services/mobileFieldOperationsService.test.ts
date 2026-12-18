@@ -2,6 +2,7 @@ import { Department, Prisma, UserRole } from '@prisma/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { TenantPrismaClient } from '../config/tenantPrisma';
+import { MobileWorkOrderDetailResponseSchema } from '@neryth/shared/mobile';
 import { MobileApiError, type MobileAuthContext } from './mobileAuthService';
 import { createMobileFieldOperationsService } from './mobileFieldOperationsService';
 import type { MobileAuthorizedFacility } from './mobileFieldAccessService';
@@ -702,7 +703,8 @@ describe('mobile field request boundary', () => {
     });
 
     it('notifies assignee and creator after a committed mobile DEFER and nobody on a version conflict', async () => {
-        const row = pendingReviewWorkOrder({ status: 'OPEN', version: 3, createdById: 'requester-1', assignedToId: 'crew-1' });
+        // The locked principal is the assigned technician; pausing is execution (assignee only).
+        const row = pendingReviewWorkOrder({ status: 'OPEN', version: 3, createdById: 'requester-1', assignedToId: USER_ID });
         const command = {
             protocolVersion: 2, schemaVersion: 1, facilityId: FACILITY_ID,
             command: 'DEFER', expectedVersion: 3, reasonCode: 'WAIT_PART', note: 'Seal ordered',
@@ -724,11 +726,16 @@ describe('mobile field request boundary', () => {
             companyId: COMPANY_ID,
             facilityId: FACILITY_ID,
             workOrderId: REQUEST_ID,
-            userIds: ['crew-1', 'requester-1'],
+            userIds: [USER_ID, 'requester-1'],
             actorId: USER_ID,
         });
 
         vi.mocked(notifyMobileRecordChanged).mockClear();
+        vi.mocked(db.workOrder.findFirst).mockResolvedValueOnce({ ...row, assignedToId: 'crew-1' } as never);
+        await expect(service.commandWorkOrder(mobileAuth(UserRole.ADMIN), REQUEST_ID, command))
+            .rejects.toMatchObject({ statusCode: 403, code: 'MOBILE_WORK_EXECUTION_FORBIDDEN' });
+        expect(notifyMobileRecordChanged).not.toHaveBeenCalled();
+
         vi.mocked(db.workOrder.updateMany).mockResolvedValueOnce({ count: 0 });
         await expect(service.commandWorkOrder(mobileAuth(UserRole.ADMIN), REQUEST_ID, command))
             .rejects.toMatchObject({ code: 'MOBILE_VERSION_CONFLICT' });
@@ -1155,6 +1162,13 @@ describe('mobile field request boundary', () => {
         expect(advisoryQuery?.values).toEqual([
             scopedHash.readInt32BE(0), scopedHash.readInt32BE(4),
         ]);
+        // The web review's order (user, facility, assignment) even without a subscription lock.
+        const lockSteps = vi.mocked(db.$queryRaw).mock.calls.map(([query]) => {
+            const sql = queryText(query);
+            return sql.includes('pg_advisory_xact_lock') ? 'advisory' : sql.match(/FROM "(\w+)"/)?.[1];
+        });
+        expect(lockSteps).toEqual(['mobile_devices', 'users', 'facilities', 'facility_assignments', 'advisory']);
+        expect(queryText(vi.mocked(db.$queryRaw).mock.calls[1]![0])).toMatch(/FOR UPDATE\s*$/);
         expect(mocks.reviewMaintenanceRecordMock).toHaveBeenCalledWith(
             mocks.transactionDb,
             MAINTENANCE_RECORD_ID,
@@ -1613,6 +1627,15 @@ describe('mobile field request boundary', () => {
             timer: { id: 'timer-1' },
             inventoryItems: [{ id: 'stock-1', currentStock: '4' }],
         });
+        // A web photo-only comment is stored with empty text; the app schema requires content.
+        vi.mocked(db.workOrder.findFirst).mockResolvedValueOnce({
+            ...workOrder,
+            comments: [{ id: '66666666-6666-4666-8666-666666666666', content: '', userNameSnapshot: 'Chief', createdAt: timestamp }],
+        } as never);
+        const photoOnly = await service.getWorkOrder(admin, FACILITY_ID, REQUEST_ID);
+        // The fixture's other ids are not UUIDs, so check the comments against the shipped app schema.
+        const comments = MobileWorkOrderDetailResponseSchema.shape.workOrder.shape.comments.parse(photoOnly.workOrder.comments);
+        expect(comments).toEqual([expect.objectContaining({ content: 'Photo attached', authorName: 'Chief' })]);
         await expect(service.commandWorkOrder(admin, REQUEST_ID, {
             protocolVersion: 2, schemaVersion: 1,
             facilityId: FACILITY_ID, command: 'DEFER', expectedVersion: 3, reasonCode: 'WAIT_PART', note: 'Seal ordered',

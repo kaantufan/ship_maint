@@ -1,17 +1,17 @@
 <main>
 
-<section class="hero rv-host sd-hero-eye pricing-hero" data-layout-style="compact-bottom" data-drive="root">
+<section class="hero rv-host pricing-hero" data-layout-style="compact-bottom" data-drive="root">
   <div class="rail">
     <div class="sd-hero-eye__copy">
       <span class="kicker" data-rv><span class="L-tr">Paketler</span><span class="L-en">Plans</span></span>
       <h1 data-rv data-rv-delay="90">
-        <span class="L-tr">Gemi veya tesisle başlayın. <em>Değeri kanıtlayın.</em></span>
-        <span class="L-en">Start with a vessel or site. <em>Prove the value.</em></span>
+        <span class="L-tr">Ekibinize göre net paket. <em>Önce ücretsiz deneyin.</em></span>
+        <span class="L-en">A clear plan for your team size. <em>Try it free first.</em></span>
       </h1>
       <div class="sub">
         <p data-rv data-rv-delay="180">
-          <span class="L-tr">Free paket kart istemez ve süre sınırı yoktur. E-postanızı doğrulayın; çalışma alanınız hemen aktif olur. Ücretli abonelikler henüz aktif değildir.</span>
-          <span class="L-en">The Free plan needs no card and has no time limit. Verify your email and your workspace is active at once. Paid subscriptions are not active yet.</span>
+          <span class="L-tr">Free paket bir gemi, {{FREE_USERS}} kullanıcı ve {{FREE_EQUIPMENT}} ekipman kaydı içindir; kart istemez ve süre sınırı yoktur. Filonuzun tamamında denemek isterseniz 30 günlük ücretsiz pilot için tanıtım görüşmesi isteyin.</span>
+          <span class="L-en">The Free plan covers one vessel, {{FREE_USERS}} users and {{FREE_EQUIPMENT}} equipment records, with no card and no time limit. To try Neryth on your whole fleet, request a walkthrough for a free 30-day pilot.</span>
         </p>
         <div class="cta" data-rv data-rv-delay="270">
           <a href="https://app.neryth.com/register" class="btn btn-accent"><span class="L-tr">Ücretsiz başlayın</span><span class="L-en">Start free</span> <span class="ar">→</span></a>
@@ -19,10 +19,7 @@
         </div>
       </div>
     </div>
-    <div class="sd-hero-eye__aside" aria-hidden="true">
-      <span class="sd-eye"><span class="sd-eye__ring"></span><span class="sd-eye__lens"><span class="sd-eye__ticks"></span><span class="sd-eye__iris"></span><span class="sd-eye__pupil"></span><span class="sd-eye__glint"></span><span class="sd-eye__lid sd-eye__lid--t"></span><span class="sd-eye__lid sd-eye__lid--b"></span></span></span>
-      <span class="sd-hero-eye__label"><span class="L-tr">Açık limitler, kart yok</span><span class="L-en">Clear limits, no card</span></span>
-    </div>
+    <p class="meta-strip" aria-hidden="true"><span class="L-tr">Ekip büyüklüğüne göre paket</span><span class="L-en">Plans by team size</span></p>
   </div>
 </section>
 
@@ -30,95 +27,70 @@
   <div class="rail">
     <span class="kicker" data-rv><span class="L-tr">Karşılaştırma</span><span class="L-en">Comparison</span></span>
     <div class="pricing-heading" data-rv data-rv-delay="90">
-      <h2 id="plans-title"><span class="L-tr">Limitler net. Ücretli abonelikler yakında duyurulacak.</span><span class="L-en">Limits are clear. Paid subscriptions will be announced later.</span></h2>
-      <p><span class="L-tr">Aktif operasyon alanı, dönem içinde kullanıma açılmış gemi, tesis, fabrika veya saha kaydıdır. Starter, Team ve Pro aynı ürün modüllerini içerir; limitler, onboarding ve sözleşmeli destek düzeyi değişir. Ücretli paketlerde ödeme ve checkout henüz kapalıdır.</span><span class="L-en">An active operational site is a vessel, facility, factory, or field site enabled for use during the period. Starter, Team, and Pro include the same product modules; limits, onboarding, and contracted support differ. Payment and checkout for paid tiers are not active yet.</span></p>
+      <h2 id="plans-title"><span class="L-tr">Ekibinize göre paket, aynı modüller.</span><span class="L-en">Plans by team size, same modules.</span></h2>
+      <p><span class="L-tr">Fiyatlar aylıktır ve gemi sayınıza bağlı değildir. Tüm ücretli paketler aynı ürün modüllerini içerir; farkı operasyon kullanıcısı ve ekipman kaydı sayısı, veri aktarımı ve destek belirler. Ücretli paketler kısa bir görüşmeyle başlar ve faturayla ödenir; çevrimiçi kartla ödeme henüz açık değildir.</span><span class="L-en">Prices are per month and do not depend on the number of vessels. Every paid plan includes the same product modules; the number of operation users and equipment records, data migration and support make the difference. Paid plans start with a short call and are invoiced; online card payment is not open yet.</span></p>
     </div>
 
     <div class="pricing-table-shell pricing-morph" data-rv data-rv-delay="150">
       <p class="pricing-table__hint" aria-hidden="true"><span class="L-tr">Diğer paketler için kaydırın</span><span class="L-en">Swipe for more plans</span> <span>↔</span></p>
       <div class="pricing-table-scroll" tabindex="0" role="region" aria-label="Paket karşılaştırma tablosu||Plan comparison table">
         <table class="pricing-table">
-          <caption class="pricing-table__caption"><span class="L-tr">Neryth paketlerinin limit, kapsam ve aktivasyon karşılaştırması</span><span class="L-en">Limit, scope, and activation comparison for Neryth plans</span></caption>
+          <caption class="pricing-table__caption"><span class="L-tr">Neryth paketlerinin fiyat, limit ve destek karşılaştırması</span><span class="L-en">Price, limit and support comparison for Neryth plans</span></caption>
           <thead>
             <tr>
               <th scope="col" class="pricing-table__corner"><span class="L-tr">Paket içeriği</span><span class="L-en">Plan details</span></th>
               <th scope="col" class="pricing-table__plan pricing-table__plan--free">
-                <span class="pricing-table__eyebrow"><span class="L-tr">Kartsız</span><span class="L-en">No card</span></span>
+                <span class="pricing-table__eyebrow"><span class="L-tr">Bir gemi</span><span class="L-en">One vessel</span></span>
                 <strong>Free</strong>
                 <span class="pricing-table__price"><span class="L-tr">Kartsız</span><span class="L-en">Cardless</span></span>
                 <span class="pricing-table__term"><span class="L-tr">süre sınırı yok</span><span class="L-en">no time limit</span></span>
               </th>
               <th scope="col" class="pricing-table__plan">
-                <span class="pricing-table__eyebrow"><span class="L-tr">Başlangıç</span><span class="L-en">Getting started</span></span>
-                <strong>Starter</strong>
-                <span class="pricing-table__price"><span class="L-tr">Daha sonra duyurulacaktır</span><span class="L-en">To be announced</span></span>
-                <span class="pricing-table__term"><span class="L-tr">ödeme kapalı</span><span class="L-en">payment unavailable</span></span>
-              </th>
-              <th scope="col" class="pricing-table__plan">
-                <span class="pricing-table__eyebrow"><span class="L-tr">Ekip</span><span class="L-en">Team</span></span>
-                <strong>Team</strong>
-                <span class="pricing-table__price"><span class="L-tr">Daha sonra duyurulacaktır</span><span class="L-en">To be announced</span></span>
-                <span class="pricing-table__term"><span class="L-tr">ödeme kapalı</span><span class="L-en">payment unavailable</span></span>
+                <span class="pricing-table__eyebrow"><span class="L-tr">{{STARTER_USERS}} kullanıcıya kadar</span><span class="L-en">Up to {{STARTER_USERS}} users</span></span>
+                <strong>{{STARTER_NAME}}</strong>
+                <span class="pricing-table__price">{{STARTER_MONTHLY}}</span>
+                <span class="pricing-table__term"><span class="L-tr">aylık · yıllık ödemede ayda {{STARTER_ANNUAL}}</span><span class="L-en">per month · {{STARTER_ANNUAL}} per month when paid annually</span></span>
               </th>
               <th scope="col" class="pricing-table__plan pricing-table__plan--pro">
-                <span class="pricing-table__eyebrow"><span class="L-tr">Büyüyen operasyon</span><span class="L-en">Growing operation</span></span>
-                <strong>Pro</strong>
-                <span class="pricing-table__price"><span class="L-tr">Daha sonra duyurulacaktır</span><span class="L-en">To be announced</span></span>
-                <span class="pricing-table__term"><span class="L-tr">ödeme kapalı</span><span class="L-en">payment unavailable</span></span>
+                <span class="pricing-table__eyebrow"><span class="L-tr">{{PRO_USERS}} kullanıcıya kadar</span><span class="L-en">Up to {{PRO_USERS}} users</span></span>
+                <strong>{{PRO_NAME}}</strong>
+                <span class="pricing-table__price">{{PRO_MONTHLY}}</span>
+                <span class="pricing-table__term"><span class="L-tr">aylık · yıllık ödemede ayda {{PRO_ANNUAL}}</span><span class="L-en">per month · {{PRO_ANNUAL}} per month when paid annually</span></span>
               </th>
               <th scope="col" class="pricing-table__plan">
-                <span class="pricing-table__eyebrow"><span class="L-tr">Sözleşmeli</span><span class="L-en">Contracted</span></span>
+                <span class="pricing-table__eyebrow"><span class="L-tr">{{PRO_USERS}} üzeri kullanıcı</span><span class="L-en">Over {{PRO_USERS}} users</span></span>
                 <strong>Enterprise</strong>
-                <span class="pricing-table__price"><span class="L-tr">Daha sonra duyurulacaktır</span><span class="L-en">To be announced</span></span>
-                <span class="pricing-table__term"><span class="L-tr">sözleşmeye göre</span><span class="L-en">by contract</span></span>
+                <span class="pricing-table__price"><span class="L-tr">Anlaşmayla</span><span class="L-en">By agreement</span></span>
+                <span class="pricing-table__term"><span class="L-tr">fiyat ve kapsam birlikte belirlenir</span><span class="L-en">price and scope agreed together</span></span>
               </th>
             </tr>
           </thead>
           <tbody>
             <tr>
-              <th scope="row"><span class="L-tr">Aktivasyon</span><span class="L-en">Activation</span></th>
+              <th scope="row"><span class="L-tr">Başlangıç</span><span class="L-en">Getting started</span></th>
               <td><span class="L-tr">E-posta doğrulaması, ardından hemen aktif</span><span class="L-en">Email verification, then active at once</span></td>
-              <td colspan="4"><span class="L-tr">Ücretli abonelikler henüz aktif değildir; ödeme ve checkout kapalıdır.</span><span class="L-en">Paid subscriptions are not active yet; payment and checkout are disabled.</span></td>
+              <td colspan="3"><span class="L-tr">Kısa bir görüşmeyle başlar ve faturayla ödenir; çevrimiçi kartla ödeme henüz açık değil.</span><span class="L-en">Starts with a short call and is invoiced; online card payment is not open yet.</span></td>
             </tr>
             <tr>
-              <th scope="row"><span class="L-tr">Aktif operasyon alanı</span><span class="L-en">Active operational sites</span></th>
-              <td><strong>{{FREE_FACILITIES}}</strong></td>
-              <td><strong>{{STARTER_FACILITIES}}</strong></td>
-              <td><strong>{{TEAM_FACILITIES}}</strong></td>
-              <td><strong>{{PRO_FACILITIES}}</strong></td>
-              <td><span class="pricing-table__contract"><span class="L-tr">Sözleşmeye göre</span><span class="L-en">By contract</span></span></td>
+              <th scope="row"><span class="L-tr">Gemi</span><span class="L-en">Vessels</span></th>
+              <td><strong>1</strong></td>
+              <td><strong><span class="L-tr">Sınır yok</span><span class="L-en">No limit</span></strong></td>
+              <td><strong><span class="L-tr">Sınır yok</span><span class="L-en">No limit</span></strong></td>
+              <td><strong><span class="L-tr">Sınır yok</span><span class="L-en">No limit</span></strong></td>
             </tr>
             <tr>
-              <th scope="row"><span class="L-tr">Toplam kullanıcı</span><span class="L-en">Total users</span></th>
-              <td><strong>{{FREE_TOTAL_USERS}}</strong></td>
-              <td><strong>{{STARTER_TOTAL_USERS}}</strong></td>
-              <td><strong>{{TEAM_TOTAL_USERS}}</strong></td>
-              <td><strong>{{PRO_TOTAL_USERS}}</strong></td>
-              <td><span class="pricing-table__contract"><span class="L-tr">Sözleşmeye göre</span><span class="L-en">By contract</span></span></td>
+              <th scope="row"><span class="L-tr">Operasyon kullanıcısı</span><span class="L-en">Operation users</span></th>
+              <td><strong>{{FREE_USERS}}</strong></td>
+              <td><strong>{{STARTER_USERS}}</strong></td>
+              <td><strong>{{PRO_USERS}}</strong></td>
+              <td><span class="pricing-table__contract"><span class="L-tr">Anlaşmayla</span><span class="L-en">By agreement</span></span></td>
             </tr>
             <tr>
-              <th scope="row"><span class="L-tr">Korunan depolama</span><span class="L-en">Protected storage</span></th>
-              <td>{{FREE_STORAGE_MIB}} MiB</td>
-              <td>{{STARTER_STORAGE_MIB}} MiB</td>
-              <td>{{TEAM_STORAGE_MIB}} MiB</td>
-              <td>{{PRO_STORAGE_MIB}} MiB</td>
-              <td><span class="pricing-table__contract"><span class="L-tr">Sözleşmeye göre</span><span class="L-en">By contract</span></span></td>
-            </tr>
-            <tr>
-              <th scope="row"><span class="L-tr">AI yardımcı işlemleri</span><span class="L-en">AI-assisted actions</span></th>
-              <td><span class="L-tr">Kullanıcı başına ayda {{FREE_AI_ASSISTS}}</span><span class="L-en">{{FREE_AI_ASSISTS}} per user per month</span></td>
-              <td><span class="L-tr">Kullanıcı başına ayda {{STARTER_AI_ASSISTS}}</span><span class="L-en">{{STARTER_AI_ASSISTS}} per user per month</span></td>
-              <td><span class="L-tr">Kullanıcı başına ayda {{TEAM_AI_ASSISTS}}</span><span class="L-en">{{TEAM_AI_ASSISTS}} per user per month</span></td>
-              <td><span class="L-tr">Kullanıcı başına ayda {{PRO_AI_ASSISTS}}</span><span class="L-en">{{PRO_AI_ASSISTS}} per user per month</span></td>
-              <td><span class="L-tr">Kullanıcı başına ayda {{ENTERPRISE_AI_ASSISTS}}; sözleşmeye göre değişebilir</span><span class="L-en">{{ENTERPRISE_AI_ASSISTS}} per user per month; adjustable by contract</span></td>
-            </tr>
-            <tr>
-              <th scope="row"><span class="L-tr">Ek kullanıcı sınırı</span><span class="L-en">Extra-user limit</span></th>
-              <td><span class="pricing-table__contract">—</span></td>
-              <td>{{STARTER_EXTRA_USERS}}</td>
-              <td>{{TEAM_EXTRA_USERS}}</td>
-              <td>{{PRO_EXTRA_USERS}}</td>
-              <td><span class="pricing-table__contract"><span class="L-tr">Sözleşmeye göre</span><span class="L-en">By contract</span></span></td>
+              <th scope="row"><span class="L-tr">Ekipman kaydı</span><span class="L-en">Equipment records</span></th>
+              <td><strong>{{FREE_EQUIPMENT}}</strong></td>
+              <td><strong>{{STARTER_EQUIPMENT}}</strong></td>
+              <td><strong>{{PRO_EQUIPMENT}}</strong></td>
+              <td><span class="pricing-table__contract"><span class="L-tr">Anlaşmayla</span><span class="L-en">By agreement</span></span></td>
             </tr>
             <tr>
               <th scope="row"><span class="L-tr">Ürün modülleri</span><span class="L-en">Product modules</span></th>
@@ -126,20 +98,27 @@
               <td><span class="L-tr">Tüm ürün modülleri</span><span class="L-en">All product modules</span></td>
               <td><span class="L-tr">Tüm ürün modülleri</span><span class="L-en">All product modules</span></td>
               <td><span class="L-tr">Tüm ürün modülleri</span><span class="L-en">All product modules</span></td>
-              <td><span class="L-tr">Tüm ürün modülleri, sözleşmeli kapsam</span><span class="L-en">All product modules, contracted scope</span></td>
             </tr>
             <tr>
-              <th scope="row"><span class="L-tr">Onboarding ve destek</span><span class="L-en">Onboarding and support</span></th>
+              <th scope="row"><span class="L-tr">Ekipman listesinin aktarımı</span><span class="L-en">Equipment list import</span></th>
+              <td><span class="L-tr">CSV ile kendiniz içe aktarırsınız</span><span class="L-en">You import it yourself from CSV</span></td>
+              <td><span class="L-tr">CSV ile kendiniz içe aktarırsınız</span><span class="L-en">You import it yourself from CSV</span></td>
+              <td><span class="L-tr">Excel veya CSV listenizi Neryth ücretsiz aktarır</span><span class="L-en">Neryth imports your Excel or CSV list free of charge</span></td>
+              <td><span class="pricing-table__contract"><span class="L-tr">Anlaşmayla</span><span class="L-en">By agreement</span></span></td>
+            </tr>
+            <tr>
+              <th scope="row"><span class="L-tr">Destek</span><span class="L-en">Support</span></th>
               <td><span class="L-tr">Kendi kendine kullanım</span><span class="L-en">Self-guided</span></td>
-              <td><span class="L-tr">Standart onboarding</span><span class="L-en">Standard onboarding</span></td>
-              <td><span class="L-tr">Ekip onboarding’i</span><span class="L-en">Team onboarding</span></td>
-              <td><span class="L-tr">Genişletilmiş onboarding</span><span class="L-en">Extended onboarding</span></td>
-              <td><span class="L-tr">Sözleşmeli onboarding ve destek</span><span class="L-en">Contracted onboarding and support</span></td>
+              <td><span class="L-tr">E-posta ve uygulama içi destek</span><span class="L-en">Email and in-app support</span></td>
+              <td><span class="L-tr">Öncelikli destek ve API erişimi</span><span class="L-en">Priority support and API access</span></td>
+              <td><span class="pricing-table__contract"><span class="L-tr">Anlaşmayla</span><span class="L-en">By agreement</span></span></td>
             </tr>
             <tr class="pricing-table__actions">
               <th scope="row"><span class="L-tr">Sonraki adım</span><span class="L-en">Next step</span></th>
               <td><a href="https://app.neryth.com/register" class="btn btn-accent"><span class="L-tr">Ücretsiz başlayın</span><span class="L-en">Start free</span> <span class="ar">→</span></a></td>
-              <td colspan="4"><a href="./iletisim.html" class="btn"><span class="L-tr">Yayınlandığında haberdar olun</span><span class="L-en">Ask to be notified at launch</span> <span class="ar">→</span></a></td>
+              <td><a href="./iletisim.html" class="btn" aria-label="Bu paketi isteyin: {{STARTER_NAME}}||Request this plan: {{STARTER_NAME}}"><span class="L-tr">Bu paketi isteyin</span><span class="L-en">Request this plan</span> <span class="ar">→</span></a></td>
+              <td><a href="./iletisim.html" class="btn" aria-label="Bu paketi isteyin: {{PRO_NAME}}||Request this plan: {{PRO_NAME}}"><span class="L-tr">Bu paketi isteyin</span><span class="L-en">Request this plan</span> <span class="ar">→</span></a></td>
+              <td><a href="./iletisim.html" class="btn"><span class="L-tr">Görüşme isteyin</span><span class="L-en">Request a call</span> <span class="ar">→</span></a></td>
             </tr>
           </tbody>
         </table>
@@ -149,8 +128,40 @@
     <p class="pricing-verification-note" data-rv><strong><span class="L-tr">Free paket:</span><span class="L-en">Free plan:</span></strong> <span class="L-tr">Kayıt, kart ve süre sınırı olmadan yapılır. E-postanızı doğrulayana kadar oturum veya aktif çalışma alanı verilmez; doğrulamadan sonra giriş yapabilirsiniz.</span><span class="L-en">Sign-up needs no card and has no time limit. No login session or active workspace is issued until you verify your email; after that you can sign in.</span></p>
 
     <div class="pricing-notes" data-rv>
-      <p><strong><span class="L-tr">Ücretli abonelikler:</span><span class="L-en">Paid subscriptions:</span></strong> <span class="L-tr">Henüz aktif değildir. Fiyatlar daha sonra duyurulacaktır; ödeme ve checkout bu sürümde kapalıdır.</span><span class="L-en">They are not active yet. Pricing will be announced later; payment and checkout are disabled in this release.</span></p>
-      <p><strong><span class="L-tr">Enterprise:</span><span class="L-en">Enterprise:</span></strong> <span class="L-tr">Kapsam, onboarding, destek ve limitler sözleşmeyle belirlenir.</span><span class="L-en">Scope, onboarding, support, and limits are defined by contract.</span></p>
+      <p><strong><span class="L-tr">Fiyatlar:</span><span class="L-en">Prices:</span></strong> <span class="L-tr">Fiyatlara vergiler dahil değildir. Yıllık fiyat, 12 ay bir kerede ödendiğinde geçerlidir. Ücretli paketler kısa bir görüşmeyle başlar ve faturayla ödenir; çevrimiçi kartla ödeme henüz açık değildir.</span><span class="L-en">Prices exclude taxes. The annual price applies when the 12 months are paid at once. Paid plans start with a short call and are invoiced; online card payment is not open yet.</span></p>
+      <p><strong><span class="L-tr">Kullanıcılar ve ekler:</span><span class="L-en">Users and add-ons:</span></strong> <span class="L-tr">Yönetici, müdür ve teknisyen operasyon kullanıcısı sayılır; talep açan ve yalnızca izleyen kullanıcılar ücretsizdir. {{STARTER_NAME}} ve {{PRO_NAME}} paketlerinde ek kullanıcı ayda {{ADDON_USER_MONTHLY}} (yıllık ödemede ayda {{ADDON_USER_ANNUAL}}), ek {{ADDON_EQUIPMENT_UNIT}} ekipman kaydı ayda {{ADDON_EQUIPMENT_MONTHLY}} (yıllık ödemede ayda {{ADDON_EQUIPMENT_ANNUAL}}) ile eklenir.</span><span class="L-en">Administrators, managers and technicians count as operation users; requesters and read-only users are free. On {{STARTER_NAME}} and {{PRO_NAME}}, an extra user costs {{ADDON_USER_MONTHLY}} per month ({{ADDON_USER_ANNUAL}} per month when paid annually) and each extra block of {{ADDON_EQUIPMENT_UNIT}} equipment records costs {{ADDON_EQUIPMENT_MONTHLY}} per month ({{ADDON_EQUIPMENT_ANNUAL}} per month when paid annually).</span></p>
+      <p><strong><span class="L-tr">Öncelikli destek:</span><span class="L-en">Priority support:</span></strong> <span class="L-tr">{{PRO_NAME}} talepleri sırada önce yanıtlanır. Ayrı bir yanıt süresi taahhüdü yoktur; Kullanım Koşulları’ndaki yanıt hedefleri her pakette aynıdır.</span><span class="L-en">{{PRO_NAME}} requests are answered first. There is no separate response-time commitment; the response targets in the Terms are the same for every plan.</span></p>
+      <p><strong><span class="L-tr">30 günlük pilot:</span><span class="L-en">30-day pilot:</span></strong> <span class="L-tr">Neryth’i tüm filonuzda {{PRO_NAME}} paketinin sınırlarıyla 30 gün ücretsiz deneyin; ekipman listenizi Excel veya CSV’den biz aktarırız. Her şirket pilotu bir kez kullanabilir. Başlamak için tanıtım görüşmesi isteyin.</span><span class="L-en">Try Neryth free for 30 days on your whole fleet with the {{PRO_NAME}} limits; we import your equipment list from Excel or CSV. Each company can use the pilot once. Request a walkthrough to start.</span></p>
+      <p><strong><span class="L-tr">Enterprise:</span><span class="L-en">Enterprise:</span></strong> <span class="L-tr">{{PRO_USERS}} üzeri operasyon kullanıcısı, {{PRO_EQUIPMENT}} üzeri ekipman kaydı ya da grup şirketleri için fiyat, kapsam, destek ve limitler anlaşmayla belirlenir.</span><span class="L-en">For more than {{PRO_USERS}} operation users, more than {{PRO_EQUIPMENT}} equipment records or group companies, price, scope, support and limits are set by agreement.</span></p>
+    </div>
+  </div>
+</section>
+
+<section class="pricing-section rv-host" id="examples" aria-labelledby="examples-title">
+  <div class="rail">
+    <span class="kicker" data-rv><span class="L-tr">Örnek hesap</span><span class="L-en">Worked examples</span></span>
+    <div class="pricing-heading" data-rv data-rv-delay="90">
+      <h2 id="examples-title"><span class="L-tr">Faturanızı kendiniz hesaplayın.</span><span class="L-en">Work out your own bill.</span></h2>
+      <p><span class="L-tr">Ekibinize uyan paketi seçin; bir sınır yetmezse ek kullanıcı ya da ek ekipman ekleyin. Gemi sayısı fiyatı değiştirmez. Vergiler hariçtir.</span><span class="L-en">Pick the plan that fits your team; if a limit is not enough, add extra users or extra equipment. The number of vessels does not change the price. Taxes are not included.</span></p>
+    </div>
+    <div class="pricing-table-shell" data-rv data-rv-delay="150">
+      <p class="pricing-table__hint" aria-hidden="true"><span class="L-tr">Tutarlar için kaydırın</span><span class="L-en">Swipe for the amounts</span> <span>↔</span></p>
+      <div class="pricing-table-scroll" tabindex="0" role="region" aria-label="Örnek fatura tablosu||Worked example table">
+        <table class="pricing-table pricing-table--examples">
+          <caption class="pricing-table__caption"><span class="L-tr">Ekip büyüklüğüne göre örnek aylık ve yıllık tutarlar, vergiler hariç</span><span class="L-en">Example monthly and annual amounts by team size, excluding taxes</span></caption>
+          <thead>
+            <tr>
+              <th scope="col" class="pricing-table__corner"><span class="L-tr">Kullanım</span><span class="L-en">Usage</span></th>
+              <th scope="col"><span class="L-tr">Paket</span><span class="L-en">Plan</span></th>
+              <th scope="col"><span class="L-tr">Aylık ödeme</span><span class="L-en">Paid monthly</span></th>
+              <th scope="col"><span class="L-tr">Yıllık ödeme</span><span class="L-en">Paid annually</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            {{EXAMPLE_ROWS}}
+          </tbody>
+        </table>
+      </div>
     </div>
   </div>
 </section>
@@ -158,21 +169,20 @@
 <section class="pricing-faq rv-host" aria-labelledby="pricing-faq-title">
   <div class="rail">
     <span class="kicker" data-rv><span class="L-tr">Kısa yanıtlar</span><span class="L-en">Short answers</span></span>
-    <h2 id="pricing-faq-title" data-rv data-rv-delay="90"><span class="L-tr">Aktivasyon nasıl işler?</span><span class="L-en">How does activation work?</span></h2>
+    <h2 id="pricing-faq-title" data-rv data-rv-delay="90"><span class="L-tr">Fiyat ve başlangıç</span><span class="L-en">Prices and getting started</span></h2>
     <div class="faq" data-rv data-rv-delay="180">
-      <details><summary><span><span class="L-tr">Free paket hemen aktif olur mu?</span><span class="L-en">Is the Free plan active immediately?</span></span><span class="ico" aria-hidden="true">+</span></summary><div class="a"><span class="L-tr">E-postanızı doğruladığınızda çalışma alanınız aktif olur; yönetici onayı gerekmez. Kart istenmez, süre sınırı ve otomatik yenileme yoktur. Limitler: {{FREE_TOTAL_USERS}} kullanıcı, {{FREE_FACILITIES}} operasyon alanı, {{FREE_STORAGE_MIB}} MiB depolama ve kullanıcı başına ayda {{FREE_AI_ASSISTS}} AI yardımcı işlemi.</span><span class="L-en">Your workspace becomes active as soon as you verify your email; no administrator approval is needed. No card is requested, and there is no time limit or automatic renewal. Limits: {{FREE_TOTAL_USERS}} users, {{FREE_FACILITIES}} operational site, {{FREE_STORAGE_MIB}} MiB of storage and {{FREE_AI_ASSISTS}} AI-assisted actions per user per month.</span></div></details>
-      <details><summary><span><span class="L-tr">Daha fazla kullanıcıya veya tesise ihtiyacım olursa?</span><span class="L-en">What if I need more users or sites?</span></span><span class="ico" aria-hidden="true">+</span></summary><div class="a"><span class="L-tr">Ücretli abonelikler, ödeme ve checkout bu sürümde aktif değildir; fiyatlar daha sonra duyurulacaktır. Daha büyük bir ihtiyacınız varsa bize yazın.</span><span class="L-en">Paid subscriptions, payment, and checkout are not active in this release; pricing will be announced later. If you need more, write to us.</span></div></details>
-      <details><summary><span><span class="L-tr">Paketler hangi açıdan farklı?</span><span class="L-en">How do the packages differ?</span></span><span class="ico" aria-hidden="true">+</span></summary><div class="a"><span class="L-tr">Ücretli paketler aynı ürün modüllerini içerir. Limitler, onboarding ve sözleşmeli destek düzeyi farklılaşır.</span><span class="L-en">Paid packages include the same product modules. Limits, onboarding, and contracted support differ.</span></div></details>
+      <details><summary><span><span class="L-tr">Free paket hemen aktif olur mu?</span><span class="L-en">Is the Free plan active immediately?</span></span><span class="ico" aria-hidden="true">+</span></summary><div class="a"><span class="L-tr">E-postanızı doğruladığınızda çalışma alanınız aktif olur; yönetici onayı gerekmez. Kart istenmez, süre sınırı ve otomatik yenileme yoktur. Limitler: bir gemi, {{FREE_USERS}} kullanıcı ve {{FREE_EQUIPMENT}} ekipman kaydı.</span><span class="L-en">Your workspace becomes active as soon as you verify your email; no administrator approval is needed. No card is requested, and there is no time limit or automatic renewal. Limits: one vessel, {{FREE_USERS}} users and {{FREE_EQUIPMENT}} equipment records.</span></div></details>
+      <details><summary><span><span class="L-tr">Pilot nasıl işler?</span><span class="L-en">How does the pilot work?</span></span><span class="ico" aria-hidden="true">+</span></summary><div class="a"><span class="L-tr">Tanıtım görüşmesinden sonra Free çalışma alanınızda 30 günlük pilotu başlatırız; pilot tüm filonuzu kapsar ve {{PRO_NAME}} paketinin sınırlarıyla çalışır. Ekipman listenizi Excel veya CSV’den aktarırız. Her şirket pilotu bir kez kullanabilir. Pilot kendiliğinden ücretli pakete dönüşmez; sonunda devam edip etmemeye siz karar verirsiniz. Pilot bitince çalışma alanı kapanır; verileriniz siz ücretli pakete ya da Free pakete geçene kadar saklanır.</span><span class="L-en">After a walkthrough we start the 30-day pilot on your Free workspace; it covers your whole fleet and runs with the {{PRO_NAME}} limits. We import your equipment list from Excel or CSV. Each company can use the pilot once. The pilot does not turn into a paid plan by itself; at the end you decide whether to continue. When it ends the workspace closes and your data is kept until you move to a paid plan or back to Free.</span></div></details>
+      <details><summary><span><span class="L-tr">Gemi, kullanıcı ya da ekipman eklersem ne olur?</span><span class="L-en">What if we add vessels, users or equipment?</span></span><span class="ico" aria-hidden="true">+</span></summary><div class="a"><span class="L-tr">Gemi eklemek fiyatı değiştirmez; fiyatı operasyon kullanıcısı ve ekipman kaydı sayınız belirler. {{STARTER_NAME}} paketi {{STARTER_USERS}} kullanıcı ve {{STARTER_EQUIPMENT}} ekipman kaydı içerir. Daha fazlası gerekirse ek kullanıcı ya da ek ekipman ekleyebilir veya {{PRO_NAME}} paketine ({{PRO_USERS}} kullanıcı, {{PRO_EQUIPMENT}} ekipman kaydı) geçebilirsiniz. Değişikliği hesabınıza biz uygularız.</span><span class="L-en">Adding vessels does not change the price; your number of operation users and equipment records does. {{STARTER_NAME}} includes {{STARTER_USERS}} users and {{STARTER_EQUIPMENT}} equipment records. If you need more, you can add extra users or extra equipment, or move to {{PRO_NAME}} ({{PRO_USERS}} users, {{PRO_EQUIPMENT}} equipment records). We apply the change to your account.</span></div></details>
+      <details><summary><span><span class="L-tr">Paketler hangi açıdan farklı?</span><span class="L-en">How do the plans differ?</span></span><span class="ico" aria-hidden="true">+</span></summary><div class="a"><span class="L-tr">Ücretli paketler aynı ürün modüllerini içerir. {{PRO_NAME}} paketinde {{PRO_USERS}} kullanıcı ve {{PRO_EQUIPMENT}} ekipman kaydı bulunur, Excel veya CSV listenizi Neryth ücretsiz aktarır; öncelikli destek ve API erişimi alırsınız.</span><span class="L-en">Paid plans include the same product modules. {{PRO_NAME}} includes {{PRO_USERS}} users and {{PRO_EQUIPMENT}} equipment records, Neryth imports your Excel or CSV list free of charge, and you get priority support and API access.</span></div></details>
     </div>
   </div>
 </section>
 
 <section class="outro rv-host">
-  <div class="bgph sd-reveal" aria-hidden="true" data-card><img src="./assets/img/manifesto.jpg" alt="" width="1500" height="837" loading="lazy" decoding="async" /></div>
-  <div class="bgsc" aria-hidden="true"></div>
   <div class="rail">
     <span class="kicker on-dark" data-rv><span class="L-tr">İlk adım</span><span class="L-en">First step</span></span>
-    <h2 data-rv data-rv-delay="90"><span class="L-tr">Bir operasyon alanıyla <em>başlayın.</em></span><span class="L-en"><em>Start</em> with one operational site.</span></h2>
+    <h2 data-rv data-rv-delay="90"><span class="L-tr">Bir gemiyle <em>başlayın.</em></span><span class="L-en"><em>Start</em> with one vessel.</span></h2>
     <p data-rv data-rv-delay="180"><span class="L-tr">Kart gerekmez. E-postanızı doğrulayın; Free paketteki çalışma alanınız hemen aktif olur.</span><span class="L-en">No card needed. Verify your email and your workspace on the Free plan is active at once.</span></p>
     <div class="actions" data-rv data-rv-delay="270"><a href="https://app.neryth.com/register" class="btn btn-on-dark"><span class="L-tr">Ücretsiz başlayın</span><span class="L-en">Start free</span></a></div>
   </div>

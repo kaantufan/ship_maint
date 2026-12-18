@@ -53,7 +53,7 @@ describe('AdminRegistrations', () => {
             }, {
                 id: 'enrollment-2', status: 'APPROVED', expiresAt: '2026-09-01T00:00:00.000Z',
                 verifiedAt: '2026-08-23T12:00:00.000Z', createdAt: '2026-08-23T11:00:00.000Z',
-                reviewRequestedAt: '2026-08-23T12:00:00.000Z', reviewedAt: '2026-08-23T12:10:00.000Z', decisionReason: null,
+                reviewRequestedAt: '2026-08-23T12:00:00.000Z', reviewedAt: '2026-08-23T12:10:00.000Z', decisionReason: null, approvedTrialDays: 30,
                 owner: { id: 'user-2', name: 'Mert Technician', email: 'mert@example.com', role: 'ADMIN', status: 'APPROVED', isActive: true, emailVerified: true, onboardingCompleted: false, createdAt: '2026-08-23T11:00:00.000Z', updatedAt: '2026-08-23T12:00:00.000Z', lastActivityAt: null },
                 company: { id: 'company-2', name: 'Northwind Works', subdomain: 'northwind', status: 'trial', isActive: true, createdAt: '2026-08-23T11:00:00.000Z', suspendedAt: null },
                 subscription: { id: 'subscription-2', planCode: 'evaluation', status: 'TRIALING', trialEndsAt: '2026-09-22T12:00:00.000Z', updatedAt: '2026-08-23T12:00:00.000Z' },
@@ -104,6 +104,27 @@ describe('AdminRegistrations', () => {
         expect((await screen.findAllByText('Ada Operator')).length).toBeGreaterThan(0);
         expect(screen.queryByRole('button', { name: 'admin.registrations.approve' })).not.toBeInTheDocument();
         expect(screen.queryByRole('button', { name: 'admin.registrations.reject' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'admin.registrations.adjustDays' })).not.toBeInTheDocument();
+    });
+
+    it('offers no day change for a started Fleet Pilot', async () => {
+        mocks.list.mockResolvedValueOnce({
+            data: [{
+                id: 'enrollment-3', status: 'APPROVED', expiresAt: '2026-09-01T00:00:00.000Z',
+                verifiedAt: '2026-08-23T12:00:00.000Z', createdAt: '2026-08-23T11:00:00.000Z',
+                reviewRequestedAt: null, reviewedAt: null, decisionReason: null, approvedTrialDays: null,
+                owner: { id: 'user-3', name: 'Pilot Owner', email: 'pilot@example.com', role: 'ADMIN', status: 'APPROVED', isActive: true, emailVerified: true, onboardingCompleted: true, createdAt: '2026-08-23T11:00:00.000Z', updatedAt: '2026-08-23T12:00:00.000Z', lastActivityAt: null },
+                company: { id: 'company-3', name: 'Pilot Shipping', subdomain: 'pilot', status: 'trial', isActive: true, createdAt: '2026-08-23T11:00:00.000Z', suspendedAt: null },
+                subscription: { id: 'subscription-3', planCode: 'evaluation', status: 'TRIALING', trialEndsAt: '2026-09-22T12:00:00.000Z', updatedAt: '2026-08-23T12:00:00.000Z' },
+            }],
+            total: 1,
+            page: 1,
+            pageSize: 25,
+            totalPages: 1,
+        });
+        renderPage();
+
+        expect((await screen.findAllByText('Pilot Owner')).length).toBeGreaterThan(0);
         expect(screen.queryByRole('button', { name: 'admin.registrations.adjustDays' })).not.toBeInTheDocument();
     });
 

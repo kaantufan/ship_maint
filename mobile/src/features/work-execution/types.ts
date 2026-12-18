@@ -72,6 +72,8 @@ export type WorkExecutionDraft = {
   activeSegmentStartedAt: string | null;
   pausedAt: string | null;
   elapsedSeconds: number;
+  /** When the user finished the work (first queued); absent on drafts queued before it existed. */
+  completedAt?: string;
   status: WorkExecutionReceiptState;
   batchId: string | null;
   submissionOperationIds: readonly string[] | null;

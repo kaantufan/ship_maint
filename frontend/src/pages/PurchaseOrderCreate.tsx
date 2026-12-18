@@ -1,9 +1,10 @@
 import { useState } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { useFacilityStore } from '../store/facilityStore';
 import { purchaseOrdersAPI, suppliersAPI, facilitiesAPI, partsAPI } from '../services/api';
+import { queryKeys } from '../services/queryKeys';
 import {
   Card,
   CardHeader,
@@ -25,6 +26,7 @@ import ConfirmDialog from '../components/ConfirmDialog';
 import FormErrorSummary from '../components/FormErrorSummary';
 import { useUnsavedChangesGuard } from '../hooks/useUnsavedChangesGuard';
 import { offlineMutationMessage } from '../db/offlinePolicy';
+import { apiErrorMessage } from '../lib/apiError';
 import Decimal from 'decimal.js';
 import { parseMoneyDecimalString, parseQuantityDecimalString, type DecimalString } from '../lib/decimalString';
 
@@ -41,30 +43,56 @@ interface POItem {
   unitPrice: CommercialInput;
 }
 
-export default function PurchaseOrderCreate() {
+interface EditablePurchaseOrder {
+  id: string;
+  facilityId: string;
+  version: number;
+  poNumber?: unknown;
+  vendorName?: unknown;
+  notes?: unknown;
+  items?: Array<{
+    id: string;
+    partId?: string | null;
+    description?: string;
+    quantity?: unknown;
+    quantityDecimal?: unknown;
+    unitPrice?: unknown;
+    unitPriceDecimal?: unknown;
+  }>;
+}
+
+/** Without `purchaseOrder` this is the create page; with it, the edit form of that DRAFT order (shown by its detail page). */
+export default function PurchaseOrderCreate({ purchaseOrder, onClose }: { purchaseOrder?: EditablePurchaseOrder; onClose?: () => void } = {}) {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const currentFacility = useFacilityStore((s) => s.currentFacility);
 
-  const [facilityId, setFacilityId] = useState(currentFacility?.id || '');
-  const [supplierId, setSupplierId] = useState('');
-  const [notes, setNotes] = useState('');
-  const [items, setItems] = useState<POItem[]>([
-    { id: crypto.randomUUID(), description: '', quantity: 1, unitPrice: 0 }
-  ]);
+  const initialFacilityId = purchaseOrder?.facilityId ?? currentFacility?.id ?? '';
+  const initialNotes = typeof purchaseOrder?.notes === 'string' ? purchaseOrder.notes : '';
+  const [initialItems] = useState<POItem[]>(() => (purchaseOrder?.items
+    ? purchaseOrder.items.map((item) => ({
+      id: item.id,
+      partId: item.partId ?? undefined,
+      description: item.description ?? '',
+      quantity: String(item.quantityDecimal ?? item.quantity),
+      unitPrice: String(item.unitPriceDecimal ?? item.unitPrice),
+    }))
+    : [{ id: crypto.randomUUID(), description: '', quantity: 1, unitPrice: 0 }]));
+  const [facilityId, setFacilityId] = useState(initialFacilityId);
+  // Edit mode: null until the user picks a supplier, so an unchanged vendor is never re-sent.
+  const [pickedSupplierId, setSupplierId] = useState<string | null>(purchaseOrder ? null : '');
+  const [notes, setNotes] = useState(initialNotes);
+  const [items, setItems] = useState<POItem[]>(initialItems);
   const [searchPartQuery, setSearchPartQuery] = useState('');
   const [selectedItemIndex, setSelectedItemIndex] = useState<number | null>(null);
   const [submitErrors, setSubmitErrors] = useState<string[]>([]);
 
-  const initialFacilityId = currentFacility?.id || '';
+  const itemsChanged = JSON.stringify(items) !== JSON.stringify(initialItems);
   const isDirty = facilityId !== initialFacilityId
-    || supplierId !== ''
-    || notes.trim() !== ''
-    || items.length !== 1
-    || items.some((item) => item.partId
-      || item.description.trim() !== ''
-      || String(item.quantity) !== '1'
-      || String(item.unitPrice) !== '0');
+    || Boolean(pickedSupplierId)
+    || notes.trim() !== initialNotes.trim()
+    || itemsChanged;
   const unsavedGuard = useUnsavedChangesGuard(isDirty);
 
   const { data: suppliersData } = useQuery({
@@ -78,9 +106,10 @@ export default function PurchaseOrderCreate() {
   });
 
   const { data: partsData } = useQuery({
-    queryKey: ['parts', 'search', searchPartQuery],
+    // Parts are per facility: the key must change with it, or a facility switch shows cached parts of the previous one.
+    queryKey: ['parts', 'search', facilityId, searchPartQuery],
     queryFn: () => partsAPI.getAll({ search: searchPartQuery, facilityId }),
-    enabled: searchPartQuery.length > 2 && selectedItemIndex !== null
+    enabled: Boolean(facilityId) && searchPartQuery.length > 2 && selectedItemIndex !== null
   });
 
   const createMutation = useMutation({
@@ -91,9 +120,24 @@ export default function PurchaseOrderCreate() {
     }
   });
 
+  const updateMutation = useMutation({
+    mutationFn: (payload: Parameters<typeof purchaseOrdersAPI.update>[1]) =>
+      purchaseOrdersAPI.update(purchaseOrder!.id, payload, { expectedVersion: purchaseOrder!.version }),
+    onSuccess: async () => {
+      unsavedGuard.markSaved();
+      // The prefix covers the detail and every list.
+      await queryClient.invalidateQueries({ queryKey: queryKeys.purchaseOrders.all });
+      onClose?.();
+    }
+  });
+  const isSaving = createMutation.isPending || updateMutation.isPending;
+
   const suppliers = suppliersData?.data || [];
   const facilities = facilitiesData?.data || [];
   const parts = partsData?.data || [];
+  const supplierId = pickedSupplierId
+    ?? suppliers.find((candidate: { id: string; name: string }) => candidate.name === purchaseOrder?.vendorName)?.id
+    ?? '';
 
   const addItem = () => {
     setItems(prev => [...prev, {
@@ -140,7 +184,7 @@ export default function PurchaseOrderCreate() {
 
     const validationErrors: string[] = [];
     if (!facilityId) validationErrors.push(t('purchaseOrders.selectFacility'));
-    if (!supplierId) validationErrors.push(t('purchaseOrders.selectSupplier'));
+    if (!supplierId && !purchaseOrder) validationErrors.push(t('purchaseOrders.selectSupplier'));
     if (items.length === 0 || items.some((item) => !item.description.trim())) {
       validationErrors.push(t('purchaseOrders.item.description'));
     }
@@ -156,37 +200,49 @@ export default function PurchaseOrderCreate() {
     }
 
     const supplier = suppliers.find((candidate: any) => candidate.id === supplierId);
-    if (!supplier) {
+    if (!supplier && !purchaseOrder) {
       setSubmitErrors([t('purchaseOrders.selectSupplier')]);
       return;
     }
+    const payloadItems = items.map(item => ({
+      partId: item.partId,
+      description: item.description,
+      quantity: typeof item.quantity === 'number' ? item.quantity : parseQuantityDecimalString(item.quantity),
+      unitPrice: typeof item.unitPrice === 'number' ? item.unitPrice : parseMoneyDecimalString(item.unitPrice)
+    }));
 
     try {
+      if (purchaseOrder) {
+        // Lines are replaced only when they changed: a replacement drops their stock mapping.
+        await updateMutation.mutateAsync({
+          ...(pickedSupplierId && supplier ? {
+            vendorName: supplier.name,
+            vendorEmail: supplier.email || null,
+            vendorPhone: supplier.phone || null,
+          } : {}),
+          notes,
+          ...(itemsChanged ? { items: payloadItems } : {}),
+        });
+        return;
+      }
       await createMutation.mutateAsync({
         facilityId,
         vendorName: supplier.name,
         vendorEmail: supplier.email || undefined,
         vendorPhone: supplier.phone || undefined,
         notes,
-        items: items.map(item => ({
-          partId: item.partId,
-          description: item.description,
-          quantity: typeof item.quantity === 'number' ? item.quantity : parseQuantityDecimalString(item.quantity),
-          unitPrice: typeof item.unitPrice === 'number' ? item.unitPrice : parseMoneyDecimalString(item.unitPrice)
-        }))
+        items: payloadItems,
       });
     } catch (error: any) {
       const offlineMessage = offlineMutationMessage(error, (key, defaultValue) => t(key, defaultValue));
       setSubmitErrors([
         offlineMessage
-          || error.response?.data?.error?.message
-          || error.response?.data?.error
-          || t('common.operationFailed'),
+          || apiErrorMessage(error, t('common.operationFailed')),
       ]);
     }
   };
 
-  const leaveForm = () => unsavedGuard.requestNavigation(() => navigate('/purchase-orders'));
+  const leaveForm = () => unsavedGuard.requestNavigation(() => (onClose ? onClose() : navigate('/purchase-orders')));
 
   return (
     <div className="max-w-4xl mx-auto space-y-6">
@@ -201,7 +257,7 @@ export default function PurchaseOrderCreate() {
           <ArrowLeft className="w-4 h-4" />
         </Button>
         <h1 className="text-2xl font-bold text-n-text">
-          {t('purchaseOrders.create.title')}
+          {purchaseOrder ? `${t('purchaseOrders.actions.edit')}: ${String(purchaseOrder.poNumber ?? '')}` : t('purchaseOrders.create.title')}
         </h1>
       </div>
 
@@ -221,6 +277,7 @@ export default function PurchaseOrderCreate() {
                   className="h-11"
                   value={facilityId}
                   onChange={(e) => setFacilityId(e.target.value)}
+                  disabled={Boolean(purchaseOrder)}
                   required
                 >
                   <option value="">{t('purchaseOrders.selectFacility')}</option>
@@ -432,11 +489,11 @@ export default function PurchaseOrderCreate() {
           <Button
             type="submit"
             variant="premium"
-            disabled={createMutation.isPending}
+            disabled={isSaving}
           >
-            {createMutation.isPending ? (
+            {isSaving ? (
               <Loader2 className="w-4 h-4 animate-spin" />
-            ) : (
+            ) : purchaseOrder ? t('common.saveChanges') : (
               <>
                 <Plus className="w-4 h-4 mr-2" />
                 {t('purchaseOrders.create.submit')}

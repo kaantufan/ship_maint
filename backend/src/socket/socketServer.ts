@@ -24,7 +24,6 @@ import {
     SocketRevocationEvent,
 } from '../services/cacheInvalidator';
 import { disconnectMobilePrincipalSockets, registerMobileRealtimeNamespace } from './mobileRealtime';
-import { closeSSEForUser } from '../routes/notificationStream';
 
 // Socket.io instance
 let io: SocketIOServer | null = null;
@@ -59,7 +58,7 @@ type PersistedWorkOrderCommentEvent = {
     attachments: unknown;
     createdAt: Date;
     updatedAt: Date;
-    user: { id: string; name: string; email: string } | null;
+    user: { id: string; name: string } | null;
     isUpdate?: true;
 };
 
@@ -260,7 +259,6 @@ function revokeSocket(socket: Socket, reason: string): void {
 
 function disconnectLocalPersonnelSockets(event: SocketRevocationEvent): number {
     recordRevocation(event);
-    closeSSEForUser(event.userId);
     let disconnected = disconnectMobilePrincipalSockets(event.companyId, event.userId, event.reason);
     if (!io) return disconnected;
 
@@ -295,7 +293,6 @@ export function disconnectPersonnelSockets(
     for (const userId of uniqueUserIds) {
         const event = { companyId, userId, reason };
         recordRevocation(event);
-        closeSSEForUser(userId);
         disconnected += disconnectMobilePrincipalSockets(companyId, userId, reason);
         publishUserSocketRevocation(event).catch(() => {
             // The publisher logs and degrades to the local disconnect below.
@@ -724,6 +721,8 @@ export const initSocketServer = (httpServer: HttpServer, originPolicy: SocketOri
                 || !WORK_ORDER_ID_PATTERN.test(workOrderId)
                 || typeof content !== 'string'
                 || !isCommentAttachmentList(attachments)
+                // Attachments must be work-order documents (REST route); no client sends them here.
+                || (attachments !== undefined && attachments.length > 0)
             ) {
                 socket.emit('error', { code: 'INVALID_PAYLOAD', message: 'Invalid comment payload' });
                 return;
@@ -788,10 +787,10 @@ export const initSocketServer = (httpServer: HttpServer, originPolicy: SocketOri
                                 userId: access.actor.id,
                                 userNameSnapshot: access.actor.name,
                                 content: content.trim(),
-                                attachments: attachments || [],
+                                attachments: [],
                             },
                             include: {
-                                user: { select: { id: true, name: true, email: true } },
+                                user: { select: { id: true, name: true } },
                             },
                         });
                         return { comment, room: lockedRoom, actor: access.actor };
@@ -804,7 +803,6 @@ export const initSocketServer = (httpServer: HttpServer, originPolicy: SocketOri
                     user: {
                         id: locked.actor.id,
                         name: locked.actor.name,
-                        email: locked.comment.user?.email ?? '',
                     }
                 };
 

@@ -65,6 +65,7 @@ jest.mock('@/runtime/context', () => ({
   }),
 }));
 jest.mock('@/field/queries', () => ({ useWorkDetail: () => ({ query: { data: undefined } }) }));
+jest.mock('@/components/UnsentWorkCard', () => ({ UnsentWorkCard: () => null, stuckUnsentWork: () => [], useUnsentWork: () => ({ data: undefined }) }));
 jest.mock('@/components/WorkBoard', () => ({ FacilityWorkList: () => null, RequestList: () => null, WorkBoard: () => null }));
 jest.mock('@/components/WorkExecutionRunner', () => {
   const React = jest.requireActual<typeof import('react')>('react');

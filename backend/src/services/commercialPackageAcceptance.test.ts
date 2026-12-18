@@ -1,27 +1,43 @@
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { getDefaultCompanyLimits, PLAN_DEFINITIONS } from './planDefinitions';
+import { getDefaultCompanyLimits, NO_LIMIT, PLAN_DEFINITIONS } from './planDefinitions';
+
+type Price = { currency: 'USD'; monthly: number; monthlyAnnual: number };
 
 interface Offer {
     id: 'free' | 'evaluation' | 'starter' | 'team' | 'pro' | 'enterprise';
     internalPlanCode: 'free' | 'evaluation' | 'basic' | 'team' | 'pro' | 'enterprise';
+    publicName: string;
+    billingMetric: 'package';
+    durationDays: number | null;
+    cardRequired: boolean;
+    autoRenews: boolean;
     salesAssisted: boolean;
-    price: null;
-    pricingAvailability: 'announced_later';
+    price: Price | null;
+    pricingAvailability: 'free' | 'list_price' | 'contract_only' | 'not_offered';
     paidCheckoutEnabled: false;
     checkoutUrl: null;
-    extraUsers: { maximum: number | 'contract'; publicPrice: null };
     entitlements: {
-        operationalUsersPerActiveFacility: number | 'contract';
-        activeFacilities: number | 'contract';
+        operationalUsers: number | 'contract';
+        sites: number | 'no_limit';
+        equipment: number | 'contract';
         protectedStorageMiB: number | 'contract';
-        aiAssistsPerUserPerMonth: number;
+        aiAssistsPerMonth: number | 'contract';
     };
 }
 
+interface AddOn {
+    id: 'extra_user' | 'extra_equipment';
+    unitSize: number;
+    price: Price;
+    availableOn: readonly Offer['id'][];
+}
+
 let COMMERCIAL_OFFERS: readonly Offer[] = [];
+let COMMERCIAL_ADD_ONS: readonly AddOn[] = [];
 let PAID_CHECKOUT_ENABLED: false | undefined;
+let NO_USER_LIMIT_MIN_USERS = 0;
 
 beforeAll(async () => {
     const moduleUrl = pathToFileURL(path.resolve(
@@ -30,10 +46,14 @@ beforeAll(async () => {
     )).href;
     const catalog = await import(moduleUrl) as {
         COMMERCIAL_OFFERS: readonly Offer[];
+        COMMERCIAL_ADD_ONS: readonly AddOn[];
         PAID_CHECKOUT_ENABLED: false;
+        NO_USER_LIMIT_MIN_USERS: number;
     };
     COMMERCIAL_OFFERS = catalog.COMMERCIAL_OFFERS;
+    COMMERCIAL_ADD_ONS = catalog.COMMERCIAL_ADD_ONS;
     PAID_CHECKOUT_ENABLED = catalog.PAID_CHECKOUT_ENABLED;
+    NO_USER_LIMIT_MIN_USERS = catalog.NO_USER_LIMIT_MIN_USERS;
 });
 
 function offerById(id: Offer['id']): Offer {
@@ -55,18 +75,18 @@ describe('commercial package contract', () => {
         const { entitlements } = offer;
 
         expect(offer.internalPlanCode).toBe(planCode);
-        if (
-            typeof entitlements.operationalUsersPerActiveFacility !== 'number'
-            || typeof entitlements.activeFacilities !== 'number'
-            || typeof entitlements.protectedStorageMiB !== 'number'
-        ) {
-            throw new Error(`Fixed commercial offer contains contract limits: ${offerId}`);
-        }
-
-        expect(plan.maxUsers).toBe(entitlements.operationalUsersPerActiveFacility);
-        expect(plan.maxFacilities).toBe(entitlements.activeFacilities);
+        expect(offer.billingMetric).toBe('package');
+        expect(plan.maxUsers).toBe(entitlements.operationalUsers);
+        expect(plan.maxFacilities).toBe(entitlements.sites === 'no_limit' ? NO_LIMIT : entitlements.sites);
+        expect(plan.maxEquipment).toBe(entitlements.equipment);
         expect(plan.maxStorageMB).toBe(entitlements.protectedStorageMiB);
-        expect(plan.maxAiAssistsPerUser).toBe(entitlements.aiAssistsPerUserPerMonth);
+        expect(plan.aiAssistsPerMonth).toBe(entitlements.aiAssistsPerMonth);
+    });
+
+    it('uses one "no limit" threshold in the catalog and the backend', () => {
+        expect(NO_USER_LIMIT_MIN_USERS).toBe(NO_LIMIT);
+        expect(PLAN_DEFINITIONS.enterprise.maxUsers).toBe(NO_LIMIT);
+        expect(PLAN_DEFINITIONS.enterprise.maxFacilities).toBe(NO_LIMIT);
     });
 
     it('keeps all fixed paid tiers on the same product-module feature set', () => {
@@ -81,41 +101,74 @@ describe('commercial package contract', () => {
         }
     });
 
-    it('keeps every paid offer price-redacted, out of checkout, and Enterprise contract-only', () => {
+    it('publishes package list prices for Starter and Professional, keeps checkout off, and Enterprise by agreement', () => {
         const enterprise = offerById('enterprise');
         const paidOffers = COMMERCIAL_OFFERS.filter(({ id }) => id !== 'evaluation' && id !== 'free');
 
         expect(enterprise.salesAssisted).toBe(true);
         expect(enterprise.entitlements).toEqual({
-            operationalUsersPerActiveFacility: 'contract',
-            activeFacilities: 'contract',
+            operationalUsers: 'contract',
+            sites: 'no_limit',
+            equipment: 'contract',
             protectedStorageMiB: 'contract',
-            aiAssistsPerUserPerMonth: 200,
+            aiAssistsPerMonth: 'contract',
         });
-        expect(PLAN_DEFINITIONS.enterprise.maxAiAssistsPerUser).toBe(enterprise.entitlements.aiAssistsPerUserPerMonth);
         expect(PAID_CHECKOUT_ENABLED).toBe(false);
         expect(paidOffers).toHaveLength(4);
-        for (const offer of paidOffers) {
-            expect(offer.price).toBeNull();
-            expect(offer.pricingAvailability).toBe('announced_later');
+        for (const offer of COMMERCIAL_OFFERS) {
             expect(offer.checkoutUrl).toBeNull();
             expect(offer.paidCheckoutEnabled).toBe(false);
-            expect(offer.extraUsers.publicPrice).toBeNull();
         }
+        expect(enterprise.pricingAvailability).toBe('contract_only');
+        expect(enterprise.price).toBeNull();
+        expect(offerById('team').pricingAvailability).toBe('not_offered');
+        expect(offerById('team').price).toBeNull();
+        expect(['starter', 'pro'].map((id) => offerById(id as Offer['id']).price)).toEqual([
+            { currency: 'USD', monthly: 119, monthlyAnnual: 99 },
+            { currency: 'USD', monthly: 299, monthlyAnnual: 249 },
+        ]);
     });
 
-    it('gives the permanent free plan 3 users and 1 facility without paid features', () => {
+    it('sells extra users and equipment blocks on Starter and Professional only', () => {
+        expect(COMMERCIAL_ADD_ONS.map(({ id, unitSize, price, availableOn }) => ({ id, unitSize, price, availableOn }))).toEqual([
+            { id: 'extra_user', unitSize: 1, price: { currency: 'USD', monthly: 15, monthlyAnnual: 12 }, availableOn: ['starter', 'pro'] },
+            { id: 'extra_equipment', unitSize: 2000, price: { currency: 'USD', monthly: 25, monthlyAnnual: 20 }, availableOn: ['starter', 'pro'] },
+        ]);
+    });
+
+    it('gives the permanent free plan 3 users and 1 site without paid features', () => {
         expect(getDefaultCompanyLimits('free')).toEqual({ maxUsers: 3, maxFacilities: 1 });
-        expect(PLAN_DEFINITIONS.free.features).toEqual(PLAN_DEFINITIONS.evaluation.features);
-        expect(PLAN_DEFINITIONS.free.features.apiAccess).toBe(false);
+        expect(PLAN_DEFINITIONS.free.features).toEqual({
+            customDomain: false,
+            apiAccess: false,
+            advancedReports: false,
+            twoFactor: false,
+        });
+    });
+
+    it('gives the 30-day Pilot the Professional limits and paid features except custom domains', () => {
+        const pilot = offerById('evaluation');
+        expect(PLAN_DEFINITIONS.evaluation.features).toEqual({
+            customDomain: false,
+            apiAccess: true,
+            advancedReports: true,
+            twoFactor: true,
+        });
+        expect([pilot.publicName, pilot.durationDays, pilot.cardRequired, pilot.autoRenews, pilot.salesAssisted, pilot.price])
+            .toEqual(['Pilot', 30, false, false, true, null]);
+        expect(pilot.entitlements).toEqual(offerById('pro').entitlements);
+        const { features: _pilotFeatures, ...pilotLimits } = PLAN_DEFINITIONS.evaluation;
+        const { features: _proFeatures, ...proLimits } = PLAN_DEFINITIONS.pro;
+        expect(pilotLimits).toEqual(proLimits);
+        expect(getDefaultCompanyLimits('evaluation')).toEqual({ maxUsers: 25, maxFacilities: NO_LIMIT });
     });
 
     it.each([undefined, 'unknown-plan'])(
         'falls back to Starter company defaults for an unrecognized plan code (%s)',
         (planCode) => {
             expect(getDefaultCompanyLimits(planCode)).toEqual({
-                maxUsers: 2,
-                maxFacilities: 1,
+                maxUsers: 8,
+                maxFacilities: NO_LIMIT,
             });
         },
     );

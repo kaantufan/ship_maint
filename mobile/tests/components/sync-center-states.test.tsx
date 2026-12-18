@@ -97,3 +97,28 @@ test('unknown active receipt and omitted query readiness never imply an empty qu
   view.rerender(<SyncCenter />);
   expect(view.queryByTestId('sync-center-empty')).toBeNull();
 });
+
+test('each attention row names its job and gives the reason in plain words without the raw code', () => {
+  const checklistAttention = {
+    ...attention, recordId: '00000000-0000-4000-8000-000000000022', entityType: 'WorkOrderChecklist',
+    entityId: '20000000-0000-4000-8000-000000000001', errorCode: 'CHECKLIST_CAS_CONFLICT',
+  };
+  const orphan = {
+    ...attention, recordId: '00000000-0000-4000-8000-000000000023', entityId: '30000000-0000-4000-8000-000000000001',
+    state: 'REJECTED' as const, errorCode: 'MOBILE_ENTITY_NOT_FOUND',
+  };
+  const work = {
+    companyId: 'c', principalId: 'p', authzVersion: 1, facilityId: 'f', localId: 'l', baseVersion: '7',
+    workOrderId: attention.entityId, title: 'Bilge pump check', assetName: 'Pump',
+    checklistItems: [{ id: checklistAttention.entityId, description: 'Seal', expectedCompleted: false }],
+    meteredPartId: null, meterExpectedVersion: null, updatedAt: '2026-08-05T10:00:00.000Z',
+  };
+  const view = render(<SyncCenter attentions={[attention, checklistAttention, orphan]} inbox={freshInbox} historyStatus="ready" workItems={[work]} />);
+  expect(view.getByTestId(`sync-attention-job-${attention.recordId}`)).toHaveTextContent('Bilge pump check');
+  expect(view.getByTestId(`sync-attention-job-${checklistAttention.recordId}`)).toHaveTextContent('Bilge pump check');
+  expect(view.getByTestId(`sync-attention-reason-${checklistAttention.recordId}`))
+    .toHaveTextContent(i18n.t('workExecution.sync.reasons.CHANGED'));
+  expect(view.getByTestId(`sync-attention-job-${orphan.recordId}`)).toHaveTextContent(i18n.t('workExecution.sync.unknownJob'));
+  expect(view.getByTestId(`sync-attention-reason-${orphan.recordId}`)).toHaveTextContent(i18n.t('workExecution.sync.reasons.NOT_FOUND'));
+  expect(view.queryByText(/PRIVATE_SYNC_DETAIL|MOBILE_ENTITY_NOT_FOUND/)).toBeNull();
+});

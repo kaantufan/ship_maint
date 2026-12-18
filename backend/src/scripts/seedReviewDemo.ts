@@ -2,7 +2,7 @@ import { UserRole, UserStatus, WorkOrderPriority, WorkOrderStatus, WorkOrderType
 import { prisma } from '../config/database';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { buildScanUrl } from '../services/qrCodeService';
-import { lockTenantQuotaBoundary } from '../services/tenantQuotaService';
+import { lockAndCheckTenantQuota } from '../services/tenantQuotaService';
 
 /**
  * Gives ONE existing, young Free-plan tenant a small realistic data set for App Store review:
@@ -25,7 +25,8 @@ export type ReviewDemoRefusal =
     | 'TENANT_HAS_WORK_ORDERS'
     | 'TENANT_HAS_MULTIPLE_FACILITIES'
     | 'TENANT_HAS_NO_OWNER'
-    | 'FACILITY_LIMIT_REACHED';
+    | 'FACILITY_LIMIT_REACHED'
+    | 'EQUIPMENT_LIMIT_REACHED';
 
 export class ReviewDemoRefusedError extends Error {
     constructor(readonly code: ReviewDemoRefusal) {
@@ -182,7 +183,7 @@ export async function seedReviewDemo(
     const now = dependencies.now();
     const company = await dependencies.platformDb.company.findUnique({
         where: { subdomain: options.company },
-        select: { id: true, subdomain: true, plan: true, status: true, isActive: true, createdAt: true, maxFacilities: true },
+        select: { id: true, subdomain: true, plan: true, status: true, isActive: true, createdAt: true },
     });
     if (!company) throw new ReviewDemoRefusedError('TENANT_NOT_FOUND');
     const db = dependencies.getTenantDb(company.id);
@@ -230,8 +231,8 @@ export async function seedReviewDemo(
     if (options.dryRun) return summary('DRY_RUN', before.facilities[0]?.name ?? plan.facility.name, []);
 
     return db.$transaction(async (tx) => {
-        // Same tenant row lock the facility and user quota paths take, then the guard again on committed state.
-        await lockTenantQuotaBoundary(tx, company.id);
+        // Same tenant row lock and effective limits the facility and equipment paths use, then the guard again on committed state.
+        const siteQuota = await lockAndCheckTenantQuota(tx, company.id, 'facility');
         const locked = await readState(tx);
         guard({ workOrderCount: locked.workOrderCount, facilityCount: locked.facilities.length });
         const owner = locked.owner;
@@ -239,12 +240,15 @@ export async function seedReviewDemo(
 
         let facility = locked.facilities[0];
         if (!facility) {
-            if (await tx.facility.count({}) >= company.maxFacilities) throw new ReviewDemoRefusedError('FACILITY_LIMIT_REACHED');
+            if (!siteQuota.allowed) throw new ReviewDemoRefusedError('FACILITY_LIMIT_REACHED');
             facility = await tx.facility.create({
                 data: { name: plan.facility.name, identifier: plan.facility.identifier, companyId: company.id },
                 select: { id: true, name: true },
             });
         }
+
+        const equipmentQuota = await lockAndCheckTenantQuota(tx, company.id, 'equipment', plan.assets.length);
+        if (!equipmentQuota.allowed) throw new ReviewDemoRefusedError('EQUIPMENT_LIMIT_REACHED');
 
         const systemIds: string[] = [];
         for (const system of plan.systems) {

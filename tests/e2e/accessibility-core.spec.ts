@@ -2,6 +2,7 @@ import AxeBuilder from '@axe-core/playwright';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test, expect, login, TEST_USERS } from './fixtures';
+import { getNavigationItemForPath, isModuleHidden } from '../../frontend/src/config/capabilityRegistry';
 
 type StateContract = {
     name: string;
@@ -256,7 +257,12 @@ test.describe('Accessibility core state contract', () => {
         await page.emulateMedia({ reducedMotion: 'reduce' });
         let authenticated = false;
 
-        for (const contract of ACCESSIBILITY_CORE_ROUTES) {
+        // A hidden module's route answers 404, so only its static contract above applies.
+        const reachable = ACCESSIBILITY_CORE_ROUTES.filter((contract) => {
+            const item = getNavigationItemForPath(contract.route);
+            return !item || !isModuleHidden(item.id);
+        });
+        for (const contract of reachable) {
             if (contract.route !== '/login' && !authenticated) {
                 await login(page, TEST_USERS.admin);
                 await dismissAccessibilityOnboardingOverlay(page);

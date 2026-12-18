@@ -36,6 +36,8 @@ export default function TrialBanner({ trialEndsAt, plan, status }: TrialBannerPr
     if (daysLeft === null || status !== 'trial' || dismissed) return null;
 
     const isUrgent = daysLeft <= 3;
+    // The pilot runs on the `evaluation` plan; other trial plans keep the generic copy.
+    const k = plan === 'evaluation' ? { expired: 'trial.pilotExpired', left: 'trial.pilotDaysLeft' } : { expired: 'trial.expired', left: 'trial.daysLeft' };
     const isExpired = daysLeft <= 0;
 
     return (
@@ -52,18 +54,18 @@ export default function TrialBanner({ trialEndsAt, plan, status }: TrialBannerPr
                 {isExpired ? (
                     <>
                         <Clock size={14} />
-                        <span className="font-medium">{t('trial.expired')}</span>
+                        <span className="font-medium">{t(k.expired)}</span>
                     </>
                 ) : (
                     <>
                         <Sparkles size={14} />
                         <span>
-                            <Trans i18nKey="trial.daysLeft" count={daysLeft ?? 0} components={{ strong: <strong /> }} />
+                            <Trans i18nKey={k.left} count={daysLeft ?? 0} components={{ strong: <strong /> }} />
                         </span>
                     </>
                 )}
                 {canManageSubscription && <Link
-                    to="/settings/subscription/unavailable"
+                    to="/settings/subscription"
                     className={`
                         ml-2 px-3 py-0.5 rounded-full text-xs font-semibold transition-colors duration-200
                         ${isExpired

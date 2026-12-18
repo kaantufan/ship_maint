@@ -31,6 +31,8 @@ export interface Resource {
      * against an F2 row of the SAME tenant, which must be refused.
      */
     facilityScoped?: Verb[];
+    /** Error code the same-tenant F2 refusal must carry, proving it came from facility scope and not another rule. */
+    facilityDeniedCode?: string;
     /** Documented, reproduced leak: the facility-isolation checks of this resource run as `it.fails` until it is fixed. */
     knownLeak?: string;
     /** false when a route is hard-rate-limited so tightly (api-keys: 5/h) that the attacker's own-row control would trip it. */
@@ -72,11 +74,25 @@ async function seedWorkOrder(t: SeededTenant, f = t.f1) {
     const wo = await addWorkOrder(t, f, { id, title: `${t.marker} wo ${id}` });
     return { id: wo.id };
 }
+/**
+ * Checklist changes need the assignee or WORK_ORDER_MANAGE and the seeded manager has no rank, so every order is
+ * assigned to them, in F2 too: a refusal there can then only come from facility scope, never from the assignee rule.
+ */
+async function seedManagerWorkOrder(t: SeededTenant, f = t.f1) {
+    const id = uuid();
+    const wo = await addWorkOrder(t, f, { id, title: `${t.marker} wo ${id}`, assignedToId: t.users.MANAGER });
+    return { id: wo.id };
+}
 
 export const resources: Resource[] = [
     {
         name: 'facilities',
-        async seed(t) {
+        // Detail of an unassigned facility answers like a missing one.
+        facilityScoped: ['read'],
+        facilityDeniedCode: 'FACILITY_NOT_FOUND',
+        async seed(t, facilityId) {
+            // The facility-isolation run passes the tenant's own F1/F2 (MANAGER is assigned to F1 only).
+            if (facilityId) return { id: facilityId };
             const id = uuid();
             await prisma.facility.create({ data: { id, companyId: t.companyId, name: `${t.marker} fac ${id.slice(0, 6)}`, sector: 'MARITIME', isActive: true } });
             return { id };
@@ -86,6 +102,19 @@ export const resources: Resource[] = [
         list: () => ({ method: 'GET', path: '/api/v1/facilities' }),
         update: (v) => ({ method: 'PUT', path: `/api/v1/facilities/${v.id}`, body: { name: 'renamed-by-attacker', isActive: false } }),
         remove: (v) => ({ method: 'DELETE', path: `/api/v1/facilities/${v.id}` }),
+    },
+    {
+        name: 'facility-features',
+        facilityScoped: ['read'],
+        facilityDeniedCode: 'FACILITY_NOT_FOUND',
+        async seed(t, facilityId) {
+            if (facilityId) return { id: facilityId };
+            const id = uuid();
+            await prisma.facility.create({ data: { id, companyId: t.companyId, name: `${t.marker} feat ${id.slice(0, 6)}`, sector: 'MARITIME', isActive: true } });
+            return { id };
+        },
+        fingerprint: async (v) => snap(await prisma.facility.findUnique({ where: { id: v.id } })),
+        read: (v) => ({ method: 'GET', path: `/api/v1/facilities/${v.id}/features` }),
     },
     {
         name: 'facility-types',
@@ -103,7 +132,8 @@ export const resources: Resource[] = [
     {
         name: 'work-orders',
         facilityScoped: ['read', 'list', 'child'],
-        seed: seedWorkOrder,
+        facilityDeniedCode: 'WORK_ORDER_FORBIDDEN',
+        seed: seedManagerWorkOrder,
         fingerprint: async (v) => snap(await prisma.workOrder.findUnique({ where: { id: v.id } })),
         read: (v) => ({ method: 'GET', path: `/api/v1/work-orders/${v.id}` }),
         list: (v) => ({ method: 'GET', path: `/api/v1/work-orders?limit=100&search=${v.id}` }),
@@ -136,8 +166,9 @@ export const resources: Resource[] = [
     {
         name: 'work-order-checklist-items',
         facilityScoped: ['update', 'remove'],
+        facilityDeniedCode: 'WORK_ORDER_FORBIDDEN',
         async seed(t, f = t.f1) {
-            const wo = await seedWorkOrder(t, f);
+            const wo = await seedManagerWorkOrder(t, f);
             const id = uuid();
             await prisma.workOrderChecklist.create({ data: { id, companyId: t.companyId, workOrderId: wo.id, description: `${t.marker} step ${id}` } });
             return { id, workOrderId: wo.id };
@@ -572,6 +603,20 @@ export const resources: Resource[] = [
         read: (v) => ({ method: 'GET', path: `/api/v1/maintenance/${v.recordId}/photos` }),
         list: (v) => ({ method: 'GET', path: `/api/v1/maintenance/${v.recordId}/photos` }),
         update: (v) => ({ method: 'PATCH', path: `/api/v1/maintenance/${v.recordId}/photos/${v.id}`, body: { caption: 'edited-by-attacker' } }),
+    },
+    // Read-only maintenance plan and equipment history: a scheduled part (the plan lists only those).
+    {
+        name: 'maintenance-plan',
+        facilityScoped: ['read', 'list'],
+        async seed(t, f = t.f1) {
+            const p = await seedPart(t, f);
+            await prisma.part.update({ where: { id: p.id }, data: { nextMaintenanceDate: new Date(Date.now() + 86_400_000 * 30) } });
+            return { id: p.id, systemId: p.systemId };
+        },
+        fingerprint: async (v) => snap(await prisma.part.findUnique({ where: { id: v.id } })),
+        // The part name embeds the first six id characters; searching by them keeps the row on page one.
+        list: (v) => ({ method: 'GET', path: `/api/v1/maintenance-plan?q=${v.id.slice(0, 6)}` }),
+        read: (v) => ({ method: 'GET', path: `/api/v1/maintenance-plan/history?partId=${v.id}` }),
     },
 ];
 

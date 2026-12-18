@@ -59,7 +59,7 @@ export default function ShortcutHelpModal() {
 
     return createPortal(
         <>
-            <div className="fixed inset-0 z-[100] bg-n-bg-0/60 backdrop-blur-sm" onClick={() => setIsOpen(false)} />
+            <div className="fixed inset-0 z-[100] bg-[rgb(var(--n-scrim)/0.46)]" onClick={() => setIsOpen(false)} />
             <div
                 role="dialog"
                 aria-modal="true"
