@@ -365,8 +365,8 @@ function WorkOrderCreateModal({
                     </div>
                 )}
 
-                {/* Facility -> System -> Part cascade */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                {/* Facility -> System -> Part cascade: two columns, then Part full width (three 147 px columns clipped the values) */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                         <label className="label" htmlFor="work-order-facility">{t.facility} <span aria-hidden="true">*</span></label>
                         <select
@@ -421,7 +421,7 @@ function WorkOrderCreateModal({
                             </div>
                         )}
                     </div>
-                    <div>
+                    <div className="sm:col-span-2">
                         <label className="label" htmlFor="work-order-part">{t.part}</label>
                         <select
                             id="work-order-part"
@@ -452,8 +452,8 @@ function WorkOrderCreateModal({
                     </div>
                 </div>
 
-                {/* Dates + Hours */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                {/* Dates + Hours: items-end keeps the three fields on one line when the hours label wraps */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 items-end gap-3">
                     <div>
                         <label className="label" htmlFor={fid('scheduled')}>{i18t('workOrders.scheduledDate')}</label>
                         <input id={fid('scheduled')} type="date" value={form.scheduledDate} onChange={(e) => setForm({ ...form, scheduledDate: e.target.value })} className="input w-full" />

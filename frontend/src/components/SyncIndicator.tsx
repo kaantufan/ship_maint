@@ -19,19 +19,28 @@ const LABEL_KEY: Record<SyncState, string> = {
 };
 
 /**
+ * Connection state for the top bar: offline wins, then writes in flight, then "up to date", which a failed
+ * latest write turns into "not saved" (an "up to date" would be a false promise). `active` = anything but a
+ * plain up to date; only that is shown at every width, "up to date" needs the wide bar's room for its words.
+ */
+export function useSyncStatus() {
+    const { t } = useTranslation();
+    const isOnline = useNetworkStore((s) => s.isOnline);
+    const pendingWrites = useIsMutating();
+    const state = resolveSyncState(isOnline, pendingWrites);
+    const statuses = useMutationState({ select: (m) => m.state.status });
+    const failed = state === 'online' && statuses[statuses.length - 1] === 'error';
+    return { state, failed, active: state !== 'online' || failed, label: t(failed ? 'offline.syncFailed' : LABEL_KEY[state]) };
+}
+
+/**
  * Top-bar connection state: the Splice mark (halves apart offline, half open while writes are in
  * flight, seated when up to date) next to its words. State comes from the app's network store (read only,
  * the root App owns its listeners) plus the query client's pending mutations; there is no new data source.
  */
 export default function SyncIndicator() {
     const { t } = useTranslation();
-    const isOnline = useNetworkStore((s) => s.isOnline);
-    const pendingWrites = useIsMutating();
-    const state = resolveSyncState(isOnline, pendingWrites);
-    // A failed latest write means "up to date" would be a false promise: show the mark without that claim.
-    const statuses = useMutationState({ select: (m) => m.state.status });
-    const failed = statuses[statuses.length - 1] === 'error';
-    const label = state === 'online' && failed ? '' : t(LABEL_KEY[state]);
+    const { state, failed, active, label } = useSyncStatus();
 
     // Screen readers hear only real connection changes (gone offline, back online), not every save.
     const wasOffline = useRef(false);
@@ -46,11 +55,12 @@ export default function SyncIndicator() {
         }
     }, [state]);
 
-    // Phones (below 640 px): hidden while up to date, so the 390 px top bar keeps room for the facility name.
+    // A bare mark with no words reads as a second logo, so a plain "up to date" shows only where its words fit
+    // (2xl and up); offline, syncing and not-saved show at every width, their words capped at 5rem.
     return (
-        <div className={`flex items-center gap-1.5 px-1${state === 'online' ? ' max-sm:hidden' : ''}`} title={label || undefined}>
-            <NerythLogo state={state} size={18} className={state === 'offline' ? 'text-n-warn' : 'text-n-accent'} />
-            <span className="sr-only text-[13px] leading-[18px] text-n-muted 2xl:not-sr-only">{label}</span>
+        <div className={`flex items-center gap-1.5 px-1${active ? '' : ' max-2xl:hidden'}`} title={label}>
+            <NerythLogo state={state} size={18} className={state === 'offline' || failed ? 'text-n-warn' : 'text-n-accent'} />
+            <span className="max-w-20 truncate text-[13px] leading-[18px] text-n-muted">{label}</span>
             <span role="status" className="sr-only">{announced && t(LABEL_KEY[announced])}</span>
         </div>
     );

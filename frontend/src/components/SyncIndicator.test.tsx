@@ -14,7 +14,7 @@ vi.mock('../store/networkStore', () => ({
 vi.mock('@tanstack/react-query', () => ({ useIsMutating: () => pending, useMutationState: () => statuses }));
 vi.mock('react-i18next', () => ({
     useTranslation: () => ({
-        t: (key: string) => ({ 'offline.offline': 'Offline', 'offline.syncing': 'Syncing', 'offline.upToDate': 'Up to date' }[key] ?? key),
+        t: (key: string) => ({ 'offline.offline': 'Offline', 'offline.syncing': 'Syncing', 'offline.upToDate': 'Up to date', 'offline.syncFailed': 'Not saved' }[key] ?? key),
     }),
 }));
 
@@ -47,11 +47,13 @@ describe('SyncIndicator', () => {
         expect(container.querySelector('svg')).toHaveAttribute('data-state', 'offline');
     });
 
-    it('does not claim "up to date" when the latest write failed', () => {
+    it('shows "not saved" instead of "up to date" when the latest write failed, at every width', () => {
         statuses = ['success', 'error'];
         const { container } = render(<SyncIndicator />);
+        expect(container).toHaveTextContent('Not saved');
         expect(container).not.toHaveTextContent('Up to date');
-        expect(container.querySelector('svg')).toHaveAttribute('data-state', 'online');
+        expect(container.firstElementChild).not.toHaveClass('max-2xl:hidden');
+        expect(container.querySelector('svg')).toHaveClass('text-n-warn');
     });
 
     it('announces only connection changes, never a plain save', () => {
@@ -79,12 +81,17 @@ describe('SyncIndicator', () => {
         expect(screen.getByRole('status')).toBeEmptyDOMElement();
     });
 
-    it('is hidden on phones only while up to date', () => {
+    it('shows plain "up to date" only where its words fit (2xl), the other states at every width', () => {
         const { container, rerender } = render(<SyncIndicator />);
-        expect(container.firstElementChild).toHaveClass('max-sm:hidden');
+        expect(container.firstElementChild).toHaveClass('max-2xl:hidden');
         pending = 1;
         rerender(<SyncIndicator />);
-        expect(container.firstElementChild).not.toHaveClass('max-sm:hidden');
+        expect(container.firstElementChild).not.toHaveClass('max-2xl:hidden');
+        pending = 0;
+        network.isOnline = false;
+        rerender(<SyncIndicator />);
+        expect(container.firstElementChild).not.toHaveClass('max-2xl:hidden');
+        expect(container.firstElementChild).toHaveTextContent('Offline');
     });
 
     it('keeps the same mark mounted across states so the halves glide from where they are', () => {

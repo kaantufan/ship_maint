@@ -1199,6 +1199,11 @@ select option {
         background-color: rgb(var(--n-panel));
     }
 
+    /* The key hint only has room in the wide field. `.kbd` sets its own display, so a utility `hidden` cannot hide it. */
+    .searchbar .kbd {
+        display: none;
+    }
+
     /* From 1280 px the full field: it takes the leftover space and gives way first (never below 8rem). */
     @media (min-width: 1280px) {
         .searchbar {
@@ -1206,6 +1211,12 @@ select option {
             justify-content: flex-start;
             min-width: 8rem;
             padding: 0 8px 0 14px;
+        }
+    }
+
+    @media (min-width: 1440px) {
+        .searchbar .kbd {
+            display: inline-grid;
         }
     }
 

@@ -216,7 +216,7 @@ function FacilityTypesTab() {
 
     return (
         <>
-            <div className="flex items-center justify-between">
+            <div className="mb-4 flex items-center justify-between">
                 <div className="flex items-center gap-2">
                     <p className="text-sm text-n-muted">{i18t('settings.facilityTypes.count', '{{count}} {{facility}} type(s) defined', { count: items.length, facility: lowerCase(t.facility) })}</p>
                     <HintButton hint={i18t('settings.facilityTypes.hint', 'Define {{facility}} categories such as Ship, Workshop, {{facilityUpper}}. These types are offered as options when creating a new {{facility}}.', { facility: lowerCase(t.facility), facilityUpper: t.facility })} />
@@ -381,7 +381,7 @@ function RanksTab() {
 
     return (
         <>
-            <div className="flex items-center justify-between">
+            <div className="mb-4 flex items-center justify-between">
                 <div className="flex items-center gap-2">
                     <p className="text-sm text-n-muted">{i18t('settings.ranks.count', '{{count}} rank(s) defined', { count: items.length })}</p>
                     <HintButton hint={i18t('settings.ranks.hint', 'Define personnel ranks and authority levels. Select permissions by ticking checkboxes for each rank. Each rank has only the permissions ticked for it; nothing is inherited from other ranks.')} />
@@ -570,7 +570,7 @@ function MaintenanceTypesTab() {
 
     return (
         <>
-            <div className="flex items-center justify-between">
+            <div className="mb-4 flex items-center justify-between">
                 <div className="flex items-center gap-2">
                     <p className="text-sm text-n-muted">{i18t('settings.maintenanceTypes.count', '{{count}} maintenance type(s) defined', { count: items.length })}</p>
                     <HintButton hint={i18t('settings.maintenanceTypes.hint', 'Define maintenance categories such as Periodic Maintenance, Troubleshooting, Overhaul. These types can be selected when creating a maintenance record.')} />
