@@ -16,7 +16,8 @@ const REQUIRED_CSP = Object.freeze(new Map([
   ['connect-src', ["'self'"]],
   ['object-src', ["'none'"]],
   ['base-uri', ["'none'"]],
-  ['frame-ancestors', ["'none'"]],
+  ['frame-ancestors', ["'self'"]],
+  ['frame-src', ["'self'"]],
   ['form-action', ["'none'"]],
   ['manifest-src', ["'self'"]],
 ]));
@@ -85,6 +86,8 @@ export function inspectLandingHeaders(headers) {
   for (const [name, tokens] of REQUIRED_CSP) {
     if (!exactDirective(csp, name, tokens)) findings.push({ severity: 'high', header: 'content-security-policy', detail: `${name} must be exactly ${tokens.join(' ')}` });
   }
+  // the opening experience frames its own screen document; nothing else may frame the site
+  if (headers.get('x-frame-options')?.toUpperCase() !== 'SAMEORIGIN') findings.push({ severity: 'high', header: 'x-frame-options', detail: 'SAMEORIGIN is required' });
   if (headers.get('x-content-type-options')?.toLowerCase() !== 'nosniff') findings.push({ severity: 'medium', header: 'x-content-type-options', detail: 'nosniff is required' });
   const referrerPolicy = headers.get('referrer-policy')?.toLowerCase() ?? '';
   if (!STRICT_REFERRER_POLICIES.has(referrerPolicy)) findings.push({ severity: 'medium', header: 'referrer-policy', detail: 'a strict referrer policy is required' });
