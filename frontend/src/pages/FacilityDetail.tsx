@@ -251,6 +251,8 @@ export default function FacilityDetail() {
         queryClient.invalidateQueries({ queryKey: queryKeys.facilities.detail(id!) }),
         queryClient.invalidateQueries({ queryKey: queryKeys.systems.all }),
         queryClient.invalidateQueries({ queryKey: queryKeys.parts.all }),
+        // The dashboard room draws these systems and their kinds.
+        queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.room(facilityId) }),
     ]);
 
     const systemMutations = {
@@ -863,12 +865,13 @@ export default function FacilityDetail() {
                     </div>
                     <div>
                         <label className="label" htmlFor={fid('sys-kind')}>{i18t('facilities.systemKind')}</label>
-                        <select id={fid('sys-kind')} {...systemForm.register('kind')} className="input">
+                        <select id={fid('sys-kind')} aria-describedby={fid('sys-kind-help')} {...systemForm.register('kind')} className="input">
                             <option value="">{i18t('facilities.systemKindNone')}</option>
                             {SYSTEM_KIND_OPTIONS.map((kind) => (
                                 <option key={kind} value={kind}>{i18t(`systems.kind.${kind}`)}</option>
                             ))}
                         </select>
+                        <p id={fid('sys-kind-help')} className="mt-1 text-xs text-n-muted">{i18t('facilities.systemKindHelp')}</p>
                     </div>
                     <div className="flex justify-end gap-3 pt-4">
                         <button type="button" onClick={() => setSystemModal({ isOpen: false })} className="btn-secondary">{i18t('common.cancel')}</button>

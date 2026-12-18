@@ -13,9 +13,12 @@ import { formatDate } from '../../lib/format';
 import { buildPlan, isModelKind, mountRoom, planRoom } from '../../features/room3d';
 import type { RoomHandle, RoomView, Theme } from '../../features/room3d';
 import { Badge, Button, Card, CardContent } from '../ui';
-import ErrorState from '../ui/ErrorState';
+import ErrorState, { RefreshFailedNotice } from '../ui/ErrorState';
 
 type Mode = '3d' | 'plan';
+
+// Phones get a 3:2 box (its width sets the height); from sm up the height is fixed. --room-h is the box height the plan is fitted into.
+const ROOM_BOX = 'aspect-[3/2] [container-type:inline-size] [--room-h:66.667cqw] sm:aspect-auto sm:h-[400px] sm:[--room-h:400px]';
 
 const STATE_KEY: Record<RoomSystemState, string> = {
   overdue: 'dashboard.room.legend.overdue',
@@ -29,6 +32,7 @@ const STATE_RING: Record<RoomSystemState, string> = {
   ok: 'border-n-hairline text-n-text-sub',
 };
 const STATE_STROKE: Record<RoomSystemState, string> = { overdue: 'text-n-crit-text', soon: 'text-n-warn', ok: 'text-n-muted' };
+const ACTION_LINK = 'inline-flex min-h-11 items-center rounded-btn border border-n-control-line px-3 text-sm font-medium text-n-text hover:bg-n-hover';
 const STATE_ORDER: Record<RoomSystemState, number> = { overdue: 0, soon: 1, ok: 2 };
 
 /** The product's theme is the `dark` class on <html>; follow it so a toggle elsewhere reaches the 3D view too. */
@@ -43,9 +47,9 @@ function useDocumentTheme(): Theme {
   return theme;
 }
 
-function Shell({ title, controls, onKeyDown, children }: { title: string; controls?: React.ReactNode; onKeyDown?: React.KeyboardEventHandler; children: React.ReactNode }) {
+function Shell({ title, controls, children }: { title: string; controls?: React.ReactNode; children: React.ReactNode }) {
   return (
-    <section aria-labelledby="dashboard-room-title" className="space-y-3" onKeyDown={onKeyDown}>
+    <section aria-labelledby="dashboard-room-title" className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 id="dashboard-room-title" className="text-n-text">{title}</h2>
         {controls}
@@ -68,7 +72,7 @@ function SystemButton({ system, number, selected, onPick }: { system: RoomSystem
       onClick={() => onPick(system.id)}
       className={`flex min-h-11 w-full items-center justify-between gap-3 rounded-control border px-3 py-2 text-left text-sm transition-colors hover:bg-n-hover ${selected ? 'border-n-accent' : 'border-n-hairline'}`}
     >
-      <span className="min-w-0 truncate font-medium text-n-text">{number ? `${number}. ` : ''}{system.name}</span>
+      <span className="min-w-0 truncate font-medium text-n-text" title={system.name}>{number ? `${number}. ` : ''}{system.name}</span>
       <Badge variant={STATE_BADGE[system.state]} className="shrink-0">
         {t(STATE_KEY[system.state])}{system.state !== 'ok' && ` · ${count}`}
       </Badge>
@@ -97,7 +101,7 @@ function SelectedCard({ system, facilityId }: { system: RoomSystem; facilityId: 
   const { t } = useTranslation();
   const admin = isAdmin(useAuthStore((s) => s.user));
   const typed = isModelKind(system.kind);
-  const linkClass = 'inline-flex min-h-11 items-center rounded-btn border border-n-control-line px-3 text-sm font-medium text-n-text hover:bg-n-hover';
+  const linkClass = ACTION_LINK;
   return (
     <div className="space-y-2 rounded-control border border-n-hairline p-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -115,7 +119,7 @@ function SelectedCard({ system, facilityId }: { system: RoomSystem; facilityId: 
           {t('dashboard.room.noKind')}
           {' · '}
           {admin
-            ? <Link to={`/facilities/${facilityId}`} className="text-n-accent underline">{t('dashboard.room.chooseKind')}</Link>
+            ? <Link to={`/facilities/${facilityId}`} className="inline-flex min-h-11 items-center text-n-accent underline">{t('dashboard.room.chooseKind')}</Link>
             : t('dashboard.room.askAdmin')}
         </p>
       )}
@@ -134,6 +138,7 @@ function FacilityRoom({ facility }: { facility: FacilityInfo }) {
   const term = useTerminology();
   const theme = useDocumentTheme();
   const reducedMotion = useReducedMotion();
+  const admin = isAdmin(useAuthStore((s) => s.user));
   const query = useQuery({
     queryKey: queryKeys.dashboard.room(facility.id),
     queryFn: () => dashboardAPI.getSystemsStatus(facility.id),
@@ -156,6 +161,17 @@ function FacilityRoom({ facility }: { facility: FacilityInfo }) {
   const selected = pickedId ? byId.get(pickedId) ?? null : null;
   const selectedId = selected?.id ?? null;
   const pick = (id: string | null) => setPickedId((current) => (id === current ? null : id));
+  // A tap on the canvas leaves focus on the body, so Escape is heard on the document while something is selected, unless a dialog or menu is open.
+  useEffect(() => {
+    if (!selectedId) return undefined;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (document.querySelector('[role="dialog"], [aria-modal="true"], [role="menu"]')) return;
+      setPickedId(null);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [selectedId]);
 
   const [mode, setMode] = useState<Mode>('3d');
   const [unavailable, setUnavailable] = useState(false);
@@ -176,7 +192,7 @@ function FacilityRoom({ facility }: { facility: FacilityInfo }) {
     if (view) handleRef.current?.update(view);
   }, [view]);
 
-  const wants3d = mode === '3d' && !unavailable && view !== null;
+  const wants3d = mode === '3d' && !unavailable && view !== null && (systems?.length ?? 0) > 0;
   useEffect(() => {
     const container = containerRef.current;
     const initial = viewRef.current;
@@ -195,7 +211,10 @@ function FacilityRoom({ facility }: { facility: FacilityInfo }) {
         handleRef.current = result.handle;
         if (viewRef.current) result.handle.update(viewRef.current);
         setReady(true);
-      } else if (result.reason !== 'aborted') setUnavailable(true);
+      } else if (!controller.signal.aborted && result.reason !== 'aborted') setUnavailable(true);
+    }).catch(() => {
+      // mountRoom should never reject; if it does, the plan replaces the skeleton instead of leaving it forever
+      if (!controller.signal.aborted) setUnavailable(true);
     });
     return () => {
       controller.abort();
@@ -248,14 +267,35 @@ function FacilityRoom({ facility }: { facility: FacilityInfo }) {
   if (!layout || !planModel) {
     return (
       <Shell title={title}>
-        <div className="h-[280px] skeleton rounded-control sm:h-[400px]" aria-hidden="true" data-testid="room-loading" />
+        <div className={`skeleton rounded-control ${ROOM_BOX}`} aria-hidden="true" data-testid="room-loading" />
       </Shell>
     );
   }
+  if (!systems || systems.length === 0) {
+    return (
+      <Shell title={title}>
+        <div className="flex flex-wrap items-center gap-3">
+          <p className="text-sm text-n-muted">{t('dashboard.room.noSystems', { systems: term.systems })}</p>
+          {admin && <Link to={`/facilities/${facility.id}`} className={ACTION_LINK}>{t('dashboard.room.openFacility', { facility: term.facility })}</Link>}
+        </div>
+      </Shell>
+    );
+  }
+  const untyped = systems.filter((system) => !isModelKind(system.kind)).length;
 
   return (
-    <Shell title={title} controls={controls} onKeyDown={(event) => { if (event.key === 'Escape' && selectedId) setPickedId(null); }}>
-      <div className="relative h-[var(--room-h)] overflow-hidden rounded-control border border-n-hairline bg-n-panel-alt [--room-h:280px] sm:[--room-h:400px]">
+    <Shell title={title} controls={controls}>
+      {query.isRefetchError && <RefreshFailedNotice onRetry={() => void query.refetch()} />}
+      {untyped > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-control border border-n-hairline bg-n-hover px-3 py-2">
+          <div className="min-w-0 text-sm">
+            <p className="font-medium text-n-text">{t('dashboard.room.untyped', { systems: term.systems, count: untyped })}</p>
+            <p className="text-n-text-sub">{admin ? t('dashboard.room.chooseKind') : t('dashboard.room.askAdmin')}</p>
+          </div>
+          {admin && <Link to={`/facilities/${facility.id}`} className={ACTION_LINK}>{t('dashboard.room.pickKind')}</Link>}
+        </div>
+      )}
+      <div className={`relative overflow-hidden rounded-control border border-n-hairline bg-n-panel-alt ${ROOM_BOX}`}>
         <div ref={containerRef} className="absolute inset-0" hidden={!showCanvas} data-testid="room-canvas" />
         {wants3d && !ready && !lost && <div className="absolute inset-0 skeleton" aria-hidden="true" />}
         {!showCanvas && (
@@ -319,6 +359,7 @@ function FacilityRoom({ facility }: { facility: FacilityInfo }) {
         </ul>
         <span>{t('dashboard.room.hint')}</span>
       </div>
+      {query.data?.data.truncated && <p className="text-xs text-n-muted">{t('dashboard.room.truncated', { count: systems.length, systems: term.systems })}</p>}
 
       <div aria-live="polite">
         {selected && <SelectedCard system={selected} facilityId={facility.id} />}

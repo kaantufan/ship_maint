@@ -4,14 +4,17 @@
 // THREE, the renderer and its canvas come from mount.ts (the only module that loads the library). Nothing here reads anything about the
 // machine. Frames are drawn on demand (a dirty flag and one requestAnimationFrame, never a running loop), and nothing is drawn while the
 // host is off screen, the tab is hidden or the context is lost. A window that merely lost focus keeps drawing.
-import { arrange, createPin, placePin, removePin, RING, stylePin, type PinEls, type PinProbe } from './pins';
-import { fpOf } from './geometry';
-import { KINDS, resolveKind, type AccentKey } from './registry';
-import { createKit, instantiate, type ItemInstance, type Kit } from './kit';
-import { MODELS, type Model } from './models';
-import { buildRoom, type Room, type RoomSpec } from './rooms';
+// The placed machines are merged into a few meshes (crowd.ts), so a frame costs a small constant number of draw calls; selection and hover are
+// small overlays (outline lines, a floor frame), and picking uses invisible boxes that are not part of the scene.
+import { createCrowd, type Crowd } from './crowd';
+import { aabb, fpOf } from './geometry';
+import { createKit, instantiate, type Kit, type Proto } from './kit';
 import type { PlacedItem } from './layout';
-import type { Color, Mesh, PerspectiveCamera, Three, Theme, Vector3, WebGLRenderer, Group } from './three-types';
+import { MODELS, type Model } from './models';
+import { arrange, createPin, pinReach, placePin, removePin, RING, stylePin, type PinEls, type PinProbe, type Spot } from './pins';
+import { KINDS, resolveKind, type AccentKey } from './registry';
+import { buildRoom, type Room, type RoomSpec } from './rooms';
+import type { BufferGeometry, Color, LineSegments, Matrix4, Mesh, PerspectiveCamera, Theme, Three, Vector3, WebGLRenderer } from './three-types';
 import type { RoomCallbacks, RoomHandle, RoomStates, RoomStats, RoomView } from './types';
 
 const deg = (d: number): number => (d * Math.PI) / 180;
@@ -20,6 +23,7 @@ const MOVE_MS = 240; // eased camera move (reset)
 const BASE_AZ = -18, BASE_EL = 24;
 const YAW_LIMIT = 35, ZOOM_MIN = 0.85, ZOOM_MAX = 1.3;
 const MUTE = 0.32; // how far machines that need no attention are muted while others do
+const TAP_SLOP = 6; // pixels a pointer may move and still be a tap
 /** the pixel ratio never goes above this; it drops to 1 when the first frames cost more than FRAME_BUDGET_MS of main-thread time on average */
 export const MAX_PIXEL_RATIO = 1.5;
 export const FRAME_BUDGET_MS = 8;
@@ -45,19 +49,27 @@ const LOOKS: Record<Theme, Look> = {
 interface Pose { x: number; y: number; z: number; az: number; el: number; r: number }
 const lerpPose = (a: Pose, b: Pose, k: number): Pose => ({ x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, z: a.z + (b.z - a.z) * k, az: a.az + (b.az - a.az) * k, el: a.el + (b.el - a.el) * k, r: a.r + (b.r - a.r) * k });
 
+/** a box on the floor to frame: x/z range and height (metres) */
+interface Box { x0: number; x1: number; z0: number; z1: number; h: number }
+
 interface Rec {
     id: string;
     kind: string;
-    root: Group;
-    inst: ItemInstance;
+    x: number;
+    z: number;
+    rot: number;
     fp: readonly [number, number, number];
+    /** placement matrix (turn about the vertical axis, then move), for projecting pin points */
+    m: Matrix4;
     level: 'ok' | 'overdue' | 'soon';
     count: number;
     sel: boolean;
     hovered: boolean;
     crown: number;
     pin: PinEls | null;
-    shadow: Mesh;
+    /** where the pin badge was put in the last frame (for touch tests) */
+    at: Spot | null;
+    gone: boolean;
     hit: Mesh;
 }
 
@@ -87,7 +99,7 @@ export function createHost(deps: HostDeps): RoomHandle {
     const v3: Vector3 = new T.Vector3();
     const tanH = Math.tan(deg(camera.fov) / 2);
 
-    // ---- shared textures and geometry
+    // ---- shared textures
     const shadowTex = (() => {
         const s = 128;
         const c = document.createElement('canvas');
@@ -100,8 +112,15 @@ export function createHost(deps: HostDeps): RoomHandle {
         t.colorSpace = T.SRGBColorSpace;
         return t;
     })();
-    const planeGeo = new T.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+    const crowd: Crowd = createCrowd(T, shadowTex);
+    scene.add(crowd.group);
     const hitMat = new T.MeshBasicMaterial({ visible: false });
+    // selection: the outline of the machine and a frame on the floor around it, in the accent colour
+    const hlMat = new T.LineBasicMaterial({ color: '#6cc4d4', transparent: true, opacity: 0.95, depthWrite: false });
+    const haloMat = new T.MeshBasicMaterial({ color: '#6cc4d4', transparent: true, opacity: 0.9, depthWrite: false });
+    let hlLines: LineSegments | null = null;
+    let hlHalo: Mesh | null = null;
+    let hlKey = '';
 
     // ---- lights
     const hemi = new T.HemisphereLight(0x8899cc, 0x0b1626, 1.1);
@@ -118,14 +137,14 @@ export function createHost(deps: HostDeps): RoomHandle {
     const S = {
         theme: (view.theme === 'light' ? 'light' : 'dark') as Theme, look: LOOKS.dark, room: null as Room | null, w: 1, h: 1, aspect: 1.6,
         reduced: view.reducedMotion, visible: true, hidden: document.hidden,
-        running: false, raf: 0, pose: { x: 0, y: 0.6, z: 0, az: deg(BASE_AZ), el: deg(BASE_EL), r: 24 } as Pose, from: null as Pose | null, to: null as Pose | null, moveAt: -1,
+        raf: 0, pose: { x: 0, y: 0.6, z: 0, az: deg(BASE_AZ), el: deg(BASE_EL), r: 24 } as Pose, from: null as Pose | null, to: null as Pose | null, moveAt: -1,
         dirty: true, lost: false, frames: 0, states: view.states, selected: view.selectedId, attention: false,
-        yaw: 0, zoom: 1, poseKey: '', poseVal: null as Pose | null, dpr: Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO), cpu: 0,
-        changed: false,
+        yaw: 0, zoom: 1, poseKey: '', poseVal: null as Pose | null, poseStale: false, layoutVer: 0,
+        dpr: Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO), cpu: 0, changed: false,
     };
     S.to = S.pose;
     const items = new Map<string, Rec>();
-    const hits: Mesh[] = []; // hit meshes in the order of creation
+    let hitList: Mesh[] | null = null;
     const labels = document.createElement('div');
     Object.assign(labels.style, { position: 'absolute', inset: '0', pointerEvents: 'none', isolation: 'isolate', overflow: 'hidden' });
     labels.setAttribute('aria-hidden', 'true');
@@ -139,45 +158,49 @@ export function createHost(deps: HostDeps): RoomHandle {
     const active = (): boolean => !my.disposed && !S.lost && S.visible && !S.hidden;
     function loop(now: number): void {
         S.raf = 0;
-        if (!active()) { S.running = false; return; }
+        if (!active()) return;
         const animating = frame(now);
-        if (animating || S.dirty) S.raf = requestAnimationFrame(loop); else S.running = false;
+        if (animating || S.dirty) S.raf = requestAnimationFrame(loop);
     }
     function kick(): void {
-        if (my.disposed || S.raf || !active()) { if (!active()) S.running = false; return; }
-        S.running = true;
+        if (S.raf || !active()) return;
         S.raf = requestAnimationFrame(loop);
     }
     const redraw = (): void => { S.dirty = true; kick(); };
 
     // ---- items
     const accentOf = (kind: string): AccentKey => (KINDS.get(kind) as { accent: AccentKey }).accent;
-    // the height of the machine's own surface around its centre, found once with rays from above (a chimney at one end must not lift the pin)
+    const protoOf = (kind: string): Proto => kit.proto(kind, MODELS.get(kind) as Model);
+    // the height of a machine's own surface around its centre, found once per kind with rays from above (a chimney at one end must not lift the pin)
     const raycast = new T.Raycaster();
     const down = new T.Vector3(0, -1, 0);
-    function crownOf(rec: Rec): number {
-        rec.root.updateMatrixWorld(true);
+    const crowns = new Map<string, number>();
+    function crownOfKind(kind: string): number {
+        const known = crowns.get(kind);
+        if (known !== undefined) return known;
+        const fp = fpOf(kind);
+        const probe = instantiate(T, protoOf(kind), { accent: accentOf(kind), theme: 'dark' });
+        probe.group.updateMatrixWorld(true);
         let top = -1;
         for (const [sx, sz] of [[0, 0], [0.15, 0], [-0.15, 0], [0, 0.15], [0, -0.15]]) {
-            v3.set(rec.fp[0] * sx, 50, rec.fp[1] * sz).applyMatrix4(rec.root.matrixWorld);
+            v3.set(fp[0] * sx, 50, fp[1] * sz);
             raycast.set(v3, down);
-            const hit = raycast.intersectObject(rec.inst.group, true).find((x) => x.object.isMesh);
-            if (hit) top = Math.max(top, hit.point.y / rec.root.scale.x);
+            const hit = raycast.intersectObject(probe.group, true).find((x) => x.object.isMesh);
+            if (hit) top = Math.max(top, hit.point.y);
         }
-        return top > 0 ? top : rec.fp[2] * 0.8;
+        probe.dispose();
+        const crown = top > 0 ? top : fp[2] * 0.8;
+        crowns.set(kind, crown);
+        return crown;
     }
-    function applyEdge(rec: Rec): void {
-        const on = rec.sel || rec.hovered;
-        rec.inst.edgeMat.color.set(on ? S.look.accent : S.look.edge[0]);
-        rec.inst.edgeMat.opacity = on ? Math.min(1, S.look.edge[1] + 0.45) : S.look.edge[1];
-    }
-    function applyDim(rec: Rec): void {
+    const dimOf = (id: string): number => {
         // machines that need no attention are slightly muted while others need it
-        const amount = S.attention && rec.level === 'ok' ? MUTE : 0;
-        rec.inst.dim(amount * (S.theme === 'dark' ? 0.5 : 0.62), tone);
-    }
+        const rec = items.get(id);
+        return S.attention && rec && rec.level === 'ok' ? MUTE * (S.theme === 'dark' ? 0.5 : 0.62) : 0;
+    };
+    const paintAll = (): void => crowd.paint(S.theme, tone, dimOf);
     function stylePinOf(rec: Rec): void {
-        if (rec.pin && rec.level !== 'ok') stylePin(rec.pin, { level: rec.level, count: rec.count, theme: S.theme, selected: rec.sel, pulse: !S.reduced });
+        if (rec.pin && rec.level !== 'ok') stylePin(rec.pin, { level: rec.level, count: rec.count, theme: S.theme, selected: rec.sel, pulse: !S.reduced, width: S.w });
     }
     function applyStates(): void {
         S.attention = false;
@@ -190,46 +213,40 @@ export function createHost(deps: HostDeps): RoomHandle {
         for (const rec of items.values()) {
             if (rec.level !== 'ok') {
                 if (!rec.pin) {
-                    rec.crown = crownOf(rec);
-                    const id = rec.id;
-                    rec.pin = createPin(document, () => deps.onSelect?.(id));
+                    rec.crown = crownOfKind(rec.kind);
+                    rec.pin = createPin(document);
                     labels.append(rec.pin.ring, rec.pin.pin);
                 }
                 stylePinOf(rec);
-            } else if (rec.pin) { removePin(rec.pin); rec.pin = null; }
-            applyDim(rec);
+            } else if (rec.pin) { removePin(rec.pin); rec.pin = null; rec.at = null; }
         }
+        paintAll();
         redraw();
     }
-    function addItem(it: PlacedItem): Rec {
-        const kind = resolveKind(it.kind);
-        const proto = kit.proto(kind, MODELS.get(kind) as Model);
-        const inst = instantiate(T, proto, { accent: accentOf(kind), theme: S.theme });
-        const root = new T.Group();
-        root.name = `item:${it.id}`;
-        root.add(inst.group);
+    function placeRec(rec: Rec, it: PlacedItem): void {
+        rec.x = it.x; rec.z = it.z; rec.rot = it.rot;
+        rec.m.makeRotationY(deg(it.rot));
+        rec.m.elements[12] = it.x; rec.m.elements[14] = it.z;
+        rec.hit.position.set(it.x, rec.fp[2] / 2, it.z);
+        rec.hit.rotation.y = deg(it.rot);
+        rec.hit.updateMatrixWorld(true);
+    }
+    function addRec(it: PlacedItem, kind: string): Rec {
         const fp = fpOf(kind);
-        const sh = new T.Mesh(planeGeo, new T.MeshBasicMaterial({ map: shadowTex, color: 0x000000, transparent: true, opacity: S.look.shadow, depthWrite: false }));
-        sh.scale.set(fp[0] * 1.3, 1, fp[1] * 1.45); sh.position.y = 0.01; sh.renderOrder = 2;
         const hit = new T.Mesh(new T.BoxGeometry(fp[0], fp[2], fp[1]), hitMat);
-        hit.position.y = fp[2] / 2; hit.userData.itemId = it.id;
-        root.add(sh, hit);
-        scene.add(root);
-        hits.push(hit);
-        const rec: Rec = { id: it.id, kind, root, inst, fp, level: 'ok', count: 0, sel: false, hovered: false, crown: 0, pin: null, shadow: sh, hit };
+        hit.userData.itemId = it.id;
+        const rec: Rec = { id: it.id, kind, x: 0, z: 0, rot: 0, fp, m: new T.Matrix4(), level: 'ok', count: 0, sel: false, hovered: false, crown: 0, pin: null, at: null, gone: false, hit };
         items.set(it.id, rec);
+        hitList = null;
         return rec;
     }
-    function removeItem(id: string): void {
+    function removeRec(id: string): void {
         const rec = items.get(id);
         if (!rec) return;
         if (rec.pin) removePin(rec.pin);
-        scene.remove(rec.root);
-        hits.splice(hits.indexOf(rec.hit), 1);
-        rec.inst.dispose();
-        (rec.shadow.material as { dispose(): void }).dispose();
         rec.hit.geometry.dispose();
         items.delete(id);
+        hitList = null;
     }
     function applyLamps(): void {
         const lamps = S.room ? S.room.lamps : [];
@@ -247,40 +264,91 @@ export function createHost(deps: HostDeps): RoomHandle {
         S.pose = S.to = poseNow(); S.moveAt = -1;
         S.dirty = true;
     }
+    // merge the machines again (only when one was added, removed or moved: a state or selection change never gets here)
+    function rebuildCrowd(): void {
+        crowd.build([...items.values()].map((r) => ({ id: r.id, proto: protoOf(r.kind), accent: accentOf(r.kind), x: r.x, z: r.z, rot: r.rot, fp: r.fp })));
+        S.layoutVer += 1;
+        S.poseStale = true; // the framing of a narrow picture follows the machines
+        hlKey = '';
+    }
     function setItems(list: readonly PlacedItem[]): void {
         const seen = new Set<string>();
+        let rebuilt = false;
         for (const it of list) {
             seen.add(it.id);
-            let rec = items.get(it.id);
             const kind = resolveKind(it.kind);
-            if (rec && rec.kind !== kind) { removeItem(it.id); rec = undefined; }
-            if (!rec) rec = addItem(it);
-            rec.root.position.set(it.x, 0, it.z);
-            rec.root.rotation.y = deg(it.rot);
-            rec.root.updateMatrixWorld(true);
-            // the pin height was measured at the old place and turn: measure again
-            if (rec.pin) rec.crown = crownOf(rec);
-            applyEdge(rec);
+            let rec = items.get(it.id);
+            if (rec && rec.kind !== kind) { removeRec(it.id); rec = undefined; }
+            if (!rec) { placeRec(addRec(it, kind), it); rebuilt = true; continue; }
+            if (rec.x !== it.x || rec.z !== it.z || rec.rot !== it.rot) { placeRec(rec, it); rebuilt = true; }
         }
-        for (const id of [...items.keys()]) if (!seen.has(id)) removeItem(id);
+        for (const id of [...items.keys()]) if (!seen.has(id)) { removeRec(id); rebuilt = true; }
+        if (rebuilt) rebuildCrowd();
         applySelection();
         applyStates();
     }
-    function applySelection(): void {
-        for (const rec of items.values()) { rec.sel = S.selected === rec.id; applyEdge(rec); stylePinOf(rec); }
+
+    // ---- selection and hover overlays
+    // a square frame on the floor around a machine, turned with it
+    function haloGeometry(rec: Rec): BufferGeometry {
+        const gap = 0.12, wide = 0.18, hx = rec.fp[0] / 2 + gap, hz = rec.fp[1] / 2 + gap, ox = hx + wide, oz = hz + wide;
+        const a = deg(rec.rot), c = Math.cos(a), s = Math.sin(a);
+        const at = (x: number, z: number): [number, number, number] => [c * x + s * z + rec.x, 0.03, -s * x + c * z + rec.z];
+        const pos: number[] = [];
+        const tri = (p: [number, number, number], q: [number, number, number], r: [number, number, number]): void => {
+            // keep the face pointing up whichever way the corners were given
+            const up = (q[2] - p[2]) * (r[0] - p[0]) - (q[0] - p[0]) * (r[2] - p[2]) > 0;
+            pos.push(...p, ...(up ? q : r), ...(up ? r : q));
+        };
+        const quad = (p: [number, number], q: [number, number], r: [number, number], t: [number, number]): void => {
+            tri(at(...p), at(...q), at(...r));
+            tri(at(...p), at(...r), at(...t));
+        };
+        quad([-ox, -oz], [ox, -oz], [ox, -hz], [-ox, -hz]);
+        quad([-ox, hz], [ox, hz], [ox, oz], [-ox, oz]);
+        quad([-ox, -hz], [-hx, -hz], [-hx, hz], [-ox, hz]);
+        quad([hx, -hz], [ox, -hz], [ox, hz], [hx, hz]);
+        const g = new T.BufferGeometry();
+        g.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
+        return g;
+    }
+    function applyHighlight(): void {
+        const lit = [...items.values()].filter((r) => r.sel || r.hovered);
+        const sel = lit.find((r) => r.sel) ?? null;
+        const k = `${lit.map((r) => r.id).join(',')}|${sel ? sel.id : ''}|${S.layoutVer}`;
+        if (k === hlKey) return;
+        hlKey = k;
+        if (hlLines) { scene.remove(hlLines); hlLines.geometry.dispose(); hlLines = null; }
+        if (hlHalo) { scene.remove(hlHalo); hlHalo.geometry.dispose(); hlHalo = null; }
+        if (lit.length) {
+            const g = new T.BufferGeometry();
+            g.setAttribute('position', new T.Float32BufferAttribute(crowd.edgePositions(lit.map((r) => r.id)), 3));
+            hlLines = new T.LineSegments(g, hlMat);
+            hlLines.renderOrder = 4; hlLines.frustumCulled = false;
+            scene.add(hlLines);
+        }
+        if (sel) {
+            hlHalo = new T.Mesh(haloGeometry(sel), haloMat);
+            hlHalo.renderOrder = 3; hlHalo.frustumCulled = false;
+            scene.add(hlHalo);
+        }
         redraw();
     }
+    function applySelection(): void {
+        for (const rec of items.values()) { const on = S.selected === rec.id; if (rec.sel !== on) { rec.sel = on; stylePinOf(rec); } }
+        applyHighlight();
+    }
 
-    // ---- camera. The pose that frames a box: its eight corners are projected through the real camera, the distance is searched so they
-    // all fit with a margin, and the target is shifted until the projected box is centred.
+    // ---- camera. The pose that frames a box: its corners are projected through the real camera, the distance is searched so they all fit
+    // with a margin, and the target is shifted until the projected box is centred. `wide` tells that the picture's width is what limits the size.
     const fwd = new T.Vector3(), rgt = new T.Vector3(), cup = new T.Vector3(), cam = new T.Vector3(), rel = new T.Vector3();
-    function fitBox(W: number, D: number, H: number, az: number, el: number, MARGIN: number, aim: number): Pose {
+    function fitBox(box: Box, az: number, el: number, margin: number, aim: number): { pose: Pose; wide: boolean } {
         const corners: Vector3[] = [];
-        for (const x of [-W / 2, W / 2]) for (const y of [0, H]) for (const z of [-D / 2, D / 2]) corners.push(new T.Vector3(x, y, z));
+        for (const x of [box.x0, box.x1]) for (const y of [0, box.h]) for (const z of [box.z0, box.z1]) corners.push(new T.Vector3(x, y, z));
         fwd.set(-Math.sin(az) * Math.cos(el), -Math.sin(el), -Math.cos(az) * Math.cos(el));
         rgt.crossVectors(fwd, new T.Vector3(0, 1, 0)).normalize();
         cup.crossVectors(rgt, fwd);
-        const t = new T.Vector3(0, H * aim, 0);
+        const t = new T.Vector3((box.x0 + box.x1) / 2, box.h * aim, (box.z0 + box.z1) / 2);
         const bounds = (r: number): number[] => {
             cam.copy(t).addScaledVector(fwd, -r);
             let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
@@ -298,23 +366,47 @@ export function createHost(deps: HostDeps): RoomHandle {
             for (let n = 0; n < 24; n += 1) {
                 r = (lo + hi) / 2;
                 const [x0, x1, y0, y1] = bounds(r);
-                if (Math.max(Math.abs(x0), Math.abs(x1), Math.abs(y0), Math.abs(y1)) > MARGIN) lo = r; else hi = r;
+                if (Math.max(Math.abs(x0), Math.abs(x1), Math.abs(y0), Math.abs(y1)) > margin) lo = r; else hi = r;
             }
             r = hi;
             const [x0, x1, y0, y1] = bounds(r);
             t.addScaledVector(rgt, ((x0 + x1) / 2) * r * tanH * S.aspect).addScaledVector(cup, ((y0 + y1) / 2) * r * tanH);
         }
-        return { x: t.x, y: t.y, z: t.z, az, el, r };
+        const [x0, x1, y0, y1] = bounds(r);
+        return { pose: { x: t.x, y: t.y, z: t.z, az, el, r }, wide: x1 - x0 >= y1 - y0 };
+    }
+    // the machines with some room around them: what a picture too narrow for the whole room is framed on
+    function contentBox(room: Box): Box | null {
+        if (!items.size) return null;
+        let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity, h = 0;
+        for (const r of items.values()) {
+            const [ax0, az0, ax1, az1] = aabb({ id: r.id, kind: r.kind, x: r.x, z: r.z, rot: r.rot });
+            x0 = Math.min(x0, ax0); x1 = Math.max(x1, ax1); z0 = Math.min(z0, az0); z1 = Math.max(z1, az1); h = Math.max(h, r.fp[2]);
+        }
+        const pad = 1;
+        return { x0: Math.max(room.x0, x0 - pad), x1: Math.min(room.x1, x1 + pad), z0: Math.max(room.z0, z0 - pad), z1: Math.min(room.z1, z1 + pad), h: Math.min(room.h, h + 0.5) };
     }
     // the fixed three-quarter view turned by `yaw` and zoomed by `zoom`
     function poseNow(): Pose {
         const W = S.room ? S.room.w : 14, D = S.room ? S.room.d : 8, H = Math.max(S.room ? S.room.h : 0, 3);
-        const k = `${W}|${D}|${H}|${S.aspect.toFixed(3)}|${S.yaw}|${S.zoom}`;
+        const k = `${W}|${D}|${H}|${S.aspect.toFixed(3)}|${S.yaw}|${S.zoom}|${S.layoutVer}`;
         if (k === S.poseKey && S.poseVal) return S.poseVal;
-        const p = fitBox(W, D, H, deg(BASE_AZ + S.yaw), deg(BASE_EL), 0.93, 0.4);
+        const room: Box = { x0: -W / 2, x1: W / 2, z0: -D / 2, z1: D / 2, h: H };
+        const az = deg(BASE_AZ + S.yaw), el = deg(BASE_EL);
+        let fit = fitBox(room, az, el, 0.93, 0.4);
+        // a picture that is narrow for the room (a phone) would show tiny machines in a wide strip: frame the machines instead of the whole room
+        const content = fit.wide ? contentBox(room) : null;
+        if (content) fit = fitBox(content, az, el, 0.93, 0.4);
+        const p = fit.pose;
         p.r *= S.zoom;
         S.poseKey = k; S.poseVal = p;
         return p;
+    }
+    // turning and zooming only note the wish; the pose is worked out once per frame, however many pointer events came in
+    function flushPose(): void {
+        if (!S.poseStale) return;
+        S.poseStale = false;
+        S.pose = S.to = poseNow(); S.moveAt = -1;
     }
     function moveTo(pose: Pose): void {
         const now = performance.now();
@@ -330,6 +422,7 @@ export function createHost(deps: HostDeps): RoomHandle {
         if (changed !== S.changed) { S.changed = changed; deps.onViewChange?.(changed); }
     }
     function place(now: number): void {
+        flushPose();
         const k = S.moveAt < 0 ? 1 : Math.min(1, (now - S.moveAt) / MOVE_MS);
         const p = k >= 1 ? (S.to as Pose) : lerpPose(S.from as Pose, S.to as Pose, ease(k));
         if (k >= 1) { S.moveAt = -1; S.pose = S.to as Pose; }
@@ -351,12 +444,12 @@ export function createHost(deps: HostDeps): RoomHandle {
         cool.intensity = L.cool;
         tone.set(L.tone);
         renderer.toneMappingExposure = L.exposure;
+        crowd.edgeMat.color.set(L.edge[0]); crowd.edgeMat.opacity = L.edge[1];
+        crowd.shadowMat.opacity = L.shadow;
+        hlMat.color.set(L.accent); haloMat.color.set(L.accent);
         if (S.room) { S.room.setTheme(name); for (const em of S.room.edgeMats) { em.color.set(L.edge[0]); em.opacity = L.edge[1]; } applyLamps(); }
-        for (const rec of items.values()) {
-            rec.inst.setTheme(name);
-            (rec.shadow.material as { opacity: number }).opacity = L.shadow;
-            applyEdge(rec); applyDim(rec); stylePinOf(rec);
-        }
+        for (const rec of items.values()) stylePinOf(rec);
+        paintAll();
         redraw();
     }
 
@@ -368,7 +461,8 @@ export function createHost(deps: HostDeps): RoomHandle {
         renderer.setSize(w, hgt, false);
         camera.aspect = S.aspect;
         camera.updateProjectionMatrix();
-        if (S.room) { S.pose = S.to = poseNow(); S.moveAt = -1; }
+        if (S.room) { S.pose = S.to = poseNow(); S.moveAt = -1; S.poseStale = false; }
+        for (const rec of items.values()) stylePinOf(rec); // the badges are smaller on a narrow picture
         redraw();
     }
 
@@ -377,7 +471,7 @@ export function createHost(deps: HostDeps): RoomHandle {
         const list: { rec: Rec; probe: PinProbe; gone: boolean; ring: string }[] = [];
         for (const rec of items.values()) {
             if (!rec.pin) continue;
-            const m = rec.root.matrixWorld;
+            const m = rec.m;
             // the dot of the pin is the machine's own top at its centre; the badge stays within the machine's outline on screen where it can
             v3.set(0, rec.crown, 0).applyMatrix4(m).project(camera);
             const gone = v3.z >= 1, fx = (v3.x * 0.5 + 0.5) * S.w, fy = (-v3.y * 0.5 + 0.5) * S.h;
@@ -400,7 +494,10 @@ export function createHost(deps: HostDeps): RoomHandle {
         }
         list.sort((a, b) => b.probe.fy - a.probe.fy || a.probe.fx - b.probe.fx); // the lowest machines first
         const pick = arrange(list.map((p) => p.probe), S.w);
-        list.forEach((p, i) => placePin((p.rec.pin as PinEls), { probe: p.probe, spot: pick[i], ringMatrix: p.ring, gone: p.gone }));
+        list.forEach((p, i) => {
+            p.rec.at = pick[i]; p.rec.gone = p.gone;
+            placePin(p.rec.pin as PinEls, { probe: p.probe, spot: pick[i], ringMatrix: p.ring, gone: p.gone }, S.w);
+        });
     }
 
     // ---- frame
@@ -421,17 +518,30 @@ export function createHost(deps: HostDeps): RoomHandle {
     }
 
     // ---- pointer
-    const rayAt = (e: { clientX: number; clientY: number }): void => {
+    const pointAt = (e: { clientX: number; clientY: number }): { x: number; y: number; w: number; h: number } => {
         const r = canvas.getBoundingClientRect();
-        ndc.set(((e.clientX - r.left) / (r.width || 1)) * 2 - 1, -((e.clientY - r.top) / (r.height || 1)) * 2 + 1);
-        raycaster.setFromCamera(ndc, camera);
+        return { x: e.clientX - r.left, y: e.clientY - r.top, w: r.width || 1, h: r.height || 1 };
     };
     function pickItem(e: { clientX: number; clientY: number }): Rec | null {
-        rayAt(e);
-        for (const rec of items.values()) rec.root.updateMatrixWorld(true);
-        const hs = raycaster.intersectObjects(hits, false);
+        const p = pointAt(e);
+        ndc.set((p.x / p.w) * 2 - 1, -(p.y / p.h) * 2 + 1);
+        raycaster.setFromCamera(ndc, camera);
+        if (!hitList) hitList = [...items.values()].map((r) => r.hit);
+        const hs = raycaster.intersectObjects(hitList, false);
         return hs.length ? items.get(hs[0].object.userData.itemId as string) ?? null : null;
     }
+    // a pin (badge, stem, dot) counts as its own machine, whatever stands behind it
+    function pinAt(e: { clientX: number; clientY: number }): Rec | null {
+        const p = pointAt(e);
+        let best: Rec | null = null, bestReach = 0;
+        for (const rec of items.values()) {
+            if (!rec.pin || !rec.at || rec.gone) continue;
+            const reach = pinReach(p.x, p.y, rec.at, S.w);
+            if (reach <= 0 && (!best || reach < bestReach)) { best = rec; bestReach = reach; }
+        }
+        return best;
+    }
+    const targetAt = (e: { clientX: number; clientY: number }): Rec | null => pinAt(e) ?? pickItem(e);
     const P = new Map<number, { x: number; y: number }>();
     type Drag = { kind: 'turn'; x0: number; y0: number; y: number; moved: boolean } | { kind: 'pinch'; d0: number; z0: number };
     let drag: Drag | null = null;
@@ -441,7 +551,7 @@ export function createHost(deps: HostDeps): RoomHandle {
         S.zoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, zoom));
         if (Math.abs(S.yaw) < 0.01) S.yaw = 0;
         if (Math.abs(S.zoom - 1) < 0.005) S.zoom = 1;
-        S.pose = S.to = poseNow(); S.moveAt = -1;
+        S.poseStale = true;
         syncChanged();
         redraw();
     }
@@ -464,7 +574,7 @@ export function createHost(deps: HostDeps): RoomHandle {
                 const [a, b] = [...P.values()];
                 setYawZoom(S.yaw, drag.z0 * (drag.d0 / (Math.hypot(a.x - b.x, a.y - b.y) || 1)));
             } else if (drag.kind === 'turn') {
-                if (!drag.moved && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 6) return;
+                if (!drag.moved && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < TAP_SLOP) return;
                 drag.moved = true;
                 setYawZoom(drag.y + (e.clientX - drag.x0) * 0.22, S.zoom);
             }
@@ -474,9 +584,10 @@ export function createHost(deps: HostDeps): RoomHandle {
         hoverRaf = requestAnimationFrame(() => {
             hoverRaf = 0;
             if (my.disposed) return;
-            const rec = pickItem({ clientX: hx, clientY: hy });
-            for (const r of items.values()) { const on = r === rec; if (r.hovered !== on) { r.hovered = on; applyEdge(r); S.dirty = true; } }
+            const rec = targetAt({ clientX: hx, clientY: hy });
+            for (const r of items.values()) r.hovered = r === rec;
             canvas.style.cursor = rec ? 'pointer' : '';
+            applyHighlight();
             kick();
         });
     }
@@ -488,7 +599,7 @@ export function createHost(deps: HostDeps): RoomHandle {
         if (d.kind === 'pinch') { if (P.size < 2) drag = null; return; }
         drag = null;
         // a tap, not a turn
-        if (!d.moved) { const rec = pickItem(e); deps.onSelect?.(rec ? rec.id : null); }
+        if (!d.moved) { const rec = targetAt(e); deps.onSelect?.(rec ? rec.id : null); }
     }
     // a cancelled pointer (the browser took a vertical swipe for page scroll) selects nothing
     function onCancel(e: PointerEvent): void {
@@ -497,16 +608,15 @@ export function createHost(deps: HostDeps): RoomHandle {
     }
     function onLeave(): void {
         if (drag) return;
-        let any = false;
-        for (const r of items.values()) if (r.hovered) { r.hovered = false; applyEdge(r); any = true; }
+        for (const r of items.values()) r.hovered = false;
         canvas.style.cursor = '';
-        if (any) redraw();
+        applyHighlight();
     }
-    // the page keeps its wheel: only ctrl+wheel (what a trackpad pinch sends) zooms the model
+    // the page keeps its wheel: only ctrl+wheel (what a trackpad pinch sends) zooms the model, and it never zooms the page instead
     function onWheel(e: WheelEvent): void {
         if (!e.ctrlKey) return;
-        if ((e.deltaY < 0 && S.zoom <= ZOOM_MIN) || (e.deltaY > 0 && S.zoom >= ZOOM_MAX)) return;
         e.preventDefault();
+        if ((e.deltaY < 0 && S.zoom <= ZOOM_MIN) || (e.deltaY > 0 && S.zoom >= ZOOM_MAX)) return;
         setYawZoom(S.yaw, S.zoom * Math.exp(e.deltaY * 0.0012));
     }
     canvas.addEventListener('pointerdown', onDown); canvas.addEventListener('pointermove', onMove);
@@ -525,6 +635,33 @@ export function createHost(deps: HostDeps): RoomHandle {
     canvas.addEventListener('webglcontextlost', onLost);
     canvas.addEventListener('webglcontextrestored', onRestored);
 
+    // `releaseContext` is false when the caller still owns the context (the first state failed and mount.ts cleans up)
+    function teardown(releaseContext: boolean): void {
+        if (my.disposed) return;
+        my.disposed = true;
+        if (S.raf) cancelAnimationFrame(S.raf);
+        if (hoverRaf) cancelAnimationFrame(hoverRaf);
+        if (io) io.disconnect();
+        if (ro) ro.disconnect();
+        document.removeEventListener('visibilitychange', onVis);
+        canvas.removeEventListener('webglcontextlost', onLost);
+        canvas.removeEventListener('webglcontextrestored', onRestored);
+        canvas.removeEventListener('pointerdown', onDown); canvas.removeEventListener('pointermove', onMove); canvas.removeEventListener('pointerup', onUp);
+        canvas.removeEventListener('pointercancel', onCancel); canvas.removeEventListener('pointerleave', onLeave); canvas.removeEventListener('wheel', onWheel);
+        for (const id of [...items.keys()]) removeRec(id);
+        if (hlLines) hlLines.geometry.dispose();
+        if (hlHalo) hlHalo.geometry.dispose();
+        if (S.room) { scene.remove(S.room.group); S.room.dispose(); S.room = null; }
+        crowd.dispose();
+        hitMat.dispose(); hlMat.dispose(); haloMat.dispose(); shadowTex.dispose();
+        kit.disposeAll();
+        canvas.remove(); labels.remove();
+        if (releaseContext) {
+            renderer.dispose();
+            if (!S.lost && deps.gl) renderer.forceContextLoss();
+        }
+    }
+
     // ---- the public handle
     const handle: RoomHandle = {
         update(next) {
@@ -532,17 +669,21 @@ export function createHost(deps: HostDeps): RoomHandle {
             if (next.theme !== undefined && next.theme !== S.theme) applyTheme(next.theme);
             if (next.reducedMotion !== undefined && next.reducedMotion !== S.reduced) {
                 S.reduced = next.reducedMotion;
-                if (S.reduced) { S.pose = S.to = poseNow(); S.moveAt = -1; }
+                if (S.reduced) { flushPose(); S.pose = S.to = poseNow(); S.moveAt = -1; }
                 for (const rec of items.values()) stylePinOf(rec);
             }
             if (next.room !== undefined && (!roomSpec || next.room.style !== roomSpec.style || next.room.w !== roomSpec.w || next.room.d !== roomSpec.d)) setRoomNow(next.room);
             if (next.states !== undefined) S.states = next.states;
             if (next.selectedId !== undefined) S.selected = next.selectedId;
             if (next.items !== undefined) setItems(next.items);
-            else if (next.states !== undefined) applyStates();
-            if (next.selectedId !== undefined && next.items === undefined) applySelection();
+            else {
+                if (next.states !== undefined) applyStates();
+                if (next.selectedId !== undefined) applySelection();
+            }
         },
         resetView() {
+            if (my.disposed) return;
+            flushPose();
             S.yaw = 0; S.zoom = 1;
             syncChanged();
             moveTo(poseNow());
@@ -550,32 +691,18 @@ export function createHost(deps: HostDeps): RoomHandle {
         stats(): RoomStats {
             return { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, frames: S.frames, items: items.size, pixelRatio: S.dpr };
         },
-        dispose() {
-            if (my.disposed) return;
-            my.disposed = true;
-            if (S.raf) cancelAnimationFrame(S.raf);
-            if (hoverRaf) cancelAnimationFrame(hoverRaf);
-            if (io) io.disconnect();
-            if (ro) ro.disconnect();
-            document.removeEventListener('visibilitychange', onVis);
-            canvas.removeEventListener('webglcontextlost', onLost);
-            canvas.removeEventListener('webglcontextrestored', onRestored);
-            canvas.removeEventListener('pointerdown', onDown); canvas.removeEventListener('pointermove', onMove); canvas.removeEventListener('pointerup', onUp);
-            canvas.removeEventListener('pointercancel', onCancel); canvas.removeEventListener('pointerleave', onLeave); canvas.removeEventListener('wheel', onWheel);
-            for (const id of [...items.keys()]) removeItem(id);
-            if (S.room) { scene.remove(S.room.group); S.room.dispose(); S.room = null; }
-            planeGeo.dispose(); hitMat.dispose(); shadowTex.dispose();
-            kit.disposeAll();
-            renderer.dispose();
-            if (!S.lost && deps.gl) renderer.forceContextLoss();
-            canvas.remove(); labels.remove();
-        },
+        dispose: () => teardown(true),
     };
 
     // first state: the same steps as an update, in the order that needs the least rework
-    resize();
-    applyTheme(S.theme);
-    setRoomNow(view.room);
-    setItems(view.items);
+    try {
+        resize();
+        applyTheme(S.theme);
+        setRoomNow(view.room);
+        setItems(view.items);
+    } catch (error) {
+        teardown(false);
+        throw error;
+    }
     return handle;
 }

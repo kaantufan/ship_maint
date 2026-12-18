@@ -322,6 +322,11 @@
   "dashboard": {
     "room": {
       "resetView": "إعادة ضبط العرض",
+      "truncated": "يتم عرض أول {{count}} من {{systems}}.",
+      "untyped": "{{systems}} بدون نوع: {{count}}",
+      "pickKind": "اختيار النوع",
+      "noSystems": "لم يتم تعريف {{systems}} لهذه المنشأة بعد.",
+      "openFacility": "فتح صفحة {{facility}}",
       "title": "عرض الأصول: {{facility}}",
       "modePlan": "المخطط",
       "mode3d": "نموذج ثلاثي الأبعاد",
@@ -799,6 +804,7 @@
   "facilities": {
     "systemKind": "النوع",
     "systemKindNone": "غير محدد",
+    "systemKindHelp": "يحدد أي آلة سيظهر بها في الغرفة ثلاثية الأبعاد في لوحة المعلومات.",
     "advancedModules": "الوحدات المتقدمة",
     "slaModule": "وحدة SLA",
     "slaModuleDescription": "فعّل إعداد SLA وتتبعه لهذه المنشأة فقط.",

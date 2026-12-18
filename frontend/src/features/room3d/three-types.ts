@@ -7,6 +7,6 @@ export type Three = typeof ThreeModule;
 export type Theme = 'dark' | 'light';
 
 export type {
-    BufferGeometry, CanvasTexture, Color, Euler, Group, Intersection, LineBasicMaterial, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial,
+    BufferGeometry, CanvasTexture, Color, Euler, Group, Intersection, LineBasicMaterial, LineSegments, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial,
     Object3D, PerspectiveCamera, Quaternion, Vector2, Vector3, WebGLRenderer,
 } from './vendor/three.module.min.js';

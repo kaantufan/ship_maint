@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeRenderer, fakeGl, manualFrames, rectOf, sizeOf, stubCanvas, THREE } from './__tests__/helpers';
 import { createHost, FRAME_BUDGET_MS, MAX_PIXEL_RATIO } from './host';
 import { LIMITS, planRoom, type RoomSystem } from './layout';
+import { MODELS } from './models';
 import { KINDS } from './registry';
 import type { WebGLRenderer } from './three-types';
 import type { RoomCallbacks, RoomView } from './types';
@@ -47,6 +48,14 @@ function pointOnMachine(canvas: HTMLElement, onSelect: ReturnType<typeof vi.fn>)
         if (onSelect.mock.calls.some((c) => c[0] === 'a')) { onSelect.mockClear(); return [x, y]; }
     }
     throw new Error('no machine found on screen');
+}
+/** where the badge, the stem's middle and the dot of the n-th pin are on the picture (the pin elements carry their position in their transforms) */
+function pinPoints(labels: HTMLElement, n = 0, half = 22): { badge: [number, number]; stem: [number, number]; dot: [number, number] } {
+    const pin = labels.children[n * 2 + 1] as HTMLElement;
+    const at = /translate3d\(([-\d.]+)px, ([-\d.]+)px/.exec(pin.style.transform) as RegExpExecArray;
+    const b = /translate\(([-\d.]+)px, ([-\d.]+)px\)/.exec((pin.children[2] as HTMLElement).style.transform) as RegExpExecArray;
+    const dot: [number, number] = [+at[1], +at[2]], badge: [number, number] = [dot[0] + +b[1] + half, dot[1] + +b[2] + half];
+    return { badge, dot, stem: [(dot[0] + badge[0]) / 2, (dot[1] + badge[1]) / 2] };
 }
 /** happy-dom's WheelEvent drops ctrlKey, so the modifier is set by hand */
 const wheel = (deltaY: number, ctrlKey: boolean): WheelEvent => Object.assign(new WheelEvent('wheel', { deltaY, cancelable: true }), { ctrlKey });
@@ -157,13 +166,15 @@ describe('pins and selection', () => {
     it('puts a numbered pin on machines that need attention, mutes the rest, and removes it again', () => {
         const list = planRoom([sys('a', 'pano'), sys('b', 'pompa'), sys('c', 'kazan')], 'MANUFACTURING');
         const onSelect = vi.fn();
-        const { handle, labels } = setup(viewOf({ room: list.room, items: list.items, states: { a: { state: 'overdue', count: 2 }, b: { state: 'soon' }, c: { state: 'ok' } } }), { onSelect });
+        const { handle, labels, canvas } = setup(viewOf({ room: list.room, items: list.items, states: { a: { state: 'overdue', count: 2 }, b: { state: 'soon' }, c: { state: 'ok' } } }), { onSelect });
         frames.flush();
         expect(labels.getAttribute('aria-hidden')).toBe('true');
         expect(labels.children).toHaveLength(4);
-        const badges = [...labels.querySelectorAll('span')].filter((s) => s.textContent === '2' && s.style.cursor === 'pointer');
-        expect(badges).toHaveLength(1);
-        badges[0].click();
+        const counts = [0, 1].map((n) => (labels.children[n * 2 + 1].children[2] as HTMLElement).textContent);
+        expect(counts.sort()).toEqual(['', '2']);
+        expect(labels.querySelectorAll('[style*="pointer-events: auto"]')).toHaveLength(0);
+        const { badge } = pinPoints(labels, (labels.children[1].children[2] as HTMLElement).textContent === '2' ? 0 : 1);
+        tap(canvas, badge[0], badge[1]);
         expect(onSelect).toHaveBeenCalledWith('a');
         handle.update({ states: { a: { state: 'ok' }, __proto__: { b: { state: 'overdue' } } } as never });
         frames.flush();
@@ -210,6 +221,109 @@ describe('pins and selection', () => {
         frames.flush();
         canvas.dispatchEvent(pointer('pointermove', { clientX: 5, clientY: 5, pointerType: 'touch' }));
         expect(frames.pending()).toBe(0);
+    });
+});
+
+describe('pins as touch targets', () => {
+    const trio = planRoom([sys('a', 'pano'), sys('b', 'pompa'), sys('c', 'kazan')], 'MANUFACTURING');
+    const states = { a: { state: 'overdue', count: 2 }, b: { state: 'soon', count: 5 }, c: { state: 'overdue', count: 7 } } as const;
+    const open = (cb: RoomCallbacks = {}) => {
+        const o = setup(viewOf({ room: trio.room, items: trio.items, states }), cb);
+        frames.flush();
+        const byId = (id: string): number => [0, 1, 2].find((n) => (o.labels.children[n * 2 + 1].children[2] as HTMLElement).textContent === String({ a: 2, b: 5, c: 7 }[id])) as number;
+        return { ...o, byId };
+    };
+
+    it('selects the pin\'s own machine from the badge, the stem and the dot', () => {
+        const onSelect = vi.fn();
+        const { canvas, labels, byId } = open({ onSelect });
+        for (const id of ['a', 'b', 'c']) {
+            const pts = pinPoints(labels, byId(id));
+            for (const at of [pts.badge, pts.stem, pts.dot]) {
+                onSelect.mockClear();
+                tap(canvas, at[0], at[1]);
+                expect(onSelect).toHaveBeenCalledTimes(1);
+                expect(onSelect).toHaveBeenCalledWith(id);
+            }
+        }
+    });
+
+    it('turns the room when a drag starts on a pin, mouse or finger, and selects nothing', () => {
+        const onSelect = vi.fn(), onViewChange = vi.fn();
+        const { canvas, labels, byId } = open({ onSelect, onViewChange });
+        const [x, y] = pinPoints(labels, byId('a')).badge;
+        for (const pointerType of ['mouse', 'touch']) {
+            onViewChange.mockClear();
+            canvas.dispatchEvent(pointer('pointerdown', { pointerType, clientX: x, clientY: y }));
+            canvas.dispatchEvent(pointer('pointermove', { pointerType, clientX: x + 80, clientY: y }));
+            canvas.dispatchEvent(pointer('pointerup', { pointerType, clientX: x + 80, clientY: y }));
+            expect(onViewChange).toHaveBeenCalledWith(true);
+            expect(onSelect).not.toHaveBeenCalled();
+            canvas.dispatchEvent(pointer('pointerdown', { pointerType, clientX: x + 80, clientY: y }));
+            canvas.dispatchEvent(pointer('pointermove', { pointerType, clientX: x, clientY: y }));
+            canvas.dispatchEvent(pointer('pointerup', { pointerType, clientX: x, clientY: y }));
+            frames.flush();
+        }
+    });
+
+    it('lets a vertical swipe on a pin go to the page', () => {
+        const onSelect = vi.fn();
+        const { canvas, labels, byId } = open({ onSelect });
+        const [x, y] = pinPoints(labels, byId('b')).badge;
+        expect(canvas.style.touchAction).toBe('pan-y');
+        canvas.dispatchEvent(pointer('pointerdown', { pointerType: 'touch', clientX: x, clientY: y }));
+        canvas.dispatchEvent(pointer('pointercancel', { pointerType: 'touch' }));
+        canvas.dispatchEvent(pointer('pointerup', { pointerType: 'touch', clientX: x, clientY: y }));
+        expect(onSelect).not.toHaveBeenCalled();
+    });
+
+    it('shows the hand and an outline over a pin, like over its machine', () => {
+        const { canvas, labels, byId, handle } = open();
+        const base = handle.stats().calls;
+        const [x, y] = pinPoints(labels, byId('c')).badge;
+        canvas.dispatchEvent(pointer('pointermove', { clientX: x, clientY: y }));
+        frames.flush();
+        expect(canvas.style.cursor).toBe('pointer');
+        expect(handle.stats().calls).toBe(base + 1);
+    });
+
+    it('draws smaller badges, still read and still a 44 px target, on a narrow picture', () => {
+        const container = document.createElement('div');
+        document.body.append(container);
+        sizeOf(container, 390, 260);
+        const canvas = document.createElement('canvas');
+        rectOf(canvas, 390, 260);
+        const onSelect = vi.fn();
+        createHost({ T: THREE, renderer: new FakeRenderer() as unknown as WebGLRenderer, canvas, container, view: viewOf({ room: trio.room, items: trio.items, states }), gl: fakeGl(), onSelect });
+        frames.flush();
+        const labels = container.children[1] as HTMLElement;
+        const badge = labels.children[1].children[2] as HTMLElement;
+        expect(parseInt(badge.style.width, 10)).toBeLessThan(44);
+        expect(badge.textContent).not.toBe('');
+        const [x, y] = pinPoints(labels, 0, parseInt(badge.style.width, 10) / 2).badge;
+        tap(canvas, x + 20, y);
+        expect(onSelect).toHaveBeenCalledWith(expect.stringMatching(/^[abc]$/));
+    });
+});
+
+describe('framing', () => {
+    // the machines of a small room, seen through a wide picture (the room fills its height) and a narrow one (the room would fill only its width)
+    const few = planRoom([sys('a', 'pano'), sys('b', 'pompa')], 'MARITIME');
+    const spread = (w: number, h: number): number => {
+        const container = document.createElement('div');
+        document.body.append(container);
+        sizeOf(container, w, h);
+        const canvas = document.createElement('canvas');
+        rectOf(canvas, w, h);
+        createHost({ T: THREE, renderer: new FakeRenderer() as unknown as WebGLRenderer, canvas, container, view: viewOf({ room: few.room, items: few.items, states: { a: { state: 'soon' }, b: { state: 'soon' } } }), gl: fakeGl() });
+        frames.flush();
+        const xs = [0, 1].map((n) => pinPoints(container.children[1] as HTMLElement, n).dot[0]);
+        return Math.abs(xs[0] - xs[1]) / w;
+    };
+
+    it('frames the machines instead of the whole room when the picture is too narrow for the room', () => {
+        expect(spread(1200, 300)).toBeLessThan(0.1); // the whole room is in view: two machines are a small part of the width
+        expect(spread(390, 260)).toBeGreaterThan(0.25); // the machines fill the width instead
     });
 });
 
@@ -274,7 +388,10 @@ describe('camera', () => {
         for (let i = 0; i < 30; i += 1) canvas.dispatchEvent(wheel(-400, true));
         const atLimit = wheel(-100, true);
         canvas.dispatchEvent(atLimit);
-        expect(atLimit.defaultPrevented).toBe(false);
+        expect(atLimit.defaultPrevented).toBe(true); // the browser must not zoom the page instead
+        const farOut = wheel(100, true);
+        canvas.dispatchEvent(farOut);
+        expect(farOut.defaultPrevented).toBe(true);
 
         canvas.dispatchEvent(pointer('pointerdown', { pointerId: 1, pointerType: 'touch', clientX: 300, clientY: 250 }));
         canvas.dispatchEvent(pointer('pointerdown', { pointerId: 2, pointerType: 'touch', clientX: 500, clientY: 250 }));
@@ -325,9 +442,77 @@ describe('updating the view', () => {
         frames.flush();
         const s = handle.stats();
         expect(s.items).toBe(KINDS.size);
-        // the machines are budgeted by registry.COST (shadow and edges included); the room shell comes on top
-        expect(s.calls).toBeLessThanOrEqual(LIMITS.calls + 60);
+        expect(s.calls).toBeLessThanOrEqual(60);
         expect(s.triangles).toBeLessThanOrEqual(LIMITS.tris + 5000);
+    });
+
+    it('draws the same small number of calls for a crowded room as for a quiet one', () => {
+        const kinds = [...KINDS.keys()].filter((k) => k !== 'box');
+        const quiet = planRoom(kinds.map((k, i) => sys(`q${i}`, k)), 'MANUFACTURING');
+        const crowded = planRoom(Array.from({ length: 150 }, (_, i) => sys(`c${i}`, kinds[i % kinds.length])), 'MANUFACTURING');
+        expect(crowded.items.length).toBeGreaterThan(60);
+        const a = setup(viewOf({ room: quiet.room, items: quiet.items }));
+        frames.flush();
+        const b = setup(viewOf({ room: crowded.room, items: crowded.items }));
+        frames.flush();
+        expect(b.handle.stats().items).toBe(crowded.items.length);
+        // the room shell differs a little with its size; what the machines add does not grow
+        expect(Math.abs(b.handle.stats().calls - a.handle.stats().calls)).toBeLessThanOrEqual(3);
+        expect(b.handle.stats().calls).toBeLessThanOrEqual(60);
+        expect(b.handle.stats().triangles).toBeLessThanOrEqual(LIMITS.tris + 20000);
+    });
+
+    it('marks a selection with an outline and a floor frame, and takes them away again', () => {
+        const { handle } = setup();
+        frames.flush();
+        const base = handle.stats().calls;
+        handle.update({ selectedId: 'a' });
+        frames.flush();
+        expect(handle.stats().calls).toBe(base + 2);
+        handle.update({ selectedId: null });
+        frames.flush();
+        expect(handle.stats().calls).toBe(base);
+    });
+
+    it('does not rebuild the merged machines for a state or selection change, only for a moved one', () => {
+        const { handle } = setup(viewOf({ states: { a: { state: 'soon' } } }));
+        frames.flush();
+        const build = vi.spyOn(THREE.BufferGeometry.prototype, 'dispose');
+        handle.update({ selectedId: 'a' });
+        handle.update({ states: { a: { state: 'overdue', count: 2 } } });
+        handle.update({ items: ONE.items });
+        handle.update({ theme: 'light' });
+        const quiet = build.mock.calls.length;
+        handle.update({ items: [{ ...ONE.items[0], x: ONE.items[0].x + 1 }] });
+        expect(build.mock.calls.length).toBeGreaterThan(quiet + 3);
+    });
+
+    it('measures the height of a pin once per kind, not at every update', () => {
+        const rays = vi.spyOn(THREE.Raycaster.prototype, 'intersectObject');
+        const { handle } = setup(viewOf({ states: { a: { state: 'soon' } } }));
+        frames.flush();
+        const first = rays.mock.calls.length;
+        expect(first).toBeGreaterThan(0);
+        handle.update({ selectedId: 'a' });
+        handle.update({ theme: 'light' });
+        handle.update({ states: { a: { state: 'overdue', count: 1 } } });
+        handle.update({ items: [{ ...ONE.items[0], x: 2, z: 1, rot: 90 }] });
+        handle.update({ states: { a: { state: 'ok' } } });
+        handle.update({ states: { a: { state: 'soon' } } });
+        expect(rays.mock.calls.length).toBe(first);
+    });
+
+    it('cleans up after itself when the first state cannot be built', () => {
+        const get = MODELS.get.bind(MODELS);
+        vi.spyOn(MODELS, 'get').mockImplementation((kind) => (kind === 'pano' ? () => { throw new Error('bad model'); } : get(kind)));
+        const removed = vi.spyOn(document, 'removeEventListener');
+        const container = document.createElement('div');
+        sizeOf(container, 800, 500);
+        const renderer = new FakeRenderer();
+        expect(() => createHost({ T: THREE, renderer: renderer as unknown as WebGLRenderer, canvas: document.createElement('canvas'), container, view: viewOf(), gl: fakeGl() })).toThrow('bad model');
+        expect(container.children).toHaveLength(0);
+        expect(removed).toHaveBeenCalledWith('visibilitychange', expect.any(Function));
+        expect(renderer.disposed).toBe(false); // the caller still owns the renderer and the context
     });
 
     it('releases everything on dispose, twice without harm, and ignores later updates', () => {

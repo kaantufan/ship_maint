@@ -58,7 +58,8 @@ export const isModelKind = (kind: string | null | undefined): boolean => !!kind 
 export const resolveKind = (kind: string | null | undefined): string => (isModelKind(kind) ? (kind as string) : NEUTRAL_KIND);
 
 // What one copy costs the 3D view: [draw calls, triangles], measured from the real geometry by kit.test.ts (renderer.info of one machine,
-// shadow blob and edges included). layout.ts caps the sum per room (LIMITS.calls, LIMITS.tris).
+// shadow blob and edges included), when it is drawn on its own. layout.ts caps the sum per room (LIMITS.calls, LIMITS.tris); the view itself merges
+// the machines of a room into a few meshes, so its real calls per frame do not grow with the sum (host.test.ts checks that).
 export const COST: ReadonlyMap<string, readonly [number, number]> = new Map([
     ['dizel', [10, 6718]], ['jenset', [8, 3870]], ['motor', [7, 2334]], ['disli', [7, 1502]], ['pompa', [8, 3674]], ['yangin', [8, 4834]],
     ['kompresor', [9, 4534]], ['separator', [8, 3238]], ['dtank', [8, 3582]], ['ytank', [7, 3574]], ['esanjor', [7, 2682]], ['kazan', [9, 4462]],

@@ -322,6 +322,11 @@
   "dashboard": {
     "room": {
       "resetView": "Restablecer vista",
+      "truncated": "{{systems}}: se muestran los primeros {{count}}.",
+      "untyped": "{{systems}} sin tipo: {{count}}",
+      "pickKind": "Elegir tipo",
+      "noSystems": "{{systems}}: esta instalación aún no tiene ninguno definido.",
+      "openFacility": "Abrir página de {{facility}}",
       "title": "Vista de activos: {{facility}}",
       "modePlan": "Plano",
       "mode3d": "Modelo 3D",
@@ -799,6 +804,7 @@
   "facilities": {
     "systemKind": "Tipo",
     "systemKindNone": "Sin definir",
+    "systemKindHelp": "Define qué máquina se muestra en la sala 3D del panel.",
     "advancedModules": "Módulos avanzados",
     "slaModule": "Módulo SLA",
     "slaModuleDescription": "Active la configuración y el seguimiento de SLA solo para esta instalación.",

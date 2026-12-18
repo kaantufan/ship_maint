@@ -322,6 +322,11 @@
   "dashboard": {
     "room": {
       "resetView": "Сбросить вид",
+      "truncated": "{{systems}}: показаны первые {{count}}.",
+      "untyped": "{{systems}} без типа: {{count}}",
+      "pickKind": "Выбрать тип",
+      "noSystems": "Для этого объекта ещё не заданы: {{systems}}.",
+      "openFacility": "Открыть страницу: {{facility}}",
       "title": "Обзор оборудования: {{facility}}",
       "modePlan": "План",
       "mode3d": "3D-модель",
@@ -799,6 +804,7 @@
   "facilities": {
     "systemKind": "Тип",
     "systemKindNone": "Не указан",
+    "systemKindHelp": "Определяет, какой машиной это отображается в 3D-комнате на панели.",
     "advancedModules": "Расширенные модули",
     "slaModule": "Модуль SLA",
     "slaModuleDescription": "Включить настройку и отслеживание SLA только для этого объекта.",

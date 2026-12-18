@@ -31,7 +31,11 @@ export interface RoomPlan {
     unplaced: UnplacedItem[];
 }
 
-/** The most the 3D view is asked to draw (sums of registry.COST), and the largest room the layout grows to. */
+/**
+ * The most machines the layout takes (sums of registry.COST) and the largest room it grows to. `calls` is the cost of one machine drawn on its own:
+ * the view merges the machines (crowd.ts), so a frame is a few dozen draw calls whatever the count, but the cap stays so that the same machines are
+ * placed as before. The triangle cap is what bounds the real drawing cost.
+ */
 export interface Limits { items: number; calls: number; tris: number; maxW: number; maxD: number }
 export const LIMITS: Limits = { items: 200, calls: 550, tris: 550_000, maxW: 64, maxD: 48 };
 

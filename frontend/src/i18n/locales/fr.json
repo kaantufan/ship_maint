@@ -322,6 +322,11 @@
   "dashboard": {
     "room": {
       "resetView": "Réinitialiser la vue",
+      "truncated": "{{systems}} : affichage des {{count}} premiers.",
+      "untyped": "{{systems}} sans type : {{count}}",
+      "pickKind": "Choisir le type",
+      "noSystems": "{{systems}} : aucun n’est encore défini pour ce site.",
+      "openFacility": "Ouvrir la page : {{facility}}",
       "title": "Vue des équipements : {{facility}}",
       "modePlan": "Plan",
       "mode3d": "Modèle 3D",
@@ -799,6 +804,7 @@
   "facilities": {
     "systemKind": "Type",
     "systemKindNone": "Non défini",
+    "systemKindHelp": "Détermine quelle machine s’affiche dans la salle 3D du tableau de bord.",
     "advancedModules": "Modules avancés",
     "slaModule": "Module SLA",
     "slaModuleDescription": "Activez la configuration et le suivi SLA uniquement pour cette installation.",

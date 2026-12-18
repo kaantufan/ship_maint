@@ -14,7 +14,7 @@ vi.mock('../../services/api', () => ({ dashboardAPI: { getSystemsStatus } }));
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string, values?: Record<string, unknown>) => (values ? `${key}${JSON.stringify(values)}` : key) }),
 }));
-vi.mock('../../hooks/useTerminology', () => ({ useTerminology: () => ({ systems: 'Units' }) }));
+vi.mock('../../hooks/useTerminology', () => ({ useTerminology: () => ({ systems: 'Units', facility: 'Facility' }) }));
 vi.mock('../../lib/dateLocale', () => ({ getDateLocale: () => undefined }));
 vi.mock('../../features/room3d', async (original) => ({ ...(await original<typeof import('../../features/room3d')>()), mountRoom }));
 
@@ -30,7 +30,7 @@ const systems = [
   system('s2', 'Pump', 'pompa', 'soon', { soon: 1, next: { id: 'wo-2', workOrderNumber: 'WO-2', title: 'Seal check', dueDate: '2026-12-20T09:00:00.000Z' } }),
   system('s3', 'Mystery', null, 'ok'),
 ];
-const answer = (list: unknown[] = systems) => getSystemsStatus.mockResolvedValue({ success: true, data: { truncated: false, systems: list } });
+const answer = (list: unknown[] = systems, truncated = false) => getSystemsStatus.mockResolvedValue({ success: true, data: { truncated, systems: list } });
 
 type Fake<K extends keyof RoomHandle> = ReturnType<typeof vi.fn<RoomHandle[K]>>;
 interface FakeHandle { update: Fake<'update'>; resetView: Fake<'resetView'>; stats: Fake<'stats'>; dispose: Fake<'dispose'> }
@@ -59,7 +59,7 @@ function renderRoom(props: { facility?: FacilityInfo | null; strict?: boolean } 
       </MemoryRouter>
     </QueryClientProvider>
   );
-  return render(props.strict ? <StrictMode>{ui}</StrictMode> : ui);
+  return { ...render(props.strict ? <StrictMode>{ui}</StrictMode> : ui), client };
 }
 const mounted = () => waitFor(() => expect(handles.length).toBeGreaterThan(0));
 const live = () => handles.filter((handle) => handle.dispose.mock.calls.length === 0);
@@ -80,6 +80,7 @@ describe('DashboardRoom states', () => {
     getSystemsStatus.mockReturnValue(new Promise(() => undefined));
     renderRoom();
     expect(screen.getByTestId('room-loading')).toBeInTheDocument();
+    expect(screen.getByTestId('room-loading')).toHaveClass('aspect-[3/2]', 'sm:h-[400px]');
     expect(mountRoom).not.toHaveBeenCalled();
   });
 
@@ -235,7 +236,7 @@ describe('DashboardRoom selection', () => {
     renderRoom();
     fireEvent.click(await screen.findByRole('button', { name: /^Mystery/ }));
 
-    expect(screen.getByText(/dashboard\.room\.askAdmin/)).toBeInTheDocument();
+    expect(screen.getAllByText(/dashboard\.room\.askAdmin/)).toHaveLength(2);
     expect(screen.queryByRole('link', { name: 'dashboard.room.chooseKind' })).not.toBeInTheDocument();
   });
 });
@@ -304,6 +305,135 @@ describe('DashboardRoom plan', () => {
     renderRoom();
 
     expect(await screen.findByRole('heading', { name: 'dashboard.room.unplaced' })).toBeInTheDocument();
+  });
+});
+
+describe('DashboardRoom review fixes', () => {
+  it('falls back to the plan, not an endless skeleton, when mounting rejects', async () => {
+    mountRoom.mockImplementationOnce(async () => { throw new Error('boom'); });
+    renderRoom();
+    expect(await screen.findByText('dashboard.room.fallback')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '1. Main engine, dashboard.room.legend.overdue' })).toBeInTheDocument();
+  });
+
+  it('ignores a failure that comes back from an attempt that was already given up', async () => {
+    let finishFirst!: (result: MountResult) => void;
+    mountRoom.mockImplementationOnce(() => new Promise<MountResult>((resolve) => { finishFirst = resolve; }));
+    renderRoom();
+    await waitFor(() => expect(mountRoom).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByRole('button', { name: 'dashboard.room.modePlan' }));
+    fireEvent.click(screen.getByRole('button', { name: 'dashboard.room.mode3d' }));
+    await waitFor(() => expect(live()).toHaveLength(1));
+    await act(async () => { finishFirst({ ok: false, reason: 'webgl' }); });
+
+    expect(screen.queryByText('dashboard.room.fallback')).not.toBeInTheDocument();
+    expect(screen.getByTestId('room-canvas')).not.toHaveAttribute('hidden');
+  });
+
+  it('says when the list was cut short, with the number actually shown', async () => {
+    answer(systems, true);
+    renderRoom();
+    expect(await screen.findByText('dashboard.room.truncated{"count":3,"systems":"Units"}')).toBeInTheDocument();
+  });
+
+  it('does not mention a cut when the list is complete', async () => {
+    renderRoom();
+    await mounted();
+    expect(screen.queryByText(/dashboard\.room\.truncated/)).not.toBeInTheDocument();
+  });
+
+  it('invites an administrator to choose types when some systems have none, and sends the rest to an administrator', async () => {
+    renderRoom();
+    await mounted();
+    expect(screen.getByText('dashboard.room.untyped{"systems":"Units","count":1}')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'dashboard.room.pickKind' })).toHaveAttribute('href', '/facilities/f1');
+    expect(screen.getByText('dashboard.room.chooseKind')).toBeInTheDocument();
+  });
+
+  it('shows non-administrators the ask-an-administrator line without a link', async () => {
+    useAuthStore.setState({ user: makeUser('VIEWER') });
+    renderRoom();
+    await mounted();
+    expect(screen.getByText('dashboard.room.untyped{"systems":"Units","count":1}')).toBeInTheDocument();
+    expect(screen.getByText('dashboard.room.askAdmin')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'dashboard.room.pickKind' })).not.toBeInTheDocument();
+  });
+
+  it('has no call when every system has a type', async () => {
+    answer([system('s1', 'Main engine', 'dizel', 'ok'), system('s2', 'Pump', 'pompa', 'ok')]);
+    renderRoom();
+    await mounted();
+    expect(screen.queryByText(/dashboard\.room\.untyped/)).not.toBeInTheDocument();
+  });
+
+  it('shows its own empty state, without a room, when the facility has no systems', async () => {
+    answer([]);
+    renderRoom();
+    expect(await screen.findByText('dashboard.room.noSystems{"systems":"Units"}')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'dashboard.room.openFacility{"facility":"Facility"}' })).toHaveAttribute('href', '/facilities/f1');
+    expect(screen.queryByText('dashboard.room.none')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('room-canvas')).not.toBeInTheDocument();
+    expect(mountRoom).not.toHaveBeenCalled();
+  });
+
+  it('leaves out the facility link in the empty state for non-administrators', async () => {
+    useAuthStore.setState({ user: makeUser('MANAGER') });
+    answer([]);
+    renderRoom();
+    expect(await screen.findByText(/dashboard\.room\.noSystems/)).toBeInTheDocument();
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+  });
+
+  it('lets Escape clear a selection made on the canvas, where focus stays on the page', async () => {
+    renderRoom();
+    await mounted();
+    act(() => lastOptions().onSelect?.('s1'));
+    expect(await screen.findByRole('link', { name: 'dashboard.room.openJob' })).toBeInTheDocument();
+
+    fireEvent.keyDown(document.body, { key: 'a' });
+    expect(screen.getByRole('link', { name: 'dashboard.room.openJob' })).toBeInTheDocument();
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(screen.queryByRole('link', { name: 'dashboard.room.openJob' })).not.toBeInTheDocument();
+  });
+
+  it('leaves Escape to an open dialog or menu', async () => {
+    renderRoom();
+    await mounted();
+    act(() => lastOptions().onSelect?.('s1'));
+    const dialog = document.createElement('div');
+    dialog.setAttribute('role', 'dialog');
+    document.body.append(dialog);
+
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(screen.getByRole('link', { name: 'dashboard.room.openJob' })).toBeInTheDocument();
+
+    dialog.remove();
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(screen.queryByRole('link', { name: 'dashboard.room.openJob' })).not.toBeInTheDocument();
+  });
+
+  it('keeps the room and warns when a background refresh fails', async () => {
+    const { client } = renderRoom();
+    await mounted();
+
+    getSystemsStatus.mockRejectedValue(new Error('Network Error'));
+    await act(async () => { await client.refetchQueries({ type: 'active' }); });
+
+    expect(await screen.findByText('common.refreshFailed')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Main engine/ })).toBeInTheDocument();
+    getSystemsStatus.mockResolvedValue({ success: true, data: { truncated: false, systems } });
+    fireEvent.click(screen.getByRole('button', { name: 'common.retry' }));
+    await waitFor(() => expect(screen.queryByText('common.refreshFailed')).not.toBeInTheDocument());
+  });
+
+  it('gives shortened names a title and the untyped hint a 44 px target', async () => {
+    renderRoom();
+    await mounted();
+    expect(screen.getByTitle('Main engine')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^Pump/ }));
+    act(() => lastOptions().onSelect?.('s3'));
+    expect(await screen.findByRole('link', { name: 'dashboard.room.chooseKind' })).toHaveClass('min-h-11');
   });
 });
 

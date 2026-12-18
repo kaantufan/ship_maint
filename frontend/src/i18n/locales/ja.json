@@ -322,6 +322,11 @@
   "dashboard": {
     "room": {
       "resetView": "ビューをリセット",
+      "truncated": "{{systems}}は最初の{{count}}件を表示しています。",
+      "untyped": "タイプ未選択の{{systems}}: {{count}}",
+      "pickKind": "タイプを選択",
+      "noSystems": "この施設には{{systems}}がまだ登録されていません。",
+      "openFacility": "{{facility}}のページを開く",
       "title": "設備ビュー: {{facility}}",
       "modePlan": "平面図",
       "mode3d": "3Dモデル",
@@ -799,6 +804,7 @@
   "facilities": {
     "systemKind": "タイプ",
     "systemKindNone": "未設定",
+    "systemKindHelp": "ダッシュボードの3Dルームでどの機械として表示されるかを決めます。",
     "advancedModules": "高度なモジュール",
     "slaModule": "SLA モジュール",
     "slaModuleDescription": "この施設に対してのみ SLA の設定と追跡を有効にします。",

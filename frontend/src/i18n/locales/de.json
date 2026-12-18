@@ -322,6 +322,11 @@
   "dashboard": {
     "room": {
       "resetView": "Ansicht zurücksetzen",
+      "truncated": "Die ersten {{count}} {{systems}} werden angezeigt.",
+      "untyped": "{{systems}} ohne Typ: {{count}}",
+      "pickKind": "Typ wählen",
+      "noSystems": "Für diesen Standort sind noch keine {{systems}} angelegt.",
+      "openFacility": "{{facility}}-Seite öffnen",
       "title": "Anlagenansicht: {{facility}}",
       "modePlan": "Grundriss",
       "mode3d": "3D-Modell",
@@ -799,6 +804,7 @@
   "facilities": {
     "systemKind": "Typ",
     "systemKindNone": "Nicht festgelegt",
+    "systemKindHelp": "Legt fest, als welche Maschine dies im 3D-Raum des Dashboards erscheint.",
     "advancedModules": "Erweiterte Module",
     "slaModule": "SLA-Modul",
     "slaModuleDescription": "SLA-Konfiguration und -Überwachung nur für diese Anlage aktivieren.",
