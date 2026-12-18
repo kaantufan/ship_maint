@@ -804,6 +804,7 @@
   "facilities": {
     "systemKind": "Tipo",
     "systemKindNone": "Sin definir",
+    "setSystemKind": "Definir tipo: {{system}}",
     "systemKindHelp": "Define qué máquina se muestra en la sala 3D del panel.",
     "advancedModules": "Módulos avanzados",
     "slaModule": "Módulo SLA",

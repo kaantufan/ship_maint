@@ -699,9 +699,10 @@ export default function FacilityDetail() {
                             >
                                 {/* System Row */}
                                 <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                                    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2">
                                     <button
                                         onClick={() => toggleSystem(system.id)}
-                                        className="group flex min-h-11 min-w-0 flex-1 flex-wrap items-center gap-2 text-left"
+                                        className="group flex min-h-11 min-w-0 flex-wrap items-center gap-2 text-left"
                                         aria-expanded={expandedSystems.has(system.id)}
                                         aria-controls={`system-parts-${system.id}`}
                                     >
@@ -713,6 +714,20 @@ export default function FacilityDetail() {
                                         <span className="min-w-0 break-words font-medium text-n-text">{system.name}</span>
                                         <span className="flex-shrink-0 rounded-[var(--n-radius-btn)] bg-n-panel-alt px-2.5 py-1 text-xs font-bold text-n-muted">({system.parts?.length || 0} {lowerCase(t.part)})</span>
                                     </button>
+                                    {system.kind ? (
+                                        <span className="flex-shrink-0 rounded-[var(--n-radius-btn)] bg-n-panel-alt px-2.5 py-1 text-xs font-bold text-n-text-sub">{i18t(`systems.kind.${system.kind}`)}</span>
+                                    ) : canManage ? (
+                                        <button
+                                            onClick={() => openSystemModal(system)}
+                                            className="inline-flex min-h-11 flex-shrink-0 items-center rounded-[var(--n-radius-btn)] px-1 text-xs font-bold text-n-warn"
+                                            aria-label={i18t('facilities.setSystemKind', { system: system.name })}
+                                        >
+                                            <span className="rounded-[var(--n-radius-btn)] border border-dashed border-n-warn px-2.5 py-1">{i18t('facilities.systemKind')}: {i18t('facilities.systemKindNone')}</span>
+                                        </button>
+                                    ) : (
+                                        <span className="flex-shrink-0 rounded-[var(--n-radius-btn)] border border-dashed border-n-warn px-2.5 py-1 text-xs font-bold text-n-warn">{i18t('facilities.systemKind')}: {i18t('facilities.systemKindNone')}</span>
+                                    )}
+                                    </div>
                                     <Link
                                         to={`/maintenance?view=history&systemId=${encodeURIComponent(system.id)}`}
                                         className="ml-7 inline-flex min-h-11 min-w-11 items-center justify-center rounded-[var(--n-radius-btn)] text-n-muted transition-colors duration-150 hover:bg-n-panel-alt hover:text-n-text-sub sm:ml-0"

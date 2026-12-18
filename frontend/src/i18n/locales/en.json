@@ -848,6 +848,7 @@
   "facilities": {
     "systemKind": "Type",
     "systemKindNone": "Not set",
+    "setSystemKind": "Set type: {{system}}",
     "systemKindHelp": "Decides which machine this appears as in the dashboard's 3D room.",
     "advancedModules": "Advanced modules",
     "slaModule": "SLA module",

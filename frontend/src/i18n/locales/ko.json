@@ -804,6 +804,7 @@
   "facilities": {
     "systemKind": "유형",
     "systemKindNone": "설정 안 됨",
+    "setSystemKind": "유형 설정: {{system}}",
     "systemKindHelp": "대시보드의 3D 룸에서 어떤 기계로 표시될지 결정합니다.",
     "advancedModules": "고급 모듈",
     "slaModule": "SLA 모듈",

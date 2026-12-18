@@ -804,6 +804,7 @@
   "facilities": {
     "systemKind": "Тип",
     "systemKindNone": "Не указан",
+    "setSystemKind": "Указать тип: {{system}}",
     "systemKindHelp": "Определяет, какой машиной это отображается в 3D-комнате на панели.",
     "advancedModules": "Расширенные модули",
     "slaModule": "Модуль SLA",

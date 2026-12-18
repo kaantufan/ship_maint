@@ -848,6 +848,7 @@
   "facilities": {
     "systemKind": "Tür",
     "systemKindNone": "Seçilmedi",
+    "setSystemKind": "Türü belirle: {{system}}",
     "systemKindHelp": "Panodaki 3B odada hangi makine olarak görüneceğini belirler.",
     "advancedModules": "Gelişmiş modüller",
     "slaModule": "SLA modülü",
