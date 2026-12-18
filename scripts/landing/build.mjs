@@ -70,31 +70,64 @@ function pngChunk(type, payload) {
   return Buffer.concat([header, body, checksum]);
 }
 
+// The site icon is the opening's logo (brandMark in templates/v61-layout.mjs): a rounded "N" on a teal-to-navy tile.
+// Path "M306 730V294C306 520 718 504 718 730V294" in a 1024 box, drawn here with a 132 round stroke.
+const MARK_PATH = (() => {
+  const points = [[306, 730], [306, 294]];
+  for (let step = 1; step <= 32; step += 1) {
+    const t = step / 32;
+    const u = 1 - t;
+    points.push([
+      u * u * u * 306 + 3 * u * u * t * 306 + 3 * u * t * t * 718 + t * t * t * 718,
+      u * u * u * 294 + 3 * u * u * t * 520 + 3 * u * t * t * 504 + t * t * t * 730,
+    ]);
+  }
+  points.push([718, 294]);
+  return points;
+})();
+
+function markSample(x, y) {
+  const cornerX = Math.max(224 - x, x - 800, 0);
+  const cornerY = Math.max(224 - y, y - 800, 0);
+  if (cornerX * cornerX + cornerY * cornerY > 224 * 224) return null;
+  const mix = (from, to, t) => from.map((value, index) => value + (to[index] - value) * t);
+  if (x >= 240 && x <= 784 && y >= 228 && y <= 796) {
+    for (let index = 1; index < MARK_PATH.length; index += 1) {
+      const [ax, ay] = MARK_PATH[index - 1];
+      const dx = MARK_PATH[index][0] - ax;
+      const dy = MARK_PATH[index][1] - ay;
+      const along = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)));
+      if (Math.hypot(x - ax - along * dx, y - ay - along * dy) <= 66) {
+        const t = Math.max(0, Math.min(1, ((x - 306) / 412 + (y - 294) / 436) / 2));
+        return mix([0xff, 0xff, 0xff], [0xa5, 0xf3, 0xfc], t);
+      }
+    }
+  }
+  return mix([0x0e, 0x74, 0x90], [0x0b, 0x2a, 0x40], (x + y) / 2048);
+}
+
 function createPng(size) {
-  const paper = [0xf3, 0xed, 0xe3, 0xff];
-  const amber = [0xf0, 0xa2, 0x3a, 0xff];
-  const petroleum = [0x0b, 0x3b, 0x45, 0xff];
   const pixels = Buffer.alloc(size * (size * 4 + 1));
-  const inRange = (value, start, end) => value >= size * start && value <= size * end;
-  const setColor = (target, offset, color) => {
-    target[offset] = color[0];
-    target[offset + 1] = color[1];
-    target[offset + 2] = color[2];
-    target[offset + 3] = color[3];
-  };
+  const samples = 4;
+  const unit = 1024 / size;
 
   for (let y = 0; y < size; y += 1) {
     const row = y * (size * 4 + 1);
     pixels[row] = 0;
     for (let x = 0; x < size; x += 1) {
+      const sum = [0, 0, 0];
+      let covered = 0;
+      for (let sy = 0; sy < samples; sy += 1) {
+        for (let sx = 0; sx < samples; sx += 1) {
+          const color = markSample((x + (sx + 0.5) / samples) * unit, (y + (sy + 0.5) / samples) * unit);
+          if (!color) continue;
+          covered += 1;
+          for (let channel = 0; channel < 3; channel += 1) sum[channel] += color[channel];
+        }
+      }
       const offset = row + 1 + x * 4;
-      const leftBar = inRange(x, 0.2, 0.34) && inRange(y, 0.18, 0.82);
-      const rightBar = inRange(x, 0.66, 0.8) && inRange(y, 0.18, 0.82);
-      const diagonalCenter = 0.34 + ((y / size - 0.18) / 0.64) * 0.38;
-      const diagonal = inRange(y, 0.18, 0.82) && Math.abs(x / size - diagonalCenter) <= 0.07;
-      if (leftBar || rightBar || diagonal) setColor(pixels, offset, petroleum);
-      else if (inRange(x, 0.08, 0.92) && inRange(y, 0.08, 0.92)) setColor(pixels, offset, amber);
-      else setColor(pixels, offset, paper);
+      for (let channel = 0; channel < 3; channel += 1) pixels[offset + channel] = covered ? Math.round(sum[channel] / covered) : 0;
+      pixels[offset + 3] = Math.round((covered / (samples * samples)) * 255);
     }
   }
 
