@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 const {
     mockFacilitiesAPI,
@@ -479,6 +481,61 @@ describe('FacilityDetail responsive hierarchy actions', () => {
         await waitFor(() => expect(submit).not.toBeInTheDocument());
         expect(queryClient.getQueryState(systemsKey)?.isInvalidated).toBe(true);
         expect(queryClient.getQueryState(partsKey)?.isInvalidated).toBe(true);
+    });
+
+    it('offers exactly the shared machine kinds, each named by its translation key, after a Not set choice', async () => {
+        renderPage();
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Add System' }));
+        const select = screen.getByRole('combobox', { name: 'facilities.systemKind' });
+        const shared = readFileSync(join(__dirname, '../../../shared/types/index.ts'), 'utf8');
+        const sharedKinds = [...shared.match(/SYSTEM_KINDS = \[([^\]]+)\]/)![1].matchAll(/'([a-z]+)'/g)].map((match) => match[1]);
+        const options = within(select).getAllByRole('option');
+
+        expect(sharedKinds).toHaveLength(19);
+        expect(options.map((option) => option.textContent)).toEqual(['facilities.systemKindNone', ...sharedKinds.map((kind) => `systems.kind.${kind}`)]);
+        expect(options.map((option) => (option as HTMLOptionElement).value)).toEqual(['', ...sharedKinds]);
+        expect(select).toHaveValue('');
+    });
+
+    it('sends the chosen kind when a system is added and null when none is chosen', async () => {
+        mockSystemsAPI.create.mockResolvedValue({ success: true, data: {} });
+        renderPage();
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Add System' }));
+        const nameInput = screen.getByPlaceholderText('facilities.systemNamePlaceholder');
+        fireEvent.change(nameInput, { target: { value: 'Fire pump' } });
+        fireEvent.change(screen.getByRole('combobox', { name: 'facilities.systemKind' }), { target: { value: 'yangin' } });
+        fireEvent.submit(nameInput.closest('form')!);
+        await waitFor(() => expect(mockSystemsAPI.create).toHaveBeenCalledWith({ name: 'Fire pump', description: undefined, kind: 'yangin', facilityId: 'facility-1' }));
+        await waitFor(() => expect(screen.queryByPlaceholderText('facilities.systemNamePlaceholder')).not.toBeInTheDocument());
+
+        fireEvent.click(screen.getByRole('button', { name: 'Add System' }));
+        const secondName = screen.getByPlaceholderText('facilities.systemNamePlaceholder');
+        fireEvent.change(secondName, { target: { value: 'Spare' } });
+        fireEvent.submit(secondName.closest('form')!);
+        await waitFor(() => expect(mockSystemsAPI.create).toHaveBeenLastCalledWith({ name: 'Spare', description: undefined, kind: null, facilityId: 'facility-1' }));
+    });
+
+    it('opens an edit with the stored kind selected and clears it with Not set', async () => {
+        mockFacilitiesAPI.getById.mockResolvedValue({ data: { ...facility, systems: [{ ...facility.systems[0], kind: 'dizel' }] } });
+        mockSystemsAPI.update.mockResolvedValue({ success: true, data: {} });
+        renderPage();
+
+        fireEvent.click(await screen.findByRole('button', { name: `Edit: ${facility.systems[0].name}` }));
+        const select = screen.getByRole('combobox', { name: 'facilities.systemKind' });
+        expect(select).toHaveValue('dizel');
+
+        fireEvent.change(select, { target: { value: '' } });
+        fireEvent.submit(select.closest('form')!);
+        await waitFor(() => expect(mockSystemsAPI.update).toHaveBeenCalledWith('system-1', expect.objectContaining({ kind: null })));
+    });
+
+    it('starts a system without a kind as Not set', async () => {
+        renderPage();
+
+        fireEvent.click(await screen.findByRole('button', { name: `Edit: ${facility.systems[0].name}` }));
+        expect(screen.getByRole('combobox', { name: 'facilities.systemKind' })).toHaveValue('');
     });
 
     it('extracts a safe string from the canonical system-create error envelope', async () => {

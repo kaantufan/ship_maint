@@ -42,7 +42,8 @@ import ManualMeasurementForm from '../components/measurements/ManualMeasurementF
 import { useForm } from 'react-hook-form';
 import { format } from 'date-fns';
 import Decimal from 'decimal.js';
-import type { BillOfMaterial, InventoryItem } from '@shared/types';
+import type { BillOfMaterial, InventoryItem, SystemKind } from '@shared/types';
+import type { SystemInput } from '../services/api/systems';
 import { isPlanLimitError } from '../lib/apiError';
 import { parseQuantityDecimalString } from '../lib/decimalString';
 import { lowerCase } from '../lib/format';
@@ -50,6 +51,11 @@ import { isImplausibleRise } from '../lib/runningHoursPlausibility';
 
 const EMPTY_INVENTORY_ITEMS: InventoryItem[] = [];
 const EMPTY_BOM_ENTRIES: BillOfMaterial[] = [];
+// Same order and members as SYSTEM_KINDS in shared/types; the page test compares the two (vitest has no @shared alias for values).
+const SYSTEM_KIND_OPTIONS: readonly SystemKind[] = [
+    'dizel', 'jenset', 'motor', 'disli', 'pompa', 'yangin', 'kompresor', 'separator', 'dtank', 'ytank',
+    'esanjor', 'kazan', 'chiller', 'ahu', 'pano', 'trafo', 'nasel', 'konveyor', 'palanga',
+];
 
 type PartFormSource = Record<string, unknown> & {
     runningHoursEnabled?: boolean;
@@ -131,7 +137,7 @@ export default function FacilityDetail() {
     const [bulkEntry, setBulkEntry] = useState<'import' | 'copy' | null>(null);
 
     // Form hooks
-    const systemForm = useForm<{ name: string; description?: string }>();
+    const systemForm = useForm<{ name: string; description?: string; kind: SystemKind | '' }>();
     const partForm = useForm<{ name: string; partNumber?: string; description?: string; criticality?: string; maintenanceIntervalDays?: number; warningDaysBefore?: number; runningHoursEnabled?: boolean; currentRunningHours?: number; maintenanceIntervalHours?: number; warningHoursBefore?: number; substitutePartNumber?: string; substitutePartNote?: string; lastMaintenanceDate?: string; lastMaintenanceHours?: number }>();
 
     // Running hours modal state
@@ -249,7 +255,7 @@ export default function FacilityDetail() {
 
     const systemMutations = {
         create: useMutation({
-            mutationFn: (data: any) => systemsAPI.create({ ...data, facilityId: id }),
+            mutationFn: (data: SystemInput) => systemsAPI.create({ ...data, facilityId: id }),
             onSuccess: async () => { await reconcileHierarchyWrite(); toast.success(i18t('facilities.systemAdded', { system: t.system })); setSystemModal({ isOpen: false }); },
             onError: (error: unknown) => toast.error(mutationErrorMessage(
                 error,
@@ -257,7 +263,7 @@ export default function FacilityDetail() {
             )),
         }),
         update: useMutation({
-            mutationFn: ({ systemId, data }: { systemId: string; data: any }) => systemsAPI.update(systemId, data),
+            mutationFn: ({ systemId, data }: { systemId: string; data: SystemInput }) => systemsAPI.update(systemId, data),
             onSuccess: async () => { await reconcileHierarchyWrite(); toast.success(i18t('facilities.systemUpdated', { system: t.system })); setSystemModal({ isOpen: false }); },
             onError: (error: unknown) => toast.error(mutationErrorMessage(error, i18t('facilities.systemUpdateFailed', { system: t.system })))
         }),
@@ -357,10 +363,10 @@ export default function FacilityDetail() {
     // Modal handlers
     const openSystemModal = (system?: any) => {
         if (system) {
-            systemForm.reset({ name: system.name, description: system.description || '' });
+            systemForm.reset({ name: system.name, description: system.description || '', kind: system.kind ?? '' });
             setSystemModal({ isOpen: true, editing: system });
         } else {
-            systemForm.reset({ name: '', description: '' });
+            systemForm.reset({ name: '', description: '', kind: '' });
             setSystemModal({ isOpen: true });
         }
     };
@@ -377,8 +383,8 @@ export default function FacilityDetail() {
     };
 
     // Submit handlers
-    const handleSystemSubmit = (data: any) => {
-        const cleaned = { name: data.name, description: data.description?.trim() || undefined };
+    const handleSystemSubmit = (data: { name: string; description?: string; kind: SystemKind | '' }) => {
+        const cleaned = { name: data.name, description: data.description?.trim() || undefined, kind: data.kind || null };
         if (systemModal.editing) {
             systemMutations.update.mutate({ systemId: systemModal.editing.id, data: cleaned });
         } else {
@@ -854,6 +860,15 @@ export default function FacilityDetail() {
                     <div>
                         <label className="label" htmlFor={fid('sys-desc')}>{i18t('common.description')}</label>
                         <textarea id={fid('sys-desc')} {...systemForm.register('description')} className="input" rows={3} />
+                    </div>
+                    <div>
+                        <label className="label" htmlFor={fid('sys-kind')}>{i18t('facilities.systemKind')}</label>
+                        <select id={fid('sys-kind')} {...systemForm.register('kind')} className="input">
+                            <option value="">{i18t('facilities.systemKindNone')}</option>
+                            {SYSTEM_KIND_OPTIONS.map((kind) => (
+                                <option key={kind} value={kind}>{i18t(`systems.kind.${kind}`)}</option>
+                            ))}
+                        </select>
                     </div>
                     <div className="flex justify-end gap-3 pt-4">
                         <button type="button" onClick={() => setSystemModal({ isOpen: false })} className="btn-secondary">{i18t('common.cancel')}</button>

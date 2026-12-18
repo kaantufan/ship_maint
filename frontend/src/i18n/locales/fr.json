@@ -320,6 +320,39 @@
     "requestPackageSubject": "Demande d'offre"
   },
   "dashboard": {
+    "room": {
+      "title": "Vue des équipements : {{facility}}",
+      "modePlan": "Plan",
+      "mode3d": "Modèle 3D",
+      "hint": "Touchez une machine",
+      "legend": {
+        "overdue": "En retard",
+        "soon": "Échéance proche",
+        "ok": "Dans les temps"
+      },
+      "attention": "À surveiller",
+      "all": "Tout afficher : {{systems}}",
+      "none": "Rien ne demande votre attention pour le moment.",
+      "overdueJobs": "Ordres de travail en retard : {{count}}",
+      "soonJobs": "Échéance proche : {{count}}",
+      "nextJob": "Prochain ordre : {{title}}, {{date}}",
+      "openJob": "Ouvrir l’ordre",
+      "allJobs": "Voir tous les ordres de travail",
+      "noKind": "Aucun type choisi",
+      "chooseKind": "Choisissez un type pour l’afficher comme la bonne machine.",
+      "askAdmin": "Demandez à un administrateur de choisir un type.",
+      "fallback": "Le modèle 3D n’a pas pu s’ouvrir sur cet appareil ; le plan est affiché.",
+      "retry3d": "Réessayer la 3D",
+      "loadFailed": "Impossible de charger la vue des équipements.",
+      "unplaced": "Non affichés dans la salle",
+      "chooseFacility": "Choisissez un site pour voir sa vue des équipements."
+    },
+    "waiting": {
+      "title": "Ce qui vous attend",
+      "empty": "Rien ne vous attend.",
+      "loadFailed": "Impossible de charger cette liste.",
+      "seeAll": "Tout voir"
+    },
     "title": "Tableau de bord",
     "fleetOverview": "Vue d'ensemble de la flotte",
     "liveTracking": "Suivi en direct et analyses",
@@ -763,6 +796,8 @@
     "systemButton": "Historique de ce système"
   },
   "facilities": {
+    "systemKind": "Type",
+    "systemKindNone": "Non défini",
     "advancedModules": "Modules avancés",
     "slaModule": "Module SLA",
     "slaModuleDescription": "Activez la configuration et le suivi SLA uniquement pour cette installation.",
@@ -3015,6 +3050,29 @@
   "lastActions": {
     "empty": "Aucune activité récente.",
     "emptyHint": "Les activités de maintenance et d'ordres de travail apparaîtront ici."
+  },
+  "systems": {
+    "kind": {
+      "dizel": "Moteur diesel",
+      "jenset": "Groupe électrogène",
+      "motor": "Moteur électrique",
+      "disli": "Boîte de vitesses",
+      "pompa": "Pompe centrifuge",
+      "yangin": "Groupe motopompe incendie",
+      "kompresor": "Compresseur et réservoir d’air",
+      "separator": "Séparateur",
+      "dtank": "Réservoir vertical",
+      "ytank": "Réservoir horizontal",
+      "esanjor": "Échangeur à plaques",
+      "kazan": "Chaudière",
+      "chiller": "Groupe froid (chiller)",
+      "ahu": "Centrale de traitement d’air",
+      "pano": "Armoire électrique",
+      "trafo": "Transformateur",
+      "nasel": "Nacelle de turbine (intérieur)",
+      "konveyor": "Tronçon de convoyeur",
+      "palanga": "Grue portique"
+    }
   },
   "terminology": {
     "facility": "Installation",

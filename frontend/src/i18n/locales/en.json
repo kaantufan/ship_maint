@@ -364,6 +364,39 @@
     "requestPackageSubject": "Package request"
   },
   "dashboard": {
+    "room": {
+      "title": "Asset view: {{facility}}",
+      "modePlan": "Plan",
+      "mode3d": "3D model",
+      "hint": "Tap a machine",
+      "legend": {
+        "overdue": "Overdue",
+        "soon": "Due soon",
+        "ok": "On track"
+      },
+      "attention": "Needs attention",
+      "all": "All {{systems}}",
+      "none": "Nothing needs attention right now.",
+      "overdueJobs": "Overdue jobs: {{count}}",
+      "soonJobs": "Due soon: {{count}}",
+      "nextJob": "Next job: {{title}}, {{date}}",
+      "openJob": "Open job",
+      "allJobs": "See all jobs",
+      "noKind": "No type chosen",
+      "chooseKind": "Choose a type so it appears as the right machine.",
+      "askAdmin": "Ask an administrator to choose a type.",
+      "fallback": "The 3D model could not be opened on this device; showing the plan.",
+      "retry3d": "Try 3D again",
+      "loadFailed": "Could not load the asset view.",
+      "unplaced": "Not shown in the room",
+      "chooseFacility": "Choose a facility to see its asset view."
+    },
+    "waiting": {
+      "title": "Waiting for you",
+      "empty": "Nothing is waiting for you.",
+      "loadFailed": "Could not load this list.",
+      "seeAll": "See all"
+    },
     "title": "Dashboard",
     "fleetOverview": "Fleet Overview",
     "liveTracking": "Live tracking & analytics",
@@ -807,6 +840,8 @@
     "systemButton": "History of this system"
   },
   "facilities": {
+    "systemKind": "Type",
+    "systemKindNone": "Not set",
     "advancedModules": "Advanced modules",
     "slaModule": "SLA module",
     "slaModuleDescription": "Enable SLA configuration and tracking only for this facility.",
@@ -3015,6 +3050,29 @@
   "lastActions": {
     "empty": "No recent actions.",
     "emptyHint": "Maintenance and work order activity will appear here."
+  },
+  "systems": {
+    "kind": {
+      "dizel": "Diesel engine",
+      "jenset": "Generator set",
+      "motor": "Electric motor",
+      "disli": "Gearbox",
+      "pompa": "Centrifugal pump",
+      "yangin": "Fire pump set",
+      "kompresor": "Compressor and air receiver",
+      "separator": "Separator",
+      "dtank": "Vertical tank",
+      "ytank": "Horizontal tank",
+      "esanjor": "Plate heat exchanger",
+      "kazan": "Boiler",
+      "chiller": "Chiller",
+      "ahu": "Air handling unit",
+      "pano": "Electrical panel",
+      "trafo": "Transformer",
+      "nasel": "Turbine nacelle (interior)",
+      "konveyor": "Conveyor section",
+      "palanga": "Gantry crane"
+    }
   },
   "terminology": {
     "facility": "Facility",

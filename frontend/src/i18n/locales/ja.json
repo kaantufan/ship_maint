@@ -320,6 +320,39 @@
     "requestPackageSubject": "プランのご依頼"
   },
   "dashboard": {
+    "room": {
+      "title": "設備ビュー: {{facility}}",
+      "modePlan": "平面図",
+      "mode3d": "3Dモデル",
+      "hint": "機械をタップ",
+      "legend": {
+        "overdue": "期限超過",
+        "soon": "期限間近",
+        "ok": "順調"
+      },
+      "attention": "要対応",
+      "all": "すべての{{systems}}",
+      "none": "現在、対応が必要なものはありません。",
+      "overdueJobs": "期限超過の作業: {{count}}",
+      "soonJobs": "期限間近の作業: {{count}}",
+      "nextJob": "次の作業: {{title}}、{{date}}",
+      "openJob": "作業を開く",
+      "allJobs": "すべての作業を見る",
+      "noKind": "タイプ未選択",
+      "chooseKind": "正しい機械として表示するため、タイプを選択してください。",
+      "askAdmin": "管理者にタイプの選択を依頼してください。",
+      "fallback": "このデバイスでは3Dモデルを開けません。平面図を表示しています。",
+      "retry3d": "3Dを再試行",
+      "loadFailed": "設備ビューを読み込めませんでした。",
+      "unplaced": "部屋に表示されないもの",
+      "chooseFacility": "設備ビューを表示するには施設を選択してください。"
+    },
+    "waiting": {
+      "title": "対応待ち",
+      "empty": "対応待ちはありません。",
+      "loadFailed": "このリストを読み込めませんでした。",
+      "seeAll": "すべて表示"
+    },
     "title": "ダッシュボード",
     "fleetOverview": "船隊概要",
     "liveTracking": "リアルタイム追跡と分析",
@@ -763,6 +796,8 @@
     "systemButton": "このシステムの履歴"
   },
   "facilities": {
+    "systemKind": "タイプ",
+    "systemKindNone": "未設定",
     "advancedModules": "高度なモジュール",
     "slaModule": "SLA モジュール",
     "slaModuleDescription": "この施設に対してのみ SLA の設定と追跡を有効にします。",
@@ -3015,6 +3050,29 @@
   "lastActions": {
     "empty": "最近のアクティビティはありません。",
     "emptyHint": "メンテナンスと作業指示のアクティビティがここに表示されます。"
+  },
+  "systems": {
+    "kind": {
+      "dizel": "ディーゼルエンジン",
+      "jenset": "発電機セット",
+      "motor": "電動機",
+      "disli": "ギアボックス",
+      "pompa": "遠心ポンプ",
+      "yangin": "消防ポンプセット",
+      "kompresor": "コンプレッサーとエアタンク",
+      "separator": "セパレーター",
+      "dtank": "立型タンク",
+      "ytank": "横型タンク",
+      "esanjor": "プレート式熱交換器",
+      "kazan": "ボイラー",
+      "chiller": "チラー",
+      "ahu": "空調機（AHU）",
+      "pano": "配電盤",
+      "trafo": "変圧器",
+      "nasel": "タービンナセル（内部）",
+      "konveyor": "コンベヤ区間",
+      "palanga": "門型クレーン"
+    }
   },
   "terminology": {
     "facility": "施設",

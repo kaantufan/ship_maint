@@ -320,6 +320,39 @@
     "requestPackageSubject": "Solicitud de paquete"
   },
   "dashboard": {
+    "room": {
+      "title": "Vista de activos: {{facility}}",
+      "modePlan": "Plano",
+      "mode3d": "Modelo 3D",
+      "hint": "Toque una máquina",
+      "legend": {
+        "overdue": "Vencido",
+        "soon": "Vence pronto",
+        "ok": "Al día"
+      },
+      "attention": "Requieren atención",
+      "all": "Todo: {{systems}}",
+      "none": "Nada requiere atención ahora.",
+      "overdueJobs": "Trabajos vencidos: {{count}}",
+      "soonJobs": "Vencen pronto: {{count}}",
+      "nextJob": "Próximo trabajo: {{title}}, {{date}}",
+      "openJob": "Abrir trabajo",
+      "allJobs": "Ver todos los trabajos",
+      "noKind": "Sin tipo elegido",
+      "chooseKind": "Elija un tipo para que se muestre como la máquina correcta.",
+      "askAdmin": "Pida a un administrador que elija un tipo.",
+      "fallback": "El modelo 3D no se pudo abrir en este dispositivo; se muestra el plano.",
+      "retry3d": "Reintentar 3D",
+      "loadFailed": "No se pudo cargar la vista de activos.",
+      "unplaced": "No mostrados en la sala",
+      "chooseFacility": "Elija una instalación para ver su vista de activos."
+    },
+    "waiting": {
+      "title": "Pendientes para usted",
+      "empty": "No tiene nada pendiente.",
+      "loadFailed": "No se pudo cargar esta lista.",
+      "seeAll": "Ver todo"
+    },
     "title": "Panel",
     "fleetOverview": "Vision general de la flota",
     "liveTracking": "Seguimiento en vivo y analiticas",
@@ -763,6 +796,8 @@
     "systemButton": "Historial de este sistema"
   },
   "facilities": {
+    "systemKind": "Tipo",
+    "systemKindNone": "Sin definir",
     "advancedModules": "Módulos avanzados",
     "slaModule": "Módulo SLA",
     "slaModuleDescription": "Active la configuración y el seguimiento de SLA solo para esta instalación.",
@@ -3015,6 +3050,29 @@
   "lastActions": {
     "empty": "Sin actividad reciente.",
     "emptyHint": "Las actividades de mantenimiento y órdenes de trabajo aparecerán aquí."
+  },
+  "systems": {
+    "kind": {
+      "dizel": "Motor diésel",
+      "jenset": "Grupo electrógeno",
+      "motor": "Motor eléctrico",
+      "disli": "Caja de engranajes",
+      "pompa": "Bomba centrífuga",
+      "yangin": "Grupo de bombeo contra incendios",
+      "kompresor": "Compresor y depósito de aire",
+      "separator": "Separador",
+      "dtank": "Tanque vertical",
+      "ytank": "Tanque horizontal",
+      "esanjor": "Intercambiador de placas",
+      "kazan": "Caldera",
+      "chiller": "Enfriadora (chiller)",
+      "ahu": "Unidad de tratamiento de aire",
+      "pano": "Cuadro eléctrico",
+      "trafo": "Transformador",
+      "nasel": "Góndola de turbina (interior)",
+      "konveyor": "Tramo de cinta transportadora",
+      "palanga": "Grúa pórtico"
+    }
   },
   "terminology": {
     "facility": "Instalación",

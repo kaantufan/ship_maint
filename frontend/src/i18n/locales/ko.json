@@ -320,6 +320,39 @@
     "requestPackageSubject": "요금제 요청"
   },
   "dashboard": {
+    "room": {
+      "title": "설비 보기: {{facility}}",
+      "modePlan": "평면도",
+      "mode3d": "3D 모델",
+      "hint": "기계를 탭하세요",
+      "legend": {
+        "overdue": "기한 초과",
+        "soon": "기한 임박",
+        "ok": "정상"
+      },
+      "attention": "주의 필요",
+      "all": "모든 {{systems}}",
+      "none": "지금 주의가 필요한 항목이 없습니다.",
+      "overdueJobs": "기한 초과 작업: {{count}}",
+      "soonJobs": "기한 임박 작업: {{count}}",
+      "nextJob": "다음 작업: {{title}}, {{date}}",
+      "openJob": "작업 열기",
+      "allJobs": "모든 작업 보기",
+      "noKind": "유형이 선택되지 않음",
+      "chooseKind": "올바른 기계로 표시되도록 유형을 선택하세요.",
+      "askAdmin": "관리자에게 유형 선택을 요청하세요.",
+      "fallback": "이 기기에서는 3D 모델을 열 수 없어 평면도를 표시합니다.",
+      "retry3d": "3D 다시 시도",
+      "loadFailed": "설비 보기를 불러오지 못했습니다.",
+      "unplaced": "방에 표시되지 않음",
+      "chooseFacility": "설비 보기를 보려면 시설을 선택하세요."
+    },
+    "waiting": {
+      "title": "대기 중인 항목",
+      "empty": "대기 중인 항목이 없습니다.",
+      "loadFailed": "이 목록을 불러오지 못했습니다.",
+      "seeAll": "모두 보기"
+    },
     "title": "대시보드",
     "fleetOverview": "선단 개요",
     "liveTracking": "실시간 추적 및 분석",
@@ -763,6 +796,8 @@
     "systemButton": "이 시스템의 이력"
   },
   "facilities": {
+    "systemKind": "유형",
+    "systemKindNone": "설정 안 됨",
     "advancedModules": "고급 모듈",
     "slaModule": "SLA 모듈",
     "slaModuleDescription": "이 시설에 대해서만 SLA 구성 및 추적을 활성화합니다.",
@@ -3015,6 +3050,29 @@
   "lastActions": {
     "empty": "최근 활동이 없습니다.",
     "emptyHint": "유지보수 및 작업 지시 활동이 여기에 표시됩니다."
+  },
+  "systems": {
+    "kind": {
+      "dizel": "디젤 엔진",
+      "jenset": "발전기 세트",
+      "motor": "전동기",
+      "disli": "기어박스",
+      "pompa": "원심 펌프",
+      "yangin": "소방 펌프 세트",
+      "kompresor": "압축기 및 공기 탱크",
+      "separator": "분리기",
+      "dtank": "수직 탱크",
+      "ytank": "수평 탱크",
+      "esanjor": "판형 열교환기",
+      "kazan": "보일러",
+      "chiller": "칠러",
+      "ahu": "공조기",
+      "pano": "배전반",
+      "trafo": "변압기",
+      "nasel": "터빈 나셀(내부)",
+      "konveyor": "컨베이어 구간",
+      "palanga": "갠트리 크레인"
+    }
   },
   "terminology": {
     "facility": "시설",
