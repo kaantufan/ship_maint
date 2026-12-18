@@ -1,0 +1,101 @@
+@font-face {
+  font-family: "Neryth Display";
+  src: url("/assets/neryth-display-latin-ext.571b840666.woff2") format("woff2");
+  font-display: swap;
+  font-weight: 500 800;
+}
+
+@font-face {
+  font-family: "Neryth Sans";
+  src: url("/assets/neryth-sans-latin-ext.80ea976644.woff2") format("woff2");
+  font-display: swap;
+  font-weight: 400 800;
+}
+
+@font-face {
+  font-family: "Neryth Mono";
+  src: url("/assets/neryth-mono-latin-ext.d41eb887d6.woff2") format("woff2");
+  font-display: swap;
+  font-weight: 600;
+}
+
+:root {
+  color-scheme: dark;
+  color: #e9ecee;
+  background: #1e2532;
+  font-family: "Neryth Sans", system-ui, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  min-block-size: 100vh;
+  margin: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  color: #e9ecee;
+  background: #1e2532;
+}
+
+main {
+  inline-size: min(100%, 34rem);
+  padding: clamp(24px, 7vw, 48px);
+  border: 1px solid rgb(255 255 255 / 12%);
+  background: #232b39;
+}
+
+h1,
+p {
+  margin-block: 0 20px;
+}
+
+h1 {
+  font-family: "Neryth Display", system-ui, sans-serif;
+  font-size: clamp(2.4rem, 8vw, 3.4rem);
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  line-height: 1;
+}
+
+p {
+  color: rgb(233 236 238 / 72%);
+}
+
+nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+a {
+  min-inline-size: 7rem;
+  min-block-size: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px 22px;
+  border: 1px solid rgb(233 236 238 / 40%);
+  color: #e9ecee;
+  background: transparent;
+  font-family: "Neryth Mono", ui-monospace, monospace;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-decoration: none;
+  text-transform: uppercase;
+  transition: background-color 0.3s, color 0.3s, border-color 0.3s;
+}
+
+a:hover {
+  background: #e9ecee;
+  border-color: #e9ecee;
+  color: #0a0c0e;
+}
+
+a:focus-visible {
+  outline: 2px solid #56a0b2;
+  outline-offset: 3px;
+}
