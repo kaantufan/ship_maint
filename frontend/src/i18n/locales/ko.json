@@ -322,6 +322,11 @@
   "dashboard": {
     "room": {
       "resetView": "보기 초기화",
+      "truncated": "{{systems}}: 처음 {{count}}개만 표시합니다.",
+      "untyped": "유형이 없는 {{systems}}: {{count}}",
+      "pickKind": "유형 선택",
+      "noSystems": "이 시설에는 아직 등록된 {{systems}}이(가) 없습니다.",
+      "openFacility": "{{facility}} 페이지 열기",
       "title": "설비 보기: {{facility}}",
       "modePlan": "평면도",
       "mode3d": "3D 모델",
@@ -799,6 +804,7 @@
   "facilities": {
     "systemKind": "유형",
     "systemKindNone": "설정 안 됨",
+    "systemKindHelp": "대시보드의 3D 룸에서 어떤 기계로 표시될지 결정합니다.",
     "advancedModules": "고급 모듈",
     "slaModule": "SLA 모듈",
     "slaModuleDescription": "이 시설에 대해서만 SLA 구성 및 추적을 활성화합니다.",

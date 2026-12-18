@@ -366,6 +366,11 @@
   "dashboard": {
     "room": {
       "resetView": "Görünümü sıfırla",
+      "truncated": "İlk {{count}} {{systems}} gösteriliyor.",
+      "untyped": "Türü seçilmemiş {{systems}}: {{count}}",
+      "pickKind": "Tür seç",
+      "noSystems": "Bu tesiste henüz tanımlı {{systems}} yok.",
+      "openFacility": "{{facility}} sayfasını aç",
       "title": "Varlık görünümü · {{facility}}",
       "modePlan": "Kroki",
       "mode3d": "3B model",
@@ -843,6 +848,7 @@
   "facilities": {
     "systemKind": "Tür",
     "systemKindNone": "Seçilmedi",
+    "systemKindHelp": "Panodaki 3B odada hangi makine olarak görüneceğini belirler.",
     "advancedModules": "Gelişmiş modüller",
     "slaModule": "SLA modülü",
     "slaModuleDescription": "SLA yapılandırmasını ve takibini yalnızca bu tesis için etkinleştirin.",

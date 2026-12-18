@@ -498,6 +498,21 @@ describe('FacilityDetail responsive hierarchy actions', () => {
         expect(select).toHaveValue('');
     });
 
+    it('explains what the kind decides and refreshes the dashboard room once a system is saved', async () => {
+        mockSystemsAPI.create.mockResolvedValue({ success: true, data: {} });
+        const { queryClient } = renderPage();
+        const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Add System' }));
+        const select = screen.getByRole('combobox', { name: 'facilities.systemKind' });
+        expect(select).toHaveAccessibleDescription('facilities.systemKindHelp');
+        const nameInput = screen.getByPlaceholderText('facilities.systemNamePlaceholder');
+        fireEvent.change(nameInput, { target: { value: 'Boiler' } });
+        fireEvent.submit(nameInput.closest('form')!);
+
+        await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.dashboard.room('facility-1') }));
+    });
+
     it('sends the chosen kind when a system is added and null when none is chosen', async () => {
         mockSystemsAPI.create.mockResolvedValue({ success: true, data: {} });
         renderPage();

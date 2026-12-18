@@ -322,6 +322,11 @@
   "dashboard": {
     "room": {
       "resetView": "重置视图",
+      "truncated": "仅显示前 {{count}} 个{{systems}}。",
+      "untyped": "未选择类型的{{systems}}：{{count}}",
+      "pickKind": "选择类型",
+      "noSystems": "此设施尚未定义{{systems}}。",
+      "openFacility": "打开{{facility}}页面",
       "title": "资产视图：{{facility}}",
       "modePlan": "平面图",
       "mode3d": "3D 模型",
@@ -799,6 +804,7 @@
   "facilities": {
     "systemKind": "类型",
     "systemKindNone": "未设置",
+    "systemKindHelp": "决定其在仪表板 3D 机房中显示为哪种设备。",
     "advancedModules": "高级模块",
     "slaModule": "SLA 模块",
     "slaModuleDescription": "仅为此设施启用 SLA 配置和跟踪。",

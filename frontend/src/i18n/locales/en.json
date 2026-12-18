@@ -366,6 +366,11 @@
   "dashboard": {
     "room": {
       "resetView": "Reset view",
+      "truncated": "Showing the first {{count}} {{systems}}.",
+      "untyped": "{{systems}} without a type: {{count}}",
+      "pickKind": "Choose type",
+      "noSystems": "No {{systems}} are defined for this facility yet.",
+      "openFacility": "Open {{facility}} page",
       "title": "Asset view: {{facility}}",
       "modePlan": "Plan",
       "mode3d": "3D model",
@@ -843,6 +848,7 @@
   "facilities": {
     "systemKind": "Type",
     "systemKindNone": "Not set",
+    "systemKindHelp": "Decides which machine this appears as in the dashboard's 3D room.",
     "advancedModules": "Advanced modules",
     "slaModule": "SLA module",
     "slaModuleDescription": "Enable SLA configuration and tracking only for this facility.",
