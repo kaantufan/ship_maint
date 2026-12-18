@@ -509,6 +509,67 @@ if (!tenantNegativeConfigured) {
             });
         });
 
+        describe('dashboard room status: GET /dashboard/systems-status', () => {
+            type RoomResponse = { data: { systems: Array<{ id: string; kind: string | null; state: string; overdue: number; soon: number }> } };
+            const room = (who: 'A' | 'B', role: string, facilityId: string) =>
+                as(who, role, 'GET', `/api/v1/dashboard/systems-status?facilityId=${facilityId}`);
+            const addSystem = (t: SeededTenant, facilityId: string, name: string, extra: { kind?: string; deletedAt?: Date } = {}) =>
+                prisma.system.create({ data: { id: uuid(), companyId: t.companyId, facilityId, name: `${t.marker} ${name}`, ...extra } });
+            const addOpenWorkOrder = (t: SeededTenant, facilityId: string, systemId: string, status: 'OPEN' | 'COMPLETED', dueDate: Date) => {
+                const id = uuid();
+                return prisma.workOrder.create({
+                    data: { id, companyId: t.companyId, facilityId, systemId, workOrderNumber: `WO-${id.slice(0, 12)}`, title: `${t.marker} room wo`, status, dueDate, createdById: t.users.ADMIN },
+                });
+            };
+
+            it('reports the status of a facility to everyone assigned to it, from live rows only', async () => {
+                const sys = await addSystem(A, A.f1, 'room-engine', { kind: 'dizel' });
+                const quiet = await addSystem(A, A.f1, 'room-quiet');
+                const deleted = await addSystem(A, A.f1, 'room-deleted', { deletedAt: new Date() });
+                await addOpenWorkOrder(A, A.f1, sys.id, 'OPEN', new Date(Date.now() - 2 * 86_400_000));
+                await addOpenWorkOrder(A, A.f1, quiet.id, 'COMPLETED', new Date(Date.now() - 2 * 86_400_000));
+                await addOpenWorkOrder(A, A.f1, deleted.id, 'OPEN', new Date(Date.now() - 2 * 86_400_000));
+
+                for (const role of ['ADMIN', 'MANAGER', 'TECHNICIAN', 'VIEWER', 'REQUESTER']) {
+                    const res = await room('A', role, A.f1);
+                    expect(res.status, role).toBe(200);
+                    const systems = (JSON.parse(res.text) as RoomResponse).data.systems;
+                    expect(systems.find((entry) => entry.id === sys.id), role).toMatchObject({ kind: 'dizel', state: 'overdue', overdue: 1, soon: 0 });
+                    // A completed work order is not open work; a deleted system is not listed.
+                    expect(systems.find((entry) => entry.id === quiet.id), role).toMatchObject({ kind: null, state: 'ok' });
+                    expect(systems.some((entry) => entry.id === deleted.id), role).toBe(false);
+                    expect(res.text).not.toMatch(/assignedTo|cost/i);
+                }
+            });
+
+            it('answers one 404 for a facility of another tenant, an unassigned facility and an unknown id, and leaks nothing', async () => {
+                const secret = await addSystem(A, A.f2, 'room-f2-secret');
+                // Control: the tenant admin sees it, so the refusals below are about access.
+                const own = await room('A', 'ADMIN', A.f2);
+                expect(own.status).toBe(200);
+                expect(own.text).toContain(secret.id);
+
+                const refusals: Array<['A' | 'B', string, string]> = [
+                    ...['MANAGER', 'TECHNICIAN', 'VIEWER', 'REQUESTER'].map((role): ['A' | 'B', string, string] => ['A', role, A.f2]),
+                    ...['ADMIN', 'MANAGER', 'TECHNICIAN', 'VIEWER', 'REQUESTER'].map((role): ['A' | 'B', string, string] => ['B', role, A.f1]),
+                    ['B', 'ADMIN', A.f2],
+                    ['A', 'ADMIN', uuid()],
+                ];
+                for (const [who, role, facilityId] of refusals) {
+                    const res = await room(who, role, facilityId);
+                    expect(res.status, `${who} ${role} ${facilityId}`).toBe(404);
+                    expect(res.text).toContain('FACILITY_NOT_FOUND');
+                    expect(res.text).not.toContain(secret.id);
+                    expect(res.text).not.toContain(A.marker);
+                }
+            });
+
+            it('requires a facility', async () => {
+                const res = await as('A', 'ADMIN', 'GET', '/api/v1/dashboard/systems-status');
+                expect(res.status).toBe(400);
+            });
+        });
+
         describe('personnel / invitations: foreign facility or rank ids are refused', () => {
             it('POST /tenant-access (invitation) with a facility or operational rank of tenant A', async () => {
                 const aRank = uuid();

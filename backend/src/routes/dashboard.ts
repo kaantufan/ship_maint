@@ -658,4 +658,144 @@ router.get('/recent-actions', authenticate, async (req: Request, res: Response) 
     }
 });
 
+const ROOM_SYSTEM_LIMIT = 300;
+const ROOM_SOON_MS = 7 * 24 * 60 * 60 * 1000;
+
+type RoomNextJob = { id: string; workOrderNumber: string; title: string; dueDate: Date };
+type RoomSystem = {
+    id: string;
+    name: string;
+    kind: string | null;
+    overdue: number;
+    soon: number;
+    next: RoomNextJob | null;
+};
+
+// Per-system status for the dashboard room of one facility: three queries, no per-system lookups.
+// Overdue/soon count scheduled parts (utils/maintenanceDue.ts) plus open work orders (soon = due within 7 days).
+// Never selects assignees, costs or notes, so every role that can see the facility may read it.
+router.get('/systems-status', authenticate, async (req: Request, res: Response) => {
+    try {
+        const user = req.user!;
+        const db = getTenantPrisma(user.companyId);
+        const facilityId = parseOptionalFacilitySelector(req.query.facilityId);
+        if (!facilityId) {
+            res.status(400).json({ error: { code: 'FACILITY_REQUIRED', message: 'facilityId is required' } });
+            return;
+        }
+        const accessibleFacilityIds = await getAccessibleFacilityIds(db, user);
+        try {
+            await assertEntityFacilityAccess(db, user, facilityId, accessibleFacilityIds);
+        } catch (error) {
+            // A foreign, inactive and unknown facility all answer alike, so nothing about them leaks.
+            if (error instanceof FacilityScopeError && error.status === 403) {
+                res.status(404).json({ error: { code: 'FACILITY_NOT_FOUND', message: 'Facility not found' } });
+                return;
+            }
+            throw error;
+        }
+
+        const ck = cacheKey(
+            user.companyId,
+            'dashboard',
+            'room',
+            isAdminRole(user.role) ? 'admin' : user.id,
+            facilityScopeFingerprint(accessibleFacilityIds),
+            facilityId
+        );
+        const cached = cache.get<unknown>(ck);
+        if (cached) {
+            res.json({ success: true, data: cached });
+            return;
+        }
+
+        const now = new Date();
+        const rows = await db.system.findMany({
+            where: { facilityId, deletedAt: null },
+            select: { id: true, name: true, kind: true },
+            orderBy: [{ name: 'asc' }, { id: 'asc' }],
+            take: ROOM_SYSTEM_LIMIT + 1,
+        });
+        const truncated = rows.length > ROOM_SYSTEM_LIMIT;
+        const systems = new Map<string, RoomSystem>(rows.slice(0, ROOM_SYSTEM_LIMIT).map((row) => [
+            row.id,
+            { id: row.id, name: row.name, kind: row.kind, overdue: 0, soon: 0, next: null },
+        ]));
+        const systemIds = [...systems.keys()];
+
+        const [parts, workOrders] = systemIds.length === 0 ? [[], []] : await Promise.all([
+            db.part.findMany({
+                where: {
+                    deletedAt: null,
+                    systemId: { in: systemIds },
+                    OR: [{ nextMaintenanceDate: { not: null } }, HOURS_TRACKED_WHERE],
+                },
+                select: {
+                    systemId: true,
+                    nextMaintenanceDate: true,
+                    warningDaysBefore: true,
+                    runningHoursEnabled: true,
+                    currentRunningHours: true,
+                    nextMaintenanceHours: true,
+                    warningHoursBefore: true,
+                },
+            }),
+            db.workOrder.findMany({
+                where: {
+                    facilityId,
+                    deletedAt: null,
+                    status: { in: ['OPEN', 'IN_PROGRESS'] },
+                    dueDate: { lte: new Date(now.getTime() + ROOM_SOON_MS) },
+                    // A work order belongs to its own system, else to the system of its part.
+                    OR: [
+                        { systemId: { in: systemIds } },
+                        { systemId: null, part: { deletedAt: null, systemId: { in: systemIds } } },
+                    ],
+                },
+                select: {
+                    id: true,
+                    workOrderNumber: true,
+                    title: true,
+                    dueDate: true,
+                    systemId: true,
+                    part: { select: { systemId: true } },
+                },
+                orderBy: [{ dueDate: 'asc' }, { id: 'asc' }],
+            }),
+        ]);
+
+        for (const part of parts) {
+            const { status } = maintenanceDueState(part, now);
+            const entry = systems.get(part.systemId);
+            if (!entry) continue;
+            if (status === 'OVERDUE') entry.overdue += 1;
+            else if (status === 'DUE_SOON') entry.soon += 1;
+        }
+        for (const wo of workOrders) {
+            const entry = systems.get(wo.systemId ?? wo.part?.systemId ?? '');
+            if (!entry || !wo.dueDate) continue;
+            if (wo.dueDate.getTime() < now.getTime()) entry.overdue += 1;
+            else entry.soon += 1;
+            // Rows arrive earliest first, so the first one seen is the next job.
+            entry.next ??= { id: wo.id, workOrderNumber: wo.workOrderNumber, title: wo.title, dueDate: wo.dueDate };
+        }
+
+        const data = {
+            truncated,
+            systems: [...systems.values()].map((entry) => ({
+                ...entry,
+                state: entry.overdue > 0 ? 'overdue' : entry.soon > 0 ? 'soon' : 'ok',
+            })),
+        };
+        cache.set(ck, data, 30);
+        res.json({ success: true, data });
+    } catch (error) {
+        if (sendDashboardScopeError(res, error)) return;
+        logger.error('Error fetching systems status', { error });
+        res.status(500).json({
+            error: { code: 'DASHBOARD_SYSTEMS_STATUS_FAILED', message: 'Failed to fetch systems status' },
+        });
+    }
+});
+
 export default router;

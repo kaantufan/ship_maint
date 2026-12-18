@@ -993,6 +993,8 @@ model System {
   id          String    @id @default(uuid())
   name        String
   description String?
+  // Dashboard room template key (shared SYSTEM_KINDS); null renders as a neutral box.
+  kind        String?   @db.VarChar(32)
   deletedAt   DateTime?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
