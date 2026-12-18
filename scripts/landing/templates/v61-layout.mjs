@@ -164,7 +164,7 @@ function renderFooter({ locale, routeId }) {
     <div class="foot-grid">
       <div class="foot-brand">
         <div class="b">${brandMark('nmf')}<span>Neryth</span></div>
-        <p class="pitch">${bilingual('Gemiler için planlı bakım yazılımı.', 'Planned maintenance software for ships.')}</p>
+        <p class="pitch">${bilingual('Planlı bakım yönetimi yazılımı.', 'Planned maintenance management software.')}</p>
         <p class="foot-founders" data-founding-team>${bilingual('Co-founders', 'Co-founders')}: ${founderNames}</p>
         <div class="foot-news">
           <div class="lab">${bilingual('Ürün notları', 'Product notes')}</div>
