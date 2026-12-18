@@ -170,8 +170,8 @@ async function writeGeneratedMetaFiles(outDir, fsOps, routes, documents, assetMa
     start_url: '/en/',
     scope: '/',
     display: 'browser',
-    theme_color: '#FBF8F1',
-    background_color: '#FBF8F1',
+    theme_color: '#1E2532',
+    background_color: '#1E2532',
     icons: [
       { src: `/${assetMap['generated/favicon-192.png']}`, sizes: '192x192', type: 'image/png', purpose: 'any' },
       { src: `/${assetMap['generated/favicon-512.png']}`, sizes: '512x512', type: 'image/png', purpose: 'any' },

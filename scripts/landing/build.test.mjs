@@ -203,7 +203,9 @@ test('pricing publishes package list prices, add-ons and worked examples from th
   const pagesCssFile = result.files.find((file) => /^assets\/pages\.[a-f0-9]{10}\.css$/.test(file));
   assert.ok(pagesCssFile, 'hashed pricing stylesheet');
   const pagesCss = await readFile(path.join(outDir, pagesCssFile), 'utf8');
-  assert.match(pagesCss, /@keyframes pricing-morph/);
+  // the dark pricing table is calm: no looping background animation, no light-cream surface
+  assert.doesNotMatch(pagesCss, /@keyframes pricing-morph|rgba\(251,248,241/);
+  assert.match(pagesCss, /\.pricing-table-shell/);
   assert.match(pagesCss, /prefers-reduced-motion:reduce/);
   assert.equal(result.releaseGate.status, 'GO');
 });

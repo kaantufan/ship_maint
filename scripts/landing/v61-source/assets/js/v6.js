@@ -95,32 +95,6 @@
     setTimeout(check, 350);
   })();
 
-  /* ---------- parallax (photo bands) — skipped under reduced motion ---------- */
-  var plx = [].slice.call(document.querySelectorAll('[data-plx]'));
-  if (plx.length && !reduce) {
-    var tick = false;
-    function run() {
-      tick = false;
-      if (root.getAttribute('data-anim') === 'off' || document.hidden) {
-        plx.forEach(function (el) { el.style.transform = ''; });
-        return;
-      }
-      var vh = window.innerHeight;
-      plx.forEach(function (el) {
-        var r = el.parentElement.getBoundingClientRect();
-        if (r.bottom < 0 || r.top > vh) return;
-        var p = (r.top + r.height / 2 - vh / 2) / (vh / 2 + r.height / 2);
-        var amp = parseFloat(el.getAttribute('data-plx')) || 6;
-        el.style.transform = 'translateY(' + (p * amp).toFixed(2) + '%)';
-      });
-    }
-    function onScroll() { if (!tick) { tick = true; requestAnimationFrame(run); } }
-    window.addEventListener('scroll', onScroll, { passive: true });
-    window.addEventListener('resize', onScroll, { passive: true });
-    document.addEventListener('visibilitychange', onScroll);
-    run();
-  }
-
   /* ---------- scrollspy for .secnav ---------- */
   var secnav = document.querySelector('.secnav');
   if (secnav) {
@@ -247,26 +221,6 @@
       }
     }
 
-    /* pointer position drives the aperture pupil and the blueprint tilt */
-    if (!reduce && (document.querySelector('.sd-eye') || prints.length)) {
-      window.addEventListener('pointermove', function (event) {
-        var x = (event.clientX / (window.innerWidth || 1)) * 2 - 1;
-        var y = (event.clientY / (window.innerHeight || 1)) * 2 - 1;
-        root.style.setProperty('--ptr-x', x.toFixed(3));
-        root.style.setProperty('--ptr-y', y.toFixed(3));
-        root.style.setProperty('--eye-x', (x * 10).toFixed(2));
-        root.style.setProperty('--eye-y', (y * 8).toFixed(2));
-      }, { passive: true });
-    }
   })();
 
-  /* ---------- deliberate fallback when photography fails ---------- */
-  document.querySelectorAll('.band-photo img, .ph-frame img, .outro .bgph img').forEach(function (img) {
-    function fail() {
-      var host = img.closest('.band-photo') || img.closest('.ph-frame') || img.closest('.outro');
-      if (host) host.classList.add('img-fail');
-    }
-    if (img.complete && img.naturalWidth === 0) fail();
-    else img.addEventListener('error', fail);
-  });
 })();

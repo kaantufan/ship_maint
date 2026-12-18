@@ -145,7 +145,7 @@ export function validateLandingContract(contract = LANDING_CONTRACT) {
     }
   }
 
-  if (Object.keys(contract.approvedImages).length !== 6) fail('approved image manifest must contain six photographs');
+  if (Object.keys(contract.approvedImages).length !== 1) fail('approved image manifest must contain only the share-image photograph');
   for (const [file, hash] of Object.entries(contract.approvedImages)) {
     assertSourcePath(`img/${file}`, /^img\/(?:[a-z-]+|roles\/[a-z-]+|sectors\/[a-z-]+)\.jpg$/, `approved image ${file}`);
     if (!/^[a-f0-9]{64}$/.test(hash)) fail(`approved image ${file} has an invalid SHA-256`);
@@ -153,5 +153,5 @@ export function validateLandingContract(contract = LANDING_CONTRACT) {
 
   validateMobileApp();
 
-  return Object.freeze({ locales: 2, routes: 16, pages: 8, images: 6, founders: 2, availability: contract.availability.stage });
+  return Object.freeze({ locales: 2, routes: 16, pages: 8, images: 1, founders: 2, availability: contract.availability.stage });
 }

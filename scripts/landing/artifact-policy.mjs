@@ -16,13 +16,11 @@ const PRIVATE_PUBLIC_SOURCE_FILES = new Set();
 const APPROVED_PUBLIC_DOT_PATHS = new Set(['.well-known/security.txt']);
 const BINARY_EXTENSIONS = new Set(['.avif', '.webp', '.jpg', '.png', '.woff2', '.ico']);
 const SOURCE_BINARY_PATTERNS = Object.freeze([
-  /(?:^|\/)img\/(?:hero|manifesto|end-frame)\.jpg$/,
-  /(?:^|\/)img\/roles\/(?:product-engineering|product-strategy)\.jpg$/,
-  /(?:^|\/)img\/sectors\/denizcilik\.jpg$/,
+  /(?:^|\/)img\/hero\.jpg$/,
   /(?:^|\/)fonts\/neryth-(?:display|mono|sans)-latin-ext\.woff2$/,
 ]);
 const PUBLIC_BINARY_PATTERNS = Object.freeze([
-  /^assets\/(?:hero|manifesto|end-frame|product-engineering|product-strategy|denizcilik)\.[a-f0-9]{10}\.jpg$/,
+  /^assets\/hero\.[a-f0-9]{10}\.jpg$/,
   /^assets\/neryth-(?:display|mono|sans)-latin-ext\.[a-f0-9]{10}\.woff2$/,
   /^assets\/favicon-(?:192|512)\.[a-f0-9]{10}\.png$/,
   /^assets\/favicon\.[a-f0-9]{10}\.ico$/,

@@ -303,8 +303,11 @@ test('all local resources resolve with exact image and font MIME types', async (
   const resources = await page.locator('script[src], img[src], link[href^="/assets/"]').evaluateAll((nodes) => nodes.map((node) => node.getAttribute('src') || node.getAttribute('href')).filter(Boolean));
   expect(resources.length).toBeGreaterThan(5);
   for (const resource of resources) expect((await request.get(resource!)).status(), resource!).toBe(200);
-  const jpeg = resources.find((resource) => resource?.endsWith('.jpg'));
+  // no page shows a photograph any more; the share image is the one jpeg that stays published
+  expect(resources.filter((resource) => resource?.endsWith('.jpg'))).toEqual([]);
+  const shareImage = await page.locator('meta[property="og:image"]').getAttribute('content');
+  const jpeg = new URL(shareImage!).pathname;
   const font = resources.find((resource) => resource?.endsWith('.woff2'));
-  expect((await request.get(jpeg!)).headers()['content-type']).toContain('image/jpeg');
+  expect((await request.get(jpeg)).headers()['content-type']).toContain('image/jpeg');
   expect((await request.get(font!)).headers()['content-type']).toContain('font/woff2');
 });

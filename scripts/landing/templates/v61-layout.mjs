@@ -80,6 +80,11 @@ const PAGE_LABELS = Object.freeze({
   ...LEGAL_LABELS,
 });
 
+// The opening's logo: a rounded "N" on a teal-to-navy tile (ids are per placement).
+function brandMark(id) {
+  return `<svg viewBox="0 0 1024 1024" aria-hidden="true" focusable="false"><defs><linearGradient id="${id}t" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0E7490"/><stop offset="1" stop-color="#0B2A40"/></linearGradient><linearGradient id="${id}n" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#A5F3FC"/></linearGradient></defs><rect width="1024" height="1024" rx="224" fill="url(#${id}t)"/><path d="M306 730V294C306 520 718 504 718 730V294" fill="none" stroke="url(#${id}n)" stroke-width="132" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+}
+
 function currentAttribute(routeId, candidate) {
   return routeId === candidate ? ' aria-current="page"' : '';
 }
@@ -109,7 +114,7 @@ function renderHeader({ locale, routeId }) {
 
   return `<nav class="nav" aria-label="${locale === 'tr' ? 'Ana navigasyon' : 'Primary navigation'}">
   <div class="nav-row">
-    <a href="${home}" class="brand"${currentAttribute(routeId, 'home')}>NERYTH ${bilingual('Planlı Bakım', 'Planned Maintenance').replace('class="L-tr"', 'class="tag L-tr"').replace('class="L-en"', 'class="tag L-en"')}</a>
+    <a href="${home}" class="brand"${currentAttribute(routeId, 'home')}>${brandMark('nmh')}<span>Neryth</span>${bilingual('Planlı Bakım', 'Planned Maintenance').replace('class="L-tr"', 'class="tag L-tr"').replace('class="L-en"', 'class="tag L-en"')}</a>
     <ul class="nav-links">
       <li><a href="${product}"${currentAttribute(routeId, 'product')}>${bilingual('Ürün', 'Product')}</a></li>
       <li><a href="${solutions}"${currentAttribute(routeId, 'solutions')}>${bilingual('Çözümler', 'Solutions')}</a></li>
@@ -118,9 +123,9 @@ function renderHeader({ locale, routeId }) {
       <li><a href="${about}"${currentAttribute(routeId, 'about')}>${bilingual('Hakkımızda', 'About')}</a></li>
     </ul>
     <div class="nav-cta">
-      ${renderLanguageSwitch(locale, routeId)}
       <a href="${appLogin}" class="lnk nav-login">${bilingual('Giriş', 'Log in')}</a>
       <a href="${contact}" class="btn btn-accent">${bilingual('Tanıtım görüşmesi isteyin', 'Request a walkthrough')} <span class="ar">→</span></a>
+      ${renderLanguageSwitch(locale, routeId)}
       <button class="nav-burger" id="burger" type="button" aria-label="${locale === 'tr' ? 'Menü' : 'Menu'}" aria-controls="drawer" aria-expanded="false">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
       </button>
@@ -158,7 +163,7 @@ function renderFooter({ locale, routeId }) {
   <div class="rail">
     <div class="foot-grid">
       <div class="foot-brand">
-        <div class="b">NERYTH</div>
+        <div class="b">${brandMark('nmf')}<span>Neryth</span></div>
         <p class="pitch">${bilingual('Gemiler için planlı bakım yazılımı.', 'Planned maintenance software for ships.')}</p>
         <p class="foot-founders" data-founding-team>${bilingual('Co-founders', 'Co-founders')}: ${founderNames}</p>
         <div class="foot-news">
@@ -333,7 +338,8 @@ ${renderFooter({ locale, routeId })}`, locale), locale);
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#FBF8F1">
+  <meta name="theme-color" content="#0A0C0E">
+  <meta name="color-scheme" content="dark">
   <title>${escapeHtml(title)}</title>
   <meta name="description" content="${escapeHtml(description)}">
   <link rel="canonical" href="${SITE_ORIGIN}${canonicalPath}">
