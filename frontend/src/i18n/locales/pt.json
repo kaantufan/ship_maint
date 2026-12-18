@@ -320,6 +320,40 @@
     "requestPackageSubject": "Solicitação de pacote"
   },
   "dashboard": {
+    "room": {
+      "resetView": "Redefinir visualização",
+      "title": "Visão de ativos: {{facility}}",
+      "modePlan": "Planta",
+      "mode3d": "Modelo 3D",
+      "hint": "Toque em uma máquina",
+      "legend": {
+        "overdue": "Atrasado",
+        "soon": "Vence em breve",
+        "ok": "Em dia"
+      },
+      "attention": "Precisam de atenção",
+      "all": "Ver tudo: {{systems}}",
+      "none": "Nada precisa de atenção agora.",
+      "overdueJobs": "Serviços atrasados: {{count}}",
+      "soonJobs": "Vencem em breve: {{count}}",
+      "nextJob": "Próximo serviço: {{title}}, {{date}}",
+      "openJob": "Abrir serviço",
+      "allJobs": "Ver todos os serviços",
+      "noKind": "Nenhum tipo escolhido",
+      "chooseKind": "Escolha um tipo para que apareça como a máquina correta.",
+      "askAdmin": "Peça a um administrador que escolha um tipo.",
+      "fallback": "Não foi possível abrir o modelo 3D neste dispositivo; mostrando a planta.",
+      "retry3d": "Tentar 3D novamente",
+      "loadFailed": "Não foi possível carregar a visão de ativos.",
+      "unplaced": "Não exibidos na sala",
+      "chooseFacility": "Escolha uma instalação para ver sua visão de ativos."
+    },
+    "waiting": {
+      "title": "Aguardando você",
+      "empty": "Nada aguarda você.",
+      "loadFailed": "Não foi possível carregar esta lista.",
+      "seeAll": "Ver tudo"
+    },
     "title": "Painel",
     "fleetOverview": "Visao geral da frota",
     "liveTracking": "Rastreamento ao vivo e analises",
@@ -763,6 +797,8 @@
     "systemButton": "Histórico deste sistema"
   },
   "facilities": {
+    "systemKind": "Tipo",
+    "systemKindNone": "Não definido",
     "advancedModules": "Módulos avançados",
     "slaModule": "Módulo SLA",
     "slaModuleDescription": "Ative a configuração e o acompanhamento de SLA apenas para esta instalação.",
@@ -3015,6 +3051,29 @@
   "lastActions": {
     "empty": "Sem atividade recente.",
     "emptyHint": "Atividades de manutenção e ordens de serviço aparecerão aqui."
+  },
+  "systems": {
+    "kind": {
+      "dizel": "Motor a diesel",
+      "jenset": "Grupo gerador",
+      "motor": "Motor elétrico",
+      "disli": "Caixa de engrenagens",
+      "pompa": "Bomba centrífuga",
+      "yangin": "Conjunto de bombas de incêndio",
+      "kompresor": "Compressor e reservatório de ar",
+      "separator": "Separador",
+      "dtank": "Tanque vertical",
+      "ytank": "Tanque horizontal",
+      "esanjor": "Trocador de calor de placas",
+      "kazan": "Caldeira",
+      "chiller": "Chiller",
+      "ahu": "Unidade de tratamento de ar",
+      "pano": "Painel elétrico",
+      "trafo": "Transformador",
+      "nasel": "Nacele de turbina (interior)",
+      "konveyor": "Seção de transportador",
+      "palanga": "Pórtico rolante"
+    }
   },
   "terminology": {
     "facility": "Instalação",

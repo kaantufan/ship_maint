@@ -43,6 +43,8 @@ import LastActions from '../components/LastActions';
 import QuickActionsBar from "../components/QuickActionsBar";
 import SetupChecklist from "../components/SetupChecklist";
 import DashboardToday from '../components/dashboard/DashboardToday';
+import DashboardRoom from '../components/dashboard/DashboardRoom';
+import WaitingList from '../components/dashboard/WaitingList';
 import ErrorState, { RefreshFailedNotice } from '../components/ui/ErrorState';
 import { getWidgetsForSector } from "../config/dashboardWidgetRegistry";
 import { formatDateTime } from '../lib/format';
@@ -315,6 +317,10 @@ export default function Dashboard() {
             <PersonalAssistant />
 
             {!setupComplete && <QuickActionsBar />}
+
+            <DashboardRoom facility={currentFacility} />
+
+            <WaitingList facilityId={facilityId} />
 
             <DashboardToday
                 overdue={overdue}

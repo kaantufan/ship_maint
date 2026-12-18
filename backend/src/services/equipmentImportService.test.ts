@@ -395,14 +395,16 @@ describe('copy from another facility', () => {
     });
 
     it('copies structure and settings without history: counters at 0, next due from today, tracking off', async () => {
-        tx.system.findMany.mockResolvedValue([{ name: 'Main engine', description: 'ME', parts: [sourcePart] }]);
+        tx.system.findMany.mockResolvedValue([{ name: 'Main engine', description: 'ME', kind: 'dizel', parts: [sourcePart] }]);
         const candidates = await loadCopyCandidates(tx as unknown as TenantPrismaClient, 'facility-2');
 
         expect(tx.facility.findFirst).toHaveBeenCalledWith({ where: { id: 'facility-2', deletedAt: null, isActive: true }, select: { id: true } });
+        expect(tx.system.findMany.mock.calls[0][0].select.kind).toBe(true);
         expect(candidates).toEqual([{
             rowNumber: 1,
             systemName: 'Main engine',
             systemDescription: 'ME',
+            systemKind: 'dizel',
             name: 'Injector',
             partNumber: 'FI-1',
             issues: [],
@@ -428,12 +430,12 @@ describe('copy from another facility', () => {
 
     it('writes the copy in one transaction with its audit entry', async () => {
         tx.system.findMany
-            .mockResolvedValueOnce([{ name: 'Main engine', description: 'ME', parts: [sourcePart] }])
+            .mockResolvedValueOnce([{ name: 'Main engine', description: 'ME', kind: 'dizel', parts: [sourcePart] }])
             .mockResolvedValueOnce([]);
         const outcome = await copyFacilityEquipment(tenantDb(tx), { ...WRITE, duplicates: 'skip', sourceFacilityId: 'facility-2' });
 
         expect(outcome).toMatchObject({ outcome: 'written', result: { partsCreated: 1, systemsCreated: 1, trackingOff: 1 } });
-        expect(tx.system.createMany.mock.calls[0][0].data[0]).toMatchObject({ name: 'Main engine', description: 'ME', facilityId: 'facility-1' });
+        expect(tx.system.createMany.mock.calls[0][0].data[0]).toMatchObject({ name: 'Main engine', description: 'ME', kind: 'dizel', facilityId: 'facility-1' });
         expect(tx.activityLog.create.mock.calls[0][0].data).toMatchObject({
             entityType: 'EquipmentCopy',
             metadata: expect.objectContaining({ sourceFacilityId: 'facility-2' }),

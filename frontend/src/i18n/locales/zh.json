@@ -320,6 +320,40 @@
     "requestPackageSubject": "套餐申请"
   },
   "dashboard": {
+    "room": {
+      "resetView": "重置视图",
+      "title": "资产视图：{{facility}}",
+      "modePlan": "平面图",
+      "mode3d": "3D 模型",
+      "hint": "点按一台设备",
+      "legend": {
+        "overdue": "已逾期",
+        "soon": "即将到期",
+        "ok": "正常"
+      },
+      "attention": "需要关注",
+      "all": "全部{{systems}}",
+      "none": "目前没有需要关注的项目。",
+      "overdueJobs": "逾期工单：{{count}}",
+      "soonJobs": "即将到期：{{count}}",
+      "nextJob": "下一项工作：{{title}}，{{date}}",
+      "openJob": "打开工单",
+      "allJobs": "查看全部工单",
+      "noKind": "未选择类型",
+      "chooseKind": "请选择类型，以便显示为正确的设备。",
+      "askAdmin": "请联系管理员选择类型。",
+      "fallback": "此设备无法打开 3D 模型，正在显示平面图。",
+      "retry3d": "重试 3D",
+      "loadFailed": "无法加载资产视图。",
+      "unplaced": "未在机房中显示",
+      "chooseFacility": "请选择一个设施以查看其资产视图。"
+    },
+    "waiting": {
+      "title": "等你处理",
+      "empty": "没有等你处理的事项。",
+      "loadFailed": "无法加载此列表。",
+      "seeAll": "查看全部"
+    },
     "title": "仪表盘",
     "fleetOverview": "船队概览",
     "liveTracking": "实时跟踪与分析",
@@ -763,6 +797,8 @@
     "systemButton": "此系统的历史"
   },
   "facilities": {
+    "systemKind": "类型",
+    "systemKindNone": "未设置",
     "advancedModules": "高级模块",
     "slaModule": "SLA 模块",
     "slaModuleDescription": "仅为此设施启用 SLA 配置和跟踪。",
@@ -3015,6 +3051,29 @@
   "lastActions": {
     "empty": "无近期活动。",
     "emptyHint": "维护和工单活动将显示在此处。"
+  },
+  "systems": {
+    "kind": {
+      "dizel": "柴油机",
+      "jenset": "发电机组",
+      "motor": "电动机",
+      "disli": "齿轮箱",
+      "pompa": "离心泵",
+      "yangin": "消防泵组",
+      "kompresor": "压缩机及储气罐",
+      "separator": "分离器",
+      "dtank": "立式储罐",
+      "ytank": "卧式储罐",
+      "esanjor": "板式换热器",
+      "kazan": "锅炉",
+      "chiller": "冷水机组",
+      "ahu": "空气处理机组",
+      "pano": "配电柜",
+      "trafo": "变压器",
+      "nasel": "风机机舱（内部）",
+      "konveyor": "输送机段",
+      "palanga": "门式起重机"
+    }
   },
   "terminology": {
     "facility": "设施",

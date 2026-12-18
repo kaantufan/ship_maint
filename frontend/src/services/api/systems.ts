@@ -1,4 +1,13 @@
+import type { SystemKind } from '@shared/types';
 import api from '../client';
+
+/** `kind` picks the machine drawn for the system on the dashboard; null clears it. */
+export interface SystemInput {
+    name?: string;
+    description?: string;
+    kind?: SystemKind | null;
+    facilityId?: string;
+}
 
 export const systemsAPI = {
     getByFacility: async (facilityId: string) => {
@@ -13,11 +22,11 @@ export const systemsAPI = {
         const { data } = await api.get(`/systems/${id}`);
         return data;
     },
-    create: async (systemData: any) => {
+    create: async (systemData: SystemInput) => {
         const { data } = await api.post('/systems', systemData);
         return data;
     },
-    update: async (id: string, systemData: any) => {
+    update: async (id: string, systemData: SystemInput) => {
         const { data } = await api.put(`/systems/${id}`, systemData);
         return data;
     },

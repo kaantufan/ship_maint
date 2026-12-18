@@ -1,4 +1,22 @@
+import type { SystemKind } from '@shared/types';
 import api from '../client';
+
+export type RoomSystemState = 'overdue' | 'soon' | 'ok';
+
+export interface RoomSystem {
+    id: string;
+    name: string;
+    kind: SystemKind | null;
+    state: RoomSystemState;
+    overdue: number;
+    soon: number;
+    next: { id: string; workOrderNumber: string; title: string; dueDate: string } | null;
+}
+
+export interface SystemsStatusResponse {
+    success: boolean;
+    data: { truncated: boolean; systems: RoomSystem[] };
+}
 
 export const dashboardAPI = {
     getStats: async (facilityId?: string) => {
@@ -33,7 +51,11 @@ export const dashboardAPI = {
     getRecentActions: async (facilityId?: string) => {
         const { data } = await api.get('/dashboard/recent-actions', { params: facilityId ? { facilityId } : undefined });
         return data;
-    }
+    },
+    getSystemsStatus: async (facilityId: string): Promise<SystemsStatusResponse> => {
+        const { data } = await api.get<SystemsStatusResponse>('/dashboard/systems-status', { params: { facilityId } });
+        return data;
+    },
 };
 
 export const fleetAPI = {

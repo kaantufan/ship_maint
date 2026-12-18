@@ -320,6 +320,40 @@
     "requestPackageSubject": "Paketanfrage"
   },
   "dashboard": {
+    "room": {
+      "resetView": "Ansicht zurücksetzen",
+      "title": "Anlagenansicht: {{facility}}",
+      "modePlan": "Grundriss",
+      "mode3d": "3D-Modell",
+      "hint": "Maschine antippen",
+      "legend": {
+        "overdue": "Überfällig",
+        "soon": "Bald fällig",
+        "ok": "Im Plan"
+      },
+      "attention": "Braucht Aufmerksamkeit",
+      "all": "Alle {{systems}}",
+      "none": "Im Moment braucht nichts Aufmerksamkeit.",
+      "overdueJobs": "Überfällige Aufträge: {{count}}",
+      "soonJobs": "Bald fällig: {{count}}",
+      "nextJob": "Nächster Auftrag: {{title}}, {{date}}",
+      "openJob": "Auftrag öffnen",
+      "allJobs": "Alle Aufträge anzeigen",
+      "noKind": "Kein Typ gewählt",
+      "chooseKind": "Wählen Sie einen Typ, damit die richtige Maschine dargestellt wird.",
+      "askAdmin": "Bitten Sie einen Administrator, einen Typ zu wählen.",
+      "fallback": "Das 3D-Modell konnte auf diesem Gerät nicht geöffnet werden; der Grundriss wird angezeigt.",
+      "retry3d": "3D erneut versuchen",
+      "loadFailed": "Die Anlagenansicht konnte nicht geladen werden.",
+      "unplaced": "Nicht im Raum dargestellt",
+      "chooseFacility": "Wählen Sie einen Standort, um die Anlagenansicht zu sehen."
+    },
+    "waiting": {
+      "title": "Wartet auf Sie",
+      "empty": "Nichts wartet auf Sie.",
+      "loadFailed": "Diese Liste konnte nicht geladen werden.",
+      "seeAll": "Alle anzeigen"
+    },
     "title": "Dashboard",
     "fleetOverview": "Flottenubersicht",
     "liveTracking": "Live-Tracking und Analysen",
@@ -763,6 +797,8 @@
     "systemButton": "Verlauf dieses Systems"
   },
   "facilities": {
+    "systemKind": "Typ",
+    "systemKindNone": "Nicht festgelegt",
     "advancedModules": "Erweiterte Module",
     "slaModule": "SLA-Modul",
     "slaModuleDescription": "SLA-Konfiguration und -Überwachung nur für diese Anlage aktivieren.",
@@ -3015,6 +3051,29 @@
   "lastActions": {
     "empty": "Keine aktuellen Aktivitäten.",
     "emptyHint": "Wartungs- und Arbeitsauftragsaktivitäten erscheinen hier."
+  },
+  "systems": {
+    "kind": {
+      "dizel": "Dieselmotor",
+      "jenset": "Generatorsatz",
+      "motor": "Elektromotor",
+      "disli": "Getriebe",
+      "pompa": "Kreiselpumpe",
+      "yangin": "Feuerlöschpumpensatz",
+      "kompresor": "Kompressor mit Druckluftbehälter",
+      "separator": "Separator",
+      "dtank": "Stehender Tank",
+      "ytank": "Liegender Tank",
+      "esanjor": "Plattenwärmetauscher",
+      "kazan": "Kessel",
+      "chiller": "Kaltwassersatz (Chiller)",
+      "ahu": "Raumlufttechnisches Gerät",
+      "pano": "Schaltschrank",
+      "trafo": "Transformator",
+      "nasel": "Turbinengondel (innen)",
+      "konveyor": "Förderbandabschnitt",
+      "palanga": "Portalkran"
+    }
   },
   "terminology": {
     "facility": "Anlage",

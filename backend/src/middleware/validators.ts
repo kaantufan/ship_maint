@@ -107,16 +107,31 @@ export const validateFacilityUpdate = [
         .withMessage('isActive must be a boolean')
 ];
 
+// Runtime copy of SYSTEM_KINDS from shared/types: the backend cannot resolve the shared source at
+// runtime (only its built dist), and shared/dist is stale in some trees. systemKind.test.ts keeps them equal.
+export const SYSTEM_KINDS: readonly string[] = [
+    'dizel', 'jenset', 'motor', 'disli', 'pompa', 'yangin', 'kompresor', 'separator', 'dtank', 'ytank',
+    'esanjor', 'kazan', 'chiller', 'ahu', 'pano', 'trafo', 'nasel', 'konveyor', 'palanga',
+];
+
+// Only null, undefined and '' mean "no kind" (the routes store them as null); 0 or false must not clear it.
+const validateSystemKind = () => body('kind')
+    .optional({ values: 'null' })
+    .custom((value) => value === '' || (typeof value === 'string' && SYSTEM_KINDS.includes(value)))
+    .withMessage('kind must be one of the known system kinds');
+
 // System validations
 export const validateSystemCreate = [
     validateRequiredString('name'),
     validateOptionalString('description', 1000),
-    validateUUID('facilityId', 'body')
+    validateUUID('facilityId', 'body'),
+    validateSystemKind()
 ];
 
 export const validateSystemUpdate = [
     validateOptionalString('name'),
-    validateOptionalString('description', 1000)
+    validateOptionalString('description', 1000),
+    validateSystemKind()
 ];
 
 // 100 years: a larger interval makes the next due date unrepresentable (Invalid Date).

@@ -87,6 +87,12 @@ vi.mock('../components/DashboardCalendar', () => ({
     ),
 }));
 vi.mock('../components/LastActions', () => ({ default: () => <div data-testid="last-actions" /> }));
+vi.mock('../components/dashboard/DashboardRoom', () => ({
+    default: ({ facility }: { facility: { id: string } | null }) => <section data-testid="dashboard-room" data-facility={facility?.id} />,
+}));
+vi.mock('../components/dashboard/WaitingList', () => ({
+    default: ({ facilityId }: { facilityId?: string }) => <section data-testid="waiting-list" data-facility={facilityId} />,
+}));
 vi.mock('../components/dashboard/PredictiveWidgets', () => ({ default: () => <div data-testid="predictive-widgets" /> }));
 vi.mock('../components/dashboard/DashboardToday', () => ({
     default: ({ overdue, overdueWorkOrders, overdueWorkOrderTotal, actionItems, upcoming, showActionQueue, failed, loading, onRetry }: {
@@ -232,6 +238,21 @@ describe('Dashboard exception-first IA and role gates', () => {
         expect(document.querySelectorAll('[data-action-id="create-workorder"]')).toHaveLength(1);
         fireEvent.click(createControl);
         expect(screen.getByTestId('location')).toHaveTextContent('/work-orders?create=true');
+    });
+
+    it('puts the asset view above the waiting list, both between the header and Today, keeping every existing card', () => {
+        renderPage(makeUser('MANAGER'));
+
+        const room = screen.getByTestId('dashboard-room');
+        expect(room).toHaveAttribute('data-facility', 'facility-1');
+        const waiting = screen.getByTestId('waiting-list');
+        expect(room.compareDocumentPosition(waiting) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        expect(waiting).toHaveAttribute('data-facility', 'facility-1');
+        const today = screen.getByTestId('dashboard-today');
+        expect(waiting.compareDocumentPosition(today) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        expect(screen.getByRole('heading', { level: 1, name: 'Dashboard' }).compareDocumentPosition(waiting) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        expect(screen.getByTestId('calendar')).toBeInTheDocument();
+        expect(screen.getByTestId('last-actions')).toBeInTheDocument();
     });
 
     it('keeps the page identity stable while announcing the transient loading shell', () => {

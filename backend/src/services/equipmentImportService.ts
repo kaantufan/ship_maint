@@ -32,6 +32,8 @@ export type CandidateRow = {
     rowNumber: number;
     systemName: string;
     systemDescription: string | null;
+    /** Set only when copying a facility; CSV rows leave it unset. */
+    systemKind?: string | null;
     name: string;
     partNumber: string | null;
     issues: RowIssue[];
@@ -366,7 +368,7 @@ function runPlannedWrite(
         }
 
         const systemIds = new Map<string, string>();
-        const newSystems: Array<{ id: string; name: string; description: string | null; facilityId: string; companyId: string }> = [];
+        const newSystems: Array<{ id: string; name: string; description: string | null; kind?: string | null; facilityId: string; companyId: string }> = [];
         for (const row of selected) {
             if (systemIds.has(row.systemKey)) continue;
             if (row.existingSystemId) {
@@ -374,7 +376,7 @@ function runPlannedWrite(
             } else {
                 const id = randomUUID();
                 systemIds.set(row.systemKey, id);
-                newSystems.push({ id, name: row.systemName, description: row.systemDescription, facilityId: input.facilityId, companyId: input.companyId });
+                newSystems.push({ id, name: row.systemName, description: row.systemDescription, kind: row.systemKind, facilityId: input.facilityId, companyId: input.companyId });
             }
         }
         if (newSystems.length > 0) await tx.system.createMany({ data: newSystems });
@@ -444,6 +446,7 @@ export async function loadCopyCandidates(
         select: {
             name: true,
             description: true,
+            kind: true,
             parts: {
                 where: { deletedAt: null },
                 orderBy: { createdAt: 'asc' },
@@ -471,6 +474,7 @@ export async function loadCopyCandidates(
                 rowNumber: candidates.length + 1,
                 systemName: system.name,
                 systemDescription: system.description,
+                systemKind: system.kind,
                 name: part.name,
                 partNumber: part.partNumber,
                 issues: [],

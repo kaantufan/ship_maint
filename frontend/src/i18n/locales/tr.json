@@ -364,6 +364,40 @@
     "requestPackageSubject": "Paket isteği"
   },
   "dashboard": {
+    "room": {
+      "resetView": "Görünümü sıfırla",
+      "title": "Varlık görünümü · {{facility}}",
+      "modePlan": "Kroki",
+      "mode3d": "3B model",
+      "hint": "Bir ekipmana dokunun",
+      "legend": {
+        "overdue": "Gecikmiş",
+        "soon": "Yakında",
+        "ok": "Yolunda"
+      },
+      "attention": "Dikkat isteyenler",
+      "all": "Tüm {{systems}}",
+      "none": "Şu an dikkat isteyen ekipman yok.",
+      "overdueJobs": "Geciken iş: {{count}}",
+      "soonJobs": "Yaklaşan iş: {{count}}",
+      "nextJob": "Sıradaki iş: {{title}}, {{date}}",
+      "openJob": "İşi aç",
+      "allJobs": "Tüm işleri gör",
+      "noKind": "Tür seçilmedi",
+      "chooseKind": "Doğru makine olarak görünmesi için bir tür seçin.",
+      "askAdmin": "Yöneticinizden tür seçmesini isteyin.",
+      "fallback": "3B model bu cihazda açılamadı; kroki gösteriliyor.",
+      "retry3d": "3B'yi yeniden dene",
+      "loadFailed": "Varlık görünümü yüklenemedi.",
+      "unplaced": "Odada gösterilemeyenler",
+      "chooseFacility": "Varlık görünümü için bir tesis seçin."
+    },
+    "waiting": {
+      "title": "Sizi bekleyenler",
+      "empty": "Sizi bekleyen bir şey yok.",
+      "loadFailed": "Bu liste yüklenemedi.",
+      "seeAll": "Tümünü gör"
+    },
     "title": "Kontrol Paneli",
     "fleetOverview": "Filo Genel Görünümü",
     "liveTracking": "Canlı takip ve analitik",
@@ -807,6 +841,8 @@
     "systemButton": "Bu sistemin geçmişi"
   },
   "facilities": {
+    "systemKind": "Tür",
+    "systemKindNone": "Seçilmedi",
     "advancedModules": "Gelişmiş modüller",
     "slaModule": "SLA modülü",
     "slaModuleDescription": "SLA yapılandırmasını ve takibini yalnızca bu tesis için etkinleştirin.",
@@ -3015,6 +3051,29 @@
   "lastActions": {
     "empty": "Yakın zamanda etkinlik yok.",
     "emptyHint": "Bakım ve iş emri etkinlikleri burada görünecek."
+  },
+  "systems": {
+    "kind": {
+      "dizel": "Dizel motor",
+      "jenset": "Jeneratör seti",
+      "motor": "Elektrik motoru",
+      "disli": "Dişli kutusu",
+      "pompa": "Santrifüj pompa",
+      "yangin": "Yangın pompası seti",
+      "kompresor": "Kompresör ve hava tankı",
+      "separator": "Separatör",
+      "dtank": "Dikey tank",
+      "ytank": "Yatay tank",
+      "esanjor": "Plakalı eşanjör",
+      "kazan": "Brülörlü kazan",
+      "chiller": "Chiller",
+      "ahu": "Klima santrali",
+      "pano": "Elektrik panosu",
+      "trafo": "Transformatör",
+      "nasel": "Türbin naseli (iç)",
+      "konveyor": "Konveyör bölümü",
+      "palanga": "Portal vinç"
+    }
   },
   "terminology": {
     "facility": "Tesis",
