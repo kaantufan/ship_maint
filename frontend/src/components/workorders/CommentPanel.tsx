@@ -58,13 +58,11 @@ export function CommentPanel({
     const { t } = useTranslation();
     const [typingUsers, setTypingUsers] = useState<TypingUser[]>([]);
     const scrollRef = useRef<HTMLDivElement>(null);
-    const commentsEndRef = useRef<HTMLDivElement>(null);
 
-    // Auto-scroll to bottom when new comments arrive
+    // Scroll the list only: scrollIntoView also dragged the whole page down to the comments on open
     useEffect(() => {
-        if (commentsEndRef.current) {
-            commentsEndRef.current.scrollIntoView({ behavior: 'smooth' });
-        }
+        const list = scrollRef.current;
+        if (list) list.scrollTop = list.scrollHeight;
     }, [comments.length]);
 
     // Join/leave room on mount/unmount
@@ -134,7 +132,7 @@ export function CommentPanel({
         <div className="flex flex-col h-full">
             <div
                 ref={scrollRef}
-                className="flex-1 overflow-y-auto space-y-3 p-4 max-h-[400px] min-h-[200px]"
+                className="flex-1 overflow-y-auto scroll-smooth space-y-3 p-4 max-h-[400px] min-h-[200px]"
             >
                 {comments.length === 0 ? (
                     <div className="text-center py-8 text-n-muted">
@@ -153,7 +151,6 @@ export function CommentPanel({
                         />
                     ))
                 )}
-                <div ref={commentsEndRef} />
             </div>
 
             {/* Typing indicator */}

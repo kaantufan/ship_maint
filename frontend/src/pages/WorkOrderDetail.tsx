@@ -12,7 +12,7 @@ import {
 import { workOrdersAPI, documentsAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import { apiErrorCode, apiErrorMessage } from '../lib/apiError';
-import { formatDate, formatDateTime, lowerCase } from '../lib/format';
+import { formatDate, formatDateTime, formatNumber, lowerCase } from '../lib/format';
 import { useAuthStore, isAdmin, hasPermission, isRoleAtLeast } from '../store/authStore';
 import { useTerminology } from '../hooks/useTerminology';
 import { useSocket } from '../hooks/useSocket';
@@ -829,7 +829,7 @@ export default function WorkOrderDetail() {
                                 <DetailRow icon={<Clock size={14} />} label={i18t('workOrders.estimated', 'Estimated')} value={`${workOrder.estimatedHours} ${i18t('common.hours', 'hours')}`} />
                             )}
                             {workOrder.actualHours && (
-                                <DetailRow icon={<Clock size={14} />} label={i18t('workOrders.actual', 'Actual')} value={`${workOrder.actualHours} ${i18t('common.hours', 'hours')}`} />
+                                <DetailRow icon={<Clock size={14} />} label={i18t('workOrders.actual', 'Actual')} value={`${formatNumber(workOrder.actualHours, { maximumFractionDigits: 2 })} ${i18t('common.hours', 'hours')}`} />
                             )}
                         </div>
 
