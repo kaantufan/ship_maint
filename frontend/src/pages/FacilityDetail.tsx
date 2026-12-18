@@ -720,7 +720,8 @@ export default function FacilityDetail() {
                                         <button
                                             onClick={() => openSystemModal(system)}
                                             className="inline-flex min-h-11 flex-shrink-0 items-center rounded-[var(--n-radius-btn)] px-1 text-xs font-bold text-n-warn"
-                                            aria-label={i18t('facilities.setSystemKind', { system: system.name })}
+                                            // the accessible name starts with the visible text (WCAG 2.5.3), then says what the button does
+                                            aria-label={`${i18t('facilities.systemKind')}: ${i18t('facilities.systemKindNone')}. ${i18t('facilities.setSystemKind', { system: system.name })}`}
                                         >
                                             <span className="rounded-[var(--n-radius-btn)] border border-dashed border-n-warn px-2.5 py-1">{i18t('facilities.systemKind')}: {i18t('facilities.systemKindNone')}</span>
                                         </button>
