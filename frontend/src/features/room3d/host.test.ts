@@ -309,21 +309,63 @@ describe('pins as touch targets', () => {
 describe('framing', () => {
     // the machines of a small room, seen through a wide picture (the room fills its height) and a narrow one (the room would fill only its width)
     const few = planRoom([sys('a', 'pano'), sys('b', 'pompa')], 'MARITIME');
-    const spread = (w: number, h: number): number => {
+    const dotsOf = (plan: typeof few, w: number, h: number, reducedMotion = false): { container: HTMLElement; handle: ReturnType<typeof createHost>; dots: () => [number, number][] } => {
         const container = document.createElement('div');
         document.body.append(container);
         sizeOf(container, w, h);
         const canvas = document.createElement('canvas');
         rectOf(canvas, w, h);
-        createHost({ T: THREE, renderer: new FakeRenderer() as unknown as WebGLRenderer, canvas, container, view: viewOf({ room: few.room, items: few.items, states: { a: { state: 'soon' }, b: { state: 'soon' } } }), gl: fakeGl() });
+        const states = Object.fromEntries(plan.items.map((it) => [it.id, { state: 'soon' as const }]));
+        const handle = createHost({ T: THREE, renderer: new FakeRenderer() as unknown as WebGLRenderer, canvas, container, view: viewOf({ room: plan.room, items: plan.items, states, reducedMotion }), gl: fakeGl() });
         frames.flush();
-        const xs = [0, 1].map((n) => pinPoints(container.children[1] as HTMLElement, n).dot[0]);
+        return { container, handle, dots: () => plan.items.map((_, n) => pinPoints(container.children[1] as HTMLElement, n).dot) };
+    };
+    const spread = (w: number, h: number): number => {
+        const xs = dotsOf(few, w, h).dots().map((d) => d[0]);
         return Math.abs(xs[0] - xs[1]) / w;
     };
 
-    it('frames the machines instead of the whole room when the picture is too narrow for the room', () => {
-        expect(spread(1200, 300)).toBeLessThan(0.1); // the whole room is in view: two machines are a small part of the width
-        expect(spread(390, 260)).toBeGreaterThan(0.25); // the machines fill the width instead
+    it('frames the machines instead of the whole room, on a narrow picture and on a wide one', () => {
+        expect(spread(1200, 300)).toBeGreaterThan(0.1); // the whole room would put the two machines under 10% of the width apart
+        expect(spread(390, 260)).toBeGreaterThan(0.25); // the machines fill the width
+    });
+
+    it('keeps the badges above the machines inside the picture', () => {
+        // a badge sits 38 px (full size) or 27 px (narrow) above its dot and is 2 radii tall
+        for (const [w, h, room] of [[1200, 300, 56], [800, 500, 56], [390, 260, 40]]) {
+            for (const [, y] of dotsOf(few, w, h).dots()) expect(y).toBeGreaterThanOrEqual(room);
+        }
+    });
+
+    it('does not blow up one small machine to fill the picture', () => {
+        const { container } = dotsOf(planRoom([sys('a', 'pano')], 'MARITIME'), 800, 500);
+        // the floor ring of a pin is the machine's footprint: its matrix scales a 100 px square, so a is the width in px / 100
+        const ring = (container.children[1] as HTMLElement).children[0] as HTMLElement;
+        const a = +(/matrix\(([-\d.]+),/.exec(ring.style.transform) as RegExpExecArray)[1];
+        expect(a * 100).toBeLessThan(230); // about 270 px when the box was the machine plus a metre around it
+        expect(a * 100).toBeGreaterThan(20);
+    });
+
+    it('leaves a full room framed as a whole', () => {
+        const full = planRoom(Array.from({ length: 12 }, (_, i) => sys(`d${i}`, 'dizel')), 'MARITIME');
+        const xs = dotsOf(full, 800, 500).dots().map((d) => d[0]);
+        expect(Math.min(...xs)).toBeGreaterThan(100);
+        expect(Math.max(...xs)).toBeLessThan(700);
+        expect(Math.max(...xs) - Math.min(...xs)).toBeGreaterThan(800 * 0.5);
+    });
+
+    it('returns to the same framing on reset', () => {
+        const { container, handle, dots } = dotsOf(few, 800, 500, true);
+        const before = dots();
+        const canvas = container.querySelector('canvas') as HTMLElement;
+        canvas.dispatchEvent(pointer('pointerdown', { clientX: 400, clientY: 250 }));
+        canvas.dispatchEvent(pointer('pointermove', { clientX: 500, clientY: 250 }));
+        canvas.dispatchEvent(pointer('pointerup', { clientX: 500, clientY: 250 }));
+        frames.flush();
+        expect(dots()).not.toEqual(before);
+        handle.resetView();
+        frames.flush();
+        expect(dots()).toEqual(before);
     });
 });
 
@@ -412,6 +454,7 @@ describe('camera', () => {
     it('ignores the secondary mouse button', () => {
         const onSelect = vi.fn();
         const { canvas } = setup(viewOf(), { onSelect });
+        frames.flush();
         const [x, y] = pointOnMachine(canvas, onSelect);
         canvas.dispatchEvent(pointer('pointerdown', { button: 2, clientX: x, clientY: y }));
         canvas.dispatchEvent(pointer('pointerup', { button: 2, clientX: x, clientY: y }));

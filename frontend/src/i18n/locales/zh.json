@@ -804,6 +804,7 @@
   "facilities": {
     "systemKind": "类型",
     "systemKindNone": "未设置",
+    "setSystemKind": "设置类型：{{system}}",
     "systemKindHelp": "决定其在仪表板 3D 机房中显示为哪种设备。",
     "advancedModules": "高级模块",
     "slaModule": "SLA 模块",

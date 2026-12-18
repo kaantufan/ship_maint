@@ -271,6 +271,8 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
                         facilityId: req.params.id,
                         deletedAt: null,
                     },
+                    // Stable order: the list must not reshuffle after an edit (the edit pencil is row-bound).
+                    orderBy: [{ name: 'asc' }, { id: 'asc' }],
                     include: {
                         parts: {
                             where: {

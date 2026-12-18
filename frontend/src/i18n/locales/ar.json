@@ -804,6 +804,7 @@
   "facilities": {
     "systemKind": "النوع",
     "systemKindNone": "غير محدد",
+    "setSystemKind": "تحديد النوع: {{system}}",
     "systemKindHelp": "يحدد أي آلة سيظهر بها في الغرفة ثلاثية الأبعاد في لوحة المعلومات.",
     "advancedModules": "الوحدات المتقدمة",
     "slaModule": "وحدة SLA",

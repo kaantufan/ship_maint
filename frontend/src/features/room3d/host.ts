@@ -268,7 +268,7 @@ export function createHost(deps: HostDeps): RoomHandle {
     function rebuildCrowd(): void {
         crowd.build([...items.values()].map((r) => ({ id: r.id, proto: protoOf(r.kind), accent: accentOf(r.kind), x: r.x, z: r.z, rot: r.rot, fp: r.fp })));
         S.layoutVer += 1;
-        S.poseStale = true; // the framing of a narrow picture follows the machines
+        S.poseStale = true; // the framing follows the machines
         hlKey = '';
     }
     function setItems(list: readonly PlacedItem[]): void {
@@ -375,7 +375,9 @@ export function createHost(deps: HostDeps): RoomHandle {
         const [x0, x1, y0, y1] = bounds(r);
         return { pose: { x: t.x, y: t.y, z: t.z, az, el, r }, wide: x1 - x0 >= y1 - y0 };
     }
-    // the machines with some room around them: what a picture too narrow for the whole room is framed on
+    // the machines with some room around them: what a picture is framed on when the room is mostly empty (or the picture too narrow for it).
+    // The box is never smaller than half the room in each direction (one small machine must not fill the canvas), and it is taller than the
+    // machines so that the badges above them stay in the picture.
     function contentBox(room: Box): Box | null {
         if (!items.size) return null;
         let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity, h = 0;
@@ -384,7 +386,15 @@ export function createHost(deps: HostDeps): RoomHandle {
             x0 = Math.min(x0, ax0); x1 = Math.max(x1, ax1); z0 = Math.min(z0, az0); z1 = Math.max(z1, az1); h = Math.max(h, r.fp[2]);
         }
         const pad = 1;
-        return { x0: Math.max(room.x0, x0 - pad), x1: Math.min(room.x1, x1 + pad), z0: Math.max(room.z0, z0 - pad), z1: Math.min(room.z1, z1 + pad), h: Math.min(room.h, h + 0.5) };
+        // widen [lo, hi] to at least `min` around its centre, then slide it into [rlo, rhi]
+        const span = (lo: number, hi: number, min: number, rlo: number, rhi: number): [number, number] => {
+            const len = Math.min(rhi - rlo, Math.max(hi - lo, min));
+            const a = Math.max(rlo, Math.min(rhi - len, (lo + hi) / 2 - len / 2));
+            return [a, a + len];
+        };
+        const [bx0, bx1] = span(x0 - pad, x1 + pad, (room.x1 - room.x0) / 2, room.x0, room.x1);
+        const [bz0, bz1] = span(z0 - pad, z1 + pad, (room.z1 - room.z0) / 2, room.z0, room.z1);
+        return { x0: bx0, x1: bx1, z0: bz0, z1: bz1, h: h + 1.5 };
     }
     // the fixed three-quarter view turned by `yaw` and zoomed by `zoom`
     function poseNow(): Pose {
@@ -394,9 +404,13 @@ export function createHost(deps: HostDeps): RoomHandle {
         const room: Box = { x0: -W / 2, x1: W / 2, z0: -D / 2, z1: D / 2, h: H };
         const az = deg(BASE_AZ + S.yaw), el = deg(BASE_EL);
         let fit = fitBox(room, az, el, 0.93, 0.4);
-        // a picture that is narrow for the room (a phone) would show tiny machines in a wide strip: frame the machines instead of the whole room
-        const content = fit.wide ? contentBox(room) : null;
-        if (content) fit = fitBox(content, az, el, 0.93, 0.4);
+        // frame the machines instead of the whole room when the picture is narrow for the room (a phone would show tiny machines in a wide strip)
+        // or when that brings the camera clearly closer (a few machines in a big room); a full room keeps the whole-room framing
+        const content = contentBox(room);
+        if (content) {
+            const tight = fitBox(content, az, el, 0.93, 0.4);
+            if (fit.wide || tight.pose.r < fit.pose.r * 0.9) fit = tight;
+        }
         const p = fit.pose;
         p.r *= S.zoom;
         S.poseKey = k; S.poseVal = p;

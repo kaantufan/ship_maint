@@ -63,6 +63,26 @@ describe('planRoom', () => {
         }
     });
 
+    it('centres the block of rows in depth between the back and front margins, in every room style', () => {
+        for (const [sector, list] of [['MARITIME', ['dizel']], ['MANUFACTURING', ['pompa', 'pano']], ['DEFAULT', ['pompa']], ['FACILITY_MANAGEMENT', ['pano']], ['ENERGY', ['nasel', 'trafo']]] as const) {
+            const plan = planRoom(list.map((k, i) => sys(`s${i}`, k)), sector);
+            const z0 = Math.min(...plan.items.map((it) => aabb(it)[1]));
+            const z1 = Math.max(...plan.items.map((it) => aabb(it)[3]));
+            // 0.8 m back margin, 1.2 m front margin; the grid moves a centre by at most 0.125 m
+            expect(Math.abs((z0 - (-plan.room.d / 2 + 0.8)) - ((plan.room.d / 2 - 1.2) - z1))).toBeLessThanOrEqual(0.25 + 1e-9);
+            expect(z0).toBeGreaterThan(-plan.room.d / 2 + 0.8 + 0.1);
+        }
+    });
+
+    it('keeps the same machines and a full room as tight as before', () => {
+        const few = planRoom([sys('a', 'dizel')], 'MARITIME');
+        expect(few.items).toHaveLength(1);
+        expect(few.room).toEqual({ style: 'machinery', w: 16, d: 7 });
+        const many = planRoom(Array.from({ length: 12 }, (_, i) => sys(`d${i}`, 'dizel')), 'MARITIME');
+        const z0 = Math.min(...many.items.map((it) => aabb(it)[1]));
+        expect(z0).toBeLessThanOrEqual(-many.room.d / 2 + 0.8 + 1);
+    });
+
     it('grows the room until the machines fit', () => {
         const few = planRoom([sys('a', 'dizel')], 'MARITIME');
         const many = planRoom(Array.from({ length: 12 }, (_, i) => sys(`d${i}`, 'dizel')), 'MARITIME');

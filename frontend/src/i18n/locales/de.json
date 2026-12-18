@@ -804,6 +804,7 @@
   "facilities": {
     "systemKind": "Typ",
     "systemKindNone": "Nicht festgelegt",
+    "setSystemKind": "Typ festlegen: {{system}}",
     "systemKindHelp": "Legt fest, als welche Maschine dies im 3D-Raum des Dashboards erscheint.",
     "advancedModules": "Erweiterte Module",
     "slaModule": "SLA-Modul",

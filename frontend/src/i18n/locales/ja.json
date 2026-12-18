@@ -804,6 +804,7 @@
   "facilities": {
     "systemKind": "タイプ",
     "systemKindNone": "未設定",
+    "setSystemKind": "タイプを設定: {{system}}",
     "systemKindHelp": "ダッシュボードの3Dルームでどの機械として表示されるかを決めます。",
     "advancedModules": "高度なモジュール",
     "slaModule": "SLA モジュール",

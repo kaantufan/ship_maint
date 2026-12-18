@@ -571,6 +571,7 @@ describe('Facilities Routes', () => {
                             facilityId: 'fac-1',
                             deletedAt: null,
                         },
+                        orderBy: [{ name: 'asc' }, { id: 'asc' }],
                         include: {
                             parts: {
                                 where: {
