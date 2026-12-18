@@ -36,6 +36,7 @@ service has `restart: "no"`, so after a reboot staging stays down (run `up.sh` a
 | `allow-ip.sh <ip[,ip]>` | change the allowed client peers: regenerates `generated/allow.caddy`, `caddy validate`, `caddy reload`; prints (never applies) the firewall rules to swap |
 | `mail.sh list|show <n>|link <n>|clear` | read the captured e-mail |
 | `browse.sh [script.mjs]` | headless Chromium **inside the stack** (candidate backend image has `/usr/bin/chromium` + `puppeteer-core`; nothing to download). Text output only |
+| `browse.sh pano.mjs` | dashboard asset view audit (`systems-status` API, system `kind`, 3D room or 2D plan fallback, waiting list, work order opens at the top, kind select); PASS/FAIL/SKIP per step, exit 1 on any FAIL; rewrites the kinds of one facility's systems (staging test data) |
 | `rehearse-migrate.sh` | migration rehearsal on a throwaway copy of the live DB (section 7) |
 | `dbtests.sh [--all-postgres]` | repo Postgres tests against a throwaway Postgres+Redis in containers (section 8) |
 | `linuxgates.sh` | the gates a Windows workstation cannot measure (root `check:*`, ops script tests, 17 backend vitest files), in one throwaway container without network; needs the test image from `dbtests.sh` and downloads Alpine's bash/jq/git once |
