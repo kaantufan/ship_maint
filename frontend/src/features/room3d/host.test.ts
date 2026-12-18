@@ -367,6 +367,33 @@ describe('framing', () => {
         frames.flush();
         expect(dots()).toEqual(before);
     });
+
+    it('does not jump from one framing to the other while the room is turned', () => {
+        // which box is framed used to be decided at every angle, so a turn could flip it and move the whole picture by tens of pixels
+        const plans = ['MARITIME', 'MANUFACTURING', 'ENERGY'].flatMap((sector) => [
+            planRoom(Array.from({ length: 3 }, (_, n) => sys(`d${n}`, 'dizel')), sector),
+            planRoom(Array.from({ length: 8 }, (_, n) => sys(`p${n}`, 'pompa')), sector),
+        ]);
+        for (const plan of plans) for (const dir of [1, -1]) {
+            const { container, dots } = dotsOf(plan, 800, 500, true);
+            const canvas = container.querySelector('canvas') as HTMLElement;
+            canvas.dispatchEvent(pointer('pointerdown', { clientX: 400, clientY: 250 }));
+            const steps: number[] = [];
+            let prev = dots();
+            for (let dx = 2; dx <= 300; dx += 2) {
+                canvas.dispatchEvent(pointer('pointermove', { clientX: 400 + dir * dx, clientY: 250 }));
+                frames.flush();
+                const now = dots();
+                const step = Math.max(...now.map((d, n) => Math.hypot(d[0] - prev[n][0], d[1] - prev[n][1])));
+                if (step > 0) steps.push(step); // nothing moves once the turn limit is reached
+                prev = now;
+            }
+            canvas.dispatchEvent(pointer('pointerup', { clientX: 400 + dir * 300, clientY: 250 }));
+            expect(steps.length).toBeGreaterThan(20);
+            const typical = [...steps].sort((a, b) => a - b)[steps.length >> 1];
+            expect(Math.max(...steps)).toBeLessThan(typical * 4);
+        }
+    });
 });
 
 describe('camera', () => {

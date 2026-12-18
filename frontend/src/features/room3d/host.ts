@@ -403,15 +403,16 @@ export function createHost(deps: HostDeps): RoomHandle {
         if (k === S.poseKey && S.poseVal) return S.poseVal;
         const room: Box = { x0: -W / 2, x1: W / 2, z0: -D / 2, z1: D / 2, h: H };
         const az = deg(BASE_AZ + S.yaw), el = deg(BASE_EL);
-        let fit = fitBox(room, az, el, 0.93, 0.4);
         // frame the machines instead of the whole room when the picture is narrow for the room (a phone would show tiny machines in a wide strip)
-        // or when that brings the camera clearly closer (a few machines in a big room); a full room keeps the whole-room framing
+        // or when that brings the camera clearly closer (a few machines in a big room); a full room keeps the whole-room framing.
+        // The choice is made at the resting angle, not at the current one: decided per angle it flipped during a turn and the picture jumped.
+        let box = room;
         const content = contentBox(room);
         if (content) {
-            const tight = fitBox(content, az, el, 0.93, 0.4);
-            if (fit.wide || tight.pose.r < fit.pose.r * 0.9) fit = tight;
+            const az0 = deg(BASE_AZ), whole = fitBox(room, az0, el, 0.93, 0.4);
+            if (whole.wide || fitBox(content, az0, el, 0.93, 0.4).pose.r < whole.pose.r * 0.9) box = content;
         }
-        const p = fit.pose;
+        const p = fitBox(box, az, el, 0.93, 0.4).pose;
         p.r *= S.zoom;
         S.poseKey = k; S.poseVal = p;
         return p;
