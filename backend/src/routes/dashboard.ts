@@ -696,20 +696,7 @@ router.get('/systems-status', authenticate, async (req: Request, res: Response) 
             throw error;
         }
 
-        const ck = cacheKey(
-            user.companyId,
-            'dashboard',
-            'room',
-            isAdminRole(user.role) ? 'admin' : user.id,
-            facilityScopeFingerprint(accessibleFacilityIds),
-            facilityId
-        );
-        const cached = cache.get<unknown>(ck);
-        if (cached) {
-            res.json({ success: true, data: cached });
-            return;
-        }
-
+        // Not cached: a type change on the facility page must show on the dashboard at once.
         const now = new Date();
         const rows = await db.system.findMany({
             where: { facilityId, deletedAt: null },
@@ -790,7 +777,6 @@ router.get('/systems-status', authenticate, async (req: Request, res: Response) 
                 state: entry.overdue > 0 ? 'overdue' : entry.soon > 0 ? 'soon' : 'ok',
             })),
         };
-        cache.set(ck, data, 30);
         res.json({ success: true, data });
     } catch (error) {
         if (sendDashboardScopeError(res, error)) return;

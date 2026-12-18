@@ -11,7 +11,6 @@ vi.mock('../middleware', () => ({
     authenticate: (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
 
-import cache from '../config/cache';
 import dashboardRouter from './dashboard';
 
 type Handler = (req: unknown, res: unknown) => Promise<void>;
@@ -97,7 +96,6 @@ beforeEach(() => {
     vi.clearAllMocks();
     // Day arithmetic rounds up, so the route must see the same instant as the fixtures.
     vi.useFakeTimers({ now, toFake: ['Date'] });
-    cache.clear();
     db = {
         system: { findMany: vi.fn().mockResolvedValue([]) },
         part: { findMany: vi.fn().mockResolvedValue([]) },
@@ -330,7 +328,7 @@ describe('GET /dashboard/systems-status: queries', () => {
             ],
         });
         expect(db.workOrder.findMany.mock.calls[0][0].orderBy).toEqual([{ dueDate: 'asc' }, { id: 'asc' }]);
-        // Bounded, earliest due first, so a facility with a backlog cannot make every cache miss read it all.
+        // Bounded, earliest due first, so a facility with a backlog cannot make every request read it all.
         expect(db.workOrder.findMany.mock.calls[0][0].take).toBe(2000);
     });
 
@@ -354,26 +352,16 @@ describe('GET /dashboard/systems-status: queries', () => {
     });
 });
 
-describe('GET /dashboard/systems-status: cache and failures', () => {
-    it('serves a repeat request from the 30-second cache, per user and per facility', async () => {
-        db.system.findMany.mockResolvedValue([system('s1')]);
+describe('GET /dashboard/systems-status: freshness and failures', () => {
+    it('reads the database on every request, so a changed kind shows at once', async () => {
+        db.system.findMany.mockResolvedValueOnce([system('s1', 'dizel')]).mockResolvedValueOnce([system('s1', 'pompa')]);
 
-        await get(admin);
-        const again = await get(admin);
-        expect(again.body.data!.systems).toHaveLength(1);
-        expect(db.system.findMany).toHaveBeenCalledTimes(1);
+        const first = await get(admin);
+        const second = await get(admin);
 
-        // Another facility and another non-admin user never share the entry.
-        db.facility.findFirst.mockResolvedValue({ id: 'facility-2' });
-        await get(admin, 'facility-2');
+        expect(first.body.data!.systems[0].kind).toBe('dizel');
+        expect(second.body.data!.systems[0].kind).toBe('pompa');
         expect(db.system.findMany).toHaveBeenCalledTimes(2);
-        await get(userWithRole(UserRole.VIEWER, 'viewer-a'));
-        await get(userWithRole(UserRole.VIEWER, 'viewer-b'));
-        expect(db.system.findMany).toHaveBeenCalledTimes(4);
-
-        await vi.advanceTimersByTimeAsync(31_000);
-        await get(admin);
-        expect(db.system.findMany).toHaveBeenCalledTimes(5);
     });
 
     it('answers 500 with the error contract when a query fails, also when access resolution fails', async () => {
