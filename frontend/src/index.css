@@ -1204,10 +1204,12 @@ select option {
         display: none;
     }
 
-    /* From 1280 px the full field: it takes the leftover space and gives way first (never below 8rem). */
+    /* From 1280 px the full field: it starts at its 8rem floor and takes the leftover room up to 520px, so it
+       gives way first; only when it is already at the floor does the facility name (then the rest) have to shrink. */
     @media (min-width: 1280px) {
         .searchbar {
-            flex: 0 1 520px;
+            flex: 1000 1 8rem;
+            max-width: 520px;
             justify-content: flex-start;
             min-width: 8rem;
             padding: 0 8px 0 14px;

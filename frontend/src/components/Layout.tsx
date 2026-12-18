@@ -502,8 +502,9 @@ export default function Layout() {
                         </button>
 
                         {/* Breadcrumbs */}
-                        {/* Never squeezed: it is whole or absent (from 1440 px up, where the search field can give way). */}
-                        <div className="hidden flex-shrink-0 whitespace-nowrap min-[1440px]:block">
+                        {/* Never squeezed: it is whole or absent. From 1440 px up; while the sync words show (offline, syncing, not saved)
+                            only from 1536 px, where the bar has the room for both. */}
+                        <div className={`hidden flex-shrink-0 whitespace-nowrap min-[1440px]:block${sync.active ? ' max-[1535px]:hidden' : ''}`}>
                             <Breadcrumbs />
                         </div>
 

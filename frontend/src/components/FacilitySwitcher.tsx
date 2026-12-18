@@ -151,7 +151,7 @@ export default function FacilitySwitcher() {
         aria-haspopup="listbox"
         aria-busy={isPending || (hasAuthorizationBoundary && !selectorReady)}
         disabled={!selectorReady}
-        className="min-h-11 flex items-center gap-2 px-2 lg:px-2.5 py-1.5 rounded-xl text-sm transition-all duration-200 hover:bg-n-panel-alt/50"
+        className="min-h-11 w-full flex items-center gap-2 px-2 lg:px-2.5 py-1.5 rounded-xl text-sm transition-all duration-200 hover:bg-n-panel-alt/50"
         style={{ background: open ? 'rgb(var(--n-accent) / 0.12)' : 'transparent' }}
       >
         <Buildings className="w-4 h-4 text-n-muted flex-shrink-0" />
