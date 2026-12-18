@@ -365,6 +365,7 @@
   },
   "dashboard": {
     "room": {
+      "resetView": "Görünümü sıfırla",
       "title": "Varlık görünümü · {{facility}}",
       "modePlan": "Kroki",
       "mode3d": "3B model",

@@ -321,6 +321,7 @@
   },
   "dashboard": {
     "room": {
+      "resetView": "إعادة ضبط العرض",
       "title": "عرض الأصول: {{facility}}",
       "modePlan": "المخطط",
       "mode3d": "نموذج ثلاثي الأبعاد",

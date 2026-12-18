@@ -321,6 +321,7 @@
   },
   "dashboard": {
     "room": {
+      "resetView": "Сбросить вид",
       "title": "Обзор оборудования: {{facility}}",
       "modePlan": "План",
       "mode3d": "3D-модель",

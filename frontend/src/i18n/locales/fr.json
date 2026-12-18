@@ -321,6 +321,7 @@
   },
   "dashboard": {
     "room": {
+      "resetView": "Réinitialiser la vue",
       "title": "Vue des équipements : {{facility}}",
       "modePlan": "Plan",
       "mode3d": "Modèle 3D",

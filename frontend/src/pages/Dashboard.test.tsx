@@ -87,6 +87,9 @@ vi.mock('../components/DashboardCalendar', () => ({
     ),
 }));
 vi.mock('../components/LastActions', () => ({ default: () => <div data-testid="last-actions" /> }));
+vi.mock('../components/dashboard/DashboardRoom', () => ({
+    default: ({ facility }: { facility: { id: string } | null }) => <section data-testid="dashboard-room" data-facility={facility?.id} />,
+}));
 vi.mock('../components/dashboard/WaitingList', () => ({
     default: ({ facilityId }: { facilityId?: string }) => <section data-testid="waiting-list" data-facility={facilityId} />,
 }));
@@ -237,10 +240,13 @@ describe('Dashboard exception-first IA and role gates', () => {
         expect(screen.getByTestId('location')).toHaveTextContent('/work-orders?create=true');
     });
 
-    it('puts the waiting list for the selected facility between the header and Today, keeping every existing card', () => {
+    it('puts the asset view above the waiting list, both between the header and Today, keeping every existing card', () => {
         renderPage(makeUser('MANAGER'));
 
+        const room = screen.getByTestId('dashboard-room');
+        expect(room).toHaveAttribute('data-facility', 'facility-1');
         const waiting = screen.getByTestId('waiting-list');
+        expect(room.compareDocumentPosition(waiting) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
         expect(waiting).toHaveAttribute('data-facility', 'facility-1');
         const today = screen.getByTestId('dashboard-today');
         expect(waiting.compareDocumentPosition(today) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

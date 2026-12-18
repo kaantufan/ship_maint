@@ -365,6 +365,7 @@
   },
   "dashboard": {
     "room": {
+      "resetView": "Reset view",
       "title": "Asset view: {{facility}}",
       "modePlan": "Plan",
       "mode3d": "3D model",

@@ -321,6 +321,7 @@
   },
   "dashboard": {
     "room": {
+      "resetView": "Ansicht zurücksetzen",
       "title": "Anlagenansicht: {{facility}}",
       "modePlan": "Grundriss",
       "mode3d": "3D-Modell",

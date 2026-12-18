@@ -321,6 +321,7 @@
   },
   "dashboard": {
     "room": {
+      "resetView": "Restablecer vista",
       "title": "Vista de activos: {{facility}}",
       "modePlan": "Plano",
       "mode3d": "Modelo 3D",

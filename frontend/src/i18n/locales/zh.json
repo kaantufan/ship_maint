@@ -321,6 +321,7 @@
   },
   "dashboard": {
     "room": {
+      "resetView": "重置视图",
       "title": "资产视图：{{facility}}",
       "modePlan": "平面图",
       "mode3d": "3D 模型",

@@ -321,6 +321,7 @@
   },
   "dashboard": {
     "room": {
+      "resetView": "보기 초기화",
       "title": "설비 보기: {{facility}}",
       "modePlan": "평면도",
       "mode3d": "3D 모델",

@@ -321,6 +321,7 @@
   },
   "dashboard": {
     "room": {
+      "resetView": "ビューをリセット",
       "title": "設備ビュー: {{facility}}",
       "modePlan": "平面図",
       "mode3d": "3Dモデル",
