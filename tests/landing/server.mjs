@@ -141,7 +141,7 @@ export function createLandingServer({ root = LANDING_ROOT } = {}) {
 
     const extension = path.extname(file.realCandidate).toLowerCase();
     const publicPath = path.relative(LANDING_ROOT, file.realCandidate).replaceAll(path.sep, '/');
-    const cacheControl = /^assets\/.+\.[a-f0-9]{10}\.[a-z0-9]+$/i.test(publicPath)
+    const cacheControl = /^assets\/.+(?:\.[a-f0-9]{10}|-[\w-]{8})\.[a-z0-9]+$/i.test(publicPath)   // both hash forms, as the production rule serves every existing /assets/ file
       ? 'public, max-age=31536000, immutable'
       : 'no-store';
     send(response, 200, file.body, CONTENT_TYPES[extension] ?? 'application/octet-stream', method, cacheControl);
