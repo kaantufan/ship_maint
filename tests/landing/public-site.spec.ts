@@ -5,8 +5,9 @@ type Offer = { publicName: string; pricingAvailability: string; price: { monthly
 const COMMERCIAL_OFFERS = CATALOG_OFFERS as readonly unknown[] as readonly Offer[];
 
 const PUBLIC_ROUTES = [
-  '/tr/', '/tr/urun/', '/tr/cozumler/', '/tr/fiyatlandirma/', '/tr/kaynaklar/', '/tr/hakkimizda/', '/tr/iletisim/', '/tr/mobil/',
-  '/en/', '/en/product/', '/en/solutions/', '/en/pricing/', '/en/resources/', '/en/about/', '/en/contact/', '/en/mobile/',
+  // the two home pages are the 3D opening experience (experience.spec.ts)
+  '/tr/urun/', '/tr/cozumler/', '/tr/fiyatlandirma/', '/tr/kaynaklar/', '/tr/hakkimizda/', '/tr/iletisim/', '/tr/mobil/',
+  '/en/product/', '/en/solutions/', '/en/pricing/', '/en/resources/', '/en/about/', '/en/contact/', '/en/mobile/',
 ] as const;
 
 const LEGACY_REDIRECTS = [
@@ -30,7 +31,7 @@ const APP_LEGAL_ROUTES = [
 
 const CANONICAL_ROUTES = [...PUBLIC_ROUTES, ...LEGAL_ROUTES] as const;
 
-test('all 16 canonical routes render one H1 without overflow, browser errors, or external requests', async ({ page }) => {
+test('all 14 regular canonical routes render one H1 without overflow, browser errors, or external requests', async ({ page, baseURL }) => {
   const failures: string[] = [];
   const external: string[] = [];
   page.on('console', (message) => {
@@ -39,7 +40,7 @@ test('all 16 canonical routes render one H1 without overflow, browser errors, or
   page.on('pageerror', (error) => failures.push(error.message));
   page.on('requestfailed', (request) => failures.push(`${request.url()} ${request.failure()?.errorText ?? ''}`));
   page.on('request', (request) => {
-    if (new URL(request.url()).origin !== 'http://127.0.0.1:4176') external.push(request.url());
+    if (new URL(request.url()).origin !== new URL(baseURL!).origin) external.push(request.url());
   });
 
   for (const route of PUBLIC_ROUTES) {
@@ -58,7 +59,7 @@ test('all 16 canonical routes render one H1 without overflow, browser errors, or
 test('strict CSP, methods, traversal, and cache policy match production boundaries', async ({ request }) => {
   const root = await request.get('/');
   expect(root.status()).toBe(200);
-  expect(root.headers()['content-security-policy']).toBe("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; manifest-src 'self'");
+  expect(root.headers()['content-security-policy']).toBe("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; frame-src 'self'; form-action 'none'; manifest-src 'self'");
   expect(root.headers()['permissions-policy']).toContain('camera=()');
   expect(root.headers()['referrer-policy']).toBe('no-referrer');
   expect(root.headers()['x-content-type-options']).toBe('nosniff');
@@ -101,9 +102,9 @@ test('canonical HTML is compatible with the self-hosted CSP and contains no PII 
   }
 });
 
-test('home and product expose concise static product areas without invented operational detail', async ({ page }) => {
-  await page.goto('/tr/');
-  await expect(page.locator('[data-product-area]')).toHaveCount(3);
+test('product exposes concise static product areas without invented operational detail', async ({ page }) => {
+  await page.goto('/tr/urun/');
+  await expect(page.locator('[data-product-area]')).toHaveCount(4);
   await expect(page.locator('main a[href="https://app.neryth.com/register"]').first()).toContainText('Ücretsiz başlayın');
   await expect(page.locator('main [role="tabpanel"]')).toHaveCount(0);
 
@@ -179,7 +180,7 @@ test('pricing publishes the package list prices from the catalog while solutions
 
 test('mobile drawer and skip link preserve focus', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/tr/');
+  await page.goto('/tr/urun/');
   await page.keyboard.press('Tab');
   await expect(page.locator('.skip-link')).toBeFocused();
   await page.keyboard.press('Enter');
@@ -259,7 +260,7 @@ test('legacy routes remain noindex while legal routes and sitemap are public', a
     expect((await request.get(route)).status()).toBe(200);
   }
   const sitemap = await (await request.get('/sitemap.xml')).text();
-  expect((sitemap.match(/<loc>/g) ?? []).length).toBe(30);
+  expect((sitemap.match(/<loc>/g) ?? []).length).toBe(36);
 });
 
 test('in-app legal copies carry the document without site navigation, pricing links or indexing', async ({ page, request }) => {
@@ -298,7 +299,7 @@ test('gateways ignore untrusted input and retain fixed links without JavaScript'
 });
 
 test('all local resources resolve with exact image and font MIME types', async ({ page, request }) => {
-  await page.goto('/tr/');
+  await page.goto('/tr/urun/');
   const resources = await page.locator('script[src], img[src], link[href^="/assets/"]').evaluateAll((nodes) => nodes.map((node) => node.getAttribute('src') || node.getAttribute('href')).filter(Boolean));
   expect(resources.length).toBeGreaterThan(5);
   for (const resource of resources) expect((await request.get(resource!)).status(), resource!).toBe(200);
