@@ -659,6 +659,7 @@ router.get('/recent-actions', authenticate, async (req: Request, res: Response) 
 });
 
 const ROOM_SYSTEM_LIMIT = 300;
+const ROOM_WORK_ORDER_LIMIT = 2000;
 const ROOM_SOON_MS = 7 * 24 * 60 * 60 * 1000;
 
 type RoomNextJob = { id: string; workOrderNumber: string; title: string; dueDate: Date };
@@ -761,6 +762,8 @@ router.get('/systems-status', authenticate, async (req: Request, res: Response) 
                     part: { select: { systemId: true } },
                 },
                 orderBy: [{ dueDate: 'asc' }, { id: 'asc' }],
+                // shortcut: counts are a lower bound past 2000 open work orders; switch to groupBy if a facility ever gets there
+                take: ROOM_WORK_ORDER_LIMIT,
             }),
         ]);
 

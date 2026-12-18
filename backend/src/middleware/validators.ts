@@ -114,12 +114,10 @@ export const SYSTEM_KINDS: readonly string[] = [
     'esanjor', 'kazan', 'chiller', 'ahu', 'pano', 'trafo', 'nasel', 'konveyor', 'palanga',
 ];
 
-// Empty string or null clears the kind; the route stores both as null.
+// Only null, undefined and '' mean "no kind" (the routes store them as null); 0 or false must not clear it.
 const validateSystemKind = () => body('kind')
-    .optional({ values: 'falsy' })
-    .isString()
-    .bail()
-    .isIn(SYSTEM_KINDS)
+    .optional({ values: 'null' })
+    .custom((value) => value === '' || (typeof value === 'string' && SYSTEM_KINDS.includes(value)))
     .withMessage('kind must be one of the known system kinds');
 
 // System validations

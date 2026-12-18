@@ -330,6 +330,8 @@ describe('GET /dashboard/systems-status: queries', () => {
             ],
         });
         expect(db.workOrder.findMany.mock.calls[0][0].orderBy).toEqual([{ dueDate: 'asc' }, { id: 'asc' }]);
+        // Bounded, earliest due first, so a facility with a backlog cannot make every cache miss read it all.
+        expect(db.workOrder.findMany.mock.calls[0][0].take).toBe(2000);
     });
 
     it('skips the part and work order queries for a facility without systems', async () => {

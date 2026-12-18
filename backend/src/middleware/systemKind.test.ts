@@ -28,7 +28,7 @@ describe('system kind validation', () => {
     });
 
     // Wrapped so an array case is one argument, not spread into several.
-    it.each(['submarine', 'DIZEL', ' dizel', 'constructor', 5, true, ['dizel'], { kind: 'dizel' }].map((kind) => [kind]))(
+    it.each(['submarine', 'DIZEL', ' dizel', 'constructor', 5, 0, true, false, ['dizel'], [], { kind: 'dizel' }].map((kind) => [kind]))(
         'rejects %j',
         async (kind) => {
             const create = await validate(validateSystemCreate, createBody(kind));
