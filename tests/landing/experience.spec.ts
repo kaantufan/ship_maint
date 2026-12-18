@@ -1,8 +1,8 @@
 import { expect, test } from '@playwright/test';
 
-// The pinned 3D opening pages: both home pages and the three sector pages in both languages. The world draws with software GL in CI, so
-// these checks never wait for the first frame; they check the served skeleton, then what the browser reports while the page loads.
-// The WebGL-less state (poster) is experience-poster.spec.ts, deterministic and without a GPU.
+// The pinned 3D opening pages: both home pages and the three sector pages in both languages. These checks read what the server sends
+// and open no page. The page with live WebGL is experience-live.spec.ts; the WebGL-less state (poster) is experience-poster.spec.ts,
+// deterministic and without a GPU.
 const PAGES = [
   ['/tr/', 'tr'], ['/en/', 'en'],
   ['/tr/sektorler/uretim/', 'tr'], ['/tr/sektorler/su/', 'tr'], ['/tr/sektorler/enerji/', 'tr'],
@@ -42,31 +42,6 @@ test('the sector pages carry the owner\'s titles and descriptions', async ({ req
     expect(html, route).toContain(`<meta name="description" content="${description}">`);
   }
 });
-
-// Live WebGL. A CI runner draws the world with software GL: tens of seconds a page at phone size, minutes at desktop size. What this
-// check adds over experience-poster.spec.ts (every width, WebGL off) is what the browser reports while the world runs, which does not
-// depend on the width, so CI runs it once, at the smallest width. A machine with a GPU runs it at every width.
-for (const [route, locale] of PAGES) {
-  test(`${route} loads without CSP violations, console errors, external requests or horizontal overflow, and its footer links are reachable`, async ({ page, baseURL, viewport }) => {
-    test.skip(Boolean(process.env.CI) && (viewport?.width ?? 0) > 360, 'software GL: live WebGL is checked at the smallest width only');
-    test.setTimeout(180_000);
-    const failures: string[] = [];
-    const external: string[] = [];
-    page.on('console', (message) => { if (message.type() === 'error' || /blocked|refused|CSP|Framing/i.test(message.text())) failures.push(message.text()); });
-    page.on('pageerror', (error) => failures.push(error.message));
-    page.on('request', (request) => { if (new URL(request.url()).origin !== new URL(baseURL!).origin) external.push(request.url()); });
-    await page.goto(route, { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(6_000);
-    const widths = await page.evaluate(() => ({ client: document.documentElement.clientWidth, scroll: document.documentElement.scrollWidth }));
-    expect(widths.scroll, `${route} has horizontal overflow`).toBeLessThanOrEqual(widths.client + 1);
-    await expect(page.locator(`a[href="${locale === 'tr' ? '/tr/fiyatlandirma/' : '/en/pricing/'}"]`).first(), route).toBeAttached();
-    await expect(page.locator(`a[href="${locale === 'tr' ? '/tr/iletisim/' : '/en/contact/'}"]`).first(), route).toBeAttached();
-    await expect(page.locator(`a[href="${locale === 'tr' ? '/tr/gizlilik/' : '/en/privacy/'}"]`).first(), route).toBeAttached();
-    expect(await page.locator('h1').count(), `${route} has one h1 once mounted`).toBe(1);
-    expect(failures).toEqual([]);
-    expect(external).toEqual([]);
-  });
-}
 
 test('the screen document is noindex and served same-origin, and every package file type has its content type and nosniff', async ({ request }) => {
   const response = await request.get('/tr/ekran/');
