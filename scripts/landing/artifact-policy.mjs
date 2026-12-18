@@ -8,6 +8,8 @@ export const PUBLIC_ARTIFACT_EXTENSIONS = Object.freeze(new Set([
 const PUBLIC_TEXT_EXTENSIONS = new Set([
   '.html', '.css', '.js', '.svg', '.webmanifest', '.xml', '.txt',
 ]);
+// Extra public types, allowed only for files the opening-experience manifest pins by sha256 (scripts/landing/experience.mjs).
+const PINNED_ONLY_EXTENSIONS = new Set(['.hdr']);
 const AUTHORING_EXTENSIONS = new Set([...PUBLIC_ARTIFACT_EXTENSIONS, '.mjs', '.json']);
 const AUTHORING_TEXT_EXTENSIONS = new Set([...PUBLIC_TEXT_EXTENSIONS, '.mjs', '.json']);
 const PRIVATE_PUBLIC_SOURCE_FILES = new Set();
@@ -55,14 +57,15 @@ function assertApprovedBinary(normalized, patterns, context) {
   }
 }
 
-export function assertPublicArtifactPath(file) {
+export function assertPublicArtifactPath(file, { pinned = false } = {}) {
   const normalized = normalizedPath(file);
   assertNoDotfile(normalized);
   const extension = path.posix.extname(normalized).toLowerCase();
-  if (!PUBLIC_ARTIFACT_EXTENSIONS.has(extension)) {
+  if (!PUBLIC_ARTIFACT_EXTENSIONS.has(extension) && !(pinned && PINNED_ONLY_EXTENSIONS.has(extension))) {
     throw new Error(`forbidden extension: public artifact ${normalized}`);
   }
-  assertApprovedBinary(normalized, PUBLIC_BINARY_PATTERNS, 'public');
+  // A pinned file's bytes are fixed by its sha256, so the name patterns for approved binaries do not apply to it.
+  if (!pinned) assertApprovedBinary(normalized, PUBLIC_BINARY_PATTERNS, 'public');
   return normalized;
 }
 

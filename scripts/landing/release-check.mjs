@@ -370,6 +370,7 @@ function assertInlineScripts(body, tags, file) {
   }
 }
 
+// The opening experience builds its iframes with script; a static HTML file never carries one.
 function assertSafeHtml(body, file) {
   const tags = parseHtmlTags(body);
   for (const tag of tags) {
@@ -443,6 +444,10 @@ function normalizeCodeAccess(body) {
   return folded.replace(/\[\s*(?:["']\s*)?([a-z_$][\w$]*)(?:\s*["'])?\s*\]/gi, '.$1');
 }
 
+function sha256Hex(bytes) {
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
 function sha256Prefix(bytes) {
   return createHash('sha256').update(bytes).digest('hex').slice(0, 10);
 }
@@ -472,6 +477,8 @@ function assertBinaryArtifact(bytes, file) {
       || iend !== 'IEND') {
       throw new Error(`invalid PNG artifact: ${file}`);
     }
+  } else if (extension === '.hdr') {
+    if (bytes.length < 64 || !bytes.subarray(0, 10).toString('latin1').startsWith('#?RADIANCE')) throw new Error(`invalid HDR artifact: ${file}`);
   } else if (extension === '.woff2') {
     if (bytes.length < 48 || bytes.subarray(0, 4).toString('ascii') !== 'wOF2' || bytes.readUInt32BE(8) !== bytes.length) {
       throw new Error(`invalid WOFF2 artifact: ${file}`);
@@ -525,12 +532,26 @@ function assertSafeExecutableText(body, file) {
   }
 }
 
-function assertAllowedOrigins(body, file) {
+// Pinned bundles only (see auditPinnedBundle): the XML namespace identifiers React's DOM code names, and React's production error decoder
+// base URL (a string it prints in messages, never requested).
+const pinnedBundleNamespaces = new Set([
+  'http://www.w3.org/1998/Math/MathML',
+  'http://www.w3.org/1999/xlink',
+  'http://www.w3.org/XML/1998/namespace',
+]);
+const pinnedBundleLiterals = Object.freeze(['https://react.dev/errors/']);
+// In JavaScript, "//" also appears in regular-expression literals and divisions; a pinned bundle is checked for host-like protocol-relative URLs only.
+// Host-like: any run of slashes before a dotted host (any script's letters), or a string that starts with // and a dotless host ("//evil/x").
+const hostLikeProtocolRelativeOrigin = /(?<![:/\\])\/\/+(?=(?:[\p{L}\p{N}-]+\.)+[\p{L}\p{N}-]+(?:[/:?#]|["'`\s]|$))[^\s"'<>`]+|(?<=["'`])\/\/+(?=[\p{L}\p{N}-]+(?:[/:?#]|["'`\s]|$))[^\s"'<>`]+/gu;
+
+function assertAllowedOrigins(body, file, { pinned = false } = {}) {
   const origins = [];
+  const text = pinned ? pinnedBundleLiterals.reduce((rest, literal) => rest.split(literal).join(''), body) : body;
   absoluteOrigin.lastIndex = 0;
-  for (const match of body.matchAll(absoluteOrigin)) origins.push(match[0]);
-  protocolRelativeOrigin.lastIndex = 0;
-  for (const match of body.matchAll(protocolRelativeOrigin)) {
+  for (const match of text.matchAll(absoluteOrigin)) origins.push(match[0]);
+  const relativePattern = pinned ? hostLikeProtocolRelativeOrigin : protocolRelativeOrigin;
+  relativePattern.lastIndex = 0;
+  for (const match of text.matchAll(relativePattern)) {
     const normalized = `//${match[0].slice(2).replace(/^\/+/, '')}`;
     origins.push(`https:${normalized}`);
   }
@@ -543,7 +564,7 @@ function assertAllowedOrigins(body, file) {
       throw new Error(`undeclared external origin: ${file}`);
     }
     const namespaceUrl = `${parsed.protocol}//${parsed.host}${parsed.pathname.replace(/\/$/, '')}`;
-    const isNamespace = allowedNamespaceUrls.has(namespaceUrl);
+    const isNamespace = allowedNamespaceUrls.has(namespaceUrl) || (pinned && pinnedBundleNamespaces.has(namespaceUrl));
     const isApprovedWebOrigin = parsed.protocol === 'https:'
       && parsed.port === ''
       && allowedHosts.has(parsed.hostname.toLowerCase());
@@ -605,6 +626,39 @@ export function auditReleaseText(body, file = 'unknown') {
   auditText(body, file, true);
 }
 
+// A script or stylesheet of the pinned opening experience. Its sha256 is pinned in the manifest, so the executable-pattern scan written for
+// hand-authored files is not applied; origins, CSS network tokens and private keys or local paths are still audited. Only the third-party
+// libraries (the chunks named here, written into this gate, not read from the manifest) skip the copy rules too. Every other pinned script
+// and stylesheet is the experience's own, and its visible strings must pass the words rules of a page (auditPinnedApp).
+export const LIBRARY_CHUNKS = Object.freeze([/^assets\/vendor-three-[A-Za-z0-9_-]+\.js$/, /^assets\/vendor-react-[A-Za-z0-9_-]+\.js$/]);
+const pinnedLeakPatterns = [forbiddenBinaryText[0], forbiddenBinaryText[2]];
+const offlineClaim = /without (?:a |an )?(?:connection|internet)|no (?:connection|internet)|offline|bağlantı olmadan|bağlantı yok|internet yok|internetsiz|çevrim\s*dışı/i;
+const offlineLimit = /7 güne kadar|up to 7 days/i;
+const offlineRoles = /Saha işi yapma yetkisi olan roller|roles allowed to do field work/i;
+const stringLiteral = /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`/g;
+// What a visitor can read in a script or stylesheet is a string literal; property names and code are not text. Every literal passes the
+// demo / synthetic word rule and the offline-claim rule; a literal of prose (two words or more) also passes the forbidden-phrase list.
+const proseLiteral = /\p{L}{2,}\s+\p{L}{2,}/u;
+function auditPinnedApp(normalizedBody, file) {
+  const extension = path.posix.extname(file).toLowerCase();
+  for (const [literal] of normalizedBody.matchAll(stringLiteral)) {
+    if (forbiddenPublicIdentifiers.some((pattern) => pattern.test(identifierSecurityText(literal, extension)))
+      || (proseLiteral.test(literal) && forbiddenText.some((pattern) => pattern.test(literal)))) {
+      throw new Error(`forbidden content: ${file}`);
+    }
+    if (offlineClaim.test(literal) && !(offlineLimit.test(literal) && offlineRoles.test(literal))) {
+      throw new Error(`offline claim without its 7-day limit and role restriction: ${file}`);
+    }
+  }
+}
+function auditPinnedBundle(body, file) {
+  const normalizedBody = normalizeSecurityText(body);
+  if (pinnedLeakPatterns.some((pattern) => pattern.test(normalizedBody))) throw new Error(`forbidden content: ${file}`);
+  if (path.posix.extname(file).toLowerCase() === '.css') assertSafeCss(String(body), file);
+  assertAllowedOrigins(normalizedBody, file, { pinned: true });
+  if (!LIBRARY_CHUNKS.some((pattern) => pattern.test(file))) auditPinnedApp(normalizedBody, file);
+}
+
 const approvedSourceAuditPaths = new Set([
   'templates/v61-layout.mjs',
   'templates/gateway.mjs',
@@ -631,28 +685,36 @@ export function auditSourceText(body, file = 'unknown') {
   auditText(body, assertApprovedSourceAuditPath(file), false);
 }
 
-export async function checkRelease(rootDir, manifest) {
+// pinned: Map(path -> sha256) of the opening experience's files (scripts/landing/experience.mjs).
+export async function checkRelease(rootDir, manifest, { pinned = new Map() } = {}) {
   if (!Array.isArray(manifest)) throw new TypeError('release manifest must be an array');
   const files = await walk(rootDir);
   const declared = new Set();
   for (const entry of manifest) {
     if (typeof entry !== 'string') throw new TypeError('release manifest entries must be strings');
-    const normalized = assertPublicArtifactPath(normalizeRelative(entry));
+    const normalized = assertPublicArtifactPath(normalizeRelative(entry), { pinned: pinned.has(normalizeRelative(entry)) });
     if (declared.has(normalized)) throw new Error(`duplicate manifest file: ${normalized}`);
     declared.add(normalized);
   }
 
   for (const file of files) {
-    assertPublicArtifactPath(file);
+    const isPinned = pinned.has(file);
+    assertPublicArtifactPath(file, { pinned: isPinned });
     if (!declared.has(file)) throw new Error(`undeclared file: ${file}`);
     if (forbiddenPublicPath.test(file)) throw new Error(`forbidden private path: ${file}`);
     if (/\.png$/i.test(file) && !/^assets\/favicon-(?:192|512)\.[a-f0-9]{10}\.png$/i.test(file)) throw new Error(`forbidden public PNG: ${file}`);
     const bytes = await readFile(path.join(rootDir, file));
-    if (isPublicTextArtifact(file)) auditReleaseText(bytes.toString('utf8'), file);
+    if (isPinned && sha256Hex(bytes) !== pinned.get(file)) throw new Error(`pinned file differs from its declared digest: ${file}`);
+    const extension = path.posix.extname(file).toLowerCase();
+    if (isPinned && (extension === '.js' || extension === '.css')) auditPinnedBundle(bytes.toString('utf8'), file);
+    else if (isPublicTextArtifact(file)) auditReleaseText(bytes.toString('utf8'), file);
     else assertBinaryArtifact(bytes, file);
   }
 
   for (const file of declared) {
     if (!files.includes(file)) throw new Error(`missing declared file: ${file}`);
+  }
+  for (const file of pinned.keys()) {
+    if (!declared.has(file)) throw new Error(`pinned file is not declared: ${file}`);
   }
 }

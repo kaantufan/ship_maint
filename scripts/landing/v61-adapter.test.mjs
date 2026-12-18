@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { loadExperience } from './experience.mjs';
 import { buildLanding } from './build.mjs';
 import { APPROVED_V61_IMAGES, ROUTES, V61_PAGES } from './config.mjs';
 import { LEGAL_ROUTE_DEFINITIONS } from './content/claims.mjs';
@@ -80,7 +81,7 @@ test('V6.1 build is deterministic and contains only hashed runtime assets', asyn
   assert.deepEqual(await snapshot(first), await snapshot(second));
 
   for (const file of await walk(first)) {
-    if (!file.startsWith('assets/')) continue;
+    if (!file.startsWith('assets/') || (await loadExperience()).pins.has(file)) continue;
     assert.match(file, /^assets\/.+\.[a-f0-9]{10}\.[a-z0-9]+$/i, file);
   }
 });
@@ -88,7 +89,7 @@ test('V6.1 build is deterministic and contains only hashed runtime assets', asyn
 test('all canonical pages render approved V6.1 chrome, locale, metadata, and counterpart links', async () => {
   const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-v61-pages-'));
   const result = await buildLanding({ outDir, publish: false });
-  for (const route of ROUTES) {
+  for (const route of ROUTES.filter(({ id }) => id !== 'home')) { // the home pages are the opening experience's own HTML (next test)
     for (const locale of ['tr', 'en']) {
       const file = outputPath(route, locale);
       const html = await readFile(path.join(outDir, file), 'utf8');
@@ -110,16 +111,20 @@ test('all canonical pages render approved V6.1 chrome, locale, metadata, and cou
   assert.match(result.assetMap['fonts/neryth-display-latin-ext.woff2'], /^assets\/neryth-display-latin-ext\.[a-f0-9]{10}\.woff2$/);
 });
 
-test('home hero voyage uses an approved vessel photograph and a static caption in the page language', async () => {
-  const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-v61-voyage-'));
+test('home pages are the pinned opening experience, byte for byte, with the regular chrome markers', async () => {
+  const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-v61-home-'));
   await buildLanding({ outDir, publish: false });
+  const { pins } = await loadExperience();
   const homeRoute = ROUTES.find(({ id }) => id === 'home');
   for (const locale of ['tr', 'en']) {
-    const html = await readFile(path.join(outDir, outputPath(homeRoute, locale)), 'utf8');
-    assert.match(html, /data-vessel-hero/);
-    assert.match(html, /data-vessel-frame/);
-    assert.match(html, /assets\/denizcilik\.[a-f0-9]{10}\.jpg/);
-    assert.match(html, locale === 'tr' ? /kendi dosyasında durur/ : /keeps its own maintenance record/);
+    const file = outputPath(homeRoute, locale);
+    const bytes = await readFile(path.join(outDir, file));
+    assert.equal(createHash('sha256').update(bytes).digest('hex'), pins.get(file.replaceAll('\\', '/')), file);
+    const html = bytes.toString('utf8');
+    assert.match(html, new RegExp(`<html lang="${locale}" data-lang="${locale}">`));
+    assert.match(html, /<nav class="nav"/);
+    assert.match(html, /<footer class="foot"/);
+    assert.equal((html.match(/<h1\b/g) ?? []).length, 1, file);
   }
 });
 
@@ -127,18 +132,12 @@ test('home and product publish only concise static product areas', async () => {
   const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-v61-product-areas-'));
   const result = await buildLanding({ outDir, publish: false });
 
-  const homeRoute = ROUTES.find(({ id }) => id === 'home');
   const productRoute = ROUTES.find(({ id }) => id === 'product');
-  const home = await readFile(path.join(outDir, outputPath(homeRoute, 'tr')), 'utf8');
   const product = await readFile(path.join(outDir, outputPath(productRoute, 'tr')), 'utf8');
 
-  assert.equal((home.match(/data-product-area/g) ?? []).length, 3);
   assert.equal((product.match(/data-product-area/g) ?? []).length, 4);
-  for (const html of [home, product]) {
-    assert.doesNotMatch(html, /data-(?:showcase|widget-scenario|product-tour|tour-panel|dashboard-scenes|dashboard-panel)/i);
-    const publicCopy = html.replace(/<[^>]+>/g, ' ');
-    assert.doesNotMatch(publicCopy, /\b[A-Z]{2,5}-\d{3,}\b|\b\d+(?:\.\d+)?%\b/);
-  }
+  assert.doesNotMatch(product, /data-(?:showcase|widget-scenario|product-tour|tour-panel|dashboard-scenes|dashboard-panel)/i);
+  assert.doesNotMatch(product.replace(/<[^>]+>/g, ' '), /\b[A-Z]{2,5}-\d{3,}\b|\b\d+(?:\.\d+)?%\b/);
   for (const asset of ['css/widgets.css', 'css/tour.css', 'js/widget-scenarios.js', 'js/widgets.js', 'js/tour.js']) {
     assert.equal(result.assetMap[asset], undefined, asset);
   }

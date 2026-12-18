@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { loadExperience } from './experience.mjs';
 import { buildLanding, outputPathForUrl } from './build.mjs';
 import { LEGAL_ROUTE_DEFINITIONS } from './content/claims.mjs';
 import { APP_LEGAL_ROUTES, ROUTES } from './config.mjs';
@@ -72,7 +73,7 @@ test('build emits noindex gateways, redirects, and six bilingual legal routes', 
   assert.match(enTerms, /vessel, facility, factory, energy site, construction site/);
   assert.doesNotMatch(`${trTerms}\n${enTerms}`, /aktif gemi|active vessel|Core, Complete (?:ve|and) Fleet/i);
   const sitemap = await readFile(path.join(outDir, 'sitemap.xml'), 'utf8');
-  assert.equal((sitemap.match(/<url>/g) ?? []).length, 30);
+  assert.equal((sitemap.match(/<url>/g) ?? []).length, 36); // 30 regular pages + the experience's 3 sector pages in 2 languages
   assert.doesNotMatch(sitemap, /landing\.html|\.html<\/loc>/);
   assert.equal(
     await readFile(path.join(outDir, '.well-known/security.txt'), 'utf8'),
@@ -115,8 +116,8 @@ test('build emits chrome-less in-app copies of privacy, terms and account deleti
 test('every canonical page identifies both founders while preserving one legal operator', async () => {
   const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-founders-'));
   const result = await buildLanding({ outDir, publish: false });
-  const canonicalHtml = result.files.filter((file) => /^(?:tr|en)\/.+index\.html$|^(?:tr|en)\/index\.html$/.test(file) && !file.includes('/legal/app/'));
-  assert.equal(canonicalHtml.length, 30);
+  const canonicalHtml = result.files.filter((file) => /^(?:tr|en)\/.+index\.html$|^(?:tr|en)\/index\.html$/.test(file) && !file.includes('/legal/app/') && file !== 'tr/ekran/index.html'); // the noindex screen document is not a page
+  assert.equal(canonicalHtml.length, 36);
   for (const file of canonicalHtml) {
     const html = await readFile(path.join(outDir, file), 'utf8');
     assert.match(html, /data-founding-team/);
@@ -234,7 +235,8 @@ test('build does not publish an ownership marker inside the public document root
 test('all runtime assets and generated icons are content hashed', async () => {
   const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-v61-assets-'));
   const result = await buildLanding({ outDir, publish: false });
-  for (const file of result.files.filter((entry) => entry.startsWith('assets/'))) {
+  const experiencePins = (await loadExperience()).pins; // the package keeps its bundler's file names; the digest-name rule is for the regular assets
+  for (const file of result.files.filter((entry) => entry.startsWith('assets/') && !experiencePins.has(entry))) {
     assert.match(file, /^assets\/.+\.[a-f0-9]{10}\.[a-z0-9]+$/i, file);
     await access(path.join(outDir, file));
   }

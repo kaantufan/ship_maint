@@ -8,9 +8,10 @@ import { COMMERCIAL_ADD_ONS, COMMERCIAL_OFFERS, PAID_CHECKOUT_ENABLED } from '..
 import { assertPublicSourceAssetPath } from './artifact-policy.mjs';
 import { approvedLegalRoutes, legalReleaseGate } from './claims-check.mjs';
 import { LEGAL_DOCUMENTS, PUBLIC_CLAIMS } from './content/claims.mjs';
+import { loadExperience } from './experience.mjs';
 import { checkRelease } from './release-check.mjs';
 import { renderAppLegalPage } from './templates/app-legal.mjs';
-import { APP_LEGAL_ROUTES, APPROVED_V61_IMAGES, FOUNDING_TEAM, GATEWAY_ROUTES, LEGACY_REDIRECTS, PAGE_LASTMOD, ROUTES, SALES_EMAIL, SITE_ORIGIN, V61_PAGES } from './config.mjs';
+import { APP_LEGAL_ROUTES, APPROVED_V61_IMAGES, EXPERIENCE_ROUTES, EXPERIENCE_SCREEN_DOCUMENT, FOUNDING_TEAM, GATEWAY_ROUTES, LEGACY_REDIRECTS, PAGE_LASTMOD, ROUTES, SALES_EMAIL, SITE_ORIGIN, V61_PAGES } from './config.mjs';
 import { validateLandingContract } from './contract.mjs';
 import { applyMobileApp, assertMobilePage } from './mobile-app.mjs';
 import { escapeHtml } from './escape-html.mjs';
@@ -525,7 +526,8 @@ async function renderFiles(outDir, fsOps) {
     throw new Error(`Landing legal release gate is HOLD: ${releaseGate.missingDocuments.join(', ')}`);
   }
   const legalRoutes = approvedLegalRoutes(releaseGate.approvedDocuments);
-  const routes = Object.freeze([...ROUTES, ...legalRoutes]);
+  const routes = Object.freeze([...ROUTES, ...EXPERIENCE_ROUTES, ...legalRoutes]);
+  const experience = await loadExperience();
   await checkLandingSources();
   for (const [relative, expected] of Object.entries(APPROVED_V61_IMAGES)) {
     const absolute = path.join(publicSourceDir, 'img', relative);
@@ -574,6 +576,7 @@ async function renderFiles(outDir, fsOps) {
   const htmlFiles = [];
   for (const locale of ['tr', 'en']) {
     for (const route of ROUTES) {
+      if (route.id === 'home') continue; // the pinned opening experience provides the home pages
       const outputPath = outputPathForRoute(route, locale);
       const absoluteOutputPath = path.join(outDir, outputPath);
       await fsOps.mkdir(path.dirname(absoluteOutputPath), { recursive: true });
@@ -624,7 +627,26 @@ async function renderFiles(outDir, fsOps) {
     await fsOps.writeFile(absoluteOutputPath, renderCompatibilityRedirect(redirect));
     htmlFiles.push(outputPath);
   }
-  return { files: [...generatedMetaFiles, ...htmlFiles, ...assets], assetMap, releaseGate, contract };
+  const emitted = new Set([...generatedMetaFiles, ...htmlFiles, ...assets]);
+  for (const required of experience.required) {
+    if (!emitted.has(required.path)) throw new Error(`Experience needs a file the regular build does not emit: ${required.path}`);
+    const digest = createHash('sha256').update(await readFile(path.join(outDir, required.path))).digest('hex');
+    if (digest !== required.sha256) throw new Error(`Experience needs a different file than the regular build emits: ${required.path}`);
+  }
+  const provided = [ROUTES.find((route) => route.id === 'home'), ...EXPERIENCE_ROUTES]
+    .flatMap((route) => [route.tr, route.en]).concat(EXPERIENCE_SCREEN_DOCUMENT).map(outputPathForUrl);
+  for (const file of provided) {
+    if (!experience.pins.has(file)) throw new Error(`Experience does not provide a declared page: ${file}`);
+  }
+  const experienceFiles = [];
+  for (const file of experience.files) {
+    if (emitted.has(file.path)) throw new Error(`Experience file collides with the regular build: ${file.path}`);
+    const absoluteOutputPath = path.join(outDir, file.path);
+    await fsOps.mkdir(path.dirname(absoluteOutputPath), { recursive: true });
+    await fsOps.writeFile(absoluteOutputPath, file.bytes);
+    experienceFiles.push(file.path);
+  }
+  return { files: [...generatedMetaFiles, ...htmlFiles, ...assets, ...experienceFiles], assetMap, releaseGate, contract };
 }
 
 export async function buildLanding(options = {}) {
@@ -650,7 +672,7 @@ export async function buildLanding(options = {}) {
   try {
     const { files, assetMap, releaseGate } = await renderFiles(staging, fsOps);
     await checkPaddleDomainReadiness(staging);
-    await checkRelease(staging, files);
+    await checkRelease(staging, files, { pinned: (await loadExperience()).pins });
     await setPublicModes(staging, files, fsOps);
     if (!publish) {
       await fsOps.rm(target, { recursive: true, force: true });
@@ -660,7 +682,7 @@ export async function buildLanding(options = {}) {
         await fsOps.writeFile(path.join(target, file), await fsOps.readFile(path.join(staging, file)));
       }
       await setPublicModes(target, files, fsOps);
-      await checkRelease(target, files);
+      await checkRelease(target, files, { pinned: (await loadExperience()).pins });
       result = { files, assetMap, releaseGate };
     } else {
       const backup = path.join(parent, `.${targetName}.backup-${randomUUID()}`);
@@ -758,7 +780,7 @@ export async function verifyPublishedLanding() {
       const publishedHash = await hashFile(path.join(defaultOut, file));
       if (freshHash !== publishedHash) throw new Error(`published landing changed file: ${file}`);
     }
-    await checkRelease(defaultOut, actual);
+    await checkRelease(defaultOut, actual, { pinned: (await loadExperience()).pins });
     return { files: expected, releaseGate: fresh.releaseGate };
   } finally {
     await rm(verifyDir, { recursive: true, force: true });

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { buildLanding } from './build.mjs';
-import { BUDGET, checkPerformance } from './performance-budget.mjs';
+import { BUDGET, EXPERIENCE_BUDGET, checkPerformance } from './performance-budget.mjs';
 
 test('generated pricing and legal output stays inside transfer budgets with no release hold', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'neryth-landing-budget-'));
@@ -18,4 +18,13 @@ test('generated pricing and legal output stays inside transfer budgets with no r
   assert.ok(result.heroImages.length > 0);
   assert.equal(result.status, 'GO');
   assert.deepEqual(result.holds, []);
+});
+
+test('the experience is budgeted apart: each of its four limits fails when the measured size is over it', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'neryth-landing-budget-'));
+  await buildLanding({ outDir: root, publish: false });
+  assert.equal((await checkPerformance(root)).status, 'GO');
+  for (const [key, label] of [['firstLoadRaw', /experience first load raw/], ['jsBrotli', /experience JS Brotli/], ['cssBrotli', /experience CSS Brotli/], ['totalRaw', /experience total raw/]]) {
+    await assert.rejects(() => checkPerformance(root, { budget: { ...EXPERIENCE_BUDGET, [key]: EXPERIENCE_BUDGET[key] - 1_000_000 } }), label, key);
+  }
 });

@@ -30,6 +30,16 @@ export const ROUTES = Object.freeze([
   Object.freeze({ id: 'mobile', tr: '/tr/mobil/', en: '/en/mobile/' }),
 ]);
 
+// Pages that only the prebuilt opening experience (scripts/landing/experience/) provides: the three sector pages. They are public,
+// indexable pages like the ROUTES above (sitemap, hreflang, SEO check), but their bytes come from the pinned package, not from v61-source.
+// The home pages (ROUTES 'home') are provided by the same package. Its screen document is noindex and in no route table.
+export const EXPERIENCE_ROUTES = Object.freeze([
+  Object.freeze({ id: 'sector-manufacturing', tr: '/tr/sektorler/uretim/', en: '/en/sectors/manufacturing/' }),
+  Object.freeze({ id: 'sector-water', tr: '/tr/sektorler/su/', en: '/en/sectors/water/' }),
+  Object.freeze({ id: 'sector-energy', tr: '/tr/sektorler/enerji/', en: '/en/sectors/energy/' }),
+]);
+export const EXPERIENCE_SCREEN_DOCUMENT = '/tr/ekran/';
+
 // Chrome-less copies of three legal documents for the mobile apps: the same text without
 // site navigation, product or pricing links. They are noindex, canonical to the normal page
 // and absent from the sitemap, so they are not part of ROUTES.
@@ -81,10 +91,10 @@ const page = ({ source, styles, scripts = [], titleTr, titleEn, descriptionTr, d
 export const V61_PAGES = Object.freeze({
   home: page({
     source: 'pages/home.html', styles: ['css/v6.css', 'css/motion.css'],
-    titleTr: 'Neryth | Gemiler için planlı bakım yazılımı',
-    titleEn: 'Neryth | Planned maintenance software for ships',
-    descriptionTr: 'Bakımı takvime ve çalışma saatine göre planlayın; klas sörveylerini, sertifikaları ve yedek parçayı gemi bazında yönetin. Bir gemiyle ücretsiz başlayın.',
-    descriptionEn: 'Plan maintenance by calendar and running hours, track class surveys and certificates, and manage spares per vessel. Start free with one vessel.',
+    titleTr: 'Neryth | Planlı bakım yönetimi yazılımı',
+    titleEn: 'Neryth | Planned maintenance management software',
+    descriptionTr: 'Gemi, fabrika, santral ve pompa istasyonlarında bakımı takvime ve çalışma saatine göre planlayın; iş emirlerini, sertifikaları ve yedek parçayı tek sistemde yönetin.',
+    descriptionEn: 'Plan maintenance by calendar and running hours for vessels, factories, power plants and pump stations; manage work orders, certificates and spare parts in one system.',
   }),
   product: page({
     source: 'pages/product.html', styles: ['css/v6.css', 'css/pages.css', 'css/motion.css'],
@@ -130,12 +140,37 @@ export const V61_PAGES = Object.freeze({
   }),
 });
 
+// Title and description of the experience's sector pages. The pinned HTML must carry exactly these (seo-check).
+const experiencePage = ({ titleTr, titleEn, descriptionTr, descriptionEn }) => Object.freeze({
+  metadata: Object.freeze({
+    tr: Object.freeze({ title: titleTr, description: descriptionTr }),
+    en: Object.freeze({ title: titleEn, description: descriptionEn }),
+  }),
+});
+export const EXPERIENCE_PAGES = Object.freeze({
+  'sector-manufacturing': experiencePage({
+    titleTr: 'Fabrikalar için planlı bakım yazılımı | Neryth', titleEn: 'Planned maintenance software for factories | Neryth',
+    descriptionTr: 'Makinelerin bakımını takvime ve çalışma saatine göre planlayın; iş emirlerini, kontrol listelerini ve yedek parçayı fabrika bazında tek sistemde yönetin.',
+    descriptionEn: 'Plan machine maintenance by calendar and running hours; manage work orders, checklists and spare parts for each plant in one system.',
+  }),
+  'sector-water': experiencePage({
+    titleTr: 'Su ve atık su tesisleri için bakım yazılımı | Neryth', titleEn: 'Maintenance software for water utilities | Neryth',
+    descriptionTr: 'Pompa istasyonu ve arıtma tesisi bakımını takvime ve çalışma saatine göre planlayın; iş emirlerini, kontrol listelerini ve yedek parçayı tek sistemde yönetin.',
+    descriptionEn: 'Plan maintenance for pump stations and treatment plants by calendar and running hours; manage work orders, checklists and spare parts in one system.',
+  }),
+  'sector-energy': experiencePage({
+    titleTr: 'Enerji santralleri için planlı bakım yazılımı | Neryth', titleEn: 'Planned maintenance software for power plants | Neryth',
+    descriptionTr: 'Türbin ve jeneratör bakımını takvime ve çalışma saatine göre planlayın; iş emirlerini, kontrol listelerini ve yedek parçayı santral bazında tek sistemde yönetin.',
+    descriptionEn: 'Plan turbine and generator maintenance by calendar and running hours; manage work orders, checklists and spare parts for each plant in one system.',
+  }),
+});
+
 // Sitemap lastmod for the commercial pages: the date each page's public content
 // last changed. Committed here (never read from the clock) so builds stay
 // reproducible; bump the entry when the page copy changes. Legal pages use the
 // effectiveDate of their own document instead.
 export const PAGE_LASTMOD = Object.freeze({
-  home: '2026-12-17',
+  home: '2026-12-18',
   product: '2026-12-01',
   solutions: '2026-12-01',
   pricing: '2026-12-17',
@@ -143,6 +178,9 @@ export const PAGE_LASTMOD = Object.freeze({
   about: '2026-12-01',
   contact: '2026-12-01',
   mobile: '2026-11-14',
+  'sector-manufacturing': '2026-12-18',
+  'sector-water': '2026-12-18',
+  'sector-energy': '2026-12-18',
 });
 
 // The one place that describes the downloadable Android pilot build. The mobile

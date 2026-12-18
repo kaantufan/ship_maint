@@ -1,7 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { APP_LEGAL_ROUTES, GATEWAY_ROUTES, PAGE_LASTMOD, ROUTES, SITE_ORIGIN, SOCIAL_IMAGE_ALTS, SOCIAL_IMAGE_SIZE, V61_PAGES } from './config.mjs';
+import { APP_LEGAL_ROUTES, EXPERIENCE_PAGES, EXPERIENCE_ROUTES, EXPERIENCE_SCREEN_DOCUMENT, GATEWAY_ROUTES, PAGE_LASTMOD, ROUTES, SITE_ORIGIN, SOCIAL_IMAGE_ALTS, SOCIAL_IMAGE_SIZE, V61_PAGES } from './config.mjs';
+import { loadExperience } from './experience.mjs';
 import { approvedDocuments, approvedLegalRoutes } from './claims-check.mjs';
 import { LEGAL_DOCUMENTS } from './content/claims.mjs';
 import { androidHref, assertMobilePage } from './mobile-app.mjs';
@@ -12,7 +13,7 @@ const defaultRoot = path.join(repoRoot, 'landing_page');
 // routes. Each entry is exact; any other /downloads/ link still fails the local-link check.
 const EXTERNAL_TO_BUILD_PATHS = Object.freeze(new Set([androidHref()]));
 const APPROVED_LEGAL_DOCUMENTS = Object.freeze(approvedDocuments(LEGAL_DOCUMENTS));
-const PUBLIC_ROUTES = Object.freeze([...ROUTES, ...approvedLegalRoutes(APPROVED_LEGAL_DOCUMENTS)]);
+const PUBLIC_ROUTES = Object.freeze([...ROUTES, ...EXPERIENCE_ROUTES, ...approvedLegalRoutes(APPROVED_LEGAL_DOCUMENTS)]);
 
 function fail(message) {
   throw new Error(`Landing SEO check failed: ${message}`);
@@ -131,6 +132,29 @@ async function assertLocalLinks({ rootDir, body, pagePath, routePaths }) {
   }
 }
 
+// The opening experience ships a few HTML documents besides the public routes. Every one must be a routed page, or the single screen
+// document, which is noindex and in no sitemap. Anything else the package adds as HTML fails here.
+export async function assertExperienceDocuments(rootDir, routePaths, experience) {
+  let documents = 0;
+  for (const file of experience.pins.keys()) {
+    if (!/\.html?$/i.test(file)) continue;
+    const pagePath = `/${file.replace(/index\.html$/, '')}`;
+    documents += 1;
+    if (routePaths.has(pagePath)) continue;
+    if (pagePath !== EXPERIENCE_SCREEN_DOCUMENT) fail(`the experience carries an unexpected HTML document: ${file}`);
+    const body = await readFile(path.join(rootDir, file), 'utf8');
+    if (meta(body, 'name', 'robots') !== 'noindex') fail(`${pagePath} screen document must be noindex`);
+    if (link(body, 'canonical')) fail(`${pagePath} screen document must not declare a canonical`);
+  }
+  for (const route of PUBLIC_ROUTES) {
+    if (!EXPERIENCE_ROUTES.includes(route) && route.id !== 'home') continue;
+    for (const locale of ['tr', 'en']) {
+      if (!experience.pins.has(`${route[locale].slice(1)}index.html`)) fail(`${route[locale]} is not provided by the experience`);
+    }
+  }
+  return documents;
+}
+
 // In-app legal copies: same document, no site chrome, never indexed, canonical to the normal page.
 async function assertAppLegalPages(rootDir) {
   const appPaths = new Set(APP_LEGAL_ROUTES.flatMap((route) => [route.tr, route.en]));
@@ -170,7 +194,7 @@ export async function checkSeo(rootDir = defaultRoot) {
       const pagePath = route[locale];
       const body = await readFile(path.join(rootDir, outputPath(pagePath)), 'utf8');
       const legalDocument = APPROVED_LEGAL_DOCUMENTS.find((document) => document.id === route.id && document.locale === locale);
-      const expected = V61_PAGES[route.id]?.metadata[locale] ?? (legalDocument && {
+      const expected = V61_PAGES[route.id]?.metadata[locale] ?? EXPERIENCE_PAGES[route.id]?.metadata[locale] ?? (legalDocument && {
         title: `${legalDocument.title} | Neryth`,
         description: legalDocument.description,
       });
@@ -244,7 +268,7 @@ export async function checkSeo(rootDir = defaultRoot) {
   const expectedUrls = new Set([...routePaths].map((entry) => `${SITE_ORIGIN}${entry}`));
   if (seen.size !== expectedUrls.size || [...expectedUrls].some((url) => !seen.has(url))) fail('sitemap routes are incomplete or unexpected');
   const urls = seen;
-  return Object.freeze({ pages, sitemapUrls: urls.size, appLegalPages: await assertAppLegalPages(rootDir) });
+  return Object.freeze({ pages, sitemapUrls: urls.size, appLegalPages: await assertAppLegalPages(rootDir), experienceDocuments: await assertExperienceDocuments(rootDir, routePaths, await loadExperience()) });
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
