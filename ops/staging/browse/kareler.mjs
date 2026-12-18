@@ -17,8 +17,10 @@ const FRAMES = [
   '11-tablo-acik-1440', '12-ayarlar-acik-1440', '13-profil-menusu-acik-1440', '14-raporlar-koyu-1440', '15-pano-acik-390',
   '16-isemri-koyu-390', '17-diger-menu-acik-390', '18-odak-dugme-acik', '19-odak-dugme-koyu', '20-pano-acik-1024',
   '21-pano-acik-125', '22-yonetici-acik-1440', '23-pano-acik-768', '24-isemri-koyu-768',
+  '25-isemri-acik-1280', '26-isemri-acik-1536', '27-isemri-acik-1920', '28-cevrimdisi-acik-768', '29-cevrimdisi-acik-1440',
+  '30-cevrimdisi-acik-390',
 ];
-const VP = { desk: [1440, 900], phone: [390, 844], tablet: [1024, 768], zoom125: [1152, 720], t768: [768, 1024] };
+const VP = { desk: [1440, 900], phone: [390, 844], tablet: [1024, 768], zoom125: [1152, 720], t768: [768, 1024], w1280: [1280, 800], w1536: [1536, 864], w1920: [1920, 1080] };
 
 class Skip extends Error {} // route/content absent: SKIP, not a failed frame
 const oneLine = (e) => String((e && e.message) || e).split('\n')[0].slice(0, 240);
@@ -89,6 +91,33 @@ function probe() {
       first.push(el.tagName.toLowerCase() + (cls ? `.${cls}` : ''));
     }
   }
+  // top bar: a control whose ink (its box plus visible descendants, so content spilling out of a shrunken box counts)
+  // intersects another control's ink
+  const barOverlap = [];
+  const bar = document.querySelector('header');
+  if (bar) {
+    const ink = (el) => {
+      let { left: l, top: t, right: r, bottom: b } = el.getBoundingClientRect();
+      for (const c of el.querySelectorAll('*')) {
+        if (!shown(c) || cs(c).opacity === '0') continue;
+        const q = c.getBoundingClientRect();
+        l = Math.min(l, q.left); t = Math.min(t, q.top); r = Math.max(r, q.right); b = Math.max(b, q.bottom);
+      }
+      return { l, t, r, b };
+    };
+    const tag = (el) => (el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.textContent || el.tagName).trim().slice(0, 24);
+    const ctl = [...bar.querySelectorAll('button, a[href], input')].filter((el) => shown(el) && !el.closest('[inert]')).map((el) => [el, ink(el)]);
+    for (let i = 0; i < ctl.length; i += 1) {
+      for (let j = i + 1; j < ctl.length; j += 1) {
+        const [a, A] = ctl[i];
+        const [c, C] = ctl[j];
+        if (a.contains(c) || c.contains(a)) continue;
+        const w = Math.min(A.r, C.r) - Math.max(A.l, C.l);
+        const hh = Math.min(A.b, C.b) - Math.max(A.t, C.t);
+        if (w > 1 && hh > 1) barOverlap.push(`${tag(a)} x ${tag(c)} ${round(w)}px`);
+      }
+    }
+  }
   return {
     vp: [iw, window.innerHeight],
     theme: document.documentElement.classList.contains('dark') ? 'dark' : 'light',
@@ -102,6 +131,7 @@ function probe() {
     } : null,
     btnPrimaryH: btn ? round(btn.getBoundingClientRect().height) : null,
     pastRight: { n, first },
+    barOverlap,
   };
 }
 
@@ -438,6 +468,28 @@ if (!signedIn) {
       await shoot(h, name); // no need to unfold: preseed() resets sidebar-collapsed on the next page load
     });
     await take('14', plain('/reports', 'dark'));
+  });
+
+  await step('wide light: 25 26 27; offline label: 28 29 30', async () => {
+    await setVp(h, VP.w1280); // xl: the search turns from an icon into a field here
+    await take('25', plain('/work-orders', 'light'));
+    await setVp(h, VP.w1536); // 2xl: breadcrumb and the sync label show together
+    await take('26', plain('/work-orders', 'light'));
+    await setVp(h, VP.w1920);
+    await take('27', plain('/work-orders', 'light'));
+    // offline frames come last: their failed requests would count against every frame after them
+    const offline = (path) => async (name) => {
+      await go(h, path, 'light');
+      await h.page.setOfflineMode(true);
+      try { await sleep(1000); await shoot(h, name); } finally { await h.page.setOfflineMode(false); }
+    };
+    await setVp(h, VP.t768);
+    await take('28', offline('/work-orders'));
+    await setVp(h, VP.desk);
+    await take('29', offline('/work-orders'));
+    await setVp(h, VP.phone);
+    await take('30', offline('/'));
+    await setVp(h, VP.desk);
   });
 
   await take('22', async () => { // flows.mjs: "Not covered: passkey/admin console"; README: "Admin console: none"
