@@ -117,8 +117,8 @@ export interface InstSpec extends Xf { x: number; y: number; z: number; s?: numb
 export type Axis = 'x' | 'y' | 'z';
 type Point = readonly [number, number, number];
 
-interface FlatPart { key: string; classed: boolean; ranges: { role: Role; start: number; count: number }[]; geo: BufferGeometry }
-interface InstPart { role: Role; geo: BufferGeometry; mats: Float32Array; count: number; colors: string[] | null }
+export interface FlatPart { key: string; classed: boolean; ranges: { role: Role; start: number; count: number }[]; geo: BufferGeometry }
+export interface InstPart { role: Role; geo: BufferGeometry; mats: Float32Array; count: number; colors: string[] | null }
 
 /** One baked machine: geometry shared by every placed copy of the kind. */
 export interface Proto {
@@ -579,6 +579,28 @@ export function instantiate(T: Three, proto: Proto, o: { accent: AccentKey; them
         group, edgeMat, setTheme, setAccent, dim,
         dispose() { for (const e of owned) e.m.dispose(); for (const v of vc) { v.m.dispose(); v.g.dispose(); } edgeMat.dispose(); },
     };
+}
+
+/** The colour a role has in a theme ('paint' takes the accent of the machine). */
+export function roleColor(role: Role, theme: Theme, accent: AccentKey, out: Color): Color {
+    if (role === 'paint') { const a = ACCENTS[accent] || ACCENTS.slate; return out.set(theme === 'light' ? a.light : a.dark); }
+    return out.set(ROLE_TABLE[role][theme === 'light' ? 1 : 0]);
+}
+
+/**
+ * The material of a merged part. Key `class:<metal|semi|matte>` is one of the three vertex-coloured classes, `role:<role>` a single role that keeps its
+ * own look (glass, lamps, small instanced parts). Colours always come from the vertex colours, so the material colour stays white.
+ */
+export function partMaterial(T: Three, key: string): Material {
+    if (key.startsWith('class:')) {
+        const [rough, metal] = CLASS_PBR[key.slice(6) as MatClass];
+        return new T.MeshStandardMaterial({ vertexColors: true, roughness: rough, metalness: metal, flatShading: true });
+    }
+    const role = key.slice(5) as Role;
+    const [, , rough, metal] = ROLE_TABLE[role];
+    if (role === 'lamp' || role === 'led') return new T.MeshBasicMaterial({ vertexColors: true });
+    if (role === 'glass') return new T.MeshStandardMaterial({ vertexColors: true, roughness: rough, metalness: metal, flatShading: true, transparent: true, opacity: 0.5, depthWrite: false });
+    return new T.MeshStandardMaterial({ vertexColors: true, roughness: rough, metalness: metal, flatShading: true });
 }
 
 export interface Kit {

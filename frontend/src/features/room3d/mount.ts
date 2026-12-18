@@ -13,7 +13,7 @@ export type MountResult = { ok: true; handle: RoomHandle } | { ok: false; reason
 
 /**
  * Draw `options.view` into `container` (which must be positioned: the canvas and the pin layer fill it) and keep it up to date through the handle.
- * Never throws: when the view cannot be shown the result says why and the caller falls back to the plan.
+ * Never throws: when the view cannot be shown (no WebGL2, the code did not load, the renderer or the scene could not start) the result says why and the caller falls back to the plan.
  */
 export async function mountRoom(container: HTMLElement, options: MountOptions): Promise<MountResult> {
     const canvas = document.createElement('canvas');
@@ -46,6 +46,14 @@ export async function mountRoom(container: HTMLElement, options: MountOptions): 
     }
     renderer.setClearColor(0x000000, 0);
     renderer.toneMapping = T.ACESFilmicToneMapping;
-    const handle = engine.createHost({ ...options, T, renderer, canvas, container, gl });
-    return { ok: true, handle };
+    // whatever the host managed to add to the container before it failed (canvas, pin layer) goes again
+    const before = new Set(Array.from(container.children));
+    try {
+        return { ok: true, handle: engine.createHost({ ...options, T, renderer, canvas, container, gl }) };
+    } catch {
+        for (const el of Array.from(container.children)) if (!before.has(el)) el.remove();
+        renderer.dispose();
+        release();
+        return { ok: false, reason: 'renderer' };
+    }
 }

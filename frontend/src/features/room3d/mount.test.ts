@@ -69,3 +69,39 @@ describe('mountRoom', () => {
         }
     });
 });
+
+describe('mountRoom when the scene cannot be built', () => {
+    it('frees the context, takes back what was added to the container, and says the renderer failed', async () => {
+        vi.resetModules();
+        const { FakeRenderer } = await import('./__tests__/helpers');
+        const real = await vi.importActual<typeof import('./vendor/three.module.min.js')>('./vendor/three.module.min.js');
+        vi.doMock('./vendor/three.module.min.js', () => ({ ...real, WebGLRenderer: FakeRenderer }));
+        const { MODELS } = await import('./models');
+        const get = MODELS.get.bind(MODELS);
+        vi.spyOn(MODELS, 'get').mockImplementation((kind) => (kind === 'pompa' ? () => { throw new Error('bad model'); } : get(kind)));
+        const { mountRoom: mount } = await import('./mount');
+        const loseContext = vi.fn();
+        stubCanvas({ getExtension: () => ({ loseContext }) } as unknown as WebGL2RenderingContext);
+        const el = box();
+        el.append(document.createElement('p'));
+        expect(await mount(el, { view })).toEqual({ ok: false, reason: 'renderer' });
+        expect(el.children).toHaveLength(1);
+        expect(el.children[0].tagName).toBe('P');
+        expect(loseContext).toHaveBeenCalledTimes(1);
+    });
+
+    it('also frees everything when the host fails before it added anything', async () => {
+        vi.resetModules();
+        const { FakeRenderer } = await import('./__tests__/helpers');
+        const real = await vi.importActual<typeof import('./vendor/three.module.min.js')>('./vendor/three.module.min.js');
+        vi.doMock('./vendor/three.module.min.js', () => ({ ...real, WebGLRenderer: FakeRenderer }));
+        const { mountRoom: mount } = await import('./mount');
+        const loseContext = vi.fn();
+        // no 2D context: the shadow texture of the host cannot be drawn
+        vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(((kind: string) => (kind === '2d' ? null : { getExtension: () => ({ loseContext }) })) as never);
+        const el = box();
+        expect(await mount(el, { view })).toEqual({ ok: false, reason: 'renderer' });
+        expect(el.children).toHaveLength(0);
+        expect(loseContext).toHaveBeenCalledTimes(1);
+    });
+});

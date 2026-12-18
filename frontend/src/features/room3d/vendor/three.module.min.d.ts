@@ -142,13 +142,13 @@ export interface MaterialParameters {
     opacity?: number;
     depthWrite?: boolean;
     visible?: boolean;
+    vertexColors?: boolean;
     map?: CanvasTexture | null;
 }
 export interface MeshStandardMaterialParameters extends MaterialParameters {
     roughness?: number;
     metalness?: number;
     flatShading?: boolean;
-    vertexColors?: boolean;
 }
 
 export abstract class Material {
@@ -178,6 +178,7 @@ export abstract class Object3D {
     name: string;
     visible: boolean;
     renderOrder: number;
+    frustumCulled: boolean;
     matrixWorldAutoUpdate: boolean;
     readonly isMesh?: boolean;
     readonly position: Vector3;
