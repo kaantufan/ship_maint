@@ -1,0 +1,1 @@
+var e=e=>e===`tr`||e===`en`;function t(){if(typeof location>`u`)return`tr`;{let t=new URLSearchParams(location.search).get(`dil`);return location.pathname.endsWith(`/ekran/`)?e(t)?t:`tr`:location.pathname.startsWith(`/en/`)?`en`:`tr`}}var n=t(),r=(e,t)=>n===`en`?t:e;function i(e){}export{i as n,r,n as t};
