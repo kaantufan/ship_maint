@@ -102,6 +102,11 @@ describe('FacilitySwitcher facility status boundary', () => {
     localStorage.clear();
   });
 
+  it('trigger fills its slot so the name can truncate (a button is otherwise fit-content and overflows a squeezed bar)', () => {
+    renderSwitcher();
+    expect(screen.getByTestId('facility-switcher-trigger')).toHaveClass('w-full');
+  });
+
   it('hides inactive/deleted rows and preserves status metadata on selection', async () => {
     renderSwitcher();
 

@@ -502,8 +502,9 @@ export default function Layout() {
                         </button>
 
                         {/* Breadcrumbs */}
-                        {/* Never squeezed: it is whole or absent (from 1440 px up, where the search field can give way). */}
-                        <div className="hidden flex-shrink-0 whitespace-nowrap min-[1440px]:block">
+                        {/* Never squeezed: it is whole or absent. From 1440 px up; while the sync words show (offline, syncing, not saved)
+                            only from 1536 px, where the bar has the room for both. */}
+                        <div className={`hidden flex-shrink-0 whitespace-nowrap min-[1440px]:block${sync.active ? ' max-[1535px]:hidden' : ''}`}>
                             <Breadcrumbs />
                         </div>
 
@@ -548,9 +549,9 @@ export default function Layout() {
 
                         {/* Right section */}
                         <div className="flex flex-shrink-0 items-center gap-1 lg:gap-2">
-                            {/* Only phones and 1280 px+ have room for the tour button; on a phone it steps aside while
-                                the sync words (offline, syncing, not saved) need the room. */}
-                            <div className={`${sync.active ? 'max-md:hidden ' : ''}md:hidden xl:block`}>
+                            {/* Icon only below 1280 px (its word shows from xl). Below xl it steps aside while the sync words
+                                (offline, syncing, not saved) need the room. */}
+                            <div className={sync.active ? 'max-xl:hidden' : undefined}>
                                 <HelpButton variant="header" />
                             </div>
 
