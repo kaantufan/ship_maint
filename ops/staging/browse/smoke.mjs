@@ -44,10 +44,17 @@ await step('a real-looking token is refused (shim only accepts the dummy token)'
   expect(r.status === 400, `HTTP ${r.status}`);
 });
 await step('forgot-password mail is captured (outbox -> SMTP -> mailcatch, .test MX shim)', async () => {
-  const before = (await mailList(users.VIEWER.email)).length;
-  const r = await api('/api/auth/forgot-password', { method: 'POST', body: { email: users.VIEWER.email } });
+  // The app does not send a second mail while an earlier reset link is still valid, so a re-run on kept
+  // data needs a user that has no reset mail yet. A real delivery is still required.
+  let target = null;
+  for (const u of [users.VIEWER, users.REQUESTER, users.TECHNICIAN, users.MANAGER]) {
+    if (u && !(await mailList(u.email)).some((row) => /reset/i.test(row.subject || ''))) { target = u; break; }
+  }
+  expect(target, 'every test user already has a reset mail; run down.sh + up.sh for fresh data');
+  const before = (await mailList(target.email)).length;
+  const r = await api('/api/auth/forgot-password', { method: 'POST', body: { email: target.email } });
   expect(r.status === 200, `HTTP ${r.status}`);
-  const mail = await waitMail(users.VIEWER.email, before, 90_000, /reset/i);
-  return `mail #${mail.n} "${mail.subject}"`;
+  const mail = await waitMail(target.email, before, 90_000, /reset/i);
+  return `mail #${mail.n} "${mail.subject}" (${target.role})`;
 });
 process.exit(failures() ? 1 : 0);
