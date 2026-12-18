@@ -92,19 +92,19 @@
    "sha256": "dffd155298c45b36041fdda6ba46e3ccb5e43b6559e697bf364f759054b2275c"
   },
   {
-   "path": "assets/giris-CupBQP3h.js",
-   "bytes": 9540,
-   "sha256": "b069149c6880364f9f055bfd3c69df95964c1957746ab611c25ec1a5ef000414"
+   "path": "assets/giris-CYVzZ9Ic.js",
+   "bytes": 2315,
+   "sha256": "fdf5cf49d6e35f47fbb06e78d3fac9d295e3e614ed747c19279be1b6540d696c"
+  },
+  {
+   "path": "assets/giris-D4JB23My.js",
+   "bytes": 9499,
+   "sha256": "089f6ae06b6fc467b068d2f1f5755444f6e7eda2cbda25a47d002fc48db796da"
   },
   {
    "path": "assets/giris-D6Mqml7f.css",
    "bytes": 1678,
    "sha256": "860b13a67e9a3c742ef7adbc50ca32620f846b770fdc90a0f345bf55452a6ef6"
-  },
-  {
-   "path": "assets/giris-DqrMSlrk.js",
-   "bytes": 2425,
-   "sha256": "6619831858d97b9ffc9c90adc2291cf6ff766446e89e6bc14ba9a80dcaa49ca4"
   },
   {
    "path": "assets/inter-latin-400-normal-C38fXH4l.woff2",
@@ -432,9 +432,9 @@
    "sha256": "67cff57245eea7e8a3462a26702dfcaf65bf2e739df79f1765b976085a0894c7"
   },
   {
-   "path": "assets/yukle-B0GmBFj9.css",
-   "bytes": 6951,
-   "sha256": "4c46cce6f0f99f4e8416c4fb7a4ea63b2ea06de2b6c3300ccfdf810e0d56bb15"
+   "path": "assets/yukle-CeIpo7x6.css",
+   "bytes": 6529,
+   "sha256": "e0d52090eec3ae53f419a2b849c070815ae6a1f4188303d68855c3438275c1aa"
   },
   {
    "path": "assets/yukleyici-kapali-Q8dvKPxD.js",
@@ -443,23 +443,23 @@
   },
   {
    "path": "en/index.html",
-   "bytes": 16448,
-   "sha256": "685bdbf5ec87f4724a2acb726bb87bbd2a73be0163de01a61efadb8f327ede11"
+   "bytes": 16266,
+   "sha256": "556274d6d6a4691a3b9aa993f89ebffda2ed2b13d645c555688fbfd90f9159dc"
   },
   {
    "path": "en/sectors/energy/index.html",
    "bytes": 5758,
-   "sha256": "81ae0a2c496849ae5d9247fdc91bf12b1a7a7fd2191a636266f946b5e08024ef"
+   "sha256": "44b790fe35234fa4675dddc9e1929f73e090f92aa5e231436170af2990d4639e"
   },
   {
    "path": "en/sectors/manufacturing/index.html",
    "bytes": 5740,
-   "sha256": "9397a02f10425428534e12e6b5ecf8b67c6dcc7e65a452241227c4dc3c244b2d"
+   "sha256": "254f5ebf8979f8919fc393b061412cbf1f43732141fe7fb184af1fb830efaab5"
   },
   {
    "path": "en/sectors/water/index.html",
    "bytes": 5736,
-   "sha256": "7f84d47ea4388ee93a7806c0fd0bee031114a319bda01ded682286500e584ec0"
+   "sha256": "c256aa900cc6247048acb720af82341d5fbd90f500bc005ebd6f0e4a9aa75d50"
   },
   {
    "path": "kod-gercek/dil.js",
@@ -578,23 +578,23 @@
   },
   {
    "path": "tr/index.html",
-   "bytes": 16589,
-   "sha256": "0cc3183eebe216b7103cdc70c04dbdbff186fff19b1efec6ea694a21796ec701"
+   "bytes": 16398,
+   "sha256": "0d191318a1460c2079aac389273ae785fa559abec0b952a82ee45ad6bf0b7a8b"
   },
   {
    "path": "tr/sektorler/enerji/index.html",
    "bytes": 5957,
-   "sha256": "91791d63a1120eced0dbeb62f14476e0cfc3c0955c9f6c13bc9041f53878c17f"
+   "sha256": "e86575ee231356167e04af8042b3f5456403b1a6089682df8eb692b85919e2a2"
   },
   {
    "path": "tr/sektorler/su/index.html",
    "bytes": 5933,
-   "sha256": "2bfa9710a3c25138adc1536784418dec521299b2e7b04502f08e466ce26591b3"
+   "sha256": "1d18ccf124fec1b4620498b34d0cee3d6ed49e3a00da4847e9a5b0ca799d5d70"
   },
   {
    "path": "tr/sektorler/uretim/index.html",
    "bytes": 5901,
-   "sha256": "da15b95d11bcc6562a46adc56250ca9d938922dfb93b0c17c0f93eb3c978223a"
+   "sha256": "5c2cf89e536ce28adfb9d693838e128471c93dc96bfd4863ffb4d5fbc98775d3"
   }
  ]
 }

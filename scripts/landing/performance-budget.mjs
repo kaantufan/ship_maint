@@ -22,10 +22,10 @@ export const BUDGET = Object.freeze({
 // The pinned 3D opening pages (home, sectors, screen document) are budgeted apart, at what the shipped package measured plus 10%.
 // Their scripts, styles and fonts do not count towards the totals above, which keep guarding every other page unchanged.
 export const EXPERIENCE_BUDGET = Object.freeze({
-  firstLoadRaw: 1_298_931, // measured 1_180_846 + 10%, bytes: the largest experience page's HTML plus everything it loads statically (scripts and their static imports, styles, poster)
-  jsBrotli: 605_425, // measured 550_386 + 10%: all experience scripts
-  cssBrotli: 40_409, // measured 36_735 + 10%: all experience styles
-  totalRaw: 8_330_606, // measured 7_573_278 + 10%: every experience file (models and textures load lazily and are counted here)
+  firstLoadRaw: 1_298_303, // measured 1_180_275 + 10%, bytes: the largest experience page's HTML plus everything it loads statically (scripts and their static imports, styles, poster)
+  jsBrotli: 605_347, // measured 550_315 + 10%: all experience scripts
+  cssBrotli: 40_282, // measured 36_620 + 10%: all experience styles
+  totalRaw: 8_328_809, // measured 7_571_644 + 10%: every experience file (models and textures load lazily and are counted here)
 });
 
 async function walk(dir, prefix = '') {
@@ -144,17 +144,20 @@ export async function checkPerformance(rootDir = defaultRoot, { pinned: pinnedOv
   const jsSizes = await Promise.all(js.map(async (file) => compressedSize(await bytesFor(rootDir, file))));
   const fontRaw = sum(await Promise.all(fonts.map(async (file) => (await stat(path.join(rootDir, file))).size)));
   const homes = await Promise.all(['tr', 'en'].map((locale) => homePageWeight(rootDir, files, locale, own(`${locale}/index.html`))));
-  const eagerImages = homes.flatMap((home) => home.eagerImages);
-  // The shipped hero is whatever the home pages load eagerly. A site with none would pass this gate by measuring nothing, so fail instead.
-  if (eagerImages.length === 0) throw new Error('landing performance budget cannot find any eagerly loaded home image to measure');
   const regularHomes = homes.filter((home) => !home.experience);
+  // The opening experience carries no photograph: its home pages load no image at all, so a photograph coming back fails here.
+  const experienceImages = homes.filter((home) => home.experience).flatMap((home) => home.eagerImages);
+  if (experienceImages.length > 0) throw new Error(`landing performance budget: an experience home page loads an image (${experienceImages.map((image) => image.file).join(', ')})`);
+  // The shipped hero is whatever the regular home pages load eagerly. Regular homes with none would pass this gate by measuring nothing, so fail instead.
+  const eagerImages = regularHomes.flatMap((home) => home.eagerImages);
+  if (regularHomes.length > 0 && eagerImages.length === 0) throw new Error('landing performance budget cannot find any eagerly loaded home image to measure');
   const firstViewport = { bytes: Math.max(0, ...regularHomes.map((home) => home.firstViewportBytes)), files: [...new Set(regularHomes.flatMap((home) => home.files))] };
   const experience = await measureExperience(rootDir, files, pinned);
 
   const htmlBrotli = Math.max(0, ...htmlSizes);
   const cssBrotli = sum(cssSizes);
   const jsBrotli = sum(jsSizes);
-  const heroImageRaw = Math.max(...eagerImages.map((detail) => detail.bytes));
+  const heroImageRaw = Math.max(0, ...eagerImages.map((detail) => detail.bytes));
   assertBudget(htmlBrotli <= BUDGET.htmlBrotli, 'HTML Brotli max', htmlBrotli, BUDGET.htmlBrotli);
   assertBudget(cssBrotli <= BUDGET.cssBrotli, 'CSS Brotli total', cssBrotli, BUDGET.cssBrotli);
   assertBudget(jsBrotli <= BUDGET.jsBrotli, 'JS Brotli total', jsBrotli, BUDGET.jsBrotli);

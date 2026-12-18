@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 // The pinned 3D opening pages: both home pages and the three sector pages in both languages. These checks read what the server sends
-// and open no page. The page with live WebGL is experience-live.spec.ts; the WebGL-less state (poster) is experience-poster.spec.ts,
+// and open no page. The page with live WebGL is experience-live.spec.ts; the WebGL-less state (flat dark ground) is experience-poster.spec.ts,
 // deterministic and without a GPU.
 const PAGES = [
   ['/tr/', 'tr'], ['/en/', 'en'],
@@ -27,6 +27,8 @@ test('the served skeleton carries a skip link, nav, one h1, main, footer links w
     expect(html, route).toContain(locale === 'tr' ? 'href="/tr/fiyatlandirma/"' : 'href="/en/pricing/"');
     expect(html, route).toContain(locale === 'tr' ? 'href="/tr/gizlilik/"' : 'href="/en/privacy/"');
     expect(html, route).not.toContain('<iframe');
+    expect(html, route).not.toContain('kg-poster');
+    expect(html, route).not.toMatch(/\b(?:src|href|srcset)="[^"]*hero\./);   // the old photograph is only the share image (meta content), never a loaded file
   }
 });
 
@@ -57,6 +59,7 @@ test('the screen document is noindex and served same-origin, and every package f
     expect(asset.headers()['content-type'], url).toMatch(type);
     expect(asset.headers()['x-content-type-options'], url).toBe('nosniff');
   }
+  expect(await (await request.get(style)).text(), 'the opening stylesheet names no photograph').not.toMatch(/hero\./);
   const hdr = await (await request.get('/kod-gercek/hdr/aarfontein_dawn_1k.hdr')).body();
   expect(hdr.subarray(0, 10).toString('latin1')).toBe('#?RADIANCE');
 });

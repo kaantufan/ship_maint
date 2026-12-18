@@ -16,9 +16,12 @@ for (const [route, locale] of PAGES) {
     const external: string[] = [];
     page.on('console', (message) => { if (message.type() === 'error' || /blocked|refused|CSP|Framing/i.test(message.text())) failures.push(message.text()); });
     page.on('pageerror', (error) => failures.push(error.message));
-    page.on('request', (request) => { if (new URL(request.url()).origin !== new URL(baseURL!).origin) external.push(request.url()); });
-    await page.goto(route, { waitUntil: 'domcontentloaded' });
+    page.on('request', (request) => { if (new URL(request.url()).origin !== new URL(baseURL!).origin) external.push(request.url()); if (/\/assets\/hero\./.test(request.url())) external.push(`old photograph: ${request.url()}`); });
+    const response = await page.goto(route, { waitUntil: 'domcontentloaded' });
+    const served = /<title>([^<]*)<\/title>/.exec(await response!.text())![1];
     await page.waitForTimeout(6_000);
+    // the running page keeps the served title: a script that rewrites it would make the search title useless (Google renders the page)
+    expect(await page.title(), `${route} title after the page settled`).toBe(served);
     const widths = await page.evaluate(() => ({ client: document.documentElement.clientWidth, scroll: document.documentElement.scrollWidth }));
     expect(widths.scroll, `${route} has horizontal overflow`).toBeLessThanOrEqual(widths.client + 1);
     await expect(page.locator(`a[href="${locale === 'tr' ? '/tr/fiyatlandirma/' : '/en/pricing/'}"]`).first(), route).toBeAttached();

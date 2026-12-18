@@ -2,7 +2,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 import { worstContrast } from './contrast';
 
-// WebGL is switched off, so the world never draws: the page keeps the live hero photograph (darkened) and its words. Deterministic on any machine,
+// WebGL is switched off, so the world never draws: the page keeps its flat dark ground and its words (no photograph). Deterministic on any machine,
 // with no GPU and no first-frame wait. The words must stay readable there, the page must be usable by keyboard, and axe must find nothing.
 test.use({ launchOptions: { args: ['--disable-3d-apis'] } });
 
@@ -17,7 +17,7 @@ const mounted = async (page: import('@playwright/test').Page, route: string, mou
   await page.waitForTimeout(3_500);   // the cover lifts, the words are typed, the hull lines are drawn
 };
 
-test('the first words keep 4.5:1 over the photograph without WebGL', async ({ page }) => {
+test('the first words keep 4.5:1 over the flat ground without WebGL', async ({ page }) => {
   test.setTimeout(120_000);
   for (const [route, , mount] of PAGES.slice(0, 2)) {
     await mounted(page, route, mount);
@@ -108,15 +108,34 @@ test('with reduced motion the words are all there and nothing long-running start
   }
 });
 
-test('the home pages keep the exact hero photograph as the poster, in the viewport at every width', async ({ page }) => {
-  for (const width of [320, 390, 768, 1440, 1920]) {
+test('no opening page asks for or shows the old site\'s photograph, at any width: the ground is the flat dark colour', async ({ page }) => {
+  test.setTimeout(300_000);
+  const asked: string[] = [];
+  page.on('request', (request) => { if (/\/assets\/hero\./.test(request.url())) asked.push(request.url()); });
+  const homes = ['/tr/', '/en/'];
+  const sectors = ['/tr/sektorler/uretim/', '/tr/sektorler/su/', '/tr/sektorler/enerji/', '/en/sectors/manufacturing/', '/en/sectors/water/', '/en/sectors/energy/'];
+  for (const [width, routes] of [[320, homes], [390, [...homes, ...sectors]], [768, homes], [1440, [...homes, ...sectors]], [1920, homes]] as const) {
     await page.setViewportSize({ width, height: width < 600 ? 844 : 900 });
-    await mounted(page, '/tr/', '.kgf');
-    const poster = await page.evaluate(() => { const image = document.querySelector<HTMLImageElement>('img.kg-poster'); return { loaded: !!image && image.complete && image.naturalWidth === 1500 && image.naturalHeight === 837, src: image?.getAttribute('src') }; });
-    expect(poster, `${width}`).toEqual({ loaded: true, src: '/assets/hero.31c818210f.jpg' });
-    const geometry = await page.evaluate(() => ({ client: document.documentElement.clientWidth, scroll: document.documentElement.scrollWidth, h1: document.querySelector('h1')!.getBoundingClientRect() }));
-    expect(geometry.scroll, `${width}`).toBeLessThanOrEqual(geometry.client + 1);
-    expect(geometry.h1.width, `${width}`).toBeGreaterThan(0);
-    expect(geometry.h1.right, `${width}`).toBeLessThanOrEqual(geometry.client);
+    for (const route of routes) {
+      await mounted(page, route, route.length <= 4 ? '.kgf' : '.kgf.ksk');
+      const state = await page.evaluate(() => ({
+        photographs: [...document.images].filter((image) => /hero\./.test(image.currentSrc || image.src)).length,
+        poster: document.querySelectorAll('.kg-poster').length,
+        pictured: [...document.querySelectorAll('*')].filter((element) => /url\(/.test(getComputedStyle(element).backgroundImage)).length,
+        pin: getComputedStyle(document.querySelector('.kgf__pin')!).backgroundColor,
+        pinImage: getComputedStyle(document.querySelector('.kgf__pin')!).backgroundImage,
+        client: document.documentElement.clientWidth, scroll: document.documentElement.scrollWidth,
+        h1: document.querySelector('h1')!.getBoundingClientRect().toJSON(),
+      }));
+      expect(state.photographs, `${width} ${route} images`).toBe(0);
+      expect(state.poster, `${width} ${route} poster`).toBe(0);
+      expect(state.pictured, `${width} ${route} CSS pictures`).toBe(0);
+      expect(state.pinImage, `${width} ${route}`).toBe('none');
+      expect(state.pin, `${width} ${route} ground`).toBe('rgb(30, 37, 50)');
+      expect(state.scroll, `${width} ${route}`).toBeLessThanOrEqual(state.client + 1);
+      expect(state.h1.width, `${width} ${route}`).toBeGreaterThan(0);
+      expect(state.h1.right, `${width} ${route}`).toBeLessThanOrEqual(state.client);
+    }
   }
+  expect(asked).toEqual([]);
 });
