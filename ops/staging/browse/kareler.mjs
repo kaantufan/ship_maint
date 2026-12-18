@@ -19,7 +19,7 @@ const FRAMES = [
   '21-pano-acik-125', '22-yonetici-acik-1440', '23-pano-acik-768', '24-isemri-koyu-768',
   '25-isemri-acik-1280', '26-isemri-acik-1536', '27-isemri-acik-1920', '28-cevrimdisi-acik-768', '29-cevrimdisi-acik-1440',
   '30-cevrimdisi-acik-390',
-];
+].filter((f) => !process.env.KARELER_ONLY || process.env.KARELER_ONLY.split(',').includes(f.slice(0, 2))); // subset: see kareler-cevrimdisi.mjs
 const VP = { desk: [1440, 900], phone: [390, 844], tablet: [1024, 768], zoom125: [1152, 720], t768: [768, 1024], w1280: [1280, 800], w1536: [1536, 864], w1920: [1920, 1080] };
 
 class Skip extends Error {} // route/content absent: SKIP, not a failed frame
@@ -297,6 +297,7 @@ async function shoot(h, name, { clip } = {}) {
 // One frame = one try/catch. fn(name) navigates, prepares the state and calls shoot().
 async function take(id, fn) {
   const name = FRAMES.find((f) => f.startsWith(`${id}-`));
+  if (!name) return; // not in this run's subset
   try {
     await fn(name);
     console.log(`SHOT  ${name}`);
@@ -480,8 +481,14 @@ if (!signedIn) {
     // offline frames come last: their failed requests would count against every frame after them
     const offline = (path) => async (name) => {
       await go(h, path, 'light');
-      await h.page.setOfflineMode(true);
-      try { await sleep(1000); await shoot(h, name); } finally { await h.page.setOfflineMode(false); }
+      // the app's network store follows navigator.onLine and the offline event; page.setOfflineMode() did not flip it in this
+      // Chromium, so the state is set in the page (layout check only; the next full page load restores it)
+      await h.page.evaluate(() => {
+        Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => false });
+        window.dispatchEvent(new Event('offline'));
+      });
+      await sleep(600);
+      await shoot(h, name);
     };
     await setVp(h, VP.t768);
     await take('28', offline('/work-orders'));
@@ -490,6 +497,7 @@ if (!signedIn) {
     await setVp(h, VP.phone);
     await take('30', offline('/'));
     await setVp(h, VP.desk);
+    await h.page.reload({ waitUntil: 'domcontentloaded' }).catch(() => {}); // back online before logout
   });
 
   await take('22', async () => { // flows.mjs: "Not covered: passkey/admin console"; README: "Admin console: none"
