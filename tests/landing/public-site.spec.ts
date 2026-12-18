@@ -73,7 +73,7 @@ test('strict CSP, methods, traversal, and cache policy match production boundari
   expect((await request.get('/%2e%2e%2fpackage.json')).status()).toBe(403);
 
   const html = await (await request.get('/tr/')).text();
-  const asset = html.match(/(?:src|href)="(\/assets\/[^"]+\.[a-f0-9]{10}\.(?:css|js|jpg|woff2))"/)?.[1];
+  const asset = html.match(/(?:src|href)="(\/assets\/[^"]+(?:\.[a-f0-9]{10}|-[\w-]{8})\.(?:css|js|jpg|woff2))"/)?.[1];   // pipeline assets carry a 10-hex hash, the opening experience's bundles an 8-character one
   expect(asset).toBeTruthy();
   const assetResponse = await request.get(asset!);
   expect(assetResponse.status()).toBe(200);
