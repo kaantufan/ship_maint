@@ -366,10 +366,12 @@ try {
     await gotoApp(page, `/facilities/${fac.id}`);
     const toggle = await page.waitForSelector(`button[aria-controls="system-parts-${target.id}"]`, { timeout: 20_000 })
       .catch(() => { throw new Error('system row not found on the facility page'); });
-    // row = [name toggle, history link, actions div]; actions = [add part, edit, delete]
+    // row = [name block (toggle + type chip), history link, actions div]; actions = [add part, edit, delete]
     const edit = await toggle.evaluateHandle((el) => {
-      const actions = el.parentElement.lastElementChild;
-      return actions && actions !== el && actions.tagName === 'DIV' ? actions.querySelectorAll('button')[1] || null : null;
+      let row = el.parentElement;
+      while (row && !row.querySelector(':scope > a')) row = row.parentElement; // the row is the element that holds the history link
+      const actions = row && row.lastElementChild;
+      return actions && actions.tagName === 'DIV' && !actions.contains(el) ? actions.querySelectorAll('button')[1] || null : null;
     });
     const editEl = edit.asElement();
     expect(editEl, 'edit button not found in the system row (not allowed for this role?)');
@@ -391,6 +393,50 @@ try {
     await page.waitForSelector('[role="dialog"]', { hidden: true, timeout: 5000 }).catch(() => {});
     return `${d.values.length} options, prefilled "dizel", help: "${d.help.slice(0, 60)}"`;
   });
+
+  // The facility detail lists systems by name, then id. Before, a saved row moved and the pencil could open the wrong system.
+  if (sys.length < 2) skip('B4b facility page: type chips and stable order', 'the facility has a single system');
+  else {
+    await step('B4b facility page: type chip per row, "set type" on an untyped row opens that system, order survives a save', async () => {
+      const ids = async () => {
+        const r = await callAdmin('GET', `/api/facilities/${fac.id}`);
+        expect(r.status === 200 && r.json, `GET facility ${http(r)}`);
+        return ((r.json.data || r.json).systems || []).map((s) => s.id);
+      };
+      const rowOf = (id) => `button[aria-controls="system-parts-${id}"]`;
+      const chip = (id) => page.evaluate((sel) => {
+        const el = document.querySelector(sel).nextElementSibling;
+        return el ? { tag: el.tagName, text: el.textContent.trim(), label: el.getAttribute('aria-label') || '' } : null;
+      }, rowOf(id));
+      const loose = sys[1]; // "jenset" since A5d
+      const before = await ids();
+      let r = await put(loose.id, ''); // a save, and it leaves one system without a type
+      expect(ok2xx(r), `PUT kind "" ${http(r)}`);
+      try {
+        const after = await ids();
+        expect(after.join() === before.join(), 'the system order changed after a save');
+        await gotoApp(page, `/facilities/${fac.id}`);
+        await page.waitForSelector(rowOf(loose.id), { timeout: 20_000 }).catch(() => { throw new Error('system row not found on the facility page'); });
+        const shown = await page.evaluate(() => [...document.querySelectorAll('button[aria-controls^="system-parts-"]')].map((b) => b.getAttribute('aria-controls').slice('system-parts-'.length)));
+        expect(shown.join() === after.join(), 'the page lists the systems in another order than the API');
+        const typed = await chip(target.id);
+        expect(typed && typed.tag === 'SPAN' && typed.text.length > 0, `typed row: ${JSON.stringify(typed)}`);
+        const untyped = await chip(loose.id);
+        expect(untyped && untyped.tag === 'BUTTON' && untyped.label.includes(loose.name), `untyped row: ${JSON.stringify(untyped)}`);
+        await shot(page, 'pano-tesis-satir-1440.png');
+        await page.click(`${rowOf(loose.id)} + button`);
+        await page.waitForSelector('[role="dialog"] select', { timeout: 10_000 }).catch(() => { throw new Error('the set-type button did not open the edit dialog'); });
+        const d = await page.evaluate(() => ({ kind: document.querySelector('[role="dialog"] select').value, names: [...document.querySelectorAll('[role="dialog"] input')].map((i) => i.value) }));
+        expect(d.kind === '' && d.names.includes(loose.name), `dialog has kind "${d.kind}" and inputs ${JSON.stringify(d.names)}, expected "" and "${loose.name}"`);
+        await page.keyboard.press('Escape'); // never submit
+        await page.waitForSelector('[role="dialog"]', { hidden: true, timeout: 5000 }).catch(() => {});
+        return `order kept over a save (${after.length} systems); typed chip "${typed.text}"; untyped chip "${untyped.text}" opens its own dialog`;
+      } finally {
+        r = await put(loose.id, 'jenset');
+        if (!ok2xx(r)) info(`restoring the kind of system #1 failed - ${http(r)}`);
+      }
+    });
+  }
 
   await step('B5 no console errors and no 5xx response during the whole run', async () => {
     const c = [...new Set(admin.issues.console)];
