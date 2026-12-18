@@ -88,12 +88,19 @@ function pack(cands: readonly Cand[], W: number, D: number): { placed: PlacedIte
             rows.push(row);
         }
     }
-    const placed: PlacedItem[] = [];
-    let z = -D / 2 + MARGIN_BACK;
-    const end = D / 2 - MARGIN_FRONT;
-    let full = false;
+    // the rows that fit between the back and front margins, front rows that do not fit go to `rest`
+    const room = D - MARGIN_BACK - MARGIN_FRONT;
+    let used = 0, count = 0;
     for (const r of rows) {
-        if (full || z + r.depth > end + 1e-9) { full = true; rest.push(...r.items); continue; }
+        const next = used + (count ? ROW_GAP : 0) + r.depth;
+        if (next > room + 1e-9) break;
+        used = next; count += 1;
+    }
+    for (const r of rows.slice(count)) rest.push(...r.items);
+    const placed: PlacedItem[] = [];
+    // the block of rows is centred in depth between the margins, so a few machines do not hug the back wall
+    let z = -D / 2 + MARGIN_BACK + (room - used) / 2;
+    for (const r of rows.slice(0, count)) {
         let x = -r.width / 2;
         for (const c of r.items) {
             // rows are centred, machines hug the back edge of their row; centres go on the grid
@@ -106,7 +113,7 @@ function pack(cands: readonly Cand[], W: number, D: number): { placed: PlacedIte
 }
 
 /**
- * Lay the systems out in a room for the sector. Machines are ordered by category, kind, name and id, packed in rows from the back wall,
+ * Lay the systems out in a room for the sector. Machines are ordered by category, kind, name and id, packed in rows that are centred in depth,
  * and the room grows from its base size (never beyond `limits`) until everything fits.
  */
 export function planRoom(systems: readonly RoomSystem[], sector: string, limits: Limits = LIMITS): RoomPlan {
